@@ -419,6 +419,10 @@ export class Hub implements SessionHost {
       },
     })
     this.learning = new Learning(this.dataDir)
+    // The scripted demo team starts no agent programs, so what this computer could carry says nothing
+    // about it: a 4-core laptop or a CI runner would otherwise cut the scripted Go crazy run short at
+    // 24 agents (cores x 6) where the script has about 29. It gets the room of a large computer.
+    if (host.demo) this.machine = { free: () => 64 * 1024 ** 3, total: () => 128 * 1024 ** 3, cores: () => 64 }
     this.resources = new Resources({ file: this.file('resources.json'), busy: () => this.busyByProvider(), onSample: () => this.emit({ type: 'capacity', capacity: this.capacity() }) })
     // The execution trace is written from what the hub already knows; see src/main/trace.ts.
     this.tracer = new Tracer({
@@ -1086,7 +1090,7 @@ export class Hub implements SessionHost {
   }
 
   /** What the machine has, for the Go crazy cap. Replaced in tests. */
-  machine = { free: (): number => os.freemem(), total: (): number => os.totalmem(), cores: (): number => os.availableParallelism?.() || os.cpus().length || 4 }
+  machine: { free(): number; total(): number; cores(): number } = { free: (): number => os.freemem(), total: (): number => os.totalmem(), cores: (): number => os.availableParallelism?.() || os.cpus().length || 4 }
 
   /**
    * How many agents this machine can hold in a chat that is going crazy. Every agent is a CLI

@@ -1,10 +1,12 @@
-import { Children, isValidElement, memo, useMemo, useState, type ReactNode } from 'react'
+import { Children, isValidElement, memo, useMemo, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { Check, Copy } from 'lucide-react'
 import { IMAGE_EXT } from '@shared/tools'
-import { api, baseName, cn } from '@/lib/util'
+import { isLocalHref, linkAction, localTarget } from '@shared/links'
+import { api, baseName, cn, errorText } from '@/lib/util'
+import { useStore } from '@/store'
 import { viewFrom } from './Viewer'
 import { AppFence, IUI_LANGS, UiFence } from './iui/Block'
 import { IuiContext } from './iui/kit'
@@ -81,23 +83,49 @@ const li: NonNullable<Components['li']> = ({ node, className, children, ...rest 
   )
 }
 
+/** The folder of the chat on screen: a relative link in a reply is read from there. */
+const chatFolder = (): string | null => {
+  const s = useStore.getState()
+  return s.chats.find((c) => c.id === s.chatId)?.cwd || null
+}
+
+/** Keeps links to places on this computer, which the renderer's own filter would blank. */
+const keepLinks = (u: string): string => (NOTE.test(u) || isLocalHref(u) ? u : defaultUrlTransform(u))
+
+function Link({ href, children, onNote }: { href?: string; children?: ReactNode; onNote?(target: string): void }) {
+  const note = !!href && !!onNote && NOTE.test(href)
+  const local = href && !note && !/^https?:/i.test(href) ? localTarget(href, chatFolder()) : null
+  const view = local && linkAction(local.path) === 'view' ? local.path : undefined
+  const follow = (e: ClickEvent<HTMLAnchorElement>): void => {
+    e.preventDefault()
+    if (!href) return
+    if (note && onNote) return onNote(decodeURIComponent(href.replace(NOTE, '')))
+    if (/^https?:/i.test(href)) return void api.openExternal(href)
+    if (!local) return
+    const act = linkAction(local.path, e.currentTarget.textContent || '')
+    if (act === 'view') return viewFrom(e.currentTarget, local.path)
+    const s = useStore.getState()
+    void api.openLocal(local.path, act === 'copy' ? 'copy' : 'open').then(
+      (r) => {
+        if (r === 'copied') s.toast('Copied to the clipboard.')
+        else if (r === 'shown') s.toast(`Shown in its folder: ${baseName(local.path)}`)
+      },
+      (err) => s.toast(errorText(err), 'error'),
+    )
+  }
+  return (
+    <a onClick={follow} href={href} data-view-path={view} title={note ? decodeURIComponent((href || '').replace(NOTE, '')) : local ? local.path + (local.line ? `, line ${local.line}` : '') : href}>
+      {children}
+    </a>
+  )
+}
+
 const components: Components = {
   pre: pre(),
   // Every table is sortable, and one of labels and figures can be flipped to a chart.
   table: ({ children }) => <MdTable>{children}</MdTable>,
   li,
-  a: ({ href, children }) => (
-    <a
-      onClick={(e) => {
-        e.preventDefault()
-        if (href && /^https?:/.test(href)) void api.openExternal(href)
-      }}
-      href={href}
-      title={href}
-    >
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => <Link href={href}>{children}</Link>,
   code: ({ className, children, ...rest }) => {
     const text = textOf(children)
     // A lone path to a picture becomes something you can open.
@@ -181,7 +209,7 @@ function parsedOnce(text: string): ReactNode {
   if (out !== undefined) {
     parsed.delete(text)
   } else {
-    out = ReactMarkdown({ remarkPlugins: REMARK, rehypePlugins: REHYPE, components, children: text })
+    out = ReactMarkdown({ remarkPlugins: REMARK, rehypePlugins: REHYPE, components, urlTransform: keepLinks, children: text })
     if (parsed.size >= PARSED_MAX) parsed.delete(parsed.keys().next().value as string)
   }
   parsed.set(text, out)
@@ -208,7 +236,7 @@ const Part = memo(function Part({ text, parts, writing }: { text: string; parts:
   const own = useMemo<Components>(() => (open ? { ...parts, pre: pre({ end }) } : parts), [open, end, parts])
   if (own === components && !writing) return parsedOnce(text)
   return (
-    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={own}>
+    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={own} urlTransform={keepLinks}>
       {text}
     </ReactMarkdown>
   )
@@ -240,18 +268,9 @@ export const Markdown = memo(function Markdown({
     return {
       ...components,
       a: ({ href, children }) => (
-        <a
-          onClick={(e) => {
-            e.preventDefault()
-            if (!href) return
-            if (NOTE.test(href)) onNote(decodeURIComponent(href.replace(NOTE, '')))
-            else if (/^https?:/.test(href)) void api.openExternal(href)
-          }}
-          href={href}
-          title={href && NOTE.test(href) ? decodeURIComponent(href.replace(NOTE, '')) : href}
-        >
+        <Link href={href} onNote={onNote}>
           {children}
-        </a>
+        </Link>
       ),
     }
   }, [onNote])
@@ -268,7 +287,7 @@ export const Markdown = memo(function Markdown({
     out = (
       <div className={cn('md', compact && 'compact', className)}>
         {onNote ? (
-          <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={parts} urlTransform={(u) => (NOTE.test(u) ? u : defaultUrlTransform(u))}>
+          <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={parts} urlTransform={keepLinks}>
             {text}
           </ReactMarkdown>
         ) : (

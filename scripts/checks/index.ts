@@ -19,6 +19,7 @@ import guard from './guard'
 import reach from './reach'
 import recall from './recall'
 import inboxui from './inboxui'
+import links from './links'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -39,4 +40,5 @@ export const CHECKS: [string, Checks][] = [
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
   ['watches and inbox in the window', inboxui],
+  ['links in replies', links],
 ]

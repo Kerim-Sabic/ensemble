@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { Guard, shellSandboxed, type GuardHost } from '../../src/main/guard'
+import { Guard, realPath, shellSandboxed, type GuardHost } from '../../src/main/guard'
 import { Tracer, verifyTrace } from '../../src/main/trace'
 import { guarded, CLAUDE_SHELL_TOOLS } from '../../src/main/providers/claude'
 import { codexServers, threadOptions } from '../../src/main/providers/codex'
@@ -94,8 +95,8 @@ export default async function checks(c: Ctx): Promise<void> {
   same('guard: caps that make no sense are put right', cleanCaps({ runsPerDay: -4, runsPerAccount: Number.NaN, keepFree: 400 }), { runsPerDay: 0, runsPerAccount: cleanCaps(undefined).runsPerAccount, keepFree: 100 })
 
   // ───────────── the gate and the check, on a guard with a made-up host ─────────────
-  const make = (dir: string, opts: { sandbox?: boolean; accounts?: PickAccount[]; caps?: Record<string, number> } = {}) => {
-    const cwd = path.join(dir, 'work')
+  const make = (dir: string, opts: { sandbox?: boolean; accounts?: PickAccount[]; caps?: Record<string, number>; cwd?: string; now?: () => number } = {}) => {
+    const cwd = opts.cwd || path.join(dir, 'work')
     fs.mkdirSync(cwd, { recursive: true })
     const chats = new Map<string, Chat>([
       ['watch', { id: 'watch', cwd, watchId: 'w1' } as unknown as Chat],
@@ -121,6 +122,8 @@ export default async function checks(c: Ctx): Promise<void> {
       trace: (_c, rec) => void trace.push(rec),
     }
     const g = new Guard(host)
+    // The clock is set before start: start reads the counters and starts a new day by it.
+    if (opts.now) g.now = opts.now
     g.start()
     return { g, items, wakes, trace, cwd, host }
   }
@@ -129,9 +132,8 @@ export default async function checks(c: Ctx): Promise<void> {
   {
     // caps, counters, midnight
     const dir = path.join(tmp, 'gate')
-    const a = make(dir, { caps: { runsPerDay: 3, runsPerAccount: 2, keepFree: 30 } })
     let now = new Date(2026, 10, 20, 23, 0, 0).getTime()
-    a.g.now = () => now
+    const a = make(dir, { caps: { runsPerDay: 3, runsPerAccount: 2, keepFree: 30 }, now: () => now })
     same('guard gate: ChatGPT first', a.g.pick().accountId, 'gpt-a')
     a.g.record('gpt-a', { ms: 10, turns: 1 })
     same('guard gate: a run picked and not yet finished counts against the cap', [a.g.pick().accountId, a.g.pick().accountId, a.g.today().runs], ['gpt-a', 'claude-a', 3])
@@ -141,8 +143,7 @@ export default async function checks(c: Ctx): Promise<void> {
     a.g.record('claude-a', { ms: 10, turns: 1 })
     same('guard gate: today, by account', a.g.today(), { runs: 3, byAccount: { 'gpt-a': 2, 'claude-a': 1 }, caps: { runsPerDay: 3, runsPerAccount: 2, keepFree: 30 } })
     a.g.dispose()
-    const b = make(dir, { caps: { runsPerDay: 3, runsPerAccount: 2, keepFree: 30 } })
-    b.g.now = () => now
+    const b = make(dir, { caps: { runsPerDay: 3, runsPerAccount: 2, keepFree: 30 }, now: () => now })
     check('guard gate: the counters survive a restart', b.g.today().runs === 3 && b.g.pick().accountId === null)
     now = new Date(2026, 10, 21, 0, 0, 5).getTime()
     same('guard gate: they start again at local midnight', [dayOf(now), b.g.today().runs, b.g.pick().accountId], ['2026-11-21', 0, 'gpt-a'])
@@ -293,6 +294,72 @@ export default async function checks(c: Ctx): Promise<void> {
     const noBegin = await unbegun.g.check('watch', 'lead', 'WebSearch', { query: 'x' })
     check('guard run: so does an unattended run nobody called begin() for: its first web request asks', !noBegin.allow && unbegun.g.state('watch').untrusted.join() === FOLDER_SOURCE && (await unbegun.g.check('watch', 'lead', 'Read', { file_path: 'a.ts' })).allow && !(await unbegun.g.check('watch', 'lead', 'mcp__team__memory_save', { title: 't' })).allow)
     unbegun.g.dispose()
+    // a chat folder reached through a link, a junction or a short name
+    {
+      const base = path.join(tmp, 'run-linked')
+      const realDir = path.join(base, 'real-project')
+      const outside = path.join(base, 'elsewhere')
+      fs.mkdirSync(realDir, { recursive: true })
+      fs.mkdirSync(outside, { recursive: true })
+      fs.writeFileSync(path.join(outside, 'secret-plan.md'), 'x')
+      const linkDir = path.join(base, 'project-link')
+      let made = ''
+      try {
+        fs.symlinkSync(realDir, linkDir, 'junction')
+        fs.symlinkSync(outside, path.join(realDir, 'vendor'), 'junction')
+      } catch (e) {
+        made = (e as Error).message
+      }
+      check('guard run: links can be made here (the checks below need them)', !made, made)
+      const L = make(path.join(base, 'data'), { cwd: linkDir })
+      L.g.begin('watch')
+      const editIn = await L.g.check('watch', 'lead', 'Edit', { file_path: path.join(linkDir, 'src', 'a.ts') })
+      const writeRel = await L.g.check('watch', 'lead', 'Write', { file_path: 'notes.md', content: 'x' })
+      const writeReal = await L.g.check('watch', 'lead', 'Write', { file_path: path.join(realDir, 'notes2.md'), content: 'x' })
+      const readIn = await L.g.check('watch', 'lead', 'Read', { file_path: path.join(linkDir, 'README.md') })
+      check('guard run: a run whose folder is given through a link may edit and read files in it, however the path is written', editIn.allow && writeRel.allow && writeReal.allow && readIn.allow && !L.g.state('watch').private && asks(L.items).length === 0, JSON.stringify({ editIn, writeRel, writeReal, readIn, state: L.g.state('watch') }))
+      const viaInner = await L.g.check('watch', 'lead', 'Write', { file_path: path.join(linkDir, 'vendor', 'secret-plan.md'), content: 'x' })
+      const readInner = await L.g.check('watch', 'lead', 'Read', { file_path: 'vendor/secret-plan.md' })
+      check('guard run: and a link inside that folder to a place outside it is still outside', !viaInner.allow && asks(L.items).some((i) => /outside this chat's folder/.test(i.title)) && readInner.allow && L.g.state('watch').private, JSON.stringify({ viaInner, readInner, titles: asks(L.items).map((i) => i.title), real: realPath(path.join(linkDir, 'vendor', 'secret-plan.md')) }))
+      const upper = await L.g.check('watch', 'lead', 'Edit', { file_path: path.join(linkDir.toUpperCase(), 'src', 'B.ts') })
+      if (process.platform === 'win32') check('guard run: on Windows the case of the folder in a path does not matter', upper.allow)
+      L.g.dispose()
+      // the secrets: given through a link, still secret either way
+      const keys = path.join(base, 'keys-real')
+      fs.mkdirSync(keys, { recursive: true })
+      fs.writeFileSync(path.join(keys, 'accounts.json'), '{}')
+      const keysLink = path.join(base, 'keys-link')
+      try {
+        fs.symlinkSync(keys, keysLink, 'junction')
+      } catch {
+        /* reported above */
+      }
+      const S = make(path.join(base, 'S'))
+      S.host.secrets = () => [keysLink]
+      check('guard run: a folder of keys named through a link is off limits by its real path too, and the other way round', !(await S.g.check('watch', 'lead', 'Read', { file_path: path.join(keys, 'accounts.json') })).allow && !(await S.g.check('watch', 'lead', 'Read', { file_path: path.join(keysLink, 'accounts.json') })).allow)
+      S.g.dispose()
+      // a folder given by its short name, as GitHub's Windows runners give the temp folder (C:\Users\RUNNER~1)
+      if (process.platform === 'win32') {
+        const longDir = path.join(base, 'A Long Project Folder Name')
+        fs.mkdirSync(longDir, { recursive: true })
+        let short = ''
+        try {
+          short = execFileSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${longDir}") do @echo %~sI"`], { windowsVerbatimArguments: true, encoding: 'utf8' }).trim()
+        } catch {
+          /* no short names on this drive */
+        }
+        if (short && short.toLowerCase() !== longDir.toLowerCase() && /~\d/.test(short)) {
+          const SN = make(path.join(base, 'data-short'), { cwd: short })
+          SN.g.begin('watch')
+          const byShort = await SN.g.check('watch', 'lead', 'Edit', { file_path: path.join(short, 'a.ts') })
+          const byLong = await SN.g.check('watch', 'lead', 'Write', { file_path: path.join(longDir, 'b.ts'), content: 'x' })
+          const byRel = await SN.g.check('watch', 'lead', 'Write', { file_path: 'c.ts', content: 'x' })
+          check('guard run: a run whose folder is given by its short name (RUNNER~1) may edit files in it, written either way', byShort.allow && byLong.allow && byRel.allow, JSON.stringify({ short, byShort, byLong, byRel }))
+          SN.g.dispose()
+        } else console.log('  (no 8.3 short names on this drive: the short-name check is not run here)')
+      }
+      same('guard: a path that does not exist yet keeps its missing part after the real path of its folder', realPath(path.join(linkDir, 'new', 'file.ts')), path.join(realPath(realDir), 'new', 'file.ts'))
+    }
     const fresh = make(path.join(tmp, 'run-handoff'))
     fresh.g.begin('watch', { untrusted: 'status.example.com' })
     fresh.g.begin('mine', { untrusted: 'status.example.com' })

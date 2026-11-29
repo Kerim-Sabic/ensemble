@@ -168,4 +168,30 @@ export default async function (c: Ctx): Promise<void> {
   } finally {
     await h.dispose()
   }
+
+  // ── the scripted team does not depend on the computer it runs on (a CI runner has 3 or 4 cores) ──
+  {
+    const real = { ap: os.availableParallelism, cpus: os.cpus, total: os.totalmem, free: os.freemem }
+    const profiles: [string, number, number, number][] = [['a 4-core runner with 16 GB', 4, 16, 10], ['a 3-core runner with 7 GB', 3, 7, 4]]
+    try {
+      for (const [name, cores, totalGb, freeGb] of profiles) {
+        os.availableParallelism = () => cores
+        os.cpus = () => Array.from({ length: cores }, () => ({ model: 'runner', speed: 2000, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } }))
+        os.totalmem = () => totalGb * GB
+        os.freemem = () => freeGb * GB
+        const chat = c.hub.createChat({ cwd: c.work })
+        c.hub.setUltra(chat.id, true)
+        c.hub['markUltra'](chat, 'gocrazy')
+        const cap = c.hub.agentCap(chat)
+        c.check(`the scripted Go crazy team has room for its 30 or so agents on ${name}`, cap >= 40, `cap ${cap}`)
+        c.hub['markUltra'](chat, null)
+      }
+    } finally {
+      os.availableParallelism = real.ap
+      os.cpus = real.cpus
+      os.totalmem = real.total
+      os.freemem = real.free
+    }
+    // The measured limits themselves are still checked above, with a computer's numbers fed in by hand.
+  }
 }

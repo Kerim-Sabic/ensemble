@@ -82,6 +82,28 @@ export interface GuardHost {
 }
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex')
+
+/**
+ * A path as it really is on disk: links and junctions followed, short names (RUNNER~1) written
+ * out, the case as stored. A path that does not exist yet keeps its missing part, put after the
+ * real path of its nearest folder that does.
+ */
+export function realPath(given: string): string {
+  let p = path.resolve(given)
+  const tail: string[] = []
+  for (let n = 0; n < 64; n++) {
+    try {
+      p = fs.realpathSync.native(p)
+      break
+    } catch {
+      const up = path.dirname(p)
+      if (up === p) break
+      tail.unshift(path.basename(p))
+      p = up
+    }
+  }
+  return path.join(p, ...tail)
+}
 const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 export class Guard implements UnattendedGate {
@@ -316,8 +338,22 @@ export class Guard implements UnattendedGate {
 
   // ----- 3. the check -----
 
+  /**
+   * Where the run is, with every folder written as it really is on disk. A file a tool names is
+   * resolved to its real path (see `real`), so the folder it is compared with must be too: a chat
+   * folder reached through a link, a junction or a short name (C:\Users\RUNNER~1, /var on macOS)
+   * would otherwise judge its own files to be outside it. The same goes for the places that hold
+   * keys: named through a link, they are still off limits.
+   */
   private where(chat: Chat, agentId: string): Where {
-    return { cwd: chat.cwd, home: os.homedir(), secrets: [this.host.dataDir, ...this.host.secrets()], sandboxedShell: this.host.sandboxed(chat.id, agentId), windows: process.platform === 'win32' }
+    const secrets = [this.host.dataDir, ...this.host.secrets()].filter(Boolean)
+    return {
+      cwd: realPath(chat.cwd),
+      home: realPath(os.homedir()),
+      secrets: secrets.map(realPath),
+      sandboxedShell: this.host.sandboxed(chat.id, agentId),
+      windows: process.platform === 'win32',
+    }
   }
 
   /** A file tool's path as it really is on disk: a link inside the folder that points outside it counts as outside. */
@@ -327,21 +363,7 @@ export class Guard implements UnattendedGate {
     for (const k of ['file_path', 'path', 'notebook_path', 'filePath']) {
       const v = i[k]
       if (typeof v !== 'string' || !v) continue
-      let p = path.resolve(cwd, v)
-      const tail: string[] = []
-      // The file may not exist yet: resolve its nearest folder that does.
-      for (let n = 0; n < 64; n++) {
-        try {
-          p = fs.realpathSync.native(p)
-          break
-        } catch {
-          const up = path.dirname(p)
-          if (up === p) break
-          tail.unshift(path.basename(p))
-          p = up
-        }
-      }
-      i[k] = path.join(p, ...tail)
+      i[k] = realPath(path.resolve(cwd, v))
     }
     return i
   }

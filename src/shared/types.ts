@@ -1198,6 +1198,12 @@ export interface EnsembleApi {
   /** Saves a pasted picture so it can be attached. */
   saveImage(bytes: ArrayBuffer, mime: string): Promise<Attachment | null>
   openPath(path: string): Promise<void>
+  /**
+   * A link in a reply that points at something on this computer: opens it with its usual app,
+   * shows archives and anything that runs in their folder, or ('copy') puts a text file's words on
+   * the clipboard. Rejects, in words for the user, when there is nothing there.
+   */
+  openLocal(path: string, how: 'open' | 'copy'): Promise<'opened' | 'shown' | 'copied'>
   showInFolder(path: string): Promise<void>
   /** Puts a picture on the clipboard. */
   copyImage(path: string): Promise<void>

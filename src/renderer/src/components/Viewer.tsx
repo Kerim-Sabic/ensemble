@@ -204,12 +204,15 @@ function Open({ paths, start }: { paths: string[]; start: number }) {
   }
 
   const pct = Math.round(view.s * 100)
+  // The viewer starts below the window's title bar. On Windows the window's own minimise, maximise and
+  // close buttons are drawn over the top 44 px (the overlay height main/index.ts sets), and the close
+  // button of ours that sat there was under the window's, so closing a picture closed the app.
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={`Viewing ${baseName(path)}`}
-      className={cn('no-drag fixed inset-0 z-[80] flex flex-col bg-[rgba(12,12,11,0.88)] text-white backdrop-blur-xl', closing ? 'animate-[viewer-out_140ms_ease-in_forwards]' : 'animate-[viewer-in_180ms_ease-out]')}
+      className={cn('no-drag fixed inset-x-0 top-[44px] bottom-0 z-[80] flex flex-col bg-[rgba(12,12,11,0.88)] text-white backdrop-blur-xl', closing ? 'animate-[viewer-out_140ms_ease-in_forwards]' : 'animate-[viewer-in_180ms_ease-out]')}
     >
       {/* top bar */}
       <div className="relative z-10 flex h-14 shrink-0 items-center gap-3 px-4">

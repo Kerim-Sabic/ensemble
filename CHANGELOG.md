@@ -2,6 +2,16 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 4.0.1 (2026-11-29)
+
+### Fixed
+
+- **Links in replies to files on your computer work.** "Open the gallery", "Download the zip", "Copy the captions" and links to a file or folder did nothing when clicked: only web addresses were followed. Now pictures and videos open in the picture viewer, pages, documents and folders open with their usual app, archives, installers and scripts are shown in their folder (a click never runs anything), "Copy …" puts the words of a text file on the clipboard, and a link to a file that is gone says so. Links written as drive paths, `file:` links, paths with a line number (`watches.ts:530`) and paths relative to the chat's folder all work.
+- **Closing a picture no longer closes Ensemble.** The picture viewer covered the title bar, so its close button sat under Windows' own close button. The viewer now starts below the title bar.
+- Work nobody is watching in a folder reached through a link, a junction or a short path no longer asks before editing its own files. A link inside the folder that points outside still asks.
+- Try the demo team runs its full Go crazy team on a small computer. On a 4-core laptop it stopped at 24 agents.
+- The automatic checks on GitHub pass on its smaller Windows and Mac machines.
+
 ## 4.0.0 (2026-11-20)
 
 ### New

@@ -116,6 +116,7 @@ const METHODS = [
   'pickFolder',
   'pickFiles',
   'openPath',
+  'openLocal',
   'showInFolder',
   'copyImage',
   'openExternal',

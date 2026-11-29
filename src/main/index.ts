@@ -10,6 +10,7 @@ import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
 import { debounce, exists, readJson, writeJson } from './util'
+import { openLocal } from './links'
 import { electronBrowsers } from './hands/browser'
 import { findHands, WindowsDesktop } from './hands/desktop'
 import { DemoDesktop } from './hands/demo-desktop'
@@ -567,6 +568,7 @@ function registerIpc(): void {
     openPath: async (p: string) => {
       if (exists(p)) await shell.openPath(p)
     },
+    openLocal: (p: string, how: 'open' | 'copy') => openLocal(String(p || ''), how === 'copy' ? 'copy' : 'open', { openPath: (x) => shell.openPath(x), showItemInFolder: (x) => shell.showItemInFolder(x), writeText: (t) => clipboard.writeText(t) }),
     showInFolder: (p: string) => {
       if (exists(p)) shell.showItemInFolder(p)
     },
