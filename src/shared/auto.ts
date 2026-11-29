@@ -154,6 +154,7 @@ export const APP_COMMANDS: { name: string; description: string; hint?: string }[
   { name: 'github', description: 'Start from a GitHub issue, pull request or failed run, as verified work', hint: '<address>' },
   // Opened by the window too (the make-a-watch screen); the engine never passes it to an agent.
   { name: 'watch', description: 'Keep an eye on something by itself and tell you only when it finds something', hint: '<what to keep an eye on>' },
+  { name: 'learn', description: 'Study it properly and keep a checked skill the whole team uses from now on', hint: '<what to learn>' },
 ]
 
 export type AppCommand =
@@ -172,6 +173,8 @@ export type AppCommand =
   | { kind: 'github'; address: string; ok: boolean }
   /** "/watch" opens the make-a-watch screen, with the rest (if any) as what to keep an eye on. The window handles it. */
   | { kind: 'watch'; text: string }
+  /** "/learn <topic>": the team studies the topic and keeps one checked skill. Sent to the lead as a message with a note on how to study. */
+  | { kind: 'learn'; topic: string }
 
 /**
  * Reads a message that starts with one of the app's own commands.
@@ -183,7 +186,7 @@ export type AppCommand =
  * Returns null for anything else, which is then sent as it is.
  */
 export function parseCommand(text: string): AppCommand | null {
-  const m = /^\/(goal|loop|plan|quick|team|verified|thorough|council|research|ultra|gocrazy|go-crazy|github|watch)(?:\s+([\s\S]*))?$/i.exec(text.trim())
+  const m = /^\/(goal|loop|plan|quick|team|verified|thorough|council|research|ultra|gocrazy|go-crazy|github|watch|learn)(?:\s+([\s\S]*))?$/i.exec(text.trim())
   if (!m) return null
   const name = m[1].toLowerCase()
   const rest = (m[2] || '').trim()
@@ -213,6 +216,7 @@ export function parseCommand(text: string): AppCommand | null {
   }
   if (name === 'github') return { kind: 'github', address: rest, ok: !rest || !!parseAddress(rest) }
   if (name === 'watch') return { kind: 'watch', text: rest }
+  if (name === 'learn') return rest ? { kind: 'learn', topic: rest } : null
   if (name === 'go-crazy') return rest ? { kind: 'mode', mode: 'gocrazy', text: rest } : null
   // The names people see: Team is the usual way ('chat'), Verified is 'thorough'.
   if (name === 'team') return rest ? { kind: 'mode', mode: 'chat', text: rest } : null

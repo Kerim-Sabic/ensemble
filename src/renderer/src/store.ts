@@ -27,6 +27,7 @@ import type {
   VaultInfo,
   WorkMode,
 } from '@shared/types'
+import type { SkillInfo } from '@shared/skills'
 import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
 import { appendStream, takeStream } from './lib/streams'
@@ -83,6 +84,7 @@ interface State {
   /** Everyone who can appear in a chat, by id: the accounts, and the agents that were started inside chats. */
   members: Record<string, Account>
   memory: MemoryNote[]
+  skills: SkillInfo[]
   /** Keyed by `${chatId}:${accountId}`. */
   agents: Record<string, AgentState>
   /** The last few things each agent was seen doing in its current reply. Keyed like `agents`. */
@@ -341,6 +343,8 @@ export const useStore = create<State>((set, get) => {
       }
       case 'memory':
         return { memory: ev.notes }
+      case 'skills':
+        return { skills: ev.skills }
       case 'screen':
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }
       case 'screen-closed': {
@@ -491,6 +495,7 @@ export const useStore = create<State>((set, get) => {
     folders: [],
     members: {},
     memory: [],
+    skills: [],
     agents: {},
     trail: {},
     items: {},
@@ -537,6 +542,7 @@ export const useStore = create<State>((set, get) => {
         folders: b.folders || [],
         members: membersOf(b.accounts, b.chats),
         memory: b.memory,
+        skills: b.skills || [],
         agents: Object.fromEntries(b.states.map((s) => [key(s.chatId, s.accountId), s])),
         screens: Object.fromEntries(b.screens.map((sc) => [screenKey(sc.chatId, sc.accountId, sc.kind), sc])),
         vault: b.vault,

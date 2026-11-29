@@ -51,6 +51,32 @@ export function localTarget(href: string, cwd?: string | null): { path: string; 
   return line ? { path: h, line } : { path: h }
 }
 
+/**
+ * The pictures a brief names by full path, in the order it names them, each once: a reference photo,
+ * a screenshot to reproduce, an earlier version to improve. Drive paths (either slash), /C:/ and
+ * file: links; a path may contain spaces. The caller checks that each file is there.
+ */
+export function picturePathsIn(text: string, max = 8): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  // A Windows path has no colon after its drive and no line break: that keeps one path from running into the next.
+  const re = /(?:file:\/\/\/?)?\/?(?<!\w)([A-Za-z]:[\\/][^\n"'`<>|*?()[\]:]*?\.(?:png|jpe?g|webp|gif|bmp))(?!\w|\.\w)/gi
+  for (const m of String(text || '').matchAll(re)) {
+    let p = m[1]
+    try {
+      p = decodeURIComponent(p)
+    } catch {
+      /* kept as written */
+    }
+    const key = p.replace(/\\/g, '/').toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(p)
+    if (out.length >= max) break
+  }
+  return out
+}
+
 /** What clicking a local link does with a file of this name. */
 export function linkAction(path: string, label = ''): 'view' | 'copy' | 'show' | 'open' {
   const p = path.toLowerCase()

@@ -5,6 +5,7 @@ import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Button, Toggle, inputClass } from './ui'
 import { LearnedFeed } from './memory/Learned'
+import { SkillsSection } from './memory/Skills'
 
 
 function Editor({ note, onDone }: { note?: MemoryNote; onDone(): void }) {
@@ -93,7 +94,12 @@ export function MemoryView() {
           </div>
         </div>
 
-        <div className={cn('mt-5 space-y-2.5 transition-opacity', !enabled && 'opacity-55')}>
+        <div className="mt-7">
+          <SkillsSection />
+        </div>
+
+        <h2 className="mt-8 px-1 text-[15px] font-semibold tracking-[-0.01em]">Notes</h2>
+        <div className={cn('mt-3 space-y-2.5 transition-opacity', !enabled && 'opacity-55')}>
           {adding && <Editor onDone={() => setAdding(false)} />}
           <LearnedFeed notes={notes} />
         </div>

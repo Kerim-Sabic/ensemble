@@ -597,7 +597,7 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
     for (const it of this.since(session, since)) {
       if (it.kind === 'tool' && !it.parentId) {
         // Looking at the team or the board is not work on the goal.
-        if (/^mcp__team__(roster|board_read|task_status|goal_report|memory_search|loop_update)$/.test(it.name)) continue
+        if (/^mcp__team__(roster|board_read|task_status|goal_report|memory_search|loop_update|skill_list|skill_read)$/.test(it.name)) continue
         const out = oneLine(it.output || '', 260)
         lines.push(`- ${toolLine(it.name, it.input, false)}${it.status === 'error' ? ' (failed)' : ''}${out ? ` -> ${out}` : ''}`)
       } else if (it.kind === 'screen' && it.status !== 'running') lines.push(`- ${it.label}${it.url ? ` (${it.url})` : ''}${it.status === 'error' ? ` (failed: ${oneLine(it.error || '', 120)})` : ''}`)

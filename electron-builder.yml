@@ -26,6 +26,9 @@ files:
 extraResources:
   - from: resources/remote
     to: remote
+  # The skills that ship with the app (the library reads them from resources/skills, next to the program).
+  - from: resources/skills
+    to: skills
 asar: true
 npmRebuild: false
 

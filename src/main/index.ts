@@ -553,6 +553,12 @@ function registerIpc(): void {
     decideMemory: (id: string, yes: boolean) => hub.decideMemory(String(id), !!yes),
     memoryCore: (chatId?: string | null) => hub.memoryCore(chatId ? String(chatId) : null),
     reviewMemory: (chatId: string) => hub.reviewMemory(String(chatId)),
+    skillText: async (name: string, which?: 'use' | 'proposed') => hub.skills.text(String(name), which === 'proposed' ? 'proposed' : 'use'),
+    skillSet: async (name: string, on: boolean) => hub.skills.setEnabled(String(name), !!on),
+    skillRemove: async (name: string) => hub.skills.remove(String(name)),
+    skillVersions: async (name: string) => hub.skills.versions(String(name)),
+    skillRestore: async (name: string, n: number) => hub.skills.restore(String(name), Number(n)),
+    skillProblems: async () => hub.skills.problemLines(),
 
     pickFolder: async () => {
       if (!win) return null

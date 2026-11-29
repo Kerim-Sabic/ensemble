@@ -862,6 +862,8 @@ export interface Bootstrap {
   folders: Folder[]
   states: AgentState[]
   memory: MemoryNote[]
+  /** The skills library (curated and learned). Absent in a build from before it. */
+  skills?: import('./skills').SkillInfo[]
   screens: ScreenState[]
   vault: VaultInfo | null
   env: {
@@ -917,6 +919,7 @@ export type HubEvent =
   | { type: 'item-delta'; chatId: string; accountId: string; id: string; text: string }
   | { type: 'task'; task: Task }
   | { type: 'memory'; notes: MemoryNote[] }
+  | { type: 'skills'; skills: import('./skills').SkillInfo[] }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'theme'; dark: boolean }
   | { type: 'focus-chat'; chatId: string; accountId?: string }
@@ -1190,6 +1193,13 @@ export interface EnsembleApi {
   decideMemory(id: string, yes: boolean): Promise<MemoryNote | null>
   memoryCore(chatId?: string | null): Promise<MemoryCore>
   reviewMemory(chatId: string): Promise<string>
+  /** The skills library: a skill's whole file (the one in use, or the proposal waiting for its check), switching one off or on, removing a learned one, its earlier versions and bringing one back. Each change also arrives as a `skills` event. */
+  skillText(name: string, which?: 'use' | 'proposed'): Promise<string | null>
+  skillSet(name: string, on: boolean): Promise<boolean>
+  skillRemove(name: string): Promise<boolean>
+  skillVersions(name: string): Promise<{ n: number; learned: string }[]>
+  skillRestore(name: string, n: number): Promise<boolean>
+  skillProblems(): Promise<string[]>
 
   /** Restarts Ensemble on the downloaded version. */
   installUpdate(): Promise<void>

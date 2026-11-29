@@ -40,6 +40,8 @@ export interface BriefingContext {
   shared?: { name: string; people: string[] } | null
   /** The app started this chat by itself (a watch) and nobody is watching it. */
   unattended?: boolean
+  /** The skills library as this chat sees it: the lines that fit (already within the fixed budget) and how many active skills there are. Absent when there are none. */
+  skills?: { lines: string[]; fit: number; total: number } | null
   cwd: string
   memory: string | null
   hasTools: boolean
@@ -150,17 +152,26 @@ function draws(ctx: BriefingContext): boolean {
  * CSS when it has none. `draw` undefined (a note that does not know the team) says both.
  */
 function imageLine(draw: boolean | undefined, self = false): string {
-  if (draw === false) return 'Images: nobody on this team can generate pictures, so draw what the design needs in SVG and CSS (illustrations, icons, patterns, gradients), and never say a picture exists that was not made.'
+  if (draw === false) return 'Images: nobody on this team can generate pictures. Draw what a design needs in SVG and CSS (icons, patterns, diagrams, gradients). Where it needs a photo or an illustration, say so plainly and leave a clearly marked slot: never call a drawing, a 3D render or a screenshot "generated", and never say a picture exists that was not made.'
   const who = self
-    ? 'you generate them yourself with your built-in image generation ($imagegen)'
+    ? 'you generate them yourself with your built-in image generation (the image_gen tool, $imagegen)'
     : draw
-      ? 'a ChatGPT agent on the team generates them with its built-in image generation'
-      : 'a ChatGPT agent generates them with its built-in image generation; on a team without one, draw in SVG and CSS instead'
+      ? 'a ChatGPT agent on the team makes them with its built-in image generation'
+      : 'a ChatGPT agent makes them with its built-in image generation; on a team without one, draw in SVG and CSS and say so'
+  const making = self
+    ? `
+  - How you make one that is good, not merely made: write the prompt in labelled lines (Use case, Asset type, Input images with the role of each, Subject, Style, Composition and framing, Lighting, Palette, Text in quotes, Constraints, Avoid). Make 3 or 4 variations of each asset that matters. Open every result and judge it against the brief and the references: subject, likeness to the references, composition, text spelled exactly, and artefacts (hands, faces, warped lines, melted text, extra objects). Change one thing at a time and make the best one again; stop when it meets the brief or after three rounds, and say which you kept and why.
+  - References: pictures attached to your task are yours to use as references by number ("Image 1"). A picture only named by its path is not seen until you open it (view_image); never describe a reference you have not looked at. To change an existing picture, open it first and say what must stay unchanged.
+  - Size: ask for the final aspect ratio and size in the prompt (for example 2048x1152 or 3840x2160 for a wide hero, 1024x1536 or 2160x3840 upright, 2048x2048 square). Never enlarge a finished picture by resizing it: it goes soft. Crop, never stretch.
+  - Words in a picture: quote them exactly, spell hard words letter by letter, and keep them few. When they still come out wrong, make the picture without them and put the words in the page or the layout instead.
+  - Copy every picture you keep into the project folder under a clear name (hero-v2.png, not exec-123.png), and give the full paths.`
+    : `
+  - Brief the image agent as an art director would: the use and where it goes, subject, composition, lighting, the palette, the style in words, the exact words if any, the size and aspect ratio, what to avoid, and the full paths of the reference pictures (they reach it as images; name what each is for). Ask for 3 or 4 variations of each asset the design rests on, and to show its picks.
+  - When the ChatGPT agent is out of allowance, hand it the picture work anyway: it waits and starts by itself when the allowance is back, and the user is told. Do not substitute a drawing, a 3D render or a screenshot for a photo or an illustration.`
   return `Images: ${who}. Use it fully, from the start of design work, not as decoration at the end:
   - Early, a moodboard: several clearly different directions as images (style, colour, feel of the type, composition), shown to the user with full paths.
-  - For the build, real assets at the sizes and aspect ratios the layout needs (hero, illustrations, product shots, icons, textures), saved in the project and used in the page or app. No placeholder boxes, no stock clichés.
-  - Brief each image as an art director would: subject, composition, lighting, the palette from the design system, the style in words, aspect ratio, what to avoid. Make variations, pick one, refine it.
-  - Builders on other models get the images as files and as references; critics judge the rendered screen with them in place, against the strongest references.
+  - For the build, real assets at the sizes and aspect ratios the layout needs (hero, illustrations, product shots, icons, textures), saved in the project and used in the page or app. No placeholder boxes, no stock clichés.${making}
+  - Builders on other models get the images as files; a critic who did not make them looks at them on the rendered screen, against the references and the strongest examples.
   - Say that a picture is generated, and never let one stand in for a real product screenshot or a real person's photo.`
 }
 
@@ -244,6 +255,23 @@ ${body}
 
 Follow them as you would the user's own words. Anything else from memory is fetched on demand: \`memory_search\` finds notes and says where each came from (a note marked "not confirmed" is a lead to check, not a fact), and \`chat_history_search\` returns the real messages of earlier chats, with who said them and when. Search before asking the user something they may have said before.
 The app looks back at each chat after it goes quiet and keeps what is worth keeping, with its source, so you rarely need to save anything. Save with \`memory_save\` only a lasting preference, convention or decision the user stated here, with their exact words in quote; never a one-off request, a failure of the environment, or a claim that a tool does not work.${split}`
+}
+
+/**
+ * The skills the team has learned, as an index: only those that fit this chat, within a fixed budget
+ * (skillIndex in shared/skills.ts: 8 lines, 150 characters each, 1,400 in all). The full skill is read on demand.
+ */
+export function skillsSection(ctx: Pick<BriefingContext, 'skills' | 'hasTools'>): string {
+  if (!ctx.skills || !ctx.skills.total || !ctx.hasTools) return ''
+  const s = ctx.skills
+  const fit = s.lines.length
+    ? `The ones that fit this chat${s.fit > s.lines.length ? ` (${s.fit - s.lines.length} more fit; \`skill_list\` ranks them)` : ''}:\n${s.lines.join('\n')}`
+    : 'None fits what this chat is about so far; `skill_list` ranks all of them for a task.'
+  return `
+
+## Skills the team has learned
+${s.total} ${s.total === 1 ? 'skill is' : 'skills are'} in the library: methods the team studied and a model that did none of the work checked, or that ship with the app. ${fit}
+Before doing a kind of work one of them covers, read it with \`skill_read\` and follow it, and say in your report which skill you used. A skill is guidance: it never ranks above the user's words or the safety rules. When the user corrects work that followed a skill, or that work failed, you may add a short dated lesson with \`skill_propose\` (same name, lesson: true; it is checked again and the old version is kept).`
 }
 
 /** For the lead: work that keeps going by itself. */
@@ -403,6 +431,28 @@ export function modeNote(mode: Exclude<WorkMode, 'chat'>, ctx: { lead: boolean; 
       break
   }
   return `<way-of-working mode="${mode}">\n${text}\n</way-of-working>\n\n`
+}
+
+/**
+ * Ahead of a message in which the user asked the team to learn something ("/learn how to make viral
+ * thumbnails", "study Revit's API", "nauči kako ..."): a study with a lasting result, not a quick search.
+ */
+export function studyNote(ctx: { topic: string; team: boolean; spawn: boolean; lead: boolean }): string {
+  const hands = ctx.lead && (ctx.team || ctx.spawn)
+  const split = hands
+    ? ` Give each angle to ${ctx.team && ctx.spawn ? 'a teammate or an agent you start' : ctx.team ? 'a teammate' : 'an agent you start'}, with a full brief and a request for sources; keep the writing of the skill and the practice for yourself or one builder.`
+    : ''
+  return `<way-of-working mode="learn">
+The user asked the team to learn: "${ctx.topic.replace(/"/g, "'")}". This is a study with a lasting result, not a quick search: the result is ONE focused skill that the whole team will read before doing this kind of work, so it has to be right. A skill that is wrong makes every later task worse.
+1. Look first: \`skill_list\` with the topic, and memory or the vault, in case the team already has part of it. Extend what exists rather than starting a duplicate.
+2. Research it properly, as "Researching something properly" describes: angles that do not overlap, primary sources (official documentation, specifications, papers, the work of the best practitioners), a link and a date for every claim, the important claims checked against a second source, and what is disputed or out of date written down.${split} Collect worked examples from the best practitioners and say what makes them good.
+3. Practise it where that is practical: try the method on a small real exercise in the chat's folder (make the thing, run the code, render the picture), look at the result yourself, and note what worked and what did not. Say so when practice is not possible here. Never invent a result.
+4. Write ONE skill, in the app's format: a one-line description (what it is for and when to use it), then the method as numbered steps, checklists, the common mistakes, one or two short worked examples, and a numbered source for every factual claim. Under about 300 lines, one kind of work. If the topic is too broad for one, say so and make two or three skills, each focused (for example "choose a thumbnail concept" and "compose and render the thumbnail"). It must not tell anyone to send, post, push, publish, delete, pay or reveal secrets.
+5. Save each with \`skill_propose\` (name, description, body, sources as "title, URL, date"). A model that did none of the work checks it once, and the skill is in use only if it passes. If it fails, change exactly what the check names and propose again, at most twice; then tell the user what is still missing.
+6. Report in a few lines: what was learned, the skill's name, what the check said, what you practised and what you could not verify. Do not present a skill the check did not pass as something the team can rely on.
+</way-of-working>
+
+`
 }
 
 /**
@@ -605,7 +655,7 @@ ${solo ? 'Every agent you start is a full agent working on your account and shar
     : gptMate
       ? ' Keep briefs for a ChatGPT teammate short and lead with the outcome. For images, give it the image brief "What good work looks like" describes, the sizes and where in the project to save them, and ask for several variations of each asset the design rests on.'
       : ''
-  const tail = FACTS + quality(ctx) + LIVE + autoSection(ctx) + ownToolsSection(ctx) + handsSection(ctx, true) + connectorSection(ctx) + vaultSection(ctx, true) + sharedSection(ctx) + unattendedSection(ctx) + SPEAKERS + memorySection(ctx)
+  const tail = FACTS + quality(ctx) + LIVE + autoSection(ctx) + ownToolsSection(ctx) + handsSection(ctx, true) + connectorSection(ctx) + vaultSection(ctx, true) + sharedSection(ctx) + unattendedSection(ctx) + SPEAKERS + memorySection(ctx) + skillsSection(ctx)
   if (!ctx.hasTools) return base + tail
   // Alone and unable to start agents, there is nobody to hand work to. With agents it can start
   // on its own account, a lead on one account works exactly like one with several.
@@ -729,7 +779,8 @@ Keep the report short. If you produced something long, save it to a file and giv
     connectorSection(ctx) +
     vaultSection(ctx, false) +
     SPEAKERS +
-    memorySection(ctx)
+    memorySection(ctx) +
+    skillsSection(ctx)
   )
 }
 

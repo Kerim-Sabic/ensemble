@@ -182,6 +182,65 @@ try {
     await idle(leadId)
     await new Promise((r) => setTimeout(r, 1000))
     log('circle.png exists:', fs.existsSync(path.join(work, 'circle.png')))
+  } else if (scenario === 'learn') {
+    // A real study on the lightest Claude model: /learn a small, practical topic. The lead must
+    // research it, propose one skill, and the independent check must decide on it.
+    const leadId = process.argv[3] || 'hello'
+    hub.updateSettings({ leadId })
+    hub.updateAccount(leadId, { model: 'haiku' })
+    const before = new Set(hub.skills.list().map((k) => k.name))
+    const chat = hub.createChat({ cwd: work })
+    hub.send({ chatId: chat.id, to: leadId, text: '/learn how to write a clear git commit message (keep the study small: three or four good sources)' })
+    // The study may hand parts to others and wait, so the lead going idle once proves nothing: it is done
+    // when a new skill has been checked (or failed its check) and the lead is quiet, or after 15 minutes.
+    const t1 = Date.now()
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 5000))
+      const fresh = hub.skills.list().filter((k) => !before.has(k.name))
+      const settled = fresh.length > 0 && fresh.every((k) => k.status !== 'proposed' || !!k.check)
+      const quiet = hub.openChat(chat.id).states.every((a) => a.phase === 'idle' || a.phase === 'error')
+      if ((settled && quiet) || Date.now() - t1 > 900000) break
+    }
+    const items = hub.openChat(chat.id).items[leadId] || []
+    const tools = items.flatMap((i) => (i.kind === 'tool' ? [i.name] : []))
+    const count = (re: RegExp): number => tools.filter((t) => re.test(t)).length
+    log('web searches', count(/^(WebSearch|web_search)$/), '| pages read', count(/^(WebFetch|web_fetch)$/), '| skill_propose calls', count(/skill_propose$/))
+    const made = hub.skills.list().filter((k) => !before.has(k.name))
+    for (const k of made) log('skill:', JSON.stringify({ name: k.name, status: (k as { status?: string }).status, origin: (k as { origin?: string }).origin, checked: (k as { checked?: string }).checked, sources: ((k as { sources?: unknown[] }).sources || []).length }))
+    for (const k of made) log('body starts:', JSON.stringify((hub.skills.text(k.name, 'proposed') || hub.skills.text(k.name) || '').slice(0, 600)))
+    const reply = [...items].reverse().find((i) => i.kind === 'assistant')
+    log('reply:', reply && 'text' in reply ? reply.text.slice(0, 700) : '(none)')
+  } else if (scenario === 'image-ref') {
+    // A Claude lead on its lightest model hands the ChatGPT teammate a picture task that names a
+    // reference picture by its path. The reference must reach the image agent as an image (Image 1),
+    // and the picture it makes must follow it. One picture, one variation, to keep it cheap.
+    const leadId = process.argv[3] || 'hello'
+    const gpt = hub.accounts.accounts.find((a) => a.provider === 'chatgpt')
+    if (!gpt) throw new Error('no chatgpt account')
+    hub.updateSettings({ leadId })
+    hub.updateAccount(leadId, { model: 'haiku' })
+    const ref = path.join(work, 'ref-room.png')
+    fs.copyFileSync(path.resolve('docs/screenshots/chat.png'), ref)
+    const out = path.join(work, 'ref-follow.png')
+    fs.rmSync(out, { force: true })
+    const chat = hub.createChat({ cwd: work })
+    const attached: string[] = []
+    const s = hub.session(chat, gpt) as unknown as { enqueue(p: { images?: string[] }): void }
+    const real = s.enqueue.bind(s)
+    s.enqueue = (p) => {
+      for (const i of p.images || []) attached.push(i)
+      real(p as never)
+    }
+    hub.send({
+      chatId: chat.id,
+      to: leadId,
+      text: `Hand ${gpt.name} exactly one task, with this brief word for word: "This is a quick check of picture references, so make ONE variation only. The picture ${ref} is a screenshot of a desktop app. Make a 1536x1024 flat, friendly illustration of that same screen: keep its layout (a left sidebar, a wide main area with a conversation, a message box at the bottom), redraw it as simple shapes with no readable text. Save it as ${out} and report its path and which reference you used." When the report comes back, tell me the path in one sentence. Do nothing else.`,
+    })
+    await until((ev) => ev.type === 'task' && (ev.task.status === 'done' || ev.task.status === 'failed'), 600000)
+    await idle(leadId)
+    await new Promise((r) => setTimeout(r, 1000))
+    log('reference attached to the image agent:', attached.length ? attached.join(', ') : 'NONE')
+    log('picture made where asked:', fs.existsSync(out), out)
   } else if (scenario === 'image-gpt') {
     // One ChatGPT agent, on its lightest model, makes one image for a small design brief
     // (ENSEMBLE_TEST_ONLY=chatgpt). Shows whether the file is made and whether it reaches the chat.

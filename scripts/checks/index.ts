@@ -20,6 +20,8 @@ import reach from './reach'
 import recall from './recall'
 import inboxui from './inboxui'
 import links from './links'
+import images from './images'
+import skills from './skills'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -41,4 +43,6 @@ export const CHECKS: [string, Checks][] = [
   ['memory with receipts', recall],
   ['watches and inbox in the window', inboxui],
   ['links in replies', links],
+  ['picture work', images],
+  ['skills the team has learned', skills],
 ]

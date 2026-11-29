@@ -136,6 +136,12 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'memory', doing: 'Forgetting', done: 'Forgot', target: '' }
       case 'chat_history_search':
         return { icon: 'memory', doing: 'Searching past chats', done: 'Searched past chats', target: oneLine(str(i.query), 60) }
+      case 'skill_list':
+        return { icon: 'note', doing: 'Looking through the skills', done: 'Looked through the skills', target: oneLine(str(i.query), 60) }
+      case 'skill_read':
+        return { icon: 'note', doing: 'Reading the skill', done: 'Read the skill', target: oneLine(str(i.name), 60) }
+      case 'skill_propose':
+        return { icon: 'note', doing: 'Proposing a skill', done: 'Proposed a skill', target: oneLine(str(i.name), 60) }
       case 'vault_search':
         return { icon: 'note', doing: 'Searching the vault', done: 'Searched the vault', target: oneLine(str(i.query), 60) }
       case 'vault_read':

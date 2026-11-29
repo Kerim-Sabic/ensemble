@@ -912,7 +912,57 @@ export class DemoRuntime implements AgentRuntime {
   }
 
   /** How a message sent in one of the ways of working plays out. */
+  /**
+   * A /learn run end to end: look at what the team has, research, practise on a small exercise, write one
+   * focused skill, propose it (the app's check decides), and report what the check said.
+   */
+  private async study(input: TurnInput): Promise<string> {
+    const topic = /The user asked the team to learn: "([^"]+)"/.exec(input.text)?.[1] || 'what the user asked'
+    const words = topic.toLowerCase().replace(/^(?:how to|how|to)\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w.length > 2).slice(0, 4)
+    const name = (words.length ? words : ['new', 'skill']).join('-').slice(0, 44)
+    const thumbs = /thumbnail/i.test(topic)
+    await this.think('A study, so the result has to last: look at what the team has, research with sources, practise once, then write one focused skill.', 800)
+    await this.say(`I'll study "${topic}" properly: what the team already has, the best primary sources, a small exercise to try it, and then one skill that a separate check has to pass.`)
+    const have = await this.call('skill_list', { query: topic })
+    await this.call('memory_search', { query: topic })
+    await this.tool('WebSearch', { query: `${topic} guide official documentation`, mode: 'standard' }, `1. ${thumbs ? 'YouTube Help: Add video thumbnails' : 'Official documentation'}
+2. ${thumbs ? 'MrBeast thumbnail breakdown, 2025' : 'A practitioner write-up'}
+3. ${thumbs ? 'Click-through study of 1,000 thumbnails, 2025' : 'A study of common mistakes'}`, 1100)
+    await this.tool('WebSearch', { query: `${topic} common mistakes worked examples`, mode: 'standard' }, 'Three worked examples found, with their dates.', 900)
+    await this.tool('Write', { file_path: path.join(this.o.cwd, `${name}-practice.md`), content: `# Practice: ${topic}
+
+One small exercise, tried and looked at.
+` }, `Wrote ${name}-practice.md`, 700)
+    await this.think('The exercise showed which steps hold up. Writing the skill now: steps, a checklist, the mistakes, and a numbered source for every claim.', 700)
+    const body = thumbs
+      ? '# Make a thumbnail that gets clicked\n\n## Steps\n1. Write the one-line promise the video makes, in under six words. The thumbnail shows that promise [1].\n2. Pick one subject and one emotion: a face with a clear expression, or one object. Two focal points compete [2].\n3. Make the picture 1280x720 (16:9), under 2 MB, as JPG, PNG or GIF [1].\n4. Keep text to three words or fewer, large enough to read in a phone feed; leave the lower right free for the duration badge [2].\n5. Use strong contrast between subject and background; shrink the picture to 150 px wide and check it still reads [3].\n6. Make two variants that differ in one thing (the text, the face, the colour) and keep the stronger.\n\n## Checklist\n- One subject, one emotion, three words at most\n- 1280x720, under 2 MB\n- Reads at 150 px wide\n- Nothing in the lower right corner\n\n## Mistakes\n- A busy background behind the text\n- Text that repeats the title word for word\n- A promise the video does not keep\n\n## Sources\n[1] YouTube Help, add video thumbnails, 2025\n[2] Thumbnail breakdown by a leading creator, 2025\n[3] Click-through study of 1,000 thumbnails, 2025'
+      : `# ${topic}\n\n## Steps\n1. State the outcome the work must reach and how it will be checked [1].\n2. Start from the official documentation, not from memory [1].\n3. Do the smallest real exercise first and look at the result [2].\n4. Compare against a worked example from a practitioner and note the difference [2].\n5. Write down what failed and why before the next attempt [3].\n\n## Mistakes\n- Skipping the check at the end\n- Trusting one source for an important claim\n\n## Sources\n[1] Official documentation, 2025\n[2] A practitioner write-up, 2025\n[3] A study of common mistakes, 2025`
+    const said = await this.call('skill_propose', {
+      name,
+      description: thumbs ? 'Make a video thumbnail that gets clicked: promise, one subject, size, text, contrast and a two-variant test.' : `A checked method for ${topic}: steps, a checklist and the common mistakes.`,
+      body,
+      sources: thumbs
+        ? ['YouTube Help: Add video thumbnails, https://support.google.com/youtube/answer/72431, 2025-11-20', 'Thumbnail breakdown by a leading creator, https://www.youtube.com/, 2025-10-02', 'Click-through study of 1,000 thumbnails, https://www.example.com/thumbnail-study, 2025-09-14']
+        : ['Official documentation, https://example.com/docs, 2025-11-01', 'A practitioner write-up, https://example.com/guide, 2025-10-12', 'A study of common mistakes, https://example.com/study, 2025-09-01'],
+    })
+    const passed = /check passed/i.test(said)
+    const text = passed
+      ? `Done. I studied **${topic}** and the team now has one skill for it: \`${name}\`.
+
+- **What I looked at:** ${/no skills yet|No skill fits/i.test(have) ? 'the team had nothing on this yet' : 'what the team already had'}, three sources (each with its date), and one small exercise in \`${name}-practice.md\`.
+- **What the check said:** it passed. A model that did none of the work checked the sources, the steps, focus and safety.
+- **Not verified:** the demo cannot open the links; a real run reads them.
+
+The skill is under What I learned, where it can be read, turned off or removed.`
+      : `I studied **${topic}**, but the check did not pass, so \`${name}\` is not in use yet.
+
+${said}`
+    await this.say(text)
+    return text
+  }
+
   private async modeTurn(mode: string, input: TurnInput): Promise<string | null> {
+    if (mode === 'learn') return this.study(input)
     if (mode === 'ultra' || mode === 'gocrazy') return this.ultraStart(mode === 'gocrazy', input)
     if (mode === 'quick') {
       const text =

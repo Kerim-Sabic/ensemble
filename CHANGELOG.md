@@ -2,6 +2,13 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 4.1.0 (2026-11-29)
+
+### New
+
+- **Tell the team to learn, and it really does.** Type `/learn` and a topic, or say "learn how to…", "study…" or "nauči…". The team researches it from good sources, tries the method where it can, and writes what it learned as one focused skill. A model that did none of the study checks every claim against the sources before the skill is used; a skill that fails the check waits, with what to fix. From then on the team reads that skill before doing that kind of work, and each skill counts how often it was used and how the work turned out. "What I learned" has a Skills section where you read, turn off or remove them. Earlier versions are kept.
+- **Better pictures.** A picture task now carries the reference pictures its brief names as real images, numbered, so the image agent can match them; before, it only got their file paths in words and never saw them. Picture work waits for an account that can make pictures instead of moving to one that would draw it. The image agent works as an art director: 3 or 4 variations of each asset that matters, each judged against the brief and the references, one change at a time, at the final size from the start (never enlarged afterwards). This method ships as the team's first built-in skill, "image-direction".
+
 ## 4.0.1 (2026-11-29)
 
 ### Fixed

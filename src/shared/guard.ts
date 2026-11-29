@@ -177,9 +177,12 @@ const TEAM: Record<string, ToolClass> = {
   memory_search: 'private',
   vault_search: 'private',
   vault_read: 'private',
+  skill_list: 'private',
+  skill_read: 'private',
   shared_memory_search: 'untrusted',
   memory_save: 'store',
   vault_save: 'store',
+  skill_propose: 'store',
   memory_delete: 'outward',
   goal_set: 'persist',
   loop_start: 'persist',
@@ -241,7 +244,7 @@ export function sortTool(tool: string, input: unknown, w: Where): Sorted {
   return { cls: 'unknown', summary: `Use the tool ${short(tool, 60)}` }
 }
 
-const STORE_OF = (name: string): string => (name.startsWith('vault') ? 'the vault' : name.startsWith('memory') ? "the team's memory" : 'earlier chats')
+const STORE_OF = (name: string): string => (name.startsWith('vault') ? 'the vault' : name.startsWith('memory') ? "the team's memory" : name.startsWith('skill') ? "the team's skills" : 'earlier chats')
 
 function sortTeam(name: string, i: Record<string, unknown>): Sorted {
   if (name === 'browser') {
@@ -266,6 +269,8 @@ function sortTeam(name: string, i: Record<string, unknown>): Sorted {
       return { cls, summary: `Save to the team's memory: "${short(i.title, 60)}"`, dest: 'memory' }
     case 'memory_delete':
       return { cls, summary: `Delete a note from the team's memory (${short(i.id, 30)})`, dest: 'memory' }
+    case 'skill_propose':
+      return { cls, summary: `Save a skill the team will use: "${short(i.name, 60)}"`, dest: "the team's skills" }
     case 'vault_save':
       return { cls, summary: `Write to the vault: ${short(i.path, 70)}`, dest: 'the vault' }
     case 'goal_set':
@@ -278,6 +283,8 @@ function sortTeam(name: string, i: Record<string, unknown>): Sorted {
     case 'memory_search':
     case 'vault_search':
     case 'vault_read':
+    case 'skill_list':
+    case 'skill_read':
       // The vault, memory and earlier chats are the user's own, and they also hold what other people
       // wrote: clipped pages, imported material, quotes from the web. So reading them makes the run
       // both one that holds private data and one that has read untrusted content.

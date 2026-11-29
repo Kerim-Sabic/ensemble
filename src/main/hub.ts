@@ -42,6 +42,7 @@ import {
   type SetupStatus,
   type VaultNote,
 } from '@shared/types'
+import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
@@ -55,6 +56,7 @@ import { describeTool } from '@shared/tools'
 import { handoverLine } from '@shared/failover'
 import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
 import { familyOf, kindLabel, kindOf, Learning, type Verdict } from './learning'
+import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
 import { Guard, shellSandboxed } from './guard'
 import { watchSource, type PickAccount } from '@shared/guard'
@@ -64,6 +66,7 @@ import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } fro
 import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
 import { AccountManager } from './accounts'
 import { MemoryStore, demoNotes, scrubFiles, scrubItems } from './memory'
+import { SkillLibrary } from './skills'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
@@ -75,7 +78,7 @@ import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
 import type { AgentRuntime, RuntimeEvent, TeamTool } from './providers/types'
-import { ENHANCE_SYSTEM, leadBriefing, memberBriefing, modeNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
+import { ENHANCE_SYSTEM, leadBriefing, memberBriefing, modeNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import type { HandsDrivers } from './hands/types'
 import { Vault, detectVaults } from './vault'
@@ -255,6 +258,8 @@ export class Hub implements SessionHost {
   settings: Settings
   accounts: AccountManager
   memory: MemoryStore
+  /** The skills library: what the team studied and checked, and what ships with the app. */
+  skills: SkillLibrary
   /** Memory with receipts: the look back that fills memory, and search over every chat's own words. */
   reviewer!: MemoryReview
   history!: Recall
@@ -389,6 +394,14 @@ export class Hub implements SessionHost {
       leadId: () => this.settings?.leadId ?? null,
     })
     this.memory = new MemoryStore(this.dataDir, (ev) => this.emit(ev))
+    this.skills = new SkillLibrary({
+      curatedDir: this.curatedSkills(),
+      dataDir: this.dataDir,
+      demo: !!host.demo,
+      emit: (ev) => this.emit(ev),
+      // The check is a model that knows nothing of the chat (never the lead's own session), on the route the goal checker uses.
+      judge: async (system, prompt) => ({ text: await this.askLight(system, prompt, { model: 'sonnet', timeoutMs: 120_000 }), by: 'Independent check' }),
+    })
     this.history = new Recall({
       dataDir: this.dataDir,
       chats: () => [...this.chats.values()],
@@ -602,6 +615,8 @@ export class Hub implements SessionHost {
       for (const n of demoNotes(chat?.cwd || null, chat?.id, chat?.title)) this.memory.save(n, n.source?.by || 'review')
       this.memory.save({ title: 'Tone', body: 'Plain words, no jargon, sentence case.', kind: 'preference', trust: 'legacy', source: { by: 'you', at: Date.now() - 20 * 86_400_000 } }, 'you')
     }
+    // The demo team has skills to show in each state (the trial, or a screenshot run that asks for it).
+    if (this.host.demo && (this.host.trial || process.env.ENSEMBLE_DEMO_SKILLS === '1')) this.skills.seedDemo()
     // The first start on a new version: once the accounts are known, chats that were already under way adopt it.
     // A start the app's own "restart to update" caused (and only that, never an ordinary quit) picks up
     // the work it cut. The version is saved once that is done, so a start cut short tries again.
@@ -660,7 +675,16 @@ export class Hub implements SessionHost {
     // A goal found met by a fresh pair of eyes is evidence for the tasks finished in the round it judged.
     if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'met') {
       const goal = this.chats.get(ev.chatId)?.goal
-      if (goal) this.learning.goalMet(goal, this.tasksOf(ev.chatId))
+      if (goal) {
+        this.learning.goalMet(goal, this.tasksOf(ev.chatId))
+        // Skills read in this goal's work: a fresh checker's yes is proof of success, once for each read.
+        if (goal.check === 'fresh') this.skills?.settle({ chatId: ev.chatId, since: goal.createdAt, kind: 'good' })
+      }
+    }
+    // A goal that ran out of rounds without being met is a failure for the skills read in it.
+    if (ev.type === 'item' && ev.item.kind === 'auto' && ev.item.of === 'goal' && ev.item.event === 'stopped' && /^Goal stopped before it was met/.test(ev.item.title || '')) {
+      const goal = this.chats.get(ev.chatId)?.goal
+      if (goal) this.skills?.settle({ chatId: ev.chatId, since: goal.createdAt, kind: 'bad' })
     }
   }
 
@@ -695,6 +719,7 @@ export class Hub implements SessionHost {
       capacity: this.capacity(),
       states: [...this.sessions.values()].map((s) => ({ ...s.state })),
       memory: this.memory.notes,
+      skills: this.skills.list(),
       screens: this.hands.states(),
       vault: this.vaultInfo(),
       env: {
@@ -1484,6 +1509,8 @@ export class Hub implements SessionHost {
       project: this.projectOf(chat),
       shared: this.rooms.shared(chat.id),
       unattended: this.guard.unattended(chat),
+      // The skills that fit what this chat is about (its title, the user's last words and its folder), within the fixed budget.
+      skills: this.skills.count() ? this.skills.index(`${this.aboutOf(chat)}\n${chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' ')}`) : null,
       cwd: chat.cwd,
       // Private notes are not loaded into a shared project: it has a memory of its own.
       memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }) : null,
@@ -1505,6 +1532,13 @@ export class Hub implements SessionHost {
         : null,
     }
     return lead?.id === account.id ? leadBriefing(ctx) : memberBriefing(ctx)
+  }
+
+  /** The skills that ship with the app: next to the program when installed, in the project's resources folder when run from source. */
+  private curatedSkills(): string | null {
+    const res = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+    const places = [res ? path.join(res, 'skills') : '', path.join(process.cwd(), 'resources', 'skills')].filter(Boolean)
+    return places.find((p) => exists(p)) || null
   }
 
   /** The briefing an account would start with in a chat, for inspection. */
@@ -2168,6 +2202,14 @@ export class Hub implements SessionHost {
       this.emit({ type: 'toast', level: 'info', text: on ? 'Ultra is on for this chat: the strongest models at full effort. Uses allowance very fast.' : 'Ultra is off for this chat.' })
       return
     }
+    // A study: "/learn <topic>", or plain words that ask the team to learn something. The message goes to the agent
+    // as the user wrote it, with a note on how to study ahead of it. Plain words are the user's own: never read out of an
+    // agent's Live answers control, and never in a run nobody is watching (text a page wrote could start a study).
+    let studying: string | null = null
+    if (cmd?.kind === 'learn') {
+      studying = cmd.topic
+      text = `Learn ${cmd.topic}`
+    } else if (!cmd && !words && !chat.watchId && !goalIn && !loopIn) studying = learnIntent(text)
     if (cmd?.kind === 'goal') {
       goalIn = { ...goalIn, text: cmd.text }
       text = cmd.text
@@ -2179,6 +2221,9 @@ export class Hub implements SessionHost {
       text = cmd.text
     } else if (!words && /^\/(gocrazy|go-crazy)\s*$/i.test(text) && !attachments.length) {
       this.emit({ type: 'toast', level: 'info', text: chat.ultra ? 'Type /gocrazy and what you want, for example: /gocrazy design the landing page' : GOCRAZY_NEEDS_ULTRA })
+      return
+    } else if (!words && /^\/learn\s*$/i.test(text) && !attachments.length) {
+      this.emit({ type: 'toast', level: 'info', text: 'Type /learn and what the team should learn, for example: /learn how to make viral thumbnails' })
       return
     } else if (!words && /^\/(goal|loop)\s*$/i.test(text) && !attachments.length) {
       // The bare command: say where things stand, or how it is used.
@@ -2245,6 +2290,8 @@ export class Hub implements SessionHost {
       this.touch(chat, text)
       return
     }
+    // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
+    if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     session.add(item)
     // Ultra and Go crazy raise the chat's agent cap for as long as the lead works that way.
     // A quick question in the middle of a run does not cut the room its agents have.
@@ -2272,6 +2319,7 @@ export class Hub implements SessionHost {
           mates: ultra && toLead ? this.branchMates(chat, true).map((a) => a.name) : undefined,
         }) + body
     }
+    if (studying) body = studyNote({ topic: topicLine(studying), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, lead: toLead }) + body
     // A goal set in Ultra or Go crazy keeps that way of working for every round (Goal.mode).
     if (goalIn && toLead) body = this.auto.setGoal(chat, { ...goalIn, text: goalIn.text?.trim() || text + files, mode: mode === 'ultra' || mode === 'gocrazy' ? mode : undefined }).intro + body
     // A goal that was waiting on the user has its answer now.
@@ -2873,7 +2921,9 @@ export class Hub implements SessionHost {
     // A started agent moves itself instead, when its turn starts.
     const until = !to.spawned && this.settings.handover ? this.accounts.limitedUntil(to.id) : null
     let newOwner = false
-    const next = until && (task.moves || 0) < MAX_MOVES ? this.pick(chat, { exclude: [to.id, task.from], provider: to.provider }) || this.pick(chat, { exclude: [to.id, task.from] }) : null
+    // Picture work stays with an account that can make pictures: on another provider it would come back drawn, not made.
+    const pictures = to.provider === 'chatgpt' && (task.kind || kindOf(task.title, task.brief)) === 'media'
+    const next = until && (task.moves || 0) < MAX_MOVES ? this.pick(chat, { exclude: [to.id, task.from], provider: to.provider }) || (pictures ? null : this.pick(chat, { exclude: [to.id, task.from] })) : null
     if (until && next) {
       task.movedFrom = to.id
       task.moves = (task.moves || 0) + 1
@@ -2916,14 +2966,34 @@ export class Hub implements SessionHost {
     const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'task', text: task.brief, taskId: task.id, title: task.title, queued: target.busy }
     target.add(item)
     const pre = this.takeWaiting(chat, to)
+    // A ChatGPT agent makes pictures from what it can see: the pictures the brief names go with it as
+    // images, so its image tool can use them as references. Named by path alone, they were never looked at.
+    const refs = to.provider === 'chatgpt' ? this.picturesFor(`${task.brief}\n${reports}`) : []
+    const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${this.boardHint(chat)}`,
+      text: `${pre.text}${note ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${this.boardHint(chat)}`,
+      images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
       taskId: task.id,
       run: run && (run.model || run.effort) ? run : undefined,
     })
+  }
+
+  /** The pictures a text names that are really there and small enough to send: at most 8, 20 MB each. */
+  picturesFor(text: string): string[] {
+    const out: string[] = []
+    for (const p of picturePathsIn(text, 12)) {
+      try {
+        const st = fs.statSync(p)
+        if (st.isFile() && st.size > 0 && st.size <= 20 * 1024 * 1024) out.push(p)
+      } catch {
+        /* not there: the brief's words still say what was meant */
+      }
+      if (out.length >= 8) break
+    }
+    return out
   }
 
   // ----- keeping team talk cheap -----
@@ -3277,7 +3347,15 @@ export class Hub implements SessionHost {
           this.learning.outcome(session.state.model, true, task)
           // Finishing is not evidence of good work: a test or build its own work ran (from the trace) is.
           const ranOn = session.state.model
-          void this.evidence(chat.id, { kind: 'task', taskId: task.id }).then((e) => this.learning.proveFrom(ranOn, task, e), () => {})
+          void this.evidence(chat.id, { kind: 'task', taskId: task.id }).then(
+            (e) => {
+              const proof = this.learning.proveFrom(ranOn, task, e)
+              // Skills this agent read while on the task get the outcome: tests passed or an independent review said yes, or a run failed.
+              const kind = proof === 'fail' ? 'bad' : proof === 'pass' || e.reviewed.some((r) => r.ok && !r.earlier) ? 'good' : null
+              if (kind) this.skills.settle({ chatId: chat.id, accountId: task.to, since: task.startedAt || task.createdAt, kind })
+            },
+            () => {},
+          )
         } else if (ev.status === 'error' && ev.reason === 'other' && !DIED.test(ev.error || '') && this.learning.workFailure(ev.error)) this.learning.outcome(session.state.model, false, task)
         if (ev.status === 'done' && this.outFrom(chat, session.account).length) {
           // They handed parts of this to agents of their own and stopped to wait for them. The
@@ -3427,7 +3505,9 @@ export class Hub implements SessionHost {
     const auto = this.settings.handover
     if (auto ? (task.moves || 0) >= MAX_MOVES : !!task.movedFrom) return false
     if (auto && from.spawned) return this.rehomeTask(task, from, pending)
-    const next = this.pick(chat, { exclude: [from.id, task.from], provider: from.provider }) || (auto ? this.pick(chat, { exclude: [from.id, task.from] }) : null)
+    // Picture work waits for an account that can make pictures rather than going to one that cannot.
+    const pictures = from.provider === 'chatgpt' && (task.kind || kindOf(task.title, task.brief)) === 'media'
+    const next = this.pick(chat, { exclude: [from.id, task.from], provider: from.provider }) || (auto && !pictures ? this.pick(chat, { exclude: [from.id, task.from] }) : null)
     if (!next) return false
     const memory = this.memoryOf(chat, from, 2500)
     task.movedFrom = from.id
@@ -4952,6 +5032,34 @@ export class Hub implements SessionHost {
         },
       })
     }
+    // The skills library: what the team studied and a model that did none of the work checked.
+    tools.push(
+      {
+        name: 'skill_list',
+        description: 'List the skills the team has learned and checked, one line each, ranked for a task when you give one. Look here before doing a kind of work the team may have studied.',
+        schema: { query: z.string().optional().describe('The task or topic to rank the skills for') },
+        run: async (a) => this.skills.listText(a.query ? String(a.query) : undefined),
+      },
+      {
+        name: 'skill_read',
+        description: 'Read one skill in full: the method the team learned for a kind of work, with its sources. Read the matching one before you start that kind of work, follow it, and say in your report which skill you used.',
+        schema: { name: z.string().describe('The skill name from skill_list or your briefing') },
+        run: async (a) => this.skills.read(String(a.name || '').trim(), { chatId: chat.id, accountId: me.id }) || `No skill in use is called "${String(a.name)}". skill_list shows the ones there are.`,
+      },
+      {
+        name: 'skill_propose',
+        description:
+          'Save a skill the team studied, or a short dated lesson added to one, as a proposal. A model that did none of the work then checks it once, and it is in use only if it passes; if it fails you are told exactly what to fix. One skill is one kind of work, under about 300 lines: numbered steps, checklists, mistakes to avoid, one or two short examples, and a numbered source for every claim. It must not tell anyone to send, post, push, publish, delete, pay or reveal secrets. Calling it again with the same name replaces the proposal; an accepted skill keeps its earlier versions.',
+        schema: {
+          name: z.string().describe('Lower-case words joined by hyphens, for example make-viral-thumbnails'),
+          description: z.string().describe('One line: what the skill is for and when to use it'),
+          body: z.string().describe('The method in Markdown, without frontmatter'),
+          sources: z.array(z.string()).describe('Each source as "title, URL, date"'),
+          lesson: z.boolean().optional().describe('true when this adds a dated lesson to a skill already in use'),
+        },
+        run: async (a) => this.skills.propose({ name: String(a.name || ''), description: String(a.description || ''), body: String(a.body || ''), sources: Array.isArray(a.sources) ? a.sources.map(String) : [], lesson: !!a.lesson }),
+      },
+    )
     const vault = this.vault?.exists ? this.vault : null
     if (vault) {
       tools.push(
