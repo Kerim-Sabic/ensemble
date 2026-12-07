@@ -102,7 +102,7 @@ class FakePc implements SandboxHost {
     if (args[0] === '--import') {
       // Half way: registered, its disk on the drive, the import still running.
       this.guests.add(args[1])
-      this.files.set(norm(path.join(args[2], 'ext4.vhdx')), 'x'.repeat(64))
+      this.files.set(norm(path.win32.join(args[2], 'ext4.vhdx')), 'x'.repeat(64))
       if (this.hang === 'import') {
         await this.waitForStop(options.signal)
         return no('stopped', null)

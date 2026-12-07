@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createCortexImportService } from '../ipc'
 import type { CortexImportEvent } from '../ipc-types'
 import { previewImport } from '../preview'
-import { makeVault, put, rmrf, snapshot, tmpDir } from './fixtures'
+import { makeVault, put, rmrf, snapshot, tmpDir, vaultNotes } from './fixtures'
 
 const made: string[] = []
 let src = ''
@@ -38,7 +38,7 @@ describe('preview metrics for the UI', () => {
     const svc = createCortexImportService({ emit: () => undefined })
     const p = await svc.preview(src)
     expect(Object.keys(p).sort()).toEqual(['attachments', 'attention', 'bases', 'bytes', 'canvases', 'largeNotes', 'largestBytes', 'links', 'name', 'notes', 'orphans', 'path', 'scannedMs', 'tags', 'unresolvedLinks', 'unresolvedTargets'])
-    expect(p.notes).toBe(20)
+    expect(p.notes).toBe(vaultNotes(src))
     expect(p.bases).toBe(1)
     expect(p.unresolvedLinks).toBe(1)
     const kinds = p.attention.map((a) => a.kind)
@@ -70,7 +70,7 @@ describe('start, events, result', () => {
     const r = svc.result(id)
     expect(r).not.toBeNull()
     expect(r).toMatchObject({ id, destination: path.resolve(dest), sourceUntouched: true, linksRewritten: 0 })
-    expect(r!.notes).toEqual({ total: 20, copied: 20, checked: 20 })
+    expect(r!.notes).toEqual({ total: vaultNotes(src), copied: vaultNotes(src), checked: vaultNotes(src) })
     expect(r!.attachments.total).toBe(r!.attachments.checked)
     expect(r!.attachments.total).toBe(5) // pic.png, next-to-note.png, empty.png, doc.pdf, clip.mp3 (same as the preview)
     expect(r!.linksKept).toBeGreaterThan(30)
@@ -118,7 +118,7 @@ describe('start, events, result', () => {
     const b = svc2.start(src, dest)
     await svc2.whenDone(b.id)
     expect(events2.at(-1)?.phase).toBe('done')
-    expect(svc2.result(b.id)?.notes.total).toBe(20)
+    expect(svc2.result(b.id)?.notes.total).toBe(vaultNotes(src))
   })
 
   it('refuses a library inside the vault immediately, with a reason', () => {

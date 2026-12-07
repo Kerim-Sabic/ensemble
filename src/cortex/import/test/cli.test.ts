@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { main } from '../cli'
-import { makeVault, rmrf, tmpDir } from './fixtures'
+import { makeVault, rmrf, tmpDir, vaultNotes } from './fixtures'
 
 const made: string[] = []
 afterAll(() => made.forEach(rmrf))
@@ -47,7 +47,7 @@ describe('cortex-import CLI', () => {
   it('preview, run, verify, update', async () => {
     const p = await cli('preview', src, '--json')
     expect(p.code).toBe(0)
-    expect(JSON.parse(p.out).counts.notes).toBe(20)
+    expect(JSON.parse(p.out).counts.notes).toBe(vaultNotes(src))
 
     const run = await cli('run', src, dest)
     expect(run.code, run.err + run.out).toBe(0)

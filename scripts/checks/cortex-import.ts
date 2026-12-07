@@ -5,7 +5,7 @@ import type { Ctx } from './ctx'
 import { cortexImportApi } from '../../src/main/cortex-import'
 import type { CortexImportEvent } from '../../src/shared/cortex-import-types'
 import type { VaultCandidate } from '../../src/cortex/import/types'
-import { makeVault, put, rmrf, snapshot, tmpDir } from '../../src/cortex/import/test/fixtures'
+import { makeVault, put, rmrf, snapshot, tmpDir, vaultNotes } from '../../src/cortex/import/test/fixtures'
 
 // Bring your knowledge to Cortex, main-process side: the IPC contract, cancel and resume, the refusal
 // rules, the "should we ask?" signal, and what gets recorded when a transfer verifies.
@@ -29,6 +29,8 @@ export default async function checks(c: Ctx): Promise<void> {
   const vaults: VaultCandidate[] = []
   const src = dir('ci-src')
   makeVault(src)
+  // 20 on NTFS and Linux; 19 on a Mac, whose file system keeps one name for the two Unicode forms of "café.md".
+  const NOTES = vaultNotes(src)
   const home = dir('ci-home')
   const api = cortexImportApi({
     settings: () => settings as never,
@@ -50,7 +52,7 @@ export default async function checks(c: Ctx): Promise<void> {
   vaults.push({ path: src, name: path.basename(src), exists: true, source: 'registry', lastOpened: new Date(when).toISOString(), open: true }, { path: path.join(home, 'Gone'), name: 'Gone', exists: false, source: 'registry' })
   same('cortex import: detect lists only vaults that exist, with milliseconds', await api.cortexImportDetect(), [{ path: src, name: path.basename(src), lastOpened: when, open: true }])
   const pv = await api.cortexImportPreview(src)
-  check('cortex import: preview has the fields the window reads', ['path', 'name', 'notes', 'attachments', 'bytes', 'links', 'unresolvedLinks', 'unresolvedTargets', 'orphans', 'largeNotes', 'largestBytes', 'bases', 'canvases', 'tags', 'attention', 'scannedMs'].every((k) => k in pv) && pv.notes === 20 && pv.bases === 1 && pv.canvases === 1 && pv.unresolvedLinks === 1, JSON.stringify(pv).slice(0, 300))
+  check('cortex import: preview has the fields the window reads', ['path', 'name', 'notes', 'attachments', 'bytes', 'links', 'unresolvedLinks', 'unresolvedTargets', 'orphans', 'largeNotes', 'largestBytes', 'bases', 'canvases', 'tags', 'attention', 'scannedMs'].every((k) => k in pv) && pv.notes === NOTES && pv.bases === 1 && pv.canvases === 1 && pv.unresolvedLinks === 1, JSON.stringify(pv).slice(0, 300))
   let missing = ''
   await api.cortexImportPreview(path.join(src, 'nope')).catch((e: Error) => (missing = e.message))
   check('cortex import: a preview of a folder that is not there is refused', /does not exist/.test(missing), missing)
@@ -79,10 +81,10 @@ export default async function checks(c: Ctx): Promise<void> {
   const res = api.cortexImportResult(id)!
   const evs = sent.filter((s) => s.payload.id === id).map((s) => s.payload)
   check('cortex import: progress events go out on cortex:import in phase order and end with done', sent.every((s) => s.channel === 'cortex:import') && evs[0].phase === 'read' && evs.at(-1)?.phase === 'done' && ['copy', 'check', 'links'].every((p) => evs.some((e) => e.phase === p)), [...new Set(evs.map((e) => e.phase))].join(','))
-  check('cortex import: the result says everything came over, was read back, and the vault is untouched', res.notes.total === 20 && res.notes.checked === 20 && res.notes.copied === 20 && res.attachments.checked === res.attachments.total && res.attachments.total === 5 && res.linksRewritten === 0 && res.sourceUntouched && res.linksKept > 30 && fs.existsSync(res.reportPath), JSON.stringify(res))
+  check('cortex import: the result says everything came over, was read back, and the vault is untouched', res.notes.total === NOTES && res.notes.checked === NOTES && res.notes.copied === NOTES && res.attachments.checked === res.attachments.total && res.attachments.total === 5 && res.linksRewritten === 0 && res.sourceUntouched && res.linksKept > 30 && fs.existsSync(res.reportPath), JSON.stringify(res))
   same('cortex import: the vault is byte for byte and time for time as it was', snapshot(src), before)
   const libs = (await api.cortexImportLibraries())
-  check('cortex import: a finished, verified transfer is recorded as a Cortex library', libs.length === 1 && libs[0].path === path.resolve(dest) && libs[0].source === path.resolve(src) && libs[0].notes === 20 && libs[0].verifiedAt >= libs[0].importedAt, JSON.stringify(libs))
+  check('cortex import: a finished, verified transfer is recorded as a Cortex library', libs.length === 1 && libs[0].path === path.resolve(dest) && libs[0].source === path.resolve(src) && libs[0].notes === NOTES && libs[0].verifiedAt >= libs[0].importedAt, JSON.stringify(libs))
   same('cortex import: the team vault path is not switched', settings.vaultPath, vaultPathBefore)
   check('cortex import: the recorded library stops the ask for that vault', !(await api.cortexImportAsk()).vaults.some((v) => v.path === src))
   const rep = await api.cortexImportReport(dest)
@@ -101,7 +103,7 @@ export default async function checks(c: Ctx): Promise<void> {
   const up = await api.cortexImportUpdate(src, dest)
   await until(c, () => !!api.cortexImportResult(up.id), 'the update to finish')
   const ur = api.cortexImportResult(up.id)!
-  check('cortex import: an update copies only what changed and the library verifies again', ur.notes.copied === 2 && ur.notes.total === 21 && (await api.cortexImportVerify(src, dest)).ok)
+  check('cortex import: an update copies only what changed and the library verifies again', ur.notes.copied === 2 && ur.notes.total === NOTES + 1 && (await api.cortexImportVerify(src, dest)).ok)
   check('cortex import: the library record is refreshed, not duplicated', (await api.cortexImportLibraries()).length === 1)
   fs.appendFileSync(path.join(dest, 'Home.md'), 'damage')
   const dmg = await api.cortexImportVerify(src, dest)

@@ -92,6 +92,9 @@
       "@swc/core",
       "@openai/codex",
       "@anthropic-ai/claude-agent-sdk"
-    ]
+    ],
+    "overrides": {
+      "cross-spawn": "^7.1.2"
+    }
   }
 }

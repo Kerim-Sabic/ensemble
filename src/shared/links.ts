@@ -53,16 +53,21 @@ export function localTarget(href: string, cwd?: string | null): { path: string; 
 
 /**
  * The pictures a brief names by full path, in the order it names them, each once: a reference photo,
- * a screenshot to reproduce, an earlier version to improve. Drive paths (either slash), /C:/ and
- * file: links; a path may contain spaces. The caller checks that each file is there.
+ * a screenshot to reproduce, an earlier version to improve. Windows drive paths (either slash), /C:/,
+ * full paths on a Mac or Linux (/Users/…, /home/…) and file: links; a path may contain spaces. The
+ * caller checks that each file is there.
  */
 export function picturePathsIn(text: string, max = 8): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   // A Windows path has no colon after its drive and no line break: that keeps one path from running into the next.
-  const re = /(?:file:\/\/\/?)?\/?(?<!\w)([A-Za-z]:[\\/][^\n"'`<>|*?()[\]:]*?\.(?:png|jpe?g|webp|gif|bmp))(?!\w|\.\w)/gi
+  const windows = /(?:file:\/\/\/?)?\/?(?<!\w)([A-Za-z]:[\\/][^\n"'`<>|*?()[\]:]*?\.(?:png|jpe?g|webp|gif|bmp))(?!\w|\.\w)/
+  // A path from the root on a Mac or Linux: it starts a word (so the slashes inside a web address or
+  // "and/or" do not count), or follows file://.
+  const posix = /(?:(?<=file:\/\/)|(?<![\w/.:~\\]))(\/[^\n"'`<>|*?()[\]:\\]*?\.(?:png|jpe?g|webp|gif|bmp))(?!\w|\.\w)/
+  const re = new RegExp(`${windows.source}|${posix.source}`, 'gi')
   for (const m of String(text || '').matchAll(re)) {
-    let p = m[1]
+    let p = m[1] ?? m[2]
     try {
       p = decodeURIComponent(p)
     } catch {

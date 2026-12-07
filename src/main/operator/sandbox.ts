@@ -20,6 +20,11 @@ import path from 'node:path'
 import { COMPUTER_ERRORS, OPERATOR_COMPUTER_NEEDED_BYTES, STEP_WORDS, gb, type OperatorComputerErrorCode, type OperatorComputerStatus, type OperatorComputerStep } from '../../shared/operator-computer'
 import { BROWSER_PROBE, GUEST_DOWNLOADS, GUEST_FIREWALL, GUEST_PATHS, GUEST_PROGRAM, GUEST_PROVISION, IMAGE_CONTEXT, containerArgs } from './sandbox-guest'
 
+// The Operator's computer exists on Windows only (WSL 2). Its own locations (the install folder, wsl.exe, the
+// disk, the downloads) are Windows paths whatever system this code is read or checked on, so they are
+// joined and compared by Windows rules. Plain `path` is used only where this machine's files are walked.
+const win = path.win32
+
 export interface OperatorSandbox {
   /** True once the guest and both containers are up. */
   ready(): boolean
@@ -44,7 +49,7 @@ export interface OperatorSandbox {
 }
 
 export function defaultInstallRoot(dataDir: string, driveExists: (letter: string) => boolean): string {
-  return driveExists('D') ? 'D:/Ensemble/operator-computer' : path.join(dataDir, 'computer')
+  return driveExists('D') ? 'D:/Ensemble/operator-computer' : win.join(dataDir, 'computer')
 }
 
 function safeExists(target: string): boolean {
@@ -69,7 +74,7 @@ export const GUEST_NAME = /^ensemble-operator-[a-f0-9]{12}$/
 
 /** The guest's name: one per install folder, so a second profile on this PC shares the computer instead of making another. */
 export function guestName(installRoot: string): string {
-  return `ensemble-operator-${createHash('sha256').update(path.resolve(installRoot).toLowerCase()).digest('hex').slice(0, 12)}`
+  return `ensemble-operator-${createHash('sha256').update(win.resolve(installRoot).toLowerCase()).digest('hex').slice(0, 12)}`
 }
 
 /** The engine's two containers. The engine accepts only names of this shape (its own wire names, kept). */
@@ -406,17 +411,17 @@ const ROOT_NAMES = new Set(['operator-computer', 'computer'])
 export function createOperatorSandbox(options: OperatorSandboxOptions): Required<OperatorSandbox> {
   const host = options.host ?? realHost()
   const log = options.log ?? (() => {})
-  const root = path.resolve(options.installRoot || realInstallRoot(options.dataDir))
-  if (!ROOT_NAMES.has(path.basename(root).toLowerCase())) throw new Error(`The Operator’s computer needs a folder of its own named “operator-computer”, not ${root}.`)
+  const root = win.resolve(options.installRoot || realInstallRoot(options.dataDir))
+  if (!ROOT_NAMES.has(win.basename(root).toLowerCase())) throw new Error(`The Operator’s computer needs a folder of its own named “operator-computer”, not ${root}.`)
   const name = guestName(root)
   const identity = name.slice(-12)
   const names = containerNames(identity)
-  const wsl = path.join(host.systemRoot, 'System32', 'wsl.exe')
-  const disk = path.join(root, 'disk')
-  const vhdx = path.join(disk, 'ext4.vhdx')
-  const downloads = path.join(root, 'downloads')
-  const stateFile = path.join(root, 'state.json')
-  const lockFile = path.join(root, 'in-use.json')
+  const wsl = win.join(host.systemRoot, 'System32', 'wsl.exe')
+  const disk = win.join(root, 'disk')
+  const vhdx = win.join(disk, 'ext4.vhdx')
+  const downloads = win.join(root, 'downloads')
+  const stateFile = win.join(root, 'state.json')
+  const lockFile = win.join(root, 'in-use.json')
   const listeners = new Set<(s: OperatorComputerStatus) => void>()
   let holder: { stop(): void } | null = null
   let running: Promise<void> | null = null
@@ -472,11 +477,11 @@ export function createOperatorSandbox(options: OperatorSandboxOptions): Required
   }
 
   // What Ensemble put in the folder, by name. Nothing else in it is ever deleted.
-  const downloadsThere = (): boolean => Object.values(GUEST_DOWNLOADS).some((d) => host.exists(path.join(downloads, d.name)) || host.exists(path.join(downloads, `${d.name}.part`)))
+  const downloadsThere = (): boolean => Object.values(GUEST_DOWNLOADS).some((d) => host.exists(win.join(downloads, d.name)) || host.exists(win.join(downloads, `${d.name}.part`)))
   const forgetDownloads = (): void => {
     for (const d of Object.values(GUEST_DOWNLOADS)) {
-      host.removeFile(path.join(downloads, d.name))
-      host.removeFile(path.join(downloads, `${d.name}.part`))
+      host.removeFile(win.join(downloads, d.name))
+      host.removeFile(win.join(downloads, `${d.name}.part`))
     }
     host.removeEmptyDir(downloads)
   }
@@ -593,10 +598,10 @@ export function createOperatorSandbox(options: OperatorSandboxOptions): Required
     const probe = await host.run(wsl, ['--status'], { signal, timeoutMs: 30_000 })
     signal.throwIfAborted()
     if (probe.code !== 0) throw wslError(probe) ?? new SandboxError('wsl-missing', COMPUTER_ERRORS.wslMissing)
-    const bridge = path.join(options.bridgeDir(), 'docker.exe')
+    const bridge = win.join(options.bridgeDir(), 'docker.exe')
     if (!host.exists(bridge)) throw new SandboxError('bridge-missing', 'A part of this Ensemble build is missing (the Operator’s docker bridge). Reinstall Ensemble.')
     const vendor = options.vendorRoot()
-    if (!host.exists(path.join(vendor, 'Dockerfile.workspace')) || !host.exists(path.join(vendor, 'Dockerfile.browser'))) throw new SandboxError('engine-files-missing', 'A part of this Ensemble build is missing (the Operator’s computer recipes). Reinstall Ensemble.')
+    if (!host.exists(win.join(vendor, 'Dockerfile.workspace')) || !host.exists(win.join(vendor, 'Dockerfile.browser'))) throw new SandboxError('engine-files-missing', 'A part of this Ensemble build is missing (the Operator’s computer recipes). Reinstall Ensemble.')
     if (other()) throw new SandboxError('in-use', COMPUTER_ERRORS.inUse)
     const there = await registered(signal)
     let saved = readState()
@@ -629,7 +634,7 @@ export function createOperatorSandbox(options: OperatorSandboxOptions): Required
       let done = 0
       for (const item of items) {
         try {
-          await host.download(item, path.join(downloads, item.name), { signal, onProgress: (f) => at('download', (done + f * item.bytes) / total, `Downloading the system… ${gb(done + f * item.bytes).replace(' GB', '')} of ${gb(total)}`) })
+          await host.download(item, win.join(downloads, item.name), { signal, onProgress: (f) => at('download', (done + f * item.bytes) / total, `Downloading the system… ${gb(done + f * item.bytes).replace(' GB', '')} of ${gb(total)}`) })
         } catch (e) {
           signal.throwIfAborted()
           throw new SandboxError('download', `A download did not finish (${item.name}: ${(e as Error).message}). Check the internet connection and try again; what was downloaded is kept.`)
@@ -644,13 +649,13 @@ export function createOperatorSandbox(options: OperatorSandboxOptions): Required
       saved.complete = false
       saved.images = {}
       saveState(saved)
-      await must('Creating the computer', host.run(wsl, ['--import', name, disk, path.join(downloads, GUEST_DOWNLOADS.rootfs.name), '--version', '2'], { signal, timeoutMs: 1_200_000 }), signal)
+      await must('Creating the computer', host.run(wsl, ['--import', name, disk, win.join(downloads, GUEST_DOWNLOADS.rootfs.name), '--version', '2'], { signal, timeoutMs: 1_200_000 }), signal)
       set({ installed: true })
 
       // 4. Docker and the guest's own program go in, then it is closed off from Windows.
       at('system', 0.05)
-      await must('Copying Docker in', guest(['/bin/sh', '-c', 'cat > /tmp/docker.tgz'], { input: { file: path.join(downloads, GUEST_DOWNLOADS.docker.name) }, signal, timeoutMs: 600_000 }), signal)
-      await must('Copying the build tool in', guest(['/bin/sh', '-c', 'cat > /tmp/docker-buildx'], { input: { file: path.join(downloads, GUEST_DOWNLOADS.buildx.name) }, signal, timeoutMs: 600_000 }), signal)
+      await must('Copying Docker in', guest(['/bin/sh', '-c', 'cat > /tmp/docker.tgz'], { input: { file: win.join(downloads, GUEST_DOWNLOADS.docker.name) }, signal, timeoutMs: 600_000 }), signal)
+      await must('Copying the build tool in', guest(['/bin/sh', '-c', 'cat > /tmp/docker-buildx'], { input: { file: win.join(downloads, GUEST_DOWNLOADS.buildx.name) }, signal, timeoutMs: 600_000 }), signal)
       await must('Copying the guest program in', guest(['/bin/sh', '-c', 'cat > /tmp/guest.py'], { input: GUEST_PROGRAM, signal, timeoutMs: 60_000 }), signal)
       let seen = 0
       await must(
@@ -785,8 +790,8 @@ export function createOperatorSandbox(options: OperatorSandboxOptions): Required
     signal.throwIfAborted()
     saved.complete = true
     saveState(saved)
-    host.mkdir(path.join(options.dataDir, 'computer-temp'))
-    host.mkdir(path.join(options.dataDir, 'docker-config'))
+    host.mkdir(win.join(options.dataDir, 'computer-temp'))
+    host.mkdir(win.join(options.dataDir, 'docker-config'))
     set({ phase: 'ready', installed: true, diskBytes: host.size(vhdx) || undefined, freeBytes: await host.freeBytes(root) })
     progress?.('The Operator’s computer is ready.')
   }
@@ -854,11 +859,11 @@ export function createOperatorSandbox(options: OperatorSandboxOptions): Required
   return {
     ready: () => status.phase === 'ready',
     environment: () => ({
-      PATH: `${options.bridgeDir()};${path.join(host.systemRoot, 'System32')}`,
+      PATH: `${options.bridgeDir()};${win.join(host.systemRoot, 'System32')}`,
       NOD_WSL_DISTRIBUTION: name,
-      TEMP: path.join(options.dataDir, 'computer-temp'),
-      TMP: path.join(options.dataDir, 'computer-temp'),
-      DOCKER_CONFIG: path.join(options.dataDir, 'docker-config'),
+      TEMP: win.join(options.dataDir, 'computer-temp'),
+      TMP: win.join(options.dataDir, 'computer-temp'),
+      DOCKER_CONFIG: win.join(options.dataDir, 'docker-config'),
       DOCKER_HOST: '',
       DOCKER_CONTEXT: '',
     }),

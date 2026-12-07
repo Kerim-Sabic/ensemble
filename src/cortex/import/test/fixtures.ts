@@ -14,6 +14,16 @@ export const lp = (p: string): string => {
   return a.length < 240 || a.startsWith('\\\\?\\') ? a : '\\\\?\\' + a
 }
 
+/**
+ * How many notes makeVault() leaves in a vault on this file system: 20 where the two Unicode forms of
+ * "café.md" are two files (NTFS, ext4), 19 where they are one (APFS keeps a single name for both).
+ */
+export function vaultNotes(root: string): number {
+  const composed = `caf${String.fromCharCode(0xe9)}.md`
+  const twins = fs.readdirSync(path.join(root, 'Unicode')).filter((n) => n.normalize('NFC') === composed).length
+  return 18 + twins
+}
+
 export function tmpDir(label: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `cortex-import-${label}-`))
 }

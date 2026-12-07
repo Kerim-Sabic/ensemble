@@ -57,6 +57,11 @@ telemetry or hosted-service call shows up in `check-strings.mjs` or in the live 
   (`windows.mjs`, `guest-config.mjs`, `assets.mjs`) is the WSL 2 computer for phase 4. `windowsPublisher` in
   `windows.mjs` no longer names n8n; phase 4 sets Ensemble's signing identity.
 - **`package.json`, `pnpm-workspace.yaml`, `tsconfig.json`**: dependency and script lists cut to what the engine needs.
+- **Security overrides (2026-12-07).** `pnpm audit --prod --audit-level high` on this folder reported 28
+  advisories at the pin. `pnpm-workspace.yaml` now overrides `cross-spawn` (7.1.2), `minimatch` (11.0.10) and
+  `ws` (8.23.1), and `package.json` takes `tar` 8.1.4 (used only by `desktop/scripts/runtime-pack.mjs`, which
+  Ensemble does not run). The audit is clean; the lockfile changed with it, so the Operator's computer
+  rebuilds its images once. Drop an override when upstream's own lockfile carries the fixed version.
 
 Files that cannot carry a comment and were changed: `package.json`, `tsconfig.json`, `pnpm-workspace.yaml`,
 `src/apps/*/plugin.json` and `app.json`/`contract.json`, `src/runtime/skills/**/*.md`,

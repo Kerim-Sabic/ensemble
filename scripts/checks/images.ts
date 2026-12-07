@@ -13,8 +13,9 @@ export default async function images(c: Ctx): Promise<void> {
   const { check, same, hub } = c
 
   // ── finding the pictures a brief names ──
-  same('drive paths with either slash, in order, each once', picturePathsIn('Match C:\\Users\\kerim\\refs\\front.jpg and C:/Users/kerim/refs/side.PNG, then front again: C:\\Users\\kerim\\refs\\front.jpg'), ['C:\\Users\\kerim\\refs\\front.jpg', 'C:/Users/kerim/refs/side.PNG'])
-  same('a path with spaces, in backticks, and a file link', picturePathsIn('Use `C:\\Users\\kerim\\My Refs\\pino 1.jpeg` and file:///C:/Users/kerim/shots/hero%20v2.webp'), ['C:\\Users\\kerim\\My Refs\\pino 1.jpeg', 'C:/Users/kerim/shots/hero v2.webp'])
+  same('drive paths with either slash, in order, each once', picturePathsIn('Match C:\\Users\\ana\\refs\\front.jpg and C:/Users/ana/refs/side.PNG, then front again: C:\\Users\\ana\\refs\\front.jpg'), ['C:\\Users\\ana\\refs\\front.jpg', 'C:/Users/ana/refs/side.PNG'])
+  same('a path with spaces, in backticks, and a file link', picturePathsIn('Use `C:\\Users\\ana\\My Refs\\pino 1.jpeg` and file:///C:/Users/ana/shots/hero%20v2.webp'), ['C:\\Users\\ana\\My Refs\\pino 1.jpeg', 'C:/Users/ana/shots/hero v2.webp'])
+  same('full paths on a Mac or Linux, with spaces and as a file link; a web address and and/or are not paths', picturePathsIn('Front: /Users/ana/refs/front.jpg. Side: /home/ana/My Refs/side view.png, file:///Users/ana/shots/hero%20v2.webp, https://example.com/a/b.png, and/or thing.png, ~/rel.png'), ['/Users/ana/refs/front.jpg', '/home/ana/My Refs/side view.png', '/Users/ana/shots/hero v2.webp'])
   same('in a Markdown link or parentheses', picturePathsIn('see [the board](C:/x/board.png) (C:/x/side.png)'), ['C:/x/board.png', 'C:/x/side.png'])
   same('not a picture, a web picture, or a word that ends like one', picturePathsIn('C:/x/notes.md, https://example.com/a.png, image.png alone, C:/x/a.png.txt'), [])
   same('at most the number asked for', picturePathsIn(Array.from({ length: 12 }, (_, i) => `C:/r/${i}.png`).join(' '), 8).length, 8)
