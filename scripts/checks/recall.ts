@@ -6,13 +6,45 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
 import type { Hub } from '../../src/main/hub'
-import { MemoryStore } from '../../src/main/memory'
+import { MemoryStore, scrubFiles } from '../../src/main/memory'
+import { readJson, writeJson } from '../../src/main/util'
 import { REVIEW_SYSTEM, demoProposals } from '../../src/main/memreview'
 import { CORE_WORDS, chooseCore, faithfulTo, neverKeep, quoteIn, rankNotes, readProposals, receiptLine, scopeKey, wordCount } from '../../src/shared/memory'
 import type { Account, Chat, Item, MemoryNote } from '../../src/shared/types'
 
 export default async function checks(c: Ctx): Promise<void> {
   const { check, same, pause } = c
+
+  {
+    // Forget's file pass, with the copies a save leaves: the words can sit in the last-good copy
+    // while the live file is already clean (a session scrubbed and flushed just before), or in a
+    // save still waiting beside the file. Neither may survive.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forget-copies-'))
+    const secret = 'kept on host velvet-anchor-42'
+    const chatFile = path.join(dir, 'chats', 'c1', 'main.json')
+    writeJson(chatFile, [{ kind: 'user', text: `Remember: ${secret}.` }])
+    writeJson(chatFile, [{ kind: 'user', text: 'Remember: (forgotten).' }])
+    const other = path.join(dir, 'chats', 'c2', 'main.json')
+    writeJson(other, [{ kind: 'user', text: 'Nothing to see.' }])
+    fs.writeFileSync(`${other}.pending`, JSON.stringify([{ kind: 'user', text: `Newer, and ${secret}.` }]))
+    const holding = (): string[] => {
+      const out: string[] = []
+      const walk = (d: string): void => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          const p = path.join(d, e.name)
+          if (e.isDirectory()) walk(p)
+          else if (fs.readFileSync(p).includes(Buffer.from('velvet-anchor-42'))) out.push(path.relative(dir, p))
+        }
+      }
+      walk(dir)
+      return out.sort()
+    }
+    same('forget, before: the words are in the last-good copy and in a waiting save', holding(), [path.join('chats', 'c1', 'main.json.bak'), path.join('chats', 'c2', 'main.json.pending')].sort())
+    scrubFiles(dir, [secret])
+    same('forget: a clean live file whose last-good copy holds the words, and a waiting save that holds them, are both cleared', holding(), [])
+    check('forget: the waiting save was the newer state, and it is what is kept, scrubbed', JSON.stringify(readJson(other, null)).includes('Newer, and'))
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
   const waitFor = async (what: string, test: () => boolean, ms = 30_000): Promise<boolean> => {
     for (let t = 0; t < ms && !test(); t += 50) await pause(50)
     if (!test()) check(`waited for: ${what}`, false, 'timed out')

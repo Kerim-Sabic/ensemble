@@ -299,9 +299,31 @@ export function scrubFiles(dataDir: string, gone: string[]): number {
         } catch {
           continue
         }
-        if (!esc.some((e) => raw.includes(e))) continue
+        // The last-good copy and a waiting save hold the words too. An open session scrubbed and flushed
+        // just before this leaves a clean live file and its old state, words and all, as the last-good
+        // copy: looking at the live file alone would miss it. A waiting save is the newer state (it is
+        // what a read gives), so it is the one scrubbed and put in place.
+        const holds = (p: string): string | null => {
+          try {
+            const t = fs.readFileSync(p, 'utf8')
+            return esc.some((e) => t.includes(e)) ? t : null
+          } catch {
+            return null
+          }
+        }
+        let pending: string | null = null
         try {
-          writeJson(full, scrubValue(JSON.parse(raw), words))
+          pending = fs.readFileSync(`${full}.pending`, 'utf8')
+        } catch {
+          /* no waiting save */
+        }
+        const inLive = esc.some((e) => raw.includes(e))
+        const inPending = pending !== null && esc.some((e) => (pending as string).includes(e))
+        if (!inLive && !inPending && holds(`${full}.bak`) === null) continue
+        try {
+          // writeJson takes the waiting save away once the scrubbed state is in place, or, if the swap is
+          // held, leaves the scrubbed state waiting in its stead: either way no copy with the words is left.
+          if (inLive || inPending) writeJson(full, scrubValue(JSON.parse(pending ?? raw), words))
           fs.rmSync(`${full}.bak`, { force: true })
           changed++
         } catch {
