@@ -64,6 +64,10 @@ jobs:
           set -euo pipefail
           node scripts/build-hands.mjs
           pnpm exec electron-vite build
+          # The Operator's parts that electron-builder copies in (electron-builder.yml, win.extraResources):
+          # its docker bridge, its PostgreSQL (.operator-runtime/postgres) and its engine's packages
+          # (vendor/operator/node_modules). Without them the installed app's Operator cannot start.
+          pnpm operator:prepare
           args=(--win --publish never)
           if [ -n "${AZURE_CLIENT_ID:-}" ] && [ -n "${AZURE_CLIENT_SECRET:-}" ] && [ -n "${AZURE_TENANT_ID:-}" ]; then
             if [ -z "${AZURE_SIGN_ENDPOINT:-}" ] || [ -z "${AZURE_SIGN_ACCOUNT:-}" ] || [ -z "${AZURE_SIGN_PROFILE:-}" ] || [ -z "${WIN_PUBLISHER_NAME:-}" ]; then
@@ -90,6 +94,20 @@ jobs:
             unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
           fi
           pnpm exec electron-builder "${args[@]}"
+      # The packed app checks its own Cortex and Operator parts (src/main/selftest.ts): it indexes and
+      # searches a sample vault by words and by meaning, starts the Operator engine, checks its health and
+      # stops it. A build that fails here is never published.
+      - name: Self-test the packed app (Cortex and the Operator)
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'ensemble-self-test'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:ENSEMBLE_DATA = Join-Path $dir 'data'
+          $out = Join-Path $dir 'self-test.json'
+          $p = Start-Process -FilePath 'dist\win-unpacked\Ensemble.exe' -ArgumentList "--self-test=$out", "--user-data-dir=$(Join-Path $dir 'profile')" -PassThru -Wait
+          if (Test-Path $out) { Get-Content $out } else { Write-Output 'No self-test report was written.' }
+          if ($p.ExitCode -ne 0) { throw "The packed app's self-test failed (exit $($p.ExitCode))." }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows

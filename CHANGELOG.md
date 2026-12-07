@@ -2,6 +2,26 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.0.0 (2026-12-08)
+
+### New
+
+- **Cortex, your knowledge in Ensemble.** Cortex replaces the Knowledge view: notes in plain Markdown that Obsidian can still open, an editor that shows the formatting as you type, search by words and by meaning (on this computer, nothing is uploaded), a review queue for broken links, orphans and notes worth a look, and a graph tab that shows your notes inside a 3D brain. The team's vault tools, memory and chat search all go through it.
+- **Bring your notes from Obsidian.** Onboarding finds your Obsidian vaults, shows what is in one, then copies it into Cortex and checks every file byte for byte. The original vault is only read, never changed.
+- **The Operator, a teammate that runs errands on the web.** It finds, compares, fills in forms and books, and asks you in the Inbox before it pays, sends, signs in or deletes anything. Watch it work in the live view. It runs on a computer of its own: a private Linux system on this PC (WSL 2), set up from Settings › Operator, that cannot see your files or your other programs. Connect a model in the same place. Built from n8n's Nod (Apache-2.0), with its LICENSE and NOTICE; no telemetry.
+- **What the team has used.** Mission control has a Usage tab: cost and tokens by day, teammate, model and task, where the month is heading, and a monthly budget that warns before it is passed.
+- **Each coding task in its own worktree.** A teammate's code changes land on a branch of their own. Review the diff, the checks and the commits, then merge, ask for changes or discard.
+
+### Better
+
+- The team spends less for the same work: a briefing that stays the same from turn to turn (so it is cached), fresh sessions when a chat grows long, a guard against loops, and a budget per task.
+- Searching past chats is faster and finds messages by meaning as well as by words.
+
+### Fixed
+
+- Forget now also clears a chat's last-good copy and any save still waiting beside it. When a save was due at that moment, the forgotten words could stay in the chat's backup file.
+- A brief that names pictures by a Mac or Linux path now sends them along. Only Windows drive paths were recognised.
+
 ## 4.1.0 (2026-11-29)
 
 ### New
