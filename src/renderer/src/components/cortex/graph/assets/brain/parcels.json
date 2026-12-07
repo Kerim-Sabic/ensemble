@@ -1,0 +1,4111 @@
+{
+ "frame": "metres, +Y superior, +Z anterior, +X patient left",
+ "source": "Cortex: Lumen pack zanatomy (nervous.glb). Deep structures, brainstem, cerebellum: Lumen pack bodyparts3d (nervous.glb), moved by frameOffset.",
+ "frameOffset": [
+  0.00025,
+  0.07177,
+  -0.08856
+ ],
+ "parcels": [
+  {
+   "id": "amygdaloid_body_l",
+   "name": "Amygdala (left)",
+   "side": "L",
+   "centroid": [
+    0.0254,
+    1.61037,
+    0.01218
+   ],
+   "bbox": [
+    [
+     0.0165,
+     1.60376,
+     0.00073
+    ],
+    [
+     0.03364,
+     1.61656,
+     0.01903
+    ]
+   ],
+   "tris": 194,
+   "source": "BodyParts3D FMA72833",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "amygdaloid_body_r",
+   "name": "Amygdala (right)",
+   "side": "R",
+   "centroid": [
+    -0.0262,
+    1.61037,
+    0.01218
+   ],
+   "bbox": [
+    [
+     -0.03424,
+     1.6037,
+     0.00063
+    ],
+    [
+     -0.01733,
+     1.61646,
+     0.01895
+    ]
+   ],
+   "tris": 194,
+   "source": "BodyParts3D FMA72832",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "angular_gyrus_l",
+   "name": "Angular gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.0391,
+    1.65396,
+    -0.06761
+   ],
+   "bbox": [
+    [
+     0.01554,
+     1.62955,
+     -0.09107
+    ],
+    [
+     0.05873,
+     1.67685,
+     -0.03922
+    ]
+   ],
+   "tris": 1137,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "angular_gyrus_r",
+   "name": "Angular gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0391,
+    1.65396,
+    -0.0676
+   ],
+   "bbox": [
+    [
+     -0.05873,
+     1.62955,
+     -0.09107
+    ],
+    [
+     -0.01554,
+     1.67685,
+     -0.03922
+    ]
+   ],
+   "tris": 1141,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "anterior_commissure",
+   "name": "Anterior commissure",
+   "side": null,
+   "centroid": [
+    -0.00037,
+    1.62458,
+    0.0144
+   ],
+   "bbox": [
+    [
+     -0.01267,
+     1.6234,
+     0.0124
+    ],
+    [
+     0.01185,
+     1.62598,
+     0.01706
+    ]
+   ],
+   "tris": 354,
+   "source": "BodyParts3D FMA61961",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "anterior_occipital_sulcus_l",
+   "name": "Anterior occipital sulcus* (left)",
+   "side": "L",
+   "centroid": [
+    0.04167,
+    1.61812,
+    -0.06432
+   ],
+   "bbox": [
+    [
+     0.03519,
+     1.60721,
+     -0.07236
+    ],
+    [
+     0.04903,
+     1.63161,
+     -0.05749
+    ]
+   ],
+   "tris": 218,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "anterior_occipital_sulcus_r",
+   "name": "Anterior occipital sulcus* (right)",
+   "side": "R",
+   "centroid": [
+    -0.04167,
+    1.61811,
+    -0.06432
+   ],
+   "bbox": [
+    [
+     -0.04903,
+     1.60721,
+     -0.07236
+    ],
+    [
+     -0.03519,
+     1.63161,
+     -0.05749
+    ]
+   ],
+   "tris": 218,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "base_of_peduncle",
+   "name": "Peduncle of midbrain",
+   "side": null,
+   "centroid": [
+    -0.00041,
+    1.6097,
+    0.00052
+   ],
+   "bbox": [
+    [
+     -0.02166,
+     1.60081,
+     -0.01225
+    ],
+    [
+     0.02085,
+     1.61755,
+     0.01071
+    ]
+   ],
+   "tris": 2802,
+   "source": "BodyParts3D FMA62394",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "calcarine_sulcus_l",
+   "name": "Calcarine sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.01287,
+    1.62006,
+    -0.06387
+   ],
+   "bbox": [
+    [
+     0.00296,
+     1.60163,
+     -0.09313
+    ],
+    [
+     0.02251,
+     1.63472,
+     -0.03759
+    ]
+   ],
+   "tris": 560,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "calcarine_sulcus_r",
+   "name": "Calcarine sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.01288,
+    1.62007,
+    -0.0638
+   ],
+   "bbox": [
+    [
+     -0.02251,
+     1.60163,
+     -0.09313
+    ],
+    [
+     -0.00296,
+     1.63472,
+     -0.03759
+    ]
+   ],
+   "tris": 566,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "caudate_nucleus_l",
+   "name": "Caudate nucleus (left)",
+   "side": "L",
+   "centroid": [
+    0.01436,
+    1.63394,
+    0.00539
+   ],
+   "bbox": [
+    [
+     0.00216,
+     1.61203,
+     -0.02808
+    ],
+    [
+     0.03383,
+     1.64909,
+     0.03538
+    ]
+   ],
+   "tris": 886,
+   "source": "BodyParts3D FMA72827",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "caudate_nucleus_r",
+   "name": "Caudate nucleus (right)",
+   "side": "R",
+   "centroid": [
+    -0.01518,
+    1.63393,
+    0.00538
+   ],
+   "bbox": [
+    [
+     -0.03469,
+     1.61204,
+     -0.02811
+    ],
+    [
+     -0.00295,
+     1.64912,
+     0.03523
+    ]
+   ],
+   "tris": 894,
+   "source": "BodyParts3D FMA72826",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "central_sulcus_l",
+   "name": "Central sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.03886,
+    1.66682,
+    -0.01624
+   ],
+   "bbox": [
+    [
+     0.00804,
+     1.63646,
+     -0.03987
+    ],
+    [
+     0.05937,
+     1.68913,
+     0.00852
+    ]
+   ],
+   "tris": 756,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "central_sulcus_r",
+   "name": "Central sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.03886,
+    1.66682,
+    -0.01624
+   ],
+   "bbox": [
+    [
+     -0.05937,
+     1.63646,
+     -0.03987
+    ],
+    [
+     -0.00804,
+     1.68913,
+     0.00852
+    ]
+   ],
+   "tris": 756,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cerebellum",
+   "name": "Cerebellum",
+   "side": null,
+   "centroid": [
+    -0.00041,
+    1.58325,
+    -0.04643
+   ],
+   "bbox": [
+    [
+     -0.05365,
+     1.55903,
+     -0.07636
+    ],
+    [
+     0.05285,
+     1.61224,
+     -0.02011
+    ]
+   ],
+   "tris": 9254,
+   "source": "BodyParts3D FMA67944",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "cingulate_gyrus_and_sulcus_middle_anterior_part_l",
+   "name": "Cingulate gyrus and sulcus (Middle anterior part) (left)",
+   "side": "L",
+   "centroid": [
+    0.00661,
+    1.66164,
+    0.01694
+   ],
+   "bbox": [
+    [
+     0.00001,
+     1.6471,
+     -0.00123
+    ],
+    [
+     0.01456,
+     1.67605,
+     0.03544
+    ]
+   ],
+   "tris": 408,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_gyrus_and_sulcus_middle_anterior_part_r",
+   "name": "Cingulate gyrus and sulcus (Middle anterior part) (right)",
+   "side": "R",
+   "centroid": [
+    -0.00661,
+    1.66165,
+    0.01694
+   ],
+   "bbox": [
+    [
+     -0.01456,
+     1.6471,
+     -0.00123
+    ],
+    [
+     -0.00001,
+     1.67605,
+     0.03544
+    ]
+   ],
+   "tris": 404,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_gyrus_and_sulcus_middle_posterior_part_l",
+   "name": "Cingulate gyrus and sulcus (Middle posterior part) (left)",
+   "side": "L",
+   "centroid": [
+    0.00785,
+    1.66238,
+    -0.01192
+   ],
+   "bbox": [
+    [
+     0.00004,
+     1.65258,
+     -0.02799
+    ],
+    [
+     0.0181,
+     1.67154,
+     0.00482
+    ]
+   ],
+   "tris": 346,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_gyrus_and_sulcus_middle_posterior_part_r",
+   "name": "Cingulate gyrus and sulcus (Middle posterior part) (right)",
+   "side": "R",
+   "centroid": [
+    -0.00785,
+    1.66238,
+    -0.01192
+   ],
+   "bbox": [
+    [
+     -0.0181,
+     1.65258,
+     -0.02799
+    ],
+    [
+     -0.00004,
+     1.67154,
+     0.00482
+    ]
+   ],
+   "tris": 346,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_gyrus_and_sulcus_posterior_dorsal_part_l",
+   "name": "Cingulate gyrus and sulcus (Posterior dorsal part) (left)",
+   "side": "L",
+   "centroid": [
+    0.00437,
+    1.65174,
+    -0.03519
+   ],
+   "bbox": [
+    [
+     0.00001,
+     1.6364,
+     -0.05382
+    ],
+    [
+     0.01308,
+     1.66941,
+     -0.01983
+    ]
+   ],
+   "tris": 282,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_gyrus_and_sulcus_posterior_dorsal_part_r",
+   "name": "Cingulate gyrus and sulcus (Posterior dorsal part) (right)",
+   "side": "R",
+   "centroid": [
+    -0.00437,
+    1.65174,
+    -0.03519
+   ],
+   "bbox": [
+    [
+     -0.01308,
+     1.6364,
+     -0.05382
+    ],
+    [
+     -0.00001,
+     1.66941,
+     -0.01983
+    ]
+   ],
+   "tris": 282,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_gyrus_posteroventral_part_l",
+   "name": "Cingulate gyrus (Posteroventral part*) (left)",
+   "side": "L",
+   "centroid": [
+    0.00791,
+    1.62662,
+    -0.04094
+   ],
+   "bbox": [
+    [
+     0.00052,
+     1.61243,
+     -0.04975
+    ],
+    [
+     0.01682,
+     1.63827,
+     -0.0294
+    ]
+   ],
+   "tris": 194,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_gyrus_posteroventral_part_r",
+   "name": "Cingulate gyrus (Posteroventral part*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.00791,
+    1.62662,
+    -0.04094
+   ],
+   "bbox": [
+    [
+     -0.01682,
+     1.61243,
+     -0.04975
+    ],
+    [
+     -0.00052,
+     1.63827,
+     -0.0294
+    ]
+   ],
+   "tris": 194,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_sulcus_marginal_part_l",
+   "name": "Cingulate sulcus (Marginal part*) (left)",
+   "side": "L",
+   "centroid": [
+    0.01357,
+    1.66583,
+    -0.03712
+   ],
+   "bbox": [
+    [
+     0.00123,
+     1.65291,
+     -0.05421
+    ],
+    [
+     0.02067,
+     1.68538,
+     -0.02221
+    ]
+   ],
+   "tris": 326,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cingulate_sulcus_marginal_part_r",
+   "name": "Cingulate sulcus (Marginal part*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.01357,
+    1.66583,
+    -0.03712
+   ],
+   "bbox": [
+    [
+     -0.02067,
+     1.65291,
+     -0.05421
+    ],
+    [
+     -0.00123,
+     1.68538,
+     -0.02221
+    ]
+   ],
+   "tris": 326,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "circular_sulcus_of_insula_l",
+   "name": "Circular sulcus of insula (left)",
+   "side": "L",
+   "centroid": [
+    0.03775,
+    1.64041,
+    0.00983
+   ],
+   "bbox": [
+    [
+     0.02936,
+     1.62989,
+     -0.01844
+    ],
+    [
+     0.04906,
+     1.64781,
+     0.04094
+    ]
+   ],
+   "tris": 484,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "circular_sulcus_of_insula_r",
+   "name": "Circular sulcus of insula (right)",
+   "side": "R",
+   "centroid": [
+    -0.03775,
+    1.6404,
+    0.00988
+   ],
+   "bbox": [
+    [
+     -0.04906,
+     1.62989,
+     -0.01844
+    ],
+    [
+     -0.02936,
+     1.64781,
+     0.04094
+    ]
+   ],
+   "tris": 482,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "collateral_sulcus_l",
+   "name": "Collateral sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.02831,
+    1.60887,
+    -0.04011
+   ],
+   "bbox": [
+    [
+     0.00891,
+     1.59243,
+     -0.07809
+    ],
+    [
+     0.04066,
+     1.61886,
+     0.00485
+    ]
+   ],
+   "tris": 551,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "collateral_sulcus_r",
+   "name": "Collateral sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.02832,
+    1.60886,
+    -0.04008
+   ],
+   "bbox": [
+    [
+     -0.04066,
+     1.59243,
+     -0.07809
+    ],
+    [
+     -0.00891,
+     1.61886,
+     0.00485
+    ]
+   ],
+   "tris": 549,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "corpus_callosum",
+   "name": "Corpus callosum",
+   "side": null,
+   "centroid": [
+    -0.0004,
+    1.63894,
+    -0.00476
+   ],
+   "bbox": [
+    [
+     -0.02628,
+     1.61618,
+     -0.04913
+    ],
+    [
+     0.02544,
+     1.65503,
+     0.04249
+    ]
+   ],
+   "tris": 6424,
+   "source": "BodyParts3D FMA86464",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "cuneus_l",
+   "name": "Cuneus (left)",
+   "side": "L",
+   "centroid": [
+    0.00684,
+    1.62884,
+    -0.0813
+   ],
+   "bbox": [
+    [
+     0.00005,
+     1.61426,
+     -0.09897
+    ],
+    [
+     0.0195,
+     1.64633,
+     -0.04958
+    ]
+   ],
+   "tris": 658,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "cuneus_r",
+   "name": "Cuneus (right)",
+   "side": "R",
+   "centroid": [
+    -0.00685,
+    1.62884,
+    -0.0813
+   ],
+   "bbox": [
+    [
+     -0.0195,
+     1.61426,
+     -0.09897
+    ],
+    [
+     -0.00005,
+     1.64633,
+     -0.04958
+    ]
+   ],
+   "tris": 658,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "fornix_l",
+   "name": "Fornix of forebrain (left)",
+   "side": "L",
+   "centroid": [
+    0.01257,
+    1.62474,
+    -0.00879
+   ],
+   "bbox": [
+    [
+     -0.0004,
+     1.60708,
+     -0.03028
+    ],
+    [
+     0.03106,
+     1.63916,
+     0.01417
+    ]
+   ],
+   "tris": 1938,
+   "source": "BodyParts3D FMA72925",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "fornix_r",
+   "name": "Fornix of forebrain (right)",
+   "side": "R",
+   "centroid": [
+    -0.01334,
+    1.62476,
+    -0.0088
+   ],
+   "bbox": [
+    [
+     -0.03187,
+     1.60706,
+     -0.03028
+    ],
+    [
+     -0.00043,
+     1.63917,
+     0.01416
+    ]
+   ],
+   "tris": 1934,
+   "source": "BodyParts3D FMA72924",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "globus_pallidus_l",
+   "name": "Globus pallidus (left)",
+   "side": "L",
+   "centroid": [
+    0.02227,
+    1.6258,
+    0.00671
+   ],
+   "bbox": [
+    [
+     0.01254,
+     1.61808,
+     -0.00834
+    ],
+    [
+     0.02926,
+     1.63538,
+     0.02094
+    ]
+   ],
+   "tris": 2010,
+   "source": "BodyParts3D FMA72831",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "globus_pallidus_r",
+   "name": "Globus pallidus (right)",
+   "side": "R",
+   "centroid": [
+    -0.02307,
+    1.6258,
+    0.00671
+   ],
+   "bbox": [
+    [
+     -0.03007,
+     1.61808,
+     -0.00832
+    ],
+    [
+     -0.01336,
+     1.63538,
+     0.02093
+    ]
+   ],
+   "tris": 1606,
+   "source": "BodyParts3D FMA72830",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "hippocampal_commissure",
+   "name": "Commissure of fornix of forebrain",
+   "side": null,
+   "centroid": [
+    -0.0004,
+    1.62712,
+    -0.02507
+   ],
+   "bbox": [
+    [
+     -0.02492,
+     1.61834,
+     -0.03151
+    ],
+    [
+     0.02412,
+     1.63864,
+     -0.00058
+    ]
+   ],
+   "tris": 2784,
+   "source": "BodyParts3D FMA61970",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "hippocampus_l",
+   "name": "Hippocampus (left)",
+   "side": "L",
+   "centroid": [
+    0.02766,
+    1.60888,
+    -0.00753
+   ],
+   "bbox": [
+    [
+     0.01689,
+     1.60102,
+     -0.02911
+    ],
+    [
+     0.0368,
+     1.62294,
+     0.01378
+    ]
+   ],
+   "tris": 412,
+   "source": "BodyParts3D FMA72714",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "hippocampus_r",
+   "name": "Hippocampus (right)",
+   "side": "R",
+   "centroid": [
+    -0.02848,
+    1.60887,
+    -0.00751
+   ],
+   "bbox": [
+    [
+     -0.03759,
+     1.60104,
+     -0.02904
+    ],
+    [
+     -0.01769,
+     1.62301,
+     0.01379
+    ]
+   ],
+   "tris": 426,
+   "source": "BodyParts3D FMA72713",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "hypothalamus",
+   "name": "Hypothalamus",
+   "side": null,
+   "centroid": [
+    -0.00041,
+    1.61476,
+    0.01303
+   ],
+   "bbox": [
+    [
+     -0.00802,
+     1.60403,
+     0.00368
+    ],
+    [
+     0.00721,
+     1.62384,
+     0.02162
+    ]
+   ],
+   "tris": 1292,
+   "source": "BodyParts3D FMA62008",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "inferior_colliculus_l",
+   "name": "Inferior colliculus (left)",
+   "side": "L",
+   "centroid": [
+    0.00379,
+    1.60462,
+    -0.01743
+   ],
+   "bbox": [
+    [
+     -0.00005,
+     1.60059,
+     -0.02103
+    ],
+    [
+     0.0076,
+     1.60821,
+     -0.01328
+    ]
+   ],
+   "tris": 100,
+   "source": "BodyParts3D FMA73435",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "inferior_colliculus_r",
+   "name": "Inferior colliculus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0046,
+    1.60465,
+    -0.0174
+   ],
+   "bbox": [
+    [
+     -0.00846,
+     1.60063,
+     -0.02103
+    ],
+    [
+     -0.00067,
+     1.6083,
+     -0.01322
+    ]
+   ],
+   "tris": 116,
+   "source": "BodyParts3D FMA73434",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "inferior_frontal_sulcus_l",
+   "name": "Inferior frontal sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.04069,
+    1.65297,
+    0.03617
+   ],
+   "bbox": [
+    [
+     0.02754,
+     1.63661,
+     0.00797
+    ],
+    [
+     0.05123,
+     1.66884,
+     0.05875
+    ]
+   ],
+   "tris": 580,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "inferior_frontal_sulcus_r",
+   "name": "Inferior frontal sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.04068,
+    1.65297,
+    0.03618
+   ],
+   "bbox": [
+    [
+     -0.05123,
+     1.63661,
+     0.00797
+    ],
+    [
+     -0.02754,
+     1.66884,
+     0.05891
+    ]
+   ],
+   "tris": 584,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "inferior_occipital_gyrus_and_sulcus_l",
+   "name": "Inferior occipital gyrus and sulcus* (left)",
+   "side": "L",
+   "centroid": [
+    0.03643,
+    1.6018,
+    -0.07116
+   ],
+   "bbox": [
+    [
+     0.01514,
+     1.59182,
+     -0.08549
+    ],
+    [
+     0.05499,
+     1.61553,
+     -0.05394
+    ]
+   ],
+   "tris": 620,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "inferior_occipital_gyrus_and_sulcus_r",
+   "name": "Inferior occipital gyrus and sulcus* (right)",
+   "side": "R",
+   "centroid": [
+    -0.03643,
+    1.6018,
+    -0.07116
+   ],
+   "bbox": [
+    [
+     -0.05499,
+     1.59182,
+     -0.08549
+    ],
+    [
+     -0.01514,
+     1.61553,
+     -0.05394
+    ]
+   ],
+   "tris": 620,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "inferior_temporal_gyrus_l",
+   "name": "Inferior temporal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.05197,
+    1.60106,
+    -0.02913
+   ],
+   "bbox": [
+    [
+     0.03849,
+     1.58251,
+     -0.07075
+    ],
+    [
+     0.06399,
+     1.62659,
+     0.01891
+    ]
+   ],
+   "tris": 999,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "inferior_temporal_gyrus_r",
+   "name": "Inferior temporal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.05197,
+    1.60106,
+    -0.02913
+   ],
+   "bbox": [
+    [
+     -0.06399,
+     1.58251,
+     -0.07075
+    ],
+    [
+     -0.03849,
+     1.62659,
+     0.01891
+    ]
+   ],
+   "tris": 997,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "inferior_temporal_sulcus_l",
+   "name": "Inferior temporal sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.04357,
+    1.5989,
+    -0.00911
+   ],
+   "bbox": [
+    [
+     0.03726,
+     1.58785,
+     -0.02675
+    ],
+    [
+     0.04824,
+     1.60768,
+     0.00566
+    ]
+   ],
+   "tris": 126,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "inferior_temporal_sulcus_r",
+   "name": "Inferior temporal sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.04356,
+    1.5989,
+    -0.00911
+   ],
+   "bbox": [
+    [
+     -0.04824,
+     1.58785,
+     -0.02675
+    ],
+    [
+     -0.03726,
+     1.60768,
+     0.00566
+    ]
+   ],
+   "tris": 126,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "insula_subcentral_gyrus_and_ant_and_post_sulci_l",
+   "name": "Insula (Subcentral gyrus and ant. and post. sulci*) (left)",
+   "side": "L",
+   "centroid": [
+    0.05518,
+    1.63794,
+    -0.00234
+   ],
+   "bbox": [
+    [
+     0.04004,
+     1.62615,
+     -0.02065
+    ],
+    [
+     0.06812,
+     1.64822,
+     0.01695
+    ]
+   ],
+   "tris": 464,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "insula_subcentral_gyrus_and_ant_and_post_sulci_r",
+   "name": "Insula (Subcentral gyrus and ant. and post. sulci*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.05518,
+    1.63794,
+    -0.00234
+   ],
+   "bbox": [
+    [
+     -0.06812,
+     1.62615,
+     -0.02065
+    ],
+    [
+     -0.04004,
+     1.64822,
+     0.01695
+    ]
+   ],
+   "tris": 464,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "intraparietal_sulcus_l",
+   "name": "Intraparietal sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.02975,
+    1.66065,
+    -0.05489
+   ],
+   "bbox": [
+    [
+     0.01522,
+     1.64806,
+     -0.07504
+    ],
+    [
+     0.04143,
+     1.67363,
+     -0.04005
+    ]
+   ],
+   "tris": 504,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "intraparietal_sulcus_r",
+   "name": "Intraparietal sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.02974,
+    1.66066,
+    -0.05489
+   ],
+   "bbox": [
+    [
+     -0.04143,
+     1.64806,
+     -0.07504
+    ],
+    [
+     -0.01522,
+     1.67363,
+     -0.04005
+    ]
+   ],
+   "tris": 504,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lat_fis_ant_horizont_l",
+   "name": "Lat_Fis-ant-Horizont (left)",
+   "side": "L",
+   "centroid": [
+    0.04338,
+    1.63314,
+    0.03698
+   ],
+   "bbox": [
+    [
+     0.03335,
+     1.6272,
+     0.03084
+    ],
+    [
+     0.05105,
+     1.63808,
+     0.0416
+    ]
+   ],
+   "tris": 100,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lat_fis_ant_horizont_r",
+   "name": "Lat_Fis-ant-Horizont (right)",
+   "side": "R",
+   "centroid": [
+    -0.04338,
+    1.63314,
+    0.03698
+   ],
+   "bbox": [
+    [
+     -0.05105,
+     1.6272,
+     0.03084
+    ],
+    [
+     -0.03335,
+     1.63808,
+     0.0416
+    ]
+   ],
+   "tris": 100,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lat_fis_ant_vertical_l",
+   "name": "Lat_Fis-ant-Vertical (left)",
+   "side": "L",
+   "centroid": [
+    0.04484,
+    1.64527,
+    0.02911
+   ],
+   "bbox": [
+    [
+     0.03732,
+     1.63984,
+     0.02307
+    ],
+    [
+     0.05258,
+     1.65297,
+     0.03378
+    ]
+   ],
+   "tris": 110,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lat_fis_ant_vertical_r",
+   "name": "Lat_Fis-ant-Vertical (right)",
+   "side": "R",
+   "centroid": [
+    -0.04484,
+    1.64527,
+    0.02911
+   ],
+   "bbox": [
+    [
+     -0.05258,
+     1.63984,
+     0.02307
+    ],
+    [
+     -0.03732,
+     1.65297,
+     0.03378
+    ]
+   ],
+   "tris": 110,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lat_fis_post_l",
+   "name": "Lat_Fis-post (left)",
+   "side": "L",
+   "centroid": [
+    0.04129,
+    1.64019,
+    -0.02752
+   ],
+   "bbox": [
+    [
+     0.03042,
+     1.62848,
+     -0.03857
+    ],
+    [
+     0.05502,
+     1.65115,
+     -0.01499
+    ]
+   ],
+   "tris": 312,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lat_fis_post_r",
+   "name": "Lat_Fis-post (right)",
+   "side": "R",
+   "centroid": [
+    -0.04129,
+    1.64019,
+    -0.02752
+   ],
+   "bbox": [
+    [
+     -0.05502,
+     1.62848,
+     -0.03857
+    ],
+    [
+     -0.03042,
+     1.65115,
+     -0.01499
+    ]
+   ],
+   "tris": 312,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lateral_geniculate_body_l",
+   "name": "Lateral geniculate body (left)",
+   "side": "L",
+   "centroid": [
+    0.02094,
+    1.61167,
+    -0.01315
+   ],
+   "bbox": [
+    [
+     0.01703,
+     1.60862,
+     -0.01832
+    ],
+    [
+     0.02545,
+     1.6155,
+     -0.00691
+    ]
+   ],
+   "tris": 114,
+   "source": "BodyParts3D FMA73304",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "lateral_geniculate_body_r",
+   "name": "Lateral geniculate body (right)",
+   "side": "R",
+   "centroid": [
+    -0.02009,
+    1.61171,
+    -0.01439
+   ],
+   "bbox": [
+    [
+     -0.02428,
+     1.60875,
+     -0.0195
+    ],
+    [
+     -0.0158,
+     1.61514,
+     -0.00779
+    ]
+   ],
+   "tris": 280,
+   "source": "BodyParts3D FMA73303",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "lateral_occipital_gyrus_middle_occipital_gyrus_l",
+   "name": "Lateral occipital gyrus (Middle occipital gyrus*) (left)",
+   "side": "L",
+   "centroid": [
+    0.03704,
+    1.6244,
+    -0.07955
+   ],
+   "bbox": [
+    [
+     0.01984,
+     1.59918,
+     -0.09251
+    ],
+    [
+     0.04983,
+     1.64413,
+     -0.06486
+    ]
+   ],
+   "tris": 644,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lateral_occipital_gyrus_middle_occipital_gyrus_r",
+   "name": "Lateral occipital gyrus (Middle occipital gyrus*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.03704,
+    1.6244,
+    -0.07955
+   ],
+   "bbox": [
+    [
+     -0.04983,
+     1.59918,
+     -0.09251
+    ],
+    [
+     -0.01984,
+     1.64413,
+     -0.06486
+    ]
+   ],
+   "tris": 644,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lateral_occipitotemporal_gyrus_l",
+   "name": "Lateral occipitotemporal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.0362,
+    1.6015,
+    -0.03914
+   ],
+   "bbox": [
+    [
+     0.02375,
+     1.58915,
+     -0.06643
+    ],
+    [
+     0.04957,
+     1.61095,
+     -0.00409
+    ]
+   ],
+   "tris": 636,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lateral_occipitotemporal_gyrus_r",
+   "name": "Lateral occipitotemporal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0362,
+    1.6015,
+    -0.03914
+   ],
+   "bbox": [
+    [
+     -0.04957,
+     1.58915,
+     -0.06643
+    ],
+    [
+     -0.02375,
+     1.61095,
+     -0.00409
+    ]
+   ],
+   "tris": 636,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lingual_gyrus_l",
+   "name": "Lingual gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.01035,
+    1.61011,
+    -0.06821
+   ],
+   "bbox": [
+    [
+     0.00005,
+     1.59422,
+     -0.09634
+    ],
+    [
+     0.03383,
+     1.62559,
+     -0.03543
+    ]
+   ],
+   "tris": 1138,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lingual_gyrus_r",
+   "name": "Lingual gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.01035,
+    1.61011,
+    -0.06821
+   ],
+   "bbox": [
+    [
+     -0.03383,
+     1.59422,
+     -0.09634
+    ],
+    [
+     -0.00005,
+     1.62559,
+     -0.03543
+    ]
+   ],
+   "tris": 1138,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lunate_sulcus_l",
+   "name": "Lunate sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.03258,
+    1.61673,
+    -0.08071
+   ],
+   "bbox": [
+    [
+     0.02079,
+     1.60548,
+     -0.09071
+    ],
+    [
+     0.04249,
+     1.62954,
+     -0.07003
+    ]
+   ],
+   "tris": 256,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "lunate_sulcus_r",
+   "name": "Lunate sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.03257,
+    1.61673,
+    -0.08071
+   ],
+   "bbox": [
+    [
+     -0.04249,
+     1.60548,
+     -0.09071
+    ],
+    [
+     -0.02079,
+     1.62954,
+     -0.07003
+    ]
+   ],
+   "tris": 258,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "mamillary_body",
+   "name": "Mammillary body",
+   "side": null,
+   "centroid": [
+    -0.0004,
+    1.61262,
+    0.00563
+   ],
+   "bbox": [
+    [
+     -0.00444,
+     1.61011,
+     0.00313
+    ],
+    [
+     0.00364,
+     1.61511,
+     0.00768
+    ]
+   ],
+   "tris": 210,
+   "source": "BodyParts3D FMA74877",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "medial_geniculate_body_l",
+   "name": "Medial geniculate body (left)",
+   "side": "L",
+   "centroid": [
+    0.01533,
+    1.61162,
+    -0.01384
+   ],
+   "bbox": [
+    [
+     0.01205,
+     1.60779,
+     -0.01752
+    ],
+    [
+     0.01857,
+     1.61537,
+     -0.01045
+    ]
+   ],
+   "tris": 114,
+   "source": "BodyParts3D FMA73310",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "medial_geniculate_body_r",
+   "name": "Medial geniculate body (right)",
+   "side": "R",
+   "centroid": [
+    -0.01483,
+    1.61162,
+    -0.01383
+   ],
+   "bbox": [
+    [
+     -0.01807,
+     1.60779,
+     -0.01752
+    ],
+    [
+     -0.01155,
+     1.61537,
+     -0.01045
+    ]
+   ],
+   "tris": 114,
+   "source": "BodyParts3D FMA73309",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "medial_occipitotemporal_gyrus_parahippocampal_l",
+   "name": "Medial occipitotemporal gyrus (Parahippocampal*) (left)",
+   "side": "L",
+   "centroid": [
+    0.02694,
+    1.60052,
+    -0.00614
+   ],
+   "bbox": [
+    [
+     0.01137,
+     1.58179,
+     -0.03963
+    ],
+    [
+     0.04291,
+     1.62145,
+     0.01917
+    ]
+   ],
+   "tris": 591,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "medial_occipitotemporal_gyrus_parahippocampal_r",
+   "name": "Medial occipitotemporal gyrus (Parahippocampal*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.02695,
+    1.6005,
+    -0.00612
+   ],
+   "bbox": [
+    [
+     -0.04291,
+     1.58179,
+     -0.03963
+    ],
+    [
+     -0.01137,
+     1.62145,
+     0.01917
+    ]
+   ],
+   "tris": 593,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "medulla_oblongata",
+   "name": "Medulla oblongata",
+   "side": null,
+   "centroid": [
+    -0.0004,
+    1.55966,
+    -0.02195
+   ],
+   "bbox": [
+    [
+     -0.01374,
+     1.53627,
+     -0.03731
+    ],
+    [
+     0.01293,
+     1.57755,
+     -0.00413
+    ]
+   ],
+   "tris": 3086,
+   "source": "BodyParts3D FMA62004",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "midbrain",
+   "name": "Cardinal segment of brain",
+   "side": null,
+   "centroid": [
+    -0.00041,
+    1.60918,
+    -0.00756
+   ],
+   "bbox": [
+    [
+     -0.01505,
+     1.60026,
+     -0.02197
+    ],
+    [
+     0.01426,
+     1.6173,
+     0.00737
+    ]
+   ],
+   "tris": 3252,
+   "source": "BodyParts3D FMA61815",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "middle_frontal_gyrus_l",
+   "name": "Middle frontal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.0331,
+    1.66342,
+    0.03955
+   ],
+   "bbox": [
+    [
+     0.01218,
+     1.62889,
+     -0.01199
+    ],
+    [
+     0.05146,
+     1.69043,
+     0.07896
+    ]
+   ],
+   "tris": 1682,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "middle_frontal_gyrus_r",
+   "name": "Middle frontal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0331,
+    1.66342,
+    0.03955
+   ],
+   "bbox": [
+    [
+     -0.05146,
+     1.62889,
+     -0.01199
+    ],
+    [
+     -0.01218,
+     1.69043,
+     0.07896
+    ]
+   ],
+   "tris": 1682,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "middle_temporal_gyrus_l",
+   "name": "Middle temporal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.05642,
+    1.61441,
+    -0.02805
+   ],
+   "bbox": [
+    [
+     0.03908,
+     1.59209,
+     -0.07322
+    ],
+    [
+     0.06716,
+     1.63738,
+     0.02715
+    ]
+   ],
+   "tris": 914,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "middle_temporal_gyrus_r",
+   "name": "Middle temporal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.05642,
+    1.61441,
+    -0.02804
+   ],
+   "bbox": [
+    [
+     -0.06716,
+     1.59209,
+     -0.07322
+    ],
+    [
+     -0.03908,
+     1.63738,
+     0.02715
+    ]
+   ],
+   "tris": 916,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "occipital_pole_l",
+   "name": "Occipital pole (left)",
+   "side": "L",
+   "centroid": [
+    0.01767,
+    1.60419,
+    -0.08788
+   ],
+   "bbox": [
+    [
+     0.00064,
+     1.5894,
+     -0.09913
+    ],
+    [
+     0.03225,
+     1.62352,
+     -0.07076
+    ]
+   ],
+   "tris": 672,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "occipital_pole_r",
+   "name": "Occipital pole (right)",
+   "side": "R",
+   "centroid": [
+    -0.01766,
+    1.60418,
+    -0.08787
+   ],
+   "bbox": [
+    [
+     -0.03225,
+     1.5894,
+     -0.09913
+    ],
+    [
+     -0.00064,
+     1.62352,
+     -0.07076
+    ]
+   ],
+   "tris": 670,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "occipitotemporal_sulcus_lateral_part_l",
+   "name": "Occipitotemporal sulcus (Lateral part*) (left)",
+   "side": "L",
+   "centroid": [
+    0.04357,
+    1.60813,
+    -0.04379
+   ],
+   "bbox": [
+    [
+     0.03722,
+     1.60027,
+     -0.06335
+    ],
+    [
+     0.05025,
+     1.6162,
+     -0.02482
+    ]
+   ],
+   "tris": 250,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "occipitotemporal_sulcus_lateral_part_r",
+   "name": "Occipitotemporal sulcus (Lateral part*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.04357,
+    1.60813,
+    -0.04379
+   ],
+   "bbox": [
+    [
+     -0.05025,
+     1.60027,
+     -0.06335
+    ],
+    [
+     -0.03722,
+     1.6162,
+     -0.02482
+    ]
+   ],
+   "tris": 250,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "olfactory_sulcus_l",
+   "name": "Olfactory sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.01319,
+    1.61852,
+    0.03738
+   ],
+   "bbox": [
+    [
+     0.00467,
+     1.60903,
+     0.00939
+    ],
+    [
+     0.026,
+     1.62486,
+     0.06692
+    ]
+   ],
+   "tris": 242,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "olfactory_sulcus_r",
+   "name": "Olfactory sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.01319,
+    1.61852,
+    0.03738
+   ],
+   "bbox": [
+    [
+     -0.026,
+     1.60903,
+     0.00939
+    ],
+    [
+     -0.00467,
+     1.62486,
+     0.06692
+    ]
+   ],
+   "tris": 242,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "opercular_part_of_inferior_frontal_gyrus_l",
+   "name": "Opercular part of inferior frontal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.04831,
+    1.64182,
+    0.0212
+   ],
+   "bbox": [
+    [
+     0.0356,
+     1.6247,
+     0.00203
+    ],
+    [
+     0.05823,
+     1.664,
+     0.04186
+    ]
+   ],
+   "tris": 498,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "opercular_part_of_inferior_frontal_gyrus_r",
+   "name": "Opercular part of inferior frontal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0483,
+    1.64182,
+    0.02121
+   ],
+   "bbox": [
+    [
+     -0.05823,
+     1.6247,
+     0.00203
+    ],
+    [
+     -0.0356,
+     1.664,
+     0.04186
+    ]
+   ],
+   "tris": 498,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_gyri_frontomarginal_gyrus_and_sulcus_l",
+   "name": "Orbital gyri (Frontomarginal gyrus and sulcus*) (left)",
+   "side": "L",
+   "centroid": [
+    0.02696,
+    1.63404,
+    0.06952
+   ],
+   "bbox": [
+    [
+     0.00624,
+     1.62441,
+     0.05399
+    ],
+    [
+     0.04559,
+     1.64392,
+     0.08079
+    ]
+   ],
+   "tris": 488,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_gyri_frontomarginal_gyrus_and_sulcus_r",
+   "name": "Orbital gyri (Frontomarginal gyrus and sulcus*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.02696,
+    1.63404,
+    0.06952
+   ],
+   "bbox": [
+    [
+     -0.04559,
+     1.62441,
+     0.05399
+    ],
+    [
+     -0.00624,
+     1.64392,
+     0.08079
+    ]
+   ],
+   "tris": 488,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_gyri_l",
+   "name": "Orbital gyri (left)",
+   "side": "L",
+   "centroid": [
+    0.02857,
+    1.61981,
+    0.04603
+   ],
+   "bbox": [
+    [
+     0.00387,
+     1.60714,
+     0.01646
+    ],
+    [
+     0.05261,
+     1.63436,
+     0.07786
+    ]
+   ],
+   "tris": 1082,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_gyri_r",
+   "name": "Orbital gyri (right)",
+   "side": "R",
+   "centroid": [
+    -0.02857,
+    1.61981,
+    0.04603
+   ],
+   "bbox": [
+    [
+     -0.05261,
+     1.60714,
+     0.01646
+    ],
+    [
+     -0.00387,
+     1.63436,
+     0.07786
+    ]
+   ],
+   "tris": 1082,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_part_of_inferior_frontal_gyrus_l",
+   "name": "Orbital part of  inferior frontal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.04639,
+    1.62714,
+    0.03538
+   ],
+   "bbox": [
+    [
+     0.036,
+     1.61923,
+     0.02581
+    ],
+    [
+     0.05327,
+     1.63442,
+     0.04725
+    ]
+   ],
+   "tris": 124,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_part_of_inferior_frontal_gyrus_r",
+   "name": "Orbital part of  inferior frontal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.04639,
+    1.62714,
+    0.03538
+   ],
+   "bbox": [
+    [
+     -0.05327,
+     1.61923,
+     0.02581
+    ],
+    [
+     -0.036,
+     1.63442,
+     0.04725
+    ]
+   ],
+   "tris": 124,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_sulci_h_shaped_orbital_sulci_l",
+   "name": "Orbital sulci (H-shaped orbital sulci*) (left)",
+   "side": "L",
+   "centroid": [
+    0.02777,
+    1.62365,
+    0.0485
+   ],
+   "bbox": [
+    [
+     0.01461,
+     1.61358,
+     0.02752
+    ],
+    [
+     0.04307,
+     1.63273,
+     0.06904
+    ]
+   ],
+   "tris": 478,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_sulci_h_shaped_orbital_sulci_r",
+   "name": "Orbital sulci (H-shaped orbital sulci*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.02776,
+    1.62365,
+    0.04849
+   ],
+   "bbox": [
+    [
+     -0.04307,
+     1.61358,
+     0.02752
+    ],
+    [
+     -0.01461,
+     1.63273,
+     0.06904
+    ]
+   ],
+   "tris": 478,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_sulci_lateral_orbital_sulcus_l",
+   "name": "Orbital sulci (Lateral Orbital sulcus*) (left)",
+   "side": "L",
+   "centroid": [
+    0.04804,
+    1.63433,
+    0.05029
+   ],
+   "bbox": [
+    [
+     0.04058,
+     1.62579,
+     0.04308
+    ],
+    [
+     0.05387,
+     1.64213,
+     0.05718
+    ]
+   ],
+   "tris": 142,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "orbital_sulci_lateral_orbital_sulcus_r",
+   "name": "Orbital sulci (Lateral Orbital sulcus*) (right)",
+   "side": "R",
+   "centroid": [
+    -0.04804,
+    1.63433,
+    0.05029
+   ],
+   "bbox": [
+    [
+     -0.05387,
+     1.62579,
+     0.04308
+    ],
+    [
+     -0.04058,
+     1.64213,
+     0.05718
+    ]
+   ],
+   "tris": 142,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "paracentral_gyrus_and_sulcus_l",
+   "name": "Paracentral gyrus and sulcus* (left)",
+   "side": "L",
+   "centroid": [
+    0.01027,
+    1.68539,
+    -0.03605
+   ],
+   "bbox": [
+    [
+     0.00009,
+     1.66208,
+     -0.05162
+    ],
+    [
+     0.02398,
+     1.69963,
+     -0.01597
+    ]
+   ],
+   "tris": 557,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "paracentral_gyrus_and_sulcus_r",
+   "name": "Paracentral gyrus and sulcus* (right)",
+   "side": "R",
+   "centroid": [
+    -0.01027,
+    1.68539,
+    -0.03605
+   ],
+   "bbox": [
+    [
+     -0.02398,
+     1.66208,
+     -0.05162
+    ],
+    [
+     -0.00009,
+     1.69963,
+     -0.01597
+    ]
+   ],
+   "tris": 557,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "paracentral_sulcus_l",
+   "name": "Paracentral sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.0252,
+    1.65398,
+    0.05596
+   ],
+   "bbox": [
+    [
+     0.01564,
+     1.64049,
+     0.03538
+    ],
+    [
+     0.03456,
+     1.67432,
+     0.07162
+    ]
+   ],
+   "tris": 418,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "paracentral_sulcus_r",
+   "name": "Paracentral sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0252,
+    1.65398,
+    0.05596
+   ],
+   "bbox": [
+    [
+     -0.03456,
+     1.64049,
+     0.03538
+    ],
+    [
+     -0.01564,
+     1.67432,
+     0.07162
+    ]
+   ],
+   "tris": 418,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "parieto_occipital_sulcus_l",
+   "name": "Parieto-occipital sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.01653,
+    1.64238,
+    -0.06642
+   ],
+   "bbox": [
+    [
+     0.00628,
+     1.62208,
+     -0.07939
+    ],
+    [
+     0.02861,
+     1.67281,
+     -0.04953
+    ]
+   ],
+   "tris": 714,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "parieto_occipital_sulcus_r",
+   "name": "Parieto-occipital sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.01652,
+    1.6424,
+    -0.06643
+   ],
+   "bbox": [
+    [
+     -0.02861,
+     1.62208,
+     -0.07939
+    ],
+    [
+     -0.00628,
+     1.67281,
+     -0.04953
+    ]
+   ],
+   "tris": 718,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "pons",
+   "name": "Pons",
+   "side": null,
+   "centroid": [
+    -0.00041,
+    1.58917,
+    -0.01028
+   ],
+   "bbox": [
+    [
+     -0.0215,
+     1.57387,
+     -0.02597
+    ],
+    [
+     0.02067,
+     1.60246,
+     0.0084
+    ]
+   ],
+   "tris": 4732,
+   "source": "BodyParts3D FMA67943",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "postcentral_gyrus_l",
+   "name": "Postcentral gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.04492,
+    1.67275,
+    -0.02399
+   ],
+   "bbox": [
+    [
+     0.01294,
+     1.64039,
+     -0.04453
+    ],
+    [
+     0.06569,
+     1.6962,
+     0.007
+    ]
+   ],
+   "tris": 869,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "postcentral_gyrus_r",
+   "name": "Postcentral gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.04491,
+    1.67276,
+    -0.024
+   ],
+   "bbox": [
+    [
+     -0.06569,
+     1.64039,
+     -0.04453
+    ],
+    [
+     -0.01294,
+     1.6962,
+     0.007
+    ]
+   ],
+   "tris": 869,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "postcentral_sulcus_l",
+   "name": "Postcentral sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.03785,
+    1.66491,
+    -0.033
+   ],
+   "bbox": [
+    [
+     0.01869,
+     1.64524,
+     -0.04952
+    ],
+    [
+     0.06094,
+     1.68997,
+     -0.00894
+    ]
+   ],
+   "tris": 748,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "postcentral_sulcus_r",
+   "name": "Postcentral sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.03785,
+    1.66491,
+    -0.033
+   ],
+   "bbox": [
+    [
+     -0.06094,
+     1.64524,
+     -0.04952
+    ],
+    [
+     -0.01869,
+     1.68997,
+     -0.00894
+    ]
+   ],
+   "tris": 748,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "posterior_commissure",
+   "name": "Posterior commissure",
+   "side": null,
+   "centroid": [
+    -0.00053,
+    1.61661,
+    -0.01485
+   ],
+   "bbox": [
+    [
+     -0.00818,
+     1.61524,
+     -0.01751
+    ],
+    [
+     0.00722,
+     1.61797,
+     -0.01248
+    ]
+   ],
+   "tris": 362,
+   "source": "BodyParts3D FMA62072",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "posterior_transverse_collateral_sulcus_l",
+   "name": "Posterior transverse collateral sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.02338,
+    1.6031,
+    -0.06748
+   ],
+   "bbox": [
+    [
+     0.0157,
+     1.59616,
+     -0.07565
+    ],
+    [
+     0.03383,
+     1.60945,
+     -0.06115
+    ]
+   ],
+   "tris": 128,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "posterior_transverse_collateral_sulcus_r",
+   "name": "Posterior transverse collateral sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.02338,
+    1.6031,
+    -0.06748
+   ],
+   "bbox": [
+    [
+     -0.03383,
+     1.59616,
+     -0.07565
+    ],
+    [
+     -0.0157,
+     1.60945,
+     -0.06115
+    ]
+   ],
+   "tris": 128,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precentral_gyrus_l",
+   "name": "Precentral gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.04171,
+    1.67255,
+    -0.00405
+   ],
+   "bbox": [
+    [
+     0.01147,
+     1.63729,
+     -0.03342
+    ],
+    [
+     0.06009,
+     1.69859,
+     0.02214
+    ]
+   ],
+   "tris": 1029,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precentral_gyrus_r",
+   "name": "Precentral gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.04171,
+    1.67255,
+    -0.00405
+   ],
+   "bbox": [
+    [
+     -0.06009,
+     1.63729,
+     -0.03342
+    ],
+    [
+     -0.01147,
+     1.69859,
+     0.02214
+    ]
+   ],
+   "tris": 1031,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precentral_sulcus_inferior_part_l",
+   "name": "Precentral sulcus (inferior part)* (left)",
+   "side": "L",
+   "centroid": [
+    0.04245,
+    1.65781,
+    0.01293
+   ],
+   "bbox": [
+    [
+     0.02857,
+     1.63466,
+     -0.00054
+    ],
+    [
+     0.0549,
+     1.68255,
+     0.02476
+    ]
+   ],
+   "tris": 472,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precentral_sulcus_inferior_part_r",
+   "name": "Precentral sulcus (inferior part)* (right)",
+   "side": "R",
+   "centroid": [
+    -0.04247,
+    1.65781,
+    0.01292
+   ],
+   "bbox": [
+    [
+     -0.0549,
+     1.63466,
+     -0.00054
+    ],
+    [
+     -0.02857,
+     1.68255,
+     0.02476
+    ]
+   ],
+   "tris": 474,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precentral_sulcus_superior_part_l",
+   "name": "Precentral sulcus (Superior part)* (left)",
+   "side": "L",
+   "centroid": [
+    0.02824,
+    1.67577,
+    -0.00826
+   ],
+   "bbox": [
+    [
+     0.01013,
+     1.66383,
+     -0.01767
+    ],
+    [
+     0.04933,
+     1.69062,
+     0.00279
+    ]
+   ],
+   "tris": 322,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precentral_sulcus_superior_part_r",
+   "name": "Precentral sulcus (Superior part)* (right)",
+   "side": "R",
+   "centroid": [
+    -0.02823,
+    1.67577,
+    -0.00826
+   ],
+   "bbox": [
+    [
+     -0.04933,
+     1.66383,
+     -0.01767
+    ],
+    [
+     -0.01013,
+     1.69062,
+     0.00279
+    ]
+   ],
+   "tris": 322,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precuneus_l",
+   "name": "Precuneus (left)",
+   "side": "L",
+   "centroid": [
+    0.00525,
+    1.65698,
+    -0.05973
+   ],
+   "bbox": [
+    [
+     0.00001,
+     1.6236,
+     -0.08728
+    ],
+    [
+     0.01646,
+     1.69141,
+     -0.03336
+    ]
+   ],
+   "tris": 954,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "precuneus_r",
+   "name": "Precuneus (right)",
+   "side": "R",
+   "centroid": [
+    -0.00525,
+    1.65698,
+    -0.05973
+   ],
+   "bbox": [
+    [
+     -0.01646,
+     1.6236,
+     -0.08728
+    ],
+    [
+     -0.00001,
+     1.69141,
+     -0.03336
+    ]
+   ],
+   "tris": 954,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "putamen_l",
+   "name": "Putamen (left)",
+   "side": "L",
+   "centroid": [
+    0.02758,
+    1.62957,
+    0.00863
+   ],
+   "bbox": [
+    [
+     0.01644,
+     1.6172,
+     -0.01303
+    ],
+    [
+     0.03466,
+     1.6433,
+     0.02981
+    ]
+   ],
+   "tris": 2006,
+   "source": "BodyParts3D FMA72829",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "putamen_r",
+   "name": "Putamen (right)",
+   "side": "R",
+   "centroid": [
+    -0.02839,
+    1.62957,
+    0.00863
+   ],
+   "bbox": [
+    [
+     -0.03549,
+     1.6172,
+     -0.01303
+    ],
+    [
+     -0.01722,
+     1.64331,
+     0.02981
+    ]
+   ],
+   "tris": 2008,
+   "source": "BodyParts3D FMA72828",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "septum_pellucidum",
+   "name": "Septum of telencephalon",
+   "side": null,
+   "centroid": [
+    -0.0004,
+    1.63784,
+    0.0105
+   ],
+   "bbox": [
+    [
+     -0.01087,
+     1.62362,
+     -0.02926
+    ],
+    [
+     0.01001,
+     1.64659,
+     0.03331
+    ]
+   ],
+   "tris": 1692,
+   "source": "BodyParts3D FMA61842",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "straight_gyrus_gyrus_rectus_l",
+   "name": "Straight gyrus (Gyrus rectus) (left)",
+   "side": "L",
+   "centroid": [
+    0.00541,
+    1.61958,
+    0.05005
+   ],
+   "bbox": [
+    [
+     0.00029,
+     1.60995,
+     0.01701
+    ],
+    [
+     0.01229,
+     1.63438,
+     0.08081
+    ]
+   ],
+   "tris": 346,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "straight_gyrus_gyrus_rectus_r",
+   "name": "Straight gyrus (Gyrus rectus) (right)",
+   "side": "R",
+   "centroid": [
+    -0.00541,
+    1.61958,
+    0.05005
+   ],
+   "bbox": [
+    [
+     -0.01229,
+     1.60995,
+     0.01701
+    ],
+    [
+     -0.00029,
+     1.63438,
+     0.08081
+    ]
+   ],
+   "tris": 346,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "stria_medullaris_thalami_l",
+   "name": "Stria medullaris of thalamus (left)",
+   "side": "L",
+   "centroid": [
+    0.00131,
+    1.62658,
+    -0.00557
+   ],
+   "bbox": [
+    [
+     -0.00041,
+     1.61706,
+     -0.02172
+    ],
+    [
+     0.00343,
+     1.63267,
+     0.01503
+    ]
+   ],
+   "tris": 394,
+   "source": "BodyParts3D FMA73414",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "stria_medullaris_thalami_r",
+   "name": "Stria medullaris of thalamus (right)",
+   "side": "R",
+   "centroid": [
+    -0.00211,
+    1.62658,
+    -0.00554
+   ],
+   "bbox": [
+    [
+     -0.00422,
+     1.61712,
+     -0.02177
+    ],
+    [
+     -0.00043,
+     1.63262,
+     0.01502
+    ]
+   ],
+   "tris": 368,
+   "source": "BodyParts3D FMA73413",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "stria_terminalis_l",
+   "name": "Stria terminalis (left)",
+   "side": "L",
+   "centroid": [
+    0.01525,
+    1.62567,
+    -0.00763
+   ],
+   "bbox": [
+    [
+     0.00236,
+     1.60885,
+     -0.02679
+    ],
+    [
+     0.02776,
+     1.63943,
+     0.01627
+    ]
+   ],
+   "tris": 312,
+   "source": "BodyParts3D FMA72940",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "stria_terminalis_r",
+   "name": "Stria terminalis",
+   "side": "R",
+   "centroid": [
+    -0.01604,
+    1.62554,
+    -0.00754
+   ],
+   "bbox": [
+    [
+     -0.02856,
+     1.60893,
+     -0.02681
+    ],
+    [
+     -0.00295,
+     1.63939,
+     0.0168
+    ]
+   ],
+   "tris": 336,
+   "source": "BodyParts3D FMA61974",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "subparietal_sulcus_l",
+   "name": "Subparietal sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.00675,
+    1.6521,
+    -0.04866
+   ],
+   "bbox": [
+    [
+     0.00001,
+     1.63673,
+     -0.06416
+    ],
+    [
+     0.01506,
+     1.67256,
+     -0.03776
+    ]
+   ],
+   "tris": 368,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "subparietal_sulcus_r",
+   "name": "Subparietal sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.00675,
+    1.6521,
+    -0.04866
+   ],
+   "bbox": [
+    [
+     -0.01506,
+     1.63673,
+     -0.06416
+    ],
+    [
+     -0.00001,
+     1.67256,
+     -0.03776
+    ]
+   ],
+   "tris": 368,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "sulcus_interm_prim_jensen_l",
+   "name": "Sulcus interm_prim-Jensen (left)",
+   "side": "L",
+   "centroid": [
+    0.04574,
+    1.6503,
+    -0.05056
+   ],
+   "bbox": [
+    [
+     0.03912,
+     1.63795,
+     -0.05982
+    ],
+    [
+     0.05256,
+     1.66625,
+     -0.04331
+    ]
+   ],
+   "tris": 208,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "sulcus_interm_prim_jensen_r",
+   "name": "Sulcus interm_prim-Jensen (right)",
+   "side": "R",
+   "centroid": [
+    -0.04574,
+    1.6503,
+    -0.05056
+   ],
+   "bbox": [
+    [
+     -0.05256,
+     1.63795,
+     -0.05982
+    ],
+    [
+     -0.03912,
+     1.66625,
+     -0.04331
+    ]
+   ],
+   "tris": 208,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_colliculus_l",
+   "name": "Superior colliculus (left)",
+   "side": "L",
+   "centroid": [
+    0.0037,
+    1.61201,
+    -0.01726
+   ],
+   "bbox": [
+    [
+     -0.00029,
+     1.60914,
+     -0.02024
+    ],
+    [
+     0.00745,
+     1.61514,
+     -0.01429
+    ]
+   ],
+   "tris": 106,
+   "source": "BodyParts3D FMA73423",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "superior_colliculus_r",
+   "name": "Superior colliculus (right)",
+   "side": "R",
+   "centroid": [
+    -0.00453,
+    1.612,
+    -0.01727
+   ],
+   "bbox": [
+    [
+     -0.00827,
+     1.60926,
+     -0.0203
+    ],
+    [
+     -0.00057,
+     1.61508,
+     -0.01442
+    ]
+   ],
+   "tris": 104,
+   "source": "BodyParts3D FMA73422",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "superior_frontal_gyrus_l",
+   "name": "Superior frontal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.0083,
+    1.67273,
+    0.02769
+   ],
+   "bbox": [
+    [
+     0.00005,
+     1.62806,
+     -0.03302
+    ],
+    [
+     0.02814,
+     1.69918,
+     0.08153
+    ]
+   ],
+   "tris": 2500,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_frontal_gyrus_r",
+   "name": "Superior frontal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0083,
+    1.67273,
+    0.02769
+   ],
+   "bbox": [
+    [
+     -0.02814,
+     1.62806,
+     -0.03302
+    ],
+    [
+     -0.00005,
+     1.69918,
+     0.08153
+    ]
+   ],
+   "tris": 2502,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_frontal_sulcus_l",
+   "name": "Superior frontal sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.02189,
+    1.67446,
+    0.01956
+   ],
+   "bbox": [
+    [
+     0.00831,
+     1.65521,
+     -0.01196
+    ],
+    [
+     0.03267,
+     1.69479,
+     0.0554
+    ]
+   ],
+   "tris": 741,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_frontal_sulcus_r",
+   "name": "Superior frontal sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.02189,
+    1.67447,
+    0.01954
+   ],
+   "bbox": [
+    [
+     -0.03267,
+     1.65521,
+     -0.01196
+    ],
+    [
+     -0.00831,
+     1.69479,
+     0.05522
+    ]
+   ],
+   "tris": 743,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_occipital_gyri_l",
+   "name": "Superior occipital gyri (left)",
+   "side": "L",
+   "centroid": [
+    0.01673,
+    1.63743,
+    -0.0863
+   ],
+   "bbox": [
+    [
+     0.00197,
+     1.61885,
+     -0.09897
+    ],
+    [
+     0.03119,
+     1.65851,
+     -0.07519
+    ]
+   ],
+   "tris": 454,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_occipital_gyri_r",
+   "name": "Superior occipital gyri (right)",
+   "side": "R",
+   "centroid": [
+    -0.01673,
+    1.63742,
+    -0.08631
+   ],
+   "bbox": [
+    [
+     -0.03119,
+     1.61885,
+     -0.09897
+    ],
+    [
+     -0.00197,
+     1.65851,
+     -0.07519
+    ]
+   ],
+   "tris": 454,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_parietal_lobule_l",
+   "name": "Superior parietal lobule (left)",
+   "side": "L",
+   "centroid": [
+    0.01928,
+    1.67194,
+    -0.06303
+   ],
+   "bbox": [
+    [
+     0.00235,
+     1.64964,
+     -0.08728
+    ],
+    [
+     0.03864,
+     1.69146,
+     -0.04237
+    ]
+   ],
+   "tris": 938,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_parietal_lobule_r",
+   "name": "Superior parietal lobule (right)",
+   "side": "R",
+   "centroid": [
+    -0.01928,
+    1.67194,
+    -0.06303
+   ],
+   "bbox": [
+    [
+     -0.03864,
+     1.64964,
+     -0.08728
+    ],
+    [
+     -0.00235,
+     1.69146,
+     -0.04237
+    ]
+   ],
+   "tris": 936,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_temporal_gyrus_lateral_part_l",
+   "name": "Superior temporal gyrus (Lateral part) (left)",
+   "side": "L",
+   "centroid": [
+    0.05832,
+    1.62371,
+    -0.00507
+   ],
+   "bbox": [
+    [
+     0.04348,
+     1.60091,
+     -0.04768
+    ],
+    [
+     0.06889,
+     1.64377,
+     0.03465
+    ]
+   ],
+   "tris": 714,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_temporal_gyrus_lateral_part_r",
+   "name": "Superior temporal gyrus (Lateral part) (right)",
+   "side": "R",
+   "centroid": [
+    -0.05832,
+    1.62371,
+    -0.00507
+   ],
+   "bbox": [
+    [
+     -0.06889,
+     1.60091,
+     -0.04768
+    ],
+    [
+     -0.04348,
+     1.64377,
+     0.03465
+    ]
+   ],
+   "tris": 714,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_temporal_sulcus_l",
+   "name": "Superior temporal sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.04871,
+    1.62725,
+    -0.03794
+   ],
+   "bbox": [
+    [
+     0.02952,
+     1.60452,
+     -0.08173
+    ],
+    [
+     0.06492,
+     1.65604,
+     0.01692
+    ]
+   ],
+   "tris": 1382,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "superior_temporal_sulcus_r",
+   "name": "Superior temporal sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.0487,
+    1.62725,
+    -0.03794
+   ],
+   "bbox": [
+    [
+     -0.06492,
+     1.60452,
+     -0.08173
+    ],
+    [
+     -0.02952,
+     1.65604,
+     0.01692
+    ]
+   ],
+   "tris": 1380,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "supramarginal_gyrus_l",
+   "name": "Supramarginal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.05382,
+    1.65475,
+    -0.03639
+   ],
+   "bbox": [
+    [
+     0.0379,
+     1.63353,
+     -0.05952
+    ],
+    [
+     0.06812,
+     1.6775,
+     -0.01053
+    ]
+   ],
+   "tris": 1099,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "supramarginal_gyrus_r",
+   "name": "Supramarginal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.05382,
+    1.65476,
+    -0.03638
+   ],
+   "bbox": [
+    [
+     -0.06812,
+     1.63353,
+     -0.05952
+    ],
+    [
+     -0.0379,
+     1.6775,
+     -0.01053
+    ]
+   ],
+   "tris": 1093,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "temporal_plane_l",
+   "name": "Temporal plane (left)",
+   "side": "L",
+   "centroid": [
+    0.05769,
+    1.64226,
+    -0.03396
+   ],
+   "bbox": [
+    [
+     0.0465,
+     1.62839,
+     -0.05438
+    ],
+    [
+     0.06707,
+     1.65552,
+     -0.01056
+    ]
+   ],
+   "tris": 362,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "temporal_plane_r",
+   "name": "Temporal plane (right)",
+   "side": "R",
+   "centroid": [
+    -0.05769,
+    1.64226,
+    -0.03396
+   ],
+   "bbox": [
+    [
+     -0.06707,
+     1.62839,
+     -0.05438
+    ],
+    [
+     -0.0465,
+     1.65552,
+     -0.01056
+    ]
+   ],
+   "tris": 364,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "temporal_pole_l",
+   "name": "Temporal pole (left)",
+   "side": "L",
+   "centroid": [
+    0.03741,
+    1.59562,
+    0.02184
+   ],
+   "bbox": [
+    [
+     0.02224,
+     1.58266,
+     -0.00483
+    ],
+    [
+     0.05176,
+     1.61036,
+     0.03717
+    ]
+   ],
+   "tris": 419,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "temporal_pole_r",
+   "name": "Temporal pole (right)",
+   "side": "R",
+   "centroid": [
+    -0.03741,
+    1.59562,
+    0.02184
+   ],
+   "bbox": [
+    [
+     -0.05176,
+     1.58266,
+     -0.00483
+    ],
+    [
+     -0.02224,
+     1.61036,
+     0.03717
+    ]
+   ],
+   "tris": 419,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "thalamus_l",
+   "name": "Thalamus (left)",
+   "side": "L",
+   "centroid": [
+    0.01169,
+    1.62529,
+    -0.00974
+   ],
+   "bbox": [
+    [
+     0.00017,
+     1.61384,
+     -0.02675
+    ],
+    [
+     0.0236,
+     1.63752,
+     0.00973
+    ]
+   ],
+   "tris": 642,
+   "source": "BodyParts3D FMA258716",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "thalamus_r",
+   "name": "Thalamus (right)",
+   "side": "R",
+   "centroid": [
+    -0.01251,
+    1.62529,
+    -0.00975
+   ],
+   "bbox": [
+    [
+     -0.0242,
+     1.6139,
+     -0.02661
+    ],
+    [
+     -0.00109,
+     1.63749,
+     0.00973
+    ]
+   ],
+   "tris": 336,
+   "source": "BodyParts3D FMA258714",
+   "licence": "CC BY 4.0"
+  },
+  {
+   "id": "transverse_frontopolar_gyrus_and_sulcus_l",
+   "name": "Transverse frontopolar gyrus and sulcus* (left)",
+   "side": "L",
+   "centroid": [
+    0.01415,
+    1.64027,
+    0.07448
+   ],
+   "bbox": [
+    [
+     0.00202,
+     1.63281,
+     0.0642
+    ],
+    [
+     0.02485,
+     1.64863,
+     0.08157
+    ]
+   ],
+   "tris": 174,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "transverse_frontopolar_gyrus_and_sulcus_r",
+   "name": "Transverse frontopolar gyrus and sulcus* (right)",
+   "side": "R",
+   "centroid": [
+    -0.01415,
+    1.64027,
+    0.07448
+   ],
+   "bbox": [
+    [
+     -0.02485,
+     1.63281,
+     0.0642
+    ],
+    [
+     -0.00202,
+     1.64863,
+     0.08157
+    ]
+   ],
+   "tris": 174,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "transverse_occipital_sulcus_l",
+   "name": "Transverse occipital sulcus (left)",
+   "side": "L",
+   "centroid": [
+    0.02428,
+    1.6291,
+    -0.07627
+   ],
+   "bbox": [
+    [
+     0.01429,
+     1.61347,
+     -0.08729
+    ],
+    [
+     0.03149,
+     1.64232,
+     -0.06212
+    ]
+   ],
+   "tris": 400,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "transverse_occipital_sulcus_r",
+   "name": "Transverse occipital sulcus (right)",
+   "side": "R",
+   "centroid": [
+    -0.02428,
+    1.6291,
+    -0.07627
+   ],
+   "bbox": [
+    [
+     -0.03149,
+     1.61347,
+     -0.08729
+    ],
+    [
+     -0.01429,
+     1.64232,
+     -0.06212
+    ]
+   ],
+   "tris": 400,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "transverse_temporal_gyri_l",
+   "name": "Transverse temporal gyri (left)",
+   "side": "L",
+   "centroid": [
+    0.04585,
+    1.63177,
+    -0.01224
+   ],
+   "bbox": [
+    [
+     0.03559,
+     1.62557,
+     -0.02392
+    ],
+    [
+     0.05687,
+     1.63998,
+     0.00153
+    ]
+   ],
+   "tris": 148,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "transverse_temporal_gyri_r",
+   "name": "Transverse temporal gyri (right)",
+   "side": "R",
+   "centroid": [
+    -0.04585,
+    1.63177,
+    -0.01224
+   ],
+   "bbox": [
+    [
+     -0.05687,
+     1.62557,
+     -0.02392
+    ],
+    [
+     -0.03559,
+     1.63998,
+     0.00153
+    ]
+   ],
+   "tris": 148,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "triangular_part_of_inferior_frontal_gyrus_l",
+   "name": "Triangular part of inferior frontal gyrus (left)",
+   "side": "L",
+   "centroid": [
+    0.05056,
+    1.6406,
+    0.03483
+   ],
+   "bbox": [
+    [
+     0.03761,
+     1.62608,
+     0.0251
+    ],
+    [
+     0.05808,
+     1.66108,
+     0.04744
+    ]
+   ],
+   "tris": 342,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  },
+  {
+   "id": "triangular_part_of_inferior_frontal_gyrus_r",
+   "name": "Triangular part of inferior frontal gyrus (right)",
+   "side": "R",
+   "centroid": [
+    -0.05056,
+    1.6406,
+    0.03483
+   ],
+   "bbox": [
+    [
+     -0.05808,
+     1.62608,
+     0.0251
+    ],
+    [
+     -0.03761,
+     1.66108,
+     0.04744
+    ]
+   ],
+   "tris": 342,
+   "source": "Brain for Blender (A. M. Winkler), as adapted by Z-Anatomy",
+   "licence": "CC BY-SA 3.0 (adaptation shared under CC BY-SA 4.0)"
+  }
+ ]
+}

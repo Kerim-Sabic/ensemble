@@ -1,0 +1,306 @@
+/* The brain view: a dark canvas with glowing neurons. The app's chrome (toolbar, panel, legend) keeps its
+   layout from graph.css; here its colours are dark and translucent so the network stays the star. */
+.cb-root {
+  --cg-bg: #07080c;
+  --cg-surface: rgba(16, 18, 26, 0.82);
+  --cg-ink: #e9ecf4;
+  --cg-ink-2: #aeb5c6;
+  --cg-ink-3: #717a90;
+  --cg-line: rgba(255, 255, 255, 0.09);
+  --cg-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  background-image: radial-gradient(ellipse at 50% 45%, #111826 0%, #07080c 62%, #040409 100%);
+  background-color: #07080c;
+  color: var(--cg-ink);
+}
+.cb-root .cg-toolbar,
+.cb-root .cg-panel,
+.cb-root .cg-status,
+.cb-root .cg-time,
+.cb-root .cg-agents {
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+.cb-root select,
+.cb-root .cg-search,
+.cb-root .cg-btn,
+.cb-root .cg-seg {
+  background-color: rgba(255, 255, 255, 0.04);
+  color: var(--cg-ink);
+}
+.cb-root .cg-btn[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px rgba(134, 169, 255, 0.7), 0 0 14px rgba(134, 169, 255, 0.25);
+  color: #fff;
+}
+.cb-root .cg-seg button[aria-pressed='true'] {
+  background: rgba(134, 169, 255, 0.18);
+  color: #fff;
+  box-shadow: none;
+}
+.cb-root .cg-preview,
+.cb-root .cg-preview-title {
+  color: var(--cg-ink);
+}
+.cb-root .cg-preview {
+  background: rgba(16, 18, 26, 0.92);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55);
+}
+
+.cb-stage {
+  position: absolute;
+  inset: 0;
+}
+.cb-stage canvas {
+  outline: none;
+}
+
+.cb-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.cb-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: #e9ecf4;
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 0.9);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(7, 8, 12, 0.35);
+  box-shadow: inset 2px 0 0 var(--lc, #8fb0ff);
+}
+.cb-label-2 {
+  color: #8c93a6;
+  font-style: italic;
+}
+
+.cb-focus {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(134, 169, 255, 0.85), 0 0 18px rgba(134, 169, 255, 0.55);
+}
+
+.cb-legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  right: 170px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-height: 96px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.cb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(16, 18, 26, 0.7);
+  color: var(--cg-ink-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cb-chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.cb-chip[aria-pressed='true'] {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.cb-hud {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(16, 18, 26, 0.7);
+  color: var(--cg-ink-3);
+  font-size: 11px;
+}
+
+.cb-growth {
+  position: absolute;
+  left: 50%;
+  bottom: 124px;
+  transform: translateX(-50%);
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(16, 18, 26, 0.8);
+  box-shadow: var(--cg-shadow);
+}
+.cb-growth input[type='range'] {
+  width: 260px;
+  accent-color: #86a9ff;
+}
+
+.cb-panel {
+  top: 60px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-root * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Toolbar: two small floating groups instead of one long bar; filters live in a menu. */
+.cb-root { --cg-font-size: 12.5px; --cg-control-h: 30px; }
+.cb-bar {
+  position: absolute; top: 12px; display: flex; align-items: center; gap: 6px; padding: 5px;
+  border-radius: 12px; background: var(--cg-surface); box-shadow: var(--cg-shadow);
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+.cb-bar-left { left: 12px; }
+.cb-bar-right { right: 12px; }
+.cb-bar .cg-seg button { height: 26px; padding: 0 10px; font-size: 12.5px; }
+.cb-bar .cg-search { width: 220px; height: 30px; }
+.cb-more { position: relative; }
+.cb-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
+.cb-more > summary::-webkit-details-marker { display: none; }
+.cb-menu {
+  position: absolute; right: 0; top: 38px; width: 260px; display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  border-radius: 12px; background: rgba(16, 18, 26, 0.96); box-shadow: var(--cg-shadow); z-index: 5;
+}
+.cb-menu label { display: flex; flex-direction: column; gap: 4px; color: var(--cg-ink-2); font-size: 12px; }
+.cb-menu label.cg-check { flex-direction: row; align-items: center; gap: 8px; }
+.cb-menu select { height: 30px; border: 1px solid var(--cg-line); border-radius: 8px; padding: 0 8px; }
+.cb-chip { height: 26px; font-size: 12px; padding: 0 10px 0 8px; }
+.cb-chip i { width: 9px; height: 9px; }
+.cb-hud { font-size: 12px; }
+.cb-label { font-size: 12.5px; }
+
+/* Region names float over their lobes in the whole-brain view. */
+.cb-region-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.cb-region-label {
+  position: absolute; top: 0; left: 0; white-space: nowrap; font-size: 11px; font-weight: 600;
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--lc, #cfd8ff);
+  text-shadow: 0 0 10px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.95); opacity: 0.92;
+}
+/* Legend: a compact column on the left, with counts. */
+.cb-legend {
+  left: 12px; top: 64px; bottom: auto; right: auto; width: 214px; max-height: calc(100% - 120px);
+  flex-direction: column; flex-wrap: nowrap; gap: 1px; overflow: auto; padding: 8px;
+  border-radius: 12px; background: rgba(16, 18, 26, 0.72); box-shadow: var(--cg-shadow);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.cb-legend-h { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cg-ink-3); padding: 2px 6px 6px; }
+.cb-legend .cb-chip { width: 100%; height: 24px; flex: none; border: 0; border-radius: 6px; background: transparent; justify-content: flex-start; }
+.cb-legend .cb-chip:hover { background: rgba(255, 255, 255, 0.05); }
+.cb-legend .cb-chip[aria-pressed='true'] { background: rgba(255, 255, 255, 0.09); }
+.cb-legend .cb-chip span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.cb-legend .cb-chip em { font-style: normal; color: var(--cg-ink-3); font-size: 11px; }
+
+/* Real-brain pass: a soft vignette over the stage, a grouped legend, calmer chrome. */
+.cb-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 46%, transparent 42%, rgba(2, 3, 6, 0.55) 78%, rgba(1, 2, 4, 0.92) 100%);
+}
+.cb-legend { width: 228px; top: 66px; gap: 6px; padding: 10px 8px; }
+.cb-legend-group { display: flex; flex-direction: column; gap: 1px; }
+.cb-legend-h { padding: 4px 8px 3px; font-size: 10.5px; }
+.cb-legend .cb-chip { height: 25px; font-size: 12.5px; color: var(--cg-ink); }
+.cb-legend .cb-chip em { font-size: 11.5px; }
+.cb-bar .cg-search { width: 240px; }
+.cb-bar .cg-seg button:disabled { opacity: 0.4; cursor: default; }
+.cb-hud { background: transparent; color: var(--cg-ink-3); }
+.cb-root .cg-status { top: 62px; font-size: 12.5px; }
+.cb-label { background: rgba(7, 8, 12, 0.55); padding: 2px 7px; border-radius: 6px; }
+
+.cb-legend { scrollbar-width: none; max-height: calc(100% - 96px); gap: 3px; padding: 8px; }
+.cb-legend::-webkit-scrollbar { display: none; }
+.cb-legend .cb-chip { height: 22px; }
+.cb-legend-h { padding: 3px 8px 1px; }
+
+/* Legend: families first; a family opens to show its regions. */
+.cb-legend { width: 216px; gap: 2px; }
+.cb-legend .cb-chip.cb-family { height: 28px; font-weight: 550; }
+.cb-legend .cb-chip.cb-family b { width: 12px; text-align: center; color: var(--cg-ink-3); font-weight: 400; }
+.cb-legend .cb-chip.cb-sub { height: 23px; padding-left: 22px; font-size: 12px; color: var(--cg-ink-2); }
+.cb-legend .cb-chip.cb-sub i { width: 7px; height: 7px; }
+.cb-label-3 { background: rgba(7, 8, 12, 0.82); font-weight: 600; }
+
+/* Glass-brain pass: the backdrop is drawn by the renderer; the vignette only darkens the corners a little. */
+.cb-vignette { background: radial-gradient(ellipse at 50% 46%, transparent 55%, rgba(2, 3, 8, 0.35) 88%, rgba(1, 2, 5, 0.6) 100%); }
+.cb-legend { width: 224px; }
+.cb-legend .cb-chip.cb-family[aria-pressed='true'] { background: rgba(255, 255, 255, 0.1); }
+.cb-label { font-size: 12px; background: rgba(8, 10, 18, 0.62); box-shadow: inset 2px 0 0 var(--lc, #8fb0ff), 0 1px 6px rgba(0, 0, 0, 0.35); }
+.cb-label-3 { background: rgba(8, 10, 18, 0.88); }
+.cb-where { color: var(--cg-ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-hint { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--cg-line); color: var(--cg-ink-3); font-size: 11.5px; }
+.cb-root .cg-preview { width: 292px; }
+
+/* The right column: the selected note's card, and the list of the region in focus. */
+.cb-side {
+  position: absolute; top: 60px; right: 12px; bottom: 40px; width: 304px; display: flex; flex-direction: column; gap: 8px;
+  pointer-events: none;
+}
+.cb-card, .cb-list {
+  pointer-events: auto; padding: 12px 14px; border-radius: 12px; background: var(--cg-surface); box-shadow: var(--cg-shadow);
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+.cb-card { flex: none; max-height: 52%; overflow: auto; }
+.cb-card .cg-panel-actions { margin: 10px 0 2px; }
+.cb-card-head { display: flex; align-items: center; gap: 8px; }
+.cb-card-head .cg-panel-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-card-head > i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.cb-card-head .cg-x { margin-right: -6px; }
+.cb-list { flex: 1; min-height: 120px; display: flex; flex-direction: column; padding-bottom: 6px; }
+.cb-list-sub { font-size: 12px; margin-top: 2px; }
+.cb-sort { align-self: flex-start; margin: 10px 0 6px; }
+.cb-sort button { height: 24px; padding: 0 10px; font-size: 12px; }
+.cb-rows { flex: 1; min-height: 0; overflow: auto; margin: 0 -8px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+.cb-row {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--cg-ink); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.cb-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-row em { flex: none; font-style: normal; font-size: 11.5px; color: var(--cg-ink-3); }
+.cb-row:hover, .cb-row:focus-visible { background: rgba(255, 255, 255, 0.07); outline: none; }
+.cb-row:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(134, 169, 255, 0.8); }
+.cb-row[aria-current='true'] { background: rgba(134, 169, 255, 0.16); }
+.cb-hud { right: 14px; bottom: 10px; }
+
+/* Round 5: one list for search results, a note's surroundings and a lobe; messages at the bottom. */
+.cb-root .cg-status { top: auto; bottom: 16px; max-width: min(720px, 60%); }
+.cb-list-tools { display: flex; align-items: center; gap: 6px; margin: 10px 0 6px; }
+.cb-list-tools .cb-filter { flex: 1; min-width: 0; width: auto; height: 26px; font-size: 12px; }
+.cb-list-tools .cb-sort { margin: 0; align-self: auto; flex: none; }
+.cb-group { position: sticky; top: 0; z-index: 1; padding: 6px 8px 4px; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--cg-ink-3); background: rgba(16, 18, 26, 0.94); }
+.cb-row { align-items: center; padding: 5px 8px; }
+.cb-row span { display: flex; flex-direction: column; gap: 1px; }
+.cb-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-row small { font-size: 11px; color: var(--cg-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-rows { padding-bottom: 14px; -webkit-mask-image: linear-gradient(#000 calc(100% - 22px), transparent); mask-image: linear-gradient(#000 calc(100% - 22px), transparent); }
+.cb-label { box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); padding: 2px 8px; }
+.cb-label::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--lc, #8fb0ff); vertical-align: 1px; }
+
+.cb-list .cb-card-head { align-items: flex-start; }
+.cb-list .cb-card-head .cg-panel-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; }
+.cb-list .cb-card-head > i { margin-top: 5px; }
+
+/* The mesh's credit, on hover (its licence asks for it where the mesh is shown). */
+.cb-credit { cursor: help; text-decoration: underline dotted; text-underline-offset: 2px; pointer-events: auto; }

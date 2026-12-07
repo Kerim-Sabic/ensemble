@@ -43,6 +43,8 @@ export interface BriefingContext {
   /** The skills library as this chat sees it: the lines that fit (already within the fixed budget) and how many active skills there are. Absent when there are none. */
   skills?: { lines: string[]; fit: number; total: number } | null
   cwd: string
+  /** Coding tasks handed out in this chat get worktrees of their own (src/main/worktrees.ts): the folder is a git repository and nothing turned them off. */
+  worktrees?: boolean
   memory: string | null
   hasTools: boolean
   /** Which hands this agent has: a browser of its own, the computer's mouse and keyboard. */
@@ -51,6 +53,13 @@ export interface BriefingContext {
   lightTalk?: boolean
   /** Each provider's model menu in the provider's own words, ready to print. Empty when unknown. */
   menus: { claude: string; chatgpt: string }
+  /**
+   * 'turn': the parts that change while a chat goes on (who is free, the agents started in it, the
+   * memory and skills picked for what it is about) are left out of this text and given with the
+   * agent's turns instead (turnContext below), so the briefing stays byte-identical across restarts
+   * and the provider's prompt cache keeps working. Absent: everything is written into the briefing.
+   */
+  context?: 'turn'
   vault: {
     name: string
     path: string
@@ -73,6 +82,14 @@ function kind(a: Account, model?: string): string {
 
 function rosterLines(ctx: BriefingContext): string {
   if (!ctx.teammates.length) return ctx.spawn ? '(no other accounts yet; you can start agents of your own on your account, see "Starting more agents")' : '(nobody else is on the team yet)'
+  if (ctx.context === 'turn') {
+    // Accounts only, with nothing that changes by itself: who is free and the agents started in the chat come with the turns.
+    const accounts = ctx.teammates.filter((t) => !t.by)
+    const lines = accounts.map((t) => `- ${t.account.name}: ${kind(t.account, t.model)}${t.account.role?.trim() ? `; best at: ${t.account.role.trim()}` : ''}`)
+    if (!lines.length) lines.push('(no other accounts; agents started in this chat are listed as they join)')
+    lines.push('Who is not available right now, and the agents started in this chat, come in a <team-now> block with your messages whenever that changes. `roster` always has the latest.')
+    return lines.join('\n')
+  }
   return ctx.teammates
     .map((t) => {
       const role = t.account.role?.trim() ? `; ${t.by ? 'for' : 'best at'}: ${t.account.role.trim()}` : ''
@@ -109,7 +126,7 @@ function spawnSection(ctx: BriefingContext): string {
     return `
 
 ## Starting more agents
-The teammates above are accounts. When the work needs more hands than that, or a specialist that keeps its context across several tasks, start an agent with \`spawn_agent\`: give it a short name and say what it is for, and pass \`brief\` to hand it its first task in the same call. It is a full agent with a conversation of its own, working on one of the team's accounts (the one with the most allowance to spare, unless you name one) and reporting to you like any teammate. Up to ${ctx.spawn} can be in a chat at once, and the app starts one only with a task that can start now and while no agent you could hand the work to is free (\`roster\` says how many more you can start, and why).
+The teammates above are accounts. When the work needs more hands than that, or a specialist that keeps its context across several tasks, start an agent with \`spawn_agent\`: give it a short name and say what it is for, and pass \`brief\` to hand it its first task in the same call. It is a full agent with a conversation of its own, working on one of the team's accounts (the one with the most allowance to spare, unless you name one) and reporting to you like any teammate. ${ctx.context === 'turn' ? 'How many can be in a chat at once depends on the accounts\' allowance, so it comes in <team-now> when it changes' : `Up to ${ctx.spawn} can be in a chat at once`}, and the app starts one only with a task that can start now and while no agent you could hand the work to is free (\`roster\` says how many more you can start, and why).
 
 - Good uses: one researcher per angle of a question; an owner for each part of a build that runs for a while; a tester or a reviewer who did not write the code; several parts that can run side by side when the teammates are busy.
 - ${levels(ctx, 'An agent you start')} It stays answerable to you for all of its part. Say in each brief whether it may start helpers and what for.
@@ -245,7 +262,7 @@ function sharedSection(ctx: BriefingContext): string {
 
 function memorySection(ctx: BriefingContext): string {
   if (ctx.memory === null || !ctx.hasTools) return ''
-  const body = ctx.memory.trim() ? ctx.memory : '(nothing yet)'
+  const body = ctx.context === 'turn' ? 'They come in a <memory> block from the app with your first message, and again whenever the choice changes.' : ctx.memory.trim() ? ctx.memory : '(nothing yet)'
   const split = ctx.vault ? ' Research, long decisions and anything over a few lines belong in the vault.' : ''
   return `
 
@@ -261,10 +278,12 @@ The app looks back at each chat after it goes quiet and keeps what is worth keep
  * The skills the team has learned, as an index: only those that fit this chat, within a fixed budget
  * (skillIndex in shared/skills.ts: 8 lines, 150 characters each, 1,400 in all). The full skill is read on demand.
  */
-export function skillsSection(ctx: Pick<BriefingContext, 'skills' | 'hasTools'>): string {
+export function skillsSection(ctx: Pick<BriefingContext, 'skills' | 'hasTools' | 'context'>): string {
   if (!ctx.skills || !ctx.skills.total || !ctx.hasTools) return ''
   const s = ctx.skills
-  const fit = s.lines.length
+  const fit = ctx.context === 'turn'
+    ? 'The ones that fit what this chat is about come in a <skills> block from the app with your first message, and again whenever that changes; `skill_list` ranks all of them for a task.'
+    : s.lines.length
     ? `The ones that fit this chat${s.fit > s.lines.length ? ` (${s.fit - s.lines.length} more fit; \`skill_list\` ranks them)` : ''}:\n${s.lines.join('\n')}`
     : 'None fits what this chat is about so far; `skill_list` ranks all of them for a task.'
   return `
@@ -356,7 +375,7 @@ Start with a rubric: 4 to 8 criteria the best possible result would meet, each c
 
 Tournament, for work one agent can make whole (a design, a page, a piece of writing, an algorithm, a plan):
 1. Scouts: ${scouts} on the fast model, each on one narrow angle that does not overlap the others (the best existing examples, the relevant documentation and constraints, known pitfalls, how experts judge this kind of work, what users complain about). Each searches as in "Checking facts on the web" and reports findings with a link and a date, and what it could not find. Skip this only when the request needs no outside knowledge.
-2. Builders: ${builders}, at the highest effort the model has. Each gets the same full brief (the request, the rubric, the scouts' findings) and makes a complete version of its own without seeing the others; for code, in its own git worktree or folder. Each builder works as a small cell: it starts a critic on a different model that attacks its draft before it is submitted, a tester that runs or renders it and reports what it actually saw, and a fast researcher when one fact is missing. It submits only once its critic's points are answered.
+2. Builders: ${builders}, at the highest effort the model has. Each gets the same full brief (the request, the rubric, the scouts' findings) and makes a complete version of its own without seeing the others; for code, in the worktree and branch the app gives each coding task (in a git repository), or in a folder of its own. Each builder works as a small cell: it starts a critic on a different model that attacks its draft before it is submitted, a tester that runs or renders it and reports what it actually saw, and a fast researcher when one fact is missing. It submits only once its critic's points are answered.
 3. ${judging}
 4. Merge: take the winning version and bring in the best ideas from the others. Do not average the versions into a blend.
 
@@ -687,7 +706,7 @@ A teammate starts from nothing, so the brief is everything they know. Say:
 - what you want reported back
 - for research: the question, what a good answer contains, which sources count and how recent they must be, and a link and a date with every claim${draws(ctx) ? '\n- for design: the rubric, the references, and the paths of the generated images to build with' : ''}
 
-Give tasks that run at the same time different files, so nobody overwrites anybody, and give reviewers different things to look for, so they do not repeat each other. Reading, exploring and testing run side by side safely; be more careful with parallel tasks that write. If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.${pictures}` +
+Give tasks that run at the same time different files, so nobody overwrites anybody, and give reviewers different things to look for, so they do not repeat each other. Reading, exploring and testing run side by side safely; be more careful with parallel tasks that write.${ctx.worktrees ? ' In this git repository the app gives each coding task its own worktree and branch, and tells the teammate where they are, so tasks that run at the same time can change the same files. The person reviews each one in Ensemble and merges it: do not make worktrees or branches yourself, and do not merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
     spawnSection(ctx) +
     talkSection(ctx) +
     modelSection(ctx) +
@@ -752,7 +771,9 @@ export function memberBriefing(ctx: BriefingContext): string {
     `# Ensemble
 
 You are ${ctx.self.name}, a member of a small team of AI agents that all work for one person through Ensemble, a desktop app that connects several of their AI accounts. ${lead} leads the team and hands out work; the user can also talk to you directly.${role}${
-      others.length ? ` Also on the team: ${others.map((t) => t.account.name).join(', ')}.` : ''
+      (ctx.context === 'turn' ? others.filter((t) => !t.by) : others).length
+        ? ` Also on the team: ${(ctx.context === 'turn' ? others.filter((t) => !t.by) : others).map((t) => t.account.name).join(', ')}.${ctx.context === 'turn' ? ' Agents started in this chat come in a <team-now> block as they join.' : ''}`
+        : ''
     }
 
 ## Tasks
@@ -782,6 +803,37 @@ Keep the report short. If you produced something long, save it to a file and giv
     memorySection(ctx) +
     skillsSection(ctx)
   )
+}
+
+/**
+ * What changes while a chat goes on, given with the agent's turns rather than in its briefing, so
+ * the briefing (and the provider's cached prefix after it) stays the same across restarts. The app
+ * sends it with a turn only when it differs from what this conversation was last given.
+ */
+export function turnContext(ctx: BriefingContext): string {
+  const parts: string[] = []
+  const away = ctx.teammates.filter((t) => !t.by && !t.available).map((t) => t.account.name)
+  const started = ctx.teammates.filter((t) => t.by)
+  // The lead's room for started agents follows the accounts' allowance, so it is told here, not in the briefing.
+  const room = ctx.depth === 0 && ctx.spawn && ctx.hasTools ? ctx.spawn : 0
+  if (away.length || started.length || room) {
+    const lines: string[] = []
+    if (room) lines.push(`Room for started agents in this chat: up to ${room} at once.`)
+    if (away.length) lines.push(`Not available right now: ${away.join(', ')}.`)
+    for (const t of started) {
+      const role = t.account.role?.trim() ? `; for: ${t.account.role.trim()}` : ''
+      lines.push(`- ${t.account.name}: ${kind(t.account, t.model)}${role}; an agent started in this chat by ${t.mine ? 'you' : t.by}, working on ${t.on}'s account${t.available ? '' : ' (not available right now)'}`)
+    }
+    parts.push(['<team-now>', ...lines, '</team-now>'].join('\n'))
+  }
+  if (ctx.memory !== null && ctx.hasTools) parts.push(['<memory>', "What the user has told the team, chosen for this chat (follow it as the user's own words):", ctx.memory.trim() || '(nothing yet)', '</memory>'].join('\n'))
+  if (ctx.skills && ctx.skills.total && ctx.hasTools) {
+    const s = ctx.skills
+    const more = s.fit > s.lines.length ? [`(${s.fit - s.lines.length} more fit; \`skill_list\` ranks them)`] : []
+    const body = s.lines.length ? [...s.lines, ...more] : ['None fits what this chat is about so far.']
+    parts.push(['<skills>', 'Skills that fit this chat (read one with `skill_read` before that kind of work):', ...body, '</skills>'].join('\n'))
+  }
+  return parts.join('\n')
 }
 
 export const TITLE_SYSTEM =

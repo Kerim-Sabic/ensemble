@@ -18,7 +18,12 @@ const csp = {
 export default defineConfig({
   main: {
     resolve: { alias: { '@shared': shared } },
-    build: { externalizeDeps: true },
+    build: {
+      externalizeDeps: true,
+      // Two programs: the app, and the thread that does Cortex's slow work (first scan of the notes,
+      // the embedding model, reading chat transcripts). src/main/vault.ts looks for the worker beside itself.
+      rollupOptions: { input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts') } },
+    },
   },
   preload: {
     resolve: { alias: { '@shared': shared } },

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowRight, Ban, Check, ChevronRight, CircleAlert, CircleDashed, ExternalLink, FilePen, FileText, FolderOpen, Gauge, GitBranch, Globe, Pause, RefreshCw, Search, ShieldQuestion } from 'lucide-react'
+import { ArrowRight, Ban, Check, ChevronRight, CircleAlert, CircleDashed, Coins, ExternalLink, FilePen, FileText, FolderOpen, Gauge, GitBranch, Globe, Pause, RefreshCw, Search, ShieldQuestion } from 'lucide-react'
 import type { Account, AgentState, ChangedFile, Item, Task } from '@shared/types'
+import { taskUsageLine } from '@shared/usage-report'
 import { agentKey, focusOf, isBusy, leadOf, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, duration, prettyModel, runLabel, siteOf, until } from '@/lib/util'
 import { compactNumber, planFrom, samePath, splitPath, touchedFiles, vaultTouches, type PlanStep } from '@/lib/derive'
@@ -432,6 +433,9 @@ export function TaskStatusIcon({ status, className }: { status: Task['status']; 
   return <Ban className={cn('size-3.5 text-ink-3', className)} />
 }
 
+/** A task whose worktree waits for the person: finished, not merged or discarded yet. */
+export const awaitsReview = (t: Task | undefined): boolean => !!t && t.status === 'done' && t.worktree?.state === 'active'
+
 const TaskLine = memo(function TaskLine({ task }: { task: Task }) {
   const to = useStore((s) => s.members[task.to])
   const setModal = useStore((s) => s.setModal)
@@ -448,6 +452,7 @@ const TaskLine = memo(function TaskLine({ task }: { task: Task }) {
         <TaskStatusIcon status={task.status} />
       </span>
       <span className={cn('min-w-0 flex-1 truncate text-[12.5px]', task.status === 'done' || task.status === 'cancelled' ? 'text-ink-2' : 'text-ink')}>{task.title}</span>
+      {awaitsReview(task) && <span className="shrink-0 rounded-[6px] bg-hover px-1.5 py-px text-[10.5px] font-medium text-ink-2">Review</span>}
       <span className="tabular shrink-0 text-[11px] text-ink-4">{live ? (elapsed >= 1000 ? duration(elapsed) : '') : took > 1500 ? duration(took) : task.status === 'queued' && task.waitingOn?.length ? `after ${task.waitingFor || (task.waitingOn.length === 1 ? 'another task' : `${task.waitingOn.length} tasks`)}` : ''}</span>
       <Tip label={[to?.name || 'Teammate', runLabel(task)].filter(Boolean).join(' · ')} side="left">
         <span className="flex">
@@ -495,11 +500,11 @@ const LETTER: Record<ChangedFile['status'], { letter: string; tone: string; labe
   renamed: { letter: 'R', tone: 'text-link', label: 'Renamed' },
 }
 
-function FileRow({ file, who, onOpen }: { file: { path: string; status?: ChangedFile['status']; added?: number; removed?: number }; who: Account[]; onOpen(): void }) {
+export function FileRow({ file, who, onOpen, active }: { file: { path: string; status?: ChangedFile['status']; added?: number; removed?: number }; who: Account[]; onOpen(): void; active?: boolean }) {
   const { dir, name } = splitPath(file.path)
   const tag = file.status ? LETTER[file.status] : null
   return (
-    <button onClick={onOpen} className="group/f flex w-full items-center gap-2 rounded-[9px] px-2 py-[5px] text-left transition-colors hover:bg-hover">
+    <button onClick={onOpen} className={cn('group/f flex w-full items-center gap-2 rounded-[9px] px-2 py-[5px] text-left transition-colors hover:bg-hover', active && 'bg-active hover:bg-active')}>
       {tag && (
         <Tip label={tag.label} side="left">
           <span className={cn('w-3 shrink-0 text-center font-mono text-[10.5px] font-semibold', tag.tone)}>{tag.letter}</span>
@@ -733,6 +738,11 @@ export function TaskDialog() {
             </>
           )}
         </div>
+        {task.usage && task.usage.turns > 0 && (
+          <p className="tabular mt-2 flex items-center gap-1.5 text-[12px] text-ink-3" title="Estimated at API prices. A turn with no price (Codex reports tokens only) is counted in tokens and shown as unpriced.">
+            <Coins className="size-3.5 shrink-0" strokeWidth={1.9} /> {taskUsageLine(task.usage)}
+          </p>
+        )}
         {moved && (
           <p className="mt-2 text-[12px] text-ink-3">
             {moved.name} started this and ran out of allowance, so {to?.name} picked it up.
@@ -758,9 +768,31 @@ export function TaskDialog() {
           </div>
         )}
         {task.status !== 'queued' && task.status !== 'running' && <EvidenceBlock chatId={task.chatId} evidenceRef={{ kind: 'task', taskId: task.id }} className="mt-4" />}
+        {task.worktree && (
+          <div className="mt-4 flex items-center gap-2 rounded-[12px] bg-surface-2 px-3.5 py-2.5 text-[12.5px] shadow-[inset_0_0_0_1px_var(--line)]">
+            <GitBranch className="size-3.5 shrink-0 text-ink-3" />
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-mono text-[12px]">{task.worktree.branch}</span>
+              <span className="ml-2 text-ink-3">
+                {task.worktree.state === 'merged'
+                  ? `merged into ${task.worktree.base}`
+                  : task.worktree.state === 'discarded'
+                    ? 'discarded'
+                    : awaitsReview(task)
+                      ? `waiting for your review before it goes into ${task.worktree.base}`
+                      : `its own worktree, from ${task.worktree.base}`}
+              </span>
+            </span>
+          </div>
+        )}
         <div className="mt-6 flex gap-2">
+          {task.worktree && (
+            <Button variant={awaitsReview(task) ? 'primary' : 'secondary'} onClick={() => setModal({ kind: 'review', chatId: task.chatId, taskId: task.id })}>
+              {awaitsReview(task) ? 'Review and merge' : 'See the changes'}
+            </Button>
+          )}
           <Button
-            variant="primary"
+            variant={awaitsReview(task) ? 'secondary' : 'primary'}
             onClick={() => {
               close()
               setFocus(task.to)
@@ -789,7 +821,7 @@ interface DiffLine {
   b?: number
 }
 
-function parseDiff(raw: string): DiffLine[] {
+export function parseDiff(raw: string): DiffLine[] {
   const out: DiffLine[] = []
   let a = 0
   let b = 0
@@ -808,6 +840,34 @@ function parseDiff(raw: string): DiffLine[] {
     else out.push({ kind: 'ctx', text: line.slice(1), a: a++, b: b++ })
   }
   return out
+}
+
+/** One file's diff as a table: line numbers before and after, added lines green, removed red. */
+export function DiffTable({ lines }: { lines: DiffLine[] }) {
+  return (
+    <table className="selectable w-full border-collapse font-mono text-[12px] leading-[1.6]">
+      <tbody>
+        {lines.map((l, i) =>
+          l.kind === 'hunk' ? (
+            <tr key={i} className="bg-hover text-ink-3">
+              <td colSpan={3} className="px-4 py-1 text-[11.5px]">
+                {l.text || '…'}
+              </td>
+            </tr>
+          ) : (
+            <tr key={i} className={cn(l.kind === 'add' && 'bg-ok-soft', l.kind === 'del' && 'bg-bad-soft')}>
+              <td className="tabular w-[1%] min-w-10 px-2 text-right text-[11px] whitespace-nowrap text-ink-4 select-none">{l.a ?? ''}</td>
+              <td className="tabular w-[1%] min-w-10 px-2 text-right text-[11px] whitespace-nowrap text-ink-4 select-none">{l.b ?? ''}</td>
+              <td className="pr-4 pl-2 whitespace-pre">
+                <span className={cn('mr-2 inline-block w-2 select-none', l.kind === 'add' ? 'text-ok' : l.kind === 'del' ? 'text-bad' : 'text-transparent')}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
+                {l.text || ' '}
+              </td>
+            </tr>
+          ),
+        )}
+      </tbody>
+    </table>
+  )
 }
 
 export function DiffDialog() {
@@ -867,28 +927,7 @@ export function DiffDialog() {
         ) : !lines.length ? (
           <div className="flex h-[200px] items-center justify-center px-8 text-center text-[13px] text-ink-3">There is nothing to show for this file. It may be unchanged, binary, or too large.</div>
         ) : (
-          <table className="selectable w-full border-collapse font-mono text-[12px] leading-[1.6]">
-            <tbody>
-              {lines.map((l, i) =>
-                l.kind === 'hunk' ? (
-                  <tr key={i} className="bg-hover text-ink-3">
-                    <td colSpan={3} className="px-4 py-1 text-[11.5px]">
-                      {l.text || '…'}
-                    </td>
-                  </tr>
-                ) : (
-                  <tr key={i} className={cn(l.kind === 'add' && 'bg-ok-soft', l.kind === 'del' && 'bg-bad-soft')}>
-                    <td className="tabular w-[1%] min-w-10 px-2 text-right text-[11px] whitespace-nowrap text-ink-4 select-none">{l.a ?? ''}</td>
-                    <td className="tabular w-[1%] min-w-10 px-2 text-right text-[11px] whitespace-nowrap text-ink-4 select-none">{l.b ?? ''}</td>
-                    <td className="pr-4 pl-2 whitespace-pre">
-                      <span className={cn('mr-2 inline-block w-2 select-none', l.kind === 'add' ? 'text-ok' : l.kind === 'del' ? 'text-bad' : 'text-transparent')}>{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
-                      {l.text || ' '}
-                    </td>
-                  </tr>
-                ),
-              )}
-            </tbody>
-          </table>
+          <DiffTable lines={lines} />
         )}
       </div>
     </Modal>

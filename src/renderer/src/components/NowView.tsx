@@ -6,7 +6,8 @@ import { adviseModel, budgetOf, hoursLabel, modelForTier, type WindowBudget } fr
 import { agentKey, isBusy, leadOf, teamOf, useAccounts, useStore, type Step } from '@/store'
 import { accentVars, api, cn, duration, folderLabel, prettyModel, relative } from '@/lib/util'
 import { compactNumber, planFrom } from '@/lib/derive'
-import { Button, IconButton, Tip } from './ui'
+import { Button, IconButton, Segmented, Tip } from './ui'
+import { UsageView } from './UsageView'
 import { Orb, OrbStack, PaceChip } from './Orb'
 import { useElapsed } from './chat/Cards'
 import { useNow } from './auto/shared'
@@ -15,6 +16,8 @@ import { NeuralNetwork, cardHeight, useNeural } from './ultra/neural/Neural'
 import { Bench, NeuralNumbers, openNetwork } from './ultra/neural/NetworkView'
 import { UltraGlyph, UltraWord } from './ultra/Ultra'
 import { groupAgents, type AgentGroup } from './ultra/groups'
+import { isOperator } from '@shared/operator-ui'
+import { OperatorCard } from './operator/OperatorCard'
 
 const EMPTY: Item[] = []
 const NO_TASKS: Task[] = []
@@ -519,27 +522,36 @@ export function NowView() {
     return { live, recent }
   }, [chats, liveSig, seen])
 
+  const [tab, setTab] = useState<'now' | 'usage'>(() => (sessionStorage.getItem('ensemble.now.tab') === 'usage' ? 'usage' : 'now'))
+  useEffect(() => sessionStorage.setItem('ensemble.now.tab', tab), [tab])
+
   return (
     <div className="h-full overflow-y-auto bg-surface-2">
       <div className="mx-auto w-full max-w-[1240px] px-6 pt-6 pb-10">
         <div className="flex items-end gap-4">
           <div className="min-w-0 flex-1">
-            <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">{working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'}</h1>
+            <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">{tab === 'usage' ? 'What the team has used' : working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'}</h1>
             <p className="mt-1 text-[13px] text-ink-2">
-              {working
-                ? `Across ${live.length} ${live.length === 1 ? 'chat' : 'chats'}${waiting ? `. ${waiting} ${waiting === 1 ? 'is' : 'are'} waiting for your OK` : ''}. Every chat runs on its own, so you can start another while these carry on.`
-                : 'Start a chat and it shows up here. Several chats can run at the same time, each with its own team.'}
+              {tab === 'usage'
+                ? 'Cost and tokens by day, teammate, model and task, with where the month is heading.'
+                : working
+                  ? `Across ${live.length} ${live.length === 1 ? 'chat' : 'chats'}${waiting ? `. ${waiting} ${waiting === 1 ? 'is' : 'are'} waiting for your OK` : ''}. Every chat runs on its own, so you can start another while these carry on.`
+                  : 'Start a chat and it shows up here. Several chats can run at the same time, each with its own team.'}
             </p>
           </div>
+          <Segmented<'now' | 'usage'> value={tab} onChange={setTab} options={[{ value: 'now', label: 'Now' }, { value: 'usage', label: 'Usage' }]} />
           <Button variant="primary" onClick={() => newChat()}>
             <SquarePen className="size-3.5" /> New chat
           </Button>
         </div>
 
+        {tab === 'usage' ? (
+          <UsageView />
+        ) : (
+          <>
+
         <div className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-2.5">
-          {team.map((a) => (
-            <AllowanceCard key={a.id} account={a} lead={a.id === leadId} />
-          ))}
+          {team.map((a) => (isOperator(a) ? <OperatorCard key={a.id} account={a} /> : <AllowanceCard key={a.id} account={a} lead={a.id === leadId} />))}
         </div>
 
         <Autopilot chats={chats} />
@@ -562,6 +574,8 @@ export function NowView() {
                 <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} />
               ))}
             </div>
+          </>
+        )}
           </>
         )}
       </div>

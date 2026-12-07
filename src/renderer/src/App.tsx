@@ -11,17 +11,22 @@ import { TitleBar } from './components/TitleBar'
 import { ChatView } from './components/chat/ChatView'
 import { TeamView } from './components/TeamView'
 import { TeamFlow } from './components/TeamFlow'
-import { KnowledgeView } from './components/KnowledgeView'
+import { CortexView } from './components/cortex/CortexView'
+import { CortexSearch } from './components/cortex/Search'
+import { BringKnowledge } from './components/cortex/BringKnowledge'
+import { useCortex } from './components/cortex/cortexStore'
 import { LiveView } from './components/screen/LiveView'
 import { LibraryView } from './components/LibraryView'
 import { InboxView } from './components/watches/InboxView'
 import { WatchEditor } from './components/watches/WatchEditor'
 import { DiffDialog, TaskDialog } from './components/Inspector'
+import { ReviewDialog } from './components/ReviewDialog'
 import { AccountSheet, AddAccountDialog } from './components/Accounts'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
 import { Onboarding } from './components/Onboarding'
 import { Viewer } from './components/Viewer'
 import { rendered } from '@/lib/perf'
+import { goNeedsMe, goStep } from '@/lib/goto'
 
 export function App() {
   rendered('App')
@@ -59,6 +64,24 @@ export function App() {
       window.removeEventListener('blur', mark)
       document.removeEventListener('visibilitychange', mark)
     }
+  }, [])
+
+  // Between chats: Alt+Down and Alt+Up for the next and previous one, Alt+J for whatever is waiting for you.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return
+      const next = e.key === 'ArrowDown'
+      const prev = e.key === 'ArrowUp'
+      const needs = e.code === 'KeyJ'
+      if (!next && !prev && !needs) return
+      // Not under a dialog, and not while one is asking for a key of its own.
+      if (useStore.getState().modal) return
+      e.preventDefault()
+      if (needs) goNeedsMe()
+      else goStep(next ? 1 : -1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   useEffect(() => {
@@ -114,7 +137,7 @@ export function App() {
               {effectiveView === 'flow' && <TeamFlow />}
               {effectiveView === 'team' && <TeamView />}
               {effectiveView === 'live' && <LiveView />}
-              {effectiveView === 'memory' && <KnowledgeView />}
+              {effectiveView === 'memory' && <CortexView />}
               {effectiveView === 'library' && <LibraryView />}
               {effectiveView === 'now' && <NowView />}
               {effectiveView === 'inbox' && <InboxView />}
@@ -128,15 +151,37 @@ export function App() {
       <SettingsDialog />
       <ShortcutsDialog />
       <ImportDialog />
+      <CortexSearch />
+      <CortexImportPage />
       <WatchEditor />
       <FolderDialog />
       <ConnectorsDialog />
       <TaskDialog />
       <DiffDialog />
+      <ReviewDialog />
       <ConfirmDialog />
       <Palette />
       <Viewer />
       <Toasts />
     </Tooltip.Provider>
+  )
+}
+
+/** "Bring your knowledge to Cortex": a page over the whole window, opened from Cortex or from first run. */
+function CortexImportPage() {
+  const on = useCortex((s) => s.importOpen)
+  const setImport = useCortex((s) => s.setImport)
+  const setView = useStore((s) => s.setView)
+  if (!on) return null
+  const toCortex = (tab: 'notes' | 'review'): void => {
+    setImport(false)
+    useCortex.getState().setTab(tab)
+    useCortex.getState().bump()
+    setView('memory')
+  }
+  return (
+    <div className="fixed inset-0 z-[55] bg-window">
+      <BringKnowledge onClose={() => setImport(false)} onOpenCortex={() => toCortex('notes')} onOpenReview={() => toCortex('review')} />
+    </div>
   )
 }

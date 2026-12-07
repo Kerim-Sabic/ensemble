@@ -253,7 +253,13 @@ export class Rooms {
     }
     const j = this.joinedOf(chatId)
     if (!j) return null
-    const pending: RoomNote[] = j.outbox.flatMap((o) => (o.kind === 'note' ? [{ id: o.id, title: o.title, body: o.body, by: j.me, agent: o.agent, at: o.at, pending: true }] : []))
+    // A note not yet sent shows as waiting. The host keeps one note per title (addNoteHost), so a
+    // waiting note under a title that exists stands in for that note, and of several waiting under
+    // one title the latest wins: the list shows what the shared memory will hold, never one topic
+    // twice, also in the moment between the host taking the note and this side hearing back.
+    const latest = new Map<string, RoomNote>()
+    for (const o of j.outbox) if (o.kind === 'note') latest.set(o.title.toLowerCase(), { id: o.id, title: o.title, body: o.body, by: j.me, agent: o.agent, at: o.at, pending: true })
+    const pending = [...latest.values()]
     return {
       projectId: j.id,
       chatId,
@@ -262,7 +268,7 @@ export class Rooms {
       state: j.state,
       detail: j.detail,
       people: j.people,
-      notes: [...pending, ...j.notes].sort((a, b) => b.at - a.at),
+      notes: [...pending, ...j.notes.filter((n) => !latest.has(n.title.toLowerCase()))].sort((a, b) => b.at - a.at),
       waiting: j.outbox.length,
     }
   }

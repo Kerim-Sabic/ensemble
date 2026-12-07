@@ -9,6 +9,9 @@ import type { Attachment, HubEvent, RemoteReachPatch, ScreenInput, Settings } fr
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
+import { cortexApi } from './cortex/ipc'
+import { cortexImportApi } from './cortex-import'
+import { Vault } from './vault'
 import { debounce, exists, readJson, writeJson } from './util'
 import { openLocal } from './links'
 import { electronBrowsers } from './hands/browser'
@@ -21,6 +24,9 @@ import { firstFolders, folderProbe, makeAppFolder } from './firstrun'
 import { guiPath, here, iconFile, loginShellPath, windowChrome } from './platform'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
+import { operatorComputer, operatorEngine, operatorRunning, stopOperator } from './operator/runtime'
+import { operatorHandlers } from './operator/ipc'
+import { packagedSelfTest, selfTestTarget } from './selftest'
 
 // `__dirname` is supplied by the bundler for the ESM build.
 
@@ -394,6 +400,15 @@ function switchDemo(on: boolean): void {
 
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
+    ...cortexApi({
+      vaultPath: () => hub.vaultInfo()?.path ?? null,
+      stateDir: path.join(dataDir, 'cortex'),
+      send: (channel, payload) => win?.webContents.send(channel, payload),
+      find: (query, opts) => hub.vaultFind(query, opts),
+      noted: (rel) => hub.vaultNoted(rel),
+    }),
+    // The Operator's calls: main talks to its engine, the window never gets its port or token.
+    ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
     bootstrap: () => hub.bootstrap(),
     switchDemo: (on: boolean) => switchDemo(!!on),
     updateSettings: (patch: Partial<Settings>) => {
@@ -455,6 +470,7 @@ function registerIpc(): void {
     updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),
+    usageLedger: async (days?: number) => hub.usageLedger(typeof days === 'number' ? days : 90),
     setChatLead: (id: string, accountId: string, retry?: boolean) => hub.setChatLead(id, accountId, !!retry),
     dequeue: async (chatId: string, accountId: string, itemId: string) => hub.dequeue(String(chatId), String(accountId), String(itemId)),
     remoteInfo: async () => hub.remote.info(),
@@ -532,6 +548,15 @@ function registerIpc(): void {
     runLoop: (chatId: string, loopId: string) => hub.runLoop(chatId, loopId),
     enhance: (text: string, chatId?: string | null) => hub.enhance(String(text || ''), chatId || null),
     setUltra: (chatId: string, on: boolean) => hub.setUltra(chatId, !!on),
+    // Task worktrees: each coding task's own checkout, reviewed and merged from the window (src/main/worktrees.ts).
+    setChatWorktrees: (chatId: string, on: boolean) => hub.setChatWorktrees(String(chatId), !!on),
+    worktreeReview: (chatId: string, taskId: string) => hub.worktreeReview(String(chatId), String(taskId)),
+    worktreeDiff: (chatId: string, taskId: string, rel: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || '')),
+    worktreeMerge: (chatId: string, taskId: string) => hub.worktreeMerge(String(chatId), String(taskId)),
+    worktreeChanges: (chatId: string, taskId: string, feedback: string) => hub.worktreeChanges(String(chatId), String(taskId), String(feedback || '')),
+    worktreeDiscard: (chatId: string, taskId: string) => hub.worktreeDiscard(String(chatId), String(taskId)),
+    worktreeSummary: () => hub.worktreeSummary(),
+    worktreeCleanup: () => hub.worktreeCleanup(),
     githubList: (q: { cwd?: string | null; address?: string | null }) => github.list({ cwd: q?.cwd ? String(q.cwd) : null, address: q?.address ? String(q.address) : null }),
     // Watches and the inbox. The window speaks for the user: a watch saved here is the user's own.
     watches: () => hub.watches.list(),
@@ -602,6 +627,30 @@ function registerIpc(): void {
     openExternal: async (url: string) => {
       if (/^https?:\/\//.test(url)) await shell.openExternal(url)
     },
+
+    // Bring your knowledge to Cortex: detect, preview, transfer, update, verify, report, and the "should we ask?" signal.
+    ...cortexImportApi({
+      settings: () => hub.settings,
+      updateSettings: (patch) => hub.updateSettings(patch),
+      send: (channel, payload) => win?.webContents.send(channel, payload),
+      pickFolder: async () => {
+        if (!win) return null
+        const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your Cortex library' })
+        return r.canceled ? null : r.filePaths[0]
+      },
+      // Build the words-only index of the new library now, so it opens fast later. Never fails the transfer.
+      afterImport: async ({ destination, progress }) => {
+        if (DEMO || TESTING) return
+        const v = new Vault(destination, { dataDir, semantic: false, onState: (st) => progress(st.vectors ?? 0, st.total ?? 0, 'Building the search index') })
+        try {
+          await v.warm()
+        } catch {
+          /* the library is copied and checked; the index is rebuilt when it is opened */
+        } finally {
+          v.dispose()
+        }
+      },
+    }),
   }
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
@@ -699,13 +748,21 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     if (skipped.delete(key)) hub?.hands.refresh(key)
   })
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
     quitting = true
+    // The Operator's database is stopped cleanly before the app goes: no PostgreSQL is left behind.
+    if (operatorRunning()) {
+      event.preventDefault()
+      void stopOperator().then(() => app.quit(), () => app.quit())
+    }
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())
   const desktop = new WindowsDesktop(findHands([path.join(__dirname, '../../resources/hands.exe')]))
 
   void app.whenReady().then(async () => {
+    // A packed or installed copy checks its Cortex and Operator parts and quits (src/main/selftest.ts).
+    const selfTest = selfTestTarget(process.argv)
+    if (selfTest) return app.exit((await packagedSelfTest({ out: selfTest, dataDir, log: (kind, detail) => console.log(kind, detail) })) ? 0 : 1)
     // Local pictures, sound and video (what agents make, attachments) reach the page through
     // this scheme. It serves media files only. Sound and video are sent in pieces when asked,
     // which is what lets a player show its length and jump to any point.
@@ -757,6 +814,15 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       emit: send,
       notify,
       // Connector keys are encrypted with the Windows account's own key, so a copied data folder does not give them away.
+      // The Operator's real engine; the demo team gets the scripted stand-in instead (src/main/operator/demo.ts).
+      operator: DEMO
+        ? undefined
+        : {
+            engine: operatorEngine({ dataDir, log: note }),
+            computer: operatorComputer({ dataDir, log: note }),
+            roots: [app.getAppPath(), process.resourcesPath],
+            openExternal: (url: string) => void shell.openExternal(url),
+          },
       sealer: safeStorage.isEncryptionAvailable()
         ? { seal: (s: string) => `dpapi:${safeStorage.encryptString(s).toString('base64')}`, open: (s: string) => (s.startsWith('dpapi:') ? safeStorage.decryptString(Buffer.from(s.slice(6), 'base64')) : s.startsWith('plain:') ? s.slice(6) : s) }
         : undefined,

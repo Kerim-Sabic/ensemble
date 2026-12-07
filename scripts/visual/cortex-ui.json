@@ -1,0 +1,112 @@
+[
+  {
+    "size": [
+      1400,
+      900
+    ],
+    "theme": "light",
+    "wait": 2500,
+    "js": "window.__sleep = (ms) => new Promise(r => setTimeout(r, ms)); window.__setq = (sel, v) => { const el = document.querySelector(sel); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el, v); el.dispatchEvent(new Event('input',{bubbles:true})); }; const s = window.__ensemble.getState(); await window.ensemble.updateSettings({ onboarded: true, vaultPath: 'C:/ensemble-demo-vault' }); await window.__sleep(800); s.setView('memory'); await window.__sleep(1500); return 'view=' + window.__ensemble.getState().view + ' cortex=' + !!window.__cortex",
+    "shot": "cortex-01-welcome-light.png"
+  },
+  {
+    "js": "window.__cortex.getState().open('Knowledge/Sources/Search engines compared.md'); await window.__sleep(1600); return 'opened'",
+    "wait": 600,
+    "shot": "cortex-02-read-light.png"
+  },
+  {
+    "js": "window.__cortex.getState().setEdit(true); await window.__sleep(1200); return 'edit'",
+    "wait": 600,
+    "shot": "cortex-03-edit-light.png"
+  },
+  {
+    "js": "window.__cortex.getState().setEdit(false); await window.__sleep(900); window.__cortex.getState().setSearch(true); await window.__sleep(500); window.__setq('input[placeholder^=\"Search notes\"]', 'sqlite fts5'); await window.__sleep(900); return 'search'",
+    "wait": 500,
+    "shot": "cortex-04-search-light.png"
+  },
+  {
+    "js": "window.__cortex.getState().setSearch(false); await window.__sleep(300); window.__cortex.getState().setTab('review'); await window.__sleep(1500); return 'review'",
+    "wait": 500,
+    "shot": "cortex-05-review-light.png"
+  },
+  {
+    "js": "window.__cortex.getState().setTab('graph'); await window.__sleep(2200); return 'graph'",
+    "wait": 800,
+    "shot": "cortex-06-graph-light.png"
+  },
+  {
+    "js": "window.__cortex.getState().setImport(true); await window.__sleep(2200); return 'found'",
+    "wait": 500,
+    "shot": "cortex-import-1-found-light.png"
+  },
+  {
+    "js": "window.__btn = (re) => [...document.querySelectorAll('button')].find(b => re.test((b.textContent||'').trim()) && !b.disabled); window.__btn(/See what is inside/)?.click(); await window.__sleep(2500); return 'preview'",
+    "wait": 500,
+    "shot": "cortex-import-2-preview-light.png"
+  },
+  {
+    "js": "window.__btn = (re) => [...document.querySelectorAll('button')].find(b => re.test((b.textContent||'').trim()) && !b.disabled); window.__btn(/Bring it in/)?.click(); await window.__sleep(2800); return 'progress'",
+    "wait": 300,
+    "shot": "cortex-import-3-progress-light.png"
+  },
+  {
+    "js": "await window.__sleep(16000); return 'done'",
+    "wait": 500,
+    "shot": "cortex-import-4-done-light.png"
+  },
+  {
+    "js": "window.__btn = (re) => [...document.querySelectorAll('button')].find(b => re.test((b.textContent||'').trim()) && !b.disabled); (window.__btn(/Open Cortex/)||window.__btn(/Not now|Close/))?.click(); await window.__sleep(600); window.__cortex.getState().setImport(false); return 'closed'",
+    "wait": 300
+  },
+  {
+    "js": "window.__cortex.getState().setImport(false); window.__cortex.getState().setTab('notes'); await window.__sleep(400); window.__cortex.getState().open('Knowledge/Sources/Search engines compared.md'); await window.__sleep(1600); return 'dark read'",
+    "theme": "dark",
+    "wait": 800,
+    "shot": "cortex-08-read-dark.png"
+  },
+  {
+    "js": "window.__cortex.getState().setEdit(true); await window.__sleep(1200); return 'edit'",
+    "wait": 600,
+    "shot": "cortex-09-edit-dark.png"
+  },
+  {
+    "js": "window.__cortex.getState().setEdit(false); await window.__sleep(900); window.__cortex.getState().setSearch(true); await window.__sleep(500); window.__setq('input[placeholder^=\"Search notes\"]', 'sqlite fts5'); await window.__sleep(900); return 'search'",
+    "wait": 500,
+    "shot": "cortex-10-search-dark.png"
+  },
+  {
+    "js": "window.__cortex.getState().setSearch(false); await window.__sleep(300); window.__cortex.getState().setTab('review'); await window.__sleep(1500); return 'review'",
+    "wait": 500,
+    "shot": "cortex-11-review-dark.png"
+  },
+  {
+    "js": "window.__cortex.getState().setTab('graph'); await window.__sleep(2200); return 'graph'",
+    "wait": 800,
+    "shot": "cortex-12-graph-dark.png"
+  },
+  {
+    "theme": "dark",
+    "js": "window.__cortex.getState().setImport(true); await window.__sleep(2200); return 'found'",
+    "wait": 500,
+    "shot": "cortex-import-1-found-dark.png"
+  },
+  {
+    "js": "window.__btn = (re) => [...document.querySelectorAll('button')].find(b => re.test((b.textContent||'').trim()) && !b.disabled); window.__btn(/See what is inside/)?.click(); await window.__sleep(2500); return 'preview'",
+    "wait": 500,
+    "shot": "cortex-import-2-preview-dark.png"
+  },
+  {
+    "js": "window.__btn = (re) => [...document.querySelectorAll('button')].find(b => re.test((b.textContent||'').trim()) && !b.disabled); window.__btn(/Bring it in/)?.click(); await window.__sleep(2800); return 'progress'",
+    "wait": 300,
+    "shot": "cortex-import-3-progress-dark.png"
+  },
+  {
+    "js": "await window.__sleep(16000); return 'done'",
+    "wait": 500,
+    "shot": "cortex-import-4-done-dark.png"
+  },
+  {
+    "js": "window.__btn = (re) => [...document.querySelectorAll('button')].find(b => re.test((b.textContent||'').trim()) && !b.disabled); (window.__btn(/Open Cortex/)||window.__btn(/Not now|Close/))?.click(); await window.__sleep(600); window.__cortex.getState().setImport(false); return 'closed'",
+    "wait": 300
+  }
+]

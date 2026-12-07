@@ -1,5 +1,7 @@
 import path from 'node:path'
 import type { Account, AgentState, Chat, HubEvent, Item, PermissionDecision, PermissionLevel, QuestionSpec, RewindPreview } from '@shared/types'
+import type { TurnUsage } from '@shared/usage'
+import { LoopWatch, type TaskLimits } from '@shared/runaway'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
@@ -80,6 +82,24 @@ export interface SessionHost {
   keepUnread(session: AgentSession, pending: Pending): void
   /** True for an unattended run the user stopped (src/main/guard.ts): it is handed nothing but the user's own words. */
   halted?(session: AgentSession): boolean
+  /**
+   * This turn's usage with its cost worked out from the provider's running total, recorded on the
+   * turn row and added to the task and chat totals. Absent in hosts that keep no account of cost.
+   */
+  meter?(session: AgentSession, ev: TurnEnd): TurnUsage | undefined
+  /** What to add to a turn about what changed since its conversation was last told, or nothing. */
+  turnContext?(session: AgentSession): string | undefined
+  /**
+   * A string when this turn should start a fresh conversation (the old one is let go): the handover
+   * to put ahead of the turn's own words, possibly empty. Null or undefined: carry on as before.
+   */
+  freshStart?(session: AgentSession, next: Pending): string | null | undefined
+  /** The limits a task is held to (src/shared/runaway.ts). */
+  taskLimits?(): TaskLimits
+  /** Whether the task this turn belongs to has gone past its limits on steps, time or cost: the reason, or null. */
+  overLimit?(session: AgentSession, pending: Pending): string | null
+  /** The app is stopping this turn because it stopped getting anywhere (a loop, or a task past its limits). */
+  onHalt?(session: AgentSession, pending: Pending, why: string): void
 }
 
 /** A question to the person that is still on screen. `expire` settles it as dismissed. */
@@ -130,6 +150,10 @@ export class AgentSession implements RuntimeHost {
   state: AgentState
   private queue: Pending[] = []
   private current: Pending | null = null
+  /** This turn's tool calls, watched for a loop (src/shared/runaway.ts). */
+  private loops = new LoopWatch()
+  /** Why the app is stopping the turn under way, once it decided to. */
+  private haltWhy: string | null = null
   private runtime: AgentRuntime | null = null
   private file: string
   private saver: Saver
@@ -361,11 +385,21 @@ export class AgentSession implements RuntimeHost {
     }
     for (const id of next.itemIds) this.patch(id, { queued: false })
     this.current = next
+    this.loops.reset(this.host.taskLimits?.())
+    this.haltWhy = null
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.setState({ phase: 'thinking', activity: 'Thinking', turnStartedAt: Date.now(), error: undefined, suggestion: undefined, steps: 0 })
     this.host.onTurnStart(this, next)
     try {
-      // A task can ask for its own model and effort; the conversation carries over.
+      // A new task on another model starts a fresh conversation with a short handover, rather than
+      // the whole history being read again, uncached, by the new model (hub freshStart).
+      const handover = this.host.freshStart?.(this, next)
+      if (typeof handover === 'string') {
+        this.runtime?.dispose()
+        this.runtime = null
+      }
+      const said = typeof handover === 'string' && handover ? `${handover}\n\n${next.text}` : next.text
+      // A task can ask for its own model and effort; otherwise the conversation carries over.
       if (this.stale || (this.runtime && this.spec !== specKey(next.run))) {
         this.stale = false
         this.runtime?.dispose()
@@ -377,7 +411,10 @@ export class AgentSession implements RuntimeHost {
         this.spec = specKey(next.run)
         this.builtAt = this.chat.permission
       }
-      this.runtime.send({ text: next.text, images: next.images, origin: next.origin })
+      // What changed since the conversation was last told (who is free, memory, skills) rides with the
+      // turn, after its words, so the briefing and the cached prefix stay the same (hub turnContext).
+      const now = this.host.turnContext?.(this)
+      this.runtime.send({ text: now ? `${said}\n\n${now}` : said, images: next.images, origin: next.origin })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
@@ -420,6 +457,14 @@ export class AgentSession implements RuntimeHost {
     this.queue = []
     if (out.length) this.setState({})
     return out
+  }
+
+  /** Stops the turn under way because it stopped getting anywhere; the queue is left as it is. */
+  async halt(why: string): Promise<void> {
+    if (!this.current || this.haltWhy) return
+    this.haltWhy = why
+    this.host.onHalt?.(this, this.current, why)
+    if (this.runtime) await this.runtime.interrupt()
   }
 
   async stop(): Promise<void> {
@@ -615,6 +660,11 @@ export class AgentSession implements RuntimeHost {
         this.patch(ev.id, { status: ev.isError ? 'error' : 'done', output: ev.output, durationMs: t0 ? Date.now() - t0 : undefined })
         if (!ev.isError && it?.kind === 'tool') this.showMade(it.name, it.input, ev.output)
         if (it?.kind === 'tool' && !it.parentId) this.setState({ phase: 'thinking', activity: 'Thinking' })
+        // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
+        if (it?.kind === 'tool' && this.current && !this.haltWhy) {
+          const why = this.loops.record(it.name, it.input, ev.isError) || this.host.overLimit?.(this, this.current) || null
+          if (why) void this.halt(why)
+        }
         return
       }
 
@@ -664,10 +714,13 @@ export class AgentSession implements RuntimeHost {
           const action = pending ? this.host.remedyFor(this, pending, ev) : undefined
           this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'error', text: this.explain(ev), action })
         }
+        if (this.haltWhy) this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: `The app stopped this reply because ${this.haltWhy}.` })
         const failed = ev.status === 'error' && retry === null
         // The tool steps counted during the turn, kept before the state below forgets them.
         ev.tools = this.state.steps || 0
-        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, checkpoint: ev.checkpoint, model: this.state.model })
+        // Tokens by kind and this turn's share of the conversation's running cost (src/shared/usage.ts).
+        if (this.host.meter) ev.usage = this.host.meter(this, ev)
+        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model })
         // A finished reply is the moment to be fully on disk.
         this.unfinished = null
         this.saver.now()

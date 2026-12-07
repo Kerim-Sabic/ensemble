@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import { Dialog } from 'radix-ui'
-import { Activity, Plug, BookOpen, Check, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X } from 'lucide-react'
+import { Activity, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { isBusy, leadOf, useStore } from '@/store'
 import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
+import { goNeedsMe, goStep } from '@/lib/goto'
+import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
 import { Orb } from './Orb'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
@@ -15,6 +17,8 @@ import { seedComposer } from './chat/Composer'
 import { plain } from './auto/plain'
 import { UltraGlyph } from './ultra/Ultra'
 import { RemoteSection } from './remote/RemoteSection'
+import { OperatorSettings } from './operator/OperatorSettings'
+import { AboutLicences } from './operator/Licences'
 
 /** Which folder of notes the team treats as its library. */
 /** Restarts into the demo team. The restart stops whatever the team is doing, so it asks first while anyone works. */
@@ -167,6 +171,161 @@ function SignedInSites() {
   )
 }
 
+// ───────────── finding a setting ─────────────
+
+const slug = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+/** What was typed in the settings search box, lower case. Empty shows everything. */
+const FindCtx = createContext('')
+const SectionCtx = createContext('')
+/** Every word typed is somewhere in the text. */
+const hits = (q: string, ...parts: (string | undefined)[]): boolean => !q || q.split(/\s+/).every((w) => parts.join(' ').toLowerCase().includes(w))
+
+/** Task worktrees: on or off, where they go, and the ones nobody will review. */
+function WorktreeRows() {
+  const settings = useStore((s) => s.settings)
+  const toast = useStore((s) => s.toast)
+  const set = (patch: Partial<Settings>): void => void api.updateSettings(patch)
+  const [summary, setSummary] = useState<{ waiting: number; stale: number; freeGb: number | null } | null>(null)
+  const [cleaning, setCleaning] = useState(false)
+  useEffect(() => {
+    let live = true
+    void api.worktreeSummary().then((s) => live && setSummary(s), () => {})
+    return () => {
+      live = false
+    }
+  }, [cleaning])
+  const on = settings.worktrees !== false
+  return (
+    <>
+      <SRow
+        label="Give each coding task its own worktree"
+        hint="In a git repository, a teammate's coding task gets its own checkout of the project on a branch of its own, so tasks running side by side never overwrite each other. When it is done you review the changes and merge them, send it back, or discard it. Turn it off for one chat from the command palette."
+      >
+        <Toggle checked={on} onChange={(worktrees) => set({ worktrees })} label="Give each coding task its own worktree" />
+      </SRow>
+      {on && (
+        <SRow label="Where worktrees go" hint={settings.worktreeRoot ? settings.worktreeRoot : 'Next to the project folder, as <project>-wt-<task>. Each one is a full copy of the project, so choose a drive with room.'}>
+          {settings.worktreeRoot && (
+            <Button size="sm" variant="ghost" onClick={() => set({ worktreeRoot: null })}>
+              Clear
+            </Button>
+          )}
+          <Button
+            size="sm"
+            onClick={async () => {
+              const p = await api.pickFolder()
+              if (p) set({ worktreeRoot: p })
+            }}
+          >
+            Choose…
+          </Button>
+        </SRow>
+      )}
+      {on && summary && (summary.waiting > 0 || summary.stale > 0 || (summary.freeGb !== null && summary.freeGb < 10)) && (
+        <SRow
+          label="Task worktrees"
+          hint={[
+            summary.waiting ? `${summary.waiting} waiting for your review.` : '',
+            summary.stale ? `${summary.stale} stale: their task stopped or failed, or the folder is gone.` : '',
+            summary.freeGb !== null && summary.freeGb < 10 ? `Only ${summary.freeGb} GB free on that drive.` : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
+          {summary.stale > 0 && (
+            <Button
+              size="sm"
+              disabled={cleaning}
+              onClick={async () => {
+                setCleaning(true)
+                try {
+                  const n = await api.worktreeCleanup()
+                  toast(n === 1 ? 'Removed 1 stale worktree.' : `Removed ${n} stale worktrees.`)
+                } finally {
+                  setCleaning(false)
+                }
+              }}
+            >
+              Clean up
+            </Button>
+          )}
+        </SRow>
+      )}
+    </>
+  )
+}
+
+/** A settings row that steps aside when the search does not match it, its hint or its section's name. */
+function SRow(props: ComponentProps<typeof Row>) {
+  const q = useContext(FindCtx)
+  const section = useContext(SectionCtx)
+  if (!hits(q, section, props.label, props.hint)) return null
+  return (
+    <div className="srow">
+      <Row {...props} />
+    </div>
+  )
+}
+
+/** A named group of rows. While searching it is hidden unless one of its rows matches. */
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  const q = useContext(FindCtx)
+  return (
+    <SectionCtx.Provider value={title}>
+      <section id={`settings-${slug(title)}`} className={cn('mt-5 scroll-mt-16', q && 'hidden has-[.srow]:block has-[.found]:block')}>
+        <div className="mb-1 text-[12px] font-medium text-ink-3">{title}</div>
+        <div className="divide-y divide-line">{children}</div>
+      </section>
+    </SectionCtx.Provider>
+  )
+}
+
+/** A block that is not a plain row (it draws its own heading or list): shown while searching only when `words` match. */
+function Found({ words, id, children }: { words: string; id?: string; children: ReactNode }) {
+  const q = useContext(FindCtx)
+  if (!hits(q, words)) return null
+  return (
+    <div id={id ? `settings-${id}` : undefined} className="found scroll-mt-16">
+      {children}
+    </div>
+  )
+}
+
+const SETTINGS_SECTIONS = ['General', 'Team', 'Operator', 'Models and allowance', 'Goals', 'Browser and computer', 'Knowledge', 'Phone and remote', 'On this computer', 'About']
+
+/** The search box and the list of sections at the top of Settings. */
+function SettingsFinder({ find, setFind, none, scroller }: { find: string; setFind(v: string): void; none: boolean; scroller: React.RefObject<HTMLDivElement | null> }) {
+  const go = (title: string): void => {
+    const id = title === 'Phone and remote' ? 'settings-phone-and-remote' : `settings-${slug(title)}`
+    scroller.current?.querySelector(`#${id}`)?.scrollIntoView({ block: 'start' })
+  }
+  return (
+    <div className="sticky top-0 z-10 -mx-6 mb-1 bg-raised px-6 pt-3 pb-2.5">
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-ink-3" />
+        <input
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          placeholder="Search settings"
+          aria-label="Search settings"
+          className={cn(inputClass, 'h-8 pl-8 text-[12.5px]')}
+        />
+      </div>
+      {find.trim() ? (
+        none && <div className="mt-2.5 text-[12.5px] text-ink-3">No setting matches "{find.trim()}".</div>
+      ) : (
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+          {SETTINGS_SECTIONS.map((t) => (
+            <button key={t} onClick={() => go(t)} className="text-[12px] text-ink-3 transition-colors hover:text-ink">
+              {t}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function SettingsDialog() {
   const open = useStore((s) => s.modal?.kind === 'settings')
   const vault = useStore((s) => s.vault)
@@ -178,13 +337,24 @@ export function SettingsDialog() {
   const setModal = useStore((s) => s.setModal)
   const run = useStore((s) => s.run)
   const set = (patch: Partial<Settings>): void => void run(api.updateSettings(patch))
+  const [find, setFind] = useState('')
+  const [none, setNone] = useState(false)
+  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) setFind('')
+  }, [open])
+  // Whether the search left nothing on the page.
+  useEffect(() => {
+    setNone(!!find.trim() && !scroller.current?.querySelector('.srow, .found'))
+  }, [find, settings, vault])
 
   return (
     <Modal open={open} onClose={() => setModal(null)} title="Settings" width={540}>
-      <div className="overflow-y-auto px-6 pt-2 pb-6">
-        <div className="mb-1 text-[12px] font-medium text-ink-3">General</div>
-        <div className="divide-y divide-line">
-          <Row label="Appearance">
+      <FindCtx.Provider value={find.trim().toLowerCase()}>
+      <div ref={scroller} className="overflow-y-auto px-6 pt-0 pb-6">
+        <SettingsFinder find={find} setFind={setFind} none={none} scroller={scroller} />
+        <Section title="General">
+          <SRow label="Appearance">
             <Segmented<Settings['theme']>
               value={settings.theme}
               onChange={(theme) => set({ theme })}
@@ -194,8 +364,8 @@ export function SettingsDialog() {
                 { value: 'dark', label: 'Dark' },
               ]}
             />
-          </Row>
-          <Row label="Default folder" hint={settings.defaultCwd ? tildify(settings.defaultCwd, env.home) : 'New chats start in the folder you used last.'}>
+          </SRow>
+          <SRow label="Default folder" hint={settings.defaultCwd ? tildify(settings.defaultCwd, env.home) : 'New chats start in the folder you used last.'}>
             {settings.defaultCwd && (
               <Button size="sm" variant="ghost" onClick={() => set({ defaultCwd: null })}>
                 Clear
@@ -210,17 +380,17 @@ export function SettingsDialog() {
             >
               Choose…
             </Button>
-          </Row>
-          <Row label="Name chats automatically" hint="A quick, tiny request to the lead account writes a short title.">
+          </SRow>
+          <SRow label="Name chats automatically" hint="A quick, tiny request to the lead account writes a short title.">
             <Toggle checked={settings.smartTitles} onChange={(smartTitles) => set({ smartTitles })} label="Name chats automatically" />
-          </Row>
-          <Row label="Suggest my next message" hint="After a reply, the lead offers a likely follow-up. Press Tab to take it.">
+          </SRow>
+          <SRow label="Suggest my next message" hint="After a reply, the lead offers a likely follow-up. Press Tab to take it.">
             <Toggle checked={settings.suggestions} onChange={(suggestions) => set({ suggestions })} label="Suggest my next message" />
-          </Row>
-          <Row label="Notifications" hint="Tell me when work finishes or needs my OK while I am in another window.">
+          </SRow>
+          <SRow label="Notifications" hint="Tell me when work finishes or needs my OK while I am in another window.">
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
-          </Row>
-          <Row
+          </SRow>
+          <SRow
             label="Voice"
             hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer. Spoken commands, said on their own: "send it", "stop", "new chat", "ultra on", "ultra off", "make this a goal".`}
           >
@@ -238,19 +408,18 @@ export function SettingsDialog() {
             </select>
             <span className="ml-1 text-[12px] text-ink-3">Commands</span>
             <Toggle checked={settings.voice?.commands !== false} onChange={(commands) => set({ voice: { language: settings.voice?.language || 'english', commands } })} label="Spoken commands" />
-          </Row>
-        </div>
+          </SRow>
+        </Section>
 
-        <div className="mt-5 mb-1 text-[12px] font-medium text-ink-3">Team</div>
-        <div className="divide-y divide-line">
-          <Row label="Team lead" hint="Who you talk to by default. The lead plans and hands work to the others.">
+        <Section title="Team">
+          <SRow label="Team lead" hint="Who you talk to by default. The lead plans and hands work to the others.">
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
-          </Row>
-          <Row label="New chats start with" hint="How much the team may do without checking with you.">
+          </SRow>
+          <SRow label="New chats start with" hint="How much the team may do without checking with you.">
             <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
-          </Row>
+          </SRow>
           <div>
-          <Row label="Extra agents per chat" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
+          <SRow label="Extra agents per chat" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
             <Picker<string>
               value={String(settings.maxAgents)}
               width={230}
@@ -264,41 +433,43 @@ export function SettingsDialog() {
               ]}
               onChange={(v) => set({ maxAgents: Number(v) })}
             />
-          </Row>
+          </SRow>
           {/* What this computer can carry now, as the engine measured it. Nothing until it has. */}
           {capacity?.text && <p className="-mt-1.5 pb-3 text-[12px] leading-snug text-ink-3">{capacity.text}</p>}
           </div>
-          <Row label="Agents one agent may start" hint="Keeps any single agent below the lead from fanning out too far. How many levels deep a team may go depends on the way of working: two as a rule, more in Ultra and Go crazy.">
+          <SRow label="Agents one agent may start" hint="Keeps any single agent below the lead from fanning out too far. How many levels deep a team may go depends on the way of working: two as a rule, more in Ultra and Go crazy.">
             <Picker<string>
               value={String(settings.maxPerAgent)}
               width={170}
               options={['1', '2', '3', '4', '6', '8'].map((v) => ({ value: v, label: v === '1' ? '1 agent' : `${v} agents` }))}
               onChange={(v) => set({ maxPerAgent: Number(v) })}
             />
-          </Row>
-          <Row label="Keep team talk light" hint="Quick questions between teammates are answered on each one's lightest model, and notes and finished reports wait to be read together instead of waking someone each time. Saves allowance; the work itself is not affected.">
+          </SRow>
+          <SRow label="Keep team talk light" hint="Quick questions between teammates are answered on each one's lightest model, and notes and finished reports wait to be read together instead of waking someone each time. Saves allowance; the work itself is not affected.">
             <Toggle checked={settings.lightTalk} onChange={(lightTalk) => set({ lightTalk })} label="Keep team talk light" />
-          </Row>
-          <Row label="Shared memory" hint="Let the team keep notes between chats.">
+          </SRow>
+          <SRow label="Shared memory" hint="Let the team keep notes between chats.">
             <Toggle checked={settings.memoryEnabled} onChange={(memoryEnabled) => set({ memoryEnabled })} label="Shared memory" />
-          </Row>
-        </div>
+          </SRow>
+        </Section>
 
-        <div className="mt-5 mb-1 text-[12px] font-medium text-ink-3">Models and allowance</div>
-        <div className="divide-y divide-line">
-          <Row
+        <OperatorSettings Section={Section} Row={SRow} />
+
+        <Section title="Models and allowance">
+          <SRow
             label="Choose models by allowance"
             hint="Each account runs the strongest model it can afford: the top model while there is allowance to spare before it refills, a step down when it is running short or the top model's own allowance is used up. An account with a model picked by hand keeps it."
           >
             <Toggle checked={settings.smartModels} onChange={(smartModels) => set({ smartModels })} label="Choose models by allowance" />
-          </Row>
-          <Row
+          </SRow>
+          <SRow
             label="Hand over when an account runs out"
             hint="When an account is about to run out of usage, or has, the work moves on by itself: the best placed teammate takes over as lead and is caught up, tasks move to someone with room, and agents move to an account that has some. Off: you are offered the switch instead."
           >
             <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
-          </Row>
-          <Row
+          </SRow>
+          <WorktreeRows />
+          <SRow
             label="Saving allowance"
             hint={
               settings.economy === 'quality'
@@ -317,21 +488,20 @@ export function SettingsDialog() {
                 { value: 'quality', label: 'Best quality' },
               ]}
             />
-          </Row>
-          <LearnedRow />
-        </div>
+          </SRow>
+          <Found words="learned models allowance rated task cheaper falling short"><LearnedRow /></Found>
+        </Section>
 
-        <div className="mt-5 mb-1 text-[12px] font-medium text-ink-3">Goals</div>
-        <div className="divide-y divide-line">
-          <Row label="Rounds before it stops and asks" hint="When a goal is set, the lead is sent back to it after every reply until it is met. After this many rounds the team stops and asks you whether to go on.">
+        <Section title="Goals">
+          <SRow label="Rounds before it stops and asks" hint="When a goal is set, the lead is sent back to it after every reply until it is met. After this many rounds the team stops and asks you whether to go on.">
             <Picker<string>
               value={String(settings.goalRounds ?? 12)}
               width={180}
               options={ROUND_PRESETS.map((n) => ({ value: String(n), label: `${n} rounds`, hint: n === 12 ? 'Usual' : n >= 50 ? 'Uses allowance quickly' : undefined }))}
               onChange={(v) => set({ goalRounds: Number(v) })}
             />
-          </Row>
-          <Row label="Who says a goal is met" hint="After each reply, someone decides whether the goal is done or the lead goes back to it.">
+          </SRow>
+          <SRow label="Who says a goal is met" hint="After each reply, someone decides whether the goal is done or the lead goes back to it.">
             <Picker<GoalCheck>
               value={settings.goalCheck ?? 'fresh'}
               width={290}
@@ -341,15 +511,14 @@ export function SettingsDialog() {
               ]}
               onChange={(goalCheck) => set({ goalCheck })}
             />
-          </Row>
-        </div>
+          </SRow>
+        </Section>
 
-        <div className="mt-5 mb-1 text-[12px] font-medium text-ink-3">Browser and computer</div>
-        <div className="divide-y divide-line">
-          <Row label="Give the team a browser" hint={env.canBrowse ? 'Each teammate gets a browser of its own for sites that need clicking, typing or signing in. You can watch it live and take the mouse.' : 'Not available in this build.'}>
+        <Section title="Browser and computer">
+          <SRow label="Give the team a browser" hint={env.canBrowse ? 'Each teammate gets a browser of its own for sites that need clicking, typing or signing in. You can watch it live and take the mouse.' : 'Not available in this build.'}>
             <Toggle checked={settings.browser && env.canBrowse} onChange={(browser) => set({ browser })} label="Give the team a browser" />
-          </Row>
-          <Row label="Let the team use this computer" hint={env.canControl ? 'Your real mouse, keyboard and screen. A notice stays up while a teammate is in control, and Esc stops it.' : 'Not available on this computer.'}>
+          </SRow>
+          <SRow label="Let the team use this computer" hint={env.canControl ? 'Your real mouse, keyboard and screen. A notice stays up while a teammate is in control, and Esc stops it.' : 'Not available on this computer.'}>
             <Segmented<Settings['computer']>
               value={env.canControl ? settings.computer : 'off'}
               onChange={(computer) => env.canControl && set({ computer })}
@@ -359,44 +528,50 @@ export function SettingsDialog() {
                 { value: 'on', label: 'Always' },
               ]}
             />
-          </Row>
-        </div>
+          </SRow>
+        </Section>
 
-        {env.canBrowse && settings.browser && <SignedInSites />}
+        {env.canBrowse && settings.browser && (
+          <Found words="sites signed in browser cookies sign-ins forget">
+            <SignedInSites />
+          </Found>
+        )}
 
-        <div className="mt-5 mb-1 text-[12px] font-medium text-ink-3">Knowledge</div>
-        <div className="divide-y divide-line">
-          <Row
+        <Section title="Knowledge">
+          <SRow
             label="Vault"
             hint={vault ? `About ${vault.notes.toLocaleString()} notes. The team searches it before it works${vault.guide ? ` and follows the rules in ${vault.guide}` : ''}.` : 'A folder of notes, such as an Obsidian vault, that the team reads before it researches or builds.'}
           >
             <VaultPicker />
-          </Row>
-          <Row label="Recall from the vault" hint="Before the lead starts on a request, and before any task, the vault is searched and the notes that bear on it are put in front of the agent. Earlier work is found without anyone having to remember it.">
+          </SRow>
+          <SRow label="Recall from the vault" hint="Before the lead starts on a request, and before any task, the vault is searched and the notes that bear on it are put in front of the agent. Earlier work is found without anyone having to remember it.">
             <Toggle checked={!!vault && settings.recall} onChange={(recall) => vault && set({ recall })} label="Recall from the vault" />
-          </Row>
-          <Row label="Keep a note of every chat" hint="After the work goes quiet, each substantial chat gets a note under Ensemble/Chats: what was asked, where it ended, who did what, what was agreed and which files changed. Written from the record, so it costs no allowance.">
+          </SRow>
+          <SRow label="Keep a note of every chat" hint="After the work goes quiet, each substantial chat gets a note under Ensemble/Chats: what was asked, where it ended, who did what, what was agreed and which files changed. Written from the record, so it costs no allowance.">
             <Toggle checked={!!vault && settings.chatNotes} onChange={(chatNotes) => vault && set({ chatNotes })} label="Keep a note of every chat" />
-          </Row>
-          <Row label="Write down what it learns" hint="After substantial work the team records research and decisions in the vault. When off, it writes there only when you ask.">
+          </SRow>
+          <SRow label="Write down what it learns" hint="After substantial work the team records research and decisions in the vault. When off, it writes there only when you ask.">
             <Toggle checked={!!vault && settings.vaultNotes === 'auto'} onChange={(on) => vault && set({ vaultNotes: on ? 'auto' : 'ask' })} label="Write down what it learns" />
-          </Row>
-        </div>
+          </SRow>
+        </Section>
 
-        <RemoteSection />
+        <Found id="phone-and-remote" words="phone remote encrypted page pair device qr code access from anywhere">
+          <RemoteSection />
+        </Found>
 
-        <div className="mt-5 mb-1 text-[12px] font-medium text-ink-3">On this computer</div>
-        <div className="divide-y divide-line">
-          <Row label="Keep working when the window is closed" hint="Ensemble stays in the system tray so the team can finish. Quit from the tray icon.">
+        <Section title="On this computer">
+          <SRow label="Keep working when the window is closed" hint="Ensemble stays in the system tray so the team can finish. Quit from the tray icon.">
             <Toggle checked={settings.keepRunning} onChange={(keepRunning) => set({ keepRunning })} label="Keep working when the window is closed" />
-          </Row>
-          <Row label="Bring Ensemble up from anywhere" hint="Alt + Shift + Space shows the window, ready to type.">
+          </SRow>
+          <SRow label="Bring Ensemble up from anywhere" hint="Alt + Shift + Space shows the window, ready to type.">
             <Toggle checked={settings.globalHotkey} onChange={(globalHotkey) => set({ globalHotkey })} label="Bring Ensemble up from anywhere" />
-          </Row>
-          <Row label="Open when I sign in to Windows" hint="Starts with your computer.">
+          </SRow>
+          <SRow label="Open when I sign in to Windows" hint="Starts with your computer.">
             <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label="Open when I sign in to Windows" />
-          </Row>
-        </div>
+          </SRow>
+        </Section>
+
+        <AboutLicences Section={Section} Row={SRow} />
 
         <div className="mt-4 flex items-center gap-2.5 text-[12px] text-ink-3">
           <Logo size={16} />
@@ -415,6 +590,7 @@ export function SettingsDialog() {
           </button>
         </div>
       </div>
+      </FindCtx.Provider>
     </Modal>
   )
 }
@@ -429,6 +605,9 @@ const SHORTCUTS: { keys: string[]; what: string }[] = [
   { keys: ['Ctrl', '3'], what: 'Everyone side by side' },
   { keys: ['Ctrl', '4'], what: 'Live: watch the team work a screen' },
   { keys: ['Ctrl', '0'], what: 'Mission control: every chat being worked on' },
+  { keys: ['Alt', '↓'], what: 'Next chat' },
+  { keys: ['Alt', '↑'], what: 'Previous chat' },
+  { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
   { keys: ['←', '→'], what: 'Step through what was done on a screen' },
   { keys: ['Ctrl', ','], what: 'Settings' },
   { keys: ['Enter'], what: 'Send' },
@@ -444,6 +623,19 @@ const SHORTCUTS: { keys: string[]; what: string }[] = [
   { keys: ['Alt', 'Shift', 'Space'], what: 'Bring Ensemble up from anywhere' },
   { keys: ['Esc'], what: 'Anywhere on the computer: stop a teammate who has the mouse' },
 ]
+
+/** The keys beside a command in the palette. */
+function Hint({ keys }: { keys: string[] }) {
+  return (
+    <span className="flex shrink-0 gap-1">
+      {keys.map((k) => (
+        <Kbd key={k} className="px-1.5 py-0 text-[11px]">
+          {k}
+        </Kbd>
+      ))}
+    </span>
+  )
+}
 
 export function ShortcutsDialog() {
   const open = useStore((s) => s.modal?.kind === 'shortcuts')
@@ -544,6 +736,7 @@ export function Palette() {
   const run = useStore((s) => s.run)
   const env = useStore((s) => s.env)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
+  const worktreesOn = useStore((s) => s.settings.worktrees !== false)
   const busyHere = useStore((s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -622,6 +815,15 @@ export function Palette() {
           <Command.Item className={itemClass} value="new chat" onSelect={go(() => newChat())}>
             <SquarePen /> New chat
           </Command.Item>
+          <Command.Item className={itemClass} value="needs me waiting for you ok approval inbox jump next" onSelect={go(goNeedsMe)}>
+            <ShieldQuestion /> <span className="flex-1">Jump to what is waiting for you</span> <Hint keys={['Alt', 'J']} />
+          </Command.Item>
+          <Command.Item className={itemClass} value="next chat switch go forward" onSelect={go(() => goStep(1))}>
+            <ChevronDown /> <span className="flex-1">Next chat</span> <Hint keys={['Alt', '↓']} />
+          </Command.Item>
+          <Command.Item className={itemClass} value="previous chat switch go back" onSelect={go(() => goStep(-1))}>
+            <ChevronUp /> <span className="flex-1">Previous chat</span> <Hint keys={['Alt', '↑']} />
+          </Command.Item>
           <Command.Item className={itemClass} value="mission control now working overview all chats dashboard" onSelect={go(() => setView('now'))}>
             <Activity /> Mission control: every chat being worked on
           </Command.Item>
@@ -661,6 +863,15 @@ export function Palette() {
               >
                 <UltraGlyph size={16} /> {chat?.ultra ? 'Turn Ultra off for this chat' : 'Turn Ultra on for this chat'}
               </Command.Item>
+              {worktreesOn && (
+                <Command.Item
+                  className={itemClass}
+                  value="worktree worktrees branch each task own review merge git"
+                  onSelect={go(() => void run(api.setChatWorktrees(chatId, chat?.worktrees === false)))}
+                >
+                  <GitBranch /> {chat?.worktrees === false ? 'Give coding tasks in this chat their own worktrees' : 'Let coding tasks in this chat work in the project folder'}
+                </Command.Item>
+              )}
               <Command.Item className={itemClass} value="pin unpin chat top" onSelect={go(() => void run(api.updateChat(chatId, { pinned: !chat?.pinned })))}>
                 {chat?.pinned ? <PinOff /> : <Pin />} {chat?.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
               </Command.Item>
@@ -674,8 +885,8 @@ export function Palette() {
           <Command.Item className={itemClass} value="library pictures images gallery" onSelect={go(() => setView('library'))}>
             <Images /> Library
           </Command.Item>
-          <Command.Item className={itemClass} value="knowledge vault notes memory notebook obsidian" onSelect={go(() => setView('memory'))}>
-            <BookOpen /> Knowledge
+          <Command.Item className={itemClass} value="cortex knowledge vault notes memory notebook obsidian" onSelect={go(() => setView('memory'))}>
+            <LibraryBig /> Cortex: notes, review and the graph
           </Command.Item>
           <Command.Item className={itemClass} value="add account sign in" onSelect={() => setModal({ kind: 'add-account' })}>
             <UserPlus /> Add an account
@@ -748,7 +959,9 @@ export function Toasts() {
       {toasts.map((t) => (
         <div key={t.id} className="no-drag pointer-events-auto flex max-w-[480px] animate-pop items-start gap-2.5 rounded-[12px] bg-ink py-2.5 pr-2 pl-3.5 text-[13px] text-inverse shadow-pop">
           {t.level === 'error' ? <CircleAlert className="mt-px size-4 shrink-0 text-[#ff8b80]" /> : t.level === 'warn' ? <Info className="mt-px size-4 shrink-0 text-[#f2c063]" /> : <Check className="mt-px size-4 shrink-0 opacity-70" />}
-          <span className="selectable min-w-0 flex-1 leading-snug">{t.text}</span>
+          <span className="selectable min-w-0 flex-1 leading-snug" title={t.level === 'info' ? undefined : friendlyError(t.text).details}>
+            {t.level === 'info' ? t.text : friendlyError(t.text).text}
+          </span>
           <button aria-label="Dismiss" onClick={() => dismiss(t.id)} className="flex size-5 shrink-0 items-center justify-center rounded-[5px] opacity-60 hover:opacity-100">
             <X className="size-3.5" />
           </button>

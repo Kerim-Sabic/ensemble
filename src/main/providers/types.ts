@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { TurnUsage } from '@shared/usage'
 import type { Account, AccountUsage, PermissionDecision, PermissionLevel, QuestionSpec, RewindPreview } from '@shared/types'
 
 /** One thing to hand an agent: a typed message, a task brief, or a teammate's note. */
@@ -55,6 +56,14 @@ export type RuntimeEvent =
       tools?: number
       /** Tokens the model wrote this turn. */
       tokens?: number
+      /**
+       * Tokens by kind for this turn. The provider leaves `usd` out: Claude reports cost only as a
+       * running total for the conversation (`costTotal`), and the session turns it into this
+       * turn's share (src/shared/usage.ts costDelta) before the turn is recorded.
+       */
+      usage?: TurnUsage
+      /** The provider's running cost total for the whole conversation, in US dollars, when it reports one. */
+      costTotal?: number
       /** Set when the turn changed files and the provider can put them back. */
       checkpoint?: string
       /** Why it failed, when we can tell. */

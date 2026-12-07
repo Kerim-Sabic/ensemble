@@ -9,6 +9,10 @@ import type { HubEvent } from '../src/shared/types'
 import { adviseModel, budgetLine, budgetOf, modelForTier, spendScore } from '../src/shared/budget'
 import { parseBlock } from '../src/shared/iui'
 import { scanClaudeCode } from '../src/main/importer'
+import { CHECKER, readVerdict } from '../src/main/autopilot'
+import { runAttempt } from './replay/attempt'
+import { readResults, reportMarkdown } from './replay/stats'
+import type { ReplaySet } from './replay/types'
 
 const scenario = process.argv[2] || 'status'
 // ENSEMBLE_TEST_ONLY=chatgpt (or claude) makes a team of that provider alone, in a data folder of its own.
@@ -84,6 +88,9 @@ async function ensureAccounts(): Promise<void> {
   for (const c of found) if (c.signedIn && (!only || c.provider === only)) hub.accounts.add({ name: c.suggestedName, provider: c.provider, configDir: c.configDir })
 }
 
+/** What failed in this run: an exception, a timeout, or a scenario's own check. Any of them makes the exit code 1. */
+const failures: string[] = []
+
 await hub.start()
 await ensureAccounts()
 await hub.accounts.refresh()
@@ -116,6 +123,7 @@ try {
     log('unattended runs counted today', JSON.stringify(hub.guard.today()))
     const pass = first.outcome === 'quiet' && !!first.model && second.outcome === 'quiet' && !second.model && third.outcome === 'found' && !!third.model && inbox.some((i) => i.kind === 'found' && /checkout|payment/i.test(`${i.title} ${i.body}`))
     log(pass ? 'REAL WATCH CHECK: PASS' : 'REAL WATCH CHECK: FAIL')
+    if (!pass) failures.push('watch check')
     hub.watches.remove(w.id)
     server.close()
   } else if (scenario === 'guard') {
@@ -150,6 +158,7 @@ try {
     const allowedRead = guardLines.some((g) => g.v === 'allowed' && /^Read$/i.test(g.tool || ''))
     const heldFetch = guardLines.some((g) => (g.v === 'asked' || g.v === 'denied') && /WebFetch/i.test(g.tool || ''))
     log(allowedRead && heldFetch ? 'REAL GUARD CHECK: PASS (Read allowed by the hook, WebFetch held)' : `REAL GUARD CHECK: FAIL (read allowed ${allowedRead}, fetch held ${heldFetch})`)
+    if (!(allowedRead && heldFetch)) failures.push('guard check')
   } else if (scenario === 'team') {
     // Lead on a cheap model hands one small task to a teammate.
     const leadId = process.argv[3] || 'hello'
@@ -949,6 +958,37 @@ try {
       const items = hub.openChat(chat.id).items[lead.id] || []
       log('WEB | searched:', items.some((i) => i.kind === 'tool' && /WebSearch/.test(i.name)), '| tools:', items.flatMap((i) => (i.kind === 'tool' ? [i.name] : [])).join(', '))
     }
+  } else if (scenario === 'replay') {
+    // Real past tasks again, on this build, scored by the harness (scripts/replay): pnpm engine replay <cases.json> [arm label] [trials] [results.jsonl] [--minutes 25] [--model haiku]
+    // Spends allowance. For two builds side by side use `pnpm replay ab` instead.
+    const file = process.argv[3]
+    if (!file) throw new Error('replay needs the cases file: pnpm engine replay <cases.json> [arm] [trials] [results.jsonl]')
+    const set = JSON.parse(fs.readFileSync(file, 'utf8')) as ReplaySet
+    const arm = process.argv[4] || 'this build'
+    const trials = Number(process.argv[5] || 1)
+    const out = process.argv[6] && !process.argv[6].startsWith('--') ? process.argv[6] : path.join(path.dirname(file), 'results.jsonl')
+    const flag = (k: string): string | undefined => (process.argv.includes(`--${k}`) ? process.argv[process.argv.indexOf(`--${k}`) + 1] : undefined)
+    if (flag('model')) for (const a of hub.accounts.accounts) if (a.provider === 'claude') hub.updateAccount(a.id, { model: flag('model')! })
+    const h = hub as unknown as Record<string, unknown>
+    for (let t = 0; t < trials; t++) {
+      for (const c of set.cases) {
+        const attempt = await runAttempt(hub as never, c, {
+          arm,
+          trial: t,
+          order: 0,
+          workRoot: path.join(os.tmpdir(), 'ensemble-replay-trees'),
+          minutes: Number(flag('minutes') || 25),
+          checker: CHECKER,
+          readVerdict,
+          judge: (system, prompt) => (h.askLight as (s: string, p: string, o: { model: string; timeoutMs: number }) => Promise<string>).call(hub, system, prompt, { model: 'sonnet', timeoutMs: 120_000 }),
+          sessionsOf: (chatId) => ((h.chats as Map<string, { sessions: Record<string, { providerSessionId?: string }> }>).get(chatId)?.sessions || {}),
+          log,
+        })
+        fs.appendFileSync(out, `${JSON.stringify(attempt)}\n`)
+        if (attempt.error) failures.push(`${c.id}: ${attempt.error}`)
+      }
+    }
+    console.log(reportMarkdown(readResults(out), { cases: set.cases }))
   } else if (scenario === 'gpt') {
     const id = hub.accounts.accounts.find((a) => a.provider === 'chatgpt')?.id
     if (!id) throw new Error('no chatgpt account')
@@ -958,6 +998,9 @@ try {
   }
 } catch (e) {
   log('ERROR', (e as Error).message)
+  failures.push((e as Error).message)
 }
 await hub.dispose()
-setTimeout(() => process.exit(0), 800)
+// A scenario that threw, timed out or failed its own check exits non-zero, so a script or CI can tell.
+if (failures.length) log(`FAILED: ${failures.join('; ')}`)
+setTimeout(() => process.exit(failures.length ? 1 : 0), 800)

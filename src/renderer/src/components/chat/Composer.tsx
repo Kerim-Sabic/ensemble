@@ -486,7 +486,9 @@ export function Composer() {
     : gone
       ? `${target.name} was sent home and takes no more messages`
       : signedOut
-        ? `${target.name} is signed out`
+        ? target.provider === 'operator'
+          ? 'The Operator is off. Turn it on in Settings › Operator.'
+          : `${target.name} is signed out`
         : extras.kind === 'goal'
           ? 'Describe what done looks like. The team keeps going until it is.'
           : extras.mode === 'gocrazy' && ultra

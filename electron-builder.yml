@@ -20,6 +20,10 @@ files:
   # Voice: Vite copies ONNX's WebAssembly runtime (about 27 MB) into the window's assets, but it is never
   # loaded from there: transformers.js fetches the runtime on first use of voice and keeps it cached (Canvas, 4.0).
   - "!out/renderer/assets/ort-wasm-*.wasm"
+  # Cortex (src/cortex): transformers.js's Node build carries ONNX Runtime Web inline and loads only
+  # onnxruntime-node (native, unpacked below) and sharp at run time, so the separate onnxruntime-web
+  # package (139 MB of WebAssembly and bundles for browsers) is never read in the main process.
+  - "!node_modules/onnxruntime-web/**"
   - "!**/*.map"
 # The page a paired phone opens (Phone and remote), on every system. electron-builder adds this list
 # to each platform's own extraResources below; remote.ts looks for it in resources/remote.
@@ -38,15 +42,69 @@ npmRebuild: false
 win:
   icon: build/icon.ico
   files:
+    # A platform list without patterns of its own to include makes electron-builder take everything
+    # (it did: 4.1's archive held src/, docs/ and scripts/), so the app's own list is repeated here.
+    - out/main/**
+    - out/preload/**
+    - out/renderer/**
+    - build/icon.png
+    - build/icon.ico
+    - package.json
     - "!node_modules/@openai/codex-darwin-*/**"
     - "!node_modules/@openai/codex-win32-arm64/**"
+    # Cortex's embedding runtime: only this platform's library.
+    - "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v*/linux/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**"
   # The small program that moves the mouse and takes pictures of the screen (Windows only).
   extraResources:
     - from: resources/hands.exe
       to: hands.exe
+    # The Operator engine (vendor/operator, see its ENSEMBLE.md): its source, run through tsx in an
+    # Electron utility process, with its own production node_modules (`pnpm install --prod` in that
+    # folder; hoisted, so a plain copy works). src/main/operator/engine.ts looks for
+    # resources/operator/ensemble-entry.mjs. Left out: packages the engine never loads (transformers,
+    # ONNX Runtime and sharp came with local speech, which this copy removed; nothing in its source or
+    # its other packages imports them). The Dockerfiles, patches and lock files DO ship: the Operator's
+    # computer builds its workspace and browser images from them on the person's PC
+    # (src/main/operator/sandbox.ts, IMAGE_CONTEXT in sandbox-guest.ts).
+    - from: vendor/operator
+      to: operator
+      filter:
+        - "!compose.yaml"
+    # The Operator's docker bridge: the `docker` its engine calls, which passes each call into the
+    # Operator's own WSL guest and nowhere else (native/operator-docker.cs, built by
+    # scripts/build-operator-docker.mjs). In a folder of its own because that folder goes on the engine's PATH.
+    - from: resources/operator-bin
+      to: operator-bin
+
+    # electron-builder never copies a node_modules folder found inside an extraResources folder, so the
+    # engine's packages are their own entry.
+    - from: vendor/operator/node_modules
+      to: operator/node_modules
+      filter:
+        - "!@huggingface/**"
+        - "!onnxruntime-node/**"
+        - "!onnxruntime-web/**"
+        - "!onnxruntime-common/**"
+        - "!sharp/**"
+        - "!@img/**"
+        - "!@types/**"
+        - "!.cache/**"
+        - "!.modules.yaml"
+        - "!**/*.map"
+    # The PostgreSQL the Operator keeps its data in (zonky embedded binaries, fetched by
+    # `pnpm operator:setup` into .operator-runtime). The download cache stays behind.
+    - from: .operator-runtime/postgres
+      to: operator-runtime/postgres
   # Programs cannot be started from inside the archive.
   asarUnpack:
     - node_modules/@openai/codex-win32-x64/**
+    # A native library cannot be loaded from inside the archive.
+    - node_modules/onnxruntime-node/**
+    # transformers.js imports sharp when it loads (for images); its native library has to be on disk too.
+    - node_modules/sharp/**
+    - node_modules/@img/**
   target:
     - target: nsis
       arch: [x64]
@@ -69,9 +127,20 @@ mac:
   identity: "-"
   hardenedRuntime: false
   files:
+    # A platform list without patterns of its own to include makes electron-builder take everything
+    # (it did: 4.1's archive held src/, docs/ and scripts/), so the app's own list is repeated here.
+    - out/main/**
+    - out/preload/**
+    - out/renderer/**
+    - build/icon.png
+    - build/icon.ico
+    - package.json
     - "!node_modules/@openai/codex-win32-*/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v*/win32/**"
+    - "!node_modules/onnxruntime-node/bin/napi-v*/linux/**"
   asarUnpack:
     - node_modules/@openai/codex-darwin-*/**
+    - node_modules/onnxruntime-node/**
   target:
     - target: dmg
     - target: zip

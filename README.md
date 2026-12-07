@@ -356,3 +356,5 @@ Set `ENSEMBLE_DEMO=1` to run the whole app with its scripted demo team, without 
 ## License
 
 [MIT](LICENSE)
+
+The brain model in Cortex's graph view is not covered by the MIT licence: its mesh files are shared under CC BY-SA 4.0. Cortex after "Brain for Blender" by Anderson M. Winkler (brainder.org), CC BY-SA 3.0, as adapted by Z-Anatomy (CC BY-SA 4.0); deep structures, brainstem and cerebellum from BodyParts3D, (c) The Database Center for Life Science, CC BY 4.0. See `src/renderer/src/components/cortex/graph/assets/brain/CREDITS.md`.

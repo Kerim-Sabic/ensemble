@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { EnsembleApi, HubEvent, ScreenFrame } from '@shared/types'
+import { OPERATOR_METHODS } from '@shared/operator-ui'
 
 const call =
   (method: string) =>
@@ -44,6 +45,7 @@ const METHODS = [
   'updateChat',
   'deleteChat',
   'searchChats',
+  'usageLedger',
   'setChatLead',
   'dequeue',
   'remoteInfo',
@@ -85,6 +87,32 @@ const METHODS = [
   'vaultSearch',
   'vaultRead',
   'vaultOpen',
+  'cortexLibrary',
+  'cortexTree',
+  'cortexList',
+  'cortexRecent',
+  'cortexSearch',
+  'cortexRead',
+  'cortexSave',
+  'cortexAsset',
+  'cortexReview',
+  'cortexDecide',
+  'cortexGraph',
+  'cortexActivity',
+  'cortexImportDetect',
+  'cortexImportPreview',
+  'cortexImportStart',
+  'cortexImportCancel',
+  'cortexImportResult',
+  'cortexImportUpdate',
+  'cortexImportStatus',
+  'cortexImportDefaultDestination',
+  'cortexImportPickDestination',
+  'cortexImportVerify',
+  'cortexImportReport',
+  'cortexImportLibraries',
+  'cortexImportAsk',
+  'cortexImportDismiss',
   'send',
   'stop',
   'setGoal',
@@ -95,6 +123,14 @@ const METHODS = [
   'runLoop',
   'enhance',
   'setUltra',
+  'setChatWorktrees',
+  'worktreeReview',
+  'worktreeDiff',
+  'worktreeMerge',
+  'worktreeChanges',
+  'worktreeDiscard',
+  'worktreeSummary',
+  'worktreeCleanup',
   'githubList',
   'githubItem',
   'watches',
@@ -131,7 +167,14 @@ const METHODS = [
 
 const api: Record<string, unknown> = {}
 for (const m of METHODS) api[m] = call(m)
+// The Operator's calls (src/main/operator/ipc.ts). Its engine's port and token never reach the window.
+for (const m of OPERATOR_METHODS) api[m] = call(m)
 
+api.onCortexImport = (cb: (ev: unknown) => void): (() => void) => {
+  const listener = (_e: unknown, ev: unknown): void => cb(ev)
+  ipcRenderer.on('cortex:import', listener)
+  return () => ipcRenderer.removeListener('cortex:import', listener)
+}
 api.onEvent = (cb: (ev: HubEvent) => void): (() => void) => {
   const listener = (_e: unknown, ev: HubEvent): void => cb(ev)
   ipcRenderer.on('hub', listener)

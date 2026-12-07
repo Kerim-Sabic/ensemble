@@ -13,6 +13,7 @@ import { textWidth } from '../fit'
 import { plural } from '../groups'
 import { buildNeural, layoutNeural, synapse, type Layout, type Link, type Net, type Neuron, type NeuronState, type Shape } from './layout'
 import { useLazyStore } from '@/lib/lazy'
+import { plain } from '../../auto/plain'
 
 const NO_TASKS: Task[] = []
 const NO_AGENTS: Account[] = []
@@ -780,7 +781,7 @@ export function NeuronCard({ chatId, n, st, x, y, r, w, h, by }: { chatId: strin
           ? `Waits for ${task.waitingFor}`
           : 'Waiting for its turn'
         : last?.result
-          ? last.result.replace(/[*_`#>|]/g, '').replace(/\s+/g, ' ').trim()
+          ? plain(last.result)
           : WORD[st]
   const cardW = 260
   const left = x + r + 14 + cardW > w ? Math.max(4, x - r - 14 - cardW) : x + r + 14

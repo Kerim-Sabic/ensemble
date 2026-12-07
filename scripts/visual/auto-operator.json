@@ -1,0 +1,213 @@
+[
+  {
+    "size": [
+      1400,
+      900
+    ],
+    "theme": "light",
+    "wait": 1800
+  },
+  {
+    "js": "const out = []; for (let i = 0; i < 10; i++) { if (window.__ensemble.getState().settings.onboarded) break; const all = [...document.querySelectorAll('button')].filter(b => !b.disabled); const find = re => all.find(b => re.test(b.textContent.trim())); const b = find(/^(Continue|Start using|Start with|Get started|Start working|Done|Finish|Open Ensemble)/) || find(/^Skip/); if (!b) break; out.push(b.textContent.trim().slice(0, 30)); b.click(); await new Promise(r => setTimeout(r, 900)); } return 'clicked: ' + out.join(' > ') + ' | onboarded: ' + window.__ensemble.getState().settings.onboarded",
+    "wait": 1200
+  },
+  {
+    "js": "const c = await window.ensemble.createChat({ cwd: null, title: 'Operator: book the Zagreb train' }); await window.__ensemble.getState().openChat(c.id); window.__op = { chatId: c.id }; return 'chat ' + c.id",
+    "wait": 800
+  },
+  {
+    "js": "window.__ensemble.getState().setModal({ kind: 'settings' }); await new Promise(r => setTimeout(r, 500)); const sec = document.querySelector('#settings-operator'); if (sec) { sec.scrollIntoView({ block: 'start' }); sec.closest('.overflow-y-auto')?.scrollBy(0, -36) } sec.closest('.overflow-y-auto')?.scrollBy(0, -36); return 'settings at operator: ' + !!sec",
+    "wait": 700
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-01-settings-off-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-01-settings-off-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorDemo('ready'); await new Promise(r => setTimeout(r, 1500)); { const o = document.querySelector('#settings-operator'); o?.scrollIntoView({ block: 'start' }); o?.closest('.overflow-y-auto')?.scrollBy(0, -36) } return 'engine ' + v.engine.state + ' model ' + v.model.ready",
+    "wait": 900
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-02-settings-ready-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-02-settings-ready-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorDemo('no-model'); await new Promise(r => setTimeout(r, 700)); { const o = document.querySelector('#settings-operator'); o?.scrollIntoView({ block: 'start' }); o?.closest('.overflow-y-auto')?.scrollBy(0, -36) } return 'model ' + v.model.ready",
+    "wait": 900
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-03-settings-no-model-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-03-settings-no-model-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorDemo('failed'); await new Promise(r => setTimeout(r, 700)); { const o = document.querySelector('#settings-operator'); o?.scrollIntoView({ block: 'start' }); o?.closest('.overflow-y-auto')?.scrollBy(0, -36) } return 'engine ' + v.engine.state + ': ' + v.engine.error",
+    "wait": 900
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-04-settings-failed-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-04-settings-failed-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "await window.ensemble.operatorDemo('ready'); await new Promise(r => setTimeout(r, 1200)); const sec = document.querySelector('#settings-about'); sec?.scrollIntoView({ block: 'start' }); const b = [...document.querySelectorAll('#settings-about button')].find(b => b.textContent.trim() === 'NOTICE'); b?.click(); await new Promise(r => setTimeout(r, 500)); sec?.scrollIntoView({ block: 'start' }); return 'about: ' + !!sec + ' notice button: ' + !!b",
+    "wait": 700
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-05-about-licences-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-05-about-licences-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "window.__ensemble.getState().setModal(null); await new Promise(r => setTimeout(r, 400)); return 'closed'",
+    "wait": 700
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-06-roster-on-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-06-roster-on-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "window.ensemble.send({ chatId: window.__op.chatId, to: 'operator', text: 'Book 2 train seats Ljubljana to Zagreb on Thu 10 Dec, arriving before 11:00, at most €40 in total.' }); for (let i = 0; i < 80; i++) { const v = await window.ensemble.operatorView(); if (v.errand && v.errand.status === 'needs-you') break; await new Promise(r => setTimeout(r, 250)) } window.__ensemble.getState().setView('live'); await new Promise(r => setTimeout(r, 1200)); const v = await window.ensemble.operatorView(); return 'errand ' + (v.errand && v.errand.status) + ' steps ' + (v.errand && v.errand.steps.length)",
+    "wait": 1200
+  },
+  {
+    "theme": "light",
+    "wait": 900,
+    "shot": "operator-07-live-approval-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-07-live-approval-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "window.__ensemble.getState().setView('inbox'); return 'inbox'",
+    "wait": 900
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-08-inbox-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-08-inbox-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "await window.__ensemble.getState().openChat(window.__op.chatId, 'operator'); window.__ensemble.getState().setView('chat'); return 'chat'",
+    "wait": 1200
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-09-chat-approval-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-09-chat-approval-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "window.__ensemble.getState().setView('now'); return 'now'",
+    "wait": 900
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-10-mission-control-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-10-mission-control-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Usage'); b?.click(); await new Promise(r => setTimeout(r, 800)); return 'usage tab: ' + !!b",
+    "wait": 900,
+    "shot": "operator-10b-usage-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-10b-usage-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Now'); b?.click(); await new Promise(r => setTimeout(r, 500)); return 'now tab'",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "js": "const items = window.__ensemble.getState().items; const k = window.__op.chatId + ':operator'; const p = (items[k] || []).find(i => i.kind === 'permission' && i.status === 'pending'); if (p) await window.ensemble.respondPermission(p.requestId, 'allow'); for (let i = 0; i < 80; i++) { const v = await window.ensemble.operatorView(); if (!v.errand) break; await new Promise(r => setTimeout(r, 250)) } await window.__ensemble.getState().openChat(window.__op.chatId, 'operator'); window.__ensemble.getState().setView('chat'); return 'approved: ' + !!p + ' key ' + k",
+    "wait": 1500
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-11-chat-report-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-11-chat-report-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "await window.ensemble.operatorDemo('off'); return 'off'",
+    "wait": 900
+  },
+  {
+    "theme": "light",
+    "wait": 700,
+    "shot": "operator-12-roster-off-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 600,
+    "shot": "operator-12-roster-off-dark.png"
+  }
+]

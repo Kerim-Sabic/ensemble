@@ -22,6 +22,20 @@ import inboxui from './inboxui'
 import links from './links'
 import images from './images'
 import skills from './skills'
+import intel from './intel'
+import travel from './travel'
+import readable from './readable'
+import cortex from './cortex'
+import operator from './operator'
+import replay from './replay'
+import cortexui from './cortexui'
+import cortexflow from './cortexflow'
+import cortexeditor from './cortexeditor'
+import usageview from './usageview'
+import cortexImport from './cortex-import'
+import worktrees from './worktrees'
+import operatorShell from './operator-shell'
+import operatorComputer from './operator-computer'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -45,4 +59,19 @@ export const CHECKS: [string, Checks][] = [
   ['links in replies', links],
   ['picture work', images],
   ['skills the team has learned', skills],
+  ['cheaper and steadier turns (cost audit L0 to L3)', intel],
+  ['keyboard travel between chats', travel],
+  ['readable previews and plain errors', readable],
+  ['Cortex: vault tools, locking, words-only fallback, chat index', cortex],
+  ['the Operator engine (no n8n strings, live start and stop, client contract)', operator],
+  ['the replay harness (verified tasks per dollar)', replay],
+  ['cortex window service', cortexui],
+  ['cortex import flow', cortexflow],
+  ['cortex editor helpers', cortexeditor],
+  ['cost and usage over time', usageview],
+  ['Cortex: bring your knowledge over from Obsidian', cortexImport],
+  ['each coding task in its own worktree', worktrees],
+  ['the Operator as a teammate: errands, approvals in the Inbox, Live, Settings (OpShell)', operatorShell],
+  ['the Operator’s own computer: setup, cancel, remove, what the engine is handed (fake PC)', operatorComputer],
+
 ]

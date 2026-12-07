@@ -8,6 +8,7 @@ import { api, cn, relative } from '@/lib/util'
 import { Button, Tip } from '../ui'
 import { groupInbox, lapseLine } from './words'
 import { confirmWatch, openWatchEditor, useWatches, watchApi } from './state'
+import { plain } from '../auto/plain'
 
 function Group({ title, count, hint, children }: { title: string; count: number; hint?: string; children: React.ReactNode }) {
   if (!count) return null
@@ -61,7 +62,8 @@ const NeedsYou = memo(function NeedsYou({ item, watch, now }: { item: InboxItem;
   }
   const answer = (d: 'allow' | 'deny'): Promise<void> => act(d, () => api.respondPermission(item.approval!.requestId, d))
   // An approval leads with what will happen; its own title ("Waiting for your OK") is what the icon says.
-  const head = item.approval && item.body ? item.body : item.title
+  const op = item.operator
+  const head = item.approval && item.body && !op ? item.body : item.title
   const body = item.approval && item.body ? '' : item.body
   const Icon = item.approval ? ShieldQuestion : item.confirmWatch ? Eye : item.ref?.startsWith('goal:') || /goal/i.test(item.title) ? Target : AlertTriangle
   const kind = item.approval ? 'Waiting for your OK' : item.confirmWatch ? 'Suggested watch' : item.ref?.startsWith('goal:') ? 'Goal' : null
@@ -70,8 +72,32 @@ const NeedsYou = memo(function NeedsYou({ item, watch, now }: { item: InboxItem;
       <Icon className={cn('mt-[2px] size-4 shrink-0', lapsed ? 'text-ink-4' : 'text-warn')} strokeWidth={1.9} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-[13.5px] leading-snug font-medium text-ink select-text">{head}</div>
-        {body && <p className="m-0 mt-0.5 line-clamp-3 text-[12.5px] leading-snug whitespace-pre-line text-ink-2 select-text">{body}</p>}
-        <Meta parts={[kind, lapse && <span className={cn(lapsed ? 'text-ink-4' : 'font-medium text-warn')}>{lapse}</span>, !proposed && watch?.name, relative(item.at)]} />
+        {op ? (
+          <>
+            {(op.site || op.errand) && (
+              <p className="m-0 mt-0.5 truncate text-[12.5px] leading-snug text-ink-2 select-text">
+                {op.site}
+                {op.site && op.errand && <span className="mx-1.5 text-ink-4">·</span>}
+                {op.errand && <>for “{op.errand}”</>}
+              </p>
+            )}
+            {op.action.length > 0 && (
+              <div className="selectable mt-2 max-h-36 overflow-auto rounded-[9px] bg-surface-2 px-3 py-2 font-mono text-[12px] leading-[1.6] text-ink shadow-[inset_0_0_0_1px_var(--line)]">
+                {op.action.map((l, i) => (
+                  <div key={i} className="break-words">
+                    {l}
+                  </div>
+                ))}
+              </div>
+            )}
+            <Meta parts={[op.lapses, relative(item.at)]} />
+          </>
+        ) : (
+          <>
+            {body && <p className="m-0 mt-0.5 line-clamp-3 text-[12.5px] leading-snug whitespace-pre-line text-ink-2 select-text">{body}</p>}
+            <Meta parts={[kind, lapse && <span className={cn(lapsed ? 'text-ink-4' : 'font-medium text-warn')}>{lapse}</span>, !proposed && watch?.name, relative(item.at)]} />
+          </>
+        )}
       </div>
       <div className="flex shrink-0 items-start gap-1.5">
         {item.approval && !lapsed ? (
@@ -135,7 +161,7 @@ const Found = memo(function Found({ item, watch }: { item: InboxItem; watch?: Wa
           {item.title}
           {!item.read && <span className="sr-only"> (new)</span>}
         </div>
-        {item.body && <p className="m-0 mt-0.5 line-clamp-2 text-[12.5px] leading-snug text-ink-2 select-text">{item.body}</p>}
+        {item.body && <p className="m-0 mt-0.5 line-clamp-2 text-[12.5px] leading-snug text-ink-2 select-text">{plain(item.body)}</p>}
         <Meta parts={[watch?.name, relative(item.at)]} />
       </div>
       <div className="flex shrink-0 items-start gap-1">
@@ -156,7 +182,7 @@ const Failed = memo(function Failed({ item, watch }: { item: InboxItem; watch?: 
       <AlertTriangle className="mt-[2px] size-3.5 shrink-0 text-ink-3" strokeWidth={1.9} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-[12.5px] leading-snug text-ink-2">{item.title}</div>
-        {item.body && <p className="m-0 mt-0.5 line-clamp-2 text-[12px] leading-snug text-ink-3 select-text">{item.body}</p>}
+        {item.body && <p className="m-0 mt-0.5 line-clamp-2 text-[12px] leading-snug text-ink-3 select-text">{plain(item.body)}</p>}
         <Meta parts={[relative(item.at)]} />
       </div>
       <div className="flex shrink-0 items-start gap-1">

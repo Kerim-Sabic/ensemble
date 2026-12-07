@@ -1,0 +1,8 @@
+export { openVault, Vault, defaultIndexDir, DEFAULT_MODEL, type OpenOptions } from './vault'
+export { ConflictError } from './types'
+export type { Hit, Note, SearchMode, SearchOptions, WriteOptions, WriteResult, LinkRef, Graph, GraphNode, GraphEdge, ChangeEvent, ScanStats, Embedder } from './types'
+export { DEFAULT_TUNING, type Tuning } from './search'
+export { MODELS, createEmbedder, LocalEmbedder, type ModelSpec } from './embed'
+export { parseNote, frontmatter, type Chunk, type ParsedNote } from './parse'
+export { Resolver } from './links'
+export { runEval, splitEval, type EvalFile, type EvalQuery, type EvalReport } from './eval'

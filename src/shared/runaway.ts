@@ -1,0 +1,82 @@
+// Stopping work that has stopped getting anywhere: the same failing call made again and again,
+// the same edit made over and over, a long run of failures, and a task that has gone past its
+// limits on steps, time or cost. The 2026-12-06 cost audit found no guard of this kind in the app;
+// a failure-loop guard alone cut mean cost 5 to 7% with success held in TokenEconomizer (arXiv
+// 2610.22732), and one unguarded loop in Quesma's runs cost about 9 times the usual task.
+// Pure, so the engine and the checks share it.
+
+/** The limits on one task. A person can change them in settings (taskLimits). */
+export interface TaskLimits {
+  /** The same failing call (same tool, same input), or the same edit, this many times in one turn. */
+  repeats: number
+  /** This many tool calls in a row that failed. */
+  failuresInRow: number
+  /** Tool steps over all of the task's turns. */
+  steps: number
+  /** Minutes since the task started, counted while its owner is working on it. */
+  minutes: number
+  /** The provider's cost estimate for the task in US dollars, at API prices. 0: no limit. */
+  usd: number
+}
+
+export const TASK_LIMITS: TaskLimits = { repeats: 3, failuresInRow: 8, steps: 400, minutes: 120, usd: 25 }
+
+/** Limits as stored in settings, with anything missing or nonsensical taken from the defaults. */
+export function limitsOf(set?: Partial<TaskLimits> | null): TaskLimits {
+  const pick = (k: keyof TaskLimits, min: number): number => {
+    const v = set?.[k]
+    return typeof v === 'number' && Number.isFinite(v) && v >= min ? v : TASK_LIMITS[k]
+  }
+  return { repeats: pick('repeats', 2), failuresInRow: pick('failuresInRow', 2), steps: pick('steps', 1), minutes: pick('minutes', 1), usd: pick('usd', 0) }
+}
+
+/** Tools whose calls change files: the same one made again is a loop even when it "succeeds". */
+export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'FileChange'])
+
+/** The same input gives the same text whatever order its keys came in. */
+function stable(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null'
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
+  const o = v as Record<string, unknown>
+  return `{${Object.keys(o)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stable(o[k])}`)
+    .join(',')}}`
+}
+
+/** Watches one turn's tool calls for a loop. */
+export class LoopWatch {
+  private seen = new Map<string, number>()
+  private inRow = 0
+
+  constructor(private limits: Pick<TaskLimits, 'repeats' | 'failuresInRow'> = TASK_LIMITS) {}
+
+  /** A new turn starts with a clean slate. */
+  reset(limits?: Pick<TaskLimits, 'repeats' | 'failuresInRow'>): void {
+    this.seen.clear()
+    this.inRow = 0
+    if (limits) this.limits = limits
+  }
+
+  /** Records a finished tool call. Returns why the turn should stop, or null. */
+  record(name: string, input: unknown, failed: boolean): string | null {
+    this.inRow = failed ? this.inRow + 1 : 0
+    const edit = EDIT_TOOLS.has(name)
+    if (failed || edit) {
+      const key = `${name}:${stable(input)}`
+      const n = (this.seen.get(key) || 0) + 1
+      this.seen.set(key, n)
+      if (n >= this.limits.repeats) return failed ? `the same ${name} call failed ${n} times with the same input` : `the same ${name} edit was made ${n} times`
+    }
+    if (this.inRow >= this.limits.failuresInRow) return `${this.inRow} tool calls in a row failed`
+    return null
+  }
+}
+
+/** Whether a task has gone past its limits on steps, time or cost; the reason, or null. */
+export function overLimits(t: { steps: number; startedAt?: number; usd: number }, limits: TaskLimits, now = Date.now()): string | null {
+  if (t.steps >= limits.steps) return `it took ${t.steps} tool steps (the limit is ${limits.steps})`
+  if (t.startedAt && now - t.startedAt >= limits.minutes * 60_000) return `it ran for ${Math.round((now - t.startedAt) / 60_000)} minutes (the limit is ${limits.minutes})`
+  if (limits.usd > 0 && t.usd >= limits.usd) return `it used about $${t.usd.toFixed(2)} at API prices (the limit is $${limits.usd})`
+  return null
+}

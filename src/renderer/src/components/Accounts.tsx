@@ -8,6 +8,8 @@ import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputC
 import { Orb, UsageBar } from './Orb'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
+  // Not added here: the Operator is turned on in Settings › Operator.
+  operator: { name: 'Operator', blurb: 'Errands on the web, with a computer and browser of its own', accent: 'blue' },
   claude: { name: 'Claude', blurb: 'Claude Code, on your Claude plan', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Codex, on your ChatGPT plan. Can make images.', accent: 'green' },
 }
@@ -217,7 +219,7 @@ export function AddAccountDialog() {
           <section>
             <div className="mb-2 text-[12px] font-medium text-ink-3">Sign in to another account</div>
             <div className="grid grid-cols-2 gap-2">
-              {(Object.keys(PROVIDER) as Provider[]).map((p) => (
+              {(Object.keys(PROVIDER) as Provider[]).filter((p) => p !== 'operator').map((p) => (
                 <button
                   key={p}
                   onClick={() => setStep({ kind: 'name', provider: p })}
@@ -290,8 +292,13 @@ export function AccountSheet() {
   const advice = smart && account?.provider === 'claude' && !account.model ? adviseModel(budget, isLead ? 'lead' : 'worker') : null
 
   useEffect(() => setSigningIn(false), [id])
+  // The Operator has no sign-in or allowance of its own: everything about it lives in Settings › Operator.
+  const operator = account?.provider === 'operator'
+  useEffect(() => {
+    if (operator) setModal({ kind: 'settings' })
+  }, [operator, setModal])
 
-  if (!account) return <Modal open={false} onClose={() => setModal(null)} title="Account" children={null} />
+  if (!account || operator) return <Modal open={false} onClose={() => setModal(null)} title="Account" children={null} />
 
   const close = (): void => setModal(null)
   const out = status?.state === 'signed-out'

@@ -1,0 +1,191 @@
+[
+  {
+    "size": [
+      1400,
+      900
+    ],
+    "theme": "light",
+    "wait": 1800
+  },
+  {
+    "js": "const out = []; for (let i = 0; i < 10; i++) { if (window.__ensemble.getState().settings.onboarded) break; const all = [...document.querySelectorAll('button')].filter(b => !b.disabled); const find = re => all.find(b => re.test(b.textContent.trim())); const b = find(/^(Continue|Start using|Start with|Get started|Start working|Done|Finish|Open Ensemble)/) || find(/^Skip/); if (!b) break; out.push(b.textContent.trim().slice(0, 30)); b.click(); await new Promise(r => setTimeout(r, 900)); } return 'clicked: ' + out.join(' > ') + ' | onboarded: ' + window.__ensemble.getState().settings.onboarded",
+    "wait": 1200
+  },
+  {
+    "js": "window.__ensemble.getState().setModal({ kind: 'settings' }); await new Promise(r => setTimeout(r, 600)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'settings open: ' + !!document.querySelector('#settings-operator')",
+    "wait": 700
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorComputerDemo('not-installed'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'computer ' + v.computer.status.phase + (v.computer.status.error ? ': ' + v.computer.status.error.code : '')",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-01-not-set-up-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-01-not-set-up-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorComputerDemo('installing'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'computer ' + v.computer.status.phase + (v.computer.status.error ? ': ' + v.computer.status.error.code : '')",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-02-setting-up-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-02-setting-up-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorComputerDemo('failed'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'computer ' + v.computer.status.phase + (v.computer.status.error ? ': ' + v.computer.status.error.code : '')",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-03-failed-download-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-03-failed-download-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorComputerDemo('no-space'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'computer ' + v.computer.status.phase + (v.computer.status.error ? ': ' + v.computer.status.error.code : '')",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-04-no-space-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-04-no-space-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorComputerDemo('wsl-missing'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'computer ' + v.computer.status.phase + (v.computer.status.error ? ': ' + v.computer.status.error.code : '')",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-05-wsl-missing-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-05-wsl-missing-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorComputerDemo('virtualisation-off'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'computer ' + v.computer.status.phase + (v.computer.status.error ? ': ' + v.computer.status.error.code : '')",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-06-virtualisation-off-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-06-virtualisation-off-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const v = await window.ensemble.operatorComputerDemo('stopped'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'computer ' + v.computer.status.phase + (v.computer.status.error ? ': ' + v.computer.status.error.code : '')",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-07-set-up-operator-off-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-07-set-up-operator-off-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "await window.ensemble.operatorDemo('ready'); const v = await window.ensemble.operatorComputerDemo('ready'); await new Promise(r => setTimeout(r, 1500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'operator ' + v.engine.state + ', computer ' + v.computer.status.phase",
+    "wait": 800
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-08-ready-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-08-ready-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "const b = [...document.querySelectorAll('#settings-operator button')].find(b => /^Remove from this PC/.test(b.textContent.trim())); b?.click(); await new Promise(r => setTimeout(r, 300)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'asked: ' + !!b",
+    "wait": 500
+  },
+  {
+    "theme": "light",
+    "wait": 500,
+    "shot": "computer-09-remove-question-light.png"
+  },
+  {
+    "theme": "dark",
+    "wait": 500,
+    "shot": "computer-09-remove-question-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "await window.ensemble.operatorDemo('off'); await window.ensemble.operatorComputerDemo('not-installed'); await new Promise(r => setTimeout(r, 400)); const b = [...document.querySelectorAll('#settings-operator button')].find(b => /^Set up the computer/.test(b.textContent.trim())); b?.click(); await new Promise(r => setTimeout(r, 2600)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } const v = await window.ensemble.operatorView(); return 'clicked Set up: ' + !!b + ', now ' + v.computer.status.phase + ' ' + (v.computer.status.message || '')",
+    "wait": 300
+  },
+  {
+    "theme": "light",
+    "wait": 200,
+    "shot": "computer-10-live-setup-light.png"
+  },
+  {
+    "js": "const b = [...document.querySelectorAll('#settings-operator button')].find(b => /^Cancel/.test(b.textContent.trim())); b?.click(); await new Promise(r => setTimeout(r, 2500)); const v = await window.ensemble.operatorView(); return 'clicked Cancel: ' + !!b + ', now ' + v.computer.status.phase",
+    "wait": 300
+  },
+  {
+    "size": [
+      900,
+      700
+    ],
+    "theme": "light",
+    "js": "await window.ensemble.operatorComputerDemo('installing'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'small window'",
+    "wait": 600
+  },
+  {
+    "theme": "light",
+    "wait": 400,
+    "shot": "computer-11-small-setting-up-light.png"
+  },
+  {
+    "theme": "dark",
+    "js": "await window.ensemble.operatorComputerDemo('not-installed'); await new Promise(r => setTimeout(r, 500)); { const rows = [...document.querySelectorAll('#settings-operator .srow')]; const row = rows[rows.length - 1]; row?.scrollIntoView({ block: 'center' }) } return 'small window'",
+    "wait": 600
+  },
+  {
+    "theme": "dark",
+    "wait": 400,
+    "shot": "computer-12-small-not-set-up-dark.png"
+  }
+]

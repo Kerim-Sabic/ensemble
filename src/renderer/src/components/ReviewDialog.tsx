@@ -1,0 +1,299 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowRight, Check, CircleAlert, GitBranch, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
+import type { WorktreeReview } from '@shared/types'
+import { useStore } from '@/store'
+import { accentVars, api, cn, errorText, relative } from '@/lib/util'
+import { Button, IconButton, Modal, Segmented, Spinner, Tip, inputClass } from './ui'
+import { Orb } from './Orb'
+import { DiffTable, FileRow, parseDiff } from './Inspector'
+import { EvidenceBlock } from './evidence/Evidence'
+
+// The review of one task's worktree: what changed, what was checked, the commits, and the three
+// ways out (merge, send back with changes, discard). Opened from the task, in the same look as
+// the file diff it extends (src/main/worktrees.ts does the git).
+
+type Tab = 'changes' | 'checks' | 'commits'
+
+export function ReviewDialog() {
+  const target = useStore((s) => (s.modal?.kind === 'review' ? s.modal : null))
+  const task = useStore((s) => (target ? s.tasks[target.chatId]?.find((t) => t.id === target.taskId) : undefined))
+  const to = useStore((s) => (task ? s.members[task.to] : undefined))
+  const setModal = useStore((s) => s.setModal)
+  const toast = useStore((s) => s.toast)
+  const [review, setReview] = useState<WorktreeReview | null | undefined>(undefined)
+  const [tab, setTab] = useState<Tab>('changes')
+  const [file, setFile] = useState<string | null>(null)
+  const [raw, setRaw] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [feedback, setFeedback] = useState('')
+  const [discarding, setDiscarding] = useState(false)
+  const [busy, setBusy] = useState<'merge' | 'changes' | 'discard' | null>(null)
+  const [problem, setProblem] = useState<{ text: string; files?: string[] } | null>(null)
+  const close = (): void => setModal(null)
+
+  const load = useCallback(() => {
+    if (!target) return
+    void api.worktreeReview(target.chatId, target.taskId).then(
+      (r) => {
+        setReview(r)
+        setFile((f) => (f && r?.files.some((x) => x.path === f) ? f : r?.files[0]?.path || null))
+      },
+      () => setReview(null),
+    )
+  }, [target])
+
+  useEffect(() => {
+    setReview(undefined)
+    setTab('changes')
+    setAsking(false)
+    setDiscarding(false)
+    setProblem(null)
+    setFeedback('')
+    load()
+  }, [load])
+
+  // The teammate may still be committing when the pane opens: read it again when the task changes.
+  const stamp = `${task?.status}:${task?.finishedAt}:${task?.worktree?.state}`
+  useEffect(() => {
+    if (task) load()
+  }, [stamp]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!target || !file) return
+    setRaw(null)
+    let live = true
+    void api.worktreeDiff(target.chatId, target.taskId, file).then(
+      (d) => live && setRaw(d),
+      () => live && setRaw(''),
+    )
+    return () => {
+      live = false
+    }
+  }, [target, file, review])
+
+  const lines = useMemo(() => (raw ? parseDiff(raw) : []), [raw])
+
+  if (!target || !task?.worktree) return <Modal open={false} onClose={close} title="Review" children={null} />
+  const wt = task.worktree
+  const open = wt.state === 'active'
+  const working = task.status === 'running' || task.status === 'queued'
+  const conflicts = review?.conflicts || []
+  const added = review?.files.reduce((n, f) => n + (f.added || 0), 0) || 0
+  const removed = review?.files.reduce((n, f) => n + (f.removed || 0), 0) || 0
+
+  const act = async (kind: 'merge' | 'changes' | 'discard'): Promise<void> => {
+    setBusy(kind)
+    setProblem(null)
+    try {
+      const r: { ok: boolean; error?: string; conflicts?: string[] } =
+        kind === 'merge'
+          ? await api.worktreeMerge(target.chatId, target.taskId)
+          : kind === 'changes'
+            ? await api.worktreeChanges(target.chatId, target.taskId, feedback)
+            : await api.worktreeDiscard(target.chatId, target.taskId)
+      if (!r.ok) {
+        setProblem({ text: r.error || 'That did not work.', files: r.conflicts })
+        load()
+        return
+      }
+      toast(kind === 'merge' ? `Merged into ${wt.base}.` : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : 'Discarded.')
+      close()
+    } catch (e) {
+      setProblem({ text: errorText(e) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <Modal open onClose={close} title={`Review: ${task.title}`} bare width={1040}>
+      <div className="flex h-[56px] shrink-0 items-center gap-3 border-b border-line pr-3 pl-5" style={accentVars(to?.accent)}>
+        <GitBranch className="size-[15px] shrink-0 text-ink-3" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13.5px] font-semibold">{task.title}</div>
+          <div className="flex items-center gap-1.5 truncate text-[11.5px] text-ink-3">
+            <span className="font-mono">{wt.branch}</span>
+            <ArrowRight className="size-3 shrink-0" />
+            <span className="font-mono">{wt.base}</span>
+            <span className="mx-1 text-ink-4">·</span>
+            <Orb account={to} size={12} live={task.status === 'running'} />
+            <span>{to?.name || 'Teammate'}</span>
+          </div>
+        </div>
+        {review && (added > 0 || removed > 0) && (
+          <span className="tabular shrink-0 font-mono text-[11.5px]">
+            <span className="text-ok">+{added}</span>
+            <span className="ml-1.5 text-bad">−{removed}</span>
+          </span>
+        )}
+        <IconButton label="Close" onClick={close}>
+          <X className="size-[15px]" />
+        </IconButton>
+      </div>
+
+      <div className="flex h-[46px] shrink-0 items-center gap-3 border-b border-line px-5">
+        <Segmented<Tab>
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'changes', label: 'Changes', badge: review?.files.length || undefined },
+            { value: 'checks', label: 'Checks' },
+            { value: 'commits', label: 'Commits', badge: review?.commits.length || undefined },
+          ]}
+        />
+        <div className="min-w-0 flex-1" />
+        {review?.lowDisk && (
+          <Tip label="Worktrees are full copies of the project. Merge or discard the ones you are done with, or clean up stale ones in Settings.">
+            <span className="flex items-center gap-1.5 text-[12px] text-warn">
+              <HardDrive className="size-3.5" /> {review.freeGb} GB free on this drive
+            </span>
+          </Tip>
+        )}
+        {open && review && (
+          <span className={cn('flex items-center gap-1.5 text-[12px]', conflicts.length ? 'text-bad' : 'text-ink-3')}>
+            {working ? (
+              <>
+                <Spinner className="size-3" /> {to?.name || 'The teammate'} is working on it
+              </>
+            ) : conflicts.length ? (
+              <>
+                <CircleAlert className="size-3.5" /> Conflicts with {wt.base} in {conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}
+              </>
+            ) : review.conflicts === null ? (
+              'Could not check for conflicts'
+            ) : (
+              <>
+                <Check className="size-3.5 text-ok" strokeWidth={2.75} /> Merges cleanly into {wt.base}
+                {review.behind > 0 && <span className="text-ink-4">· {review.behind} new on {wt.base} since</span>}
+              </>
+            )}
+          </span>
+        )}
+      </div>
+
+      <div className="flex min-h-[360px] flex-1 overflow-hidden">
+        {review === undefined ? (
+          <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-ink-3">
+            <Spinner /> Reading the worktree…
+          </div>
+        ) : review === null ? (
+          <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">This worktree could not be read.</div>
+        ) : tab === 'changes' ? (
+          !review.files.length ? (
+            <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
+              {open ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
+            </div>
+          ) : (
+            <>
+              <div className="w-[300px] shrink-0 overflow-y-auto border-r border-line px-2 py-2">
+                {review.files.map((f) => (
+                  <FileRow key={f.path} file={f} who={[]} active={f.path === file} onOpen={() => setFile(f.path)} />
+                ))}
+                {review.uncommitted > 0 && open && (
+                  <p className="px-2 pt-3 text-[11.5px] leading-relaxed text-ink-3">
+                    {review.uncommitted === 1 ? '1 file is' : `${review.uncommitted} files are`} not committed yet. Merging commits {review.uncommitted === 1 ? 'it' : 'them'} first.
+                  </p>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 overflow-auto bg-[var(--code-bg)]">
+                {raw === null ? (
+                  <div className="flex h-[200px] items-center justify-center gap-2 text-[13px] text-ink-3">
+                    <Spinner /> Reading the changes…
+                  </div>
+                ) : !lines.length ? (
+                  <div className="flex h-[200px] items-center justify-center px-8 text-center text-[13px] text-ink-3">There is nothing to show for this file. It may be binary or too large.</div>
+                ) : (
+                  <DiffTable lines={lines} />
+                )}
+              </div>
+            </>
+          )
+        ) : tab === 'checks' ? (
+          <div className="flex-1 overflow-y-auto px-6 py-5">
+            {working ? (
+              <p className="text-[13px] text-ink-3">The checks show here once {to?.name || 'the teammate'} has finished.</p>
+            ) : (
+              <EvidenceBlock chatId={task.chatId} evidenceRef={{ kind: 'task', taskId: task.id }} defaultOpen />
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto px-3 py-2">
+            {!review.commits.length ? (
+              <p className="px-3 py-3 text-[13px] text-ink-3">No commits on {wt.branch} yet{review.uncommitted ? '; the changes are not committed' : ''}.</p>
+            ) : (
+              review.commits.map((c) => (
+                <div key={c.sha} className="flex items-center gap-3 rounded-[9px] px-3 py-2 hover:bg-hover">
+                  <GitCommitHorizontal className="size-3.5 shrink-0 text-ink-3" />
+                  <span className="min-w-0 flex-1 truncate text-[12.5px]">{c.subject}</span>
+                  <span className="shrink-0 text-[11.5px] text-ink-3">{c.author}</span>
+                  <span className="tabular w-[84px] shrink-0 text-right text-[11.5px] text-ink-4">{relative(c.at)}</span>
+                  <span className="w-[58px] shrink-0 text-right font-mono text-[11px] text-ink-4">{c.sha.slice(0, 7)}</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      {open && (
+        <div className="shrink-0 border-t border-line px-5 py-3">
+          {problem && (
+            <div className="mb-3 rounded-[10px] bg-bad-soft px-3 py-2 text-[12.5px] text-bad">
+              {problem.text}
+              {!!problem.files?.length && <span className="ml-1 text-ink-2">({problem.files.slice(0, 4).join(', ')}{problem.files.length > 4 ? ` and ${problem.files.length - 4} more` : ''})</span>}
+              {!!problem.files?.length && <span className="ml-1 text-ink-2">Ask {to?.name || 'the teammate'} to bring the branch up to date with {wt.base} first.</span>}
+            </div>
+          )}
+          {asking ? (
+            <div className="space-y-2">
+              <textarea
+                autoFocus
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+                rows={3}
+                placeholder={`What should ${to?.name || 'the teammate'} change? They keep working in the same worktree.`}
+                className={cn(inputClass, 'h-auto py-2 leading-relaxed')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && feedback.trim()) void act('changes')
+                }}
+              />
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setAsking(false)}>
+                  Back
+                </Button>
+                <Button variant="primary" disabled={!feedback.trim() || !!busy} onClick={() => void act('changes')}>
+                  {busy === 'changes' ? <Spinner className="size-3.5" /> : null} Send back
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              {discarding ? (
+                <>
+                  <span className="text-[12.5px] text-ink-2">Remove the worktree and branch, and the work in them?</span>
+                  <Button variant="danger" disabled={!!busy} onClick={() => void act('discard')}>
+                    {busy === 'discard' ? <Spinner className="size-3.5" /> : null} Discard for good
+                  </Button>
+                  <Button variant="ghost" onClick={() => setDiscarding(false)}>
+                    Keep it
+                  </Button>
+                </>
+              ) : (
+                <Button variant="danger" disabled={working || !!busy} onClick={() => setDiscarding(true)}>
+                  Discard
+                </Button>
+              )}
+              <div className="flex-1" />
+              <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
+                Ask for changes
+              </Button>
+              <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length} onClick={() => void act('merge')}>
+                {busy === 'merge' ? <Spinner className="size-3.5" /> : null} Merge into {wt.base}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  )
+}

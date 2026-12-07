@@ -88,7 +88,8 @@ const HANDOVER_WAIT_MS = 45_000
 const AGENT_MIN_EVERY = 5 * MIN
 const AGENT_MAX_RUNS = 20
 
-const CHECKER = `You check whether a goal has been met. You did none of the work and you cannot look at anything yourself. You are given the goal, what the team lead reported since the last check, and the app's own record of the steps taken since then (the commands, reads, edits and the reports that came back from the team, each with the start of what it returned).
+/** The fresh checker's instructions; also used by the replay harness as its blind judge (scripts/replay). */
+export const CHECKER = `You check whether a goal has been met. You did none of the work and you cannot look at anything yourself. You are given the goal, what the team lead reported since the last check, and the app's own record of the steps taken since then (the commands, reads, edits and the reports that came back from the team, each with the start of what it returned).
 
 How to judge:
 - You are asked only once everything the team was doing has ended and reported. So go by where things stand at the end of the record: a line that says something was still running earlier is not a reason to answer "still in progress" if a later line shows it ended.

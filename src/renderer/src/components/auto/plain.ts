@@ -8,7 +8,9 @@ export function plain(text: string): string {
     .replace(/\*\*|__|~~/g, '')
     .replace(/(^|\s)[*_](\S)/g, '$1$2')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/(^|\n)\s*(#{1,6}|>|[-*+]|\d+\.)\s+/g, '$1')
+    .replace(/(^|\n)\s*(#{1,6}|>)\s+/g, '$1')
+    // A list item starts after a dot, so the items do not run into one another.
+    .replace(/(^|\n)\s*([-*+]|\d+\.)\s+/g, '$1· ')
     .replace(/\s*\|\s*(?:-{3,}\s*\|\s*)*/g, ' · ')
     .replace(/(?:\s*·\s*){2,}/g, ' · ')
     .replace(/^\s*·\s*|\s*·\s*$/g, '')

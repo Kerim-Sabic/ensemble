@@ -16,6 +16,8 @@
 //  - Limits: the watch's hours, the user's own work coming first, the unattended caps of the gate
 //    (daily runs, accounts running low), a hard time limit per run, and a bounded team chat.
 
+import { OPERATOR_TOOL } from '../shared/operator-ui'
+import { operatorInboxWords } from './operator/inbox'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -680,7 +682,10 @@ export class Watches {
     if (!this.started) return
     if (ev.type === 'item' && ev.item.kind === 'permission') {
       const ref = `perm:${ev.item.id}`
-      if (ev.item.status === 'pending')
+      if (ev.item.status === 'pending' && ev.item.toolName === OPERATOR_TOOL)
+        // An Operator approval: what will happen, where, the exact action, and when it lapses.
+        this.add({ kind: 'needs-you', ref, chatId: ev.chatId, approval: { chatId: ev.chatId, requestId: ev.item.requestId }, ...operatorInboxWords(ev.item) })
+      else if (ev.item.status === 'pending')
         // An approval the guard asked for in an unattended run has its own one-line summary and a time it lapses.
         this.add({
           kind: 'needs-you',

@@ -164,6 +164,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .sect { margin: 6px 2px 8px; font-size: 13px; font-weight: 650; color: var(--ink-3); letter-spacing: 0.01em; }
 .sect + .card, .card + .card { margin-top: 8px; }
 #inbox .card { margin-bottom: 8px; }
+.opblock { margin: 8px 0 2px; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 #inbox:not(:empty) { margin-bottom: 14px; }
 .row-chat { display: flex; align-items: stretch; gap: 8px; margin-bottom: 8px; }
 .row-chat .chat { margin-bottom: 0; flex: 1; min-width: 0; }
@@ -433,7 +434,14 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
   function inboxCard(it) {
     const card = el('div', 'card')
     card.append(el('div', 'what', it.title))
-    if (it.body) card.append(el('div', 'detail', it.body))
+    const op = it.operator
+    if (op) {
+      // An Operator approval, in parts: where and for which errand, the exact action, and when it lapses.
+      const where = [op.site, op.errand ? `for “${op.errand}”` : ''].filter(Boolean).join(' · ')
+      if (where) card.append(el('div', 'detail', where))
+      if (op.action && op.action.length) { const box = el('div', 'opblock'); for (const l of op.action) box.append(el('div', '', l)); card.append(box) }
+      if (op.lapses) card.append(el('div', 'done', op.lapses))
+    } else if (it.body) card.append(el('div', 'detail', it.body))
     const ap = it.approval
     const lapsed = ap && ap.expiresAt && ap.expiresAt < Date.now()
     if (ap && ap.expiresAt && !lapsed) card.append(el('div', 'done', `Waits for your answer until ${until(ap.expiresAt)}`))

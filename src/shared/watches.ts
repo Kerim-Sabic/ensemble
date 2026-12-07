@@ -131,6 +131,8 @@ export interface InboxItem {
   ref?: string
   /** Confirming this item (the user turns the watch on) is what it asks for. */
   confirmWatch?: string
+  /** An approval the Operator asks for, in parts, so the Inbox and the phone page can lay it out (title is the first line). */
+  operator?: { site?: string; errand?: string; action: string[]; lapses: string }
 }
 
 export const MIN_EVERY_MINUTES = 5

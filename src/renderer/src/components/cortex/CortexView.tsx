@@ -1,0 +1,147 @@
+import { useEffect, useState } from 'react'
+import { ArrowUpRight, FolderInput, LibraryBig, Search, SquarePen } from 'lucide-react'
+import type { CortexLibraryInfo, ReviewItem } from '@shared/cortex-types'
+import { api } from '@/lib/util'
+import { useStore } from '@/store'
+import { Button, IconButton, Kbd, Segmented } from '../ui'
+import { MemoryView } from '../MemoryView'
+import { useCortex, type CortexTab } from './cortexStore'
+import { Notes } from './Notes'
+import { Review } from './Review'
+import { GraphTab } from './GraphTab'
+import { NewNote } from './NewNote'
+
+/** Cortex: what the team knows. It replaces the old Knowledge view. */
+export function CortexView() {
+  const vault = useStore((s) => s.vault)
+  const tab = useCortex((s) => s.tab)
+  const setTab = useCortex((s) => s.setTab)
+  const rev = useCortex((s) => s.rev)
+  const setSearch = useCortex((s) => s.setSearch)
+  const setImport = useCortex((s) => s.setImport)
+  const [info, setInfo] = useState<CortexLibraryInfo | null | undefined>(undefined)
+  const [open, setOpen] = useState(0)
+  const [naming, setNaming] = useState(false)
+  const [obsidian, setObsidian] = useState(false)
+  const [hidden, setHidden] = useState(() => localStorage.getItem('cortex.bringDismissed') === '1')
+
+  useEffect(() => {
+    let live = true
+    void api.cortexLibrary().then((i) => live && setInfo(i), () => live && setInfo(null))
+    return () => {
+      live = false
+    }
+  }, [vault?.path, rev])
+
+  // The library is still an Obsidian vault itself: offer to bring it into Cortex, once, quietly.
+  useEffect(() => {
+    if (!info || hidden) return
+    let live = true
+    void api.cortexImportDetect().then((v) => live && setObsidian(v.some((x) => x.path.toLowerCase() === info.path.toLowerCase())), () => undefined)
+    return () => {
+      live = false
+    }
+  }, [info?.path, hidden])
+
+  // How many findings are waiting, for the tab's badge.
+  useEffect(() => {
+    if (!info) return
+    let live = true
+    const t = setTimeout(() => void api.cortexReview().then((r: ReviewItem[]) => live && setOpen(r.filter((x) => x.state === 'open').length), () => undefined), 400)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [info?.path, info?.indexedAt, rev])
+
+  // Ctrl+K inside Cortex searches Cortex. The app's palette stays one key away (Ctrl+Shift+K).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k' && useStore.getState().view === 'memory' && !useStore.getState().modal) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setSearch(true)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [setSearch])
+
+  if (info === undefined) return <div className="h-full bg-surface-2" />
+  if (!info) return <NoLibrary onBring={() => setImport(true)} />
+
+  return (
+    <div className="flex h-full flex-col bg-surface-2">
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+        <Segmented<CortexTab>
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'notes', label: 'Notes' },
+            { value: 'review', label: 'Review', badge: open || undefined },
+            { value: 'graph', label: 'Graph' },
+            { value: 'learned', label: 'What I learned' },
+          ]}
+        />
+        <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3" title={info.path}>
+          {info.name} · {info.notes.toLocaleString()} notes · indexed {ago(info.indexedAt)}
+        </span>
+        <button
+          onClick={() => setSearch(true)}
+          className="no-drag flex h-8 w-[280px] max-w-[34%] items-center gap-2 rounded-[10px] bg-surface px-3 text-[13px] text-ink-3 shadow-card transition-colors hover:text-ink-2"
+        >
+          <Search className="size-[15px]" />
+          <span className="flex-1 text-left">Search Cortex</span>
+          <Kbd>Ctrl K</Kbd>
+        </button>
+        <IconButton label="Bring in notes from Obsidian" onClick={() => setImport(true)}>
+          <FolderInput className="size-[15px]" />
+        </IconButton>
+        <div className="relative">
+          <IconButton label="New note" kbd="Ctrl N" onClick={() => setNaming(true)}>
+            <SquarePen className="size-[15px]" />
+          </IconButton>
+          {naming && <NewNote onClose={() => setNaming(false)} />}
+        </div>
+      </div>
+      {obsidian && !hidden && tab === 'notes' && (
+        <div className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2 text-[12.5px] text-ink-2">
+          <LibraryBig className="size-4 shrink-0 text-ink-3" strokeWidth={1.7} />
+          <span className="min-w-0 flex-1">These notes are read straight from your Obsidian vault. Bring them into Cortex to work on a copy of their own, checked file by file. The vault stays as it is.</span>
+          <Button size="sm" variant="primary" onClick={() => setImport(true)}>Bring them in</Button>
+          <Button size="sm" variant="ghost" onClick={() => { localStorage.setItem('cortex.bringDismissed', '1'); setHidden(true) }}>Not now</Button>
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        {tab === 'notes' && <Notes info={info} />}
+        {tab === 'review' && <Review />}
+        {tab === 'graph' && <GraphTab />}
+        {tab === 'learned' && <MemoryView />}
+      </div>
+    </div>
+  )
+}
+
+const ago = (t: number): string => {
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000))
+  return s < 5 ? 'just now' : s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`
+}
+
+function NoLibrary({ onBring }: { onBring(): void }) {
+  const setModal = useStore((s) => s.setModal)
+  return (
+    <div className="flex h-full flex-col items-center justify-center bg-surface-2 px-10 text-center">
+      <LibraryBig className="size-7 text-ink-4" strokeWidth={1.4} />
+      <div className="mt-3 text-[15px] font-semibold">Give the team a library</div>
+      <p className="mt-1.5 max-w-[440px] text-[13px] leading-relaxed text-ink-2">
+        Cortex is where the team looks before it researches or builds, and where it writes down what it learns. Bring your notes in from Obsidian, or point Ensemble at a folder of Markdown.
+      </p>
+      <div className="mt-5 flex items-center gap-2">
+        <Button variant="primary" onClick={onBring}>
+          Bring your knowledge <ArrowUpRight className="size-3.5" />
+        </Button>
+        <Button onClick={() => setModal({ kind: 'settings' })}>Choose a folder</Button>
+      </div>
+    </div>
+  )
+}

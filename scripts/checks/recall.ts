@@ -59,7 +59,7 @@ export default async function checks(c: Ctx): Promise<void> {
 
     // An agent's own save carries its receipt; it waits for a yes unless the person's words back it.
     const said = h.saveFromAgent(chat, lead, { title: 'Package manager', body: 'Use pnpm here, never npm.', kind: 'preference', quote: 'Always use pnpm in this repo, never npm' })
-    const plain = h.saveFromAgent(chat, lead, { title: 'Likes short answers', body: 'Kerim prefers short answers.', kind: 'preference' })
+    const plain = h.saveFromAgent(chat, lead, { title: 'Likes short answers', body: 'Ada prefers short answers.', kind: 'preference' })
     const faked = h.saveFromAgent(chat, lead, { title: 'Wants dark mode', body: 'Use dark mode always.', kind: 'preference', quote: 'I always want dark mode everywhere' })
     const notes = h.memory.notes
     const byTitle = (t: string): MemoryNote | undefined => notes.find((n) => n.title === t && n.status !== 'replaced')
@@ -79,9 +79,9 @@ export default async function checks(c: Ctx): Promise<void> {
 
     // Inferred notes do not reach the prompt until confirmed.
     const brief = (): string => h.briefingFor(chat.id, lead.id)
-    check('an unconfirmed note is not in the prompt; a confirmed one is', /Use pnpm here, never npm/.test(brief()) && !/Kerim prefers short answers/.test(brief()))
+    check('an unconfirmed note is not in the prompt; a confirmed one is', /Use pnpm here, never npm/.test(brief()) && !/Ada prefers short answers/.test(brief()))
     h.decideMemory(byTitle('Likes short answers')!.id, true)
-    check('after the person\'s yes it is, as "you confirmed this"', /Kerim prefers short answers/.test(brief()) && byTitle('Likes short answers')?.trust === 'user' && /You confirmed this/.test(receiptLine(byTitle('Likes short answers')!)))
+    check('after the person\'s yes it is, as "you confirmed this"', /Ada prefers short answers/.test(brief()) && byTitle('Likes short answers')?.trust === 'user' && /You confirmed this/.test(receiptLine(byTitle('Likes short answers')!)))
     h.decideMemory(byTitle('Wants dark mode')!.id, false)
     check('a "no" retires it, and it stays out', byTitle('Wants dark mode') === undefined && !/dark mode always/.test(brief()))
 
@@ -292,7 +292,9 @@ export default async function checks(c: Ctx): Promise<void> {
       const again = await hh.history.search('when is the postgres migration', { exclude: asker.id })
       const warm = performance.now() - t
       check('history search returns the real message first, with its chat, row and who said it', first[0]?.itemId === 'target' && first[0].chatId === big.id && first[0].who === 'you' && /Tuesday night/.test(first[0].text), first.slice(0, 3).map((x) => x.itemId).join(','))
-      check(`and stays fast on 20,000 rows: ${Math.round(cold)} ms to index and search, ${Math.round(warm)} ms once indexed`, cold < 4000 && warm < 150 && again[0]?.itemId === 'target', `${hh.history.last.rows} rows`)
+      // Since 4.2 the words are ranked over all chats at once (one index on disk), not chat by chat, so the shorter
+      // and newer "away" message may lead for a question that names only two words; the real one stays in the top 3.
+      check(`and stays fast on 20,000 rows: ${Math.round(cold)} ms to index and search, ${Math.round(warm)} ms once indexed`, cold < 4000 && warm < 150 && again.slice(0, 3).some((x) => x.itemId === 'target'), `${hh.history.last.rows} rows`)
       const scoped = await hh.history.search('postgres migration', { exclude: asker.id, scope: shop })
       check('scoped to the project when asked: another folder\'s chats stay out', scoped.every((x) => x.chatId === big.id) && first.some((x) => x.itemId === 'away'))
       // Through the agent's tool, as the lead sees it.

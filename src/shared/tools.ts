@@ -83,6 +83,11 @@ export function describeTool(name: string, input: unknown): ToolSummary {
       return { icon: 'search', doing: 'Finding', done: 'Found', target: oneLine(str(i.pattern), 60) }
     case 'Grep':
       return { icon: 'search', doing: 'Searching', done: 'Searched', target: oneLine(str(i.pattern), 60) }
+    case 'Operator': {
+      // A step of the Operator's errand, already in plain words ("Opened linija.example").
+      const step = oneLine(str(i.description), 90)
+      return { icon: 'web', doing: step || 'Working on an errand', done: step || 'Worked on an errand', target: '' }
+    }
     case 'WebSearch':
       return { icon: 'web', doing: 'Searching the web', done: 'Searched the web', target: oneLine(str(i.query), 70) }
     case 'WebFetch':

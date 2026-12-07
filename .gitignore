@@ -14,3 +14,6 @@ build/.preview/
 .env
 
 .wrangler/
+
+# Operator engine runtime (downloaded by scripts/operator/fetch-postgres.mjs)
+.operator-runtime/

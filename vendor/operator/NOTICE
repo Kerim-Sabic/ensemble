@@ -1,0 +1,28 @@
+Nod
+Copyright 2026 n8n GmbH
+
+This product includes software developed at n8n GmbH (https://n8n.io/).
+
+This directory (vendor/operator) is a modified copy of that software, Nod, taken from
+https://github.com/n8n-io/nod at commit 00e4727898e41bd68c40df047c93223558526bb5 under
+the Apache License 2.0 (see LICENSE). It runs inside Ensemble as the Operator. The
+modifications were made by the Ensemble authors in 2026. They are listed in ENSEMBLE.md,
+and every changed source file that can carry a comment starts with the line
+"Changed by the Ensemble authors, 2026". Ensemble's own code outside this directory is
+licensed separately (MIT, see the LICENSE at the repository root).
+
+Removed in the modified copy, with everything that depended on it: the web interface,
+the desktop shell, PostHog analytics, n8n-hosted trace, feedback and onboarding-email
+delivery, the hosted Composio connection proxy, the Telegram and WhatsApp channels, and
+the on-device speech component that used Spellophone and eSpeak NG (GPL-3.0-or-later).
+No GPL-licensed component is part of this copy.
+
+Agent Plugins 1.0.0 JSON Schemas
+Source: https://github.com/agentplugins/agent-plugins-spec
+Schemas in src/server/agent-plugins/ are distributed under Apache-2.0.
+
+PostgreSQL
+Ensemble downloads PostgreSQL 17.12.0 binaries for Windows (zonky embedded-postgres-binaries,
+https://github.com/zonkyio/embedded-postgres-binaries, checksum-pinned in
+scripts/operator/fetch-postgres.mjs) and runs them for the Operator's database. They are
+under the PostgreSQL License; some bundled libraries are LGPL. See desktop/licenses/postgresql.md.

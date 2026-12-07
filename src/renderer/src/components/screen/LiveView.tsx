@@ -34,6 +34,9 @@ import { Orb } from '../Orb'
 import { seedComposer } from '../chat/Composer'
 import { LiveFrame, Pointer, StepMark, SurfaceIcon } from './Screen'
 import { LiveGrid } from './LiveGrid'
+import { OPERATOR_ID, OPERATOR_SCREEN } from '@shared/operator-ui'
+import { OperatorLive, OperatorPill } from '../operator/OperatorLive'
+import { useOperatorErrand } from '../operator/state'
 
 export function StepIcon({ action, surface, className }: { action: string; surface: ScreenKind; className?: string }) {
   const p = { className, strokeWidth: 1.75 }
@@ -516,6 +519,8 @@ export function LiveView() {
   const entry = entries.find((e) => e.key === live.key) || entries[0]
   const step = entry && live.step ? entry.steps.find((s) => s.id === live.step) || null : null
   const state = useStore((s) => (chatId && entry ? s.agents[agentKey(chatId, entry.account.id)] : undefined))
+  const opErrand = useOperatorErrand(chatId)
+  const opAccount = useStore((s) => s.accounts.find((a) => a.id === OPERATOR_ID))
 
   // Taking the mouse is for the screen in front of you, not the next one you switch to,
   // unless you came here to sign in, in which case you have it straight away.
@@ -548,6 +553,22 @@ export function LiveView() {
   }, [move, control, grid, live.step, setLive])
 
   if (!chatId) return null
+  // The Operator's browser is one more screen: shown unless another screen was picked.
+  if (opErrand && opAccount && (live.key === OPERATOR_SCREEN || !entries.some((e) => e.key === live.key)) && !live.step) {
+    const others = entries.length > 0 && (
+      <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto pt-1 pb-1.5 [scrollbar-width:none]">
+        <OperatorPill account={opAccount} active onClick={() => setLive({ key: OPERATOR_SCREEN, step: null })} />
+        {entries.map((e) => (
+          <button key={e.key} onClick={() => setLive({ key: e.key, step: null })} style={accentVars(e.account.accent)} className="flex h-8 shrink-0 items-center gap-2 rounded-full pr-3 pl-1.5 text-[12.5px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+            <Orb account={e.account} size={18} live={!!e.screen?.active} />
+            {e.account.name}
+            <SurfaceIcon kind={e.kind} className="size-3.5 text-ink-3" />
+          </button>
+        ))}
+      </div>
+    )
+    return <OperatorLive errand={opErrand} account={opAccount} strip={others} />
+  }
   if (!entry) return <Empty chatId={chatId} />
 
   const index = step ? entry.steps.indexOf(step) : -1
@@ -590,10 +611,11 @@ export function LiveView() {
   return (
     <div className="flex h-full min-h-0 bg-surface-2">
       <div className="flex min-w-0 flex-1 flex-col px-4 pt-2 pb-3">
-        {entries.length > 1 && (
+        {(entries.length > 1 || (opErrand && opAccount)) && (
           <div className="flex shrink-0 items-center gap-3 pt-1 pb-1.5">
           {toggle}
           <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none]">
+            {opErrand && opAccount && <OperatorPill account={opAccount} onClick={() => setLive({ key: OPERATOR_SCREEN, step: null })} />}
             {entries.map((e) => (
               <button
                 key={e.key}

@@ -16,6 +16,9 @@ import { FanMark, StateDot } from '../ultra/neural/Marks'
 import { Markdown } from '../Markdown'
 import { began, Done, rendered } from '@/lib/perf'
 import { lapseLine } from '../watches/words'
+import { friendlyError } from '@/lib/friendlyError'
+import { OPERATOR_TOOL } from '@shared/operator-ui'
+import { OperatorAsk } from '../operator/OperatorParts'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 
@@ -586,6 +589,11 @@ function ExactCall({ input }: { input: unknown }) {
 }
 
 export const PermissionCard = memo(function PermissionCard({ item }: { item: Of<'permission'> }) {
+  if (item.toolName === OPERATOR_TOOL) return <OperatorAsk item={item} className="my-3" />
+  return <ToolPermissionCard item={item} />
+})
+
+const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of<'permission'> }) {
   const [busy, setBusy] = useState(false)
   const s = describeTool(item.toolName, item.input)
   const input = (item.input && typeof item.input === 'object' ? item.input : {}) as Record<string, unknown>
@@ -912,6 +920,8 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
   const retry = useRetry(item, chatId, item.level === 'error' ? accountId : undefined)
   const setFocus = useStore((s) => s.setFocus)
   const [busy, setBusy] = useState(false)
+  const [showRaw, setShowRaw] = useState(false)
+  const said = friendlyError(item.level === 'error' ? item.text : undefined)
   if (item.action?.kind === 'resume') {
     // The app closed in the middle of work. One click puts everyone back on what they were doing.
     const open = !item.action.done
@@ -957,8 +967,14 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
       <div className="my-2 animate-rise rounded-[12px] bg-bad-soft px-3.5 py-2.5 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]">
         <div className="flex items-start gap-2.5">
           <CircleAlert className="mt-px size-4 shrink-0 text-bad" />
-          <span className="selectable leading-snug">{item.text}</span>
+          <span className="selectable min-w-0 flex-1 leading-snug">{said.text}</span>
+          {said.details && (
+            <button onClick={() => setShowRaw((o) => !o)} aria-expanded={showRaw} className="shrink-0 text-[12px] text-ink-3 hover:text-ink">
+              {showRaw ? 'Hide details' : 'Details'}
+            </button>
+          )}
         </div>
+        {said.details && showRaw && <div className="selectable mt-2 ml-[26px] rounded-[8px] bg-surface-2 px-2.5 py-1.5 font-mono text-[11.5px] leading-snug break-words whitespace-pre-wrap text-ink-2">{said.details}</div>}
         {!offer && retry && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-[26px]">
             <Button

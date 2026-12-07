@@ -248,7 +248,9 @@ export default async function (c: Ctx): Promise<void> {
     state = v3
     await quiet(async () => {
       s.now()
-      for (let i = 0; i < 300 && !fs.existsSync(`${f}.pending`); i++) await pause(10)
+      // Up to 10 s: the saver retries the swap before it sets the save aside, and on a loaded machine
+      // (a VM building beside the suite) 3 s was not always enough. What is checked is unchanged.
+      for (let i = 0; i < 1000 && !fs.existsSync(`${f}.pending`); i++) await pause(10)
     })
     check('background save with the swap failing every time: kept beside the file, the live file untouched', fs.existsSync(`${f}.pending`) && fs.readFileSync(f).equals(before) && JSON.stringify(readJson(f, null)) === JSON.stringify(v3))
     saveIo.renameAsync = real

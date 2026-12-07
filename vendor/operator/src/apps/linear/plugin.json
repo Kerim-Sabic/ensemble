@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "linear",
+  "version": "1.0.0",
+  "description": "Find and work with your projects and issues.",
+  "homepage": "https://linear.app",
+  "license": "Apache-2.0",
+  "extensions": {
+    "operator": {
+      "app": "./operator/app.json"
+    }
+  },
+  "author": {
+    "name": "Ensemble"
+  }
+}

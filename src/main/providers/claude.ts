@@ -13,6 +13,7 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionSpec, RewindPreview, UsageWindow } from '@shared/types'
+import type { TurnUsage } from '@shared/usage'
 import { AsyncQueue, cleanEnv, clip, mimeOf, uid } from '../util'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
@@ -42,6 +43,13 @@ const HIDDEN_COMMANDS = new Set(
     ' ',
   ),
 )
+
+/** A turn's tokens by kind from the SDK's per-turn usage, or undefined when it reported none. */
+export function claudeUsage(u: { input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null; output_tokens?: number | null } | undefined | null): TurnUsage | undefined {
+  if (!u) return undefined
+  const usage = { input: u.input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, output: u.output_tokens || 0 }
+  return usage.input || usage.cacheWrite || usage.cacheRead || usage.output ? usage : undefined
+}
 
 function teamServer(tools: TeamTool[]) {
   return createSdkMcpServer({
@@ -432,6 +440,9 @@ export class ClaudeRuntime implements AgentRuntime {
           durationMs: m.duration_ms || Date.now() - this.turnStart,
           steps: m.num_turns,
           tokens: m.usage?.output_tokens || undefined,
+          // The main loop's tokens for this turn (the SDK reports them per turn), and the running cost total for the conversation.
+          usage: claudeUsage(m.usage),
+          costTotal: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined,
           checkpoint: this.edited ? m.user_message_uuid || this.turnId || undefined : undefined,
           reason: failed ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
           error: failed && !this.interrupted ? text || 'The turn ended with an error.' : undefined,

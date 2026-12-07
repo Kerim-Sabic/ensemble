@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type DragEvent } from 'react'
-import { Activity, BookOpen, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
+import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '@shared/budget'
@@ -11,6 +11,9 @@ import { BudgetMeter, Orb, OrbStack } from './Orb'
 import { UltraGlyph } from './ultra/Ultra'
 import { InboxButton } from './watches/InboxView'
 import { rendered } from '@/lib/perf'
+import { isOperator } from '@shared/operator-ui'
+import { operatorLine } from './operator/OperatorParts'
+import { useOperatorView } from './operator/state'
 
 /** The app's mark, the same drawing as its icon: three lights that add up to white where they meet. */
 export function Logo({ size = 20 }: { size?: number }) {
@@ -549,6 +552,7 @@ function TeamDock() {
   // In the open chat, a lead that ran out may be covered by the teammate who took over.
   const cover = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cover)
   const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const operator = useOperatorView()
 
   const row = (a: Account) => {
     const st = statuses[a.id]
@@ -566,7 +570,9 @@ function TeamDock() {
     const budget = budgetOf(u)
     const advice = smart && a.provider === 'claude' && !a.model ? adviseModel(budget, a.id === leadId ? 'lead' : 'worker') : null
     let sub: React.ReactNode
-    if (!a.enabled) sub = 'Paused'
+    const op = isOperator(a) ? operatorLine(operator, st, a.enabled) : null
+    if (op) sub = <span className={op.tone === 'warn' ? 'text-warn' : op.tone === 'bad' ? 'text-bad' : op.tone === 'live' ? 'shimmer-text' : undefined}>{op.text}</span>
+    else if (!a.enabled) sub = 'Paused'
     else if (out) sub = <span className="text-warn">Signed out</span>
     else if (failed) sub = <span className="text-bad">Needs attention</span>
     else if (supply.state === 'out') sub = <span className="text-warn">{state}</span>
@@ -586,11 +592,11 @@ function TeamDock() {
     return (
       <button
         key={a.id}
-        onClick={() => setModal({ kind: 'account', id: a.id })}
+        onClick={() => (op ? setModal({ kind: 'settings' }) : setModal({ kind: 'account', id: a.id }))}
         style={accentVars(a.accent)}
         className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-1.5 text-left transition-colors hover:bg-hover"
       >
-        <Orb account={a} size={22} phase={working?.phase} off={out || failed || !a.enabled} />
+        <Orb account={a} size={22} phase={op?.tone === 'warn' && operator?.errand ? 'waiting' : working?.phase} off={out || failed || !a.enabled} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-1.5">
             <span className="truncate text-[13px] font-medium">{a.name}</span>
@@ -697,8 +703,8 @@ export function Sidebar() {
                 view === 'memory' ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink',
               )}
             >
-              <BookOpen className="size-[15px]" />
-              Knowledge
+              <LibraryBig className="size-[15px]" />
+              Cortex
             </button>
             <button
               onClick={() => setView(view === 'library' ? 'chat' : 'library')}

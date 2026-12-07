@@ -4,6 +4,7 @@
 // instead of somebody's word for it. Everything here is pure, so the engine and the checks share it.
 
 import type { PermissionLevel } from './types'
+import type { TurnUsage } from './usage'
 
 /** One line of a chat's trace file. `ts` is when it happened; `agent` is who did it. */
 export type TraceRecord =
@@ -37,6 +38,8 @@ export type TraceRecord =
       ms?: number
       steps?: number
       tokens?: number
+      /** Tokens by kind and the cost estimate (src/shared/usage.ts). */
+      usage?: TurnUsage
       /** The model that actually answered. */
       model?: string
       /** The start of what was said last, clipped. */

@@ -334,7 +334,7 @@ export class Tracer {
           if (r.kind === 'assistant' && r.text.trim() && !said) said = r.text
           if (said && (error || it.status !== 'error')) break
         }
-        this.write(chatId, { t: 'turn-end', ts: Date.now(), agent, item: it.id, status: it.status, ms: it.durationMs, steps: it.steps, tokens: it.tokens, model: it.model, said: said ? clip(redact(said), 1600) : undefined, error: error ? clip(redact(error), 300) : undefined })
+        this.write(chatId, { t: 'turn-end', ts: Date.now(), agent, item: it.id, status: it.status, ms: it.durationMs, steps: it.steps, tokens: it.tokens, usage: it.usage, model: it.model, said: said ? clip(redact(said), 1600) : undefined, error: error ? clip(redact(error), 300) : undefined })
         return
       }
       case 'auto':

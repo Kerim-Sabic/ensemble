@@ -5,9 +5,12 @@ import { Check, ChevronDown, CornerDownRight, Minus } from 'lucide-react'
 import type { Account, AgentState, Task } from '@shared/types'
 import { agentKey, useStore } from '@/store'
 import { accentVars, cn, duration, prettyModel } from '@/lib/util'
+import { taskUsageLine } from '@shared/usage-report'
 import { Orb, OrbStack } from '../Orb'
 import { LABEL, RANK, columnsFor, isFinished, sections, statusOf, taskOf, waitsFor, type Section, type Status } from './model'
 import { carryLine, carryOf, useCarried, useWhyIdle, type Carry } from './carry'
+import { plain } from '../auto/plain'
+import { friendlyError } from '@/lib/friendlyError'
 
 // The team at a glance: the lead, then everyone else in tidy groups of cards that are all the
 // same size. Cards glide to their new place when someone joins, finishes or goes home.
@@ -87,7 +90,7 @@ function doing(status: Status, st: AgentState | undefined, task: Task | undefine
   if (status === 'off') return <span className="text-warn">Sign in to bring it back</span>
   if (status === 'needs') return <span className="font-medium text-warn">{st?.activity || 'Needs your OK'}</span>
   if (status === 'working') return <span className="shimmer-text">{st?.activity || task?.title || 'Working'}</span>
-  if (status === 'problem') return <span className="text-bad">{st?.error || (task ? `${task.title}: did not finish` : 'Stopped with a problem')}</span>
+  if (status === 'problem') return <span className="text-bad" title={friendlyError(st?.error).details}>{friendlyError(st?.error).text || (task ? `${task.title}: did not finish` : 'Stopped with a problem')}</span>
   if (status === 'queued') return <span className="text-ink-2">{waiting ? `Waiting for ${waiting}` : task?.title || 'Queued'}</span>
   if (task) return <span className="text-ink-3">{task.title}</span>
   return <span className="text-ink-3">{account.role?.trim() || 'Free'}</span>
@@ -127,15 +130,16 @@ function Details({ chatId, account, status, st, task, model, lead }: { chatId: s
       <div className="space-y-1.5">
         {row('Now', status === 'working' || status === 'needs' ? st?.activity || 'Working' : null)}
         {row('Task', task?.title)}
-        {task?.brief && task.brief !== task.title && row('Brief', <span className="line-clamp-4">{task.brief}</span>)}
+        {task?.brief && task.brief !== task.title && row('Brief', <span className="line-clamp-4">{plain(task.brief)}</span>)}
         {row('Waiting for', task?.status === 'queued' ? waits.waiting : null)}
         {row('Lined up after', !waits.waiting ? waits.after : null)}
         {row('Model', model)}
         {row('Started by', account.spawned ? by || 'a teammate' : null)}
         {row('Runs on', account.spawned ? `${base || 'another'} account` : null)}
         {row('Why', st?.modelWhy || task?.modelWhy)}
-        {row('Problem', status === 'problem' ? st?.error || 'It stopped before it finished.' : null)}
+        {row('Problem', status === 'problem' ? friendlyError(st?.error).text || 'It stopped before it finished.' : null)}
         {row('Took', task?.startedAt && task.finishedAt ? duration(task.finishedAt - task.startedAt) : null)}
+        {row('Used', task?.usage?.turns ? taskUsageLine(task.usage) : null)}
       </div>
       <div className="border-t border-line pt-2 text-[11px] text-ink-4">Click to open its chat</div>
     </div>

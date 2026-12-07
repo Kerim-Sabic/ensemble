@@ -1,8 +1,14 @@
+import type { TurnUsage, UsageTotal } from './usage'
+import type { CortexActivity, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
+import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
+import type { TaskLimits } from './runaway'
+import type { CortexImportAsk, CortexImportEvent, CortexImportPreview, CortexImportResult, CortexImportStatus, CortexImportVerify, CortexLibraryRecord, DetectedVault } from './cortex-import-types'
 // Types shared by the main process, the preload bridge and the renderer.
 
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from './connectors'
 
-export type Provider = 'claude' | 'chatgpt'
+/** 'operator' is the Operator teammate (src/shared/operator-ui.ts): no sign-in, it runs on its own engine. */
+export type Provider = 'claude' | 'chatgpt' | 'operator'
 
 export type AccentKey = 'clay' | 'violet' | 'teal' | 'blue' | 'amber' | 'rose' | 'green' | 'slate'
 export const ACCENTS: AccentKey[] = ['clay', 'violet', 'teal', 'blue', 'amber', 'rose', 'green', 'slate']
@@ -137,6 +143,8 @@ export interface Settings {
   memoryReview?: boolean
   /** At most this many of those looks a day. */
   memoryReviewsPerDay?: number
+  /** Limits on one task: repeated failing calls or edits, failures in a row, steps, minutes, cost (src/shared/runaway.ts). Missing values use the defaults there. */
+  taskLimits?: Partial<TaskLimits>
   smartTitles: boolean
   notifications: boolean
   /** The daily limits on work nobody is watching (watches, memory reviews). Unset: DEFAULT_CAPS in watches.ts. */
@@ -159,6 +167,14 @@ export interface Settings {
   vaultPath: string | null
   /** When the team writes to the vault: only when asked, or on its own after substantial work. */
   vaultNotes: 'ask' | 'auto'
+  /** Search the vault by meaning as well as by words. It downloads a small language model once (about 120 MB). Default on. */
+  vaultSemantic?: boolean
+  /** A monthly cost the user does not want to pass, in US dollars at API prices; the usage page warns near it. Null or 0: none. */
+  monthlyBudgetUsd?: number | null
+  /** Cortex libraries made by a finished, verified transfer from Obsidian. Recording one does not change vaultPath: that is the user's choice. */
+  cortexLibraries?: CortexLibraryRecord[]
+  /** Obsidian vaults the user asked not to be asked about again (their paths, lowercased). */
+  cortexImportDismissed?: string[]
   /**
    * Spend as little allowance as possible on the team talking among itself: notes wait for
    * the reader's next piece of work, reports are read together, quick questions go to the
@@ -195,6 +211,10 @@ export interface Settings {
    * Off: the lead is only offered a switch, as before.
    */
   handover: boolean
+  /** Each coding task in a git repository gets a worktree and branch of its own, reviewed before it is merged. Unset: on. */
+  worktrees?: boolean
+  /** Where task worktrees go. Unset: next to the project folder. */
+  worktreeRoot?: string | null
   /** Phone and remote: a small server on the local network a paired phone can reach. Off until switched on. */
   remote: boolean
   /** Voice in the message box: the language spoken (the speech model's name for it) and whether a few spoken commands act. Unset: English, commands on. */
@@ -260,7 +280,10 @@ export interface Chat {
    * the conversation belongs to something else (Claude Code) and is carried on in a copy.
    */
   /** brief: a fingerprint of the briefing the conversation was last given, so a changed one is given again. */
-  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string }>
+  /** costBase: the conversation's running cost total the provider last reported, so the next turn's cost is the difference (src/shared/usage.ts costDelta). */
+  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; costBase?: number }>
+  /** What every turn in this chat used, added up. */
+  usage?: UsageTotal
   /** The folder it is filed under. Absent or null means none. */
   folderId?: string | null
   /** The chat's own note in the vault, once one has been written, relative to the vault. */
@@ -281,6 +304,8 @@ export interface Chat {
    * the strongest models, full effort). It stays on until it is turned off. '/gocrazy' needs it.
    */
   ultra?: boolean
+  /** False: tasks in this chat work in the project folder, without worktrees of their own. */
+  worktrees?: boolean
   /**
    * True while the lead works in Go crazy: a Go crazy run under way, or a goal set in Go crazy that
    * is not over yet. Set by the app; arrives with the usual `chat` event.
@@ -569,6 +594,8 @@ export type Item =
       steps?: number
       /** Tokens the model wrote this turn. */
       tokens?: number
+      /** Tokens by kind and the provider's cost estimate for this turn (src/shared/usage.ts). */
+      usage?: TurnUsage
       /** Present when the turn changed files and they can be put back. */
       checkpoint?: string
       /** The model the reply ran on. */
@@ -613,6 +640,10 @@ export interface Task {
   retried?: boolean
   /** The model the task actually ran on. */
   ranOn?: string
+  /** What the turns of this task used, added up (src/shared/usage.ts). */
+  usage?: UsageTotal
+  /** Tool steps over all of the task's turns, for its limit (src/shared/runaway.ts). */
+  steps?: number
   /** What kind of work it is, worked out from its title and brief: research, code, review, writing, media, routine. */
   kind?: string
   /** Set when the app chose the model, not whoever handed the task out, with the reason. */
@@ -628,6 +659,60 @@ export interface Task {
    * The task stays open until those are back and its owner has had the last word.
    */
   holding?: boolean
+  /** Its own git worktree and branch, when it changes files in a repository (src/main/worktrees.ts). */
+  worktree?: TaskWorktree
+  /** Whoever handed it out said: true, give it a worktree even if it does not look like code; false, never. */
+  worktreeWanted?: boolean
+}
+
+/** A task's own checkout of the repository, on a branch of its own, reviewed before it is merged back. */
+export interface TaskWorktree {
+  /** The worktree folder. */
+  path: string
+  /** The task's branch, task/<id>-<slug>. */
+  branch: string
+  /** The branch the work came from and goes back into. */
+  base: string
+  /** The base branch's commit when the worktree was made. */
+  baseSha: string
+  /** The top folder of the project checkout. */
+  repo: string
+  state: 'active' | 'merged' | 'discarded'
+  createdAt: number
+  /** When it was merged or discarded. */
+  closedAt?: number
+  /** The merge commit. */
+  mergeSha?: string
+  /** Rounds of "ask for changes" so far. */
+  rounds?: number
+}
+
+export interface WorktreeCommit {
+  sha: string
+  subject: string
+  author: string
+  at: number
+}
+
+/** What the review pane shows for a task's worktree. */
+export interface WorktreeReview {
+  path: string
+  branch: string
+  base: string
+  /** The folder is still there. */
+  exists: boolean
+  /** Changed since the branch left the base: commits and uncommitted work together. */
+  files: ChangedFile[]
+  commits: WorktreeCommit[]
+  /** Files changed but not committed yet (they are committed when merged). */
+  uncommitted: number
+  /** Commits the base branch has gained since. */
+  behind: number
+  /** Files that would conflict when merged; empty when it merges cleanly, null when git cannot tell. */
+  conflicts: string[] | null
+  freeGb: number | null
+  /** The drive is getting full. */
+  lowDisk: boolean
 }
 
 export interface MemoryNote {
@@ -785,6 +870,12 @@ export interface VaultInfo {
   notes: number
   /** The vault's own instructions for agents, when it has them (AGENTS.md or CLAUDE.md). */
   guide?: string
+  /**
+   * How search over the vault stands. `phase`: 'scanning' (notes are being read), 'downloading' (the
+   * language model, once), 'embedding' (vectors are being made), 'ready' (words and meaning),
+   * 'lexical' (words only, by choice) or 'error'. `vectors` of `total` parts of notes can be found by meaning.
+   */
+  index?: { phase: 'scanning' | 'downloading' | 'embedding' | 'ready' | 'lexical' | 'error'; vectors: number; total: number; model: string | null; download?: { loaded: number; total: number }; error?: string }
 }
 
 export interface VaultHit {
@@ -807,6 +898,10 @@ export interface VaultNote {
   links: string[]
   backlinks: string[]
   mtime: number
+  /** Fingerprint of the file as read. A write that passes it back is refused if the note changed since. */
+  hash?: string
+  /** How many lines the note has. */
+  lines?: number
 }
 
 // ───────────── bringing chats in from Claude Code ─────────────
@@ -900,6 +995,7 @@ export interface Capacity {
 
 /** Everything the main process pushes to the window. */
 export type HubEvent =
+  | OperatorHubEvent
   | { type: 'capacity'; capacity: Capacity }
   /** The watches changed (made, changed, ran, removed). */
   | { type: 'watches'; watches: import('./watches').Watch[] }
@@ -1004,7 +1100,7 @@ export interface RemoteInfo {
 }
 
 /** The typed bridge exposed on window.ensemble. */
-export interface EnsembleApi {
+export interface EnsembleApi extends OperatorBridge {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 
@@ -1063,6 +1159,8 @@ export interface EnsembleApi {
   /** Sends home an agent that was started inside a chat. What it did stays readable. */
   removeAgent(chatId: string, agentId: string): Promise<void>
   searchChats(query: string): Promise<SearchHit[]>
+  /** Every turn that reported usage in the last `days` days (at most 400), oldest first, for the usage page. */
+  usageLedger(days?: number): Promise<import('./usage-report').LedgerRow[]>
   /** Puts another teammate in charge of a chat and catches them up. `retry` resends your last message to them. */
   setChatLead(id: string, accountId: string, retry?: boolean): Promise<Chat>
   /** Takes back a message of yours that is waiting and has not started. False when it already started or is gone. */
@@ -1146,6 +1244,49 @@ export interface EnsembleApi {
   /** Opens a note in Obsidian (or the default app). */
   vaultOpen(path: string): Promise<void>
 
+  // ───────────── Cortex (src/main/cortex) ─────────────
+  cortexLibrary(): Promise<CortexLibraryInfo | null>
+  cortexTree(): Promise<CortexTreeNode | null>
+  cortexList(folder: string): Promise<CortexNoteRow[]>
+  cortexRecent(): Promise<CortexNoteRow[]>
+  cortexSearch(query: string, opts?: { limit?: number; folder?: string }): Promise<CortexHit[]>
+  cortexRead(ref: string): Promise<CortexNote | null>
+  /** expectedHash is the hash from cortexRead; null saves without checking. A changed file comes back as a conflict. */
+  cortexSave(path: string, content: string, expectedHash: string | null): Promise<CortexSaveResult>
+  cortexAsset(ref: string, fromNote?: string): Promise<{ mime: string; url: string; bytes: number } | null>
+  cortexReview(): Promise<ReviewItem[]>
+  cortexDecide(id: string, state: ReviewItem['state'], snoozeDays?: number): Promise<void>
+  cortexGraph(opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData>
+  cortexActivity(): Promise<CortexActivity[]>
+  cortexImportDetect(): Promise<DetectedVault[]>
+  cortexImportPreview(path: string): Promise<CortexImportPreview>
+  cortexImportStart(path: string, destination?: string): Promise<{ id: string }>
+  cortexImportCancel(id: string): Promise<void>
+  cortexImportResult(id: string): Promise<CortexImportResult | null>
+  // ───────────── Bring your knowledge to Cortex (src/main/cortex-import.ts) ─────────────
+  /** Obsidian vaults on this computer, from Obsidian's own list and a look in the usual folders. Never writes. */
+  /** A read-only scan of a vault: what would come over and what needs a decision. */
+  /** Starts a transfer into a new library (default ~/Cortex/<name>). Progress arrives on onCortexImport. An interrupted one at the same destination is resumed. Rejects at once, with a plain reason, for an unsafe destination. */
+  /** Brings over what changed in the vault since the last transfer into this library. Never deletes. */
+  cortexImportUpdate(path: string, destination: string): Promise<{ id: string }>
+  /** Nothing there, an interrupted transfer to resume, or a finished library to update. */
+  cortexImportStatus(path: string, destination?: string): Promise<CortexImportStatus>
+  /** Where a library for this vault goes by default. */
+  cortexImportDefaultDestination(path: string): Promise<string>
+  /** Opens the folder picker for a different library folder. Null if cancelled. */
+  cortexImportPickDestination(): Promise<string | null>
+  /** Proves a library matches its vault, file by file (SHA-1 of both). Takes minutes on a big vault. */
+  cortexImportVerify(path: string, destination: string, quick?: boolean): Promise<CortexImportVerify>
+  /** The last report written into a library: a short plain summary and the full JSON. */
+  cortexImportReport(destination: string): Promise<{ summary: string; report: unknown } | null>
+  /** Libraries made by finished, verified transfers. */
+  cortexImportLibraries(): Promise<CortexLibraryRecord[]>
+  /** True when Obsidian vaults were found that have not been transferred and the user has not dismissed the prompt. */
+  cortexImportAsk(): Promise<CortexImportAsk>
+  /** Stops asking about this vault, or about every vault found now when no path is given. */
+  cortexImportDismiss(path?: string): Promise<void>
+  onCortexImport(cb: (ev: CortexImportEvent) => void): () => void
+
   send(req: SendRequest): Promise<void>
   stop(chatId: string, accountId?: string): Promise<void>
 
@@ -1167,6 +1308,20 @@ export interface EnsembleApi {
   switchDemo(on: boolean): Promise<void>
   /** Turns the chat's Ultra on or off. The chat also arrives through the usual `chat` event. */
   setUltra(chatId: string, on: boolean): Promise<Chat>
+  /** Task worktrees on or off for one chat. */
+  setChatWorktrees(chatId: string, on: boolean): Promise<Chat>
+  worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null>
+  worktreeDiff(chatId: string, taskId: string, path: string): Promise<string>
+  /** Merge a task's branch into its base. Nothing changes when it would conflict. */
+  worktreeMerge(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
+  /** Send the task back to its teammate with feedback, in the same worktree. */
+  worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }>
+  /** Remove a task's worktree and branch, and the work in them. */
+  worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }>
+  /** Worktrees waiting for review, stale ones, and free space, for Settings. */
+  worktreeSummary(): Promise<{ waiting: number; stale: number; freeGb: number | null }>
+  /** Remove stale worktrees (their tasks stopped or failed, or the folder is gone). Returns how many. */
+  worktreeCleanup(): Promise<number>
   /** From GitHub (read only): the repository of a folder or a pasted address, with its open issues, open pull requests and failed runs. */
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */

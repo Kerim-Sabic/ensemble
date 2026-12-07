@@ -1,3 +1,4 @@
+import { OPERATOR_ID, OPERATOR_NAME } from '../shared/operator-ui'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -364,6 +365,24 @@ export class AccountManager {
     this.save()
   }
 
+  /**
+   * The Operator teammate (src/main/operator/service.ts): added the first time it is turned on,
+   * switched on and off with its engine, never probed for a sign-in. Its status is the engine's.
+   */
+  setOperator(on: boolean, status: Omit<AccountStatus, 'accountId'>): void {
+    let a = this.accounts.find((x) => x.id === OPERATOR_ID)
+    if (!a && !on) return
+    if (!a) {
+      a = { id: OPERATOR_ID, name: OPERATOR_NAME, provider: 'operator', configDir: null, accent: 'blue', model: null, effort: null, role: 'Errands on the web, with a computer and browser of its own', enabled: on, createdAt: Date.now() }
+      this.accounts.push(a)
+      this.save()
+    } else if (a.enabled !== on) {
+      a.enabled = on
+      this.save()
+    }
+    this.setStatus({ ...status, accountId: OPERATOR_ID })
+  }
+
   private setStatus(s: AccountStatus): void {
     this.statuses.set(s.accountId, s)
     this.host.emit({ type: 'account-status', status: s })
@@ -406,6 +425,8 @@ export class AccountManager {
   }
 
   private refreshOne(a: Account): Promise<void> {
+    // The Operator has no sign-in to probe: its status follows its engine (setOperator).
+    if (a.provider === 'operator') return Promise.resolve()
     const running = this.probing.get(a.id)
     if (running) return running
     const p = this.doRefresh(a).finally(() => this.probing.delete(a.id))

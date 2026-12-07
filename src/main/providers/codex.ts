@@ -8,6 +8,7 @@ import { isLimitText } from '@shared/limits'
 import { IMAGE_EXT } from '@shared/tools'
 import { cleanEnv, clip, uid } from '../util'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
+import type { TurnUsage } from '@shared/usage'
 
 export function codexEnv(configDir: string | null): Record<string, string> {
   return cleanEnv({ CODEX_HOME: configDir ?? undefined })
@@ -164,6 +165,7 @@ export class CodexRuntime implements AgentRuntime {
     let error: string | undefined
     let ended = false
     let tokens: number | undefined
+    let usage: TurnUsage | undefined
 
     for (;;) {
       let text = input.text
@@ -256,6 +258,8 @@ export class CodexRuntime implements AgentRuntime {
           } else if (ev.type === 'turn.completed') {
             ended = true
             tokens = ev.usage?.output_tokens || undefined
+            // Per turn; a turn steered into several runs adds them up.
+            usage = codexUsage(ev.usage, usage)
             // The process can linger after the turn (it does after image
             // generation), so the event is the signal, not the exit.
             break
@@ -301,6 +305,7 @@ export class CodexRuntime implements AgentRuntime {
       durationMs: Date.now() - started,
       steps,
       tokens,
+      usage,
       reason: error ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
       error: this.interrupted ? undefined : error || (!ended ? 'The agent stopped before finishing.' : undefined),
     })
@@ -448,4 +453,19 @@ export function codexLoginStatus(executable: string, configDir: string | null): 
       resolve(m ? { signedIn: true, method: m[1].trim() } : { signedIn: false })
     })
   })
+}
+
+/**
+ * A Codex turn's tokens by kind, added to `prev` when one turn was steered into several runs.
+ * OpenAI counts cached input inside input_tokens, so fresh input is what is left after the cached
+ * reads and writes are taken out. Codex reports no cost, so `usd` stays absent (unpriced).
+ */
+export function codexUsage(u: { input_tokens?: number; cached_input_tokens?: number; cache_write_input_tokens?: number; output_tokens?: number } | undefined | null, prev?: TurnUsage): TurnUsage | undefined {
+  if (!u) return prev
+  const cacheRead = u.cached_input_tokens || 0
+  const cacheWrite = u.cache_write_input_tokens || 0
+  const input = Math.max(0, (u.input_tokens || 0) - cacheRead - cacheWrite)
+  const output = u.output_tokens || 0
+  if (!input && !cacheRead && !cacheWrite && !output) return prev
+  return { input: input + (prev?.input || 0), cacheWrite: cacheWrite + (prev?.cacheWrite || 0), cacheRead: cacheRead + (prev?.cacheRead || 0), output: output + (prev?.output || 0) }
 }

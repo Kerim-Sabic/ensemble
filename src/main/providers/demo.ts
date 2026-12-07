@@ -5,6 +5,7 @@ import type { ChangedFile, FolderChanges, PermissionLevel, RewindPreview } from 
 import { DONE_WHEN } from '@shared/github'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
+import { runGit } from '../worktrees'
 
 // A scripted stand-in for a real agent. It drives the real hub (tasks, messages,
 // approvals) so the interface can be exercised without using anyone's allowance.
@@ -169,6 +170,61 @@ const DEMO_FILES: ChangedFile[] = [
   { path: 'public/hero.png', status: 'untracked' },
 ]
 
+/**
+ * The scripted team edits nothing, so in a worktree its "work" is written here: a page, a test and
+ * a changed line, committed on the task's branch, so the review pane shows a real diff of real commits.
+ */
+export async function demoWorktreeWork(dir: string, title: string): Promise<void> {
+  try {
+    const write = (rel: string, lines: string[]): void => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
+      fs.writeFileSync(path.join(dir, rel), `${lines.join('\n')}\n`, 'utf8')
+    }
+    write('src/pages/Pricing.tsx', [
+      "import { usePlan } from '../pricing/usePlan'",
+      '',
+      'const TIERS = [',
+      "  { name: 'Starter', monthly: 0 },",
+      "  { name: 'Team', monthly: 29 },",
+      "  { name: 'Scale', monthly: 99 },",
+      ']',
+      '',
+      'export function Pricing() {',
+      '  const { period, toggle } = usePlan()',
+      '  return (',
+      '    <section className="pricing">',
+      "      <button onClick={toggle}>{period === 'year' ? 'Billed yearly' : 'Billed monthly'}</button>",
+      '      {TIERS.map((t) => (',
+      '        <article key={t.name}>',
+      '          <h2>{t.name}</h2>',
+      "          <p>${period === 'year' ? Math.round(t.monthly * 0.8) : t.monthly} / month</p>",
+      '        </article>',
+      '      ))}',
+      '    </section>',
+      '  )',
+      '}',
+    ])
+    write('src/pages/Pricing.test.tsx', [
+      "import { render, screen } from '@testing-library/react'",
+      "import { Pricing } from './Pricing'",
+      '',
+      "test('shows three tiers', () => {",
+      '  render(<Pricing />)',
+      "  expect(screen.getAllByRole('article')).toHaveLength(3)",
+      '})',
+    ])
+    await runGit(dir, ['add', '-A'])
+    await runGit(dir, ['-c', 'user.name=Demo team', '-c', 'user.email=demo@localhost', 'commit', '--no-verify', '-m', `${title}: pricing page with three tiers`])
+    const readme = path.join(dir, 'README.md')
+    const before = fs.existsSync(readme) ? fs.readFileSync(readme, 'utf8') : '# Storefront\n'
+    fs.writeFileSync(readme, `${before.trimEnd()}\n\n## Pricing\n\nThe pricing page lives at /pricing. The yearly toggle takes 20% off.\n`, 'utf8')
+    await runGit(dir, ['add', '-A'])
+    await runGit(dir, ['-c', 'user.name=Demo team', '-c', 'user.email=demo@localhost', 'commit', '--no-verify', '-m', 'Mention the pricing page in the README'])
+  } catch {
+    /* the review shows what is there */
+  }
+}
+
 export function demoChanges(touched: number): FolderChanges {
   return { repo: true, branch: 'feature/pricing', files: touched ? DEMO_FILES.slice(0, Math.min(DEMO_FILES.length, touched + 1)) : [] }
 }
@@ -214,6 +270,9 @@ class Stopped extends Error {}
 class OutOfUsage extends Error {}
 /** The person sent words into the turn under way: the scripted work changes course at its next step. */
 class Steered extends Error {}
+
+/** The scripted team's running cost per conversation (its session object), carried across restarts as the real SDK does. */
+const DEMO_COST = new WeakMap<object, number>()
 
 export class DemoRuntime implements AgentRuntime {
   private stopped = false
@@ -420,14 +479,27 @@ export class DemoRuntime implements AgentRuntime {
       else this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: Date.now() - started, reason: 'other', error: (e as Error).message })
       return
     }
+    const before = this.used
     this.used += 9000 + last.length * 6
+    const output = 380 + last.length * 2
+    // Usage as the real programs report it: the cached prefix read again, the new part written, a
+    // little fresh input, and for Claude a running cost total for the conversation (src/shared/usage.ts).
+    const usage = { input: 600 + last.length, cacheWrite: this.used - before, cacheRead: before, output }
+    let costTotal: number | undefined
+    if (this.o.account.provider === 'claude') {
+      const turn = (usage.input * 3 + usage.cacheWrite * 3.75 + usage.cacheRead * 0.3 + usage.output * 15) / 1_000_000
+      costTotal = Math.round(((DEMO_COST.get(this.o.host) || 0) + turn) * 1e6) / 1e6
+      DEMO_COST.set(this.o.host, costTotal)
+    }
     this.emit({
       type: 'turn-end',
       status: this.stopped ? 'interrupted' : 'done',
       resultText: last,
       durationMs: Date.now() - started,
       steps: 4,
-      tokens: 380 + last.length * 2,
+      tokens: output,
+      usage,
+      costTotal,
       checkpoint: edited && !this.stopped ? uid('cp') : undefined,
     })
     if (this.o.account.provider === 'claude') this.emit({ type: 'context', used: this.used, max: 200000 })

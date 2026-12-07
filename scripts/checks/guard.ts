@@ -417,7 +417,7 @@ export default async function checks(c: Ctx): Promise<void> {
     guarded(o2 as never, { ...gate, shell: true })
     const sb = o2.sandbox as { enabled?: boolean; failIfUnavailable?: boolean; allowUnsandboxedCommands?: boolean; network?: { allowedDomains?: string[] } }
     check('guard (Claude): with a sandbox the shell stays, inside it, with no way round and no network', !(o2.disallowedTools as string[]).includes('Bash') && sb.enabled === true && sb.failIfUnavailable === true && sb.allowUnsandboxedCommands === false && sb.network?.allowedDomains?.length === 0)
-    const base = { cwd: 'C:\\work', extraDirs: ['C:\\Helix'], account: {}, tools: [] } as never as Parameters<typeof threadOptions>[0]
+    const base = { cwd: 'C:\\work', extraDirs: ['C:\\Notes'], account: {}, tools: [] } as never as Parameters<typeof threadOptions>[0]
     const loose = threadOptions(base, 'full')
     const held = threadOptions({ ...base, guard: gate }, 'full')
     same('guard (Codex): a chat the user is in keeps its level', [loose.sandboxMode, loose.networkAccessEnabled, loose.additionalDirectories?.length], ['danger-full-access', true, 1])
@@ -606,7 +606,9 @@ export default async function checks(c: Ctx): Promise<void> {
     }
     quiet.has = has
     await hub.updateSettings({ recall: true })
-    const recallId = await hand({ id: 'w-clock2', name: 'Morning', trigger: { kind: 'schedule', at: '07:00' }, cwd: work }, 'Morning check', 'Nothing is wrong.', lead.id)
+    // Recall matches whole words since 4.2 (it used to match "check" inside "checkout"), so the finding names
+    // something the demo vault has a note on.
+    const recallId = await hand({ id: 'w-clock2', name: 'Morning', trigger: { kind: 'schedule', at: '07:00' }, cwd: work }, 'Morning check', 'Nothing is wrong with the checkout flows.', lead.id)
     const recalledNotes = !!recallId && rowsOf(hub.chats.get(recallId)!).length >= 0 && hub.guard.state(recallId).untrusted.includes('the vault')
     const vaultThere = !!(hub as unknown as { vault?: { exists?: boolean } }).vault?.exists
     check('guard (hub): when the app puts recalled vault notes into the prompt of such a chat, the run is marked by them', !!recallId && (vaultThere ? recalledNotes && hub.guard.state(recallId).private : true), JSON.stringify({ vaultThere, state: recallId && hub.guard.state(recallId) }))

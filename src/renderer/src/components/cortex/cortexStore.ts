@@ -1,0 +1,76 @@
+import { create } from 'zustand'
+
+export type CortexTab = 'notes' | 'review' | 'graph' | 'learned'
+
+const PINS = 'cortex.pins'
+const loadPins = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(PINS) || '[]')
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 30) : []
+  } catch {
+    return []
+  }
+}
+
+interface CortexState {
+  tab: CortexTab
+  /** The note on screen, relative to the library. */
+  note: string | null
+  /** Where to scroll or put the cursor when the note opens (0-based line). */
+  line: number | null
+  edit: boolean
+  /** Notes visited, newest last, for Back. */
+  trail: string[]
+  pins: string[]
+  searchOpen: boolean
+  importOpen: boolean
+  /** Bumped when something outside changed the library (a save, an import), so lists refetch. */
+  rev: number
+  setTab(t: CortexTab): void
+  open(path: string, o?: { line?: number; edit?: boolean }): void
+  back(): void
+  setEdit(on: boolean): void
+  togglePin(path: string): void
+  setSearch(on: boolean): void
+  setImport(on: boolean): void
+  bump(): void
+}
+
+export const useCortex = create<CortexState>((set, get) => ({
+  tab: 'notes',
+  note: null,
+  line: null,
+  edit: false,
+  trail: [],
+  pins: loadPins(),
+  searchOpen: false,
+  importOpen: false,
+  rev: 0,
+  setTab: (tab) => set({ tab }),
+  open: (path, o) =>
+    set((s) => ({ tab: 'notes', note: path, line: o?.line ?? null, edit: !!o?.edit, trail: s.note && s.note !== path ? [...s.trail.slice(-40), s.note] : s.trail, searchOpen: false })),
+  back: () => {
+    const { trail } = get()
+    if (!trail.length) return
+    set({ note: trail[trail.length - 1], trail: trail.slice(0, -1), edit: false, line: null })
+  },
+  setEdit: (edit) => set({ edit }),
+  togglePin: (path) => {
+    const pins = get().pins.includes(path) ? get().pins.filter((p) => p !== path) : [path, ...get().pins].slice(0, 30)
+    try {
+      localStorage.setItem(PINS, JSON.stringify(pins))
+    } catch {
+      /* private mode */
+    }
+    set({ pins })
+  },
+  setSearch: (searchOpen) => set({ searchOpen }),
+  setImport: (importOpen) => set({ importOpen }),
+  bump: () => set((s) => ({ rev: s.rev + 1 })),
+}))
+
+export const titleOf = (p: string): string => p.replace(/\.md$/i, '').split('/').pop() || p
+export const folderOf = (p: string): string => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
+
+// Visual and scripted checks drive the view through this handle (the app already exposes its own store as window.__ensemble).
+if (typeof window !== 'undefined') (window as unknown as { __cortex?: unknown }).__cortex = useCortex

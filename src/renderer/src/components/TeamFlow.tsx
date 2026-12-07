@@ -12,6 +12,7 @@ import { AccountsStrip } from './team/carry'
 import { useMeasured } from './ultra/fit'
 import { Markdown } from './Markdown'
 import { NetworkView, takeNetworkWish } from './ultra/neural/NetworkView'
+import { plain } from './auto/plain'
 
 const EMPTY: Item[] = []
 
@@ -198,7 +199,7 @@ const BeatRow = memo(function BeatRow({ beat, accounts, task, lit, onOpen }: { b
         {open ? (
           <Markdown text={beat.text} compact className="!text-ink-2" />
         ) : (
-          <span className="line-clamp-2 text-[12.5px] leading-snug [overflow-wrap:anywhere] text-ink-2">{beat.text.replace(/\s+/g, ' ').replace(/[*_`#]+/g, '').slice(0, 260)}</span>
+          <span className="line-clamp-2 text-[12.5px] leading-snug [overflow-wrap:anywhere] text-ink-2">{plain(beat.text).slice(0, 260)}</span>
         )}
       </button>
       {beat.open && <div className="mt-1 pl-[24px] text-[11.5px] text-ink-3">Waiting for the answer…</div>}

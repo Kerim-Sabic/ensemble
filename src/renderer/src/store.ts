@@ -58,6 +58,7 @@ export type Modal =
   | { kind: 'palette' }
   | { kind: 'task'; taskId: string }
   | { kind: 'diff'; chatId: string; path: string }
+  | { kind: 'review'; chatId: string; taskId: string }
   | { kind: 'shortcuts' }
   | { kind: 'import' }
   | { kind: 'folder'; id: string }

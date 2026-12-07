@@ -41,6 +41,7 @@ import {
   type VaultInfo,
   type SetupStatus,
   type VaultNote,
+  type WorktreeReview,
 } from '@shared/types'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
@@ -73,20 +74,31 @@ import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@sha
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
 import { CodexRuntime, askCodexOnce } from './providers/codex'
-import { DemoRuntime, demoChanges, demoDiff, demoWatchAnswer, demoWatchPage } from './providers/demo'
+import { DemoRuntime, demoChanges, demoDiff, demoWatchAnswer, demoWatchPage, demoWorktreeWork } from './providers/demo'
+import { OperatorRuntime } from './providers/operator'
+import { OperatorService } from './operator/service'
+import { createDemoOperatorEngine } from './operator/demo'
+import { createDemoComputer } from './operator/demo-computer'
+import type { OperatorSandbox } from './operator/sandbox'
+import type { OperatorEngine } from './operator/engine'
 import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
 import type { AgentRuntime, RuntimeEvent, TeamTool } from './providers/types'
-import { ENHANCE_SYSTEM, leadBriefing, memberBriefing, modeNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
+import { ENHANCE_SYSTEM, leadBriefing, memberBriefing, turnContext, modeNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import type { HandsDrivers } from './hands/types'
-import { Vault, detectVaults } from './vault'
+import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { NEW_USER, installClaude, setupStatus } from './setup'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
+import { createWorktree, diffOf, freeGb, mergeWorktree, removeWorktree, reviewWorktree, STALE_MS } from './worktrees'
+import { addUsage, costDelta, nextBase, usageLine, type TurnUsage } from '@shared/usage'
+import type { LedgerRow } from '@shared/usage-report'
+import { UsageLedger } from './ledger'
+import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
@@ -105,9 +117,14 @@ export interface HubHost {
   frame?(f: ScreenFrame): void
   /** Encrypts and decrypts connector secrets. Absent in terminal tests. */
   sealer?: Sealer
+  /** The Operator's real engine (src/main/operator). Absent in the demo and in terminal tests, which get the scripted stand-in. */
+  operator?: { engine: OperatorEngine; computer?: OperatorSandbox; roots?: string[]; openExternal?(url: string): void }
 }
 
 const NEW_TITLE = 'New chat'
+/** What the lead is told about the Operator in the roster. */
+const OPERATOR_ROSTER_LINE =
+  'the Operator: runs errands on the web (find, compare, fill in forms, book, buy) with a computer and browser of its own, one errand at a time. Hand it errands by name with assign_task, with what "done" means and any limit (a price, a date). It asks the person before anything that pays, sends, signs in or deletes, and its report says what it did, where, what was approved and what it cost. Never for code or files'
 /** How long someone who asked a teammate a question waits for the answer. */
 const ASK_WAIT_MS = 8 * 60 * 1000
 /** How long a report or a note may wait to be read with the reader's next piece of work before they are woken for it. */
@@ -186,6 +203,7 @@ const DEFAULTS: Settings = {
   goalRounds: 12,
   goalCheck: 'fresh',
   handover: true,
+  worktrees: true,
   remote: false,
   memoryReview: true,
   memoryReviewsPerDay: 12,
@@ -294,6 +312,16 @@ export class Hub implements SessionHost {
   private takenBack = new Set<string>()
   /** A fingerprint of the briefing each agent's running process was given, by session key. */
   private briefs = new Map<string, string>()
+  /** Per session: a fingerprint of the last turn context its conversation was given (turnContext), and whether it has the team tools. */
+  private contextSent = new Map<string, string>()
+  /** The checks set this to test turnContext on the scripted team, which otherwise gets none. */
+  contextInDemo = false
+  /** Per session: the model its conversation was last started or resumed on, and the task its last task turn was for (freshStart). */
+  private convModel = new Map<string, string>()
+  private convTask = new Map<string, string>()
+  /** Tasks whose turn the app stopped because it stopped getting anywhere, with why ("chatId:taskId"). */
+  private haltedTasks = new Map<string, string>()
+  private sessionTools = new Map<string, boolean>()
   /** Who is in the middle of a reply right now. Kept on disk, so a crash leaves a trace of what was cut short. */
   private running = new Map<string, Set<string>>()
   private saveRunning = debounce(() => writeJson(this.file('running.json'), Object.fromEntries([...this.running].map(([k, v]) => [k, [...v]]))), 250)
@@ -362,9 +390,24 @@ export class Hub implements SessionHost {
   private renewTimer: ReturnType<typeof setInterval> | null = null
 
   readonly dataDir: string
+  private ledger: UsageLedger
+  /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
+  readonly operator: OperatorService
 
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
+    this.ledger = new UsageLedger(this.dataDir)
+    this.operator = new OperatorService({
+      engine: host.operator?.engine ?? createDemoOperatorEngine(),
+      computer: host.operator ? host.operator.computer : createDemoComputer(),
+      demo: !host.operator,
+      dataDir: host.dataDir,
+      roots: host.operator?.roots,
+      openExternal: host.operator?.openExternal,
+      emit: (ev) => this.host.emit(ev),
+      log: (line) => console.log(`[operator] ${line}`),
+      onTeammate: (on, st) => this.accounts?.setOperator(on, { ...st, checkedAt: Date.now() }),
+    })
     fs.mkdirSync(path.join(this.dataDir, 'chats'), { recursive: true })
     const saved = readJson<Partial<Settings>>(this.file('settings.json'), {})
     this.settings = { ...DEFAULTS, ...saved }
@@ -406,8 +449,13 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       chats: () => [...this.chats.values()],
       liveItems: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || null,
+      live: () => [...this.sessions.values()].map((s) => ({ chatId: s.chat.id, accountId: s.account.id, items: s.items })),
       nameOf: (id) => this.accounts.get(id)?.name || 'a teammate',
+      // The scripted demo team keeps everything on one thread, so its checks are the same on every run.
+      worker: host.demo ? null : workerFile(),
     })
+    // Read the transcripts into the index now, in the background, so the first search does not wait.
+    if (!host.demo) this.history.warm()
     this.reviewer = new MemoryReview({
       dataDir: this.dataDir,
       demo: !!this.host.demo,
@@ -606,6 +654,7 @@ export class Hub implements SessionHost {
     this.rooms.start()
     this.guard.start()
     this.watches.start()
+    this.operator.start()
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
     if (!this.host.demo) this.resources.start(() => [...this.sessions.values()].some((x) => x.busy))
     if (this.host.trial && this.host.demo) await this.setUpTrial()
@@ -792,10 +841,13 @@ export class Hub implements SessionHost {
 
   private openVault(): void {
     const p = this.settings.vaultPath
-    const v = p ? new Vault(p) : null
     this.vault?.dispose()
+    // The scripted demo team searches by words on this thread: no model download, no worker.
+    const tell = debounce(() => this.emit({ type: 'vault', vault: this.vaultInfo() }), 400)
+    const v = p ? new Vault(p, { dataDir: this.dataDir, semantic: !this.host.demo && this.settings.vaultSemantic !== false, worker: !this.host.demo, onState: () => tell() }) : null
     this.vault = v?.exists ? v : null
-    // Read it in the background so the first search does not have to wait.
+    if (v && !this.vault) v.dispose()
+    // The notes are read in the background (a worker thread), so nothing waits for it.
     void this.vault?.warm().then(() => this.emit({ type: 'vault', vault: this.vaultInfo() }))
   }
 
@@ -812,6 +864,17 @@ export class Hub implements SessionHost {
 
   vaultSearch(query: string): VaultHit[] {
     return this.vault?.search(query, { limit: 20 }) || []
+  }
+
+  /** Search by words and meaning together (the engine's hybrid search), for the Cortex window. Null when no vault is open. */
+  vaultFind(query: string, opts: { limit?: number; folder?: string } = {}): Promise<(VaultHit & { heading?: string; score: number })[]> | null {
+    const v = this.vault
+    return v ? v.find(query, opts).then((r) => r.hits) : null
+  }
+
+  /** The window wrote a note itself: the index takes it in now. */
+  vaultNoted(rel: string): void {
+    this.vault?.noted(rel)
   }
 
   vaultRead(ref: string): VaultNote | null {
@@ -841,7 +904,8 @@ export class Hub implements SessionHost {
 
   /** The team's usual lead, or the lead of one chat when it has its own. */
   lead(chat?: Chat): Account | null {
-    const usable = this.accounts.accounts.filter((a) => a.enabled)
+    // The Operator is a teammate for errands, never the lead.
+    const usable = this.accounts.accounts.filter((a) => a.enabled && a.provider !== 'operator')
     return (
       (chat?.leadId ? usable.find((a) => a.id === chat.leadId) : undefined) ||
       usable.find((a) => a.id === this.settings.leadId) ||
@@ -1019,6 +1083,7 @@ export class Hub implements SessionHost {
 
   async deleteChat(id: string): Promise<void> {
     this.quiet.add(id)
+    this.history.forget(id)
     this.rooms.forget(id)
     this.guard.forget(id)
     for (const s of this.sessionsOf(id)) {
@@ -1481,6 +1546,29 @@ export class Hub implements SessionHost {
 
   /** What an agent is told about its role, its team and its tools when it starts in a chat. */
   private brief(chat: Chat, account: Account, hasTools: boolean): string {
+    const ctx = this.briefingContext(chat, account, hasTools)
+    return this.lead(chat)?.id === account.id ? leadBriefing(ctx) : memberBriefing(ctx)
+  }
+
+  /**
+   * What changed since this conversation was last told: who is not available, the agents started
+   * in the chat, the memory and skills picked for what it is about (prompts.ts turnContext). Given
+   * with a turn, only when it differs from what the conversation was last given, so the briefing
+   * itself never has to change and the provider's cached prefix survives restarts.
+   */
+  turnContext(session: AgentSession): string | undefined {
+    // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
+    if (this.host.demo && !this.contextInDemo) return undefined
+    const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
+    const text = turnContext(this.briefingContext(session.chat, session.account, hasTools))
+    if (!text) return undefined
+    const mark = createHash('sha1').update(text).digest('hex').slice(0, 16)
+    if (this.contextSent.get(session.key) === mark) return undefined
+    this.contextSent.set(session.key, mark)
+    return text
+  }
+
+  private briefingContext(chat: Chat, account: Account, hasTools: boolean): BriefingContext {
     const lead = this.lead(chat)
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
     const teammates = this.teamOf(chat)
@@ -1512,6 +1600,7 @@ export class Hub implements SessionHost {
       // The skills that fit what this chat is about (its title, the user's last words and its folder), within the fixed budget.
       skills: this.skills.count() ? this.skills.index(`${this.aboutOf(chat)}\n${chat.cwd.split(/[\\/]/).filter(Boolean).slice(-2).join(' ')}`) : null,
       cwd: chat.cwd,
+      worktrees: this.settings.worktrees !== false && chat.worktrees !== false && !this.guard.unattended(chat) && this.inRepo(chat.cwd),
       // Private notes are not loaded into a shared project: it has a memory of its own.
       memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }) : null,
       hasTools,
@@ -1522,7 +1611,8 @@ export class Hub implements SessionHost {
         ? {
             name: vault.name,
             path: vault.root,
-            notes: vault.info().notes,
+            // Rounded, so a note written during the chat does not change the briefing (and its cached prefix).
+            notes: roundNotes(vault.info().notes),
             guide: vault.guide,
             mode: this.settings.vaultNotes,
             projectNote: vault.projectNote(chat.cwd),
@@ -1530,8 +1620,10 @@ export class Hub implements SessionHost {
             tools: hasTools,
           }
         : null,
+      // Who is free, the agents started in the chat, memory and skills go with the turns (turnContext).
+      context: 'turn',
     }
-    return lead?.id === account.id ? leadBriefing(ctx) : memberBriefing(ctx)
+    return ctx
   }
 
   /** The skills that ship with the app: next to the program when installed, in the project's resources folder when run from source. */
@@ -1541,19 +1633,32 @@ export class Hub implements SessionHost {
     return places.find((p) => exists(p)) || null
   }
 
-  /** The briefing an account would start with in a chat, for inspection. */
+  /** What an account would start with in a chat, for inspection: its briefing, then what its first turn would carry. */
   briefingFor(chatId: string, accountId: string): string {
     const account = this.accounts.get(accountId)
     if (!account) return ''
-    return this.brief(this.need(chatId), account, true)
+    const chat = this.need(chatId)
+    const now = turnContext(this.briefingContext(chat, account, true))
+    return now ? `${this.brief(chat, account, true)}\n\n${now}` : this.brief(chat, account, true)
+  }
+
+  /** The briefing alone, exactly as the provider is given it (the cached prefix), for the checks. */
+  briefingText(chatId: string, accountId: string): string {
+    const account = this.accounts.get(accountId)
+    return account ? this.brief(this.need(chatId), account, true) : ''
   }
 
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime {
     const { chat, account } = session
+    // The Operator runs errands on its own engine; a chat nobody is watching never gets it (the runtime refuses).
+    if (account.provider === 'operator') return new OperatorRuntime({ service: this.operator, host: session, chatId: chat.id, accountId: account.id, unattended: !!this.guard.gateFor(chat.id, account.id) })
     const tools = this.toolsFor(session)
     const isLead = this.lead(chat)?.id === account.id
     const toolsUrl = account.provider === 'chatgpt' ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = account.provider === 'claude' || !!toolsUrl
+    this.sessionTools.set(session.key, hasTools)
+    // A conversation that starts here has been told nothing yet.
+    if (!chat.sessions[account.id]?.providerSessionId) this.contextSent.delete(session.key)
     const vault = this.vault?.exists ? this.vault : null
     // Nobody chose a model for this: go by what the account's allowance can afford.
     const smart = run?.model ? null : this.smartRun(chat, account)
@@ -1582,7 +1687,7 @@ export class Hub implements SessionHost {
       effort: run?.effort ?? account.effort ?? boost?.effort ?? smart?.effort,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
-      extraDirs: vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : [],
+      extraDirs: [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
@@ -1599,6 +1704,8 @@ export class Hub implements SessionHost {
       guard: this.guard.gateFor(chat.id, account.id),
       host: session,
     }
+    // The model this conversation runs on, so a later task on another model can start fresh instead (freshStart).
+    this.convModel.set(session.key, options.model || 'default')
     if (this.host.demo) return new DemoRuntime(options, isLead)
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
     return new CodexRuntime({ ...options, executable: findCodex() })
@@ -1607,8 +1714,76 @@ export class Hub implements SessionHost {
   onSessionId(session: AgentSession, id: string): void {
     const chat = session.chat
     if (chat.sessions[session.account.id]?.providerSessionId === id) return
-    chat.sessions[session.account.id] = { providerSessionId: id, brief: this.briefs.get(session.key) }
+    // A new conversation id is a conversation that starts here, so its running cost starts at 0. A
+    // fork carries the cost its copied transcript saved, which is not known, so it starts unknown.
+    const forked = !!chat.sessions[session.account.id]?.fork
+    chat.sessions[session.account.id] = { providerSessionId: id, brief: this.briefs.get(session.key), costBase: forked ? undefined : 0 }
     this.saveChats()
+  }
+
+  /**
+   * A teammate given a new task on another model starts a fresh conversation with a short handover,
+   * instead of carrying its whole history over: the provider's cache belongs to one model, so the
+   * new model would read all of it again at full price. Briefs are written to stand alone, so the
+   * history is not what the task needs. The lead keeps its conversation with the person, and a task
+   * that carries on (stepped down a model, or the same task again) keeps its own.
+   * Returns the handover (possibly empty) when a fresh conversation starts, else undefined.
+   */
+  freshStart(session: AgentSession, next: Pending): string | undefined {
+    const key = session.key
+    const last = this.convTask.get(key)
+    if (next.taskId) this.convTask.set(key, next.taskId)
+    if (next.kind !== 'task' || !next.taskId || next.stepped || last === next.taskId) return undefined
+    if (this.lead(session.chat)?.id === session.account.id) return undefined
+    if (!session.chat.sessions[session.account.id]?.providerSessionId) return undefined
+    const was = this.convModel.get(key)
+    const target = next.run?.model
+    if (!was || !target || was === target) return undefined
+    delete session.chat.sessions[session.account.id]
+    this.contextSent.delete(key)
+    this.saveChats()
+    return this.handover(session.chat, session.account, next.taskId)
+  }
+
+  /** The limits every task is held to: the person's settings over the defaults (src/shared/runaway.ts). */
+  taskLimits(): TaskLimits {
+    return limitsOf(this.settings.taskLimits)
+  }
+
+  /** Whether the task a turn belongs to has gone past its limits on steps, time or cost. */
+  overLimit(session: AgentSession, pending: Pending): string | null {
+    const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
+    if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
+    return overLimits({ steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0 }, this.taskLimits())
+  }
+
+  /** The app is stopping a turn that stopped getting anywhere: the task it belongs to ends as failed, with why. */
+  onHalt(session: AgentSession, pending: Pending, why: string): void {
+    if (pending.taskId) this.haltedTasks.set(`${session.chat.id}:${pending.taskId}`, why)
+  }
+
+  /** What a fresh conversation is told about the agent's earlier work in this chat: its last few tasks and how they ended. */
+  private handover(chat: Chat, account: Account, now: string): string {
+    const done = this.tasksOf(chat.id)
+      .filter((t) => t.to === account.id && t.id !== now && (t.status === 'done' || t.status === 'failed'))
+      .slice(-5)
+    if (!done.length) return ''
+    const lines = done.map((t) => `- ${t.id} "${truncate(t.title, 80)}" (${t.status}): ${truncate((t.result || '').replace(/\s+/g, ' '), 240) || 'no report'}`)
+    return `<handover>\nThis task starts a fresh conversation on another model, so your earlier conversation in this chat is not carried over. Your earlier tasks here:\n${lines.join('\n')}\nThe files are as you left them. Read them, or ask the teammate concerned, if you need more.\n</handover>`
+  }
+
+  /** Every turn that reported usage in the last `days` days, for the usage page. */
+  usageLedger(days = 90): LedgerRow[] {
+    return this.ledger.read(days)
+  }
+
+  /** This turn's usage with its cost: the difference between the provider's running total and the last one kept (src/shared/usage.ts). */
+  meter(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
+    const entry = session.chat.sessions[session.account.id]
+    const usd = costDelta(ev.costTotal, entry?.costBase)
+    if (entry && typeof ev.costTotal === 'number') entry.costBase = nextBase(ev.costTotal, entry.costBase)
+    if (ev.usage) return { ...ev.usage, usd }
+    return usd !== undefined ? { input: 0, cacheWrite: 0, cacheRead: 0, output: ev.tokens || 0, usd } : undefined
   }
 
   onUsage(accountId: string, usage: Extract<RuntimeEvent, { type: 'usage' }>['usage']): void {
@@ -1924,7 +2099,8 @@ export class Hub implements SessionHost {
    */
   private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string }): Account | null {
     const scored = this.accounts.accounts
-      .filter((a) => a.enabled && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
+      // The Operator takes errands named for it, never work handed to "auto".
+      .filter((a) => a.enabled && a.provider !== 'operator' && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
       .filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
       // roomy: only accounts that are not running low.
       .filter((a) => !opts.roomy || this.accounts.supply(a.id).state === 'ok')
@@ -2464,7 +2640,7 @@ export class Hub implements SessionHost {
   /** The accounts as the guard's gate sees them: whether each may take work, and how much of its allowance is left. */
   private guardAccounts(): PickAccount[] {
     const left = (w?: { utilization?: number } | null): number | undefined => (typeof w?.utilization === 'number' ? Math.max(0, Math.round((1 - w.utilization) * 100)) : undefined)
-    return this.accounts.accounts.map((a) => {
+    return this.accounts.accounts.filter((a): a is Account & { provider: 'claude' | 'chatgpt' } => a.provider !== 'operator').map((a) => {
       const u = this.accounts.usage.get(a.id)
       const state = this.accounts.supply(a.id).state
       const why = !a.enabled ? 'is switched off' : !this.accounts.isReady(a.id) ? 'is not signed in' : this.accounts.limitedUntil(a.id) || state === 'out' ? 'has no allowance left' : state === 'low' ? 'is running low' : undefined
@@ -2474,7 +2650,8 @@ export class Hub implements SessionHost {
 
   private watchAccounts(): GateAccount[] {
     return this.accounts.accounts
-      .filter((a) => a.enabled)
+      // Unattended watches never get the Operator.
+      .filter((a) => a.enabled && a.provider !== 'operator')
       .map((a) => {
         const u = this.accounts.usage.get(a.id)
         const used = Math.max(u?.session?.utilization ?? 0, u?.weekly?.utilization ?? 0)
@@ -2891,6 +3068,7 @@ export class Hub implements SessionHost {
     // How long work of this kind takes, for the record of what agents cost (resources.ts).
     if (status === 'done' && task.startedAt) this.resources.task(task.kind || 'other', (task.finishedAt || Date.now()) - task.startedAt)
     if (result !== undefined) task.result = truncate(result, 20000)
+    if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
     this.commitTask(task)
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
   }
@@ -2917,6 +3095,11 @@ export class Hub implements SessionHost {
     const from = this.accounts.get(task.from)
     let to = this.accounts.get(task.to)
     if (!chat || !from || !to) return
+    // A coding task in a repository first gets a worktree of its own, then starts (src/main/worktrees.ts).
+    if (this.wantsWorktree(chat, task)) {
+      void this.prepareWorktree(chat, task, note)
+      return
+    }
     // Its owner ran out while it waited (on other tasks, or for a refill): the next best teammate takes it.
     // A started agent moves itself instead, when its turn starts.
     const until = !to.spawned && this.settings.handover ? this.accounts.limitedUntil(to.id) : null
@@ -2972,7 +3155,7 @@ export class Hub implements SessionHost {
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${this.boardHint(chat)}`,
+      text: `${pre.text}${note ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
@@ -3272,6 +3455,17 @@ export class Hub implements SessionHost {
     set?.delete(session.account.id)
     if (set && !set.size) this.running.delete(chat.id)
     this.saveRunning()
+    // What the turn used, added to its chat and its task (src/shared/usage.ts).
+    if (ev.usage) {
+      chat.usage = addUsage(chat.usage, ev.usage)
+      const owner = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
+      if (owner) owner.usage = addUsage(owner.usage, ev.usage)
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage })
+      this.saveChats()
+    }
+    // The task's tool steps over all its turns, for its step limit.
+    const stepsOf = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
+    if (stepsOf && ev.tools) stepsOf.steps = (stepsOf.steps || 0) + ev.tools
     // The agent's process died under it, which is not the agent failing: give the same work one more go.
     const died = ev.status === 'error' && ev.reason === 'other' && DIED.test(ev.error || '') && this.chats.has(chat.id) && !this.quiet.has(chat.id)
     if (died && pending.kind !== 'ask') {
@@ -3366,6 +3560,14 @@ export class Hub implements SessionHost {
           task.holding = false
           this.setTask(task, 'done', ev.resultText.trim() || 'Finished, but left no report.')
           this.reportBack(task)
+        } else if (ev.status === 'interrupted' && this.haltedTasks.has(`${chat.id}:${task.id}`)) {
+          // The app stopped it (a loop, or past its limits): the assigner is told why and what to do next.
+          const why = this.haltedTasks.get(`${chat.id}:${task.id}`)
+          this.haltedTasks.delete(`${chat.id}:${task.id}`)
+          this.stoppedBy.delete(`${chat.id}:${task.id}`)
+          const partial = ev.resultText.trim()
+          this.setTask(task, 'failed', `The app stopped this task because ${why}. Hand it out again with a narrower brief or a different approach, or raise the limit in Settings if the work really needs more.${partial ? `\n\nPartial output:\n${partial}` : ''}`)
+          this.reportBack(task)
         } else if (ev.status === 'interrupted') {
           const by = this.stoppedBy.get(`${chat.id}:${task.id}`)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
@@ -3441,7 +3643,8 @@ export class Hub implements SessionHost {
       queued: s.busy,
     }
     const open = this.tasksOf(chat.id).filter((t) => t.from === from.id && (t.status === 'running' || t.status === 'queued'))
-    const block = `<task-result id="${task.id}" from="${esc(to.name)}" title="${esc(task.title)}" status="${task.status}">\n${result}\n</task-result>`
+    const used = usageLine(task.usage)
+    const block = `<task-result id="${task.id}" from="${esc(to.name)}" title="${esc(task.title)}" status="${task.status}"${used ? ` used="${esc(used)}"` : ''}>\n${result}\n</task-result>`
     // No allowance left to read it with: it waits for the refill, or for a new lead.
     const dry = this.accounts.limitedUntil(from.id)
     if (dry) {
@@ -3718,7 +3921,7 @@ export class Hub implements SessionHost {
     return (chat.agents || []).filter((a) => a.spawned?.by === by.id && !a.spawned.gone)
   }
 
-  private assign(chat: Chat, from: Account, args: { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string }): string {
+  private assign(chat: Chat, from: Account, args: { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string; worktree?: boolean }): string {
     const brief = (args.brief || '').trim()
     if (!brief) return 'The brief is empty. Describe the work.'
     const asked = (args.to || '').trim()
@@ -3781,6 +3984,7 @@ export class Hub implements SessionHost {
       effort: how.run.effort || undefined,
       after: after.length ? after : undefined,
       waitingOn: waitingOn.length ? waitingOn : undefined,
+      worktreeWanted: typeof args.worktree === 'boolean' ? args.worktree : undefined,
     }
     this.wordWaits(task)
     list.push(task)
@@ -4624,7 +4828,7 @@ export class Hub implements SessionHost {
       const model = this.settingLabel(a)
       const smart = this.smartRun(chat, a)
       const runs = model ? `, set to ${model}` : smart ? `, runs ${smart.model} unless a task says otherwise` : ''
-      const kind = (a.provider === 'claude' ? 'Claude Code agent' : 'ChatGPT agent, can generate images') + runs
+      const kind = a.provider === 'operator' ? OPERATOR_ROSTER_LINE : (a.provider === 'claude' ? 'Claude Code agent' : 'ChatGPT agent, can generate images') + runs
       const role = (a.id === lead?.id ? ', team lead' : '') + (a.role?.trim() ? `; ${a.spawned ? 'for' : 'best at'}: ${a.role.trim()}` : '')
       const origin = a.spawned ? `; started by ${a.spawned.by === me.id ? 'you' : name(a.spawned.by)}, on ${name(a.spawned.base)}'s account` : ''
       let status: string
@@ -4720,12 +4924,10 @@ export class Hub implements SessionHost {
     ]
     if (canSpawn) {
       const who = isLead ? 'you' : 'you, as one of your own sub-agents'
-      // Levels that remain below whoever this agent starts.
-      const below = Math.max(0, this.maxDepth(chat) - this.depthOf(chat, me) - 1)
       tools.push(
         {
           name: 'spawn_agent',
-          description: `Start a new agent in this chat: a full agent with a conversation and tools of its own that answers to ${who}. Use it when the work needs more hands than the team has, or a specialist that keeps its context across several tasks (a researcher on one angle, a tester, a reviewer, the owner of one part of a build). It works on one of the team's accounts and uses that account's allowance; leave account out and the one with the most allowance to spare is picked. Pass brief to hand it its first task in the same call. ${below > 0 ? `The agents you start can start helpers of their own (${below === 1 ? 'one more level' : `${below} more levels`} below them).` : 'The agents you start cannot start agents of their own, so brief them fully.'}${isLead ? '' : ' Your sub-agents report to you, and you report to whoever gave you your task.'} Everyone in the chat can message and ask everyone else. Up to ${this.agentCap(chat)} extra agents can be in a chat at once (more while it is in Ultra), so reuse one that is free before starting another.`,
+          description: `Start a new agent in this chat: a full agent with a conversation and tools of its own that answers to ${who}. Use it when the work needs more hands than the team has, or a specialist that keeps its context across several tasks (a researcher on one angle, a tester, a reviewer, the owner of one part of a build). It works on one of the team's accounts and uses that account's allowance; leave account out and the one with the most allowance to spare is picked. Pass brief to hand it its first task in the same call. Your briefing says whether the agents you start may start helpers of their own; brief them fully either way.${isLead ? '' : ' Your sub-agents report to you, and you report to whoever gave you your task.'} Everyone in the chat can message and ask everyone else. How many more agents the chat has room for changes (Ultra gives more), and \`roster\` says, so reuse one that is free before starting another.`,
           schema: {
             name: z.string().optional().describe('A short name the team will call it by, for example "Scout" or "Tester". Leave out to have one picked'),
             role: z.string().describe('What it is for, in a few words. The whole team sees this, for example "researches competitor pricing" or "owns the API tests"'),
@@ -4769,8 +4971,9 @@ export class Hub implements SessionHost {
             model: z.string().optional().describe('Which model does this task. Leave out and the app picks the strongest one the account can afford'),
             effort: z.string().optional().describe('How hard the model should think: low, medium, high, xhigh or max. Leave out for the usual setting'),
             after: z.array(z.string()).optional().describe('Ids of your tasks that must finish first, for example ["t3"]. This one then starts by itself and is handed their reports'),
+            worktree: z.boolean().optional().describe('Coding tasks in a git repository get a worktree and branch of their own, which the user reviews and merges. Leave out for that; false to have this task work in the project folder itself; true to give it a worktree even if it does not look like code'),
           },
-          run: async (a) => this.assign(chat, me, a as { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string }),
+          run: async (a) => this.assign(chat, me, a as { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string; worktree?: boolean }),
         },
         {
           name: 'cancel_task',
@@ -4825,8 +5028,9 @@ export class Hub implements SessionHost {
               .array(z.string())
               .optional()
               .describe('Ids of tasks that must finish first, for example ["t1", "t2"]. This task then starts by itself when they are done and is handed their reports, so a review or an integration step can be lined up now instead of after you wake up'),
+            worktree: z.boolean().optional().describe('Coding tasks in a git repository get a worktree and branch of their own, which the user reviews and merges. Leave out for that; false to have this task work in the project folder itself; true to give it a worktree even if it does not look like code'),
           },
-          run: async (a) => this.assign(chat, me, a as { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string }),
+          run: async (a) => this.assign(chat, me, a as { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string; worktree?: boolean }),
         },
         {
           name: 'resume_work',
@@ -5065,21 +5269,19 @@ export class Hub implements SessionHost {
       tools.push(
         {
           name: 'vault_search',
-          description: `Search ${vault.name}, the user's knowledge vault, for notes on a topic. Returns the best matches with their paths and a line of context. Look here before researching or building something: the answer, or an earlier decision, may already be written down.`,
+          description: `Search ${vault.name}, the user's knowledge vault, for notes on a topic. It matches by meaning as well as by words, so a plain question works. Returns the best matches with their paths, the heading and line of the matching part, and a line of context. Look here before researching or building something: the answer, or an earlier decision, may already be written down.`,
           schema: {
-            query: z.string().describe('Words to look for'),
+            query: z.string().describe('What to look for: a question or a few words'),
             folder: z.string().optional().describe('Search only under this folder of the vault, for example Projects'),
             limit: z.number().optional().describe('How many notes to return (default 8)'),
           },
           run: async (a) => {
-            const hits = vault.search(String(a.query || ''), { folder: a.folder ? String(a.folder) : undefined, limit: typeof a.limit === 'number' ? a.limit : 8 })
-            if (!hits.length) return 'No note in the vault matches that. Try other words, or fewer.'
-            return hits.map((h) => `${h.path}${[h.type, h.status, h.updated && `updated ${h.updated}`].filter(Boolean).length ? ` (${[h.type, h.status, h.updated && `updated ${h.updated}`].filter(Boolean).join(', ')})` : ''}\n  ${h.snippet}`).join('\n\n')
+            return vault.searchText(a)
           },
         },
         {
           name: 'vault_read',
-          description: 'Read one note from the vault, by its path or its title. It also lists the notes this one links to and the notes that link to it, which is how to find related knowledge.',
+          description: 'Read one note from the vault, by its path or its title. It also lists the notes this one links to and the notes that link to it, which is how to find related knowledge. The hash it gives is for vault_save: pass it as expected_hash when you add to this note.',
           schema: {
             note: z.string().describe('A path such as "Projects/My app.md", or a note title'),
             from_line: z.number().optional().describe('Carry on reading a long note from this line'),
@@ -5092,7 +5294,7 @@ export class Hub implements SessionHost {
             if (!n) return 'That note could not be read.'
             const links = n.links.length ? `\nLinks to: ${n.links.join(' · ')}` : ''
             const back = n.backlinks.length ? `\nLinked from: ${n.backlinks.join(' · ')}` : ''
-            return `<note path="${n.path}">\n${n.content.trimEnd()}\n</note>${links}${back}`
+            return `<note path="${n.path}"${n.hash ? ` hash="${n.hash}"` : ''}>\n${n.content.trimEnd()}\n</note>${links}${back}`
           },
         },
         {
@@ -5104,12 +5306,19 @@ export class Hub implements SessionHost {
             content: z.string().describe("The Markdown to write. For a new note, the whole note including any properties block the vault's notes carry"),
             mode: z.enum(['create', 'append', 'section']).describe('create: a new note. append: add to the end. section: add under the heading named in heading (made if missing)'),
             heading: z.string().optional().describe('For section: the heading to add under'),
+            expected_hash: z.string().optional().describe('For append and section: the hash vault_read gave for this note. The write is then refused if someone changed the note since you read it'),
           },
           run: async (a) => {
             const mode = a.mode === 'append' || a.mode === 'section' ? a.mode : 'create'
-            const r = vault.save({ path: String(a.path || ''), content: String(a.content || ''), mode, heading: a.heading ? String(a.heading) : undefined })
+            let r: { path: string; created: boolean; hash: string }
+            try {
+              r = vault.save({ path: String(a.path || ''), content: String(a.content || ''), mode, heading: a.heading ? String(a.heading) : undefined, expectedHash: a.expected_hash ? String(a.expected_hash) : undefined })
+            } catch (e) {
+              if (e instanceof ConflictError) return `Not written: ${e.path} was changed by someone else after you read it. Read it again with vault_read, then save with the new hash (${e.currentHash}).`
+              throw e
+            }
             const guide = vault.guide ? ` If ${vault.guide} asks for a link from an index or a line in a log after a change like this, do that too.` : ''
-            return `${r.created ? 'Created' : 'Updated'} ${r.path}.${guide}`
+            return `${r.created ? 'Created' : 'Updated'} ${r.path} (hash ${r.hash}).${guide}`
           },
         },
       )
@@ -5184,6 +5393,202 @@ export class Hub implements SessionHost {
       files.push(file)
     }
     return { repo: true, branch: branch || undefined, files }
+  }
+
+  // ----- task worktrees (src/main/worktrees.ts) -----
+
+  /** Whether a folder is inside a git repository: looked for once per folder (a .git folder or file up the tree). */
+  private repoCache = new Map<string, boolean>()
+  private inRepo(cwd: string): boolean {
+    let known = this.repoCache.get(cwd)
+    if (known === undefined) {
+      known = false
+      for (let at = path.resolve(cwd || '.'); ; at = path.dirname(at)) {
+        if (exists(path.join(at, '.git'))) {
+          known = true
+          break
+        }
+        if (path.dirname(at) === at) break
+      }
+      this.repoCache.set(cwd, known)
+    }
+    return known
+  }
+
+  /** Tasks whose worktree was already tried (not a repository, the drive was full, git refused). */
+  private wtTried = new Set<string>()
+
+  /**
+   * Whether a task gets a worktree of its own before it starts: a coding task (or one the assigner
+   * asked to have one), in a chat and an app that allow it, not in a run nobody is watching (its
+   * guard keeps edits in the project folder). Whether the folder is a repository is found out when
+   * the worktree is made.
+   */
+  private wantsWorktree(chat: Chat, task: Task): boolean {
+    if (task.worktree || task.worktreeWanted === false || this.wtTried.has(`${chat.id}:${task.id}`)) return false
+    if (this.settings.worktrees === false || chat.worktrees === false || this.guard.unattended(chat)) return false
+    // Outside a repository the task starts at once, exactly as it did before worktrees.
+    if (!this.inRepo(chat.cwd)) return false
+    return task.worktreeWanted === true || (task.kind || kindOf(task.title, task.brief)) === 'code'
+  }
+
+  /** Makes a task's worktree and then starts the task, in it when that worked and in the project folder when not. */
+  private async prepareWorktree(chat: Chat, task: Task, note?: string): Promise<void> {
+    this.wtTried.add(`${chat.id}:${task.id}`)
+    try {
+      task.worktree = await createWorktree({ cwd: chat.cwd, taskId: task.id, title: task.title, root: this.settings.worktreeRoot })
+      this.commitTask(task)
+      // The teammate's program is told which folders it may work in when it starts: it starts again, carrying on the same conversation.
+      if (this.sessions.has(`${chat.id}:${task.to}`)) this.sessions.get(`${chat.id}:${task.to}`)?.recycle()
+    } catch (e) {
+      const why = (e as Error).message
+      // Most chats are not in a repository at all: that needs no word.
+      if (!/not a git repository/i.test(why)) {
+        const from = this.accounts.get(task.from)
+        if (from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `"${task.title}" works in the project folder: ${why}` })
+      }
+    }
+    // Stopped while the worktree was being made: it stays stopped.
+    if (task.status === 'queued') this.begin(task, note)
+  }
+
+  /** What the teammate is told about where the task's work happens. */
+  private worktreeNote(task: Task): string {
+    const wt = task.worktree
+    if (wt?.state !== 'active') return ''
+    return `\n\nNote from the app: this task has its own git worktree, a separate checkout of the project on branch \`${wt.branch}\` (made from \`${wt.base}\`), at:\n${wt.path}\nDo all of this task's work there, not in the project folder: read, edit and create files under that path, and run every command from it (change into it first). Commit your work on that branch with clear messages. Do not merge it, push it or switch branches: the user reviews the changes and merges them. A new worktree has no installed dependencies; install them there if you need to run or test anything (pnpm and npm reuse what they have downloaded before).`
+  }
+
+  /** The worktrees a teammate's program may work in: those of its tasks in this chat that are not closed yet. */
+  private worktreeDirs(chat: Chat, account: Account): string[] {
+    return this.tasksOf(chat.id)
+      .filter((t) => t.to === account.id && t.worktree?.state === 'active' && t.status !== 'cancelled' && t.status !== 'failed')
+      .map((t) => t.worktree!.path)
+  }
+
+  /** A task with a worktree finished: whoever handed it out is told the work waits for the user's review. */
+  private worktreeDone(task: Task): void {
+    const wt = task.worktree
+    if (!wt) return
+    task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
+    // The scripted team edits nothing: in the demo, its work is written into the worktree here, so the review has something real to show.
+    if (this.host.demo) void demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
+  }
+
+  setChatWorktrees(chatId: string, on: boolean): Chat {
+    const chat = this.need(chatId)
+    if (on) delete chat.worktrees
+    else chat.worktrees = false
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
+    return chat
+  }
+
+  private worktreeTask(chatId: string, taskId: string): (Task & { worktree: NonNullable<Task['worktree']> }) | null {
+    const task = this.findTask(chatId, taskId)
+    return task?.worktree ? (task as Task & { worktree: NonNullable<Task['worktree']> }) : null
+  }
+
+  async worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null> {
+    const task = this.worktreeTask(chatId, taskId)
+    return task ? reviewWorktree(task.worktree) : null
+  }
+
+  async worktreeDiff(chatId: string, taskId: string, rel: string): Promise<string> {
+    const task = this.worktreeTask(chatId, taskId)
+    return task && task.worktree.state === 'active' ? diffOf(task.worktree, rel) : ''
+  }
+
+  /** Whoever handed the task out sees what the user decided in their transcript. */
+  private worktreeTold(task: Task, text: string): void {
+    const chat = this.chats.get(task.chatId)
+    const from = this.accounts.get(task.from)
+    if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
+  }
+
+  async worktreeMerge(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }> {
+    const task = this.worktreeTask(chatId, taskId)
+    if (!task) return { ok: false, error: 'That task has no worktree.' }
+    const wt = task.worktree
+    if (wt.state !== 'active') return { ok: false, error: `It was ${wt.state} already.` }
+    if (task.status === 'running' || task.status === 'queued') return { ok: false, error: `${this.accounts.get(task.to)?.name || 'The teammate'} is still working on it.` }
+    const r = await mergeWorktree(wt, `Merge ${wt.branch}: ${task.title} (${task.id})`)
+    if (!r.ok) return { ok: false, error: r.error, conflicts: r.conflicts }
+    wt.state = 'merged'
+    wt.closedAt = Date.now()
+    wt.mergeSha = r.sha
+    this.commitTask(task)
+    await removeWorktree(wt, { merged: true })
+    this.worktreeTold(task, `You merged "${task.title}" (${wt.branch}) into ${wt.base}.`)
+    return { ok: true }
+  }
+
+  async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
+    const task = this.worktreeTask(chatId, taskId)
+    const words = String(feedback || '').trim()
+    if (!task) return { ok: false, error: 'That task has no worktree.' }
+    if (!words) return { ok: false, error: 'Say what should change.' }
+    if (task.worktree.state !== 'active') return { ok: false, error: `It was ${task.worktree.state} already.` }
+    if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'It is being worked on already.' }
+    task.worktree.rounds = (task.worktree.rounds || 0) + 1
+    this.setTask(task, 'queued')
+    this.worktreeTold(task, `You sent "${task.title}" back to ${this.accounts.get(task.to)?.name || 'its teammate'} with changes to make.`)
+    this.begin(task, `The user reviewed your work in the worktree and asks for changes:\n${words}\nMake them in the same worktree, on the same branch, commit them, and report again.`)
+    return { ok: true }
+  }
+
+  async worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }> {
+    const task = this.worktreeTask(chatId, taskId)
+    if (!task) return { ok: false, error: 'That task has no worktree.' }
+    if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
+    if (task.worktree.state !== 'active') return { ok: true }
+    const r = await removeWorktree(task.worktree)
+    if (!r.ok) return r
+    task.worktree.state = 'discarded'
+    task.worktree.closedAt = Date.now()
+    this.commitTask(task)
+    this.worktreeTold(task, `You discarded "${task.title}": its worktree and branch ${task.worktree.branch} are gone.`)
+    return { ok: true }
+  }
+
+  /** Worktrees no one will review: their task stopped or failed some days ago, or the folder is gone. */
+  private staleWorktrees(): Task[] {
+    const out: Task[] = []
+    for (const chatId of this.chats.keys()) {
+      for (const t of this.tasksOf(chatId)) {
+        const wt = t.worktree
+        if (wt?.state !== 'active' || t.status === 'running' || t.status === 'queued') continue
+        const ended = t.status === 'failed' || t.status === 'cancelled' || t.status === 'interrupted'
+        if (!fs.existsSync(wt.path) || (ended && Date.now() - (t.finishedAt || wt.createdAt) > STALE_MS)) out.push(t)
+      }
+    }
+    return out
+  }
+
+  async worktreeSummary(): Promise<{ waiting: number; stale: number; freeGb: number | null }> {
+    let waiting = 0
+    let at = ''
+    for (const chatId of this.chats.keys()) {
+      for (const t of this.tasksOf(chatId)) {
+        if (t.worktree?.state !== 'active') continue
+        at ||= t.worktree.path
+        if (t.status === 'done') waiting++
+      }
+    }
+    return { waiting, stale: this.staleWorktrees().length, freeGb: freeGb(at || this.settings.worktreeRoot || this.dataDir) }
+  }
+
+  async worktreeCleanup(): Promise<number> {
+    let n = 0
+    for (const t of this.staleWorktrees()) {
+      if ((await removeWorktree(t.worktree!)).ok) {
+        t.worktree!.state = 'discarded'
+        t.worktree!.closedAt = Date.now()
+        this.commitTask(t)
+        n++
+      }
+    }
+    return n
   }
 
   async fileDiff(chatId: string, rel: string): Promise<string> {
@@ -5368,8 +5773,11 @@ export class Hub implements SessionHost {
       this.saveChats.flush()
     }
     scrubFiles(this.dataDir, gone)
-    this.history.tidy(Number.MAX_SAFE_INTEGER)
     this.writeTeamMemory()
+    // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
+    // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.
+    this.history.reset()
+    this.vault?.purge()
   }
 
   undoMemory(id: string): MemoryNote | null {
@@ -5392,41 +5800,27 @@ export class Hub implements SessionHost {
     return this.reviewer.run(chatId, { force: true })
   }
 
+  /**
+   * The search box: chats whose title has every word, and the messages that have them (up to three
+   * a chat). The messages come from the chat index, so no transcript is read for a search.
+   */
   async search(query: string, excludeChatId?: string): Promise<SearchHit[]> {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     if (!terms.length) return []
     const hits: (SearchHit & { score: number })[] = []
-    let n = 0
-    for (const chat of [...this.chats.values()]) {
+    for (const chat of this.chats.values()) {
       if (chat.id === excludeChatId) continue
-      if (++n % 4 === 0) await new Promise((r) => setImmediate(r))
       const title = chat.title.toLowerCase()
-      if (terms.every((t) => title.includes(t))) {
-        hits.push({ chatId: chat.id, title: chat.title, snippet: chat.snippet || '', ts: chat.updatedAt, score: 10 })
-      }
-      const dir = path.join(this.dataDir, 'chats', chat.id)
-      let files: string[] = []
-      try {
-        files = (await fs.promises.readdir(dir)).filter((f) => f.endsWith('.json') && f !== 'tasks.json')
-      } catch {
-        continue
-      }
-      let found = 0
-      for (const f of files) {
-        const accountId = f.replace(/\.json$/, '')
-        const live = this.sessions.get(`${chat.id}:${accountId}`)
-        const items = live ? live.items : await this.readTranscript(path.join(dir, f))
-        for (const it of items) {
-          if (found >= 3) break
-          if (it.kind !== 'user' && it.kind !== 'assistant') continue
-          const lower = it.text.toLowerCase()
-          if (!terms.every((t) => lower.includes(t))) continue
-          const at = Math.max(0, lower.indexOf(terms[0]) - 60)
-          const snippet = (at > 0 ? '…' : '') + it.text.slice(at, at + 200).replace(/\s+/g, ' ').trim() + (it.text.length > at + 200 ? '…' : '')
-          hits.push({ chatId: chat.id, title: chat.title, accountId, snippet, ts: it.ts, score: it.kind === 'user' ? 3 : 2 })
-          found++
-        }
-      }
+      if (terms.every((t) => title.includes(t))) hits.push({ chatId: chat.id, title: chat.title, snippet: chat.snippet || '', ts: chat.updatedAt, score: 10 })
+    }
+    const first = terms[0]
+    for (const m of await this.history.find(query, { exclude: excludeChatId })) {
+      const chat = this.chats.get(m.chatId)
+      if (!chat) continue
+      const lower = m.text.toLowerCase()
+      const at = Math.max(0, lower.indexOf(first) - 60)
+      const snippet = (at > 0 ? '…' : '') + m.text.slice(at, at + 200).replace(/\s+/g, ' ').trim() + (m.text.length > at + 200 ? '…' : '')
+      hits.push({ chatId: chat.id, title: chat.title, accountId: m.accountId, snippet, ts: m.ts, score: m.user ? 3 : 2 })
     }
     return hits
       .sort((a, b) => b.score - a.score || b.ts - a.ts)
@@ -5435,6 +5829,7 @@ export class Hub implements SessionHost {
   }
 
   async dispose(): Promise<void> {
+    await this.operator.dispose()
     this.auto.dispose()
     this.guard.dispose()
     this.reviewer.dispose()
@@ -5467,10 +5862,17 @@ export class Hub implements SessionHost {
     await this.tracer.flush().catch(() => undefined)
     for (const s of this.sessions.values()) s.dispose()
     this.hands.dispose()
-    this.vault?.dispose()
+    await this.vault?.close()
+    this.vault = null
+    await this.history.close()
     this.accounts.dispose()
     this.toolServer.stop()
     this.rooms.dispose()
     this.remote.dispose()
   }
+}
+
+/** A note count as the briefing gives it: rounded down to the hundred above 100, so it rarely changes. */
+export function roundNotes(n: number): number {
+  return n > 100 ? Math.floor(n / 100) * 100 : n
 }

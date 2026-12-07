@@ -5,6 +5,7 @@ import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/l
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { DemoBar } from './DemoBar'
 import { RoomsDialogs, SharedBadge, openShare } from './rooms/Rooms'
+import { useOperatorErrand } from './operator/state'
 
 export function TitleBar() {
   const collapsed = useStore((s) => s.settings.sidebarCollapsed)
@@ -21,6 +22,8 @@ export function TitleBar() {
   const working = useStore((s) => workingIn(s, s.chatId))
   const onScreen = useStore((s) => (s.chatId ? Object.values(s.screens).filter((sc) => sc.chatId === s.chatId && sc.active).length : 0))
   const hands = useStore((s) => s.env.canBrowse || s.env.canControl)
+  // The Operator's browser is a screen in Live too, whatever this build can drive itself.
+  const operatorHere = !!useOperatorErrand(useStore((s) => s.chatId))
   const inChat = view === 'chat' || view === 'flow' || view === 'team' || view === 'live'
   const agentCount = chat?.agents?.filter((a) => !a.spawned?.gone).length || 0
   // The same count as the strip, the network and the Inspector: everyone in the chat who has not been
@@ -52,7 +55,7 @@ export function TitleBar() {
 
       <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5">
         {view === 'memory' || view === 'library' || view === 'now' ? (
-          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Knowledge' : view === 'library' ? 'Library' : 'Mission control'}</span>
+          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : 'Mission control'}</span>
         ) : chat ? (
           <>
             {renaming ? (
@@ -170,7 +173,7 @@ export function TitleBar() {
             { value: 'chat', label: 'Chat' },
             { value: 'flow', label: 'Team', badge: agentCount ? teamSize : undefined },
             { value: 'team', label: 'Side by side' },
-            ...(hands
+            ...(hands || operatorHere
               ? [
                   {
                     value: 'live' as View,

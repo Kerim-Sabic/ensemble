@@ -208,11 +208,42 @@ function makeHub(): Hub {
   })
 }
 let hub = makeHub()
+// A waiter is looked at again whenever the main hub says something, and also every 50 ms: a hub of
+// a check's own (freshHub) and work that is no hub's at all (a transfer, the Operator's engine) emit
+// nothing here, and a wait on them used to pass only while the main hub happened to be talking.
 const until = (what: string, test: () => boolean, ms = 60_000): Promise<void> =>
   new Promise((resolve, reject) => {
     if (test()) return resolve()
-    const t = setTimeout(() => reject(new Error(`timed out waiting for: ${what}`)), ms)
-    waiters.push({ test, resolve: () => (clearTimeout(t), resolve()) })
+    const waiter = {
+      test,
+      resolve: (): void => {
+        clearTimeout(t)
+        clearInterval(poll)
+        resolve()
+      },
+    }
+    const drop = (): void => {
+      const i = waiters.indexOf(waiter)
+      if (i >= 0) waiters.splice(i, 1)
+    }
+    const t = setTimeout(() => {
+      clearInterval(poll)
+      drop()
+      reject(new Error(`timed out waiting for: ${what}`))
+    }, ms)
+    const poll = setInterval(() => {
+      let ok = false
+      try {
+        ok = test()
+      } catch {
+        ok = false
+      }
+      if (ok && waiters.includes(waiter)) {
+        drop()
+        waiter.resolve()
+      }
+    }, 50)
+    waiters.push(waiter)
   })
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 /** Whoever leads a Go crazy region: the holder of its "Region: <name>" task (the latest one in the chat). */

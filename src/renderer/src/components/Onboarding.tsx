@@ -17,7 +17,9 @@ import { SignInPanel } from './Accounts'
 
 type Step = 'connect' | 'task'
 
-const PROVIDERS: Record<Provider, { name: string; blurb: string; accent: 'clay' | 'green' }> = {
+const PROVIDERS: Record<Provider, { name: string; blurb: string; accent: 'clay' | 'green' | 'blue' }> = {
+  // Never offered at first run: the Operator is turned on later, in Settings › Operator.
+  operator: { name: 'Operator', blurb: 'Runs errands on the web with a computer and browser of its own.', accent: 'blue' },
   claude: { name: 'Claude', blurb: 'Plans, builds and checks the work. Uses your Claude Pro or Max plan.', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Plans, builds and checks the work too, and draws images. Uses your ChatGPT plan.', accent: 'green' },
 }
