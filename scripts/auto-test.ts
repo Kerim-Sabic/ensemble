@@ -1167,7 +1167,12 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     await until('the follow-up and the regions', () => idle(few) && rows(few).some((i) => i.kind === 'assistant' && /both judging rounds/.test(i.text)), 120_000)
     const nudges = rows(few).filter((i) => i.kind === 'notice' && /asked once to start the regions/.test(i.text))
     same('a Go crazy lead that starts 2 gets exactly one follow-up', nudges.length, 1)
-    check('and then starts the regions', (few.agents || []).filter((a) => a.spawned?.depth === 1).length >= 3 && (few.agents || []).length >= CRAZY_FLOOR, `${(few.agents || []).length} agents, by depth ${JSON.stringify((few.agents || []).reduce<Record<string, number>>((n, a) => ((n[String(a.spawned?.depth)] = (n[String(a.spawned?.depth)] || 0) + 1), n), {}))}`)
+    // A region is led by a teammate that had room (it then starts its own agents, at depth 2) or, when no teammate
+    // was free, by an agent the lead starts (depth 1). How many teammates are free here varies from run to run
+    // (it failed on one CI system and passed on the other, then the reverse), so the regions are counted by
+    // their tasks, whoever leads them.
+    const regionTasks = hub.tasksOf(few.id).filter((t) => /^Region: /.test(t.title))
+    check('and then starts the regions', regionTasks.length >= 3 && (few.agents || []).length >= CRAZY_FLOOR, `${regionTasks.length} regions (${regionTasks.map((t) => t.title.slice(8)).join(', ')}), ${(few.agents || []).length} agents, by depth ${JSON.stringify((few.agents || []).reduce<Record<string, number>>((n, a) => ((n[String(a.spawned?.depth)] = (n[String(a.spawned?.depth)] || 0) + 1), n), {}))}`)
 
     const thanks = hub.createChat({ cwd: work })
     hub.setUltra(thanks.id, true)
