@@ -5334,6 +5334,11 @@ export class Hub implements SessionHost {
     this.hands.watch(key, on, full)
   }
 
+  /** The window's page was reloaded or died: its viewers are gone with it (see Hands.viewersGone). */
+  screenViewersGone(): void {
+    this.hands.viewersGone()
+  }
+
   screenInput(chatId: string, accountId: string, input: ScreenInput): void {
     this.hands.input(chatId, accountId, input)
   }

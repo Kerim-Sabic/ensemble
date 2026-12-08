@@ -73,6 +73,8 @@ export class Hands {
   constructor(
     private host: HandsHost,
     private drivers: HandsDrivers,
+    /** How long an unused browser stays open (a parameter so a check need not wait for it). */
+    private idleMs = BROWSER_IDLE_MS,
   ) {}
 
   get canBrowse(): boolean {
@@ -156,7 +158,7 @@ export class Hands {
       // A browser nobody has used for a while is closed to free its memory.
       if (!scr.state.active && scr.watchers === 0 && scr.full === 0) scr.surface?.close()
       else this.touch(scr)
-    }, BROWSER_IDLE_MS)
+    }, this.idleMs)
   }
 
   private pageText(snap: PageSnapshot, lead: string): string {
@@ -725,6 +727,22 @@ export class Hands {
     else scr.watchers = Math.max(0, scr.watchers + (on ? 1 : -1))
     scr.surface?.watch(levelOf(scr))
     if (scr.state.kind === 'desktop') this.stream()
+  }
+
+  /**
+   * The window's page was reloaded or died: every viewer it had is gone, and none of them could say so (a page
+   * that is gone runs no cleanup). Their count is cleared, or a browser would be held open for good by viewers
+   * that no longer exist: an unused browser closes only while nobody is counted as watching it. Pages that mount
+   * again after the reload count themselves in again.
+   */
+  viewersGone(): void {
+    for (const scr of this.screens.values()) {
+      if (scr.watchers === 0 && scr.full === 0) continue
+      scr.watchers = 0
+      scr.full = 0
+      scr.surface?.watch(0)
+      if (scr.state.kind === 'desktop') this.stream()
+    }
   }
 
   /** Sends the current picture of a screen again, for a viewer that missed the last one. */

@@ -36,6 +36,7 @@ import cortexImport from './cortex-import'
 import worktrees from './worktrees'
 import operatorShell from './operator-shell'
 import operatorComputer from './operator-computer'
+import browserclose from './browserclose'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -73,5 +74,6 @@ export const CHECKS: [string, Checks][] = [
   ['each coding task in its own worktree', worktrees],
   ['the Operator as a teammate: errands, approvals in the Inbox, Live, Settings (OpShell)', operatorShell],
   ['the Operator’s own computer: setup, cancel, remove, what the engine is handed (fake PC)', operatorComputer],
+  ['the agents’ browsers close when unused (idle, viewers, a reloaded page)', browserclose],
 
 ]

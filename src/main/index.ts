@@ -276,7 +276,13 @@ function createWindow(): void {
     setTimeout(() => win && !win.isDestroyed() && win.webContents.reload(), 400)
   }
   win.webContents.on('render-process-gone', (_e, d) => {
+    hub?.screenViewersGone()
     if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason})`)
+  })
+  // A page that is replaced (reload, a crash that was reloaded) runs no cleanup, so the viewers it had of the
+  // agents' browsers were never taken off: without this, those browsers are never closed when unused.
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) hub?.screenViewersGone()
   })
   let hung: NodeJS.Timeout | null = null
   win.on('unresponsive', () => {
