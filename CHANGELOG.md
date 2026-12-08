@@ -2,6 +2,12 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.0.1 (2026-12-08)
+
+### Fixed
+
+- **A browser the team opened could stay open until you quit Ensemble.** An agent's browser closes by itself after 20 minutes unused, but not while someone is watching it. If the window reloaded or its page crashed (Ensemble reloads it by itself after a crash) while a live tile was showing the browser, the tile could never say it was gone, so the browser counted as watched for good and was never closed. The viewers are now cleared when the page reloads or dies, and tiles that come back count themselves in again.
+
 ## 5.0.0 (2026-12-08)
 
 ### New
