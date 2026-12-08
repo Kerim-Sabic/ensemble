@@ -56,6 +56,7 @@ import { Failover } from './failover'
 import { describeTool } from '@shared/tools'
 import { handoverLine } from '@shared/failover'
 import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
+import { resetsForRoster } from '@shared/resets'
 import { familyOf, kindLabel, kindOf, Learning, type Verdict } from './learning'
 import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
@@ -4845,6 +4846,8 @@ export class Hub implements SessionHost {
         if (!a.spawned) {
           const budget = budgetLine(budgetOf(this.accounts.usage.get(a.id)))
           if (budget) status += ` · ${budget}`
+          const resets = resetsForRoster(this.accounts.usage.get(a.id)?.resets)
+          if (resets) status += ` · ${resets}`
           if (!until && this.accounts.supply(a.id).state === 'low') status += ' · close to its usage limit: give it only small work, the app moves work off it when it runs out'
         }
       }

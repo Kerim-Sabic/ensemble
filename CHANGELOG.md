@@ -2,6 +2,12 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.1.0 (2026-12-08)
+
+### New
+
+- **See the limit resets your accounts hold.** ChatGPT and Claude give out free resets that restore an allowance when you choose, instead of waiting for its refill. Ensemble now shows them. For each ChatGPT account: how many resets it holds, what each restores, when it expires, and whether it is worth using now (ChatGPT only accepts one once more than 20% of a window is used). They appear in Mission control › Usage (a new "Resets you can use" card for every account), in each account's own settings under its allowance, and in the account's hover card in the team list. The lead sees them too, so it can tell you when one is about to expire. Claude does not share its resets with apps like Ensemble, so Claude accounts say that and link to the page where they are listed (claude.ai, Settings, Usage).
+
 ## 5.0.1 (2026-12-08)
 
 ### Fixed

@@ -8,6 +8,7 @@ import { leadOf, useAccounts, useLiveByChat, useStore, useWorkByAccount, useWork
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from './ui'
 import { BudgetMeter, Orb, OrbStack } from './Orb'
+import { resetsTip } from './Resets'
 import { UltraGlyph } from './ultra/Ultra'
 import { InboxButton } from './watches/InboxView'
 import { rendered } from '@/lib/perf'
@@ -613,6 +614,12 @@ function TeamDock() {
                 {line('This session', budget.session)}
                 {line('This week', budget.weekly)}
                 {budget.top && line(budget.top.label, budget.top)}
+                {resetsTip(u) && (
+                  <span className="flex items-baseline justify-between gap-4">
+                    <span>Resets</span>
+                    <span className="opacity-80">{resetsTip(u)}</span>
+                  </span>
+                )}
                 {advice && <span className="mt-1 block border-t border-white/15 pt-1 font-normal whitespace-normal opacity-80">{advice.why}.</span>}
               </span>
             }

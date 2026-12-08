@@ -6,6 +6,7 @@ import { leadOf, useStore } from '@/store'
 import { ACCENT, accentVars, api, cn, tildify, until } from '@/lib/util'
 import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputClass } from './ui'
 import { Orb, UsageBar } from './Orb'
+import { AccountResets } from './Resets'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
   // Not added here: the Operator is turned on in Settings › Operator.
@@ -377,6 +378,7 @@ export function AccountSheet() {
                       sub={sc.resetsAt && sc.resetsAt > Date.now() ? `refills in ${until(sc.resetsAt)}` : undefined}
                     />
                   ))}
+                  <AccountResets account={account} usage={usage} />
                   {advice && (
                     <div className="flex items-start gap-2 rounded-[9px] bg-surface-2 px-2.5 py-2 text-[12px] leading-snug text-ink-2">
                       <Sparkles className="mt-px size-3.5 shrink-0 text-ink-3" strokeWidth={1.9} />

@@ -93,11 +93,32 @@ export interface UsageWindow {
   status?: 'allowed' | 'allowed_warning' | 'rejected'
 }
 
+/** A limit reset an account holds and can use when it chooses (not the refill the clock brings). */
+export interface LimitReset {
+  /** What it restores, in the provider's words: "Full reset (Weekly + 5 hr)". */
+  label: string
+  count: number
+  /** epoch ms; null when it does not expire. */
+  expiresAt: number | null
+}
+
+/**
+ * The resets an account holds. 'listed' has the items (possibly none); 'not-reported' means the provider does
+ * not tell apps like this one, so the person has to look (`where`). See src/shared/resets.ts.
+ */
+export interface AccountResets {
+  state: 'listed' | 'not-reported'
+  items: LimitReset[]
+  total: number
+  where?: string
+}
+
 export interface AccountUsage {
   accountId: string
   session?: UsageWindow
   weekly?: UsageWindow
   scoped?: { label: string; utilization: number; resetsAt: number | null }[]
+  resets?: AccountResets
   updatedAt: number
   /** Where the account stands, worked out by the app from the windows above (see shared/failover.ts). */
   supply?: Supply

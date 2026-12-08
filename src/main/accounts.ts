@@ -17,6 +17,7 @@ import {
   type Supply,
 } from '@shared/types'
 import { supplyNow, supplyOf } from '@shared/failover'
+import { claudeResets } from '@shared/resets'
 import { exists, readJson, slugify, writeJson } from './util'
 import { claudeEnv, probeClaude } from './providers/claude'
 import { codexEnv, codexLoginStatus, codexOwnModel } from './providers/codex'
@@ -397,6 +398,8 @@ export class AccountManager {
       session: partial.session ?? prev?.session,
       weekly: partial.weekly ?? prev?.weekly,
       scoped: partial.scoped ?? prev?.scoped,
+      // Resets come with ChatGPT's allowance read; Claude does not report them to apps like this one.
+      resets: partial.resets ?? prev?.resets ?? (this.get(accountId)?.provider === 'claude' ? claudeResets() : undefined),
       updatedAt: Date.now(),
     }
     next.supply = supplyOf(next, prev?.supply)
@@ -459,6 +462,8 @@ export class AccountManager {
           session: { utilization: 0.08 + (seed % 0.5), resetsAt: Date.now() + 2.6 * h },
           weekly: fixed ? { utilization: fixed[0], resetsAt: Date.now() + fixed[1] * h } : { utilization: 0.2 + ((seed * 1.7) % 0.6), resetsAt: Date.now() + 84 * h },
           scoped: a.provider === 'claude' ? [{ label: 'Fable', utilization: fixed ? fixed[2] : 0.12 + (seed % 0.3), resetsAt: Date.now() + (fixed ? fixed[1] : 84) * h }] : undefined,
+          // A ChatGPT account holding one free reset, as the real ones do; Claude accounts say they are not reported.
+          resets: a.provider === 'chatgpt' ? { state: 'listed', items: [{ label: 'Full reset (Weekly + 5 hr)', count: 1, expiresAt: Date.now() + 17 * 24 * h }], total: 1 } : undefined,
         })
       }
       return

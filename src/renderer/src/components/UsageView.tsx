@@ -11,6 +11,7 @@ import { Button, inputClass, Segmented } from './ui'
 import { Chart } from './iui/Chart'
 import { Stats } from './iui/Bits'
 import { Card } from './iui/kit'
+import { ResetsCard } from './Resets'
 
 type Days = 7 | 30 | 90
 const DAYS_KEY = 'ensemble.usage.days'
@@ -259,6 +260,8 @@ export function UsageView() {
           </ul>
         </Card>
       </div>
+
+      <ResetsCard />
 
       <Card title="Most expensive tasks">
         {report.tasks.length ? (

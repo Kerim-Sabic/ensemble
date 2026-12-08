@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import type { AccountUsage, ModelOption, UsageWindow } from '@shared/types'
+import { resetsFromCodex } from '@shared/resets'
 import { codexEnv } from './codex'
 
 export interface CodexProbe {
@@ -109,17 +110,22 @@ export function probeCodex(executable: string, configDir: string | null, what: '
         child.stdin?.write(`${JSON.stringify({ method: 'initialized' })}\n`)
         const out: CodexProbe = { models: [], usage: null }
         const jobs: Promise<void>[] = [
-          call<{ rateLimits?: RateLimits }>('account/rateLimits/read').then(
+          call<{ rateLimits?: RateLimits; rateLimitResetCredits?: unknown }>('account/rateLimits/read').then(
             (r) => {
               const rl = r.rateLimits
-              if (!rl) return
+              // The resets the account holds come back with the allowance; none of this costs usage.
+              const resets = resetsFromCodex(r.rateLimitResetCredits)
+              if (!rl) {
+                if (resets) out.usage = { resets }
+                return
+              }
               const reached = !!rl.rateLimitReachedType
               // The shorter window is the "session"; the longer one is the week.
               const wins = [rl.primary, rl.secondary].filter((w): w is RateWindow => !!w)
               const short = wins.find((w) => (w.windowDurationMins ?? 0) <= 24 * 60)
               const long = wins.find((w) => (w.windowDurationMins ?? 0) > 24 * 60)
-              const usage = { session: win(short, reached), weekly: win(long, reached) }
-              if (usage.session || usage.weekly) out.usage = usage
+              const usage = { session: win(short, reached), weekly: win(long, reached), ...(resets ? { resets } : {}) }
+              if (usage.session || usage.weekly || usage.resets) out.usage = usage
               if (rl.planType && !out.plan) out.plan = PLAN[rl.planType]
             },
             () => undefined,
