@@ -40,6 +40,17 @@ export interface Tuning {
   wireTop: number
   /** The weakest wiring (0 to 1) that passes anything on. */
   wireMin: number
+  /** How many of the best results the reranker reads and reorders (when a reranker is set). 0 turns it off. */
+  rerankTop: number
+  /** The reranker's weight against the first-stage order in the rank fusion that blends them. */
+  rerankWeight: number
+  /** The k of that fusion. */
+  rerankK: number
+  /**
+   * context(): a passage the reranker scores this far below the best one is left out, however much budget is
+   * left, so a question about one thing is not padded with passages about others. Infinity keeps everything.
+   */
+  contextGap: number
 }
 
 export const DEFAULT_TUNING: Tuning = {
@@ -60,6 +71,13 @@ export const DEFAULT_TUNING: Tuning = {
   wire: 0.25,
   wireTop: 5,
   wireMin: 0.7,
+  // Chosen on the train split (README, "Reranking"): weight 1 beat 0.5 and 2 on recall@5 and MRR.
+  rerankTop: 10,
+  rerankWeight: 1,
+  rerankK: 20,
+  // Gap 11 kept a target passage in 0.91 of the real eval (0.92 with no floor) and 0.96 of the agent eval with
+  // 15% and 45% fewer tokens; 7 cut tokens further but lost targets on the real eval (README, "Context").
+  contextGap: 11,
 }
 
 /**

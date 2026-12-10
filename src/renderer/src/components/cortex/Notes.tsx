@@ -6,6 +6,7 @@ import { useStore } from '@/store'
 import { Button, IconButton, Kbd, Segmented, Spinner } from '../ui'
 import { useCortex } from './cortexStore'
 import { Rendered, assetUrl, slug } from './Reader'
+import { splitTarget } from './readerText'
 import { niceTitle } from './plain'
 import { PeekCard } from './Peek'
 import { EditorSlot } from './EditorSlot'
@@ -124,13 +125,41 @@ export function Notes({ info }: { info: CortexLibraryInfo }) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
+  // A [[link]] opens exactly the note it names (the way Obsidian resolves it), and lands on its #heading. A link to a
+  // note that does not exist yet opens the switcher with the name filled in, so Enter makes it.
   const onNote = useCallback(
     (target: string): void => {
-      void api.cortexSearch(target, { limit: 1 }).then((h) => (h[0] ? open(h[0].path) : toast(`There is no note called ${target} yet.`, 'info')))
+      const { name, heading } = splitTarget(target)
+      if (!name) {
+        if (heading) scroller.current?.querySelector(`#${CSS.escape(slug(heading))}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        return
+      }
+      void api.cortexRead(name).then((n) => {
+        if (n) {
+          useCortex.setState({ heading })
+          open(n.path)
+        } else {
+          toast(`There is no note called ${name.split('/').pop()} yet. Press Enter to make it.`, 'info')
+          useCortex.getState().setSwitcher({ mode: 'notes', query: name.split('/').pop(), make: true })
+        }
+      }, () => toast('That note could not be opened.', 'error'))
     },
     [open, toast],
   )
   const jump = (id: string): void => scroller.current?.querySelector(`#${CSS.escape(id)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
+  // A heading to land on, from a [[note#heading]] link.
+  const heading = useCortex((s) => s.heading)
+  useEffect(() => {
+    if (!heading || !note || edit || note.path !== notePath) return
+    const t = setTimeout(() => {
+      const h = note.outline.find((o) => o.text.toLowerCase() === heading.toLowerCase()) || note.outline.find((o) => slug(o.text) === slug(heading))
+      if (h) jump(slug(h.text))
+      useCortex.setState({ heading: null })
+    }, 80)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [heading, note])
 
   // A line to land on (from review or search).
   useEffect(() => {

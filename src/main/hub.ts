@@ -41,8 +41,7 @@ import {
   type VaultInfo,
   type SetupStatus,
   type VaultNote,
-  type WorktreeReview,
-} from '@shared/types'
+  type WorktreeReview, baseOf } from '@shared/types'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { DONE_WHEN, ghProof } from '@shared/github'
@@ -96,9 +95,10 @@ import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { createWorktree, diffOf, freeGb, mergeWorktree, removeWorktree, reviewWorktree, STALE_MS } from './worktrees'
-import { addUsage, costDelta, nextBase, usageLine, type TurnUsage } from '@shared/usage'
+import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } from '@shared/usage'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
+import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
@@ -392,12 +392,26 @@ export class Hub implements SessionHost {
 
   readonly dataDir: string
   private ledger: UsageLedger
+  /** What everything cost: the ledger and the earlier history, priced (the usage page's spend report). */
+  readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
   readonly operator: OperatorService
 
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
     this.ledger = new UsageLedger(this.dataDir)
+    // What everything cost (src/main/spend.ts). The demo team reads nobody's session files: it gets invented history.
+    this.spend = new Spend({
+      dataDir: this.dataDir,
+      ledger: () => this.ledger.read(400),
+      accounts: () => [
+        ...this.accounts.accounts.map((a) => ({ id: a.id, name: a.name, provider: a.provider, plan: this.accounts.statuses.get(a.id)?.plan, configDir: a.configDir })),
+        ...[...this.chats.values()].flatMap((c) => (c.agents || []).map((a) => ({ id: a.id, name: a.name, provider: a.provider, base: baseOf(a) }))),
+      ],
+      planPrices: () => this.settings.planPrices,
+      home: host.demo ? null : os.homedir(),
+      demoHistory: host.demo ? () => demoSpendHistory(this.accounts.accounts.map((a) => ({ id: a.id, provider: a.provider }))) : undefined,
+    })
     this.operator = new OperatorService({
       engine: host.operator?.engine ?? createDemoOperatorEngine(),
       computer: host.operator ? host.operator.computer : createDemoComputer(),
@@ -1744,7 +1758,8 @@ export class Hub implements SessionHost {
     // A new conversation id is a conversation that starts here, so its running cost starts at 0. A
     // fork carries the cost its copied transcript saved, which is not known, so it starts unknown.
     const forked = !!chat.sessions[session.account.id]?.fork
-    chat.sessions[session.account.id] = { providerSessionId: id, brief: this.briefs.get(session.key), costBase: forked ? undefined : 0 }
+    // The same goes for a running token total (Codex): a conversation that starts here starts at nothing.
+    chat.sessions[session.account.id] = { providerSessionId: id, brief: this.briefs.get(session.key), costBase: forked ? undefined : 0, usageBase: forked ? undefined : { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 } }
     this.saveChats()
   }
 
@@ -1809,7 +1824,16 @@ export class Hub implements SessionHost {
     const entry = session.chat.sessions[session.account.id]
     const usd = costDelta(ev.costTotal, entry?.costBase)
     if (entry && typeof ev.costTotal === 'number') entry.costBase = nextBase(ev.costTotal, entry.costBase)
+    // A provider that reports the conversation's running total (Codex): the turn's own usage is what was added since the
+    // total kept from the turn before. With no total kept (a conversation from before this was recorded) it cannot be told.
+    if (ev.usage && ev.usageRunning) {
+      const own = usageDelta(ev.usage, entry?.usageBase)
+      if (entry) entry.usageBase = { ...ev.usage }
+      if (own) ev.tokens = own.output || undefined
+      return own ? { ...own, usd } : undefined
+    }
     if (ev.usage) return { ...ev.usage, usd }
+
     return usd !== undefined ? { input: 0, cacheWrite: 0, cacheRead: 0, output: ev.tokens || 0, usd } : undefined
   }
 
@@ -3487,7 +3511,8 @@ export class Hub implements SessionHost {
       chat.usage = addUsage(chat.usage, ev.usage)
       const owner = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
       if (owner) owner.usage = addUsage(owner.usage, ev.usage)
-      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage })
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}) })
+
       this.saveChats()
     }
     // The task's tool steps over all its turns, for its step limit.
@@ -5296,6 +5321,16 @@ export class Hub implements SessionHost {
     const vault = this.vault?.exists ? this.vault : null
     if (vault) {
       tools.push(
+        {
+          name: 'vault_context',
+          description: `Get the passages of ${vault.name}, the user's knowledge vault, that answer a question, within a token budget: the parts that matter, not whole notes, best first, each with its path and lines. Use it first, before answering, planning or researching anything the vault may cover, and before reading whole notes. Then read a note from the line shown when you need more.`,
+          schema: {
+            question: z.string().describe('The question, or what you are about to do, in plain words'),
+            budget: z.number().optional().describe('How many tokens of passages to return (default 2000, at most 12000)'),
+            folder: z.string().optional().describe('Only notes under this folder of the vault, for example Projects'),
+          },
+          run: async (a) => vault.contextText(a),
+        },
         {
           name: 'vault_search',
           description: `Search ${vault.name}, the user's knowledge vault, for notes on a topic. It matches by meaning as well as by words, so a plain question works. Returns the best matches with their paths, the heading and line of the matching part, and a line of context. Look here before researching or building something: the answer, or an earlier decision, may already be written down.`,

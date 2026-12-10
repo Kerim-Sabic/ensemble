@@ -9,7 +9,7 @@ import { Indexer, isNotePath } from './indexer'
 import { baseOf, chunkContext, noExt, normPath } from './parse'
 import { DEFAULT_TUNING, Ranker, decompose, denseAsRanked, fuse, matchExpr, snippet, type Ranked, type Tuning } from './search'
 import { DEFAULT_CONFIG, openDb, type Db } from './store'
-import { hashBytes, queryTerms } from './text'
+import { hashBytes, plain as plainText, queryTerms } from './text'
 import {
   ConflictError,
   type ChangeEvent,
@@ -26,6 +26,9 @@ import {
   type WriteResult,
 } from './types'
 import { VectorIndex } from './vectors'
+import { blend, createReranker, DEFAULT_RERANKER, rerankable, type Reranker } from './rerank'
+import { packContext, tokensOf, type ContextOptions, type ContextPassage, type ContextResult } from './context'
+export { formatContext, type ContextOptions, type ContextPassage, type ContextResult } from './context'
 
 export interface OpenOptions {
   /**
@@ -62,6 +65,12 @@ export interface OpenOptions {
   scan?: boolean
   /** Passed to the built-in embedder: threads, download progress. */
   embedderOptions?: EmbedderOptions
+  /**
+   * A cross-encoder that reorders the best results (src/cortex/rerank.ts). Default: CORTEX_RERANKER, else the
+   * default reranker whenever a built-in embedding model is named (the app, the CLI, the MCP server), and none
+   * for an embedder object or none (tests). CORTEX_RERANKER=off turns it off. Model files live in modelDir.
+   */
+  reranker?: Reranker | string | false
 }
 
 /** The model used when none is named. Chosen on the eval; see README. */
@@ -95,6 +104,7 @@ export class Vault {
   private indexer: Indexer
   private ranker: Ranker
   private embedder: Embedder | null
+  private reranker: Reranker | null
   private vectors: VectorIndex | null
   private listeners = new Set<(e: ChangeEvent) => void>()
   private subscription: fs.FSWatcher | null = null
@@ -124,6 +134,9 @@ export class Vault {
     const e = opts.embedder ?? process.env.CORTEX_MODEL ?? DEFAULT_MODEL
     this.embedder = e === false || e === 'none' ? null : typeof e === 'string' ? createEmbedder(e, { cacheDir: opts.modelDir, ...opts.embedderOptions }) : e
     this.vectors = this.embedder ? new VectorIndex(this.db, this.embedder.id, this.embedder.dim) : null
+    const envR = process.env.CORTEX_RERANKER
+    const r = opts.reranker ?? (envR ? (envR === 'off' || envR === 'none' ? false : envR) : typeof e === 'string' && e !== 'none' ? DEFAULT_RERANKER : false)
+    this.reranker = r === false ? null : typeof r === 'string' ? createReranker(r, { cacheDir: opts.modelDir ?? opts.embedderOptions?.cacheDir, threads: opts.embedderOptions?.threads }) : r
     this.autoEmbed = !!opts.autoEmbed
     // A full pass at opening: the watcher only tells us about changes made while we are running,
     // and Windows can drop events.
@@ -152,6 +165,13 @@ export class Vault {
     if (this.closed) return
     if (!this.subscription) void this.follow()
     this.rescanEvery(rescanEveryMs)
+  }
+
+  /** Stops following the folder (another program keeps the index up to date now; see lease.ts). */
+  stopWatching(): void {
+    this.subscription?.close()
+    this.subscription = null
+    this.rescanEvery(0)
   }
 
   // ───────────── following the disk ─────────────
@@ -392,6 +412,8 @@ export class Vault {
   /** Loads the embedding model and the vectors now, so the first search is as fast as the rest. */
   async warm(): Promise<void> {
     if (this.embedder && this.semanticReady) await this.embedder.embedQuery('warm up')
+    // A reranker that cannot load (offline at the first start) leaves search as it was.
+    if (this.reranker && this.semanticReady) await this.reranker.warm().catch(() => undefined)
   }
 
   // ───────────── search ─────────────
@@ -403,14 +425,132 @@ export class Vault {
 
   async search(query: string, opts: SearchOptions = {}): Promise<Hit[]> {
     const mode = opts.mode ?? 'auto'
-    if (mode === 'lexical' || (mode === 'auto' && !this.semanticReady) || !queryTerms(query).length) return this.searchLexical(query, opts)
-    if (!this.embedder || !this.vectors || !this.semanticReady) throw new Error('Semantic search needs vectors: run "cortex index --embed" first.')
-    const parts = this.tuning.subWeight ? decompose(query) : []
-    // One batch of query vectors: the whole question and each part of it.
-    const vecs = new Map<string, Float32Array>()
-    for (const q of [query, ...parts]) vecs.set(q, await this.embedder.embedQuery(q))
-    return this.finish(query, this.listsFor(query, opts, vecs, mode === 'semantic' ? 'semantic' : 'both'), opts)
+    const want = Math.max(1, Math.min(opts.limit ?? 8, 50))
+    const top = this.tuning.rerankTop
+    const terms = queryTerms(query).length
+    const rr = this.reranker && top > 0 && terms && opts.rerank !== false && mode !== 'semantic' && rerankable(query) ? this.reranker : null
+    // Not loaded yet (the first search after starting): start loading, and answer now in the first-stage order.
+    if (rr && !rr.ready) rr.warm().catch(() => undefined)
+    const use = rr?.ready ? rr : null
+    const o = { ...opts, limit: use ? Math.max(want, top) : want }
+    let hits: Hit[]
+    if (mode === 'lexical' || (mode === 'auto' && !this.semanticReady) || !terms) hits = this.searchLexical(query, o)
+    else {
+      if (!this.embedder || !this.vectors || !this.semanticReady) throw new Error('Semantic search needs vectors: run "cortex index --embed" first.')
+      const parts = this.tuning.subWeight ? decompose(query) : []
+      // One batch of query vectors: the whole question and each part of it.
+      const vecs = new Map<string, Float32Array>()
+      for (const q of [query, ...parts]) vecs.set(q, await this.embedder.embedQuery(q))
+      hits = this.finish(query, this.listsFor(query, opts, vecs, mode === 'semantic' ? 'semantic' : 'both'), o)
+    }
+    return (use ? await this.rerank(use, query, hits, top) : hits).slice(0, want)
   }
+
+  /**
+   * The passages that answer a question, within a token budget, best first: the matching part of each of the
+   * best notes, and other parts of the very best notes that also carry the question's words. With the reranker
+   * loaded, it reads every candidate passage with the question too. Near-duplicates and overlaps are dropped and
+   * a long passage is cut to the lines that matter (context.ts). Each passage says its path, heading and lines.
+   */
+  async context(question: string, opts: ContextOptions = {}): Promise<ContextResult> {
+    const hits = await this.search(question, { limit: 15, folder: opts.folder })
+    if (!hits.length || !queryTerms(question).length) return { question, passages: [], tokens: 0, more: false }
+    this.chunksStmt ??= this.db.prepare<[string], { heading: string; line: number; text: string }>(
+      'select c.heading, c.line, c.text from chunks c join notes n on n.id = c.note_id where n.path = ? and length(c.text) > 0 order by c.ord',
+    )
+    const terms = queryTerms(question)
+    const share = (text: string): number => {
+      const low = plainText(text)
+      return terms.filter((t) => low.includes(t)).length / terms.length
+    }
+    const cands: ContextPassage[] = []
+    // A chunk is its paragraphs joined; the passage handed over is the note's own lines, found in the file, so
+    // its line numbers are exact and read(path, line) opens it there.
+    const files = new Map<string, string[] | null>()
+    const linesOf = (rel: string): string[] | null => {
+      if (!files.has(rel)) {
+        try {
+          files.set(rel, fs.readFileSync(path.join(this.root, rel), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/))
+        } catch {
+          files.set(rel, null)
+        }
+      }
+      return files.get(rel)!
+    }
+    const locate = (rel: string, c: { line: number; text: string }): { line: number; endLine: number; text: string } => {
+      const body = c.text.split('\n').map((l) => l.trim()).filter(Boolean)
+      const lines = linesOf(rel)
+      const fallback = { line: c.line, endLine: c.line + c.text.split('\n').length - 1, text: c.text }
+      if (!lines || !body.length) return fallback
+      const first = body[0].slice(0, 60)
+      const last = body[body.length - 1].slice(-60)
+      let s = Math.max(0, c.line - 1)
+      const stop = Math.min(lines.length, s + 400)
+      while (s < stop && !lines[s].includes(first)) s++
+      if (s >= stop) return fallback
+      let e = s
+      for (let i = s; i < Math.min(lines.length, s + body.length * 3 + 50); i++) if (lines[i].includes(last)) e = i
+      if (e - s + 1 < body.length) e = Math.min(lines.length - 1, s + body.length - 1)
+      return { line: s + 1, endLine: e + 1, text: lines.slice(s, e + 1).join('\n') }
+    }
+    const add = (h: Hit, c: { heading: string; line: number; text: string }, score: number): void => {
+      const at = locate(h.path, c)
+      cands.push({ path: h.path, title: h.title, heading: c.heading || undefined, ...at, score, tokens: tokensOf(at.text) })
+    }
+    hits.forEach((h, rank) => {
+      const chunks = this.chunksStmt!.all(h.path)
+      if (!chunks.length) return
+      const primary = chunks.find((c) => c.line === h.line) ?? chunks[0]
+      add(h, primary, 1 / (3 + rank))
+      if (rank >= 5) return
+      // Other parts of a top note that hold most of the question's words.
+      chunks
+        .filter((c) => c !== primary)
+        .map((c) => ({ c, s: share(c.text) }))
+        .filter((x) => x.s >= 0.5)
+        .sort((a, b) => b.s - a.s)
+        .slice(0, 2)
+        .forEach((x) => add(h, x.c, (0.5 * x.s) / (3 + rank)))
+    })
+    cands.sort((a, b) => b.score - a.score)
+    const rr = this.reranker?.ready && this.tuning.rerankTop > 0 && rerankable(question) ? this.reranker : null
+    if (rr && cands.length > 1) {
+      const head = cands.slice(0, 12)
+      try {
+        const scores = await rr.score(question, head.map((p) => `${p.title}${p.heading ? ` > ${p.heading}` : ''}\n${p.text}`))
+        const order = blend(scores, this.tuning.rerankWeight, this.tuning.rerankK)
+        // What the reranker finds far less relevant than the best passage stays out, and so does everything
+        // it did not read (ranked below the passages it read).
+        const best = Math.max(...scores)
+        const re = order.filter((i) => scores[i] >= best - this.tuning.contextGap).map((i, k) => ({ ...head[i], score: 1 / (1 + k) }))
+        cands.splice(0, cands.length, ...re)
+      } catch {
+        /* the first order stands */
+      }
+    }
+    return packContext(question, cands, opts)
+  }
+  private chunksStmt: { all(p: string): { heading: string; line: number; text: string }[] } | null = null
+
+  /** The reranker reads the question with each of the best `top` results' matching passage and reorders them. */
+  private async rerank(rr: Reranker, query: string, hits: Hit[], top: number): Promise<Hit[]> {
+    const head = hits.slice(0, top)
+    if (head.length < 2) return hits
+    this.passageStmt ??= this.db.prepare<[string, number], { text: string }>(
+      'select c.text from chunks c join notes n on n.id = c.note_id where n.path = ? and c.line = ? order by c.ord limit 1',
+    )
+    const passages = head.map((h) => `${h.title}${h.heading ? ` > ${h.heading}` : ''}
+${this.passageStmt!.get(h.path, h.line ?? 0)?.text ?? h.snippet}`)
+    let scores: number[]
+    try {
+      scores = await rr.score(query, passages)
+    } catch {
+      return hits
+    }
+    const order = blend(scores, this.tuning.rerankWeight, this.tuning.rerankK)
+    return [...order.map((i) => head[i]), ...hits.slice(top)]
+  }
+  private passageStmt: { get(p: string, line: number): { text: string } | undefined } | null = null
 
   /**
    * The ranked lists a query is made of: lexical lists, a dense list when vectors are given, and the

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { LedgerRow } from '@shared/usage-report'
+import { ownShare, type LedgerRow } from '@shared/usage-report'
 
 // One line per finished turn that reported usage: when, in which chat and task, who, which model, and what it used.
 // Append-only, so a turn that is recorded stays recorded when the chat or the task is deleted, and the usage page
@@ -38,11 +38,12 @@ export class UsageLedger {
       if (!line) continue
       try {
         const r = JSON.parse(line) as LedgerRow
-        if (typeof r.ts === 'number' && r.ts >= since && r.ts >= now - KEEP_MS && r.usage && typeof r.usage === 'object') out.push(r)
+        if (typeof r.ts === 'number' && r.ts >= now - KEEP_MS && r.usage && typeof r.usage === 'object') out.push(r)
       } catch {
         /* half a line from a crash */
       }
     }
-    return out
+    // Old lines of ChatGPT turns hold a running total; each is given its own share back before anything is cut off (ownShare).
+    return ownShare(out).filter((r) => r.ts >= since)
   }
 }

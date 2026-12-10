@@ -5,6 +5,7 @@ import type { Ctx } from './ctx'
 import { UsageLedger } from '../../src/main/ledger'
 import { addDays, changeWords, costWords, dayStart, defaultDays, monthForecast, taskUsageLine, tokensOf, trimChat, usageReport, type LedgerRow } from '../../src/shared/usage-report'
 import { emptyTotal } from '../../src/shared/usage'
+import spendChecks from './spendview'
 
 // Cost over time: the sums behind the usage page. All dates are local midnights, so the checks hold in any time zone.
 const NOW = new Date(2026, 11, 15, 12, 0).getTime()
@@ -135,4 +136,7 @@ export default async function checks(c: Ctx): Promise<void> {
   check('usage ledger: the app records each turn it counts', rowsNow.length > 0 && rowsNow.every((r) => r.chatId && r.accountId && r.account && r.ts > Date.now() - 86_400_000 * 2), String(rowsNow.length))
   check('usage ledger: it adds up to what the chats hold', Math.abs(ledgerUsd - chatsUsd) < 0.0001 && chatsUsd > 0, `${ledgerUsd} vs ${chatsUsd}`)
   check('usage ledger: turns of a task carry the task and its title', rowsNow.some((r) => r.taskId && r.task), JSON.stringify(rowsNow.slice(0, 2)))
+
+  // The Spend page (scripts/checks/spendview.ts).
+  await spendChecks(c)
 }

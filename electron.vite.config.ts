@@ -20,9 +20,11 @@ export default defineConfig({
     resolve: { alias: { '@shared': shared } },
     build: {
       externalizeDeps: true,
-      // Two programs: the app, and the thread that does Cortex's slow work (first scan of the notes,
-      // the embedding model, reading chat transcripts). src/main/vault.ts looks for the worker beside itself.
-      rollupOptions: { input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts') } },
+      // Three programs: the app, the thread that does Cortex's slow work (first scan of the notes,
+      // the embedding model, reading chat transcripts; src/main/vault.ts looks for it beside itself), and
+      // the Cortex MCP server that Claude Code and Claude Desktop start with Ensemble's own binary as
+      // Node (src/cortex/mcp-main.ts, out/main/cortex-mcp.js; src/main/cortex/connect.ts registers it).
+      rollupOptions: { input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
     },
   },
   preload: {

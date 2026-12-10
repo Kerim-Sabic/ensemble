@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from '@/lib/util'
-import { useStore } from '@/store'
 import { useCortex, folderOf } from './cortexStore'
+import { cleanName, createNote } from './noteActions'
 
 /** A small popover that names a new note and opens it for writing. */
 export function NewNote({ onClose }: { onClose(): void }) {
@@ -9,24 +8,17 @@ export function NewNote({ onClose }: { onClose(): void }) {
   const [busy, setBusy] = useState(false)
   const ref = useRef<HTMLInputElement>(null)
   const note = useCortex((s) => s.note)
-  const open = useCortex((s) => s.open)
-  const bump = useCortex((s) => s.bump)
-  const toast = useStore((s) => s.toast)
   const folder = note ? folderOf(note) : ''
 
   useEffect(() => ref.current?.focus(), [])
 
   const create = async (): Promise<void> => {
-    const clean = name.trim().replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').replace(/\.md$/i, '')
-    if (!clean || busy) return
+    if (!cleanName(name) || busy) return
     setBusy(true)
-    const rel = `${folder ? folder + '/' : ''}${clean}.md`
-    const r = await api.cortexSave(rel, `# ${clean}\n\n`, null).catch(() => null)
+    // Never overwrites: a note with that name already there is opened instead.
+    const p = await createNote(name, folder, null)
     setBusy(false)
-    if (!r || !r.ok) return toast('That note could not be created.', 'error')
-    bump()
-    open(rel, { edit: true })
-    onClose()
+    if (p) onClose()
   }
 
   return (

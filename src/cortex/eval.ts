@@ -107,7 +107,8 @@ export async function runEval(vault: Vault, file: EvalFile, opts: EvalOptions = 
   const repeats = opts.repeats ?? 5
   const ranked: Record<string, string[]> = {}
   const times: number[] = []
-  // Warm up: load the model and the vectors, fill the page cache.
+  // Warm up: load the models (embedding and reranker) and the vectors, fill the page cache.
+  await vault.warm()
   for (const q of queries.slice(0, 3)) await vault.search(q.query, { limit: 50, mode })
   for (const q of queries) {
     // Rankings are read 50 deep; time is measured the way an agent searches (10 results).

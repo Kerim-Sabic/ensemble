@@ -2,6 +2,27 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.3.0 (2026-12-10)
+
+### New
+
+- **See what everything cost, in dollars.** Mission control › Usage now answers "what has all of this cost?" for every account together and each one, every model and every kind of token: fresh input, cache writes, cache reads, output and reasoning. Dollars are the official API list prices of Anthropic and OpenAI, each with the page it came from and the day it was read, so you can see what the same work would cost on the API next to what your plans cost ("Your plans cost $X a month; the same work on the API would be $Y"). Edit a plan's price if yours differs. It goes back before Ensemble started recording: the session files Claude Code and Codex keep on this computer are read once, only read, and every request is counted once. A model with no list price shows its tokens and is never counted as $0. Export the rows as CSV, and set a monthly budget to be warned before the month passes it.
+- **Use Cortex in Claude Code.** Settings › Knowledge › "Use Cortex in Claude Code" connects your Cortex library to Claude Code (and to Claude Desktop, when it is installed), and it keeps working when Ensemble is closed. Claude gets the passages of your notes that answer a question within a token budget, search by words and meaning, reading, the links in and out of a note, related notes, recent changes and safe writing that refuses a note changed meanwhile, with instructions on when to use which. Before anything is written you see the exact entry and the file it goes in; the file is backed up first, and only Ensemble's own entry is ever added or removed.
+- **Search finds the right note more often.** A small ranking model on this computer reads the best ten results again with the question. On our test of 50 questions the right note is now in the top five for 91% of them (86% before), and for 90% of the questions asked in other words (75% before). On a second test of 40 questions an agent asks mid-task, 96%. It is fetched the first time search by meaning runs (about 23 MB); until it is there, and if it cannot be fetched, search works as before.
+- **Your agents get the passage, not the whole note.** A new `vault_context` tool hands an agent the parts of your notes that answer its question, with where each one is, in about 1,500 tokens where whole notes took about 22,000. The team is told to start there.
+- **Cortex works the way you are used to, and better.**
+  - **Ctrl+O opens any note** by a few letters of its name, shows recent notes first, then notes whose text has the words, and offers to make the note when there is none.
+  - **Ctrl+P lists every command** with its keys: today's note, new note from a template, pin, copy link, show in graph, Rewire, Diagnose and more.
+  - **Today's note and templates follow your Obsidian settings**, so the same folder, name format and template keep working.
+  - **Unlinked mentions:** notes that name this one without linking to it, each with a one-click Link and Undo.
+  - The side panel shows what a note links to, what links to it and what could, without repeats.
+
+### Fixed
+
+- **A [[link]] to a note that does not exist opened some other note.** Links now open exactly the note they name, at the heading they name, and a missing one offers to make it.
+- **Making a new note could overwrite one with the same name.** It no longer does.
+- **Diagnose's rewrite of a long note could drop its end.** The whole note is now sent, and a note too long to rewrite safely is refused.
+
 ## 5.2.0 (2026-12-10)
 
 ### New

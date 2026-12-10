@@ -11,6 +11,7 @@ import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
 import { Orb } from './Orb'
+import { CortexConnectRows } from './CortexConnect'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
 import { Logo } from './Sidebar'
 import { Picker } from './Accounts'
@@ -610,6 +611,7 @@ export function SettingsDialog() {
           <SRow label="Write down what it learns" hint="After substantial work the team records research and decisions in the vault. When off, it writes there only when you ask.">
             <Toggle checked={!!vault && settings.vaultNotes === 'auto'} onChange={(on) => vault && set({ vaultNotes: on ? 'auto' : 'ask' })} label="Write down what it learns" />
           </SRow>
+          <CortexConnectRows Row={SRow} />
         </Section>
 
         <Found id="phone-and-remote" words="phone remote encrypted page pair device qr code access from anywhere">

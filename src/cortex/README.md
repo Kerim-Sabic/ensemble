@@ -30,6 +30,8 @@ when it moved in from a standalone package):
 | `indexer.ts`, `parse.ts`, `links.ts` | reading notes into heading chunks, properties and links |
 | `store.ts`, `sqlite.ts` | the schema, on `node:sqlite` (no native module to rebuild per Electron version) |
 | `search.ts`, `vectors.ts`, `embed.ts` | BM25 over FTS5, dense vectors, the fused ranking, the local embedding model |
+| `rerank.ts` | the cross-encoder that reorders the best ten results |
+| `context.ts` | `context()`: the passages that answer a question, packed into a token budget |
 | `chats.ts` | the FTS5 index of chat transcripts |
 | `worker.ts`, `service.ts` | the worker thread for the slow work, and the app-thread side that talks to it |
 | `cli.ts`, `mcp.ts`, `eval.ts` | `pnpm cortex …` (index, search, eval, mcp) |
@@ -53,6 +55,48 @@ through the vault_search tool, 2026-12-07:
 The 8-bit model holds the held-out gate; on all 50 it loses two paraphrased queries, which is why full
 precision is the default (decided 2026-12-07). The fusion weights were tuned on the full-precision vectors.
 
+## Reranking
+
+After the fused first stage, a cross-encoder (`ms-marco-MiniLM-L-6`, Apache-2.0 per its model card on Hugging Face,
+read 2026-12-10; 8-bit, about 23 MB, downloaded into the model folder on first use) reads the question with each of
+the ten best results' matching passage, and its order is blended with the first stage's by rank fusion (weight 1,
+k 20). Chosen on eval.json's train split, 2026-12-10, through the vault_search tool on a copy of a real index:
+
+| | recall@5 held-out (10) | recall@5 all (50) | paraphrased (20) | MRR all | MRR held-out | p95 |
+|---|---|---|---|---|---|---|
+| first stage (before) | 1.00 | 0.86 | 0.75 | 0.77 | 0.81 | 32 ms |
+| with the reranker | 1.00 | 0.91 | 0.90 | 0.85 | 0.93 | 106 ms |
+
+On the second eval (`test/agent-eval.ts`: 40 questions an agent asks mid-task, over the invented library, worded
+unlike the titles), with the real model: words only R@5 0.89 / MRR 0.85, words and meaning 0.94 / 0.86, with the
+reranker 0.96 / 0.90. So the gain is not one vault's titles.
+
+Tried and not kept: `mxbai-rerank-xsmall` (weaker, 366 ms p95); blend weights 0.5 and 2 (worse on train); the
+reranker alone without the blend (R@5 0.88 all); retuning the fusion weights (at best one more train query, noise).
+The reranker learned English only: a query that is plainly another language (Bosnian, German letters or words)
+keeps the first-stage order. It is on whenever a built-in embedding model is named; `CORTEX_RERANKER=off` turns it
+off, and until it is loaded, or when it cannot be (offline), search answers in the first-stage order.
+
+Not settled: the model is Apache-2.0, but MS MARCO, the data it was trained on, has terms of its own (from
+memory: non-commercial research). Check before a commercial release.
+
+## Context
+
+`vault.context(question, { budget, folder, limit })` gives an agent the passages that answer a question, not whole
+notes: the matching section of each of the best notes and other sections of the very best ones, read by the
+reranker with the question, near-duplicates and overlapping lines out, a long section cut to its lines that hold
+the question, within the token budget. Each passage is the note's own lines with its path, heading and exact line
+numbers. `formatContext()` prints the answer (the MCP `context` tool and Ensemble print the same text). A passage
+the reranker scores more than 11 below the best one stays out (`Tuning.contextGap`).
+
+| budget 2000 | a target passage in the answer | first passage from a target | tokens | three best whole notes |
+|---|---|---|---|---|
+| eval.json, held-out (10) | 1.00 | 0.90 | about 1,640 | about 14,900 |
+| eval.json, all (50) | 0.91 | 0.78 | about 1,540 | about 22,000 |
+| agent eval (40, small notes) | 0.96 | 0.85 | about 770 | about 480 |
+
+The gap was chosen on both evals: 7 halved the tokens again but lost targets on the real eval (0.86).
+
 ## Commands
 
 ```
@@ -64,6 +108,8 @@ pnpm cortex:chat-bench [dataDir] [indexDir]   # chat search on a real data folde
 pnpm cortex:rewire-bench <library> --index-dir <dir> [--model-dir <dir>] [--eval <eval.json>]   # one Rewire, read-only, with timings
 pnpm cortex:rewire-bench --fixture --model-dir <dir>   # the invented test library with the real model: precision by lobe
 pnpm cortex:test                            # the engine's own tests (vitest)
+node out/test/cortex-tune.mjs <eval.json> <vault> --index-dir <dir> --model-dir <dir> [--combos | --rerank <repo> | --context]   # scripts/cortex-tune.ts, train split only
+node out/test/cortex-agent-eval.mjs --model-dir <dir>   # scripts/cortex-agent-eval.ts: the 40 agent questions with the real model
 ```
 
 ## Rewire

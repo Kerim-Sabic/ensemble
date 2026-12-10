@@ -62,6 +62,8 @@ export type RuntimeEvent =
        * turn's share (src/shared/usage.ts costDelta) before the turn is recorded.
        */
       usage?: TurnUsage
+      /** `usage` is the conversation's running total, not this turn's own (Codex reports it so): the session takes the difference from the last one kept. */
+      usageRunning?: boolean
       /** The provider's running cost total for the whole conversation, in US dollars, when it reports one. */
       costTotal?: number
       /** Set when the turn changed files and the provider can put them back. */

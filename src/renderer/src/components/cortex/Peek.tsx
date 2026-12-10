@@ -3,7 +3,8 @@ import { create } from 'zustand'
 import type { CortexNote } from '@shared/cortex-types'
 import { api } from '@/lib/util'
 import { niceTitle, plainLine } from './plain'
-import { splitFrontmatter } from './readerText'
+import { splitFrontmatter, splitTarget } from './readerText'
+import { useCortex } from './cortexStore'
 
 interface PeekState {
   target: string | null
@@ -40,6 +41,9 @@ const cache = new Map<string, CortexNote | null>()
 export function PeekCard() {
   const { target, x, y } = usePeek()
   const [note, setNote] = useState<CortexNote | null | undefined>(undefined)
+  // The card belongs to the link under the pointer: opening another note (or a tab, or a dialog) closes it.
+  const shown = useCortex((s) => `${s.note}|${s.tab}|${!!s.switcher}|${s.searchOpen}`)
+  useEffect(() => usePeek.setState({ target: null }), [shown])
   useEffect(() => {
     if (!target) return
     let live = true
@@ -48,23 +52,25 @@ export function PeekCard() {
       return
     }
     setNote(undefined)
-    void api.cortexSearch(target, { limit: 1 }).then(async (h) => {
-      const n = h[0] ? await api.cortexRead(h[0].path) : null
+    // Exactly the note the link names, as a click would open it: never the nearest search hit.
+    const name = splitTarget(target).name
+    void (name ? api.cortexRead(name) : Promise.resolve(null)).then((n) => {
       cache.set(target, n)
       if (live) setNote(n)
-    })
+    }, () => live && setNote(null))
     return () => {
       live = false
     }
   }, [target])
-  if (!target) return null
-  const text = note ? plainLine(splitFrontmatter(note.content).body.replace(/^\s*#.*\n/, '').split(/\n\s*\n/).find((p) => p.trim().length > 40) || '') : ''
+  if (!target || !splitTarget(target).name) return null
+  // The first paragraph of prose: tables, rules, code and headings make a poor preview.
+  const text = note ? plainLine(splitFrontmatter(note.content).body.split(/\n\s*\n/).map((p) => p.trim()).find((p) => p.length > 40 && !/^(\||#|```|~~~|---|- \[|>\s*\[!)/.test(p)) || '') : ''
   return (
     <div onMouseEnter={() => usePeek.getState().keep()} onMouseLeave={() => usePeek.getState().hide()} className="no-drag fixed z-[70] w-[320px] animate-pop rounded-[12px] bg-raised p-3 shadow-pop" style={{ left: x, top: y }}>
       {note === undefined ? (
         <div className="h-16 animate-pulse-soft rounded-[8px] bg-surface-2" />
       ) : note === null ? (
-        <div className="text-[12.5px] text-ink-3">There is no note called {target} yet.</div>
+        <div className="text-[12.5px] leading-snug text-ink-3">There is no note called <b className="font-medium text-ink-2">{splitTarget(target).name.split('/').pop()}</b> yet. Click the link to make it.</div>
       ) : (
         <>
           <div className="truncate text-[13px] font-semibold">{niceTitle(note.title)}</div>

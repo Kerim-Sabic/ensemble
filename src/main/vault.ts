@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { VaultHit, VaultInfo, VaultNote } from '@shared/types'
 import { CortexService, type IndexState, type SearchResult } from '../cortex/service'
 import { ConflictError, type Embedder } from '../cortex/types'
+import { formatContext } from '../cortex/context'
 import { readJson } from './util'
 
 // The knowledge vault: a folder of Markdown notes (an Obsidian vault, usually) that the team reads
@@ -197,6 +198,19 @@ export class Vault {
   async find(query: string, opts: { folder?: string; limit?: number } = {}): Promise<SearchResult> {
     if (!this.service) return { hits: [], mode: 'lexical' }
     return this.service.search(query, { folder: opts.folder, limit: Math.max(1, Math.min(opts.limit ?? 8, 25)) })
+  }
+
+  /**
+   * What vault_context answers an agent: the passages of the notes that answer its question, within a token budget,
+   * each with its path, heading and lines, and a line when they were found by words only.
+   */
+  async contextText(a: { question?: unknown; budget?: unknown; folder?: unknown }): Promise<string> {
+    const question = String(a.question || '').trim()
+    if (!question) return 'Say what you want to know, in a few words or a question.'
+    if (!this.service) return 'The vault is not available right now.'
+    const budget = typeof a.budget === 'number' ? Math.max(200, Math.min(12000, Math.round(a.budget))) : undefined
+    const r = await this.service.context(question, { budget, folder: a.folder ? String(a.folder) : undefined })
+    return `${formatContext(r.context)}${r.note ? `\n\n(${r.note})` : ''}`
   }
 
   /** What vault_search answers an agent: the notes, each with where the match is, and a line when the search was by words only. */

@@ -1,4 +1,4 @@
-// cortex index <vault> · cortex search "<q>" · cortex eval <eval.json> · cortex mcp
+// cortex index <vault> · cortex search "<q>" · cortex eval <eval.json> · cortex mcp (the shipped server is mcp-main.ts)
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -30,7 +30,7 @@ const HELP = `cortex: index and search a Markdown vault
   cortex index [vault] [--embed] [--rebuild]     bring the index up to date; --embed also makes vectors
   cortex search "<query>" [--limit 8] [--folder Projects] [--mode auto|lexical|semantic] [--json]
   cortex eval <eval.json> [--split all|train|heldout] [--mode auto|lexical|semantic] [--json]
-  cortex mcp                                     MCP server on stdio: search, read, backlinks, write
+  cortex mcp                                     MCP server on stdio: context, search, read, links, related, recent, write
   cortex stats
   cortex embed-export <dir> | embed-import <dir> | embed-check   one-time bulk embedding on a GPU (scripts/embed_gpu.py)
 
@@ -181,7 +181,8 @@ async function main(): Promise<void> {
 
   if (cmd === 'mcp') {
     const { serveMcp } = await import('./mcp')
-    await serveMcp(openFrom(a, undefined, { watch: true }))
+    const vault = openFrom(a, undefined, { watch: true })
+    await serveMcp(vault, { name: path.basename(vault.root), semantic: !!vault.stats().model })
     return
   }
 

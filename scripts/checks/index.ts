@@ -41,6 +41,8 @@ import operatorComputer from './operator-computer'
 import browserclose from './browserclose'
 import resetschecks from './resets'
 import cortexresort from './cortexresort'
+import cortexmcp from './cortexmcp'
+import spend from './spend'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -84,4 +86,6 @@ export const CHECKS: [string, Checks][] = [
   ['limit resets an account holds (read, worded, kept with the allowance)', resetschecks],
   ['Cortex Rewire: every note placed, topics, better connections, links written and taken back', cortexresort],
 
+  ['Cortex in Claude Code: the MCP server over stdio, its search, the lease, connect', cortexmcp],
+  ['spend: what everything cost, at list prices (prices, sums, earlier history, CSV)', spend],
 ]

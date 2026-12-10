@@ -194,6 +194,9 @@ export interface Settings {
   vaultSemantic?: boolean
   /** A monthly cost the user does not want to pass, in US dollars at API prices; the usage page warns near it. Null or 0: none. */
   monthlyBudgetUsd?: number | null
+  /** What an account's plan costs a month in US dollars, by account id, where the person set their own figure (seats, regions and tax differ). Absent or null: the price table's figure. */
+  planPrices?: Record<string, number | null>
+
   /** Cortex libraries made by a finished, verified transfer from Obsidian. Recording one does not change vaultPath: that is the user's choice. */
   cortexLibraries?: CortexLibraryRecord[]
   /** Obsidian vaults the user asked not to be asked about again (their paths, lowercased). */
@@ -304,7 +307,7 @@ export interface Chat {
    */
   /** brief: a fingerprint of the briefing the conversation was last given, so a changed one is given again. */
   /** costBase: the conversation's running cost total the provider last reported, so the next turn's cost is the difference (src/shared/usage.ts costDelta). */
-  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; costBase?: number }>
+  sessions: Record<string, { providerSessionId?: string; fork?: boolean; brief?: string; costBase?: number; /** The conversation's running token total the provider last reported (Codex), so the next turn's usage is the difference. */ usageBase?: TurnUsage }>
   /** What every turn in this chat used, added up. */
   usage?: UsageTotal
   /** The folder it is filed under. Absent or null means none. */
@@ -1184,6 +1187,17 @@ export interface EnsembleApi extends OperatorBridge {
   searchChats(query: string): Promise<SearchHit[]>
   /** Every turn that reported usage in the last `days` days (at most 400), oldest first, for the usage page. */
   usageLedger(days?: number): Promise<import('./usage-report').LedgerRow[]>
+  /**
+   * What everything cost: all accounts, all models, every kind of token, in US dollars at the vendors'
+   * API list prices (src/shared/spend-types.ts). `days` is the last N days or 'all' (the default).
+   */
+  usageSpend(opts?: import('./spend-types').SpendOptions): Promise<import('./spend-types').SpendReport>
+  /** The same figures as CSV text: one line per day, account and model in the range. */
+  usageSpendCsv(opts?: import('./spend-types').SpendOptions): Promise<string>
+  /** Asks where to save that CSV and writes it. Null when the person closed the dialog. */
+  usageSpendSave(opts?: import('./spend-types').SpendOptions): Promise<{ path: string } | null>
+  /** Earlier history: 'read' starts reading the session files Claude Code and Codex keep on this computer (read-only, in the background); 'cancel' stops it. Answers the state; poll usageSpend for progress. */
+  usageSpendHistory(action: 'read' | 'cancel'): Promise<import('./spend-types').SpendHistory>
   /** Puts another teammate in charge of a chat and catches them up. `retry` resends your last message to them. */
   setChatLead(id: string, accountId: string, retry?: boolean): Promise<Chat>
   /** Takes back a message of yours that is waiting and has not started. False when it already started or is gone. */
@@ -1281,10 +1295,17 @@ export interface EnsembleApi extends OperatorBridge {
   cortexDecide(id: string, state: ReviewItem['state'], snoozeDays?: number): Promise<void>
   cortexGraph(opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData>
   cortexActivity(): Promise<CortexActivity[]>
+  /** Obsidian's daily-note and template settings for the open library (read only). */
+  cortexNoteSettings(): Promise<import('./cortex-types').CortexNoteSettings>
   /** Goes through every note: places it, groups it by topic, finds links and duplicates. Progress arrives on the 'cortex:resort' event. */
   cortexResort(opts?: CortexResortOptions): Promise<CortexResortReport>
   /** The report the last kept Re-sort made, or null when there is none. */
   cortexResortLast(): Promise<CortexResortReport | null>
+  /** Cortex in Claude Code and Claude Desktop: whether it is registered, what connecting writes, connect, disconnect. */
+  cortexConnectStatus(): Promise<import('./cortex-types').CortexConnectStatus[]>
+  cortexConnectPlan(target: import('./cortex-types').CortexConnectTarget): Promise<import('./cortex-types').CortexConnectPlan>
+  cortexConnect(target: import('./cortex-types').CortexConnectTarget, opts?: { skill?: boolean }): Promise<import('./cortex-types').CortexConnectResult>
+  cortexDisconnect(target: import('./cortex-types').CortexConnectTarget): Promise<import('./cortex-types').CortexConnectResult>
   /** Writes [[target]] into each source note (append-only, with its hash). The person has confirmed. */
   cortexAcceptLinks(pairs: { source: string; target: string }[]): Promise<CortexAcceptResult>
   /** Notes close in meaning to this one, for the reader's "Related" list. */

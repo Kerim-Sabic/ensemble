@@ -8,6 +8,8 @@ import { Worker } from 'node:worker_threads'
 import { ChatIndex, rowsOf, type ChatMatch } from './chats'
 import type { ChangeEvent, Embedder, Hit, SearchOptions, WriteOptions, WriteResult } from './types'
 import { Vault } from './vault'
+import type { ContextOptions, ContextResult } from './context'
+import { releaseLease, renewLease, RENEW_MS, takeLease } from './lease'
 import type { ChatsWorkerInit, FromWorker, IndexState, ToWorker, VaultWorkerInit } from './worker'
 
 export type { IndexState } from './worker'
@@ -86,9 +88,21 @@ export class CortexService {
   private worker: Worker | null = null
   private rpc: Rpc | null = null
   private closed = false
+  /** The app keeps this library's index: the Cortex MCP server only reads while this is renewed (lease.ts). */
+  private leaseTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private opts: ServiceOptions) {
     const useWorker = hasFile(opts.worker)
+    try {
+      takeLease(opts.indexDir, 'ensemble', true)
+      // The app always wins: if a reader took it while the app was busy, the app takes it back.
+      this.leaseTimer = setInterval(() => {
+        if (!renewLease(opts.indexDir, 'ensemble')) takeLease(opts.indexDir, 'ensemble', true)
+      }, RENEW_MS)
+      this.leaseTimer.unref?.()
+    } catch {
+      /* no lease file: a second reader may scan too, which SQLite keeps safe */
+    }
     // This handle goes first: it sets up the tables, so the worker finds them ready.
     this.local = new Vault(opts.root, {
       indexDir: opts.indexDir,
@@ -247,6 +261,22 @@ export class CortexService {
     return { hits: this.searchLexical(query, opts), mode: 'lexical', note: this.lexicalNote() }
   }
 
+  /**
+   * The passages of the notes that answer a question, within a token budget (src/cortex/context.ts): by words and
+   * meaning on the worker when vectors exist, by words on this thread otherwise or when the worker is slow.
+   */
+  async context(question: string, opts: ContextOptions = {}, timeoutMs = 6000): Promise<{ context: ContextResult; mode: 'hybrid' | 'lexical'; note?: string }> {
+    if (this.rpc && this.state.vectors > 0) {
+      try {
+        const r = await this.rpc.call<{ context: ContextResult; semantic: boolean }>({ op: 'context', question, opts }, timeoutMs)
+        return { context: r.context, mode: r.semantic ? 'hybrid' : 'lexical', note: r.semantic ? undefined : this.lexicalNote() }
+      } catch {
+        return { context: await this.local.context(question, opts), mode: 'lexical', note: 'The index was busy, so these passages were found by words only.' }
+      }
+    }
+    return { context: await this.local.context(question, opts), mode: this.local.semanticReady ? 'hybrid' : 'lexical', note: this.local.semanticReady ? undefined : this.lexicalNote() }
+  }
+
   /** A few texts as vectors of the vault's model (it must be ready: nothing is downloaded for this). Null when there is none. */
   async embedTexts(texts: string[], timeoutMs = 30_000): Promise<Float32Array[] | null> {
     if (this.state.phase !== 'ready' || !this.state.vectors) return null
@@ -284,6 +314,9 @@ export class CortexService {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    if (this.leaseTimer) clearInterval(this.leaseTimer)
+    this.leaseTimer = null
+    releaseLease(this.opts.indexDir)
     const w = this.worker
     if (w) {
       this.worker = null

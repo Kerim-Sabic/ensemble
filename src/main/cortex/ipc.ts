@@ -20,6 +20,30 @@ import type {
   ReviewItem,
 } from '../../shared/cortex-types'
 import { Library } from './library'
+import type { CortexNoteSettings } from '@shared/cortex-types'
+
+/** Reads .obsidian/<file>.json, else the copy an import keeps in .cortex/obsidian-settings/. Anything unreadable counts as absent. */
+function obsidianJson(root: string, file: string): Record<string, unknown> | null {
+  for (const p of [path.join(root, '.obsidian', file), path.join(root, '.cortex', 'obsidian-settings', file)]) {
+    try {
+      const v = JSON.parse(fs.readFileSync(p, 'utf8'))
+      if (v && typeof v === 'object') return v as Record<string, unknown>
+    } catch {
+      /* not there, or not JSON */
+    }
+  }
+  return null
+}
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : undefined)
+export function noteSettings(root: string | null): CortexNoteSettings {
+  if (!root) return {}
+  const d = obsidianJson(root, 'daily-notes.json')
+  const t = obsidianJson(root, 'templates.json')
+  return {
+    ...(d ? { daily: { folder: str(d.folder), format: str(d.format), template: str(d.template) } } : {}),
+    ...(t ? { templates: { folder: str(t.folder), dateFormat: str(t.dateFormat), timeFormat: str(t.timeFormat) } } : {}),
+  }
+}
 import { resortApi, rewiredOnGraph } from './resort-ipc'
 import { diagnoseApi, tumorsOnGraph } from './diagnose-ipc'
 
@@ -110,6 +134,8 @@ export function cortexApi(ctx: CortexCtx) {
     cortexDecide: (id: string, state: ReviewItem['state'], snoozeDays?: number): void => lib()?.decide(String(id), state, snoozeDays),
     cortexGraph: (opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): CortexGraphData => tumorsOnGraph(lib()?.root ?? null, rewiredOnGraph(lib()?.root ?? null, lib()?.graph(opts) ?? { nodes: [], edges: [], totals: { notes: 0, links: 0, missing: 0, orphans: 0 } })),
     cortexActivity: (): CortexActivity[] => [],
+    // Obsidian's Daily notes and Templates settings, so a person who moved keeps their habits. Read only.
+    cortexNoteSettings: (): CortexNoteSettings => noteSettings(lib()?.root ?? null),
     // Re-sort (src/main/cortex/resort-ipc.ts) and Diagnose (src/main/cortex/diagnose-ipc.ts): one file each, one owner each.
     ...resortApi(ctx, lib),
     ...diagnoseApi(ctx, lib),

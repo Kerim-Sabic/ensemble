@@ -152,7 +152,8 @@ export async function gatherChats(ctx: Pick<CortexCtx, 'chatsDir' | 'chats'>, no
   for (const h of hits) {
     const have = topicTerms(h.text)
     const covered = subject.filter((t) => [...have].some((w) => w === t || (t.length >= 5 && (w.startsWith(t) || t.startsWith(w))))).length
-    if (!subject.length || covered / subject.length < 0.5) continue
+    // Most of the symptom's own words, not just one of them: "answers about pricing" is not every chat that mentions pricing.
+    if (!subject.length || covered < Math.max(1, Math.ceil(subject.length * 0.6))) continue
     const e = bySymptom.get(h.chatId) || { complaint: false, ts: 0, title: h.title }
     const user = h.user
     if (user && !e.said) e.said = h.text

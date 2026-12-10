@@ -45,9 +45,26 @@ const HIDDEN_COMMANDS = new Set(
 )
 
 /** A turn's tokens by kind from the SDK's per-turn usage, or undefined when it reported none. */
-export function claudeUsage(u: { input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null; output_tokens?: number | null } | undefined | null): TurnUsage | undefined {
+export function claudeUsage(
+  u:
+    | {
+        input_tokens?: number | null
+        cache_creation_input_tokens?: number | null
+        cache_read_input_tokens?: number | null
+        output_tokens?: number | null
+        cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null
+        output_tokens_details?: { thinking_tokens?: number | null } | null
+      }
+    | undefined
+    | null,
+): TurnUsage | undefined {
   if (!u) return undefined
-  const usage = { input: u.input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, output: u.output_tokens || 0 }
+  const usage: TurnUsage = { input: u.input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, output: u.output_tokens || 0 }
+  // How much of the cache write was for the long time (it costs more), and how much of the output was thinking, when the program says.
+  const long = Math.min(u.cache_creation?.ephemeral_1h_input_tokens || 0, usage.cacheWrite)
+  if (long > 0) usage.cacheWrite1h = long
+  const thinking = Math.min(u.output_tokens_details?.thinking_tokens || 0, usage.output)
+  if (thinking > 0) usage.reasoning = thinking
   return usage.input || usage.cacheWrite || usage.cacheRead || usage.output ? usage : undefined
 }
 
@@ -441,7 +458,7 @@ export class ClaudeRuntime implements AgentRuntime {
           steps: m.num_turns,
           tokens: m.usage?.output_tokens || undefined,
           // The main loop's tokens for this turn (the SDK reports them per turn), and the running cost total for the conversation.
-          usage: claudeUsage(m.usage),
+          usage: claudeUsage(m.usage as Parameters<typeof claudeUsage>[0]),
           costTotal: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined,
           checkpoint: this.edited ? m.user_message_uuid || this.turnId || undefined : undefined,
           reason: failed ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,

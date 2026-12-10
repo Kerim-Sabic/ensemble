@@ -38,6 +38,8 @@ export interface SearchOptions {
   limit?: number
   folder?: string
   mode?: SearchMode
+  /** Let the reranker reorder the best results when one is loaded. Default true; the order without it is the first stage's. */
+  rerank?: boolean
 }
 
 export interface WriteOptions {

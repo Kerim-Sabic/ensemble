@@ -280,8 +280,10 @@ export class CodexRuntime implements AgentRuntime {
           } else if (ev.type === 'turn.completed') {
             ended = true
             tokens = ev.usage?.output_tokens || undefined
-            // Per turn; a turn steered into several runs adds them up.
-            usage = codexUsage(ev.usage, usage)
+            // Codex gives the conversation's running total here, not the turn's own (its numbers only ever grow
+            // from turn to turn, and match total_token_usage in its session file): the latest one is kept, and the
+            // session works out the turn's share (usageRunning below).
+            usage = codexUsage(ev.usage)
             // The process can linger after the turn (it does after image
             // generation), so the event is the signal, not the exit.
             break
@@ -328,6 +330,7 @@ export class CodexRuntime implements AgentRuntime {
       steps,
       tokens,
       usage,
+      usageRunning: usage ? true : undefined,
       reason: error ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
       error: this.interrupted ? undefined : error || (!ended ? 'The agent stopped before finishing.' : undefined),
     })
@@ -482,12 +485,14 @@ export function codexLoginStatus(executable: string, configDir: string | null): 
  * OpenAI counts cached input inside input_tokens, so fresh input is what is left after the cached
  * reads and writes are taken out. Codex reports no cost, so `usd` stays absent (unpriced).
  */
-export function codexUsage(u: { input_tokens?: number; cached_input_tokens?: number; cache_write_input_tokens?: number; output_tokens?: number } | undefined | null, prev?: TurnUsage): TurnUsage | undefined {
+export function codexUsage(u: { input_tokens?: number; cached_input_tokens?: number; cache_write_input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number } | undefined | null, prev?: TurnUsage): TurnUsage | undefined {
   if (!u) return prev
   const cacheRead = u.cached_input_tokens || 0
   const cacheWrite = u.cache_write_input_tokens || 0
   const input = Math.max(0, (u.input_tokens || 0) - cacheRead - cacheWrite)
   const output = u.output_tokens || 0
   if (!input && !cacheRead && !cacheWrite && !output) return prev
-  return { input: input + (prev?.input || 0), cacheWrite: cacheWrite + (prev?.cacheWrite || 0), cacheRead: cacheRead + (prev?.cacheRead || 0), output: output + (prev?.output || 0) }
+  // Reasoning is a part of the output (OpenAI counts it inside output_tokens); kept so the spend page can show it.
+  const reasoning = Math.min(u.reasoning_output_tokens || 0, output) + (prev?.reasoning || 0)
+  return { input: input + (prev?.input || 0), cacheWrite: cacheWrite + (prev?.cacheWrite || 0), cacheRead: cacheRead + (prev?.cacheRead || 0), output: output + (prev?.output || 0), ...(reasoning > 0 ? { reasoning } : {}) }
 }

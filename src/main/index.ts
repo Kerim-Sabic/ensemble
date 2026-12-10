@@ -9,7 +9,9 @@ import type { Attachment, HubEvent, RemoteReachPatch, ScreenInput, Settings } fr
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
+import { spendOptions } from './spend'
 import { cortexApi } from './cortex/ipc'
+import { connectApi } from './cortex/connect'
 import { cortexImportApi } from './cortex-import'
 import { Vault } from './vault'
 import { debounce, exists, readJson, writeJson } from './util'
@@ -421,6 +423,16 @@ function registerIpc(): void {
       engine: () => hub.vaultEngine(),
       embed: (texts) => hub.vaultEmbed(texts),
     }),
+    // Cortex in Claude Code and Claude Desktop. A test or demo run gets a home of its own, so it never
+    // touches the real Claude config of the computer it runs on.
+    ...connectApi(() => ({
+      home: TESTING ? path.join(dataDir, 'claude-home') : os.homedir(),
+      appData: TESTING ? path.join(dataDir, 'claude-home', 'AppData') : app.getPath('appData'),
+      platform: process.platform,
+      exe: process.execPath,
+      script: path.join(import.meta.dirname, 'cortex-mcp.js'),
+      dataDir,
+    })),
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
     bootstrap: () => hub.bootstrap(),
@@ -485,6 +497,23 @@ function registerIpc(): void {
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),
     usageLedger: async (days?: number) => hub.usageLedger(typeof days === 'number' ? days : 90),
+    // What everything cost (src/main/spend.ts).
+    usageSpend: async (opts?: { days?: number | 'all' }) => hub.spend.report(spendOptions(opts)),
+    usageSpendCsv: async (opts?: { days?: number | 'all' }) => hub.spend.csv(spendOptions(opts)),
+    usageSpendSave: async (opts?: { days?: number | 'all' }): Promise<{ path: string } | null> => {
+      if (!win) return null
+      const r = await dialog.showSaveDialog(win, {
+        title: 'Save what the team has used',
+        defaultPath: path.join(app.getPath('documents'), `ensemble-spend-${new Date().toISOString().slice(0, 10)}.csv`),
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      })
+      if (r.canceled || !r.filePath) return null
+      // A byte-order mark, so a spreadsheet opens the names in it as UTF-8.
+      fs.writeFileSync(r.filePath, `﻿${hub.spend.csv(spendOptions(opts))}`, 'utf8')
+      return { path: r.filePath }
+    },
+    usageSpendHistory: async (action: 'read' | 'cancel') => hub.spend.history(action === 'cancel' ? 'cancel' : 'read'),
+
     setChatLead: (id: string, accountId: string, retry?: boolean) => hub.setChatLead(id, accountId, !!retry),
     dequeue: async (chatId: string, accountId: string, itemId: string) => hub.dequeue(String(chatId), String(accountId), String(itemId)),
     remoteInfo: async () => hub.remote.info(),

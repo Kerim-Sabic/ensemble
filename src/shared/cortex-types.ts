@@ -168,6 +168,13 @@ export interface CortexGraphEdge {
 }
 
 /** What an agent read or wrote in the library, for the firing-pulse overlay. */
+/** Obsidian's Daily notes and Templates settings for this library (.obsidian/daily-notes.json and templates.json,
+ *  or the copies an import keeps in .cortex/obsidian-settings/). Empty when the library has none. */
+export interface CortexNoteSettings {
+  daily?: { folder?: string; format?: string; template?: string }
+  templates?: { folder?: string; dateFormat?: string; timeFormat?: string }
+}
+
 export interface CortexActivity {
   path: string
   agent: string
@@ -413,4 +420,55 @@ export interface CortexTumorResult {
 export interface CortexUndoResult {
   undone: number
   refused: { source: string; reason: string }[]
+}
+
+// ───────────── Cortex in Claude Code and Claude Desktop (src/main/cortex/connect.ts) ─────────────
+
+export type CortexConnectTarget = 'claude-code' | 'claude-desktop'
+
+/** Whether Cortex is registered with one Claude app, read from its own config file. */
+export interface CortexConnectStatus {
+  target: CortexConnectTarget
+  /** The config file that holds the entry. */
+  file: string
+  /** The app's folders are on this computer. */
+  installed: boolean
+  /** A "cortex" server is in the file. */
+  connected: boolean
+  /** It is Ensemble's and points at this copy of Ensemble. */
+  current: boolean
+  /** A "cortex" server that is not Ensemble's is there. */
+  foreign: boolean
+  error?: string
+}
+
+/** Exactly what connecting changes, shown before anything is written. */
+export interface CortexConnectPlan {
+  target: CortexConnectTarget
+  file: string
+  /** The file does not exist yet and will be made. */
+  creates: boolean
+  /** A different "cortex" entry is replaced. */
+  replaces: boolean
+  /** Other servers in the file, kept as they are. */
+  keeps: string[]
+  /** The entry added, as JSON. */
+  add: string
+  /** The same, as a Claude Code command a person could run instead. */
+  command?: string
+  /** What to do for the app to load it. */
+  restart: string
+  /** Claude Code only: the optional skill that tells Claude when to use Cortex (allowed: not there, or Ensemble's own). */
+  skill?: { file: string; text: string; allowed: boolean; exists: boolean }
+  error?: string
+}
+
+export interface CortexConnectResult {
+  ok: boolean
+  /** The copy of the file made before it was changed. */
+  backup?: string | null
+  /** The skill file written, when one was. */
+  skill?: string
+  error?: string
+  status: CortexConnectStatus
 }

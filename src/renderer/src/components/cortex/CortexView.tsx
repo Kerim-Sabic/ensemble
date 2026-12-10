@@ -10,6 +10,7 @@ import { Notes } from './Notes'
 import { Review } from './Review'
 import { GraphTab } from './GraphTab'
 import { NewNote } from './NewNote'
+import { Switcher } from './Switcher'
 
 /** Cortex: what the team knows. It replaces the old Knowledge view. */
 export function CortexView() {
@@ -59,12 +60,23 @@ export function CortexView() {
   }, [info?.path, info?.indexedAt, rev])
 
   // Ctrl+K inside Cortex searches Cortex. The app's palette stays one key away (Ctrl+Shift+K).
+  // Ctrl+O opens a note by name (Obsidian's quick switcher), Ctrl+P runs a command (Obsidian's command palette).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k' && useStore.getState().view === 'memory' && !useStore.getState().modal) {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || useStore.getState().view !== 'memory' || useStore.getState().modal) return
+      const k = e.key.toLowerCase()
+      if (k === 'k') {
         e.preventDefault()
         e.stopImmediatePropagation()
+        useCortex.getState().setSwitcher(null)
         setSearch(true)
+      } else if (k === 'o' || k === 'p') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setSearch(false)
+        const cur = useCortex.getState().switcher
+        const mode = k === 'o' ? 'notes' : 'commands'
+        useCortex.getState().setSwitcher(cur?.mode === mode ? null : { mode })
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -122,6 +134,7 @@ export function CortexView() {
         {tab === 'graph' && <GraphTab />}
         {tab === 'learned' && <MemoryView />}
       </div>
+      <Switcher />
     </div>
   )
 }

@@ -14,9 +14,52 @@ export interface LedgerRow {
   taskId?: string
   task?: string
   usage: TurnUsage
+  /** The account whose sign-in and allowance the turn ran on, when it is not `accountId` itself (an agent started inside a chat). */
+  base?: string
+  provider?: string
+  /** Requests to the model in the turn, when the provider says (the price of some models depends on the size of each). */
+  steps?: number
+  /**
+   * 'history': not a turn the app recorded, but an hour of requests read from the programs' own
+   * session files (src/main/spend-history.ts). `requests` says how many. Never counted as a turn.
+   */
+  src?: 'history'
+  requests?: number
+  /** These requests were over the model's prompt-length line and pay its higher price (src/shared/prices.ts). */
+  over?: boolean
+  /** These requests ran in fast mode. */
+  fast?: boolean
 }
 
+
 export const DAY = 86_400_000
+
+/**
+ * Turns of ChatGPT accounts recorded before the app knew that Codex reports a conversation's running
+ * total with every turn: each such line holds everything the conversation had used so far, not the
+ * turn's own share (in one chat the numbers only ever grew, from 3.9 to 14.3 million cached tokens
+ * over fourteen turns). This gives each of those lines its own share back: the difference from the
+ * line before it in the same chat for the same teammate. The first line of each conversation has
+ * nothing before it to take away, so its tokens are not known and it is left at none; a line whose
+ * numbers went down is a conversation that started over and keeps its own. Lines written since
+ * (they say which provider they ran on) are already a turn's own and are left as they are.
+ */
+export function ownShare(rows: LedgerRow[]): LedgerRow[] {
+  const last = new Map<string, TurnUsage>()
+  const kinds = ['input', 'cacheWrite', 'cacheRead', 'output'] as const
+  return [...rows]
+    .sort((a, b) => a.ts - b.ts)
+    .map((r) => {
+      if (r.provider || r.src === 'history' || !/^gpt|^o\d|codex/i.test(r.model || '')) return r
+      const key = `${r.chatId}\n${r.accountId}`
+      const before = last.get(key)
+      last.set(key, r.usage)
+      if (!before) return { ...r, usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 } }
+      if (kinds.some((k) => (r.usage[k] || 0) < (before[k] || 0))) return r
+      return { ...r, usage: { input: r.usage.input - before.input, cacheWrite: r.usage.cacheWrite - before.cacheWrite, cacheRead: r.usage.cacheRead - before.cacheRead, output: r.usage.output - before.output } }
+    })
+}
+
 
 /** Local midnight at or before `ts`. */
 export const dayStart = (ts: number): number => {

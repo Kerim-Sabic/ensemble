@@ -623,7 +623,7 @@ function vaultSection(ctx: BriefingContext, lead: boolean): string {
   const v = ctx.vault
   if (!v) return ''
   const lines: string[] = []
-  if (v.tools) lines.push('- Before researching or building, look for what is already there. `vault_search` finds notes; `vault_read` opens one and shows what it links to and what links to it.')
+  if (v.tools) lines.push('- Before researching or building, look for what is already there. `vault_context` hands you the passages that answer a question (start there); `vault_search` finds notes; `vault_read` opens one and shows what it links to and what links to it.')
   else lines.push('- Before researching or building, look for what is already there by searching and reading the files in that folder.')
   if (v.guide) {
     lines.push(`- The vault has its own rules for agents in \`${v.guide}\` at its root. Read that file before your first change to the vault in a chat and follow it: it says where each kind of note goes, how notes are named, linked and dated, and what to leave alone. Where it differs from the habits below, it wins.`)

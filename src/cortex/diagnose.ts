@@ -239,7 +239,7 @@ export function complains(text: string, user: boolean): boolean {
 
 /** Words of a symptom that only say "bad", not what about. "my models make bad animations" is about animations. */
 const GENERIC = new Set(
-  'bad wrong broken poor ugly worse worst terrible awful weird keep keeps kept always never generate generating generated generates make makes making produce produces producing create creates creating output outputs result results thing things stuff model models agent agents team ai lately often sometime sometimes every time times really very quite lot lots seem seems look looks looking'.split(' '),
+  'answer answers reply replies response responses bad wrong broken poor ugly worse worst terrible awful weird keep keeps kept always never generate generating generated generates make makes making produce produces producing create creates creating output outputs result results thing things stuff model models agent agents team ai lately often sometime sometimes every time times really very quite lot lots seem seems look looks looking'.split(' '),
 )
 
 export function subjectTerms(symptom: string): string[] {
@@ -353,13 +353,14 @@ function shingles(text: string): Set<string> {
 const SUPERSEDED = /(\*\*superseded\b|\bsuperseded (?:by|on)\b|[(\[]superseded\b|\bsuperseded:|\boutdated\b|\bdeprecated\b|\bno longer (?:true|valid|used)\b)/i
 
 /** What is wrong with a note, seen from the note and its neighbours alone. `about` scores how much each note is about the subject. */
-export function signalsOf(n: DNote, notes: Map<string, DNote>, about: Map<string, number>, now: number): Signal[] {
+export function signalsOf(n: DNote, notes: Map<string, DNote>, about: Map<string, number>, now: number, subject: string[] = []): Signal[] {
   const out: Signal[] = []
   const lines = n.body.split(/\r?\n/)
   if (n.props.superseded_by) out.push({ kind: 'outdated', weight: 0.9, evidence: { kind: 'stale', text: `The note says it is superseded by ${n.props.superseded_by}.` } })
   const until = n.props.valid_until || n.props['valid-until'] || n.props.expires
   if (until && dateOf(until) && dateOf(until) < now) out.push({ kind: 'outdated', weight: 0.8, evidence: { kind: 'stale', text: `It was valid until ${until}.` } })
-  const marked = lines.find((l) => SUPERSEDED.test(l) && l.trim().length > 12)
+  // A line the note marks as out of date counts only when it is about the subject: a big note always has one somewhere.
+  const marked = lines.find((l) => SUPERSEDED.test(l) && l.trim().length > 12 && (!subject.length || subject.some((t) => hasTerm(topicTerms(l), t))))
   if (marked && !n.props.superseded_by) out.push({ kind: 'outdated', weight: 0.4, evidence: { kind: 'quote', text: 'The note itself marks something in it as out of date.', quote: marked.trim() } })
 
   // Its neighbours on the same subject: the notes about the subject that share most of its words.
@@ -520,7 +521,7 @@ export function rankCandidates(input: DiagnoseInput): { cands: Candidate[]; abou
     const goodShare = r.good.length / G
     // How much more often it was read where it went wrong than elsewhere.
     const lift = B && r.bad.length ? Math.max(0, Math.min(1, badShare - goodShare * 0.8)) * Math.min(1, r.bad.length / 2) : 0
-    const signals = signalsOf(n, notes, about, now).filter((s) => !(input.dismissed && input.dismissed[`${p}\n${s.kind}`] === n.hash))
+    const signals = signalsOf(n, notes, about, now, subject).filter((s) => !(input.dismissed && input.dismissed[`${p}\n${s.kind}`] === n.hash))
     const sig = signals.reduce((m, s) => Math.max(m, s.weight), 0)
     const a = about.get(p) || 0
     const score = 0.35 * a + 0.4 * lift + 0.35 * sig + (sig && lift ? 0.1 : 0)
@@ -927,6 +928,12 @@ function safeAbs(root: string, rel: string): string | null {
   return abs.toLowerCase().startsWith(base.toLowerCase() + path.sep) ? abs : null
 }
 
+/**
+ * The longest note a rewrite is asked for, in characters (about 20k tokens). The whole note always goes to the model:
+ * a note cut short would come back cut short, and applying that would lose the rest of it. A longer note is refused.
+ */
+export const REWRITE_MAX_CHARS = 80_000
+
 export const REWRITE_SYSTEM = `You correct one note in a person's knowledge library. The app found it is likely making their AI agents go wrong, and says why. Rewrite the note so it is right: fix or remove what is wrong, keep everything that is still true, keep the person's voice, language, headings, links and frontmatter. Do not add facts you were not given; where something is uncertain, say so in the note. Answer in exactly this form and nothing else:
 SUMMARY: one sentence on what you changed
 <<<NOTE
@@ -998,6 +1005,7 @@ export async function act(host: ActHost, id: string, action: CortexTumorAction):
       const before = read()
       if (before === null) return refused('The note is not there any more.')
       if (!host.ask) return refused('No model is available to write a proposal. Edit the note yourself, or try again later.')
+      if (before.length > REWRITE_MAX_CHARS) return refused(`This note is too long to rewrite in one go (${Math.round(before.length / 1000)}k characters). Edit the part the evidence points to yourself, or split the note first.`)
       const ev = t.evidence.map((e) => `- ${e.text}${e.quote ? ` "${e.quote}"` : ''}${e.path ? ` (${e.path})` : ''}`).join('\n')
       const others = [...new Set(t.evidence.map((e) => e.path).filter(Boolean) as string[])].slice(0, 2).map((p) => {
         try {
@@ -1006,7 +1014,7 @@ export async function act(host: ActHost, id: string, action: CortexTumorAction):
           return ''
         }
       })
-      const prompt = `What is wrong (${t.kind}): ${t.why}\nWhat a rewrite should change: ${t.rewriteHint}\nEvidence:\n${ev}${others.join('')}\n\n--- The note to correct: ${t.path} ---\n${clip(before, 16000)}`
+      const prompt = `What is wrong (${t.kind}): ${t.why}\nWhat a rewrite should change: ${t.rewriteHint}\nEvidence:\n${ev}${others.join('')}\n\n--- The note to correct: ${t.path} (the whole note) ---\n${before}`
       let raw: string | null = null
       try {
         raw = await host.ask(REWRITE_SYSTEM, prompt)
@@ -1015,7 +1023,10 @@ export async function act(host: ActHost, id: string, action: CortexTumorAction):
       }
       const r = readRewrite(raw, before)
       if (!r) return refused(raw === null ? 'No model is available to write a proposal right now.' : 'The proposal that came back was not usable. Try again, or edit the note yourself.')
-      return { tumor: strip(t), proposal: { before, after: r.after, summary: r.summary, hash: sha1(before) } }
+      // A much shorter proposal may be right (a note that rambled), but the person must see that it drops text.
+      const shorter = before.length > 2000 ? 1 - r.after.length / before.length : 0
+      const summary = shorter >= 0.3 ? `${r.summary} It is ${Math.round(shorter * 100)}% shorter than the note now: check that nothing you need was dropped.` : r.summary
+      return { tumor: strip(t), proposal: { before, after: r.after, summary, hash: sha1(before) } }
     }
     case 'apply-rewrite': {
       const text = String(action.text ?? '')

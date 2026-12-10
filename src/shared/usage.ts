@@ -16,7 +16,12 @@ export interface TurnUsage {
   output: number
   /** The provider's cost estimate for this turn in US dollars, at API prices. Absent when it gives none. */
   usd?: number
+  /** How many of the `cacheWrite` tokens were written for the long time (Claude: 1 hour), when the provider says. They cost more. */
+  cacheWrite1h?: number
+  /** How many of the `output` tokens were reasoning (thinking), when the provider says. Billed as output. */
+  reasoning?: number
 }
+
 
 /** Turns added up, for a task or a chat. */
 export interface UsageTotal {
@@ -49,7 +54,29 @@ export function addUsage(total: UsageTotal | undefined, turn: TurnUsage | undefi
   return t
 }
 
+const KINDS = ['input', 'cacheWrite', 'cacheRead', 'output', 'cacheWrite1h', 'reasoning'] as const
+
+/**
+ * A turn's own usage from a provider that reports a conversation's RUNNING TOTAL with each turn
+ * (Codex does: its numbers only ever grow from one turn to the next), given the total kept from the
+ * turn before. `base` undefined means that total is not known (a conversation from before this was
+ * kept): the turn's share cannot be told, so nothing is answered. A total that went down in any kind
+ * is a conversation that started over, and is then the turn's own.
+ */
+export function usageDelta(total: TurnUsage, base: TurnUsage | undefined): TurnUsage | undefined {
+  if (!base) return undefined
+  const v = (u: TurnUsage, k: (typeof KINDS)[number]): number => n(u[k])
+  if (KINDS.some((k) => v(total, k) < v(base, k))) return { ...total }
+  const out: TurnUsage = { input: v(total, 'input') - v(base, 'input'), cacheWrite: v(total, 'cacheWrite') - v(base, 'cacheWrite'), cacheRead: v(total, 'cacheRead') - v(base, 'cacheRead'), output: v(total, 'output') - v(base, 'output') }
+  const long = v(total, 'cacheWrite1h') - v(base, 'cacheWrite1h')
+  const reasoning = v(total, 'reasoning') - v(base, 'reasoning')
+  if (long > 0) out.cacheWrite1h = long
+  if (reasoning > 0) out.reasoning = reasoning
+  return out
+}
+
 /** All input tokens, wherever they were served from. */
+
 export const inputOf = (u: Pick<TurnUsage, 'input' | 'cacheWrite' | 'cacheRead'>): number => n(u.input) + n(u.cacheWrite) + n(u.cacheRead)
 
 /** The share of input that came from the cache, 0 to 1, or null with no input. */

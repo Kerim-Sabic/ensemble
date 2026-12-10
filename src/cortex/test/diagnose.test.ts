@@ -48,6 +48,26 @@ describe('diagnose', () => {
     expect(subjectTerms('my models generate bad animations')).toEqual(['animation'])
   })
 
+  it('drops words about the answer itself: "answers about pricing are wrong" is about pricing', () => {
+    expect(subjectTerms('answers about pricing are wrong')).toEqual(['pricing'])
+  })
+
+  it('a line marked out of date counts only when it is about the subject', async () => {
+    const root = library({
+      ...STALE_LIBRARY,
+      'Projects/Harbor Audio site.md': '# Harbor Audio site\n\nThe shop for Harbor Audio and its podcast feed.\nThe old loudness target is outdated, use the new one from the mastering guide.\nAnimations on the shop page use the brand easing.\n',
+    })
+    const notes = scanLibrary(root)
+    const ev = chats([
+      ['a', true, true, ['Projects/Harbor Audio site.md']],
+      ['b', true, true, ['Projects/Harbor Audio site.md']],
+      ['c', false, false, ['Projects/Harbor Audio site.md']],
+    ])
+    const { diagnosis } = await diagnose({ symptom: 'my models generate bad animations', notes, chats: ev, now: NOW })
+    const t = diagnosis.tumors.find((x) => x.path === 'Projects/Harbor Audio site.md')
+    expect(t?.evidence.some((e) => e.kind === 'quote' && /outdated/.test(e.quote || ''))).not.toBe(true)
+  })
+
   it('sees two notes give different numbers for the same thing', () => {
     const notes = scanLibrary(library(STALE_LIBRARY))
     const c = conflictsBetween(notes.get('Guides/Animation export.md')!, notes.get('Guides/Animation export 2026.md')!)
@@ -209,6 +229,35 @@ describe('acting on a tumor', () => {
     const ok = await act({ store }, id, { do: 'apply-rewrite', text: 'new text\n', hash: sha1(fs.readFileSync(file, 'utf8')) })
     expect(ok.tumor.state).toBe('rewritten')
     expect(fs.readFileSync(file, 'utf8')).toBe('new text\n')
+  })
+
+  it('a rewrite is asked for the whole note, never a cut-short copy of it', async () => {
+    const { root, store, id } = await diagnosed()
+    const file = path.join(root, 'Guides/Animation export.md')
+    const long = `${fs.readFileSync(file, 'utf8')}${Array.from({ length: 400 }, (_, i) => `Clip ${i}: keep each loop under 4 seconds and export at 24 fps.`).join('\n')}\nThe very last line of the note.\n`
+    expect(long.length).toBeGreaterThan(20_000)
+    fs.writeFileSync(file, long)
+    let prompt = ''
+    const kept = long.replace('at 24 fps.', 'at 60 fps.')
+    const r = await act({ store, ask: async (_s, p) => { prompt = p; return `SUMMARY: 60 fps.\n<<<NOTE\n${kept}NOTE>>>` } }, id, { do: 'propose-rewrite' })
+    expect(prompt).toContain('The very last line of the note.')
+    expect(r.proposal?.after).toBe(kept)
+    expect(r.proposal?.summary).toBe('60 fps.')
+  })
+
+  it('a proposal that drops much of the note says so; a note too long to rewrite is refused without asking', async () => {
+    const { root, store, id } = await diagnosed()
+    const file = path.join(root, 'Guides/Animation export.md')
+    const body = Array.from({ length: 80 }, (_, i) => `Line ${i} about exporting animations for the web.`).join('\n')
+    fs.writeFileSync(file, `# Animation export\n\n${body}\n`)
+    const half = `# Animation export\n\n${body.split('\n').slice(0, 40).join('\n')}\n`
+    const r = await act({ store, ask: async () => `SUMMARY: Shortened.\n<<<NOTE\n${half}NOTE>>>` }, id, { do: 'propose-rewrite' })
+    expect(r.proposal?.summary).toMatch(/^Shortened\. It is \d+% shorter than the note now: check that nothing you need was dropped\.$/)
+    fs.writeFileSync(file, 'x'.repeat(90_000))
+    let asked = false
+    const big = await act({ store, ask: async () => { asked = true; return null } }, id, { do: 'propose-rewrite' })
+    expect(big.refused).toMatch(/too long to rewrite in one go/)
+    expect(asked).toBe(false)
   })
 
   it('propose-rewrite with no model is refused and saves nothing', async () => {

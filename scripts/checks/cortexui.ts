@@ -89,7 +89,9 @@ export default async function checks(c: Ctx): Promise<void> {
   c.check('cortex: an expired date flags as expired', flagsOf({ valid_until: '2020-01-01' }, []).some((f) => f.kind === 'expired'))
   c.same('cortex: the reader splits properties off and counts their lines', splitFrontmatter('---\na: 1\n---\n# T\n'), { body: '# T\n', offset: 3 })
   const r = readable('See [[Note#Head|alias]] and ![[pic.png]] and ![[Other note]]\n> [!tip] Nice\n> body')
-  c.check('cortex: the reader turns wikilinks, embeds and callouts into what it can draw', r.includes('[alias](vault:Note)') && r.includes('(cortex-asset:pic.png)') && r.includes('*Embedded note: Other note*') && r.includes('(cortex-callout:tip)'), r)
+  c.check('cortex: the reader turns wikilinks, embeds and callouts into what it can draw', r.includes('[alias](vault:Note%23Head)') && r.includes('(cortex-asset:pic.png)') && r.includes('*Embedded note: Other note*') && r.includes('(cortex-callout:tip)'), r)
+  // A link keeps its #heading (so a click lands on it), and [[#Heading]] alone points into the same note.
+  c.check('cortex: a link to a heading keeps the heading, and a same-note heading link reads as the heading', readable('[[#Goal]] and [[Plan#Limits]]').includes('[Goal](vault:%23Goal)') && readable('[[Plan#Limits]]').includes('[Plan](vault:Plan%23Limits)'), readable('[[#Goal]] and [[Plan#Limits]]'))
   c.same('cortex: heading ids are stable', slug('1. Obsidian’s real limits'), 'cx-1-obsidian-s-real-limits')
 
   // the service layer the window calls

@@ -50,8 +50,18 @@ interface CortexState {
   togglePin(path: string): void
   setSearch(on: boolean): void
   setImport(on: boolean): void
+  /**
+   * The quick switcher (Ctrl+O: notes by name and meaning) and the command palette (Ctrl+P, or ">" in the switcher),
+   * one box. `query` pre-fills it, for example with the name of a link that points at no note yet.
+   */
+  switcher: { mode: SwitcherMode; query?: string; make?: boolean } | null
+  setSwitcher(v: { mode: SwitcherMode; query?: string; make?: boolean } | null): void
+  /** The heading to land on after a [[note#heading]] link opens the note; Notes reads it and clears it. */
+  heading: string | null
   bump(): void
 }
+
+export type SwitcherMode = 'notes' | 'commands' | 'template'
 
 export const useCortex = create<CortexState>((set, get) => ({
   tab: 'notes',
@@ -94,6 +104,9 @@ export const useCortex = create<CortexState>((set, get) => ({
   },
   setSearch: (searchOpen) => set({ searchOpen }),
   setImport: (importOpen) => set({ importOpen }),
+  switcher: null,
+  setSwitcher: (switcher) => set({ switcher }),
+  heading: null,
   bump: () => set((s) => ({ rev: s.rev + 1 })),
 }))
 

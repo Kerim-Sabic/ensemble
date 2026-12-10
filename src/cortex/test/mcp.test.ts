@@ -25,9 +25,9 @@ describe('MCP server', () => {
     await fx.cleanup()
   })
 
-  it('offers search, read, backlinks and write', async () => {
+  it('offers context, search, read, links, related, recent and write', async () => {
     const tools = (await client.listTools()).tools.map((t) => t.name).sort()
-    expect(tools).toEqual(['backlinks', 'read', 'search', 'write'])
+    expect(tools).toEqual(['context', 'links', 'read', 'recent', 'related', 'search', 'write'])
   })
 
   it('searches', async () => {
@@ -46,9 +46,10 @@ describe('MCP server', () => {
     expect((await call('read', { note: 'No such note' })).isError).toBe(true)
   })
 
-  it('lists backlinks', async () => {
-    const r = await call('backlinks', { note: 'Projects/Northwind.md' })
-    expect(r.text).toContain('- Projects/Ensemble.md (line 3)')
+  it('lists the notes that link to a note', async () => {
+    const r = await call('links', { note: 'Projects/Northwind.md', direction: 'in' })
+    expect(r.isError).toBe(false)
+    expect(r.text).toContain('Projects/Ensemble.md')
   })
 
   it('writes under the lock: a stale hash is refused', async () => {

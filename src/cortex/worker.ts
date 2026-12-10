@@ -10,6 +10,7 @@ import { ChatIndex } from './chats'
 import { rewire, RewireCancelled, type OrganizeResult, type RewireJob } from './organize'
 import type { CortexResortProgress } from '../shared/cortex-types'
 import type { ChangeEvent, Hit, SearchOptions } from './types'
+import type { ContextOptions } from './context'
 import { Vault } from './vault'
 
 export interface VaultWorkerInit {
@@ -57,6 +58,7 @@ export type ToWorker =
   | { id: number; op: 'rescan' }
   | { id: number; op: 'sync'; skip: string[] }
   | { id: number; op: 'embed'; texts: string[] }
+  | { id: number; op: 'context'; question: string; opts: ContextOptions }
   | { op: 'changed' }
   | { op: 'close' }
 
@@ -133,6 +135,8 @@ async function runVault(init: VaultWorkerInit): Promise<void> {
       } while (again && !closed)
       phase = 'ready'
       error = undefined
+      // The reranker too (a small download the first time); search works without it until it is there.
+      void vault.warm().catch(() => undefined)
     } catch (e) {
       // No network for the download, or the runtime would not load: words still work.
       phase = vault.semanticReady ? 'ready' : 'error'
@@ -165,6 +169,9 @@ async function runVault(init: VaultWorkerInit): Promise<void> {
           const semantic = vault.semanticReady
           const hits: Hit[] = await vault.search(m.query, { ...m.opts, mode: semantic ? 'auto' : 'lexical' })
           post({ id: m.id, result: { hits, semantic } })
+        } else if (m.op === 'context') {
+          // The passages that answer a question (context.ts), by words and meaning when vectors exist.
+          post({ id: m.id, result: { context: await vault.context(m.question, m.opts), semantic: vault.semanticReady } })
         } else if (m.op === 'embed') {
           // A few short texts as vectors of the vault's own model (Rewire's lobes), or null without one.
           post({ id: m.id, result: await vault.embedTexts(m.texts) })
@@ -183,7 +190,7 @@ async function runVault(init: VaultWorkerInit): Promise<void> {
   phase = init.model ? (vault.pendingTexts().length ? 'downloading' : 'ready') : 'lexical'
   if (init.model && phase === 'ready') {
     // Vectors are all there from an earlier run: load the model now, so the first search is quick.
-    void vault.loadModel().catch((e) => {
+    void vault.loadModel().then(() => vault.warm()).catch((e) => {
       phase = 'error'
       error = e instanceof Error ? e.message : String(e)
       tell()

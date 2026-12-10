@@ -16,11 +16,19 @@ export function readable(body: string): string {
       return MEDIA.test(target) ? `![${target.split('/').pop()}](cortex-asset:${encodeURIComponent(target)})` : `*Embedded note: ${target.split('/').pop()}*`
     })
     .replace(/^(>\s*)\[!(\w+)\][+-]?[ \t]*(.*)$/gm, (_m, lead: string, type: string, title: string) => `${lead}[${(title.trim() || type[0].toUpperCase() + type.slice(1)).replace(/[[\]]/g, '')}](cortex-callout:${type})\n${lead.trimEnd()}\n`)
-    .replace(/\[\[([^\]|#\n]+)(#[^\]|]*)?(?:\\?\|([^\]]*))?\]\]/g, (_m, target: string, _h: string | undefined, alias: string | undefined) => {
-      const text = (alias || target.split('/').pop() || target).trim().replace(/[[\]]/g, '')
-      return `[${text}](vault:${encodeURIComponent(target.trim())})`
+    .replace(/\[\[([^\]|#\n]*)(#[^\]|]*)?(?:\\?\|([^\]]*))?\]\]/g, (_m, target: string, h: string | undefined, alias: string | undefined) => {
+      const head = (h || '').replace(/^#\^?/, '').trim()
+      const text = (alias || target.split('/').pop() || head || target).trim().replace(/[[\]]/g, '')
+      // The heading rides along after a '#', so a click can land on it ([[#Heading]] alone means this same note).
+      return `[${text}](vault:${encodeURIComponent(target.trim() + (head ? '#' + head : ''))})`
     })
 }
 
 export const slug = (s: string): string => 'cx-' + s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
+
+/** "Plan tiers and limits#Enterprise" → { name: "Plan tiers and limits", heading: "Enterprise" }. An empty name means this same note. */
+export function splitTarget(target: string): { name: string; heading: string | null } {
+  const i = target.indexOf('#')
+  return i < 0 ? { name: target.trim(), heading: null } : { name: target.slice(0, i).trim(), heading: target.slice(i + 1).trim() || null }
+}
 
