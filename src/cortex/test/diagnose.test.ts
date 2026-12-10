@@ -258,3 +258,14 @@ describe('demo diagnosis', () => {
     expect(a.diagnosis.tumors.some((t) => t.rewire)).toBe(true)
   })
 })
+
+describe('diagnose: a read path written through a link', () => {
+  it('finds the note whether the path goes through /private or not (macOS temp folders)', async () => {
+    const { resolveRef: resolve } = await import('../diagnose')
+    const notes = new Map([['Guides/Animation export.md', { path: 'Guides/Animation export.md', title: 'Animation export' } as never]])
+    expect(resolve(notes, '/private/var/folders/x/T/lib/Guides/Animation export.md', '/var/folders/x/T/lib')).toBe('Guides/Animation export.md')
+    expect(resolve(notes, '/var/folders/x/T/lib/Guides/Animation export.md', '/private/var/folders/x/T/lib')).toBe('Guides/Animation export.md')
+    expect(resolve(notes, String.raw`C:\Lib\Guides\Animation export.md`, String.raw`C:\Lib`)).toBe('Guides/Animation export.md')
+    expect(resolve(notes, '/elsewhere/Guides/Animation export.md', '/var/folders/x/T/lib')).toBeNull()
+  })
+})

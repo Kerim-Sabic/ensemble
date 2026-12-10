@@ -184,8 +184,17 @@ export function resolveRef(notes: Map<string, DNote>, ref: string, root?: string
   let r = String(ref || '').trim().replace(/\\/g, '/')
   if (!r) return null
   if (root) {
-    const base = root.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    if (r.toLowerCase().startsWith(`${base}/`)) r = r.slice(base.length + 1)
+    // The same folder can be written two ways: through a link (macOS: /var is /private/var) or as its real path.
+    const norm = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/private(?=\/(?:var|tmp|etc)\/)/, '')
+    const bases = new Set([norm(root).toLowerCase()])
+    try {
+      bases.add(norm(fs.realpathSync.native(root)).toLowerCase())
+    } catch {
+      /* not on disk: the path as given */
+    }
+    const written = norm(r)
+    const base = [...bases].find((b) => written.toLowerCase().startsWith(`${b}/`))
+    if (base) r = written.slice(base.length + 1)
     else if (/^([a-z]:)?\//i.test(r)) return null
   }
   if (notes.has(r)) return r
