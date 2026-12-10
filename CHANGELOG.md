@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.1.1 (2026-12-10)
+
+### Fixed
+
+- **"The app stopped this task because the same FileChange edit was made 3 times" no longer stops work that was going fine.** ChatGPT teammates report a file change as a path and a kind ("update"), never the change itself, so editing one file three times in a turn looked like the same edit three times, and the task was stopped. A file change is now judged by what the file held afterwards: three different edits are ordinary work, and only the same contents three times counts as going round in circles.
+- **Plain words when a task is stopped.** The message names the file ("Pricing.tsx was left with the same contents 3 times, so the edits were not getting anywhere") instead of the tool's own name, and says where to change the limit.
+- **The limits can finally be changed.** The message told you to raise the limit in Settings, but there was nowhere to do it. Settings › Models and allowance now has Task limits: same step repeated, steps failing in a row, steps, time and cost for one task, with a Reset limits button.
+
 ## 5.1.0 (2026-12-08)
 
 ### New

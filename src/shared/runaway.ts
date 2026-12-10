@@ -44,6 +44,35 @@ function stable(v: unknown): string {
     .join(',')}}`
 }
 
+const base = (p: string): string => p.split(/[\/]/).pop() || p
+const list = (names: string[]): string => (names.length <= 2 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`)
+
+/** The files a call changes, by name: ["Pricing.tsx"]. */
+function filesOf(name: string, input: unknown): string[] {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  if (name === 'FileChange' && Array.isArray(i.changes)) return [...new Set((i.changes as Record<string, unknown>[]).map((c) => base(String(c?.path ?? ''))).filter(Boolean))]
+  const p = i.file_path ?? i.path ?? i.notebook_path
+  return typeof p === 'string' && p ? [base(p)] : []
+}
+
+/** A call in plain words, without the tool's own name: "command", "file edit to Pricing.tsx", "vault_read call". */
+export function callWords(name: string, input?: unknown): string {
+  const files = filesOf(name, input)
+  if (EDIT_TOOLS.has(name)) return `file edit${files.length ? ` to ${list(files)}` : ''}`
+  if (name === 'Bash' || name === 'Shell') return 'command'
+  return `${name.replace(/^mcp__[^_]+(?:_[^_]+)*__/, '') || name} call`
+}
+
+/**
+ * What the file(s) held right after a ChatGPT file change, which is the only way to tell one change from another:
+ * the runtime reports the path and the kind of change but not the change. Absent (nothing was read back), a repeat
+ * of the same path and kind says nothing, because editing one file several times in a turn is ordinary work.
+ */
+function contentsAfter(input: unknown): string | null {
+  const a = (input && typeof input === 'object' ? (input as Record<string, unknown>).after : undefined) as unknown
+  return a && typeof a === 'object' && Object.keys(a).length ? stable(a) : null
+}
+
 /** Watches one turn's tool calls for a loop. */
 export class LoopWatch {
   private seen = new Map<string, number>()
@@ -58,17 +87,25 @@ export class LoopWatch {
     if (limits) this.limits = limits
   }
 
-  /** Records a finished tool call. Returns why the turn should stop, or null. */
+  /** Records a finished tool call. Returns why the turn should stop, in plain words, or null. */
   record(name: string, input: unknown, failed: boolean): string | null {
     this.inRow = failed ? this.inRow + 1 : 0
     const edit = EDIT_TOOLS.has(name)
-    if (failed || edit) {
-      const key = `${name}:${stable(input)}`
+    // A ChatGPT file change that succeeded is told apart only by what the file held afterwards.
+    const proof = name === 'FileChange' && !failed ? contentsAfter(input) : null
+    const counted = failed || (edit && (name !== 'FileChange' || proof !== null))
+    if (counted) {
+      const key = `${name}:${proof ?? stable(input)}`
       const n = (this.seen.get(key) || 0) + 1
       this.seen.set(key, n)
-      if (n >= this.limits.repeats) return failed ? `the same ${name} call failed ${n} times with the same input` : `the same ${name} edit was made ${n} times`
+      if (n >= this.limits.repeats) {
+        if (failed) return `the same ${callWords(name, input)} failed ${n} times with the same input`
+        const files = filesOf(name, input)
+        const who = files.length ? list(files) : 'a file'
+        return name === 'FileChange' ? `${who} was left with the same contents ${n} times, so the edits were not getting anywhere` : `${who} was given the same edit ${n} times`
+      }
     }
-    if (this.inRow >= this.limits.failuresInRow) return `${this.inRow} tool calls in a row failed`
+    if (this.inRow >= this.limits.failuresInRow) return `${this.inRow} steps in a row failed`
     return null
   }
 }

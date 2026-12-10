@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { Codex, type CodexOptions, type Input, type Thread, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk'
 import type { PermissionLevel } from '@shared/types'
@@ -9,6 +10,25 @@ import { IMAGE_EXT } from '@shared/tools'
 import { cleanEnv, clip, uid } from '../util'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 import type { TurnUsage } from '@shared/usage'
+
+/**
+ * What each changed file holds right now, as a short fingerprint ('gone' for a file that is not there). The ChatGPT
+ * runtime reports the path and the kind of a file change but not the change itself, so this is how the loop guard tells
+ * a new edit from the same contents again. Large files are told apart by size alone; nothing is kept but the fingerprint.
+ */
+export function fingerprints(paths: string[], cwd: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const p of paths.slice(0, 24)) {
+    const full = path.isAbsolute(p) ? p : path.join(cwd, p)
+    try {
+      const st = fs.statSync(full)
+      out[p] = st.size > 4 * 1024 * 1024 ? `size:${st.size}` : createHash('sha1').update(fs.readFileSync(full)).digest('hex').slice(0, 12)
+    } catch {
+      out[p] = 'gone'
+    }
+  }
+  return out
+}
 
 export function codexEnv(configDir: string | null): Record<string, string> {
   return cleanEnv({ CODEX_HOME: configDir ?? undefined })
@@ -212,7 +232,9 @@ export class CodexRuntime implements AgentRuntime {
           case 'file_change': {
             const names = item.changes.map((c) => path.basename(c.path))
             const summary = names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
-            begin('FileChange', { summary, changes: item.changes })
+            // What each file holds now, as a short fingerprint: the runtime names the file and the kind of change, not the change,
+            // and without this the loop guard cannot tell a third edit from a repeat of the first.
+            begin('FileChange', { summary, changes: item.changes, after: phase === 'completed' ? fingerprints(item.changes.map((c) => c.path), this.o.cwd) : undefined })
             finish(item.changes.map((c) => `${c.kind}  ${c.path}`).join('\n'), item.status === 'failed')
             return
           }

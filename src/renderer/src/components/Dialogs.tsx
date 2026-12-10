@@ -4,6 +4,7 @@ import { Dialog } from 'radix-ui'
 import { Activity, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
+import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
 import { isBusy, leadOf, useStore } from '@/store'
 import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { goNeedsMe, goStep } from '@/lib/goto'
@@ -179,6 +180,61 @@ const FindCtx = createContext('')
 const SectionCtx = createContext('')
 /** Every word typed is somewhere in the text. */
 const hits = (q: string, ...parts: (string | undefined)[]): boolean => !q || q.split(/\s+/).every((w) => parts.join(' ').toLowerCase().includes(w))
+
+/** When the app stops a task that is going round in circles or has run past what it should: the limits a person can change. */
+const LIMIT_ROWS: { key: keyof TaskLimits; label: string; hint: string; min: number; unit: string }[] = [
+  { key: 'repeats', label: 'Same step repeated', hint: 'Stops a task that makes the same failing call, or leaves a file with the same contents, this many times in one turn. Raise it if the work really needs the repeats.', min: 2, unit: 'times' },
+  { key: 'failuresInRow', label: 'Steps failing in a row', hint: 'Stops a task when this many steps in a row fail.', min: 2, unit: 'steps' },
+  { key: 'steps', label: 'Steps in one task', hint: 'Tool steps over all of a task’s turns.', min: 1, unit: 'steps' },
+  { key: 'minutes', label: 'Time for one task', hint: 'Counted while its teammate is working on it.', min: 1, unit: 'minutes' },
+  { key: 'usd', label: 'Cost of one task', hint: 'The provider’s estimate at API prices. 0 means no limit.', min: 0, unit: 'dollars' },
+]
+
+/** One limit as a number box that saves when you leave it. A value that is not a number, or too small, goes back to what it was. */
+function LimitBox({ value, min, label, onSave }: { value: number; min: number; label: string; onSave: (v: number) => void }) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText(String(value)), [value])
+  const commit = (): void => {
+    const v = Number(text.trim())
+    if (text.trim() !== '' && Number.isFinite(v) && v >= min) {
+      if (v !== value) onSave(v)
+    } else setText(String(value))
+  }
+  return (
+    <input
+      aria-label={label}
+      value={text}
+      inputMode="decimal"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+      className={cn(inputClass, 'h-7 w-20 text-right text-[12.5px] tabular-nums')}
+    />
+  )
+}
+
+function TaskLimitRows() {
+  const settings = useStore((s) => s.settings)
+  const limits = limitsOf(settings.taskLimits)
+  const changed = LIMIT_ROWS.some((r) => limits[r.key] !== TASK_LIMITS[r.key])
+  return (
+    <>
+      {LIMIT_ROWS.map((r) => (
+        <SRow key={r.key} label={`Task limits: ${r.label}`} hint={r.hint}>
+          <LimitBox value={limits[r.key]} min={r.min} label={r.label} onSave={(v) => void api.updateSettings({ taskLimits: { ...settings.taskLimits, [r.key]: v } })} />
+          <span className="w-[68px] text-[12px] text-ink-3">{r.unit}</span>
+        </SRow>
+      ))}
+      {changed && (
+        <SRow label="Task limits: back to the usual" hint="The app stops a task that repeats itself, keeps failing, or runs past these. Put them all back to what they were.">
+          <Button size="sm" variant="ghost" onClick={() => void api.updateSettings({ taskLimits: {} })}>
+            Reset limits
+          </Button>
+        </SRow>
+      )}
+    </>
+  )
+}
 
 /** Task worktrees: on or off, where they go, and the ones nobody will review. */
 function WorktreeRows() {
@@ -469,6 +525,7 @@ export function SettingsDialog() {
             <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
           </SRow>
           <WorktreeRows />
+          <TaskLimitRows />
           <SRow
             label="Saving allowance"
             hint={

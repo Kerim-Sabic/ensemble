@@ -10,7 +10,7 @@ import type { AgentSession } from '../../src/main/session'
 import type { Chat, Item, Task } from '../../src/shared/types'
 import { addUsage, costDelta, nextBase, usageLine, emptyTotal } from '../../src/shared/usage'
 import { claudeUsage } from '../../src/main/providers/claude'
-import { LoopWatch, limitsOf, overLimits, TASK_LIMITS } from '../../src/shared/runaway'
+import { LoopWatch, callWords, limitsOf, overLimits, TASK_LIMITS } from '../../src/shared/runaway'
 import { codexUsage } from '../../src/main/providers/codex'
 
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -150,16 +150,30 @@ export default async function intel(c: Ctx): Promise<void> {
   {
     const w = new LoopWatch({ repeats: 3, failuresInRow: 5 })
     same('loop: the same failing call twice is not a loop yet', [w.record('Bash', { command: 'npm test' }, true), w.record('Bash', { command: 'npm test' }, true)], [null, null])
-    check('loop: the third time it is, and says why', /same Bash call failed 3 times/.test(w.record('Bash', { command: 'npm test' }, true) || ''))
+    check('loop: the third time it is, and says why', /the same command failed 3 times with the same input/.test(w.record('Bash', { command: 'npm test' }, true) || ''))
     w.reset()
     same('loop: different inputs, or a success, are not a loop', [w.record('Bash', { command: 'a' }, true), w.record('Bash', { command: 'b' }, true), w.record('Read', { file_path: 'x' }, false), w.record('Read', { file_path: 'x' }, false), w.record('Read', { file_path: 'x' }, false)], [null, null, null, null, null])
     w.reset()
     w.record('Edit', { file_path: 'a.ts', old_string: '1', new_string: '2' }, false)
     w.record('Edit', { new_string: '2', file_path: 'a.ts', old_string: '1' }, false)
-    check('loop: the same edit three times is a loop even when it succeeds, whatever the key order', /same Edit edit was made 3 times/.test(w.record('Edit', { old_string: '1', new_string: '2', file_path: 'a.ts' }, false) || ''))
+    check('loop: the same edit three times is a loop even when it succeeds, whatever the key order', /a\.ts was given the same edit 3 times/.test(w.record('Edit', { old_string: '1', new_string: '2', file_path: 'a.ts' }, false) || ''))
     w.reset()
     const fails = [1, 2, 3, 4, 5].map((i) => w.record('Bash', { command: `try ${i}` }, true))
-    check('loop: a long run of different failures stops too', fails.slice(0, 4).every((x) => x === null) && /5 tool calls in a row failed/.test(fails[4] || ''), JSON.stringify(fails))
+    check('loop: a long run of different failures stops too', fails.slice(0, 4).every((x) => x === null) && /5 steps in a row failed/.test(fails[4] || ''), JSON.stringify(fails))
+    // ChatGPT reports a file change as a path and a kind, never the change: three edits to one file in a turn are ordinary work.
+    w.reset()
+    const chg = (after?: Record<string, string>) => ({ summary: 'Pricing.tsx', changes: [{ path: 'C:/proj/src/Pricing.tsx', kind: 'update' }], ...(after ? { after } : {}) })
+    const spread = [chg({ 'C:/proj/src/Pricing.tsx': 'aaa' }), chg({ 'C:/proj/src/Pricing.tsx': 'bbb' }), chg({ 'C:/proj/src/Pricing.tsx': 'ccc' }), chg({ 'C:/proj/src/Pricing.tsx': 'ddd' })].map((i) => w.record('FileChange', i, false))
+    same('loop: four different edits to the same file by ChatGPT are not a loop', spread, [null, null, null, null])
+    w.reset()
+    same('loop: file changes whose contents were not read back are never judged a repeat', [1, 2, 3, 4, 5, 6].map(() => w.record('FileChange', chg(), false)), [null, null, null, null, null, null])
+    w.reset()
+    const back = [chg({ 'C:/proj/src/Pricing.tsx': 'aaa' }), chg({ 'C:/proj/src/Pricing.tsx': 'aaa' }), chg({ 'C:/proj/src/Pricing.tsx': 'aaa' })].map((i) => w.record('FileChange', i, false))
+    check('loop: the same contents three times is a loop, in plain words and with the file name, no tool name', back[0] === null && back[1] === null && back[2] === 'Pricing.tsx was left with the same contents 3 times, so the edits were not getting anywhere', String(back[2]))
+    w.reset()
+    const failedChg = [1, 2, 3].map(() => w.record('FileChange', chg(), true))
+    check('loop: a file change that fails three times the same way is a loop, in words a person reads', failedChg[2] === 'the same file edit to Pricing.tsx failed 3 times with the same input', String(failedChg[2]))
+    same('loop: tool names are put in plain words', [callWords('Bash'), callWords('Shell'), callWords('Edit', { file_path: 'C:/a/b.ts' }), callWords('FileChange', { changes: [{ path: 'a.ts' }, { path: 'b.ts' }, { path: 'c.ts' }] }), callWords('mcp__team__vault_read')], ['command', 'command', 'file edit to b.ts', 'file edit to a.ts, b.ts and 1 more', 'vault_read call'])
     const L = limitsOf({ steps: 10, minutes: 30, usd: 2 })
     same('limits: under every limit is fine', overLimits({ steps: 9, startedAt: Date.now() - 60_000, usd: 1.9 }, L), null)
     check('limits: steps, minutes and cost each stop a task, with the numbers', /10 tool steps/.test(overLimits({ steps: 10, usd: 0 }, L) || '') && /31 minutes/.test(overLimits({ steps: 0, startedAt: Date.now() - 31 * 60_000, usd: 0 }, L) || '') && /\$2\.50/.test(overLimits({ steps: 0, usd: 2.5 }, L) || ''))

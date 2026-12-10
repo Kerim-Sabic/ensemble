@@ -3567,7 +3567,7 @@ export class Hub implements SessionHost {
           this.haltedTasks.delete(`${chat.id}:${task.id}`)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
           const partial = ev.resultText.trim()
-          this.setTask(task, 'failed', `The app stopped this task because ${why}. Hand it out again with a narrower brief or a different approach, or raise the limit in Settings if the work really needs more.${partial ? `\n\nPartial output:\n${partial}` : ''}`)
+          this.setTask(task, 'failed', `The app stopped this task because ${why}. It looked like the work was going round in circles, or had run past its limits. Hand it out again with a narrower brief or a different approach, or raise the limit under Settings, Models and allowance, Task limits, if the work really needs more.${partial ? `\n\nPartial output:\n${partial}` : ''}`)
           this.reportBack(task)
         } else if (ev.status === 'interrupted') {
           const by = this.stoppedBy.get(`${chat.id}:${task.id}`)
