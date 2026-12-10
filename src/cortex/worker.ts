@@ -7,6 +7,8 @@
 
 import { parentPort, workerData } from 'node:worker_threads'
 import { ChatIndex } from './chats'
+import { rewire, RewireCancelled, type OrganizeResult, type RewireJob } from './organize'
+import type { CortexResortProgress } from '../shared/cortex-types'
 import type { ChangeEvent, Hit, SearchOptions } from './types'
 import { Vault } from './vault'
 
@@ -29,6 +31,12 @@ export interface ChatsWorkerInit {
   indexDir: string
 }
 
+/** One Rewire (organize.ts): reads the library and the index, answers once, and ends. It writes nothing. */
+export interface OrganizeWorkerInit {
+  kind: 'organize'
+  job: RewireJob
+}
+
 export type IndexPhase = 'scanning' | 'downloading' | 'embedding' | 'ready' | 'lexical' | 'error'
 
 export interface IndexState {
@@ -48,6 +56,7 @@ export type ToWorker =
   | { id: number; op: 'search'; query: string; opts: SearchOptions }
   | { id: number; op: 'rescan' }
   | { id: number; op: 'sync'; skip: string[] }
+  | { id: number; op: 'embed'; texts: string[] }
   | { op: 'changed' }
   | { op: 'close' }
 
@@ -55,6 +64,9 @@ export type FromWorker =
   | { ev: 'state'; state: IndexState }
   | { ev: 'change'; change: ChangeEvent }
   | { ev: 'scanned' }
+  | { ev: 'progress'; progress: CortexResortProgress }
+  | { ev: 'organized'; result: OrganizeResult }
+  | { ev: 'failed'; error: string; cancelled: boolean }
   | { id: number; result: unknown }
   | { id: number; error: string }
 
@@ -153,6 +165,9 @@ async function runVault(init: VaultWorkerInit): Promise<void> {
           const semantic = vault.semanticReady
           const hits: Hit[] = await vault.search(m.query, { ...m.opts, mode: semantic ? 'auto' : 'lexical' })
           post({ id: m.id, result: { hits, semantic } })
+        } else if (m.op === 'embed') {
+          // A few short texts as vectors of the vault's own model (Rewire's lobes), or null without one.
+          post({ id: m.id, result: await vault.embedTexts(m.texts) })
         } else if (m.op === 'rescan') {
           post({ id: m.id, result: vault.rescan() })
         } else post({ id: m.id, error: 'not for this worker' })
@@ -202,9 +217,20 @@ async function runChats(init: ChatsWorkerInit): Promise<void> {
   })
 }
 
-const init = workerData as VaultWorkerInit | ChatsWorkerInit | undefined
+async function runOrganize(init: OrganizeWorkerInit): Promise<void> {
+  try {
+    const result = await rewire(init.job, { progress: (progress) => post({ ev: 'progress', progress }) })
+    post({ ev: 'organized', result })
+  } catch (e) {
+    post({ ev: 'failed', error: e instanceof Error ? e.message : String(e), cancelled: e instanceof RewireCancelled })
+  }
+}
+
+const init = workerData as VaultWorkerInit | ChatsWorkerInit | OrganizeWorkerInit | undefined
 if (port && init?.kind === 'vault') {
   runVault(init).catch((e) => post({ ev: 'state', state: { phase: 'error', notes: 0, chunks: 0, vectors: 0, total: 0, model: null, error: e instanceof Error ? e.message : String(e) } }))
 } else if (port && init?.kind === 'chats') {
   void runChats(init)
+} else if (port && init?.kind === 'organize') {
+  void runOrganize(init)
 }

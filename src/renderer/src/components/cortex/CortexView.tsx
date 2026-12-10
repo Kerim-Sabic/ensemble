@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, FolderInput, LibraryBig, Search, SquarePen } from 'lucide-react'
-import type { CortexLibraryInfo, ReviewItem } from '@shared/cortex-types'
+import type { CortexLibraryInfo } from '@shared/cortex-types'
 import { api } from '@/lib/util'
 import { useStore } from '@/store'
 import { Button, IconButton, Kbd, Segmented } from '../ui'
@@ -47,7 +47,11 @@ export function CortexView() {
   useEffect(() => {
     if (!info) return
     let live = true
-    const t = setTimeout(() => void api.cortexReview().then((r: ReviewItem[]) => live && setOpen(r.filter((x) => x.state === 'open').length), () => undefined), 400)
+    const t = setTimeout(() => {
+      void Promise.all([api.cortexReview(), api.cortexTumors()]).then(([review, tumors]) => {
+        if (live) setOpen(review.filter(r => r.state === 'open').length + tumors.filter(t => t.state === 'open').length)
+      }, () => undefined)
+    }, 400)
     return () => {
       live = false
       clearTimeout(t)

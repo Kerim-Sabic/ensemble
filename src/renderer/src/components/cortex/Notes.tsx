@@ -1,197 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ArrowLeft, ExternalLink, FileText, Flag, Folder, FolderOpen, Hourglass, Images, Pin, PinOff } from 'lucide-react'
-import type { CortexLibraryInfo, CortexNote, CortexNoteRow, CortexSaveResult, CortexTreeNode, ReviewItem } from '@shared/cortex-types'
+import { ChevronDown, ArrowLeft, ExternalLink, FileText, Images, Pin, PinOff } from 'lucide-react'
+import type { CortexLibraryInfo, CortexNote, CortexNoteRow, CortexSaveResult, CortexGraphNode, ReviewItem } from '@shared/cortex-types'
 import { api, cn } from '@/lib/util'
 import { useStore } from '@/store'
 import { Button, IconButton, Kbd, Segmented, Spinner } from '../ui'
-import { useCortex, folderOf, titleOf } from './cortexStore'
+import { useCortex } from './cortexStore'
 import { Rendered, assetUrl, slug } from './Reader'
 import { niceTitle } from './plain'
 import { PeekCard } from './Peek'
 import { EditorSlot } from './EditorSlot'
 
+import { LibraryList } from './LibraryList'
+import { Today } from './Today'
+import { NoteRail } from './NoteRail'
+import { TumorBanner, useOpenTumors } from './Tumors'
+
 const PROP_LABEL: Record<string, string> = { type: 'Type', status: 'Status', updated: 'Updated', created: 'Created', area: 'Area', author: 'Author', tags: 'Tags', source: 'Source', valid_until: 'Valid until', superseded_by: 'Superseded by', brain_region: 'Region' }
-
-// ───────────── library sidebar ─────────────
-
-function Tree({ info }: { info: CortexLibraryInfo }) {
-  const rev = useCortex((s) => s.rev)
-  const note = useCortex((s) => s.note)
-  const pins = useCortex((s) => s.pins)
-  const open = useCortex((s) => s.open)
-  const [root, setRoot] = useState<CortexTreeNode | null>(null)
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [rows, setRows] = useState<Record<string, CortexNoteRow[]>>({})
-  const [recent, setRecent] = useState<CortexNoteRow[]>([])
-
-  useEffect(() => {
-    let live = true
-    void api.cortexTree().then((t) => live && setRoot(t))
-    void api.cortexRecent().then((r) => live && setRecent(r.slice(0, 6)))
-    return () => {
-      live = false
-    }
-  }, [info.path, info.indexedAt, rev])
-
-  // The folder the open note is in stays open.
-  useEffect(() => {
-    if (!note) return
-    const parts = folderOf(note).split('/').filter(Boolean)
-    setExpanded((e) => {
-      const n = new Set(e)
-      let acc = ''
-      for (const p of parts) n.add((acc = acc ? `${acc}/${p}` : p))
-      return n
-    })
-  }, [note])
-
-  useEffect(() => {
-    for (const f of expanded) if (!rows[f]) void api.cortexList(f).then((r) => setRows((x) => ({ ...x, [f]: r })))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expanded, rev])
-  useEffect(() => setRows({}), [rev, info.path])
-
-  const toggle = (p: string): void => setExpanded((e) => { const n = new Set(e); if (n.has(p)) n.delete(p); else n.add(p); return n })
-
-  const folder = (f: CortexTreeNode, depth: number): React.JSX.Element => {
-    const on = expanded.has(f.path)
-    const list = rows[f.path] || []
-    return (
-      <div key={f.path}>
-        <button onClick={() => toggle(f.path)} className="flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left text-[13px] text-ink-2 transition-colors hover:bg-hover hover:text-ink" style={{ paddingLeft: 8 + depth * 14 }}>
-          {on ? <FolderOpen className="size-[15px] shrink-0 text-ink-3" strokeWidth={1.8} /> : <Folder className="size-[15px] shrink-0 text-ink-3" strokeWidth={1.8} />}
-          <span className="min-w-0 flex-1 truncate">{f.name}</span>
-          <span className="tabular text-[11px] text-ink-3">{f.count.toLocaleString()}</span>
-        </button>
-        {on && (
-          <>
-            {f.children.map((c) => folder(c, depth + 1))}
-            {list.slice(0, 60).map((n) => (
-              <NoteRow key={n.path} n={n} depth={depth + 1} active={note === n.path} onOpen={() => open(n.path)} />
-            ))}
-            {list.length > 60 && <div className="px-3 py-1 text-[11.5px] text-ink-3" style={{ paddingLeft: 8 + (depth + 1) * 14 }}>and {list.length - 60} more, in search</div>}
-          </>
-        )}
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex h-full w-[224px] shrink-0 flex-col border-r border-line">
-      <div className="flex h-10 shrink-0 items-center gap-2 px-3">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{info.name}</span>
-      </div>
-      <div className="min-h-0 flex-1 space-y-px overflow-y-auto px-2 pb-2">
-        {pins.length > 0 && (
-          <>
-            <div className="px-2 pt-1 pb-1 text-[11px] font-medium text-ink-3">Pinned</div>
-            {pins.map((p) => (
-              <button key={p} onClick={() => open(p)} className={cn('flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left text-[13px] transition-colors', note === p ? 'bg-active font-medium text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}>
-                <Pin className="size-[14px] shrink-0 text-ink-3" strokeWidth={1.8} />
-                <span className="min-w-0 flex-1 truncate">{niceTitle(titleOf(p))}</span>
-              </button>
-            ))}
-          </>
-        )}
-        {!note && recent.length > 0 && !pins.length && (
-          <>
-            <div className="px-2 pt-1 pb-1 text-[11px] font-medium text-ink-3">Changed most recently</div>
-            {recent.map((n) => <NoteRow key={n.path} n={n} depth={0} active={false} onOpen={() => open(n.path)} />)}
-          </>
-        )}
-        <div className="px-2 pt-3 pb-1 text-[11px] font-medium text-ink-3">Folders</div>
-        {root?.children.map((c) => folder(c, 0))}
-        {root && root.count - root.children.reduce((a, c) => a + c.count, 0) > 0 && <RootNotes active={note} onOpen={open} rev={rev} />}
-        {!root && <div className="flex items-center gap-2 px-2 py-3 text-[12px] text-ink-3"><Spinner /> Reading the library…</div>}
-      </div>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line px-3 text-[11.5px] text-ink-3">
-        <span className="size-1.5 rounded-full bg-ok" />
-        {info.notes.toLocaleString()} notes
-      </div>
-    </div>
-  )
-}
-
-function RootNotes({ active, onOpen, rev }: { active: string | null; onOpen(p: string): void; rev: number }) {
-  const [rows, setRows] = useState<CortexNoteRow[]>([])
-  useEffect(() => void api.cortexList('').then(setRows), [rev])
-  return <>{rows.slice(0, 40).map((n) => <NoteRow key={n.path} n={n} depth={0} active={active === n.path} onOpen={() => onOpen(n.path)} />)}</>
-}
-
-function NoteRow({ n, depth, active, onOpen }: { n: CortexNoteRow; depth: number; active: boolean; onOpen(): void }) {
-  return (
-    <button onClick={onOpen} title={n.path} className={cn('flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition-colors', active ? 'bg-active font-medium text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')} style={{ paddingLeft: 8 + depth * 14 + 14 }}>
-      <FileText className="size-3.5 shrink-0 text-ink-4" strokeWidth={1.8} />
-      <span className="min-w-0 flex-1 truncate">{n.title.replace(/^\d{4}-\d{2}-\d{2} /, '')}</span>
-    </button>
-  )
-}
-
-// ───────────── the right rail ─────────────
-
-function Rail({ note, review, onJump }: { note: CortexNote; review: ReviewItem[]; onJump(id: string): void }) {
-  const open = useCortex((s) => s.open)
-  const setTab = useCortex((s) => s.setTab)
-  const mine = review.filter((r) => r.path === note.path && r.state === 'open')
-  const flags = note.flags
-  return (
-    <div className="flex h-full w-[248px] shrink-0 flex-col overflow-y-auto border-l border-line bg-surface">
-      {note.outline.length > 0 && (
-        <section>
-          <Head title="On this page" count={note.outline.length} />
-          <div className="space-y-px px-2 pb-2 text-[12.5px]">
-            {note.outline.slice(0, 40).map((h, i) => (
-              <button key={i} onClick={() => onJump(slug(h.text))} className="flex h-7 w-full items-center rounded-[8px] px-2 text-left text-ink-2 transition-colors hover:bg-hover hover:text-ink" style={{ paddingLeft: 8 + Math.max(0, h.level - 1) * 10 }}>
-                <span className="truncate">{h.text}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-      <section className="border-t border-line">
-        <Head title="Linked from" count={note.backlinks.length} />
-        {note.backlinks.length ? (
-          <div className="space-y-px px-2 pb-2">
-            {note.backlinks.slice(0, 12).map((b) => (
-              <button key={b.path} onClick={() => open(b.path)} title={b.snippet} className="block w-full rounded-[8px] px-2 py-1 text-left transition-colors hover:bg-hover">
-                <div className="truncate text-[12.5px] font-medium">{niceTitle(b.title)}</div>
-                <div className="truncate text-[11px] text-ink-3">{folderOf(b.path).replace(/\//g, ' › ') || 'Library'}</div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="px-3 pb-3 text-[12px] leading-snug text-ink-3">Nothing links here yet. Link to this note with [[{note.title}]] from another note.</p>
-        )}
-      </section>
-      {(mine.length > 0 || flags.length > 0 || note.missing.length > 0) && (
-        <section className="border-t border-line">
-          <Head title="Needs a look" count={mine.length + note.missing.length ? mine.length + (note.missing.length ? 1 : 0) : flags.length} />
-          <div className="space-y-px px-2 pb-2">
-            {mine.map((r) => (
-              <button key={r.id} onClick={() => setTab('review')} className="flex min-h-7 w-full items-start gap-2 rounded-[8px] px-2 py-1 text-left text-[12.5px] text-ink-2 transition-colors hover:bg-hover hover:text-ink">
-                {r.kind === 'expiring' ? <Hourglass className="mt-0.5 size-3.5 shrink-0 text-warn" strokeWidth={2} /> : <Flag className="mt-0.5 size-3.5 shrink-0 text-warn" strokeWidth={2} />}
-                <span className="line-clamp-2">{r.title}</span>
-              </button>
-            ))}
-            {note.missing.length > 0 && <div className="px-2 py-1 text-[12px] text-ink-3">{note.missing.length} {note.missing.length === 1 ? 'link points' : 'links point'} to notes that do not exist yet: {note.missing.slice(0, 2).join(', ')}{note.missing.length > 2 ? '…' : ''}</div>}
-          </div>
-        </section>
-      )}
-    </div>
-  )
-}
-
-function Head({ title, count }: { title: string; count?: number }) {
-  return (
-    <div className="flex h-9 items-center gap-1.5 px-3 text-[12px] font-medium text-ink-3">
-      <ChevronDown className="size-3.5" />
-      <span>{title}</span>
-      {count !== undefined && <span className="tabular ml-auto text-[11.5px] font-normal">{count}</span>}
-    </div>
-  )
-}
-
-// ───────────── the note ─────────────
 
 type Save = { state: 'saved' | 'saving' | 'dirty' | 'error' | 'conflict'; message?: string; theirs?: { hash: string; text: string } }
 
@@ -208,12 +32,18 @@ export function Notes({ info }: { info: CortexLibraryInfo }) {
   const [review, setReview] = useState<ReviewItem[]>([])
   const [draft, setDraft] = useState<string>('')
   const [save, setSave] = useState<Save>({ state: 'saved' })
+  const [recent, setRecent] = useState<CortexNoteRow[]>([])
+  const [nodes, setNodes] = useState<CortexGraphNode[]>([])
+  const tumors = useOpenTumors()
+  const marked = useMemo(() => new Set(tumors.map(t => t.path)), [tumors])
+  const [properties, setProperties] = useState(() => localStorage.getItem('cortex.properties') === 'open')
   const hash = useRef<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const load = useCallback(async (p: string, keepDraft = false): Promise<void> => {
     const n = await api.cortexRead(p).catch(() => null)
+    if (useCortex.getState().note !== p) return
     setNote(n)
     if (n) {
       hash.current = n.hash
@@ -230,12 +60,18 @@ export function Notes({ info }: { info: CortexLibraryInfo }) {
     setSave({ state: 'saved' })
     void load(notePath).then(() => scroller.current?.scrollTo({ top: 0 }))
   }, [notePath, load])
-  useEffect(() => void api.cortexReview().then(setReview, () => undefined), [rev, notePath])
+  useEffect(() => {
+    let live = true
+    void api.cortexRecent().then(r => live && setRecent(r))
+    void api.cortexReview().then(r => live && setReview(r))
+    void api.cortexGraph({ orphans: true, max: info.notes }).then(g => live && setNodes(g.nodes))
+    return () => { live = false }
+  }, [info.path, info.indexedAt, info.notes, rev])
 
   // When something else rewrote the file (an agent, Obsidian), a read-only view follows it.
   useEffect(() => {
     if (!notePath || edit) return
-    const t = setInterval(() => void api.cortexRead(notePath).then((n) => { if (n && hash.current && n.hash !== hash.current) { hash.current = n.hash; setNote(n); setDraft(n.content) } }), 4000)
+    const t = setInterval(() => void api.cortexRead(notePath).then((n) => { if (useCortex.getState().note === notePath && !useCortex.getState().edit && n && hash.current && n.hash !== hash.current) { hash.current = n.hash; setNote(n); setDraft(n.content) } }), 4000)
     return () => clearInterval(t)
   }, [notePath, edit])
 
@@ -313,10 +149,10 @@ export function Notes({ info }: { info: CortexLibraryInfo }) {
 
   return (
     <div className="flex h-full min-h-0">
-      <Tree info={info} />
+      <LibraryList key={info.path} info={info} nodes={nodes} recent={recent} marked={marked} />
       <div className="flex min-w-0 flex-1 flex-col bg-surface">
         {!notePath ? (
-          <Welcome info={info} />
+          <Today nodes={nodes} recent={recent} review={review} tumors={tumors} />
         ) : note === undefined ? (
           <div className="flex h-full items-center justify-center gap-2 text-[13px] text-ink-3"><Spinner /> Opening the note…</div>
         ) : note === null ? (
@@ -329,16 +165,15 @@ export function Notes({ info }: { info: CortexLibraryInfo }) {
         ) : (
           <>
             <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto max-w-[760px] px-8 pt-7 pb-14">
-                <div className="flex items-start gap-3">
+              <div className="mx-auto max-w-[810px] px-[clamp(20px,2vw,44px)] pt-7 pb-14">
+                <div className="flex items-center gap-2">
                   {trailLen > 0 && (
                     <IconButton label="Back" kbd="Alt ←" onClick={back} className="mt-0.5 -ml-2">
                       <ArrowLeft className="size-[15px]" />
                     </IconButton>
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12px] text-ink-3">{note.folder ? note.folder.replace(/\//g, ' › ') : info.name}</div>
-                    {!edit && <h1 className="selectable mt-0.5 text-[24px] leading-tight font-semibold tracking-[-0.022em] text-balance">{niceTitle(note.title)}</h1>}
+                    <div className="break-words text-[12px] text-ink-3">{note.folder ? note.folder.replace(/\//g, ' › ') : info.name}</div>
                   </div>
                   <div className="flex h-[29px] shrink-0 items-center gap-1">
                     <Segmented<'read' | 'edit'> value={edit ? 'edit' : 'read'} onChange={(v) => (v === 'edit' ? setEdit(true) : void leaveEdit())} options={[{ value: 'read', label: 'Read' }, { value: 'edit', label: 'Edit' }]} />
@@ -350,16 +185,15 @@ export function Notes({ info }: { info: CortexLibraryInfo }) {
                     </IconButton>
                   </div>
                 </div>
-                {!edit && note.props.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {note.props.map(([k, v]) => (
-                      <span key={k} className="flex h-6 max-w-full items-center gap-1.5 rounded-full bg-surface-2 px-2.5 text-[11.5px] shadow-[inset_0_0_0_1px_var(--line)]">
-                        <span className="text-ink-3">{PROP_LABEL[k] || k}</span>
-                        <span className="truncate text-ink-2">{v}</span>
-                      </span>
-                    ))}
+                {!edit && <h1 id={slug(note.title)} className="selectable mt-4 text-[clamp(22px,1.55vw,28px)] leading-tight font-semibold tracking-[-0.025em]">{niceTitle(note.title)}</h1>}
+                {!edit && note.props.length > 0 && <div className="mt-2 text-[12px] text-ink-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {note.props.some(([k]) => k === 'updated') && <span>Updated {note.props.find(([k]) => k === 'updated')?.[1]}</span>}
+                    <button aria-expanded={properties} onClick={() => { localStorage.setItem('cortex.properties', properties ? 'closed' : 'open'); setProperties(!properties) }} className="inline-flex items-center gap-1 hover:text-ink">Properties <ChevronDown className={cn('size-3', properties && 'rotate-180')} /></button>
                   </div>
-                )}
+                  {properties && <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-l border-line pl-3">{note.props.map(([k,v]) => <div className="contents" key={k}><dt>{PROP_LABEL[k] || k}</dt><dd className="break-words text-ink-2">{v}</dd></div>)}</dl>}
+                </div>}
+                {!edit && tumors.filter(t => t.path === note.path).map(t => <TumorBanner key={t.id} tumor={t} />)}
                 {save.state === 'conflict' && <Conflict theirs={save.theirs!} onMine={async () => { hash.current = save.theirs!.hash; setSave({ state: 'dirty' }); await flush() }} onTheirs={async () => { if (notePath) { await load(notePath); setSave({ state: 'saved' }) } }} />}
                 {edit ? (
                   <div className="mt-6">
@@ -383,7 +217,7 @@ export function Notes({ info }: { info: CortexLibraryInfo }) {
           </>
         )}
       </div>
-      {note && <Rail note={note} review={review} onJump={jump} />}
+      {note && <NoteRail key={note.path} note={note} review={review} onJump={jump} editing={edit} reload={() => void load(note.path)} />}
       <PeekCard />
     </div>
   )
@@ -423,35 +257,6 @@ function Conflict({ theirs, onMine, onTheirs }: { theirs: { hash: string; text: 
         <Button size="sm" variant="primary" onClick={onMine}>Keep mine</Button>
         <Button size="sm" onClick={onTheirs}>Use theirs</Button>
       </div>
-    </div>
-  )
-}
-
-function Welcome({ info }: { info: CortexLibraryInfo }) {
-  const rev = useCortex((s) => s.rev)
-  const open = useCortex((s) => s.open)
-  const setSearch = useCortex((s) => s.setSearch)
-  const [rows, setRows] = useState<CortexNoteRow[]>([])
-  useEffect(() => void api.cortexRecent().then(setRows), [rev])
-  return (
-    <div className="mx-auto flex h-full w-full max-w-[560px] flex-col justify-center px-8">
-      <FileText className="size-7 text-ink-4" strokeWidth={1.4} />
-      <div className="mt-3 text-[15px] font-semibold">{info.name}</div>
-      <p className="mt-1 max-w-[440px] text-[12.5px] leading-relaxed text-ink-3">
-        {info.notes.toLocaleString()} notes. The team searches here before it researches or builds, and writes what it learns back. Pick a note, or search.
-      </p>
-      <div className="mt-4"><Button onClick={() => setSearch(true)}>Search Cortex <Kbd className="ml-1">Ctrl K</Kbd></Button></div>
-      {rows.length > 0 && (
-        <div className="mt-6">
-          <div className="mb-1 text-[11px] font-medium text-ink-3">Changed most recently</div>
-          {rows.slice(0, 6).map((n) => (
-            <button key={n.path} onClick={() => open(n.path)} className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-left text-[13px] transition-colors hover:bg-hover">
-              <span className="min-w-0 flex-1 truncate font-medium">{n.title.replace(/^\d{4}-\d{2}-\d{2} /, '')}</span>
-              <span className="truncate text-[11.5px] text-ink-3">{n.folder.replace(/\//g, ' › ')}</span>
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   )
 }

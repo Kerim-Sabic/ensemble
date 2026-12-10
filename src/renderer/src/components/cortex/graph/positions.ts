@@ -2,7 +2,7 @@
 // A cached entry is reused for the notes it still contains; new notes start next to their neighbours,
 // so nothing jumps when a note is added.
 
-import type { GraphData } from './types'
+import type { GraphData, GraphNode } from './types'
 
 /** Node positions: [x, y] or [x, y, z]. */
 export type Positions = Record<string, number[]>
@@ -11,6 +11,8 @@ export interface Snapshot {
   /** Fingerprint of the node ids the positions were made for. */
   signature: string
   positions: Positions
+  /** What decided each note's place (its region), so only notes whose region changed are placed again. */
+  regions?: Record<string, string>
   savedAt: number
 }
 
@@ -52,6 +54,16 @@ export class LocalPositionStore implements PositionStore {
       // Quota exceeded or storage disabled: the memory copy still serves this session.
     }
   }
+}
+
+/** What decides which parcels a note may sit in: a note whose key changed (a Rewire gave it a lobe) is placed again. */
+export const placementKey = (nd: GraphNode): string => (nd.ghost ? 'ghost' : `${nd.region ?? ''}|${nd.regionInferred ? 'i' : nd.regionSorted ? 's' : 'o'}`)
+
+/** The cached positions of the notes whose placement key is unchanged: they stay where they are. */
+export function keptPositions(positions: Positions, was: Record<string, string>, now: Map<string, string>): Map<string, [number, number, number]> {
+  const out = new Map<string, [number, number, number]>()
+  for (const [id, p] of Object.entries(positions)) if (p.length >= 3 && now.has(id) && was[id] === now.get(id)) out.set(id, [p[0], p[1], p[2]])
+  return out
 }
 
 /** FNV-1a over the sorted node ids. Changes when a note is added or removed. */

@@ -554,6 +554,49 @@ function TeamDock() {
   const cover = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cover)
   const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   const operator = useOperatorView()
+  // Folded: the list becomes one row of lights, so the chats above get the room.
+  const minimised = useStore((s) => !!s.settings.teamCollapsed)
+
+  /** One teammate as a light only, for the folded list: who it is and how it stands, in its tip. */
+  const light = (a: Account) => {
+    const st = statuses[a.id]
+    const w = work[a.id]
+    const out = st?.state === 'signed-out'
+    const failed = st?.state === 'error'
+    const supply = supplyNow(usage[a.id])
+    const op = isOperator(a) ? operatorLine(operator, st, a.enabled) : null
+    const says = op
+      ? op.text
+      : !a.enabled
+        ? 'Paused'
+        : out
+          ? 'Signed out'
+          : failed
+            ? 'Needs attention'
+            : supply.state === 'out' || (supply.state === 'low' && !w)
+              ? supplyWords(supply, clock)
+              : w
+                ? w.phase === 'waiting'
+                  ? 'Needs your OK'
+                  : (w.count || 0) > 1
+                    ? `${w.count} agents working`
+                    : w.activity || 'Working'
+                : a.id === leadId
+                  ? 'Lead'
+                  : ''
+    return (
+      <Tip key={a.id} side="top" label={says ? `${a.name} · ${says}` : a.name}>
+        <button
+          onClick={() => (op ? setModal({ kind: 'settings' }) : setModal({ kind: 'account', id: a.id }))}
+          style={accentVars(a.accent)}
+          aria-label={says ? `${a.name}, ${says}` : a.name}
+          className="flex size-7 items-center justify-center rounded-[8px] transition-colors hover:bg-hover"
+        >
+          <Orb account={a} size={20} phase={op?.tone === 'warn' && operator?.errand ? 'waiting' : w?.phase} off={out || failed || !a.enabled} />
+        </button>
+      </Tip>
+    )
+  }
 
   const row = (a: Account) => {
     const st = statuses[a.id]
@@ -635,24 +678,43 @@ function TeamDock() {
 
   return (
     <div className="px-2 pt-2.5">
-      <div className="flex h-6 items-center justify-between pr-1 pl-2.5">
-        <span className="text-[11px] font-medium text-ink-3">Team</span>
+      <div className="flex h-6 items-center justify-between pr-1 pl-1">
+        <Tip side="right" label={minimised ? 'Show the team' : 'Minimise the team'}>
+          <button
+            onClick={() => void api.updateSettings({ teamCollapsed: !minimised })}
+            aria-expanded={!minimised}
+            aria-controls="team-dock-list"
+            className="flex h-6 items-center gap-1 rounded-[7px] pr-2 pl-1 text-[11px] font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink-2"
+          >
+            <ChevronRight className={cn('size-3.5 shrink-0 text-ink-4 transition-transform duration-200', !minimised && 'rotate-90')} />
+            Team
+            {minimised && team.length + disabled.length > 0 && <span className="tabular text-ink-4">{team.length + disabled.length}</span>}
+          </button>
+        </Tip>
         <IconButton label="Add an account" side="right" className="size-6" onClick={() => setModal({ kind: 'add-account' })}>
           <Plus className="size-3.5" />
         </IconButton>
       </div>
-      <div className="mt-0.5 space-y-px">
-        {team.map(row)}
-        {disabled.map(row)}
-        {!team.length && !disabled.length && (
-          <button onClick={() => setModal({ kind: 'add-account' })} className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[12.5px] text-ink-2 hover:bg-hover">
-            <span className="flex size-[22px] items-center justify-center rounded-full border border-dashed border-ink-4">
-              <Plus className="size-3" />
-            </span>
-            Add your first account
-          </button>
-        )}
-      </div>
+      {minimised && (
+        <div id="team-dock-list" className="mt-0.5 flex flex-wrap gap-0.5 px-1.5 pb-0.5">
+          {team.map(light)}
+          {disabled.map(light)}
+        </div>
+      )}
+      {!minimised && (
+        <div id="team-dock-list" className="mt-0.5 space-y-px">
+          {team.map(row)}
+          {disabled.map(row)}
+          {!team.length && !disabled.length && (
+            <button onClick={() => setModal({ kind: 'add-account' })} className="flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[12.5px] text-ink-2 hover:bg-hover">
+              <span className="flex size-[22px] items-center justify-center rounded-full border border-dashed border-ink-4">
+                <Plus className="size-3" />
+              </span>
+              Add your first account
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -412,6 +412,14 @@ function registerIpc(): void {
       send: (channel, payload) => win?.webContents.send(channel, payload),
       find: (query, opts) => hub.vaultFind(query, opts),
       noted: (rel) => hub.vaultNoted(rel),
+      // Diagnose: what the agents read in each chat, the chat index, and one capped model call.
+      chatsDir: path.join(dataDir, 'chats'),
+      chats: (query, limit) => hub.cortexChats(query, limit),
+      ask: (system, prompt) => hub.cortexAsk(system, prompt),
+      demo: DEMO,
+      // Rewire: the vectors the index already has, and the lobes' phrases as vectors of the same model.
+      engine: () => hub.vaultEngine(),
+      embed: (texts) => hub.vaultEmbed(texts),
     }),
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),

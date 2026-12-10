@@ -2,6 +2,21 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.2.0 (2026-12-10)
+
+### New
+
+- **Rewire your brain.** One button in Cortex's graph goes through every note and organises the brain for you. Every note is placed in a lobe from what it says (plans and decisions, knowledge and sources, data and systems, writing, journals and meetings, people, design and media, how-tos, admin, or "everything else" when it is honestly cross-cutting). Notes are grouped into topics, each named from the notes' own words and given its own colour, the same in light and dark and the same the next time you rewire. Rewire also finds the links your notes are missing, each with a one-line reason, gives notes that link to nothing their best one to three links, and lists notes that look like the same note twice and links that point at notes nobody wrote yet. It never edits a note by itself: links are written only when you say so ("Apply 23 strong links" shows exactly what will be added where), only ever added at the end of a note, and Undo takes them back out byte for byte. A note you changed in the meantime is left alone. A note's own `brain_region` always wins. It works by meaning when search by meaning is ready and by words until then, on this computer; a library of 1,500 notes takes about five seconds.
+- **A better-wired brain finds more.** What Rewire learns about which notes belong together is used by search and by a note's Related list: a strong match brings up the notes it is wired to, next to it. On our search test this kept every held-out question's note in the top five and found one more of all 50.
+- **Diagnose.** Say what is going wrong in your own words ("my models make bad animations"). Cortex looks at the chats where it went wrong and the notes the team actually read in them, and at notes about the subject that are outdated, contradict each other, are duplicated or too thin, or are wired to the wrong things. It marks the likely causes as tumors on the brain, each with its evidence and a plain reason, and says honestly when the cause is probably not in Cortex at all. For each one you can Rewrite it (you see the change before anything is saved), Rewire its links, Remove it (it moves to a folder you can restore from) or Dismiss it. Nothing changes without your yes. Its judgement and rewrites use the everyday model through the accounts you already have, at most 30 calls a day; without a model it goes by the evidence alone and says so.
+- **A calmer graph.** Rewire and Diagnose are the two buttons at the top; the camera views, colours and filters live in one quiet View menu. Colour the brain by lobe, topic, folder, type or tag, and click a row of the legend to see which notes it holds.
+- **Notes that are easier to use.** Titles wrap instead of being cut off, lists can be filtered by folder and sorted, a Today page shows what changed and what needs a look, each note shows its Related notes with a one-click link (and Undo), and Review groups what needs attention, open tumors included.
+- **Minimise the team list.** The arrow beside "Team" in the sidebar folds the list to one row of lights; hover one to see who it is and what it is doing.
+
+### Fixed
+
+- **A folder in Cortex showed only its first 200 notes.** It now lists all of them.
+
 ## 5.1.1 (2026-12-10)
 
 ### Fixed

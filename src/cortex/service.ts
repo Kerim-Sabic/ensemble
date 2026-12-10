@@ -247,6 +247,18 @@ export class CortexService {
     return { hits: this.searchLexical(query, opts), mode: 'lexical', note: this.lexicalNote() }
   }
 
+  /** A few texts as vectors of the vault's model (it must be ready: nothing is downloaded for this). Null when there is none. */
+  async embedTexts(texts: string[], timeoutMs = 30_000): Promise<Float32Array[] | null> {
+    if (this.state.phase !== 'ready' || !this.state.vectors) return null
+    if (this.rpc) return this.rpc.call<Float32Array[] | null>({ op: 'embed', texts }, timeoutMs)
+    return this.local.embedTexts(texts)
+  }
+
+  /** Where this vault's index is kept. */
+  get indexDir(): string {
+    return this.local.indexDir
+  }
+
   // ───────────── writing ─────────────
 
   write(notePath: string, content: string, opts: WriteOptions): WriteResult {

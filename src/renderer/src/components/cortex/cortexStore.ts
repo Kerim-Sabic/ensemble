@@ -26,7 +26,24 @@ interface CortexState {
   importOpen: boolean
   /** Bumped when something outside changed the library (a save, an import), so lists refetch. */
   rev: number
+  resortRequested: boolean
+  openResort(): void
+  clearResortRequest(): void
+  reviewFocus: string | null
+  today(): void
   setTab(t: CortexTab): void
+  /**
+   * The Diagnose panel ("What is going wrong?"), which lives in the Graph tab. Anything in Cortex can open it:
+   * openDiagnose() switches to the Graph tab and opens it, with the person's words filled in when given;
+   * the Graph tab reads these and calls closeDiagnose() when the panel is closed.
+   */
+  diagnoseOpen: boolean
+  diagnoseSymptom: string
+  openDiagnose(symptom?: string): void
+  closeDiagnose(): void
+  /** A note to show selected in the graph (a tumor's note, a suggestion's note); the Graph tab reads it and clears it. */
+  graphFocus: string | null
+  showInGraph(path: string): void
   open(path: string, o?: { line?: number; edit?: boolean }): void
   back(): void
   setEdit(on: boolean): void
@@ -46,7 +63,18 @@ export const useCortex = create<CortexState>((set, get) => ({
   searchOpen: false,
   importOpen: false,
   rev: 0,
+  resortRequested: false,
+  openResort: () => set({ tab: 'graph', resortRequested: true }),
+  clearResortRequest: () => set({ resortRequested: false }),
+  reviewFocus: null,
+  today: () => set({ tab: 'notes', note: null, line: null, edit: false, trail: [] }),
   setTab: (tab) => set({ tab }),
+  diagnoseOpen: false,
+  diagnoseSymptom: '',
+  openDiagnose: (symptom) => set({ tab: 'graph', diagnoseOpen: true, diagnoseSymptom: symptom ?? '' }),
+  closeDiagnose: () => set({ diagnoseOpen: false }),
+  graphFocus: null,
+  showInGraph: (path) => set({ tab: 'graph', graphFocus: path }),
   open: (path, o) =>
     set((s) => ({ tab: 'notes', note: path, line: o?.line ?? null, edit: !!o?.edit, trail: s.note && s.note !== path ? [...s.trail.slice(-40), s.note] : s.trail, searchOpen: false })),
   back: () => {

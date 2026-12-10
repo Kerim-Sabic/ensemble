@@ -36,6 +36,12 @@ export function regionHue(i: number): RGB {
   return hslToRgb((i * 137.508) % 360, 0.8, i % 2 ? 0.7 : 0.58)
 }
 
+/** '#rrggbb' to 0..1 channels. */
+export function hexToRgb01(h: string): RGB {
+  const n = parseInt(h.replace('#', '').padEnd(6, '0').slice(0, 6), 16)
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
+}
+
 export function hex(rgb: RGB): string {
   return '#' + rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
 }

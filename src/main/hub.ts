@@ -873,6 +873,32 @@ export class Hub implements SessionHost {
     return v ? v.find(query, opts).then((r) => r.hits) : null
   }
 
+  /** Cortex Diagnose: the messages of every chat that match a symptom's words, best first, the person's marked. */
+  async cortexChats(query: string, limit = 120): Promise<{ chatId: string; title: string; user: boolean; ts: number; text: string }[]> {
+    const hits = await this.history.search(query, { limit })
+    return hits.map((h) => ({ chatId: h.chatId, title: h.title, user: h.who === 'you', ts: h.ts, text: h.text }))
+  }
+
+  /** Cortex Diagnose: one answer on the everyday model (it judges evidence and rewrites notes), or null when no account is free or in the demo. */
+  async cortexAsk(system: string, prompt: string): Promise<string | null> {
+    if (this.host.demo) return null
+    try {
+      return await this.askLight(system, prompt, { model: 'sonnet', timeoutMs: 180_000 })
+    } catch {
+      return null
+    }
+  }
+
+  /** Cortex Rewire: where the vault's index is and which model made its vectors. */
+  vaultEngine(): { indexDir: string; model: string | null } | null {
+    return this.vault?.engine() ?? null
+  }
+
+  /** Cortex Rewire: a few short texts as vectors of the vault's model, or null when it is not ready. */
+  vaultEmbed(texts: string[]): Promise<Float32Array[] | null> {
+    return this.vault ? this.vault.embedTexts(texts) : Promise.resolve(null)
+  }
+
   /** The window wrote a note itself: the index takes it in now. */
   vaultNoted(rel: string): void {
     this.vault?.noted(rel)

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, CircleCheck, FileQuestion, Flag, GitCompareArrows, Hourglass, Moon, Pencil, Unlink, Unlink2, X } from 'lucide-react'
-import type { CortexNote, ReviewItem, ReviewKind } from '@shared/cortex-types'
+import type { CortexNote, CortexTumor, ReviewItem, ReviewKind } from '@shared/cortex-types'
 import { api, cn } from '@/lib/util'
-import { Button, Kbd, Segmented, Spinner } from '../ui'
+import { Button, Kbd, Spinner } from '../ui'
 import { useCortex } from './cortexStore'
 import { SourceBadge } from './Reader'
 import { plainLine } from './plain'
 
-type Filter = 'all' | 'conflicts' | 'sources' | 'stale' | 'links'
-const GROUP: Record<ReviewKind, Filter> = { conflict: 'conflicts', superseded: 'conflicts', unsourced: 'sources', stale: 'stale', expiring: 'stale', orphans: 'links', missing: 'links' }
+import { groupsByKind } from './noteLists'
+import { useOpenTumors } from './Tumors'
+import { useStore } from '@/store'
+
 const KIND: Record<ReviewKind, { label: string; icon: typeof Flag; tone: string }> = {
   conflict: { label: 'Conflict', icon: GitCompareArrows, tone: 'text-bad' },
   superseded: { label: 'Superseded', icon: Flag, tone: 'text-warn' },
@@ -23,98 +25,94 @@ const age = (at: number): string => {
   return d < 1 ? 'today' : d === 1 ? '1 d' : d < 60 ? `${d} d` : `${Math.round(d / 30)} mo`
 }
 
-/** The review queue: what the index found that a person should decide. Nothing changes until someone says so. */
 export function Review() {
-  const rev = useCortex((s) => s.rev)
-  const open = useCortex((s) => s.open)
-  const setTab = useCortex((s) => s.setTab)
-  const bump = useCortex((s) => s.bump)
+  const { open, bump, showInGraph, setTab } = useCortex.getState()
+  const rev = useCortex(s => s.rev)
+  const focus = useCortex(s => s.reviewFocus)
+  const toast = useStore(s => s.toast)
   const [items, setItems] = useState<ReviewItem[] | null>(null)
-  const [filter, setFilter] = useState<Filter>('all')
-  const [sel, setSel] = useState<string | null>(null)
-
-  const load = useCallback(() => void api.cortexReview().then(setItems, () => setItems([])), [])
-  useEffect(load, [load, rev])
-
-  const openItems = useMemo(() => (items || []).filter((i) => i.state === 'open'), [items])
-  const shown = useMemo(() => openItems.filter((i) => filter === 'all' || GROUP[i.kind] === filter), [openItems, filter])
-  const cur = shown.find((i) => i.id === sel) || shown[0]
-  const count = (f: Filter): number => openItems.filter((i) => f === 'all' || GROUP[i.kind] === f).length
-
-  const decide = useCallback(
-    async (i: ReviewItem, state: ReviewItem['state']): Promise<void> => {
-      const at = shown.findIndex((x) => x.id === i.id)
-      await api.cortexDecide(i.id, state, 7)
-      setItems((all) => (all || []).map((x) => (x.id === i.id ? { ...x, state } : x)))
-      const next = shown[at + 1] || shown[at - 1]
-      setSel(next && next.id !== i.id ? next.id : null)
-      bump()
-    },
-    [shown, bump],
-  )
-
+  const [filter, setFilter] = useState('all')
+  const [sel, setSel] = useState<string | null>(focus)
+  const [bulk, setBulk] = useState<ReviewKind | null>(null)
+  const [busy, setBusy] = useState(false)
+  const tumors = useOpenTumors()
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      const t = e.target as HTMLElement | null
-      if (t && /^(input|textarea|select)$/i.test(t.tagName)) return
-      if (e.ctrlKey || e.metaKey || e.altKey || !cur) return
-      const k = e.key.toLowerCase()
-      const i = shown.findIndex((x) => x.id === cur.id)
-      if (k === 'j' || k === 'arrowdown') (e.preventDefault(), setSel(shown[Math.min(shown.length - 1, i + 1)]?.id ?? null))
-      else if (k === 'k' || k === 'arrowup') (e.preventDefault(), setSel(shown[Math.max(0, i - 1)]?.id ?? null))
-      else if (k === 'a') void decide(cur, 'accepted')
-      else if (k === 's') void decide(cur, 'snoozed')
-      else if (k === 'd') void decide(cur, 'dismissed')
-      else if (k === 'e' && cur.path) open(cur.path, { edit: true, line: cur.line })
+    if (focus) { setSel(focus); useCortex.setState({ reviewFocus: null }) }
+  }, [focus])
+  useEffect(() => {
+    let live = true
+    void api.cortexReview().then(r => live && setItems(r), () => live && setItems([]))
+    return () => { live = false }
+  }, [rev])
+  const openItems = useMemo(() => (items || []).filter(i => i.state === 'open'), [items])
+  const groups = useMemo(() => groupsByKind(openItems), [openItems])
+  const ordinary = [...groups].filter(([kind]) => filter === 'all' || kind === filter)
+  const suspects = filter === 'all' || filter === 'tumor' ? tumors : []
+  const shown = [...suspects, ...ordinary.flatMap(([, rows]) => rows)]
+  const cur = shown.find(i => i.id === sel) || shown[0]
+  useEffect(() => { if (cur) document.getElementById('review-' + cur.id)?.scrollIntoView({ block: 'nearest' }) }, [cur?.id])
+
+  async function decideMany(rows: ReviewItem[], state: ReviewItem['state']) {
+    if (busy) return
+    setBusy(true)
+    try { for (const i of rows) await api.cortexDecide(i.id, state, 7) }
+    catch { toast('Could not update all selected findings.', 'error') }
+    finally { setBusy(false); setBulk(null); bump() }
+  }
+  async function dismiss(t: CortexTumor) {
+    setBusy(true)
+    try {
+      const result = await api.cortexTumorAct(t.id, { do: 'dismiss' })
+      if (result.refused) toast(result.refused, 'error')
+      else bump()
+    } catch { toast('Could not dismiss this finding.', 'error') }
+    finally { setBusy(false) }
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey || busy || bulk || !cur || useCortex.getState().searchOpen || useStore.getState().modal || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement)?.tagName)) return
+      const key = e.key.toLowerCase(), i = shown.indexOf(cur)
+      if (key === 'j' || key === 'arrowdown') { e.preventDefault(); setSel(shown[Math.min(shown.length - 1, i + 1)].id) }
+      else if (key === 'k' || key === 'arrowup') { e.preventDefault(); setSel(shown[Math.max(0, i - 1)].id) }
+      else if (key === 'e' && cur.path) open(cur.path, { edit: true, line: 'line' in cur ? cur.line : undefined })
+      else if ('likelihood' in cur) { if (key === 'd') void dismiss(cur) }
+      else if (key === 'a') void decideMany([cur], 'accepted')
+      else if (key === 's') void decideMany([cur], 'snoozed')
+      else if (key === 'd') void decideMany([cur], 'dismissed')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [cur, shown, decide, open])
-
-  if (items === null) return <div className="flex h-full items-center justify-center gap-2 bg-surface text-[13px] text-ink-3"><Spinner /> Looking for things that need a person…</div>
-
-  return (
-    <div className="flex h-full min-h-0">
-      <div className="flex h-full w-[340px] shrink-0 flex-col border-r border-line">
-        <div className="shrink-0 p-3 pb-2">
-          <Segmented<Filter>
-            className="w-full"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: 'all', label: 'All', badge: count('all') || undefined },
-              { value: 'conflicts', label: 'Conflicts', badge: count('conflicts') || undefined },
-              { value: 'sources', label: 'Sources', badge: count('sources') || undefined },
-              { value: 'stale', label: 'Stale', badge: count('stale') || undefined },
-              { value: 'links', label: 'Links', badge: count('links') || undefined },
-            ]}
-          />
-          <div className="px-1 pt-2.5 text-[11px] font-medium text-ink-3">Agents flag, you decide. Nothing changes until you accept.</div>
-        </div>
-        <div className="min-h-0 flex-1 space-y-px overflow-y-auto px-2 pb-3">
-          {shown.map((i) => {
-            const k = KIND[i.kind]
-            return (
-              <button key={i.id} onClick={() => setSel(i.id)} className={cn('block w-full rounded-[10px] px-2.5 py-2 text-left transition-colors', cur?.id === i.id ? 'bg-active' : 'hover:bg-hover')}>
-                <div className={cn('flex items-center gap-1.5 text-[11px] font-medium', k.tone)}>
-                  <k.icon className="size-3" strokeWidth={2.1} />
-                  {k.label}
-                  <span className="tabular ml-auto font-normal text-ink-3">{age(i.at)}</span>
-                </div>
-                <div className="mt-0.5 line-clamp-2 text-[13px] leading-snug font-medium">{i.title}</div>
-                <div className="mt-0.5 truncate text-[11.5px] text-ink-3">{i.path ? i.path.replace(/\.md$/, '').split('/').pop() : `${i.group?.length ?? 0} notes`} · {i.by}</div>
-              </button>
-            )
-          })}
-          {!shown.length && <p className="px-2.5 pt-3 text-[12.5px] leading-relaxed text-ink-3">{openItems.length ? 'Nothing here. Try another filter.' : 'Nothing needs a look.'}</p>}
-          {items.length > openItems.length && <p className="px-2.5 pt-3 text-[11.5px] text-ink-3">{items.length - openItems.length} decided or snoozed</p>}
-        </div>
+  })
+  function row(item: ReviewItem | CortexTumor) {
+    return <button key={item.id} id={'review-' + item.id} onClick={() => setSel(item.id)} aria-pressed={cur?.id === item.id} className={cn('block w-full rounded-md px-2 py-2 text-left', cur?.id === item.id ? 'bg-active' : 'hover:bg-hover')}>
+      <span className="block break-words text-[13px] leading-snug">{item.title}</span><span className="mt-0.5 block break-words text-[11.5px] text-ink-3">{'likelihood' in item ? item.confidence + ' · ' + item.kind : item.path || (item.group?.length ?? 0) + ' notes'} · {age(item.at)}</span>
+    </button>
+  }
+  if (!items) return <div className="flex h-full items-center justify-center"><Spinner /></div>
+  return <div className="flex h-full min-h-0">
+    <aside className="flex h-full w-[clamp(280px,24vw,380px)] shrink-0 flex-col border-r border-line">
+      <div className="flex items-center justify-between gap-2 px-4 py-3"><h1 className="text-[17px] font-semibold">Review <span className="text-[12px] font-normal text-ink-3">{openItems.length + tumors.length}</span></h1>
+        <select aria-label="Filter findings" value={filter} onChange={e => { setFilter(e.target.value); setBulk(null) }} className="max-w-[155px] rounded-md bg-surface px-2 py-1 text-[12px]"><option value="all">All findings</option>{(tumors.length > 0 || filter === 'tumor') && <option value="tumor">Tumor</option>}{Object.entries(KIND).filter(([k]) => groups.has(k as ReviewKind) || k === filter).map(([k,v]) => <option key={k} value={k}>{v.label}</option>)}</select>
       </div>
-      <div className="min-w-0 flex-1 bg-surface">
-        {cur ? <Detail item={cur} index={shown.findIndex((x) => x.id === cur.id) + 1} total={shown.length} onDecide={decide} onGraph={() => setTab('graph')} /> : <Empty />}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {suspects.length > 0 && <section><h2 className="px-2 py-2 text-[12px] font-semibold text-bad">Tumor · {suspects.length}</h2>{suspects.map(row)}</section>}
+        {ordinary.map(([kind, rows]) => <section key={kind} className="mt-2 border-t border-line">
+          <div className="flex items-center gap-2 px-2 py-2"><h2 className="flex-1 text-[12px] font-semibold">{KIND[kind].label} <span className="ml-1 text-ink-3">{rows.length}</span></h2>
+            {rows.length > 1 && <button disabled={busy} onClick={() => setBulk(kind)} className="text-[11.5px] text-ink-3 hover:text-link">Snooze group</button>}</div>
+          {bulk === kind && <div className="mx-2 mb-2 border-l-2 border-link pl-2 text-[12px]"><p>Snooze all {rows.length} findings for 7 days?</p><div className="mt-1 flex gap-3"><button disabled={busy} onClick={() => void decideMany(rows, 'snoozed')} className="text-link">Snooze for 7 days</button><button disabled={busy} onClick={() => setBulk(null)}>Cancel</button></div></div>}
+          {rows.map(row)}
+        </section>)}
+        {!shown.length && <p className="p-2 text-[13px] text-ink-3">No open findings here.</p>}
       </div>
-    </div>
-  )
+    </aside>
+    <main className="min-w-0 flex-1 bg-surface">
+      {cur && 'likelihood' in cur ? <div className="mx-auto h-full max-w-[720px] overflow-y-auto px-9 py-7"><p className="text-[12px] text-bad">Tumor · {cur.confidence} · {cur.kind}</p>
+        <h2 className="mt-2 text-[22px] font-semibold">{cur.title}</h2><p className="mt-3 text-[14px] leading-relaxed">{cur.why}</p>
+        {cur.evidence.map((e,i) => <div className="mt-4 border-l-2 border-line pl-3 text-[13px]" key={i}><p>{e.text}</p>{e.quote && <blockquote className="mt-1 text-ink-2">{e.quote}</blockquote>}{e.path && <button className="mt-1 text-link" onClick={() => open(e.path!)}>{e.path}</button>}{e.chatId && <button className="mt-1 text-link" onClick={() => { useStore.getState().setView('chat'); void useStore.getState().openChat(e.chatId!) }}>{e.chatTitle || 'Open chat'}</button>}</div>)}
+        <div className="mt-6 flex flex-wrap gap-2"><Button variant="primary" onClick={() => open(cur.path)}>Open note</Button><Button onClick={() => open(cur.path, { edit: true })}>Rewrite <Kbd>E</Kbd></Button><Button onClick={() => showInGraph(cur.path)}>Show in graph</Button><Button disabled={busy} onClick={() => void dismiss(cur)}>Dismiss <Kbd>D</Kbd></Button></div>
+      </div> : cur ? <Detail key={cur.id} item={cur} index={shown.indexOf(cur) + 1} total={shown.length} onDecide={(i,s) => void decideMany([i],s)} onGraph={() => setTab('graph')} /> : <Empty />}
+    </main>
+  </div>
 }
 
 function Empty() {

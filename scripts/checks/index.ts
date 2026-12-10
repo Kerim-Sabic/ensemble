@@ -33,11 +33,14 @@ import cortexflow from './cortexflow'
 import cortexeditor from './cortexeditor'
 import usageview from './usageview'
 import cortexImport from './cortex-import'
+import cortexdiagnose from './cortexdiagnose'
+import cortexgraph from './cortexgraph'
 import worktrees from './worktrees'
 import operatorShell from './operator-shell'
 import operatorComputer from './operator-computer'
 import browserclose from './browserclose'
 import resetschecks from './resets'
+import cortexresort from './cortexresort'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -72,10 +75,13 @@ export const CHECKS: [string, Checks][] = [
   ['cortex editor helpers', cortexeditor],
   ['cost and usage over time', usageview],
   ['Cortex: bring your knowledge over from Obsidian', cortexImport],
+  ['cortex diagnose: the notes behind a symptom (traces, honest no, checked model, actions)', cortexdiagnose],
+  ['cortex graph: what the window does with a Rewire, an accept and a diagnosis', cortexgraph],
   ['each coding task in its own worktree', worktrees],
   ['the Operator as a teammate: errands, approvals in the Inbox, Live, Settings (OpShell)', operatorShell],
   ['the Operator’s own computer: setup, cancel, remove, what the engine is handed (fake PC)', operatorComputer],
   ['the agents’ browsers close when unused (idle, viewers, a reloaded page)', browserclose],
   ['limit resets an account holds (read, worded, kept with the allowance)', resetschecks],
+  ['Cortex Rewire: every note placed, topics, better connections, links written and taken back', cortexresort],
 
 ]

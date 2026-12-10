@@ -8,6 +8,8 @@ import { useStore } from '@/store'
 import { Kbd, Segmented } from '../ui'
 import { useCortex } from './cortexStore'
 
+import { TumorMark, useOpenTumors } from './Tumors'
+
 type Scope = 'all' | 'notes' | 'chats'
 interface Row {
   key: string
@@ -42,6 +44,9 @@ export function highlight(text: string, q: string): ReactNode {
 /** Ctrl+K inside Cortex: notes by words and meaning, and the team's chats, one list. */
 export function CortexSearch() {
   const openState = useCortex((s) => s.searchOpen)
+  const tumors = useOpenTumors(openState)
+  const marked = useMemo(() => new Set(tumors.map(t => t.path)), [tumors])
+  const [folder, setFolder] = useState('')
   const setSearch = useCortex((s) => s.setSearch)
   const open = useCortex((s) => s.open)
   const openChat = useStore((s) => s.openChat)
@@ -49,6 +54,7 @@ export function CortexSearch() {
   const [q, setQ] = useState('')
   const [scope, setScope] = useState<Scope>('all')
   const [notes, setNotes] = useState<CortexHit[] | null>(null)
+  const folders = useMemo(() => [...new Set((notes || []).map(n => n.folder))].sort(), [notes])
   const [chats, setChats] = useState<SearchHit[]>([])
   const [sel, setSel] = useState(0)
   const [ms, setMs] = useState<number | null>(null)
@@ -60,6 +66,7 @@ export function CortexSearch() {
     setQ('')
     setSel(0)
     setScope('all')
+    setFolder('')
   }, [openState])
 
   useEffect(() => {
@@ -68,9 +75,9 @@ export function CortexSearch() {
     const t = setTimeout(
       () => {
         const t0 = performance.now()
-        void Promise.all([api.cortexSearch(q.trim(), { limit: 20 }).catch(() => []), q.trim().length > 1 ? api.searchChats(q.trim()).catch(() => []) : Promise.resolve([] as SearchHit[])]).then(([a, c]) => {
+        void Promise.all([api.cortexSearch(q.trim(), { limit: 20, folder: folder || undefined }).catch(() => []), q.trim().length > 1 ? api.searchChats(q.trim()).catch(() => []) : Promise.resolve([] as SearchHit[])]).then(([a, c]) => {
           if (n !== seq.current) return
-          setNotes(a)
+          setNotes(folder ? a.filter(n => n.folder === folder || n.folder.startsWith(folder + '/')) : a)
           setChats((c as SearchHit[]).filter((h) => h.accountId).slice(0, 6))
           setMs(Math.max(1, Math.round(performance.now() - t0)))
           setSel(0)
@@ -78,8 +85,8 @@ export function CortexSearch() {
       },
       q ? 60 : 0,
     )
-    return () => clearTimeout(t)
-  }, [q, openState])
+    return () => { clearTimeout(t); seq.current++ }
+  }, [q, openState, folder])
 
   const rows = useMemo<Row[]>(() => {
     const a: Row[] = (notes || []).map((h) => ({ key: 'n:' + h.path, kind: 'note', title: h.title.replace(/^\d{4}-\d{2}-\d{2} /, ''), where: h.folder.replace(/\//g, ' › ') || 'Library', detail: h.heading?.replace(/ > /g, ' › '), snippet: h.snippet, date: h.updated, path: h.path }))
@@ -99,10 +106,9 @@ export function CortexSearch() {
     }
   }
   const onKey = (e: React.KeyboardEvent): void => {
-    if (e.key === 'ArrowDown') (e.preventDefault(), setSel((s) => Math.min(rows.length - 1, s + 1)))
+    if (e.key === 'ArrowDown') (e.preventDefault(), setSel((s) => Math.max(0, Math.min(rows.length - 1, s + 1))))
     else if (e.key === 'ArrowUp') (e.preventDefault(), setSel((s) => Math.max(0, s - 1)))
     else if (e.key === 'Enter') (e.preventDefault(), go(rows[sel]))
-    else if (e.key === 'Tab') (e.preventDefault(), setScope((s) => (s === 'all' ? 'notes' : s === 'notes' ? 'chats' : 'all')))
   }
 
   return (
@@ -121,7 +127,8 @@ export function CortexSearch() {
             <Kbd>Esc</Kbd>
           </div>
           <div className="flex items-center gap-2 border-b border-line px-4 py-2">
-            <Segmented<Scope> value={scope} onChange={setScope} options={[{ value: 'all', label: 'All', badge: (notes?.length || 0) + chats.length || undefined }, { value: 'notes', label: 'Notes', badge: notes?.length || undefined }, { value: 'chats', label: 'Chats', badge: chats.length || undefined }]} />
+            <Segmented<Scope> value={scope} onChange={v => { setScope(v); setFolder(''); setSel(0) }} options={[{ value: 'all', label: 'All', badge: (notes?.length || 0) + chats.length || undefined }, { value: 'notes', label: 'Notes', badge: notes?.length || undefined }, { value: 'chats', label: 'Chats', badge: chats.length || undefined }]} />
+            {scope === 'notes' && (folders.filter(Boolean).length > 0 || folder) && <select aria-label="Filter search by folder" className="max-w-[165px] rounded-md bg-surface-2 px-1 py-1 text-[11.5px]" value={folder} onChange={e => setFolder(e.target.value)}><option value="">All folders</option>{[...new Set([folder, ...folders])].filter(Boolean).map(f => <option key={f} value={f}>{f}</option>)}</select>}
             <span className="flex-1" />
             <span className="tabular text-[11.5px] text-ink-3">{notes === null ? 'Searching…' : q.trim() ? `${rows.length} ${rows.length === 1 ? 'result' : 'results'}${ms ? ` · ${ms} ms` : ''}` : 'Changed most recently'}</span>
           </div>
@@ -134,11 +141,12 @@ export function CortexSearch() {
                 <span className="mt-0.5 text-ink-3">{r.kind === 'chat' ? <MessageSquare className="size-4" /> : <FileText className="size-4" />}</span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2">
-                    <span className="min-w-0 truncate text-[13.5px] font-medium">{highlight(r.title, q)}</span>
+                    <span className="min-w-0 break-words text-[13.5px] font-medium">{highlight(r.title, q)}</span>
+                    {r.path && marked.has(r.path) && <TumorMark />}
                     <span className="ml-auto shrink-0 text-[11px] text-ink-3">{r.kind === 'chat' ? 'Chat' : 'Note'}</span>
                   </span>
                   <span className="flex gap-2 text-[11.5px] text-ink-3">
-                    <span className="min-w-0 flex-1 truncate">{[r.where, r.detail].filter(Boolean).join(' › ')}</span>
+                    <span className="min-w-0 flex-1 break-words">{[r.where, r.detail].filter(Boolean).join(' › ')}</span>
                     {r.date && <span className="tabular shrink-0">{r.date}</span>}
                   </span>
                   {r.snippet && <span className="mt-0.5 line-clamp-2 text-[12.5px] leading-snug text-ink-2">{highlight(r.snippet, q)}</span>}
@@ -149,7 +157,7 @@ export function CortexSearch() {
           <div className="flex h-10 items-center gap-4 border-t border-line px-4 text-[11.5px] text-ink-3">
             <span className="flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
             <span className="flex items-center gap-1.5"><Kbd>Enter</Kbd> open</span>
-            <span className="flex items-center gap-1.5"><Kbd>Tab</Kbd> filter</span>
+            <span className="flex items-center gap-1.5"><Kbd>Tab</Kbd> controls</span>
             <span className="flex-1" />
             <span>Searches by words; adds meaning when vectors are available</span>
           </div>

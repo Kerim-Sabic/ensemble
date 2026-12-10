@@ -30,6 +30,16 @@ export interface Tuning {
    * lists join the fusion at this weight. 0 turns it off.
    */
   subWeight: number
+  /**
+   * Rewire's wiring in search: a note that is strongly wired to one of the best matches rises a little,
+   * as if it had been found one more time at that match's rank. 0 turns it off. Only notes the query
+   * already found are moved; nothing is added.
+   */
+  wire: number
+  /** How many of the best matches pass something on to the notes they are wired to. */
+  wireTop: number
+  /** The weakest wiring (0 to 1) that passes anything on. */
+  wireMin: number
 }
 
 export const DEFAULT_TUNING: Tuning = {
@@ -45,6 +55,11 @@ export const DEFAULT_TUNING: Tuning = {
   depth: 200,
   titleBonus: 1,
   subWeight: 0,
+  // Gentle on purpose. On the train split a quarter of a list's weight, from strong wiring only, found one
+  // more target in the top five and never lost one; at 1 and above recall fell (see README, "Rewire").
+  wire: 0.25,
+  wireTop: 5,
+  wireMin: 0.7,
 }
 
 /**

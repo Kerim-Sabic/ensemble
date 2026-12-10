@@ -18,7 +18,8 @@ export function fromCortexGraph(nodes: CortexGraphNode[], edges: CortexGraphEdge
       continue
     }
     // brain_region as written ("Temporal lobe (semantic memory)"); notes without one are placed by the view's own inference.
-    const { region, detail } = splitRegion(n.region)
+    // A note's own region always wins; one without takes the lobe the last Rewire gave it (the note is not changed).
+    const { region, detail } = splitRegion(n.region ?? n.sortedRegion)
     out.push({
       id: n.id,
       path: n.id,
@@ -31,6 +32,8 @@ export function fromCortexGraph(nodes: CortexGraphNode[], edges: CortexGraphEdge
       updated: parseDate(n.updated),
       region,
       regionDetail: detail,
+      regionSorted: !n.region && !!n.sortedRegion ? true : undefined,
+      topic: n.topic,
     })
   }
   const ghostId = (id: string): string => (known.has(id) && nodes.find((x) => x.id === id)?.ghost && !id.startsWith('ghost:') ? `ghost:${id}` : id)

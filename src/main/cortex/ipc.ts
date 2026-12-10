@@ -20,6 +20,8 @@ import type {
   ReviewItem,
 } from '../../shared/cortex-types'
 import { Library } from './library'
+import { resortApi, rewiredOnGraph } from './resort-ipc'
+import { diagnoseApi, tumorsOnGraph } from './diagnose-ipc'
 
 export interface CortexCtx {
   /** The vault the team uses, or null. */
@@ -37,6 +39,20 @@ export interface CortexCtx {
   find?(query: string, opts: { limit?: number; folder?: string }): Promise<{ path: string; title: string; folder: string; heading?: string; snippet: string; score: number; type?: string; status?: string; updated?: string }[]> | null
   /** Tells the engine a note was just written by the window, so its index has it at once. */
   noted?(rel: string): void
+  /** Diagnose (diagnose-ipc.ts): the chats folder, whose traces say which notes the agents read. */
+  chatsDir?: string
+  /** Diagnose: messages of every chat that match words, best first (the chat index). */
+  chats?(query: string, limit: number): Promise<{ chatId: string; title: string; user: boolean; ts: number; text: string }[]>
+  /** Diagnose: one answer from a model that knows nothing else, or null when none may be asked. */
+  ask?(system: string, prompt: string): Promise<string | null>
+  /** Diagnose: model calls allowed a day (default in diagnose-ipc.ts). */
+  asksPerDay?: number
+  /** The scripted demo team: its demo vault gets a fixed, realistic diagnosis. */
+  demo?: boolean
+  /** Rewire (resort-ipc.ts): where the engine keeps this library's index, and the model that made its vectors (null: none yet). */
+  engine?(): { indexDir: string; model: string | null } | null
+  /** Rewire: a few short texts as vectors of that model, or null when it is not ready. */
+  embed?(texts: string[]): Promise<Float32Array[] | null>
 }
 
 const libs = new Map<string, Library>()
@@ -58,7 +74,7 @@ export function cortexApi(ctx: CortexCtx) {
   return {
     cortexLibrary: (): CortexLibraryInfo | null => lib()?.info() ?? null,
     cortexTree: (): CortexTreeNode | null => lib()?.tree() ?? null,
-    cortexList: (folder: string): CortexNoteRow[] => lib()?.list(String(folder || '')) ?? [],
+    cortexList: (folder: string): CortexNoteRow[] => lib()?.list(String(folder || ''), Infinity) ?? [],
     cortexRecent: (): CortexNoteRow[] => lib()?.recent() ?? [],
     cortexSearch: async (q: string, opts?: { limit?: number; folder?: string }): Promise<CortexHit[]> => {
       const l = lib()
@@ -92,8 +108,11 @@ export function cortexApi(ctx: CortexCtx) {
     cortexAsset: (ref: string, from?: string) => lib()?.asset(String(ref || ''), from ? String(from) : undefined) ?? null,
     cortexReview: (): ReviewItem[] => lib()?.review() ?? [],
     cortexDecide: (id: string, state: ReviewItem['state'], snoozeDays?: number): void => lib()?.decide(String(id), state, snoozeDays),
-    cortexGraph: (opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): CortexGraphData => lib()?.graph(opts) ?? { nodes: [], edges: [], totals: { notes: 0, links: 0, missing: 0, orphans: 0 } },
+    cortexGraph: (opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): CortexGraphData => tumorsOnGraph(lib()?.root ?? null, rewiredOnGraph(lib()?.root ?? null, lib()?.graph(opts) ?? { nodes: [], edges: [], totals: { notes: 0, links: 0, missing: 0, orphans: 0 } })),
     cortexActivity: (): CortexActivity[] => [],
+    // Re-sort (src/main/cortex/resort-ipc.ts) and Diagnose (src/main/cortex/diagnose-ipc.ts): one file each, one owner each.
+    ...resortApi(ctx, lib),
+    ...diagnoseApi(ctx, lib),
   }
 }
 

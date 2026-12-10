@@ -99,6 +99,17 @@ const METHODS = [
   'cortexDecide',
   'cortexGraph',
   'cortexActivity',
+  'cortexResort',
+  'cortexResortLast',
+  'cortexAcceptLinks',
+  'cortexRelated',
+  'cortexUndoLinks',
+  'cortexResortCancel',
+  'cortexDiagnose',
+  'cortexDiagnosisLast',
+  'cortexTumors',
+  'cortexTumorAct',
+  'cortexDiagnoseCancel',
   'cortexImportDetect',
   'cortexImportPreview',
   'cortexImportStart',
@@ -174,6 +185,17 @@ api.onCortexImport = (cb: (ev: unknown) => void): (() => void) => {
   const listener = (_e: unknown, ev: unknown): void => cb(ev)
   ipcRenderer.on('cortex:import', listener)
   return () => ipcRenderer.removeListener('cortex:import', listener)
+}
+// Progress of Re-sort and Diagnose (src/main/cortex/resort-ipc.ts, diagnose-ipc.ts send these channels).
+api.onCortexResort = (cb: (ev: unknown) => void): (() => void) => {
+  const listener = (_e: unknown, ev: unknown): void => cb(ev)
+  ipcRenderer.on('cortex:resort', listener)
+  return () => ipcRenderer.removeListener('cortex:resort', listener)
+}
+api.onCortexDiagnose = (cb: (ev: unknown) => void): (() => void) => {
+  const listener = (_e: unknown, ev: unknown): void => cb(ev)
+  ipcRenderer.on('cortex:diagnose', listener)
+  return () => ipcRenderer.removeListener('cortex:diagnose', listener)
 }
 api.onEvent = (cb: (ev: HubEvent) => void): (() => void) => {
   const listener = (_e: unknown, ev: HubEvent): void => cb(ev)

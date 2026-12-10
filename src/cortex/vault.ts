@@ -103,6 +103,8 @@ export class Vault {
   private rescanTimer: NodeJS.Timeout | null = null
   private safetyTimer: NodeJS.Timeout | null = null
   private metaCache: Map<number, NoteMeta> | null = null
+  /** Rewire's wiring (wiring.json beside the index), as note ids: read again when the file or the notes change. */
+  private wires: { mtime: number; checked: number; meta: Map<number, NoteMeta>; near: Map<number, [number, number][]> } | null = null
   private autoEmbed: boolean
   private embedding: Promise<unknown> | null = null
   private closed = false
@@ -366,6 +368,11 @@ export class Vault {
     return { checked: sims.length, min: Math.min(...sims), mean: sims.reduce((a, b) => a + b, 0) / (sims.length || 1) }
   }
 
+  /** A few texts as vectors of this vault's model, the way notes are embedded. Null when no model is set. */
+  async embedTexts(texts: string[]): Promise<Float32Array[] | null> {
+    return this.embedder ? this.embedder.embedDocuments(texts) : null
+  }
+
   /** Loads the embedding model (downloading it the first time), whether or not vectors exist yet. */
   async loadModel(): Promise<void> {
     await this.embedder?.embedQuery('warm up')
@@ -459,6 +466,80 @@ export class Vault {
     return { ...(await of(query)), subs }
   }
 
+  /**
+   * What the last kept Rewire found: for a note, the notes it is most strongly wired to. The file is
+   * written by Rewire (src/cortex/organize.ts, the Wiring shape) beside the index; without it search
+   * is exactly what it was.
+   */
+  private wiring(): Map<number, [number, number][]> | null {
+    const meta = this.meta()
+    const now = Date.now()
+    if (this.wires && this.wires.meta === meta && now - this.wires.checked < 2000) return this.wires.near
+    const file = path.join(this.indexDir, 'wiring.json')
+    let mtime = 0
+    try {
+      mtime = fs.statSync(file).mtimeMs
+    } catch {
+      this.wires = { mtime: 0, checked: now, meta, near: new Map() }
+      return null
+    }
+    if (this.wires && this.wires.meta === meta && this.wires.mtime === mtime) {
+      this.wires.checked = now
+      return this.wires.near
+    }
+    const near = new Map<number, [number, number][]>()
+    try {
+      const w = JSON.parse(fs.readFileSync(file, 'utf8')) as { paths: string[]; near: number[][] }
+      const idOf = new Map<string, number>()
+      for (const m of meta.values()) idOf.set(m.path, m.id)
+      const ids = w.paths.map((p) => idOf.get(p))
+      w.near.forEach((row, i) => {
+        const from = ids[i]
+        if (from === undefined) return
+        const out: [number, number][] = []
+        for (let k = 0; k + 1 < row.length; k += 2) {
+          const to = ids[row[k]]
+          if (to !== undefined) out.push([to, row[k + 1] / 1000])
+        }
+        if (out.length) near.set(from, out)
+      })
+    } catch {
+      /* unreadable: search goes on without it */
+    }
+    this.wires = { mtime, checked: now, meta, near }
+    return near
+  }
+
+  /**
+   * The best matches lift the notes they are strongly wired to, among the notes the query found.
+   * A lifted note never passes the match that lifted it: the wiring brings a note's neighbours up
+   * beside it, it does not put them in its place.
+   */
+  private spread(ranked: Ranked[]): void {
+    const t = this.tuning
+    const near = t.wire > 0 ? this.wiring() : null
+    if (!near || !near.size) return
+    const at = new Map<number, Ranked>()
+    for (const r of ranked) at.set(r.noteId, r)
+    const add = new Map<number, { by: number; under: number }>()
+    ranked.slice(0, t.wireTop).forEach((r, rank) => {
+      for (const [to, strength] of near.get(r.noteId) || []) {
+        const it = at.get(to)
+        if (strength < t.wireMin || !it || it.score >= r.score) continue
+        const had = add.get(to) || { by: 0, under: 0 }
+        had.by += (t.wire * strength) / (t.rrfK + rank + 1)
+        had.under = Math.max(had.under, r.score)
+        add.set(to, had)
+      }
+    })
+    if (!add.size) return
+    for (const [id, x] of add) {
+      const it = at.get(id)!
+      it.score = Math.min(it.score + x.by, x.under * 0.999)
+    }
+    ranked.sort((a, b) => b.score - a.score)
+  }
+
   private folderPrefix(folder?: string): string | undefined {
     const f = folder ? normPath(folder).toLowerCase() : ''
     return f ? `${f}/` : undefined
@@ -478,6 +559,7 @@ export class Vault {
         .map((m) => this.hit(m, undefined, [], 0))
     }
     const ranked = fuse(lists, this.tuning.rrfK)
+    this.spread(ranked)
     if (this.tuning.titleBonus) {
       const exact = new Set(this.ranker.exact(query))
       if (exact.size) {

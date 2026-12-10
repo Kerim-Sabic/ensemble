@@ -171,6 +171,22 @@ export class Vault {
     await s?.close()
   }
 
+  /** Rewire: where the index is kept and which model made its vectors (null until vectors exist). */
+  engine(): { indexDir: string; model: string | null } | null {
+    const s = this.service
+    if (!s) return null
+    return { indexDir: s.indexDir, model: s.state.vectors > 0 ? s.state.model : null }
+  }
+
+  /** Rewire: a few short texts as vectors of the vault's model, or null when the model is not ready. */
+  async embedTexts(texts: string[]): Promise<Float32Array[] | null> {
+    try {
+      return (await this.service?.embedTexts(texts)) ?? null
+    } catch {
+      return null
+    }
+  }
+
   /** Search by words, at once. What the recall before a request and the window's search box use. */
   search(query: string, opts: { folder?: string; limit?: number } = {}): VaultHit[] {
     if (!this.service) return []

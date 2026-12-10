@@ -22,6 +22,10 @@ export interface GraphNode {
   regionDetail?: string
   /** True when the region was inferred from the note's links (the note has no brain_region of its own). */
   regionInferred?: boolean
+  /** True when the region is the one the last Rewire gave the note (the note has no brain_region of its own; the note is not changed). */
+  regionSorted?: boolean
+  /** The topic group the last Rewire put the note in (an id of the report's topics). */
+  topic?: string
   /** True for a link target that matches no note. */
   ghost?: boolean
 }
@@ -63,4 +67,4 @@ export interface SuggestionProvider {
   suggest(data: GraphData, opts?: { limit?: number; minScore?: number }): Suggestion[] | Promise<Suggestion[]>
 }
 
-export type ColorBy = 'folder' | 'type' | 'tag' | 'region'
+export type ColorBy = 'folder' | 'type' | 'tag' | 'region' | 'topic'

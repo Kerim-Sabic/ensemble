@@ -4,13 +4,16 @@
 // is BrainRenderer and BrainMesh. When the brain asset cannot be loaded, a procedural brain is used.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import type { AgentEvent, ColorBy, GraphData, GraphNode, Suggestion, SuggestionProvider } from '../types'
 import { TextSimilarityProvider } from '../suggest'
 import { linkTextFor } from '../accept'
-import { LocalPositionStore, signatureOf, type PositionStore } from '../positions'
+import { LocalPositionStore, keptPositions, placementKey, signatureOf, type PositionStore } from '../positions'
 import { colorKey, indexGraph, isOrphan, localSubgraph, nearestInDirection, passes, searchNodes, shortestPath, type Filters, type Indexes } from '../ops'
-import { categoryColours } from './palette'
+import { ChevronDown } from 'lucide-react'
+import { categoryColours, hexToRgb01 } from './palette'
+import { ViewMenu } from '../toolbar/ViewMenu'
+import { onDark } from '../resort/model'
 import { BrainRenderer, type BrainGraph } from './BrainRenderer'
 import { loadBrain, shellSolidFor, type LoadedBrain } from './BrainMesh'
 import { placeNotes, type PlaceNote } from './placement'
@@ -19,11 +22,34 @@ import { HULL, placementFor } from './anatomy'
 import { inferRegions } from './infer'
 import '../graph.css'
 import './brain.css'
+import '../panels.css'
 
 /** The imported library: read-only notes that should not dominate the view. Dimmed unless shown. */
 export const isQuiet = (n: GraphNode): boolean => n.path.startsWith('Knowledge/Imported/')
 
 const DEFAULT_BRAIN_URL = new URL('../assets/brain/brain.glb', import.meta.url).href
+
+/** A topic group of the last Rewire: colours the graph when "Topic" is chosen. */
+export interface BrainTopic {
+  id: string
+  name: string
+  /** Hex colour. */
+  color: string
+  notes: number
+  /** Marker shape of its legend row (0 disc, 1 square, 2 diamond, 3 triangle): set when its colour is close to another topic's. */
+  shape?: 0 | 1 | 2 | 3
+}
+
+/** A note the last diagnosis marked as a suspect: drawn with a red mark. */
+export interface BrainTumor {
+  id: string
+  /** The kind, in words ("Outdated"). */
+  kind: string
+  /** One line of why. */
+  why: string
+  likelihood: number
+  confidence: 'likely' | 'possible'
+}
 
 export interface BrainViewProps {
   data: GraphData
@@ -49,6 +75,26 @@ export interface BrainViewProps {
   firing?: boolean
   layoutBudgetMs?: number
   className?: string
+  /** Colour scheme to start with, and whenever it changes from outside. Default "region". */
+  colorBy?: ColorBy
+  onColorBy?: (c: ColorBy) => void
+  /** The topics of the last Rewire (needed for "Topic" colouring). */
+  topics?: BrainTopic[]
+  /** What each lobe holds, in plain words, keyed by the lobe's name. */
+  lobeMeaning?: Record<string, string>
+  /** Open tumors by note path. Drawn as marks over the brain; they are not part of the scene, so changing them never rebuilds it. */
+  tumors?: Map<string, BrainTumor>
+  /** Links the last Rewire suggests (not written): drawn dashed, and offered in a note's card. When absent the view finds its own from the notes' words. */
+  suggested?: Suggestion[]
+  /** Select this note and fly to it. A new `n` asks again for the same note. */
+  focusRequest?: { path: string; n: number } | null
+  /** Extra controls for the top-right toolbar (Rewire, What's going wrong?). */
+  toolbar?: ReactNode
+  /** A panel for the right column (the Rewire result, Diagnose). While there is one, the brain is centred in the space left of it. */
+  panel?: ReactNode
+  panelWidth?: number
+  /** Escape, when the brain has nothing left to step back from, closes the panel. */
+  onClosePanel?: () => void
 }
 
 interface Ui {
@@ -56,6 +102,9 @@ interface Ui {
   depth: 1 | 2 | 3
   center: string | null
   colorBy: ColorBy
+  /** A Rewire topic in focus ("Topic" colouring), or tumors only. */
+  topic: string
+  mark: '' | 'tumors'
   folder: string
   tag: string
   region: string
@@ -90,11 +139,19 @@ interface Drawn {
 const toLinear = (c: RGB): RGB => [Math.pow(c[0], 2.2), Math.pow(c[1], 2.2), Math.pow(c[2], 2.2)]
 const rgbCss = (c: RGB): string => `rgb(${Math.round(c[0] * 255)}, ${Math.round(c[1] * 255)}, ${Math.round(c[2] * 255)})`
 const dateText = (ms: number | undefined): string => (ms === undefined ? '' : new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }))
+const tumorsNone = new Map<string, BrainTumor>()
+const COLOUR_NAME: Record<ColorBy, string> = { region: 'Brain region', topic: 'Topic', folder: 'Folder', type: 'Type', tag: 'Tag' }
+/** How many of a Rewire's suggested links are drawn at once on the whole brain. */
+const SUGGESTED_DRAWN = 16
+/** The red of a tumor: the same in light and dark. */
+const TUMOR_RGB: RGB = [1, 0.31, 0.33]
 const LEGEND_W = 236
 const SIDE_W = 316
 /** Whether a note belongs to the region or lobe family in focus (everything does when nothing is in focus). */
-const focusTest = (u: { region: string; family: Family | '' }) => (nd: GraphNode): boolean =>
-  u.region ? nd.region === u.region : u.family === 'Unassigned' ? !nd.region && !nd.ghost : u.family ? !!nd.region && familyOf(nd.region) === u.family : true
+type FocusKey = { region: string; family: Family | ''; topic: string; mark: '' | 'tumors' }
+const focusTest = (u: FocusKey, tumors?: Map<string, unknown>) => (nd: GraphNode): boolean =>
+  u.mark === 'tumors' ? !!tumors?.has(nd.id) : u.topic ? nd.topic === u.topic : u.region ? nd.region === u.region : u.family === 'Unassigned' ? !nd.region && !nd.ghost : u.family ? !!nd.region && familyOf(nd.region) === u.family : true
+const isFocused = (u: FocusKey): boolean => !!(u.region || u.family || u.topic || u.mark)
 /** The folder a note is in, said as a place. */
 const folderText = (nd: GraphNode): string => nd.path.split('/').slice(0, -1).join(' / ') || 'Top of the library'
 /** How many labels the view shows at once, at most. */
@@ -121,6 +178,7 @@ export function BrainView(props: BrainViewProps) {
   const stageRef = useRef<HTMLDivElement>(null)
   const labelsRef = useRef<HTMLDivElement>(null)
   const focusRef = useRef<HTMLDivElement>(null)
+  const tumorsLayerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const rendererRef = useRef<BrainRenderer | null>(null)
   const brainRef = useRef<LoadedBrain | null>(null)
@@ -145,12 +203,19 @@ export function BrainView(props: BrainViewProps) {
   const introDone = useRef(false)
   const onOpenRef = useRef(onOpen)
   onOpenRef.current = onOpen
+  const topicsRef = useRef<BrainTopic[]>(props.topics ?? [])
+  topicsRef.current = props.topics ?? []
+  const tumorsRef = useRef<Map<string, BrainTumor>>(tumorsNone)
+  tumorsRef.current = props.tumors ?? tumorsNone
+  const sideWRef = useRef(SIDE_W)
 
   const [ui, setUi] = useState<Ui>(() => ({
     mode: props.focus ? 'local' : 'global',
     depth: props.depth ?? 1,
     center: props.focus ?? null,
-    colorBy: 'region',
+    colorBy: props.colorBy ?? 'region',
+    topic: '',
+    mark: '',
     folder: '',
     tag: '',
     region: '',
@@ -188,6 +253,7 @@ export function BrainView(props: BrainViewProps) {
   pickRef.current = pick
   const [legendHover, setLegendHover] = useState<string | null>(null)
   const [legendTick, setLegendTick] = useState(0)
+  const [viewOpen, setViewOpen] = useState(false)
 
   const dataIdx = useMemo(() => indexGraph(data), [data])
   const regionNames = useMemo(() => {
@@ -304,6 +370,13 @@ export function BrainView(props: BrainViewProps) {
   // ── the graph: colours, sizes, positions ─────────────────────────────────────────────────────
   const computeColours = useCallback((): Map<string, RGB> => {
     const by = uiRef.current.colorBy
+    if (by === 'topic') {
+      const m = new Map<string, RGB>()
+      for (const t of topicsRef.current) m.set(t.id, hexToRgb01(onDark(t.color)))
+      m.set('(no topic)', UNASSIGNED_COLOUR)
+      m.set('ghost', MISSING_COLOUR)
+      return m
+    }
     if (by !== 'region') return categoryColours(dataRef.current.nodes, by)
     const m = regionColours(regionNames)
     m.set('(no region)', UNASSIGNED_COLOUR)
@@ -427,21 +500,27 @@ export function BrainView(props: BrainViewProps) {
         // A note with its own region goes into that region's parcels; an inferred one anywhere in the lobe family.
         parcels: nd.ghost ? cortex : nd.regionInferred ? parcelsOfFam(nd.region) : parcelsOfRegion(nd.region),
         // Region notes lie just under the surface; notes without a region lie deeper, as white matter.
-        depth: nd.ghost ? [24, 32] : nd.region ? (nd.regionInferred ? [3.5, 9] : [1.2, 4.5]) : [10, 20],
+        depth: nd.ghost ? [24, 32] : nd.region ? (nd.regionInferred || nd.regionSorted ? [3.5, 9] : [1.2, 4.5]) : [10, 20],
       }))
-      const key = `${data.libraryId}:mesh-v3`
+      const key = `${data.libraryId}:mesh-v4`
       const cached = store.get(key)
       const sig = signatureOf(data)
-      const fixed = cached && cached.signature === sig ? new Map(Object.entries(cached.positions) as [string, [number, number, number]][]) : undefined
+      // A note keeps its place unless its lobe changed (a Rewire gave it one): only those are placed again, around the others.
+      const regionKeys = new Map(data.nodes.map((nd) => [nd.id, placementKey(nd)]))
+      const fixed = cached?.regions ? keptPositions(cached.positions, cached.regions, regionKeys) : undefined
       const placed = placeNotes(mesh.parcels, notes, fixed)
       drawn.parcelOf = placed.parcelOf
       r.setPositions(placed.positions)
-      if (!fixed) {
+      if (!fixed || fixed.size < data.nodes.length) {
         const map: Record<string, number[]> = {}
-        data.nodes.forEach((nd, i) => (map[nd.id] = [placed.positions[3 * i], placed.positions[3 * i + 1], placed.positions[3 * i + 2]]))
-        store.set(key, { signature: sig, positions: map, savedAt: Date.now() })
+        const regions: Record<string, string> = {}
+        data.nodes.forEach((nd, i) => {
+          map[nd.id] = [placed.positions[3 * i], placed.positions[3 * i + 1], placed.positions[3 * i + 2]]
+          regions[nd.id] = regionKeys.get(nd.id)!
+        })
+        store.set(key, { signature: sig, positions: map, regions, savedAt: Date.now() })
       }
-      if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__cortexBrainStats = { layoutMs: performance.now() - t0, ticks: 0, cached: !!fixed }
+      if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__cortexBrainStats = { layoutMs: performance.now() - t0, ticks: 0, cached: !!fixed, kept: fixed?.size ?? 0 }
       finish()
     } else {
       // Procedural fallback: anatomical ellipsoids, settled by the layout worker.
@@ -515,8 +594,8 @@ export function BrainView(props: BrainViewProps) {
     const match = hits ? new Set(hits) : null
     bestRef.current = hits?.length ? drawn.index.get(hits[0]) ?? -1 : -1
     const path = u.path ? new Set(u.path) : null
-    const inFocus = focusTest(u)
-    const focused = !scope && !!(u.region || u.family)
+    const inFocus = focusTest(u, tumorsRef.current)
+    const focused = !scope && isFocused(u)
     const active = hoverRef.current >= 0 ? hoverRef.current : kbRef.current
     const hov = active >= 0 ? d.nodes[active]?.id : null
     const neighbours = hov ? idx.adj.get(hov) ?? new Set<string>() : null
@@ -545,7 +624,8 @@ export function BrainView(props: BrainViewProps) {
     r.setHeat(heat)
     // The resting look (hubs bright, the rest faint) holds only while nothing is searched, focused or traced.
     // In a focused region the hubs still lead, but less so: every note of the region is worth seeing.
-    r.setRest(u.mode === 'global' && !match && !path ? (focused ? 0.55 : 1) : 0)
+    // Colouring by topic is the point of looking, so every note shows its colour, not only the hubs.
+    r.setRest(u.mode === 'global' && !match && !path ? (focused ? 0.55 : u.colorBy === 'topic' ? 0.3 : 1) : 0)
     r.setDepthFade(scope ? 0.5 : 1.12)
     const centerIdx = scope && u.center ? drawn.index.get(u.center) ?? -1 : -1
     if (u.path) r.setHighlight(u.path.map((pid) => drawn.index.get(pid) ?? -1).filter((x) => x >= 0), 'path')
@@ -642,13 +722,18 @@ export function BrainView(props: BrainViewProps) {
 
   useEffect(() => {
     applyVisibility()
-  }, [ui.mode, ui.depth, ui.center, ui.folder, ui.tag, ui.region, ui.family, ui.hideGhosts, ui.onlyOrphans, ui.showImported, ui.query, ui.path, ui.selected, kb, legendHover, layoutState, applyVisibility])
+  }, [ui.mode, ui.depth, ui.center, ui.folder, ui.tag, ui.region, ui.family, ui.topic, ui.mark, props.tumors, ui.hideGhosts, ui.onlyOrphans, ui.showImported, ui.query, ui.path, ui.selected, kb, legendHover, layoutState, applyVisibility])
 
   useEffect(() => {
     applyColours()
     applyBaseTint()
     applyVisibility()
-  }, [ui.colorBy, applyColours, applyBaseTint, applyVisibility])
+  }, [ui.colorBy, props.topics, applyColours, applyBaseTint, applyVisibility])
+
+  // The scheme can be changed from outside (the Graph tab remembers it); the legend's own control tells the host.
+  useEffect(() => {
+    if (props.colorBy && props.colorBy !== uiRef.current.colorBy) patch({ colorBy: props.colorBy, topic: '' })
+  }, [props.colorBy, patch])
 
   useEffect(() => {
     rendererRef.current?.setFlat(ui.view === '2d')
@@ -691,8 +776,8 @@ export function BrainView(props: BrainViewProps) {
     const r = rendererRef.current
     const drawn = drawnRef.current
     if (!r || !drawn || layoutState !== 'done') return
-    if (!ui.region && !ui.family) return
-    const test = focusTest(uiRef.current)
+    if (!ui.region && !ui.family && !ui.topic && !ui.mark) return
+    const test = focusTest(uiRef.current, tumorsRef.current)
     const members: number[] = []
     dataRef.current.nodes.forEach((nd, i) => {
       if (!nd.ghost && test(nd)) members.push(i)
@@ -704,7 +789,7 @@ export function BrainView(props: BrainViewProps) {
     const side = members.filter((i) => (left * 2 >= members.length ? p[3 * i] >= 0 : p[3 * i] < 0))
     r.flyToNodes(side.length ? side : members, { fill: 0.72, maxZoom: 1.45, minZoom: 1.12 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ui.region, ui.family, layoutState])
+  }, [ui.region, ui.family, ui.topic, ui.mark, layoutState])
 
   // Around a note: the camera frames the note and what it links to.
   useEffect(() => {
@@ -724,8 +809,8 @@ export function BrainView(props: BrainViewProps) {
   // The list beside the brain: what the search found, the notes around a note (by distance), or the notes of
   // the lobe or region in focus. One place to read and pick from, whatever the view is doing.
   const [listFilter, setListFilter] = useState('')
-  const listKind = ui.query.trim() ? 'search' : ui.mode === 'local' && ui.center ? 'around' : ui.region || ui.family ? 'focus' : ''
-  useEffect(() => setListFilter(''), [listKind, ui.region, ui.family, ui.center])
+  const listKind = ui.query.trim() ? 'search' : ui.mode === 'local' && ui.center ? 'around' : ui.region || ui.family || ui.topic || ui.mark ? 'focus' : ''
+  useEffect(() => setListFilter(''), [listKind, ui.region, ui.family, ui.topic, ui.mark, ui.center])
   const list = useMemo(() => {
     if (!listKind) return null
     const deg = (n: GraphNode) => dataIdx.degree.get(n.id) ?? 0
@@ -755,35 +840,62 @@ export function BrainView(props: BrainViewProps) {
       }
       return { kind: listKind, title: `Around ${dataIdx.byId.get(ui.center!)?.title ?? ''}`, sub: '', colour: null as RGB | null, sortable: true, total, groups }
     }
-    const test = focusTest({ region: ui.region, family: ui.family })
+    const test = focusTest({ region: ui.region, family: ui.family, topic: ui.topic, mark: ui.mark }, props.tumors)
     const notes = data.nodes.filter((n) => !n.ghost && test(n))
+    if (ui.mark === 'tumors') return { kind: listKind, title: 'Tumors', sub: 'Notes the last look into a problem marked as suspects', colour: TUMOR_RGB, sortable: true, total: notes.length, groups: [{ head: '', notes: keep(order(notes)) }] }
+    if (ui.topic) {
+      const t = props.topics?.find((x) => x.id === ui.topic)
+      return { kind: listKind, title: t?.name ?? ui.topic, sub: 'A topic found by the last Rewire', colour: t ? hexToRgb01(onDark(t.color)) : null, sortable: true, total: notes.length, groups: [{ head: '', notes: keep(order(notes)) }] }
+    }
     const fam = ui.region ? familyOf(ui.region) : (ui.family as Family)
-    return { kind: listKind, title: ui.region || ui.family, sub: ui.region ? ruleFor(ui.region)?.anatomy ?? '' : '', colour: familyColour(fam), sortable: true, total: notes.length, groups: [{ head: '', notes: keep(order(notes)) }] }
-  }, [data, dataIdx, listKind, listFilter, ui.query, ui.center, ui.depth, ui.region, ui.family, ui.listSort])
+    return { kind: listKind, title: ui.region || ui.family, sub: ui.region ? props.lobeMeaning?.[ui.region] ?? ruleFor(ui.region)?.anatomy ?? '' : '', colour: familyColour(fam), sortable: true, total: notes.length, groups: [{ head: '', notes: keep(order(notes)) }] }
+  }, [data, dataIdx, listKind, listFilter, ui.query, ui.center, ui.depth, ui.region, ui.family, ui.topic, ui.mark, ui.listSort, props.topics, props.tumors, props.lobeMeaning])
 
   // The brain is centred in the space between the legend and the side panel.
-  const sideOpen = !!(ui.selected || list)
+  const sideOpen = !!(props.panel || ui.selected || list)
+  const sideW = props.panel ? props.panelWidth ?? 392 : SIDE_W
+  sideWRef.current = sideW
+  const hadPanel = useRef(false)
   useEffect(() => {
-    rendererRef.current?.setInsets(LEGEND_W, sideOpen ? SIDE_W : 0)
-  }, [sideOpen])
+    const r = rendererRef.current
+    r?.setInsets(LEGEND_W, sideOpen ? sideW : 0)
+    // A panel opening or closing re-fits the whole brain to the space left, unless the view is zoomed in on something.
+    const has = !!props.panel
+    if (has === hadPanel.current) return
+    hadPanel.current = has
+    const u = uiRef.current
+    if (r && layoutState === 'done' && u.mode === 'global' && !u.selected && !isFocused(u)) {
+      const z = r.zoomRatio()
+      if (z > 0.4 && z < 2.1) r.frameAll(false)
+    }
+  }, [sideOpen, sideW, layoutState, props.panel])
 
   // Potential synapses: only for the selected note.
   useEffect(() => {
     suggRef.current = suggestions
     const drawn = drawnRef.current
     const out: number[] = []
-    if (drawn && ui.suggestions && ui.selected) {
-      for (const s of suggestions) {
-        if (s.source !== ui.selected && s.target !== ui.selected) continue
+    if (drawn && ui.suggestions) {
+      const seen = new Set<string>()
+      const add = (s: Suggestion) => {
         const a = drawn.index.get(s.source)
         const b = drawn.index.get(s.target)
-        if (a !== undefined && b !== undefined) out.push(a, b)
+        if (a === undefined || b === undefined || seen.has(`${a}:${b}`)) return
+        seen.add(`${a}:${b}`)
+        out.push(a, b)
       }
+      // After a Rewire the strongest suggestions are drawn everywhere; otherwise only the selected note's.
+      if (props.suggested) [...suggestions].sort((x, y) => y.score - x.score).slice(0, SUGGESTED_DRAWN).forEach(add)
+      if (ui.selected) for (const s of suggestions) if (s.source === ui.selected || s.target === ui.selected) add(s)
     }
     rendererRef.current?.setSuggestions(Int32Array.from(out))
-  }, [suggestions, ui.suggestions, ui.selected, layoutState])
+  }, [suggestions, ui.suggestions, ui.selected, layoutState, props.suggested])
 
   useEffect(() => {
+    if (props.suggested) {
+      setSuggestions(props.suggested)
+      return
+    }
     let alive = true
     Promise.resolve(suggester.suggest(data, { limit: 60, minScore: 0.5 })).then((list) => {
       if (alive) setSuggestions(list)
@@ -791,7 +903,23 @@ export function BrainView(props: BrainViewProps) {
     return () => {
       alive = false
     }
-  }, [data, suggester])
+  }, [data, suggester, props.suggested])
+
+  // A request from outside (a tumor card, a suggestion): select the note and fly to it. Filters that would hide it are cleared.
+  useEffect(() => {
+    const req = props.focusRequest
+    if (!req || layoutState !== 'done') return
+    const i = drawnRef.current?.index.get(req.path)
+    if (i === undefined) return
+    const nd = dataRef.current.nodes[i]
+    const u = uiRef.current
+    if (isFocused(u) && !focusTest(u, tumorsRef.current)(nd)) patch({ region: '', family: '', topic: '', mark: '' })
+    // Around a note: stay there when the note is in it, otherwise show the whole brain.
+    if (u.mode === 'local' && !(u.center && idxRef.current && localSubgraph(idxRef.current, u.center, u.depth).has(nd.id))) patch({ mode: 'global' })
+    if (u.query || u.path) patch({ query: '', path: null, pathFrom: null, pathPicking: false })
+    openNode(i)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.focusRequest?.n, props.focusRequest?.path, layoutState])
 
   // Growth replay.
   useEffect(() => {
@@ -894,7 +1022,7 @@ export function BrainView(props: BrainViewProps) {
       const rootBox = rootRef.current?.getBoundingClientRect()
       placed.push({ x0: 0, y0: 0, x1: stageW, y1: 56 })
       if (legendBox && rootBox) placed.push({ x0: 0, y0: 56, x1: legendBox.right - rootBox.left + 6, y1: legendBox.bottom - rootBox.top + 6 })
-      if (rootRef.current?.querySelector('.cb-side')) placed.push({ x0: stageW - SIDE_W - 6, y0: 56, x1: stageW, y1: stageH })
+      if (rootRef.current?.querySelector('.cb-side, .cb-panelslot')) placed.push({ x0: stageW - sideWRef.current - 6, y0: 56, x1: stageW, y1: stageH })
       // The hover card counts as placed, so no label sits under it.
       const kbAt = !pickRef.current && kbRef.current >= 0 ? r.project(kbRef.current) : null
       const tip = pickRef.current ?? kbAt
@@ -935,6 +1063,22 @@ export function BrainView(props: BrainViewProps) {
         if (p) {
           card.style.left = `${cardLeftRef.current(p.x, kbRef.current)}px`
           card.style.top = `${Math.max(70, p.y - 44)}px`
+        }
+      }
+      const tm = tumorsLayerRef.current
+      if (tm) {
+        const dim = dimRef.current
+        for (let k = 0; k < tm.children.length; k++) {
+          const el = tm.children[k] as HTMLElement
+          const id = Number(el.dataset.id)
+          const p = r.project(id)
+          if (!p || (dim[id] ?? 0) >= 0.9) {
+            el.style.visibility = 'hidden'
+            continue
+          }
+          el.style.visibility = ''
+          el.style.opacity = String(0.35 + 0.65 * Math.max(0, Math.min(1, r.nearness(id))))
+          el.style.transform = `translate(${p.x - 20}px, ${p.y - 20}px)`
         }
       }
       const f = focusRef.current
@@ -1004,8 +1148,13 @@ export function BrainView(props: BrainViewProps) {
     else openNode(id)
   }
 
+  function changeColorBy(c: ColorBy) {
+    patch({ colorBy: c, topic: '' })
+    props.onColorBy?.(c)
+  }
+
   function clearFocus() {
-    patch({ path: null, pathFrom: null, pathPicking: false, region: '', family: '', mode: 'global', status: '' })
+    patch({ path: null, pathFrom: null, pathPicking: false, region: '', family: '', topic: '', mark: '', mode: 'global', status: '' })
     rendererRef.current?.view('home')
   }
 
@@ -1127,7 +1276,8 @@ export function BrainView(props: BrainViewProps) {
         if (uiRef.current.query) patch({ query: '', status: '' })
         else if (uiRef.current.path || uiRef.current.pathPicking) patch({ path: null, pathFrom: null, pathPicking: false, status: '' })
         else if (uiRef.current.mode === 'local') patch({ mode: 'global', status: '' })
-        else if (uiRef.current.region || uiRef.current.family) clearFocus()
+        else if (isFocused(uiRef.current)) clearFocus()
+        else if (props.panel && props.onClosePanel) props.onClosePanel()
         else {
           selectedRef.current = -1
           focusNodeRef.current = -1
@@ -1153,6 +1303,7 @@ export function BrainView(props: BrainViewProps) {
   const legend = useMemo(() => {
     void legendTick
     const rows = [...colourOfCat.current.entries()].filter(([k]) => counts.per.has(k))
+    if (ui.colorBy === 'topic') rows.sort((a, b) => (a[0] === 'ghost' ? 1 : b[0] === 'ghost' ? -1 : a[0] === '(no topic)' ? 1 : b[0] === '(no topic)' ? -1 : (counts.per.get(b[0]) ?? 0) - (counts.per.get(a[0]) ?? 0)))
     if (ui.colorBy !== 'region') return [{ family: '' as Family | '', rows: rows.slice(0, 24) }]
     const groups: { family: Family | ''; rows: [string, RGB][] }[] = []
     for (const fam of FAMILY_ORDER) {
@@ -1171,7 +1322,7 @@ export function BrainView(props: BrainViewProps) {
   const cardLeft = (x: number, id = -1) => {
     const w = stageRef.current?.clientWidth ?? 1440
     const r = rendererRef.current
-    const right = w - (sideOpen ? SIDE_W + 12 : 0)
+    const right = w - (sideOpen ? sideW + 12 : 0)
     let fanRight: boolean | null = null
     if (r && id >= 0 && idxRef.current && drawnRef.current) {
       const sp = r.screenPositions()
@@ -1192,7 +1343,20 @@ export function BrainView(props: BrainViewProps) {
     return left
   }
   cardLeftRef.current = cardLeft
-  const rowName = (k: string) => (k === 'ghost' ? 'Missing notes' : k === '(no region)' ? 'No region' : k)
+  const topicOf = useMemo(() => new Map((props.topics ?? []).map((t) => [t.id, t])), [props.topics])
+  const rowName = (k: string) => (k === 'ghost' ? 'Missing notes' : k === '(no region)' ? 'No region' : k === '(no topic)' ? 'No topic' : ui.colorBy === 'topic' ? topicOf.get(k)?.name ?? k : k)
+  const tumorItems = useMemo(() => {
+    const out: { id: number; path: string }[] = []
+    if (props.tumors?.size) {
+      const at = new Map(data.nodes.map((n, i) => [n.id, i]))
+      for (const path of props.tumors.keys()) {
+        const i = at.get(path)
+        if (i !== undefined) out.push({ id: i, path })
+      }
+    }
+    return out.slice(0, 80)
+  }, [props.tumors, data])
+  const tumorOf = (n: GraphNode | undefined): BrainTumor | undefined => (n ? props.tumors?.get(n.id) : undefined)
 
   return (
     <div
@@ -1211,6 +1375,13 @@ export function BrainView(props: BrainViewProps) {
         ))}
       </div>
       <div ref={focusRef} className="cb-focus" style={{ display: 'none' }} aria-hidden="true" />
+      <div ref={tumorsLayerRef} className="cb-tumors" aria-hidden="true">
+        {tumorItems.map((t) => (
+          <div key={t.path} data-id={t.id} className="cb-tumor" style={{ visibility: 'hidden' }}>
+            <i />
+          </div>
+        ))}
+      </div>
 
       <div className="cb-bar cb-bar-left">
         <input ref={searchRef} className="cg-search" type="search" placeholder="Search notes" aria-label="Search notes" value={ui.query} onChange={(e) => patch({ query: e.target.value, status: '' })}
@@ -1237,43 +1408,36 @@ export function BrainView(props: BrainViewProps) {
       </div>
 
       <div className="cb-bar cb-bar-right">
-        <div className="cg-seg" role="group" aria-label="Camera">
-          {(['left', 'right', 'top', 'front'] as const).map((v) => (
-            <button key={v} onClick={() => rendererRef.current?.view(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
-          ))}
-        </div>
-        <button className="cg-btn" aria-pressed={ui.pathPicking || !!ui.path} onClick={() => patch({ pathPicking: !ui.pathPicking, pathFrom: null, path: null, status: ui.pathPicking ? '' : 'Pick the start note.' })}>Path</button>
-        {props.firing !== false && (
-          <button className="cg-btn" aria-pressed={ui.demo} onClick={() => patch({ demo: !ui.demo })}>
-            Firing
-          </button>
-        )}
-        <details className="cb-more">
-          <summary className="cg-btn">Filters</summary>
-          <div className="cb-menu">
-            <label>Colour<select aria-label="Colour by" value={ui.colorBy} onChange={(e) => patch({ colorBy: e.target.value as ColorBy })}>
-              <option value="region">Brain region</option>
-              <option value="folder">Folder</option>
-              <option value="type">Type</option>
-              <option value="tag">Tag</option>
-            </select></label>
-            <label>Folder<select aria-label="Folder" value={ui.folder} onChange={(e) => patch({ folder: e.target.value })}>
-              <option value="">All folders</option>
-              {folders.map((f) => <option key={f} value={f}>{f}</option>)}
-            </select></label>
-            <label>Tag<select aria-label="Tag" value={ui.tag} onChange={(e) => patch({ tag: e.target.value })}>
-              <option value="">All tags</option>
-              {tags.map((t) => <option key={t} value={t}>#{t}</option>)}
-            </select></label>
-            <label className="cg-check"><input type="checkbox" checked={ui.showImported} onChange={(e) => patch({ showImported: e.target.checked })} /> Show imported library</label>
-            <label className="cg-check"><input type="checkbox" checked={ui.hideGhosts} onChange={(e) => patch({ hideGhosts: e.target.checked })} /> Hide missing notes (linked, not written)</label>
-            <label className="cg-check"><input type="checkbox" checked={ui.onlyOrphans} onChange={(e) => patch({ onlyOrphans: e.target.checked })} /> Only unlinked notes</label>
-            <label className="cg-check"><input type="checkbox" checked={ui.suggestions} onChange={(e) => patch({ suggestions: e.target.checked })} /> Potential synapses</label>
-            <label className="cg-check"><input type="checkbox" checked={ui.view === '2d'} onChange={(e) => patch({ view: e.target.checked ? '2d' : '3d' })} /> Flat map (2D)</label>
-            <button className="cg-btn" aria-pressed={ui.growth} onClick={() => patch({ growth: !ui.growth, growValue: ui.growth ? 1 : 0 })}>Replay growth</button>
-          </div>
-        </details>
-        <button className="cg-btn" onClick={() => rendererRef.current?.view('home')} aria-label="Reset the view">Reset</button>
+        {props.toolbar}
+        <ViewMenu
+          open={viewOpen}
+          onOpenChange={setViewOpen}
+          colorBy={ui.colorBy}
+          onColorBy={changeColorBy}
+          hasTopics={!!props.topics?.length}
+          onCamera={(v) => rendererRef.current?.view(v)}
+          folder={ui.folder}
+          folders={folders}
+          onFolder={(folder) => patch({ folder })}
+          tag={ui.tag}
+          tags={tags}
+          onTag={(tag) => patch({ tag })}
+          showImported={ui.showImported}
+          onShowImported={(showImported) => patch({ showImported })}
+          showMissing={!ui.hideGhosts}
+          onShowMissing={(v) => patch({ hideGhosts: !v })}
+          onlyOrphans={ui.onlyOrphans}
+          onOnlyOrphans={(onlyOrphans) => patch({ onlyOrphans })}
+          synapses={ui.suggestions}
+          onSynapses={(suggestions) => patch({ suggestions })}
+          flat={ui.view === '2d'}
+          onFlat={(flat) => patch({ view: flat ? '2d' : '3d' })}
+          pathOn={ui.pathPicking || !!ui.path}
+          onPath={() => patch({ pathPicking: !ui.pathPicking, pathFrom: null, path: null, status: ui.pathPicking ? '' : 'Pick the start note.' })}
+          growth={ui.growth}
+          onGrowth={() => patch({ growth: !ui.growth, growValue: ui.growth ? 1 : 0 })}
+          firing={props.firing !== false ? { on: ui.demo, toggle: () => patch({ demo: !ui.demo }) } : undefined}
+        />
       </div>
 
       {(ui.status || ui.path) && (
@@ -1309,7 +1473,14 @@ export function BrainView(props: BrainViewProps) {
           ) : (
             <>
               <div className="cb-where">{folderText(hovered)}</div>
-              <div className="cg-muted">{hovered.region ? `${hovered.region}${hovered.regionInferred ? ' (from its links)' : ''}` : 'No brain region'}</div>
+              <div className="cg-muted">{hovered.region ? `${hovered.region}${hovered.regionInferred ? ' (from its links)' : hovered.regionSorted ? ' (from the last Rewire)' : ''}` : 'No brain region'}</div>
+              {hovered.topic && topicOf.get(hovered.topic) && <div className="cg-muted">Topic: {topicOf.get(hovered.topic)!.name}</div>}
+              {tumorOf(hovered) && (
+                <div className="cb-tumor-line">
+                  <i />
+                  <span><b>{tumorOf(hovered)!.confidence === 'likely' ? 'Likely' : 'Possible'} tumor · {tumorOf(hovered)!.kind}.</b> {tumorOf(hovered)!.why}</span>
+                </div>
+              )}
             </>
           )}
           <div className="cg-meta tabular">
@@ -1320,7 +1491,12 @@ export function BrainView(props: BrainViewProps) {
         </div>
       )}
 
-      {sideOpen && (
+      {props.panel && (
+        <div className="cb-panelslot" style={{ width: sideW }}>
+          {props.panel}
+        </div>
+      )}
+      {sideOpen && !props.panel && (
         <div className="cb-side">
           {selected && (
             <aside className="cb-card" aria-label="Selected note">
@@ -1336,7 +1512,14 @@ export function BrainView(props: BrainViewProps) {
                 >×</button>
               </div>
               <div className="cb-where">{selected.ghost ? 'Missing note (linked, not written yet)' : folderText(selected)}</div>
-              <div className="cg-muted">{selected.region ?? 'No brain region'}{selected.regionInferred ? ' (from its links)' : ''}{anatomyOf(selected) ? ` · ${anatomyOf(selected)}` : ''}</div>
+              <div className="cg-muted">{selected.region ?? 'No brain region'}{selected.regionInferred ? ' (from its links)' : selected.regionSorted ? ' (from the last Rewire)' : ''}{anatomyOf(selected) ? ` · ${anatomyOf(selected)}` : ''}</div>
+              {selected.topic && topicOf.get(selected.topic) && <div className="cg-muted">Topic: {topicOf.get(selected.topic)!.name}</div>}
+              {tumorOf(selected) && (
+                <div className="cb-tumor-line">
+                  <i />
+                  <span><b>{tumorOf(selected)!.confidence === 'likely' ? 'Likely' : 'Possible'} tumor · {tumorOf(selected)!.kind}.</b> {tumorOf(selected)!.why}</span>
+                </div>
+              )}
               <div className="cg-meta tabular">
                 {(selected.updated ?? selected.created) !== undefined ? `Updated ${dateText(selected.updated ?? selected.created)} · ` : ''}
                 {dataIdx.degree.get(selected.id) ?? 0} links, {dataIdx.inDegree.get(selected.id) ?? 0} of them to this note
@@ -1438,6 +1621,11 @@ export function BrainView(props: BrainViewProps) {
       )}
 
       <div className="cb-legend" aria-label="Legend" onMouseLeave={() => setLegendHover(null)}>
+        <button className="cb-by" onClick={() => setViewOpen(true)} title="Change how the notes are coloured" aria-label={`Coloured by ${COLOUR_NAME[ui.colorBy]}. Change`}>
+          <span>Coloured by</span>
+          <b>{COLOUR_NAME[ui.colorBy]}</b>
+          <ChevronDown aria-hidden="true" />
+        </button>
         {legend.map((g) => {
           const open = !g.family || ui.family === g.family || g.rows.some(([k]) => k === ui.region)
           const total = g.rows.reduce((t, [k]) => t + (counts.per.get(k) ?? 0), 0)
@@ -1464,14 +1652,18 @@ export function BrainView(props: BrainViewProps) {
                 <button
                   key={k}
                   className={`cb-chip ${g.family ? 'cb-sub' : ''}`}
-                  aria-pressed={ui.region === k}
+                  aria-pressed={ui.colorBy === 'topic' ? ui.topic === k : ui.region === k}
                   onMouseEnter={() => setLegendHover(k)}
                   onFocus={() => setLegendHover(k)}
                   onBlur={() => setLegendHover(null)}
-                  onClick={() => ui.colorBy === 'region' && k !== 'ghost' && k !== '(no region)' && patch({ region: ui.region === k ? '' : k, family: (g.family || ui.family) as Family | '', mode: 'global', query: '', path: null, pathFrom: null, pathPicking: false, status: '' })}
-                  title={ui.colorBy === 'region' ? ruleFor(k === '(no region)' || k === 'ghost' ? undefined : k)?.anatomy ?? rowName(k) : k}
+                  onClick={() => {
+                    if (ui.colorBy === 'topic') {
+                      if (k !== 'ghost' && k !== '(no topic)') patch({ topic: ui.topic === k ? '' : k, mark: '', region: '', family: '', mode: 'global', query: '', path: null, pathFrom: null, pathPicking: false, status: '' })
+                    } else if (ui.colorBy === 'region' && k !== 'ghost' && k !== '(no region)') patch({ region: ui.region === k ? '' : k, family: (g.family || ui.family) as Family | '', topic: '', mark: '', mode: 'global', query: '', path: null, pathFrom: null, pathPicking: false, status: '' })
+                  }}
+                  title={ui.colorBy === 'region' ? props.lobeMeaning?.[k] ?? ruleFor(k === '(no region)' || k === 'ghost' ? undefined : k)?.anatomy ?? rowName(k) : ui.colorBy === 'topic' ? `${rowName(k)}: ${counts.per.get(k) ?? 0} notes. Click to show only these.` : k}
                 >
-                  <i style={{ background: rgbCss(c) }} />
+                  <i data-shape={ui.colorBy === 'topic' ? topicOf.get(k)?.shape || undefined : undefined} style={{ background: rgbCss(c) }} />
                   <span>{rowName(k)}</span>
                   <em className="tabular">{counts.per.get(k) ?? ''}</em>
                 </button>
@@ -1479,6 +1671,20 @@ export function BrainView(props: BrainViewProps) {
             </div>
           )
         })}
+        {tumorItems.length > 0 && (
+          <div className="cb-legend-group cb-legend-tumors">
+            <button
+              className="cb-chip"
+              aria-pressed={ui.mark === 'tumors'}
+              title="Notes the last look into a problem marked as suspects. Click to show only these."
+              onClick={() => patch(ui.mark === 'tumors' ? { mark: '' } : { mark: 'tumors', topic: '', region: '', family: '', mode: 'global', query: '', path: null, pathFrom: null, pathPicking: false, status: '' })}
+            >
+              <i className="cb-tumor-dot" />
+              <span>Tumors</span>
+              <em className="tabular">{tumorItems.length}</em>
+            </button>
+          </div>
+        )}
       </div>
       <div className="cg-sr" aria-live="polite">{ui.status}</div>
     </div>

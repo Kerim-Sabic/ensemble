@@ -148,6 +148,15 @@ export interface CortexGraphNode {
   status?: string
   /** Frontmatter brain_region as written, e.g. "Temporal lobe (semantic memory)". The brain view places the note by it. */
   region?: string
+  /**
+   * Where the last Re-sort put a note that has no region of its own (derived, kept in <library>/.cortex/resort.json,
+   * the note is not changed). The frontmatter region always wins. Same vocabulary as `region`.
+   */
+  sortedRegion?: string
+  /** The topic group the last Re-sort put the note in (an id of CortexResortReport.topics). */
+  topic?: string
+  /** Set when the last diagnosis marked this note as a suspect (a "tumor"): drawn red on the brain. Open ones only. */
+  tumor?: { id: string; likelihood: number; kind: CortexTumorKind }
 }
 
 export interface CortexGraphEdge {
@@ -195,3 +204,213 @@ export interface CortexGraphData {
 // The transfer's shapes have one home: the importer (src/cortex/import/ipc-types.ts).
 export type { DetectedVault, CortexImportAttention, CortexImportPreview, CortexImportPhase, CortexImportEvent, CortexImportResult } from '../cortex/import/ipc-types'
 import type { CortexImportEvent, CortexImportPreview, CortexImportResult, DetectedVault } from '../cortex/import/ipc-types'
+
+// ───────────── Re-sort: go through every note, place it, find better connections (contract on the team board: "Cortex re-sort") ─────────────
+//
+// Re-sort never edits a note by itself. It computes a layout and proposals and keeps them in <library>/.cortex/resort.json.
+// The only thing that writes into notes is accepting a suggested link (append-only, with the note's hash, so a change made
+// meanwhile is refused, not lost), and only after the person confirms.
+
+export interface CortexResortOptions {
+  /** Keep the result (<library>/.cortex/resort.json) so the graph and the reader use it. Default true. false = a preview only. */
+  keep?: boolean
+  /** The weakest similarity (0 to 1) a suggested link may have. Default 0.62 on meaning, 0.35 on words. */
+  minScore?: number
+  /** At most this many suggested links in the report, strongest first. Default 200. */
+  maxSuggestions?: number
+}
+
+/** One of the lobes a note is placed in. `region` is a brain_region-style name the brain view already understands. */
+export interface CortexResortRegion {
+  /** e.g. "Prefrontal cortex (plans, decisions and projects)": the name the brain view places by (see graph/brain/anatomy.ts). */
+  region: string
+  /** What goes in this lobe, in plain words, for the legend. */
+  meaning: string
+  notes: number
+  /** Hex colour of the lobe, the same in light and dark. */
+  color: string
+}
+
+/** A group of notes about the same thing, found from meaning and links. Colours the graph when "Topic" is chosen. */
+export interface CortexResortTopic {
+  id: string
+  /** Two to four words from the notes themselves, e.g. "Pricing and plans". */
+  name: string
+  notes: number
+  /** The lobe most of its notes are in. */
+  region: string
+  /** Hex colour, stable for this topic across re-sorts when it still holds the same notes. */
+  color: string
+  /** The words that name it. */
+  terms: string[]
+}
+
+export interface CortexResortPlacement {
+  path: string
+  /** The lobe. For a note with its own brain_region this is that region and `source` is 'note'. */
+  region: string
+  /** 0 to 1. */
+  confidence: number
+  source: 'note' | 'links' | 'meaning' | 'words'
+  topic: string
+}
+
+export interface CortexResortSuggestion {
+  source: string
+  target: string
+  /** 0 to 1. */
+  score: number
+  /** One plain sentence: "Both are about pricing; they share: yearly, tiers". */
+  why: string
+}
+
+export interface CortexResortReport {
+  /** epoch ms */
+  at: number
+  elapsedMs: number
+  notes: number
+  /** 'meaning' = placed and linked by the embedding model; 'words' = the model is not ready, so word overlap was used. */
+  mode: 'meaning' | 'words'
+  placed: {
+    total: number
+    /** Notes that had no region before and have one now. */
+    wasUnplaced: number
+    byNote: number
+    byLinks: number
+    byMeaning: number
+  }
+  regions: CortexResortRegion[]
+  topics: CortexResortTopic[]
+  placements: CortexResortPlacement[]
+  /** Links the notes do not have yet, strongest first. Not written until accepted. */
+  suggestions: CortexResortSuggestion[]
+  /** Notes nothing links to or from, each with the best links to give it. */
+  orphans: { path: string; best: CortexResortSuggestion[] }[]
+  /** Notes that look like the same note twice. */
+  duplicates: { a: string; b: string; score: number }[]
+  /** Link targets that match no note, most linked first: notes worth creating. */
+  missing: { target: string; from: string[] }[]
+}
+
+export interface CortexResortProgress {
+  phase: 'reading' | 'placing' | 'linking' | 'naming' | 'done' | 'error'
+  done: number
+  total: number
+  message?: string
+}
+
+export interface CortexAcceptResult {
+  /** The batch these links were written in: cortexUndoLinks(batch) takes exactly those lines back out. */
+  batch: string
+  written: number
+  /** Pairs that were not written, with why (the note changed meanwhile, it cannot be edited, the link is already there). */
+  refused: { source: string; target: string; reason: string }[]
+}
+
+/** A note close in meaning to another, for the reader's "Related" list. */
+export interface CortexRelated {
+  path: string
+  title: string
+  folder: string
+  /** 0 to 1. */
+  score: number
+  /** True when the notes already link to each other. */
+  linked: boolean
+}
+
+// ───────────── Diagnose: say what is going wrong, and Cortex finds the notes behind it ("tumors") ─────────────
+//
+// The person describes a symptom in their own words ("my models make bad animations"). Cortex looks at what actually
+// happened (the chats where that went wrong, which notes the agents read in them), at the notes about the subject
+// (stale, contradicting, thin, duplicated) and at the links that steer what gets found, then names the notes that
+// are likely behind it, with evidence, and marks them as tumors. It can say the cause is NOT in Cortex.
+// The person then rewrites, rewires or removes each one. Nothing changes without their yes; removing moves the
+// note to <library>/.cortex/removed/ (restorable), it never deletes.
+
+export type CortexTumorKind = 'misleading' | 'outdated' | 'contradicts' | 'duplicate' | 'bad-link' | 'thin' | 'noise'
+
+export interface CortexLinkPair {
+  source: string
+  target: string
+}
+
+export interface CortexEvidence {
+  kind: 'read-in-bad-chat' | 'contradiction' | 'stale' | 'duplicate' | 'link' | 'quote'
+  /** One plain sentence: "Read by 4 of the 6 chats where the animations came out wrong". */
+  text: string
+  chatId?: string
+  chatTitle?: string
+  /** epoch ms */
+  at?: number
+  /** The other note involved: the one it contradicts, duplicates, or links to. */
+  path?: string
+  /** An exact line from the suspect note that shows the problem. */
+  quote?: string
+}
+
+export interface CortexTumor {
+  /** Stable: the same note and kind keep their id across diagnoses. */
+  id: string
+  path: string
+  title: string
+  kind: CortexTumorKind
+  /** 0 to 1: how likely this note is behind the symptom. */
+  likelihood: number
+  /** 'likely' from 0.65 up, otherwise 'possible'. Said plainly in the window; never shown as certain. */
+  confidence: 'likely' | 'possible'
+  /** One short paragraph, plain words: what is wrong, and how it leads to the symptom. */
+  why: string
+  evidence: CortexEvidence[]
+  /** What rewriting would change, in one sentence. */
+  rewriteHint: string
+  /** Links to cut and to add, ready to apply, when the problem is in the wiring. */
+  rewire?: { cut: CortexLinkPair[]; add: (CortexLinkPair & { why: string })[] }
+  state: 'open' | 'rewritten' | 'rewired' | 'removed' | 'dismissed'
+  diagnosisId: string
+  at: number
+}
+
+export interface CortexDiagnosis {
+  id: string
+  symptom: string
+  at: number
+  elapsedMs: number
+  /** How it was looked into. judged: a model read the evidence and wrote the reasons; false = evidence only. */
+  looked: { chats: number; chatsWithSymptom: number; notes: number; judged: boolean }
+  /** In plain words: what was found. May say the cause is not in Cortex. */
+  verdict: string
+  inCortex: 'yes' | 'maybe' | 'no'
+  tumors: CortexTumor[]
+}
+
+export interface CortexDiagnoseProgress {
+  phase: 'chats' | 'notes' | 'judging' | 'done' | 'error'
+  done: number
+  total: number
+  message?: string
+}
+
+export type CortexTumorAction =
+  /** Ask for a rewritten version of the note (nothing is saved). Answers with `proposal`. */
+  | { do: 'propose-rewrite' }
+  /** Save the text the person chose (their edit of the proposal, or the proposal). `hash` is the note's hash from the proposal: a change made meanwhile is refused. */
+  | { do: 'apply-rewrite'; text: string; hash: string }
+  /** Cut and add links. Cutting removes the [[link]] from the source note's text; adding appends one. */
+  | { do: 'apply-rewire'; cut: CortexLinkPair[]; add: CortexLinkPair[] }
+  /** Move the note to <library>/.cortex/removed/. */
+  | { do: 'remove' }
+  | { do: 'restore' }
+  | { do: 'dismiss' }
+
+export interface CortexTumorResult {
+  tumor: CortexTumor
+  proposal?: { before: string; after: string; summary: string; hash: string }
+  /** Why nothing was done (the note changed meanwhile, it cannot be edited, a model is not available). */
+  refused?: string
+}
+
+/** What taking a batch of written links back out did: a note that changed since is left alone and listed. */
+export interface CortexUndoResult {
+  undone: number
+  refused: { source: string; reason: string }[]
+}

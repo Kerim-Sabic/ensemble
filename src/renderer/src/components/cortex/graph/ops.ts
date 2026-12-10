@@ -53,6 +53,7 @@ export function colorKey(n: GraphNode, by: ColorBy): string {
   if (by === 'folder') return n.folder || '(root)'
   if (by === 'type') return n.ghost ? 'ghost' : n.type || 'note'
   if (by === 'region') return n.ghost ? 'ghost' : n.region || '(no region)'
+  if (by === 'topic') return n.ghost ? 'ghost' : n.topic || '(no topic)'
   return n.tags[0] || '(untagged)'
 }
 

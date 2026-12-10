@@ -1,5 +1,5 @@
 import type { TurnUsage, UsageTotal } from './usage'
-import type { CortexActivity, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
+import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
 import type { CortexImportAsk, CortexImportEvent, CortexImportPreview, CortexImportResult, CortexImportStatus, CortexImportVerify, CortexLibraryRecord, DetectedVault } from './cortex-import-types'
@@ -171,6 +171,8 @@ export interface Settings {
   /** The daily limits on work nobody is watching (watches, memory reviews). Unset: DEFAULT_CAPS in watches.ts. */
   unattended?: import('./watches').UnattendedCaps
   sidebarCollapsed: boolean
+  /** The Team list in the sidebar is folded to one row of lights. */
+  teamCollapsed?: boolean
   /** Offer a likely next message after each reply. */
   suggestions: boolean
   /** The activity panel beside the chat. */
@@ -1279,6 +1281,28 @@ export interface EnsembleApi extends OperatorBridge {
   cortexDecide(id: string, state: ReviewItem['state'], snoozeDays?: number): Promise<void>
   cortexGraph(opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData>
   cortexActivity(): Promise<CortexActivity[]>
+  /** Goes through every note: places it, groups it by topic, finds links and duplicates. Progress arrives on the 'cortex:resort' event. */
+  cortexResort(opts?: CortexResortOptions): Promise<CortexResortReport>
+  /** The report the last kept Re-sort made, or null when there is none. */
+  cortexResortLast(): Promise<CortexResortReport | null>
+  /** Writes [[target]] into each source note (append-only, with its hash). The person has confirmed. */
+  cortexAcceptLinks(pairs: { source: string; target: string }[]): Promise<CortexAcceptResult>
+  /** Notes close in meaning to this one, for the reader's "Related" list. */
+  cortexRelated(path: string, limit?: number): Promise<CortexRelated[]>
+  /** Takes a batch of written links back out (exactly the lines it appended); a note that changed since is left alone. */
+  cortexUndoLinks(batch: string): Promise<CortexUndoResult>
+  /** Stops a Rewire that is running, and keeps nothing from it (no result is written once cancelled). */
+  cortexResortCancel(): Promise<void>
+  /** Looks into what is going wrong (in the person's words) and marks the notes behind it as tumors. Progress arrives on the 'cortex:diagnose' event. */
+  cortexDiagnose(symptom: string, opts?: { days?: number }): Promise<CortexDiagnosis>
+  /** The last diagnosis, or null. */
+  cortexDiagnosisLast(): Promise<CortexDiagnosis | null>
+  /** Every open tumor, across diagnoses. */
+  cortexTumors(): Promise<CortexTumor[]>
+  /** Rewrite, rewire, remove, restore or dismiss one tumor. Nothing is written until the person has confirmed. */
+  cortexTumorAct(id: string, action: CortexTumorAction): Promise<CortexTumorResult>
+  /** Stops a Diagnose that is running; nothing is marked. */
+  cortexDiagnoseCancel(): Promise<void>
   cortexImportDetect(): Promise<DetectedVault[]>
   cortexImportPreview(path: string): Promise<CortexImportPreview>
   cortexImportStart(path: string, destination?: string): Promise<{ id: string }>
@@ -1307,6 +1331,10 @@ export interface EnsembleApi extends OperatorBridge {
   /** Stops asking about this vault, or about every vault found now when no path is given. */
   cortexImportDismiss(path?: string): Promise<void>
   onCortexImport(cb: (ev: CortexImportEvent) => void): () => void
+  /** Progress of a Re-sort, pushed on the 'cortex:resort' channel. */
+  onCortexResort(cb: (ev: CortexResortProgress) => void): () => void
+  /** Progress of a diagnosis, pushed on the 'cortex:diagnose' channel. */
+  onCortexDiagnose(cb: (ev: CortexDiagnoseProgress) => void): () => void
 
   send(req: SendRequest): Promise<void>
   stop(chatId: string, accountId?: string): Promise<void>

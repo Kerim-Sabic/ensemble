@@ -1,11 +1,27 @@
-// The brain component as the Graph tab mounts it (CortexGraphProps, see graphHost.ts).
+// The brain component as the Graph tab mounts it (CortexGraphProps, see graphHost.ts), plus what the Graph tab adds:
+// topics, tumors, the Rewire's suggested links, a request to focus a note, and the toolbar and panel slots.
 import { useCallback, useMemo } from 'react'
+import type { ReactNode } from 'react'
 import type { CortexGraphProps } from '@shared/cortex-types'
-import { BrainView } from './brain/BrainView'
+import { BrainView, type BrainTopic, type BrainTumor } from './brain/BrainView'
 import { agentEventsOf, fromCortexGraph } from './fromCortex'
-import type { GraphNode } from './types'
+import type { ColorBy, GraphNode, Suggestion } from './types'
 
-export function CortexGraph({ nodes, edges, activity, focus, depth, mode, onOpen, onAcceptSuggestion }: CortexGraphProps) {
+export interface CortexGraphExtra {
+  colorBy?: ColorBy
+  onColorBy?: (c: ColorBy) => void
+  topics?: BrainTopic[]
+  lobeMeaning?: Record<string, string>
+  tumors?: Map<string, BrainTumor>
+  suggested?: Suggestion[]
+  focusRequest?: { path: string; n: number } | null
+  toolbar?: ReactNode
+  panel?: ReactNode
+  panelWidth?: number
+  onClosePanel?: () => void
+}
+
+export function CortexGraph({ nodes, edges, activity, focus, depth, mode, onOpen, onAcceptSuggestion, colorBy, onColorBy, topics, lobeMeaning, tumors, suggested, focusRequest, toolbar, panel, panelWidth, onClosePanel }: Omit<CortexGraphProps, 'colorBy'> & CortexGraphExtra) {
   const data = useMemo(() => fromCortexGraph(nodes, edges), [nodes, edges])
   const events = useMemo(() => agentEventsOf(activity), [activity])
   const open = useCallback((n: GraphNode) => {
@@ -26,6 +42,17 @@ export function CortexGraph({ nodes, edges, activity, focus, depth, mode, onOpen
       // Agent activity is not wired yet (cortexActivity returns nothing): no Firing control until it is.
       firing={events.length > 0}
       intro={!start}
+      colorBy={colorBy}
+      onColorBy={onColorBy}
+      topics={topics}
+      lobeMeaning={lobeMeaning}
+      tumors={tumors}
+      suggested={suggested}
+      focusRequest={focusRequest}
+      toolbar={toolbar}
+      panel={panel}
+      panelWidth={panelWidth}
+      onClosePanel={onClosePanel}
     />
   )
 }
