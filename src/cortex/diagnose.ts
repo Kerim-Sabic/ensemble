@@ -21,6 +21,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { redact } from '../shared/trace'
 import type {
   CortexDiagnosis,
   CortexEvidence,
@@ -192,6 +193,8 @@ export function resolveRef(notes: Map<string, DNote>, ref: string, root?: string
     } catch {
       /* not on disk: the path as given */
     }
+    // The trace writes paths with key-shaped folder names hidden (src/shared/trace.ts redact): match that form too.
+    for (const b of [...bases]) bases.add(redact(b).toLowerCase())
     const written = norm(r)
     const base = [...bases].find((b) => written.toLowerCase().startsWith(`${b}/`))
     if (base) r = written.slice(base.length + 1)

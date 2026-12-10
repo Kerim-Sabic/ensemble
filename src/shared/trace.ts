@@ -204,7 +204,14 @@ function readable(run: string): boolean {
 export function redact(text: string): string {
   let s = text.replace(SECRET_PAIR, (_m, k: string, sep: string) => `${k}${sep}[hidden]`)
   for (const re of SECRET_SHAPES) s = s.replace(re, '[hidden]')
-  return s.replace(LONG_RUN, (m) => (readable(m) ? m : '[hidden]'))
+  return s.replace(LONG_RUN, (m: string, at: number, all: string) => {
+    if (readable(m)) return m
+    // A file path (it follows a slash: /var/folders/…/Guides/Note.md) is judged one folder at a time, so only a
+    // key-shaped folder name is hidden and the rest of the path stays readable. A macOS temp folder used to hide
+    // the whole path, so the trace lost which file was read.
+    if (at > 0 && all[at - 1] === '/' && m.includes('/')) return m.split('/').map((part) => (part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part) && !readable(part) ? '[hidden]' : part)).join('/')
+    return '[hidden]'
+  })
 }
 
 const clipLine = (s: string, max: number): string => {

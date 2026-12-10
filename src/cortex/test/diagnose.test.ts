@@ -269,3 +269,18 @@ describe('diagnose: a read path written through a link', () => {
     expect(resolve(notes, '/elsewhere/Guides/Animation export.md', '/var/folders/x/T/lib')).toBeNull()
   })
 })
+
+describe('diagnose: a read path the trace partly hid', () => {
+  it('a key-shaped folder name is hidden, the rest of the path stays and still finds the note', async () => {
+    const { inputLine, redact } = await import('../../shared/trace')
+    const { resolveRef: resolve } = await import('../diagnose')
+    const root = '/var/folders/tl/0fgjqd4sz7d3x_1fhkg0x80000gn/T/cortex-diagnose-check-AbC123'
+    const line = inputLine('Read', { file_path: `${root}/Guides/Animation export.md` })
+    expect(line).toBe('/var/folders/tl/[hidden]/T/cortex-diagnose-check-AbC123/Guides/Animation export.md')
+    const notes = new Map([['Guides/Animation export.md', { path: 'Guides/Animation export.md', title: 'Animation export' } as never]])
+    expect(resolve(notes, line, root)).toBe('Guides/Animation export.md')
+    // A key is still hidden, inside a path or on its own.
+    expect(redact('see /srv/aB3dEf9GhIj2KlMnOp4QrStUvWx/Yz5aBcDeF7gHiJkLmN+oP8q/end')).toBe('see /srv/[hidden]/[hidden]/end')
+    expect(redact('token aB3dEf9GhIj2KlMnOp4QrStUvWx/Yz5aBcDeF7gHiJkLmN+oP8q')).toBe('token [hidden]')
+  })
+})
