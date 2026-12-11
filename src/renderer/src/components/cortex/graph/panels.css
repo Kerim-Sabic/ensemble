@@ -178,6 +178,8 @@ button.cp-row:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(134, 169, 255, 
 
 .cp-verdict { padding: 12px 13px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px var(--cg-line); }
 .cp-verdict.red { background: var(--cp-red-soft); box-shadow: inset 0 0 0 1px rgba(255, 90, 95, 0.3); }
+.cp-verdict.amber { background: rgba(242, 180, 90, 0.1); box-shadow: inset 0 0 0 1px rgba(242, 180, 90, 0.3); }
+.cp-verdict.amber .tag { color: var(--cp-amber); }
 .cp-verdict.clear { background: var(--cp-green-soft); box-shadow: inset 0 0 0 1px rgba(95, 211, 154, 0.28); }
 .cp-verdict .tag { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--cg-ink-2); }
 .cp-verdict.red .tag { color: var(--cp-red-ink); }
@@ -210,7 +212,7 @@ button.cp-row:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(134, 169, 255, 
 .cp-link-btn { padding: 0; border: 0; background: transparent; color: var(--cp-blue); font: inherit; font-size: 12px; cursor: pointer; text-decoration: none; }
 .cp-link-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
 .cp-act { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
-.cp-hint { font-size: 12px; line-height: 1.4; color: var(--cg-ink-3); }
+.cp-hint { font-size: 12px; line-height: 1.4; color: var(--cg-ink-2); }
 .cp-pane { display: flex; flex-direction: column; gap: 10px; padding: 11px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); box-shadow: inset 0 0 0 1px var(--cg-line); }
 .cp-pane h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--cg-ink); }
 

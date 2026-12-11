@@ -35,7 +35,7 @@ export function TumorCard({ tumor: t, selected, onSelect, act, titleOf }: Props)
 
   // The card comes into view when it is picked, and so does whatever it opens (the diff, the link list, the confirm).
   useEffect(() => {
-    if (selected) cardRef.current?.scrollIntoView({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    if (selected) cardRef.current?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [selected])
   useEffect(() => {
     if (mode !== 'view') cardRef.current?.querySelector('.cp-pane, .cp-confirm')?.scrollIntoView({ block: 'nearest' })

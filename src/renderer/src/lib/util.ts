@@ -85,7 +85,7 @@ export const PERMISSIONS: { value: PermissionLevel; label: string; hint: string 
   { value: 'ask', label: 'Ask first', hint: 'Agents check with you before changing files or running commands.' },
   { value: 'edits', label: 'Edit freely', hint: 'File edits go ahead. Commands still need your OK.' },
   { value: 'auto', label: 'Auto', hint: 'Safe actions go ahead. Risky ones are checked with you.' },
-  { value: 'full', label: 'Full access', hint: 'Nothing is checked with you. Use only in folders you can afford to lose.' },
+  { value: 'full', label: 'Full access', hint: 'Nothing waits for you. Steps that go beyond what you asked are checked by a second model and logged.' },
 ]
 
 export const permissionLabel = (p: PermissionLevel): string => PERMISSIONS.find((x) => x.value === p)?.label || p

@@ -152,8 +152,9 @@ describe('what an action says', () => {
 })
 
 describe('how the look was done', () => {
-  it('says what was read, and whether a model weighed it', () => {
-    expect(lookedText({ chats: 38, chatsWithSymptom: 6, notes: 97, judged: true })).toBe('Looked at 38 chats (6 where this went wrong) and 97 notes. A model weighed the evidence.')
-    expect(lookedText({ chats: 0, chatsWithSymptom: 0, notes: 1, judged: false })).toBe('Looked at no chats and 1 note. No model was available, so this is the evidence only.')
+  it('says whether a model weighed it, and does not repeat what the verdict already says', () => {
+    expect(lookedText({ judged: true })).toBe('An AI model weighed the evidence.')
+    expect(lookedText({ judged: false })).toBe('No AI model weighed in: this rests on your notes and chats alone.')
+    expect(lookedText({ judged: false, chats: 0 })).toBe('No AI model weighed in: this rests on your notes alone.')
   })
 })

@@ -134,6 +134,8 @@ export function cortexApi(ctx: CortexCtx) {
     cortexDecide: (id: string, state: ReviewItem['state'], snoozeDays?: number): void => lib()?.decide(String(id), state, snoozeDays),
     cortexGraph: (opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): CortexGraphData => tumorsOnGraph(lib()?.root ?? null, rewiredOnGraph(lib()?.root ?? null, lib()?.graph(opts) ?? { nodes: [], edges: [], totals: { notes: 0, links: 0, missing: 0, orphans: 0 } })),
     cortexActivity: (): CortexActivity[] => [],
+    // Tags and property names for the Tags pane: the library's cached index, read in the main process only.
+    cortexPropertyIndex: (): import('../../shared/cortex-types').CortexPropertyIndexRow[] => lib()?.propertyIndex() ?? [],
     // Obsidian's Daily notes and Templates settings, so a person who moved keeps their habits. Read only.
     cortexNoteSettings: (): CortexNoteSettings => noteSettings(lib()?.root ?? null),
     // Re-sort (src/main/cortex/resort-ipc.ts) and Diagnose (src/main/cortex/diagnose-ipc.ts): one file each, one owner each.

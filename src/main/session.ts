@@ -100,6 +100,12 @@ export interface SessionHost {
   overLimit?(session: AgentSession, pending: Pending): string | null
   /** The app is stopping this turn because it stopped getting anywhere (a loop, or a task past its limits). */
   onHalt?(session: AgentSession, pending: Pending, why: string): void
+  /**
+   * At Full access: the decision made at once for a permission card, so nothing waits for the
+   * person (src/main/fullaccess.ts). Null when this one still goes to them (a level below Full, or
+   * an Operator step of a kind they asked to be asked about).
+   */
+  decideForYou?(session: AgentSession, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto: true }> | null
 }
 
 /** A question to the person that is still on screen. `expire` settles it as dismissed. */
@@ -823,7 +829,10 @@ export class AgentSession implements RuntimeHost {
     }
   }
 
-  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string }> {
+  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }> {
+    // Full access: nothing waits for the person. The step is decided now and logged instead.
+    const auto = this.chat.permission === 'full' ? this.host.decideForYou?.(this, ask) : null
+    if (auto) return auto
     const requestId = uid('p')
     const itemId = uid('q')
     this.add({

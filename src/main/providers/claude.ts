@@ -15,6 +15,7 @@ import {
 import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionSpec, RewindPreview, UsageWindow } from '@shared/types'
 import type { TurnUsage } from '@shared/usage'
 import { AsyncQueue, cleanEnv, clip, mimeOf, uid } from '../util'
+import { NO_QUESTION_WORDS } from '@shared/fullaccess'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
@@ -229,6 +230,8 @@ export class ClaudeRuntime implements AgentRuntime {
       canUseTool: async (toolName, input, opts) => {
         // Nobody is watching: nothing is asked here. (In that mode the program does not call this at all; this is the backstop.)
         if (o.guard) return { behavior: 'deny', message: 'Nobody is watching this run, so this was not done.' }
+        // Full access: nothing waits for the person, a question mid-step included.
+        if (toolName === 'AskUserQuestion' && this.level === 'full') return { behavior: 'deny', message: NO_QUESTION_WORDS }
         if (toolName === 'AskUserQuestion') {
           const questions = ((input.questions as QuestionSpec[]) || []).map((q) => ({
             question: q.question,
@@ -240,7 +243,7 @@ export class ClaudeRuntime implements AgentRuntime {
           if (!answers) return { behavior: 'deny', message: 'The user dismissed the question without answering.' }
           return { behavior: 'allow', updatedInput: { ...input, answers } }
         }
-        const { decision, note } = await o.host.askPermission({
+        const { decision, note, auto } = await o.host.askPermission({
           toolName,
           title: opts.title || '',
           detail: opts.description || opts.decisionReason,
@@ -249,6 +252,8 @@ export class ClaudeRuntime implements AgentRuntime {
           signal: opts.signal,
         })
         if (decision === 'deny') {
+          // Decided at Full access by the second model, not by the user: its words go as they are.
+          if (auto) return { behavior: 'deny', message: note || 'Not done: it goes beyond what was asked.' }
           return {
             behavior: 'deny',
             message: note ? `The user declined this action and said: ${note}` : 'The user declined this action.',

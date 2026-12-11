@@ -2,6 +2,30 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.4.0 (2026-12-11)
+
+### New
+
+- **Full access never stops to ask you.** At Full access, every step that used to wait for your OK is now decided at once, in watched and unwatched work alike. A small, fast model on one of your connected accounts checks the step against what you asked, in a few seconds, and it goes ahead unless it clearly goes beyond your request. A step it stops is not done, and the team lead is told why. If that model cannot be reached, the step goes ahead and that is noted, except a step that cannot be undone (a payment, a message sent in your name, a deletion): it gets a second, longer try, and if there is still no answer it is held back for later instead of running unchecked. You are never asked.
+- **"Approved for you" in the Inbox.** Every step decided for you is listed there with what it was, who decided and why: checked, stopped, held back or gone ahead unchecked. It is a record, not a to-do.
+- **Settings › Permissions.** The level new chats start with now lives here, with two switches that are both off: at full access, ask me before spending money, and ask me before sending messages in my name. Turn one on and the Operator brings that kind of step to you again.
+- **Cortex tabs and side-by-side notes.** Ctrl+click or middle-click opens a note in a new tab, Alt+click opens it to the right. Ctrl+T, Ctrl+W, Ctrl+Tab and Ctrl+\ work as you expect, each tab keeps its own Back, and your tabs come back when you start again. Ctrl+W closes a tab, never the window.
+- **Find and replace in a note.** Ctrl+F finds in the note you are reading or writing, across bold text, links and code, with replace and replace all while editing.
+- **Properties you edit as fields.** A note's properties (status, dates, tags, links) are fields you click and change; only the line you change is rewritten, the rest of the note stays exactly as it was.
+- **A tags pane and a folder as a table.** See every tag with its count and open its notes, and see a folder's notes as a table of their properties that you can sort.
+
+### Better
+
+- **Diagnose finds two notes that disagree.** Two copies of the same checklist with different figures are found from your notes alone, with the figures side by side, and the verdict says "possibly in your notes" instead of claiming certainty.
+- **The brain is easier to read.** One set of region names and colours everywhere, colour by topic, no dashed scratches across the whole brain (the note you select shows its three best possible links), plain words instead of anatomy terms on a note's card, and popovers that are no longer hidden under the side cards.
+- **Rewire says why there is no one-click Apply** and what to do instead, and lists one row per brain region. Link suggestions show how well they match, and German, Spanish and Bosnian filler words no longer count as links.
+
+### Fixed
+
+- Colour codes such as `#f26b3a` no longer show up as tags.
+- Tabs no longer shrink to two letters in a split; the tab strip scrolls sideways.
+- In Settings, the section list scrolls each section fully into view below the search bar.
+
 ## 5.3.0 (2026-12-10)
 
 ### New

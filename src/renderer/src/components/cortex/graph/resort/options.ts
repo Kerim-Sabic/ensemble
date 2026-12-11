@@ -14,7 +14,7 @@ export const DEFAULT_REWIRE: RewireOptions = { strength: 'balanced', most: 100, 
 
 export const STRENGTH_WORDS: Record<RewireOptions['strength'], { label: string; detail: string }> = {
   loose: { label: 'Loose', detail: 'More links, some of them only roughly related.' },
-  balanced: { label: 'Balanced', detail: 'The links Cortex is fairly sure about.' },
+  balanced: { label: 'Balanced', detail: 'Links that look likely, not only the surest.' },
   strict: { label: 'Strict', detail: 'Only links that are very clearly right.' },
 }
 

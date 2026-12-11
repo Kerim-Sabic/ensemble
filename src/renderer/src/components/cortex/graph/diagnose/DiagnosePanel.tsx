@@ -8,7 +8,8 @@ import { DIAGNOSE_STEPS, useDiagnose } from './useDiagnose'
 import { fractionOf } from '../resort/useResort'
 import { lookedText, openTumors, orderTumors } from './model'
 
-const EXAMPLES = ['My models make bad animations', 'The agents keep using an old price', 'Answers about onboarding are wrong']
+// Two about the notes themselves, two about what agents do: either can be the symptom.
+const EXAMPLES = ['Two notes say different things about pricing', 'The same checklist exists in two places', 'My agents keep using an old price', 'My models make bad animations']
 
 const ago = (ms: number): string => {
   const s = Math.max(0, (Date.now() - ms) / 1000)
@@ -92,6 +93,8 @@ export function DiagnosePanel({ symptom, nodes, days, onTumors, onSelect, onClos
   const f = fractionOf(d.progress)
   const stepIndex = d.progress ? Math.max(0, DIAGNOSE_STEPS.findIndex((s) => s.phase === d.progress!.phase)) : 0
   const dg = d.diagnosis
+  const verdictTone = !dg || dg.inCortex === 'no' || !open.length ? 'calm' : dg.inCortex === 'maybe' ? 'amber' : 'red'
+  const verdictTag = !dg ? '' : dg.inCortex === 'no' ? 'Nothing found in your notes' : !open.length ? 'All handled' : dg.inCortex === 'maybe' ? 'Possibly in your notes' : 'Found in your notes'
 
   return (
     <aside ref={root} className="cp-panel" tabIndex={-1} role="complementary" aria-label="What is going wrong" onKeyDown={keys}>
@@ -110,7 +113,7 @@ export function DiagnosePanel({ symptom, nodes, days, onTumors, onSelect, onClos
               <textarea
                 ref={box}
                 value={words}
-                placeholder="For example: my models make bad animations"
+                placeholder="For example: two checklists say different things"
                 aria-label="What is going wrong, in your own words"
                 disabled={d.phase === 'loading'}
                 onChange={(e) => setWords(e.target.value)}
@@ -131,7 +134,7 @@ export function DiagnosePanel({ symptom, nodes, days, onTumors, onSelect, onClos
                 </div>
               )}
               {d.phase === 'error' && <div className="cp-note bad" role="alert"><span>{d.error}</span></div>}
-              <p className="cp-hint" style={{ margin: 0 }}>It reads your recent chats and your notes on this computer. A model may weigh the evidence, through an account you already use. Nothing in your notes changes unless you say so.</p>
+              <p className="cp-hint" style={{ margin: 0 }}>Cortex reads your recent chats and your notes, on this computer. An AI model you already use may help weigh what it finds. Nothing in your notes changes unless you say so.</p>
             </div>
           </section>
         )}
@@ -160,15 +163,10 @@ export function DiagnosePanel({ symptom, nodes, days, onTumors, onSelect, onClos
             </section>
 
             <section className="cp-sec">
-              <div className={`cp-verdict ${dg.inCortex === 'no' || !open.length ? 'clear' : 'red'}`}>
-                <div className="tag">
-                  {dg.inCortex === 'no' ? 'Not in Cortex' : dg.inCortex === 'maybe' ? 'Maybe in Cortex' : 'In Cortex'}
-                </div>
+              <div className={`cp-verdict ${verdictTone}`}>
+                <div className="tag">{verdictTag}</div>
                 <p>{dg.verdict}</p>
-                <div className="looked">
-                  {lookedText(dg.looked)}
-                  {dg.inCortex === 'no' && ' Nothing is marked red.'}
-                </div>
+                <div className="looked">{lookedText(dg.looked)}</div>
               </div>
             </section>
 

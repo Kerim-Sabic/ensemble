@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import type { CortexPropertyIndexRow } from '../../shared/cortex-types'
 import type {
   CortexFlag,
   CortexGraphData,
@@ -62,6 +63,12 @@ export const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g
 const tokens = (q: string): string[] => fold(q).split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2 || /\d/.test(t))
 const sha = (s: string | Buffer): string => crypto.createHash('sha1').update(s).digest('hex')
 const trim = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
+
+/** Adds one tag cleaned: no leading #, lower case, letters, digits, _, - and /, with at least one non-digit (Obsidian's rule). */
+function addTag(into: Set<string>, raw: string): void {
+  const t = raw.trim().replace(/^#+/, '').replace(/\/+$/, '').toLowerCase()
+  if (/^[\p{L}\p{N}_][\p{L}\p{N}_/-]*$/u.test(t) && /\D/.test(t)) into.add(t)
+}
 
 export function parseFrontmatter(raw: string): { props: Record<string, string>; body: string; bodyLine: number } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(raw)
@@ -265,6 +272,41 @@ export class Library {
     if (this.notes.has(clean + '.md')) return clean + '.md'
     if (this.notes.has(ref)) return ref
     return this.byName.get(clean.split('/').pop()!.toLowerCase())?.[0] || null
+  }
+
+  /**
+   * Tags and property names of every note, from the cached index (the text kept by refresh; no file is opened).
+   * Tags: YAML tags (read by propertyYaml, falling back to the simple header parse for a malformed or unsupported
+   * value) plus inline #tags in the body, with code and comments left out. Lower case, nested as a/b, deduplicated.
+   */
+  propertyIndex(): CortexPropertyIndexRow[] {
+    this.refresh()
+    const rows: CortexPropertyIndexRow[] = []
+    for (const n of this.notes.values()) {
+      // Property names: every top-level key in the header, quoted or plain (parseFrontmatter skips quoted keys).
+      const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(n.text)
+      const names = new Set<string>()
+      for (const line of head ? head[1].split(/\r?\n/) : []) {
+        const k = /^(?:"([^"]+)"|'([^']+)'|([A-Za-z_][\w -]*))\s*:/.exec(line)
+        if (k) names.add((k[1] ?? k[2] ?? k[3]).trim())
+      }
+      // YAML tags from the simple header parse, with a trailing comment removed. A list that is not closed is malformed: this note's YAML tags are left out.
+      const tags = new Set<string>()
+      const value = (n.props.tags ?? n.props.tag ?? '').replace(/\s+#.*$/, '').trim()
+      if (!(value.startsWith('[') && !value.endsWith(']'))) {
+        for (const item of value.replace(/^\[|\]$/g, '').split(/[,\s]+/)) addTag(tags, item.replace(/^["']|["']$/g, ''))
+      }
+      // Inline #tags in the body, with code and comments left out.
+      const { body } = parseFrontmatter(n.text)
+      const prose = body.replace(/^[ \t]*(`{3,}|~{3,})[\s\S]*?^[ \t]*\1[ \t]*$/gm, ' ').replace(/`[^`\n]*`/g, ' ').replace(/%%[\s\S]*?%%/g, ' ')
+      // An inline #word of exactly 3, 6 or 8 hex characters with a digit is a colour (#f26b3a), not a tag; #facade and #bed stay tags. YAML tags are always tags.
+      for (const m of prose.matchAll(/(?:^|[\s(,;>])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gmu)) {
+        if (/^(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(m[1]) && /\d/.test(m[1])) continue
+        addTag(tags, m[1])
+      }
+      rows.push({ path: n.rel, title: n.title, folder: n.folder, tags: [...tags].sort(), propertyNames: [...names].sort() })
+    }
+    return rows.sort((a, b) => a.path.localeCompare(b.path))
   }
 
   info(): CortexLibraryInfo {

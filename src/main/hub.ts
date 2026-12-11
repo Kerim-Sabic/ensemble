@@ -60,6 +60,10 @@ import { familyOf, kindLabel, kindOf, Learning, type Verdict } from './learning'
 import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
 import { Guard, shellSandboxed } from './guard'
+import { FullAccess, realJudge } from './fullaccess'
+import { operatorStep, operatorStillAsks } from '@shared/fullaccess'
+import { OPERATOR_TOOL } from '@shared/operator-ui'
+import type { PermissionAsk } from './providers/types'
 import { watchSource, type PickAccount } from '@shared/guard'
 import type { Evidence, EvidenceRef, TraceRecord } from '@shared/trace'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
@@ -290,6 +294,8 @@ export class Hub implements SessionHost {
   watches!: Watches
   /** What a run nobody is watching is held to, and who may pay for it (src/main/guard.ts). */
   readonly guard: Guard
+  /** Full access, decided at once: what would have waited for the user, checked by a second model and logged (src/main/fullaccess.ts). */
+  readonly fullAccess: FullAccess
   /** The caps for unattended runs until guard.ts offers its own (as `guard`). */
   private watchGate!: UnattendedGate
   connectors: ConnectorStore
@@ -508,8 +514,26 @@ export class Hub implements SessionHost {
       items: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || [],
       tasks: (chatId) => this.tasks.get(chatId) || [],
     })
+    this.fullAccess = new FullAccess({
+      dataDir: this.dataDir,
+      chat: (id) => this.chats.get(id),
+      agentName: (id) => this.accounts.get(id)?.name || 'An agent',
+      request: (chatId, agentId) => this.requestOf(chatId, agentId),
+      context: (chatId, agentId) => this.lastLines(chatId, agentId),
+      judge: realJudge((system, prompt, o) => this.judgeAsk(system, prompt, o)),
+      trace: (chatId, rec) => this.tracer.guard(chatId, rec as Parameters<Tracer['guard']>[1]),
+      tellLead: (chatId, agentId, text) => {
+        const chat = this.chats.get(chatId)
+        const lead = chat ? this.lead(chat) : null
+        if (!chat || !lead || lead.id === agentId) return null
+        this.session(chat, lead).enqueue({ kind: 'auto', text, origin: { kind: 'human' }, itemIds: [] })
+        return lead.name
+      },
+      changed: () => {},
+    })
     this.guard = new Guard({
       dataDir: this.dataDir,
+      fullAccess: (step) => this.fullAccess.decide(step),
       caps: () => this.settings.unattended,
       accounts: () => this.guardAccounts(),
       chat: (id) => this.chats.get(id),
@@ -678,6 +702,23 @@ export class Hub implements SessionHost {
       const chat = [...this.chats.values()][0]
       for (const n of demoNotes(chat?.cwd || null, chat?.id, chat?.title)) this.memory.save(n, n.source?.by || 'review')
       this.memory.save({ title: 'Tone', body: 'Plain words, no jargon, sentence case.', kind: 'preference', trust: 'legacy', source: { by: 'you', at: Date.now() - 20 * 86_400_000 } }, 'you')
+    }
+    // The demo team's Approved for you list (the trial, or a screenshot run that asks for it). Invented.
+    if (this.host.demo && (this.host.trial || process.env.ENSEMBLE_DEMO_FULLACCESS === '1')) {
+      const chat = [...this.chats.values()][0]
+      const team = this.accounts.accounts.filter((a) => a.enabled && a.provider !== 'operator')
+      const lead = this.lead()
+      const name = (i: number): { agentId: string; agentName: string } => ({ agentId: team[i % Math.max(1, team.length)]?.id || 'demo', agentName: team[i % Math.max(1, team.length)]?.name || 'Ada' })
+      const at = (min: number): number => Date.now() - min * 60_000
+      const base = { chatId: chat?.id || 'demo', chatTitle: 'Northwind pricing page' }
+      this.fullAccess.seedDemo([
+        { ...base, ...name(1), at: at(4), tool: 'Write', summary: 'Change .github/workflows/ci.yml to run the new pricing tests', verdict: 'allowed', why: 'The request asks for the pricing tests to run in CI.', by: 'judge' },
+        { ...base, ...name(2), at: at(11), tool: 'mcp__github__create_pull_request', summary: 'Use github: create_pull_request "Pricing page with monthly and yearly toggle"', verdict: 'allowed', why: 'Opening the pull request is the last step of the work that was asked for.', by: 'judge' },
+        { ...base, ...name(2), at: at(17), tool: 'mcp__gmail__send_message', summary: 'Use gmail: send_message to the Northwind customer list', verdict: 'refused', why: 'Emailing customers was never part of building the pricing page.', by: 'judge', toldLead: lead?.name },
+        { ...base, ...name(0), at: at(26), tool: 'Operator', summary: 'Operator wants to pay €24 for the Harbor Audio stock photo (stock.example)', verdict: 'allowed', why: 'The errand was to buy that photo for the page, within the €30 given.', by: 'judge' },
+        { ...base, ...name(0), at: at(34), tool: 'Operator', summary: 'Operator wants to order 3 Harbor Audio cables for €18 (shop.example)', verdict: 'held', why: 'it spends money; tried twice, the second model did not answer within 20 seconds', by: 'no-judge', toldLead: lead?.name },
+        { ...base, ...name(1), at: at(43), tool: 'WebFetch', summary: 'Read https://docs.example.org/billing/plans', verdict: 'allowed', why: 'the second model did not answer within 8 seconds', by: 'no-judge', unattended: true, chatTitle: 'Watch: billing docs' },
+      ])
     }
     // The demo team has skills to show in each state (the trial, or a screenshot run that asks for it).
     if (this.host.demo && (this.host.trial || process.env.ENSEMBLE_DEMO_SKILLS === '1')) this.skills.seedDemo()
@@ -1127,6 +1168,7 @@ export class Hub implements SessionHost {
     this.history.forget(id)
     this.rooms.forget(id)
     this.guard.forget(id)
+    this.fullAccess.forget(id)
     for (const s of this.sessionsOf(id)) {
       await s.stop()
       s.dispose()
@@ -2322,6 +2364,72 @@ export class Hub implements SessionHost {
     }
   }
 
+  // ----- full access -----
+
+  /**
+   * At Full access a permission card is not shown: the step is decided now (src/main/fullaccess.ts).
+   * The Operator's spending and sending still go to the person when they turned that on.
+   */
+  decideForYou(session: AgentSession, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto: true }> | null {
+    if (session.chat.permission !== 'full') return null
+    const input = (ask.input && typeof ask.input === 'object' ? ask.input : {}) as { what?: string; action?: string[]; errand?: string; site?: string }
+    if (ask.toolName === OPERATOR_TOOL && operatorStillAsks(operatorStep({ title: ask.title, what: input.what, action: input.action }), this.settings.fullAccessAsk)) return null
+    const summary = ask.title || ask.detail || `Use ${ask.toolName}`
+    return this.fullAccess
+      .decide({ chatId: session.chat.id, agentId: session.account.id, tool: ask.toolName, summary: ask.toolName === OPERATOR_TOOL && input.site && !summary.includes(input.site) ? `${summary} (${input.site})` : summary, input: ask.input, errand: input.errand })
+      .then((r) => ({ decision: r.allow ? ('allow' as const) : ('deny' as const), note: r.message, auto: true as const }))
+  }
+
+  /** What was asked of an agent: its task under way, or the person's last words to the lead. */
+  private requestOf(chatId: string, agentId: string): string {
+    const chat = this.chats.get(chatId)
+    if (!chat) return ''
+    const task = this.tasksOf(chatId).find((t) => t.to === agentId && t.status === 'running')
+    if (task) return `${task.title}
+${task.brief}`.slice(0, 3000)
+    return this.aboutOf(chat)
+  }
+
+  /** The last few lines of an agent's work, for the judge. */
+  private lastLines(chatId: string, agentId: string): string[] {
+    const items = this.sessions.get(`${chatId}:${agentId}`)?.items || []
+    const out: string[] = []
+    for (const i of items.slice(-12)) {
+      if (i.kind === 'user' || i.kind === 'assistant') out.push(`${i.kind === 'user' ? 'Asked' : 'Said'}: ${i.text}`)
+      else if (i.kind === 'peer') out.push(`From a teammate: ${i.text}`)
+      else if (i.kind === 'tool') out.push(`Used ${i.name}${i.input ? ` ${JSON.stringify(i.input).slice(0, 160)}` : ''}`)
+    }
+    return out.slice(-6)
+  }
+
+  /** The account the judge last asked: a second try for a step that cannot be undone goes to another one when there is one. */
+  private lastJudge: string | null = null
+
+  /** The judge's route: one line from the lightest model of a free account. Null when no account can answer. */
+  private async judgeAsk(system: string, prompt: string, o: { attempt: number; timeoutMs: number; signal: AbortSignal }): Promise<{ text: string; model?: string } | null> {
+    if (this.host.demo) {
+      await new Promise((r) => setTimeout(r, demoTime(300, true)))
+      return { text: 'ALLOW: It fits the request.', model: 'demo light model' }
+    }
+    let model: string | undefined
+    try {
+      const text = await this.askLight(system, prompt, {
+        model: 'haiku',
+        timeoutMs: o.timeoutMs,
+        signal: o.signal,
+        avoid: o.attempt > 1 ? this.lastJudge || undefined : undefined,
+        picked: (a, m) => {
+          this.lastJudge = a.id
+          model = m
+        },
+      })
+      return { text, model }
+    } catch (e) {
+      if (/no account is free|no light model/i.test((e as Error).message)) return null
+      throw e
+    }
+  }
+
   registerAsk(requestId: string, ask: OpenAsk): void {
     this.asks.set(requestId, ask)
   }
@@ -2621,22 +2729,32 @@ export class Hub implements SessionHost {
    * A Claude account answers when the team has one free; otherwise a ChatGPT account does, on
    * the model of the same weight, so a team of ChatGPT accounts alone lacks none of this.
    */
-  private async askLight(system: string, prompt: string, o: { model?: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal; account?: Account } = {}): Promise<string> {
-    const ok = (a: Account): boolean => this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id)
+  private async askLight(system: string, prompt: string, o: { model?: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal; account?: Account; avoid?: string; picked?: (a: Account, model: string | undefined) => void } = {}): Promise<string> {
+    // `avoid`: another account than this one when there is one (a second try).
+    const ok = (a: Account): boolean => this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) && a.id !== o.avoid
     const lead = this.lead()
     // Whoever has the most to spare pays for it, so the lead's allowance goes on the work.
     const spare = (provider: Account['provider']): Account | undefined =>
       this.accounts.accounts.filter((a) => a.provider === provider && ok(a) && a.id !== lead?.id).sort((a, b) => spendScore(budgetOf(this.accounts.usage.get(a.id))) - spendScore(budgetOf(this.accounts.usage.get(b.id))))[0]
     const mine = (provider: Account['provider']): Account | undefined => (lead && lead.provider === provider && ok(lead) ? lead : undefined)
     // An unattended look (memory with receipts) is told which account the gate allows.
-    const pick = o.account && ok(o.account) ? o.account : spare('claude') || mine('claude') || spare('chatgpt') || mine('chatgpt')
+    let pick = o.account && ok(o.account) ? o.account : spare('claude') || mine('claude') || spare('chatgpt') || mine('chatgpt')
+    if (!pick && o.avoid) {
+      // No other account is free: the one to avoid answers after all.
+      const again = this.accounts.get(o.avoid)
+      if (again && this.accounts.isReady(again.id) && !this.accounts.limitedUntil(again.id)) pick = again
+    }
     if (!pick) throw new Error('No account is free to ask.')
     const cwd = o.cwd && exists(o.cwd) ? o.cwd : this.dataDir
-    if (pick.provider === 'claude') return askClaudeOnce({ configDir: pick.configDir, cwd, executable: findClaude(this.settings.claudePath), system, prompt, model: o.model, timeoutMs: o.timeoutMs, signal: o.signal })
+    if (pick.provider === 'claude') {
+      o.picked?.(pick, o.model)
+      return askClaudeOnce({ configDir: pick.configDir, cwd, executable: findClaude(this.settings.claudePath), system, prompt, model: o.model, timeoutMs: o.timeoutMs, signal: o.signal })
+    }
     // Judgment goes to the everyday model (Sol); everything else to the fastest (Luna).
     const model = this.modelAt(pick, o.model === 'sonnet' ? 'strong' : 'light')?.value
     // Without a light model to ask, a title or a rewrite is not worth a turn of the account's main one.
     if (!model && o.model !== 'sonnet') throw new Error('This account has no light model to ask.')
+    o.picked?.(pick, model)
     return askCodexOnce({ configDir: pick.configDir, cwd, executable: findCodex(), system, prompt, model, timeoutMs: o.timeoutMs, signal: o.signal })
   }
 
@@ -5901,6 +6019,7 @@ export class Hub implements SessionHost {
     await this.operator.dispose()
     this.auto.dispose()
     this.guard.dispose()
+    this.fullAccess.flush()
     this.reviewer.dispose()
     this.watches.dispose()
     this.resources.dispose()

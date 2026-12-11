@@ -12,6 +12,9 @@ import { LocalPositionStore, keptPositions, placementKey, signatureOf, type Posi
 import { colorKey, indexGraph, isOrphan, localSubgraph, nearestInDirection, passes, searchNodes, shortestPath, type Filters, type Indexes } from '../ops'
 import { ChevronDown } from 'lucide-react'
 import { categoryColours, hexToRgb01 } from './palette'
+import { labeller, rgbCss } from '../regions'
+import { dominantTopics, surfaceWash } from './topicTint'
+import { WhereLine } from '../WhereLine'
 import { ViewMenu } from '../toolbar/ViewMenu'
 import { onDark } from '../resort/model'
 import { BrainRenderer, type BrainGraph } from './BrainRenderer'
@@ -137,12 +140,11 @@ interface Drawn {
 
 /** sRGB to linear light: the colour that goes to the shaders, so it matches the legend swatch on screen. */
 const toLinear = (c: RGB): RGB => [Math.pow(c[0], 2.2), Math.pow(c[1], 2.2), Math.pow(c[2], 2.2)]
-const rgbCss = (c: RGB): string => `rgb(${Math.round(c[0] * 255)}, ${Math.round(c[1] * 255)}, ${Math.round(c[2] * 255)})`
 const dateText = (ms: number | undefined): string => (ms === undefined ? '' : new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }))
 const tumorsNone = new Map<string, BrainTumor>()
 const COLOUR_NAME: Record<ColorBy, string> = { region: 'Brain region', topic: 'Topic', folder: 'Folder', type: 'Type', tag: 'Tag' }
-/** How many of a Rewire's suggested links are drawn at once on the whole brain. */
-const SUGGESTED_DRAWN = 16
+/** Possible links are drawn only for the card row you point at, and (at most this many) for the note under the pointer. */
+const SUGGESTED_HOVERED = 2
 /** The red of a tumor: the same in light and dark. */
 const TUMOR_RGB: RGB = [1, 0.31, 0.33]
 const LEGEND_W = 236
@@ -154,6 +156,10 @@ const focusTest = (u: FocusKey, tumors?: Map<string, unknown>) => (nd: GraphNode
 const isFocused = (u: FocusKey): boolean => !!(u.region || u.family || u.topic || u.mark)
 /** The folder a note is in, said as a place. */
 const folderText = (nd: GraphNode): string => nd.path.split('/').slice(0, -1).join(' / ') || 'Top of the library'
+/** The start of the status line of the Around-a-note view. */
+const AROUND = 'Around "'
+/** A suggested link must be at least this likely to be listed on a note's card. */
+const SUGGEST_FLOOR = 0.5
 /** How many labels the view shows at once, at most. */
 const MAX_LABELS = 6
 /** The rows a side list draws; a region with more notes says how many are not shown. */
@@ -570,10 +576,15 @@ export function BrainView(props: BrainViewProps) {
   const applyBaseTint = useCallback(() => {
     const brain = brainRef.current
     if (!brain) return
-    const on = uiRef.current.colorBy === 'region'
+    const by = uiRef.current.colorBy
+    // By topic each region takes the colour of its main topic; by region, its own colour.
+    const dominant = by === 'topic' ? dominantTopics(dataRef.current.nodes) : null
+    const topicColour = new Map(topicsRef.current.map((t) => [t.id, surfaceWash(hexToRgb01(onDark(t.color)))]))
     brain.ids.forEach((id, i) => {
       const fam = surfaceFamily(id)
-      brain.setBaseTint(i, fam ? toLinear(familyColour(fam)) : [1, 1, 1], on && fam ? 0.78 : 0)
+      const tc = dominant && fam ? topicColour.get(dominant.get(fam) ?? '') : undefined
+      if (dominant) brain.setBaseTint(i, tc ? toLinear(tc) : [1, 1, 1], tc ? 0.8 : 0)
+      else brain.setBaseTint(i, fam ? toLinear(familyColour(fam)) : [1, 1, 1], by === 'region' && fam ? 0.78 : 0)
     })
   }, [])
   const applyBaseTintRef = useRef(applyBaseTint)
@@ -793,6 +804,8 @@ export function BrainView(props: BrainViewProps) {
 
   // Around a note: the camera frames the note and what it links to.
   useEffect(() => {
+    // The "Around ..." line is true only in this view: leaving it (Whole brain) takes it away.
+    if (ui.mode !== 'local' && uiRef.current.status.startsWith(AROUND)) patch({ status: '' })
     const r = rendererRef.current
     const drawn = drawnRef.current
     const idx = idxRef.current
@@ -802,7 +815,7 @@ export function BrainView(props: BrainViewProps) {
     r.flyToNodes(members, { fill: 0.7, maxZoom: 2.1, minZoom: 1.05 })
     const centre = idx.byId.get(ui.center)
     const count = [...localSubgraph(idx, ui.center, ui.depth)].filter((id) => id !== ui.center && !idx.byId.get(id)?.ghost).length
-    patch({ status: `Around "${centre?.title ?? ''}": ${count.toLocaleString()} notes within ${ui.depth} ${ui.depth === 1 ? 'link' : 'links'}.` })
+    patch({ status: `${AROUND}${centre?.title ?? ''}": ${count.toLocaleString()} notes within ${ui.depth} ${ui.depth === 1 ? 'link' : 'links'}.` })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.mode, ui.center, ui.depth, layoutState])
 
@@ -870,26 +883,36 @@ export function BrainView(props: BrainViewProps) {
     }
   }, [sideOpen, sideW, layoutState, props.panel])
 
-  // Potential synapses: only for the selected note.
+  // Potential synapses, kept calm: a note shows its few best possible links only when it is selected or hovered. The whole brain draws
+  // none, so a Rewire never leaves a scatter of dashes behind.
+  const pickedId = pick ? data.nodes[pick.id]?.id : undefined
+  const [suggHover, setSuggHover] = useState<Suggestion | null>(null)
   useEffect(() => {
     suggRef.current = suggestions
     const drawn = drawnRef.current
     const out: number[] = []
     if (drawn && ui.suggestions) {
       const seen = new Set<string>()
-      const add = (s: Suggestion) => {
-        const a = drawn.index.get(s.source)
-        const b = drawn.index.get(s.target)
-        if (a === undefined || b === undefined || seen.has(`${a}:${b}`)) return
-        seen.add(`${a}:${b}`)
-        out.push(a, b)
+      const draw = (id: string | null | undefined, keep: number) => {
+        if (!id) return
+        const mine = suggestions.filter((s) => (s.source === id || s.target === id) && s.score >= SUGGEST_FLOOR).sort((x, y) => y.score - x.score).slice(0, keep)
+        for (const s of mine) {
+          const a = drawn.index.get(s.source)
+          const b = drawn.index.get(s.target)
+          if (a === undefined || b === undefined || seen.has(`${a}:${b}`)) continue
+          seen.add(`${a}:${b}`)
+          out.push(a, b)
+        }
       }
-      // After a Rewire the strongest suggestions are drawn everywhere; otherwise only the selected note's.
-      if (props.suggested) [...suggestions].sort((x, y) => y.score - x.score).slice(0, SUGGESTED_DRAWN).forEach(add)
-      if (ui.selected) for (const s of suggestions) if (s.source === ui.selected || s.target === ui.selected) add(s)
+      if (suggHover) {
+        const a = drawn.index.get(suggHover.source)
+        const b = drawn.index.get(suggHover.target)
+        if (a !== undefined && b !== undefined) out.push(a, b)
+      }
+      draw(pickedId, SUGGESTED_HOVERED)
     }
     rendererRef.current?.setSuggestions(Int32Array.from(out))
-  }, [suggestions, ui.suggestions, ui.selected, layoutState, props.suggested])
+  }, [suggestions, ui.suggestions, suggHover, pickedId, layoutState, props.suggested])
 
   useEffect(() => {
     if (props.suggested) {
@@ -1290,7 +1313,9 @@ export function BrainView(props: BrainViewProps) {
 
   // ── view ─────────────────────────────────────────────────────────────────────────────────────
   const selected = ui.selected ? data.nodes.find((n) => n.id === ui.selected) : undefined
-  const selectedSugg = selected ? suggestions.filter((s) => s.source === selected.id || s.target === selected.id).slice(0, 5) : []
+  // Weak guesses (a few shared words) are not worth a row: the card lists a link only when it is at least this likely.
+  const selectedSugg = selected ? suggestions.filter((s) => (s.source === selected.id || s.target === selected.id) && s.score >= SUGGEST_FLOOR).slice(0, 5) : []
+  const labelOf = useMemo(() => labeller(data.nodes), [data.nodes])
   const counts = useMemo(() => {
     const per = new Map<string, number>()
     for (const nd of data.nodes) {
@@ -1302,7 +1327,10 @@ export function BrainView(props: BrainViewProps) {
   // Legend rows, grouped by lobe family when colouring by region.
   const legend = useMemo(() => {
     void legendTick
-    const rows = [...colourOfCat.current.entries()].filter(([k]) => counts.per.has(k))
+    // Missing notes that are hidden are not in the legend either: its counts add up to the notes you can see.
+    const rows = [...colourOfCat.current.entries()].filter(([k]) => counts.per.has(k) && !(k === 'ghost' && ui.hideGhosts))
+    // "Missing notes" is not a topic: in topic colouring only real topics (and notes with none yet) are listed.
+    if (ui.colorBy === 'topic') rows.splice(0, rows.length, ...rows.filter(([k]) => k !== 'ghost'))
     if (ui.colorBy === 'topic') rows.sort((a, b) => (a[0] === 'ghost' ? 1 : b[0] === 'ghost' ? -1 : a[0] === '(no topic)' ? 1 : b[0] === '(no topic)' ? -1 : (counts.per.get(b[0]) ?? 0) - (counts.per.get(a[0]) ?? 0)))
     if (ui.colorBy !== 'region') return [{ family: '' as Family | '', rows: rows.slice(0, 24) }]
     const groups: { family: Family | ''; rows: [string, RGB][] }[] = []
@@ -1311,13 +1339,9 @@ export function BrainView(props: BrainViewProps) {
       if (members.length) groups.push({ family: fam, rows: members })
     }
     return groups
-  }, [legendTick, counts, ui.colorBy])
+  }, [legendTick, counts, ui.colorBy, ui.hideGhosts])
   const hovered = pick ? data.nodes[pick.id] : kb >= 0 ? data.nodes[kb] : undefined
   const kbPos = !pick && kb >= 0 ? rendererRef.current?.project(kb) ?? null : null
-  const anatomyOf = (n: GraphNode) => {
-    const a = n.region ? ruleFor(n.region)?.anatomy : undefined
-    return a && a.toLowerCase() !== n.region!.toLowerCase() ? a : undefined
-  }
   // The hover card sits on the side away from the note's fan of links, so it never covers them.
   const cardLeft = (x: number, id = -1) => {
     const w = stageRef.current?.clientWidth ?? 1440
@@ -1473,7 +1497,7 @@ export function BrainView(props: BrainViewProps) {
           ) : (
             <>
               <div className="cb-where">{folderText(hovered)}</div>
-              <div className="cg-muted">{hovered.region ? `${hovered.region}${hovered.regionInferred ? ' (from its links)' : hovered.regionSorted ? ' (from the last Rewire)' : ''}` : 'No brain region'}</div>
+              <WhereLine n={hovered} />
               {hovered.topic && topicOf.get(hovered.topic) && <div className="cg-muted">Topic: {topicOf.get(hovered.topic)!.name}</div>}
               {tumorOf(hovered) && (
                 <div className="cb-tumor-line">
@@ -1512,8 +1536,8 @@ export function BrainView(props: BrainViewProps) {
                 >×</button>
               </div>
               <div className="cb-where">{selected.ghost ? 'Missing note (linked, not written yet)' : folderText(selected)}</div>
-              <div className="cg-muted">{selected.region ?? 'No brain region'}{selected.regionInferred ? ' (from its links)' : selected.regionSorted ? ' (from the last Rewire)' : ''}{anatomyOf(selected) ? ` · ${anatomyOf(selected)}` : ''}</div>
-              {selected.topic && topicOf.get(selected.topic) && <div className="cg-muted">Topic: {topicOf.get(selected.topic)!.name}</div>}
+              <WhereLine n={selected} full />
+              {selected.topic && topicOf.get(selected.topic) && <div className="cg-muted cb-where-line">{ui.colorBy === 'topic' && <i style={{ background: topicOf.get(selected.topic)!.color }} aria-hidden="true" />}<span>Topic: {topicOf.get(selected.topic)!.name}</span></div>}
               {tumorOf(selected) && (
                 <div className="cb-tumor-line">
                   <i />
@@ -1522,7 +1546,7 @@ export function BrainView(props: BrainViewProps) {
               )}
               <div className="cg-meta tabular">
                 {(selected.updated ?? selected.created) !== undefined ? `Updated ${dateText(selected.updated ?? selected.created)} · ` : ''}
-                {dataIdx.degree.get(selected.id) ?? 0} links, {dataIdx.inDegree.get(selected.id) ?? 0} of them to this note
+                {dataIdx.degree.get(selected.id) ?? 0} {(dataIdx.degree.get(selected.id) ?? 0) === 1 ? 'link' : 'links'}, {dataIdx.inDegree.get(selected.id) ?? 0} of them pointing here
               </div>
               <div className="cg-panel-actions">
                 <button className="cg-btn" onClick={() => onOpen?.(selected)}>Open</button>
@@ -1534,11 +1558,11 @@ export function BrainView(props: BrainViewProps) {
                 const other = data.nodes.find((n) => n.id === (s.source === selected.id ? s.target : s.source))
                 if (!other) return null
                 return (
-                  <div key={`${s.source}>${s.target}`} className="cg-sugg">
-                    <span className="cg-sugg-name">{other.title}</span>
+                  <div key={`${s.source}>${s.target}`} className="cg-sugg" onMouseEnter={() => setSuggHover(s)} onMouseLeave={() => setSuggHover(null)} onFocus={() => setSuggHover(s)} onBlur={() => setSuggHover(null)}>
+                    <span className="cg-sugg-name" title={other.path}>{labelOf(other.id)}</span>
                     <span className="cg-muted tabular">{Math.round(s.score * 100)}%</span>
                     {onAcceptSuggestion && (
-                      <button className="cg-btn" onClick={() => void accept(s)} aria-label={`Link ${other.title}`}>
+                      <button className="cg-btn" onClick={() => void accept(s)} aria-label={`Link ${labelOf(other.id)}`}>
                         Link
                       </button>
                     )}

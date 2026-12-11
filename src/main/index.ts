@@ -343,13 +343,32 @@ function createWindow(): void {
  * the page, wait, save a screenshot) so the interface can be checked unattended.
  */
 async function runScript(w: BrowserWindow, file: string): Promise<void> {
-  const steps = readJson<{ js?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
+  const steps = readJson<{ js?: string; keys?: string[]; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
   const outDir = path.dirname(file)
+  // A step script can check that a key press did not close the window (Ctrl+W in the default menu).
+  let ending = false
+  w.on('close', () => !ending && console.log('[script]', 'window: close asked'))
   for (const s of steps) {
     try {
       if (s.size) w.setContentSize(s.size[0], s.size[1])
       if (s.theme) applyTheme(s.theme)
+      if (s.keys) {
+        // Real key presses, the way the keyboard sends them ("Ctrl+W", "Ctrl+Shift+Tab", "Escape"): they go
+        // through the menu's accelerators and the page alike, which events made in the page do not.
+        for (const combo of s.keys) {
+          if (w.isDestroyed()) break
+          const parts = combo.split(/\+(?=.)/)
+          const keyCode = parts.pop() as string
+          const mods = parts.map((m) => ({ ctrl: 'control', cmd: 'meta' } as Record<string, string>)[m.toLowerCase()] || m.toLowerCase()) as ('control' | 'shift' | 'alt' | 'meta')[]
+          w.webContents.focus()
+          w.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: mods })
+          if (keyCode.length === 1 && !mods.some((m) => m === 'control' || m === 'alt' || m === 'meta')) w.webContents.sendInputEvent({ type: 'char', keyCode, modifiers: mods })
+          w.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: mods })
+          await new Promise((r) => setTimeout(r, 450))
+        }
+        console.log('[script]', `keys ${s.keys.join(', ')}: window ${w.isDestroyed() ? 'gone' : w.isVisible() || HIDDEN ? 'open' : 'hidden'}`)
+      }
       if (s.js) {
         const r = await w.webContents.executeJavaScript(`(async () => { ${s.js} })()`, true)
         if (r !== undefined) console.log('[script]', typeof r === 'string' ? r : JSON.stringify(r))
@@ -387,6 +406,7 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
       console.log('[script error]', (e as Error).message)
     }
   }
+  ending = true
   if (process.env.ENSEMBLE_SCRIPT_EXIT !== '0') app.quit()
 }
 
@@ -499,6 +519,8 @@ function registerIpc(): void {
     usageLedger: async (days?: number) => hub.usageLedger(typeof days === 'number' ? days : 90),
     // What everything cost (src/main/spend.ts).
     usageSpend: async (opts?: { days?: number | 'all' }) => hub.spend.report(spendOptions(opts)),
+    // Steps decided for the user at Full access (src/main/fullaccess.ts).
+    approvedForYou: async (limit?: number) => hub.fullAccess.recent(typeof limit === 'number' ? limit : 60),
     usageSpendCsv: async (opts?: { days?: number | 'all' }) => hub.spend.csv(spendOptions(opts)),
     usageSpendSave: async (opts?: { days?: number | 'all' }): Promise<{ path: string } | null> => {
       if (!win) return null

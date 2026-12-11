@@ -7,6 +7,7 @@
 // undone waits for the user, and the app enforces that, not the prompt. Telling injected text from
 // honest text is not attempted anywhere here: detection keeps being bypassed, structure holds.
 import { DEFAULT_CAPS, type UnattendedCaps } from './watches'
+import type { PermissionLevel } from './types'
 
 /**
  * What a tool can do, which is all the rule goes by.
@@ -62,7 +63,13 @@ export const PAGE_GRANT = 'the page open in the browser'
 /** The grant for the notes of a shared project. */
 export const SHARED_GRANT = "the shared project's notes"
 
-export type Verdict = 'allow' | 'ask' | 'refuse'
+/**
+ * - allow: goes ahead. refuse: does not, and the agent is told why.
+ * - ask: waits for the user's OK (every level below Full access).
+ * - judge: at Full access, what would have waited is decided at once instead: a second model checks
+ *   it against the request (src/shared/fullaccess.ts), and it goes ahead unless it clearly goes beyond it.
+ */
+export type Verdict = 'allow' | 'ask' | 'refuse' | 'judge'
 
 export interface Where {
   /** The chat's folder. */
@@ -314,7 +321,14 @@ export interface Decision {
  * having read FOLDER_SOURCE. The clean branches below are for the state as such, and are what
  * the checks of the rule itself exercise.
  */
-export function decide(s: Sorted, state: RunState, w: Pick<Where, 'sandboxedShell' | 'windows'>): Decision {
+export function decide(s: Sorted, state: RunState, w: Pick<Where, 'sandboxedShell' | 'windows'>, o: { level?: PermissionLevel } = {}): Decision {
+  const d = rule(s, state, w)
+  // At Full access nothing waits for the user: what would have asked is decided at once, by the judge.
+  if (o.level === 'full' && d.verdict === 'ask') return { verdict: 'judge', why: d.why }
+  return d
+}
+
+function rule(s: Sorted, state: RunState, w: Pick<Where, 'sandboxedShell' | 'windows'>): Decision {
   const tainted = state.untrusted.length > 0
   switch (s.cls) {
     case 'read':

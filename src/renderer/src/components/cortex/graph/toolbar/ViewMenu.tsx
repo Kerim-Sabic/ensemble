@@ -88,7 +88,7 @@ export function ViewMenu(p: Props) {
           <div className="cp-sep" />
           <div className="cp-field">
             <span className="cp-lab">Show</span>
-            {check('Suggested links', p.synapses, p.onSynapses, 'Soft dashed lines for links Rewire found')}
+            {check('Suggested links', p.synapses, p.onSynapses, 'Soft dashes from the selected note')}
             {check('Missing notes', p.showMissing, p.onShowMissing, 'Linked to, but not written yet')}
             {check('Imported library', p.showImported, p.onShowImported)}
             {check('Only notes with no links', p.onlyOrphans, p.onOnlyOrphans)}

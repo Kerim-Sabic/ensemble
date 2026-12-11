@@ -30,6 +30,15 @@ export interface CortexNoteRow {
   mtime: number
 }
 
+/** One note in the property index: its tags (inline #tags and YAML tags, lower case, nested as a/b) and its frontmatter property names. */
+export interface CortexPropertyIndexRow {
+  path: string
+  title: string
+  folder: string
+  tags: string[]
+  propertyNames: string[]
+}
+
 export interface CortexHit {
   path: string
   title: string

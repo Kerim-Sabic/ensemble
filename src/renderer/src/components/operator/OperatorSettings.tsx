@@ -86,8 +86,8 @@ export function OperatorSettings({ Section, Row }: { Section: ComponentType<Sect
         label="Use the Operator"
         hint={
           enabled
-            ? 'On. The lead can hand it errands by name. It asks you before it pays, sends, signs in or deletes anything.'
-            : 'A teammate that runs errands on the web: finds, compares, fills in forms, books. It asks you before it pays, sends, signs in or deletes anything. Off until you turn it on.'
+            ? 'On. The lead can hand it errands by name. It asks you before it pays, sends, signs in or deletes anything, except at full access (see Permissions).'
+            : 'A teammate that runs errands on the web: finds, compares, fills in forms, books. It asks you before it pays, sends, signs in or deletes anything, except at full access (see Permissions). Off until you turn it on.'
         }
       >
         {toggling && <Spinner />}

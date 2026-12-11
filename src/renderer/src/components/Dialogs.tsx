@@ -329,7 +329,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   const q = useContext(FindCtx)
   return (
     <SectionCtx.Provider value={title}>
-      <section id={`settings-${slug(title)}`} className={cn('mt-5 scroll-mt-16', q && 'hidden has-[.srow]:block has-[.found]:block')}>
+      <section id={`settings-${slug(title)}`} className={cn('mt-5 scroll-mt-24', q && 'hidden has-[.srow]:block has-[.found]:block')}>
         <div className="mb-1 text-[12px] font-medium text-ink-3">{title}</div>
         <div className="divide-y divide-line">{children}</div>
       </section>
@@ -342,22 +342,28 @@ function Found({ words, id, children }: { words: string; id?: string; children: 
   const q = useContext(FindCtx)
   if (!hits(q, words)) return null
   return (
-    <div id={id ? `settings-${id}` : undefined} className="found scroll-mt-16">
+    <div id={id ? `settings-${id}` : undefined} className="found scroll-mt-24">
       {children}
     </div>
   )
 }
 
-const SETTINGS_SECTIONS = ['General', 'Team', 'Operator', 'Models and allowance', 'Goals', 'Browser and computer', 'Knowledge', 'Phone and remote', 'On this computer', 'About']
+const SETTINGS_SECTIONS = ['General', 'Team', 'Permissions', 'Operator', 'Models and allowance', 'Goals', 'Browser and computer', 'Knowledge', 'Phone and remote', 'On this computer', 'About']
 
 /** The search box and the list of sections at the top of Settings. */
 function SettingsFinder({ find, setFind, none, scroller }: { find: string; setFind(v: string): void; none: boolean; scroller: React.RefObject<HTMLDivElement | null> }) {
+  const bar = useRef<HTMLDivElement | null>(null)
   const go = (title: string): void => {
     const id = title === 'Phone and remote' ? 'settings-phone-and-remote' : `settings-${slug(title)}`
-    scroller.current?.querySelector(`#${id}`)?.scrollIntoView({ block: 'start' })
+    const box = scroller.current
+    const el = box?.querySelector<HTMLElement>(`#${id}`)
+    if (!box || !el) return
+    // Below the sticky bar, whatever its height (its list of sections wraps onto a second line in a narrow window).
+    const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - (bar.current?.offsetHeight || 0) - 8
+    box.scrollTo({ top: Math.max(0, top) })
   }
   return (
-    <div className="sticky top-0 z-10 -mx-6 mb-1 bg-raised px-6 pt-3 pb-2.5">
+    <div ref={bar} className="sticky top-0 z-10 -mx-6 mb-1 bg-raised px-6 pt-3 pb-2.5">
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-ink-3" />
         <input
@@ -472,9 +478,6 @@ export function SettingsDialog() {
           <SRow label="Team lead" hint="Who you talk to by default. The lead plans and hands work to the others.">
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
           </SRow>
-          <SRow label="New chats start with" hint="How much the team may do without checking with you.">
-            <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
-          </SRow>
           <div>
           <SRow label="Extra agents per chat" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
             <Picker<string>
@@ -507,6 +510,24 @@ export function SettingsDialog() {
           </SRow>
           <SRow label="Shared memory" hint="Let the team keep notes between chats.">
             <Toggle checked={settings.memoryEnabled} onChange={(memoryEnabled) => set({ memoryEnabled })} label="Shared memory" />
+          </SRow>
+        </Section>
+
+        <Section title="Permissions">
+          <SRow label="New chats start with" hint="How much the team may do without checking with you. Each chat can change it in its title bar.">
+            <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
+          </SRow>
+          <SRow
+            label="At full access, ask me before spending money"
+            hint="Off by default: at full access the Operator pays, orders and books by itself when it fits the errand, checked by a second model. Turn this on to approve each payment yourself."
+          >
+            <Toggle checked={!!settings.fullAccessAsk?.spend} onChange={(spend) => set({ fullAccessAsk: { ...settings.fullAccessAsk, spend } })} label="At full access, ask me before spending money" />
+          </SRow>
+          <SRow
+            label="At full access, ask me before sending messages in my name"
+            hint="Off by default: at full access emails, messages and posts that fit the errand go out without asking you. Turn this on to approve each one yourself."
+          >
+            <Toggle checked={!!settings.fullAccessAsk?.send} onChange={(send) => set({ fullAccessAsk: { ...settings.fullAccessAsk, send } })} label="At full access, ask me before sending messages in my name" />
           </SRow>
         </Section>
 

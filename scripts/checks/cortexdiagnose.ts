@@ -9,6 +9,7 @@ import { ChatIndex } from '../../src/cortex/chats'
 import { sha1 } from '../../src/cortex/diagnose'
 import { inputLine } from '../../src/shared/trace'
 import type { CortexDiagnoseProgress } from '../../src/shared/cortex-types'
+import { REWIRE_NOTES } from '../../src/cortex/test/rewire-fixture'
 
 const DAY = 86_400_000
 
@@ -108,7 +109,7 @@ export default async function checks(c: Ctx): Promise<void> {
     c.check('cortex diagnose: the trace reads count, by title, by path and by a plain file read', !!top?.evidence.some((e) => e.kind === 'read-in-bad-chat' && /^Read in 3 of the 3 chats/.test(e.text)), JSON.stringify(top?.evidence.map((e) => e.text)))
     c.check('cortex diagnose: a bad chat is shown with its title and the person\'s words', !!top?.evidence.some((e) => e.chatTitle && e.chatId && e.quote), JSON.stringify(top?.evidence))
     c.same('cortex diagnose: no model, so judged is false and nothing is certain', [d.looked.judged, d.inCortex, top?.confidence, (top?.likelihood ?? 1) <= 0.6], [false, 'maybe', 'possible', true])
-    c.check('cortex diagnose: the verdict says it is the evidence alone', /evidence alone/.test(d.verdict), d.verdict)
+    c.check('cortex diagnose: the verdict says what was read and where it came up', /came up in 4 of 6 recent chats and went wrong in 3/.test(d.verdict) && !/model answered/.test(d.verdict), d.verdict)
     c.check('cortex diagnose: the newer note is not a suspect', !d.tumors.some((t) => t.path === 'Guides/Animation export 2026.md'))
     c.check('cortex diagnose: progress went out, ending with done', events.some((e) => e.phase === 'chats') && events.at(-1)?.phase === 'done', JSON.stringify(events.map((e) => e.phase)))
     c.same('cortex diagnose: last diagnosis and open tumors are kept', [(await a.cortexDiagnosisLast())?.id, (await a.cortexTumors()).length], [d.id, d.tumors.length])
@@ -203,8 +204,30 @@ export default async function checks(c: Ctx): Promise<void> {
     const a = api(w)
     const d = await a.cortexDiagnose(SYMPTOM)
     c.same('cortex diagnose: fine notes, honest no', [d.inCortex, d.tumors.length], ['no', 0])
-    c.check('cortex diagnose: the no says where the cause probably is', /probably in the request, the prompt, the model or the tools/.test(d.verdict), d.verdict)
+    c.check('cortex diagnose: the no says where the cause probably is', /probably not in your notes.*the request, the prompt, the model or the tools/.test(d.verdict), d.verdict)
     c.check('cortex diagnose: no tumor on the graph', !a.cortexGraph({ orphans: true }).nodes.some((n) => n.tumor))
+    w.cleanup()
+  }
+
+  // 4. The invented library of the screen review: two Tide launch checklists, no chats and no model. The evidence alone names both.
+  {
+    const w = world({}, [], now)
+    for (const n of REWIRE_NOTES) {
+      const abs = path.join(w.root, ...n.path.split('/'))
+      fs.mkdirSync(path.dirname(abs), { recursive: true })
+      fs.writeFileSync(abs, n.text, 'utf8')
+    }
+    const a = api(w)
+    const d = await a.cortexDiagnose('Two Tide launch checklists say different things')
+    const paths = d.tumors.map((t) => t.path)
+    c.check('cortex diagnose: two near-duplicate checklists are found with no chats and no model', paths.includes('Playbooks/Tide launch checklist.md') && paths.includes('Inbox/Tide launch checklist copy.md'), JSON.stringify(d.tumors.map((t) => [t.path, t.kind, t.likelihood])))
+    c.same('cortex diagnose: that is "maybe in the notes", never certain', [d.inCortex, d.tumors.every((t) => t.confidence === 'possible')], ['maybe', true])
+    c.check('cortex diagnose: the figure they disagree on is shown', d.tumors.some((t) => t.evidence.some((e) => /3,000|3,200/.test(`${e.text} ${e.quote || ''}`))), JSON.stringify(d.tumors.map((t) => t.evidence.map((e) => e.text))))
+    c.check('cortex diagnose: the verdict names them and does not blame the agents', /Tide launch checklist/.test(d.verdict) && !/probably not in your notes/.test(d.verdict), d.verdict)
+    const g = a.cortexGraph({ orphans: true })
+    c.check('cortex diagnose: the graph marks both on the brain', g.nodes.filter((n) => n.tumor).map((n) => n.id).sort().join() === 'Inbox/Tide launch checklist copy.md,Playbooks/Tide launch checklist.md')
+    const fine = await a.cortexDiagnose('the Northwind pricing page loads slowly')
+    c.check('cortex diagnose: a symptom the notes do not explain is still an honest no', fine.inCortex === 'no' && fine.tumors.length === 0, fine.verdict)
     w.cleanup()
   }
 }

@@ -343,6 +343,31 @@ export function overlap(a: Set<string>, b: Set<string>): number {
   return n / (a.size + b.size - n)
 }
 
+/** Two near-identical notes that give a different figure on the same line ("3,200 units" against "3,000 units"). */
+export function numberDiff(a: DNote, b: DNote): { a: string; b: string } | null {
+  const NUM = /\d[\d.,:/-]*/g
+  const HAS = /\d/
+  const keyed = (n: DNote): Map<string, string[]> => {
+    const m = new Map<string, string[]>()
+    let fence = false
+    for (const raw of n.body.split(/\r?\n/).slice(0, 1500)) {
+      if (/^\s*(```|~~~)/.test(raw)) fence = !fence
+      const line = raw.trim()
+      if (fence || line.length < 8 || /^#/.test(line) || !HAS.test(line)) continue
+      const k = line.replace(NUM, '#').toLowerCase()
+      m.set(k, [...(m.get(k) || []), line])
+    }
+    return m
+  }
+  const ka = keyed(a)
+  const kb = keyed(b)
+  for (const [k, la] of ka) {
+    const lb = kb.get(k)
+    if (lb && !lb.some((x) => la.includes(x))) return { a: la[0], b: lb[0] }
+  }
+  return null
+}
+
 function shingles(text: string): Set<string> {
   const w = words(text.replace(/^---[\s\S]*?---/, ''))
   const out = new Set<string>()
@@ -391,6 +416,9 @@ export function signalsOf(n: DNote, notes: Map<string, DNote>, about: Map<string
     fo.shingles ??= shingles(o.body)
     const dup = overlap(fn.shingles, fo.shingles)
     if (dup >= 0.55 && n.words >= 20) {
+      // The same note twice, but not the same figures: the one that makes two readers do different things.
+      const nd = numberDiff(n, o)
+      if (nd) out.push({ kind: 'contradicts', weight: 0.6, other: o.path, evidence: { kind: 'contradiction', text: `${o.title} says “${clip(nd.b.replace(/[.\s]+$/, ''), 90)}” where this note says “${clip(nd.a.replace(/[.\s]+$/, ''), 90)}”.`, path: o.path, quote: nd.a } })
       // The older or shorter of the two is the one to fold away.
       if (n.at < o.at || (n.at === o.at && n.words <= o.words)) out.push({ kind: 'duplicate', weight: 0.5 + Math.min(0.3, (dup - 0.55)), other: o.path, evidence: { kind: 'duplicate', text: `Says nearly the same as ${o.title} (${Math.round(dup * 100)}% of the wording).`, path: o.path } })
       continue
@@ -532,15 +560,19 @@ export function rankCandidates(input: DiagnoseInput): { cands: Candidate[]; abou
 }
 
 /** A suspect worth naming without a model: a concrete problem in a note about the subject, or a clear pattern in what was read. */
-function suspect(c: Candidate, badCount: number): boolean {
+function suspect(c: Candidate, badCount: number, about: Map<string, number>): boolean {
   const sig = c.signals.reduce((m, s) => Math.max(m, s.weight), 0)
   const readPattern = c.badReads.length >= 2 && c.lift >= 0.4 && badCount >= 2
   // Read where it went wrong, with something wrong in it; or a clear pattern of reads.
   if ((sig >= 0.35 && c.badReads.length > 0 && c.lift > 0 && c.about > 0) || readPattern) return true
   // Never read where it went wrong: only a note that says itself it is out of date, and is about the subject.
   // (A word-level contradiction alone is for a model to judge, not for the evidence to claim.)
-  return c.about >= 0.4 && c.signals.some((s) => s.kind === 'outdated' && s.evidence.kind === 'stale' && s.weight >= 0.8)
+  if (c.about >= 0.4 && c.signals.some((s) => s.kind === 'outdated' && s.evidence.kind === 'stale' && s.weight >= 0.8)) return true
+  // Two notes on the subject that repeat or contradict each other: the notes are the evidence, no chat is needed.
+  return c.about >= ON_SUBJECT && c.signals.some((s) => (s.kind === 'duplicate' || s.kind === 'contradicts') && !!s.other && (about.get(s.other) || 0) >= ON_SUBJECT)
 }
+/** How much a note must be about the subject to be named for what it says next to another note, with no chat to go by. */
+const ON_SUBJECT = 0.3
 
 function kindOf(c: Candidate): CortexTumorKind {
   const top = [...c.signals].sort((a, b) => b.weight - a.weight)[0]
@@ -602,9 +634,9 @@ function whyFor(kind: CortexTumorKind, c: Candidate, symptom: string, notes: Map
     case 'outdated':
       return `${c.title} looks out of date${o ? `: ${o} is newer and says something different` : ''}. An agent that reads it follows the old version.${read}`
     case 'contradicts':
-      return `${c.title} and ${o || 'another note'} disagree on the same point, so what an agent does depends on which it happens to read.${read}`
+      return `${c.title} and ${o || 'another note'} disagree on the same point, so what happens depends on which one gets read.${read}`
     case 'duplicate':
-      return `${c.title} repeats ${o || 'another note'}; two versions of the same thing drift apart and split what agents find.${read}`
+      return `Two copies of the same thing drift apart, so people and agents end up following different versions.${read}`
     case 'thin':
       return `${c.title} is a stub that other notes point to; an agent that lands on it learns almost nothing and guesses.${read}`
     case 'bad-link':
@@ -729,7 +761,7 @@ export async function diagnose(input: DiagnoseInput): Promise<DiagnoseResult> {
   // Evidence alone: the suspects, ranked, never more than 'possible'.
   const evidenceOnly = (): CortexTumor[] =>
     cands
-      .filter((c) => suspect(c, bad.length))
+      .filter((c) => suspect(c, bad.length, about))
       .slice(0, 4)
       .map((c) => {
         const kind = kindOf(c)
@@ -801,19 +833,26 @@ export async function diagnose(input: DiagnoseInput): Promise<DiagnoseResult> {
   } else {
     tumors = evidenceOnly()
     inCortex = tumors.length ? 'maybe' : 'no'
-    verdict = summary(inCortex, tumors, input.chats.length, matched.length, bad.length, packed.length, false) + (input.ask ? ' No model answered, so this is the evidence alone.' : ' No model was asked, so this is the evidence alone.')
+    verdict = summary(inCortex, tumors, input.chats.length, matched.length, bad.length, packed.length, false)
   }
   const diagnosis: CortexDiagnosis = { id, symptom: input.symptom, at: now, elapsedMs: Date.now() - started, looked, verdict, inCortex, tumors }
   return { diagnosis, hashes, dropped }
 }
 
 function summary(inCortex: CortexDiagnosis['inCortex'], tumors: CortexTumor[], chats: number, matched: number, bad: number, notes: number, judged: boolean): string {
-  const looked = `I looked at ${chats} ${chats === 1 ? 'chat' : 'chats'} (the symptom came up in ${matched}, it went wrong in ${bad}) and ${notes} ${notes === 1 ? 'note' : 'notes'} on the subject.`
-  if (inCortex === 'no') return `${looked} Nothing in the notes explains it: the cause is probably in the request, the prompt, the model or the tools.`
+  const noun = (n: number, w: string): string => `${n} ${n === 1 ? w : `${w}s`}`
+  const read = notes ? `Cortex read the ${notes === 1 ? 'note' : `${notes} notes`} closest to it.` : 'I found no note about it.'
+  const chat = !chats
+    ? 'There are no recent chats to go by.'
+    : !matched
+      ? `None of your ${noun(chats, 'recent chat')} mention it.`
+      : `It came up in ${matched} of ${noun(chats, 'recent chat')}${bad ? ` and went wrong in ${bad}` : ''}.`
+  const looked = `${chat} ${read}`
+  if (inCortex === 'no') return `${looked} Nothing in ${notes === 1 ? 'it' : 'them'} looks wrong, so the cause is probably not in your notes. If an AI agent is going wrong, look at the request, the prompt, the model or the tools.`
   const names = tumors.map((t) => t.title)
   const list = names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
   if (inCortex === 'yes') return `${looked} ${list} ${tumors.length === 1 ? 'is' : 'are'} likely behind it.`
-  return `${looked} ${list} might be part of it${judged ? '' : ', going by the evidence'}; none is certain.`
+  return `${looked} ${list} might be part of it${judged ? '' : ', going by the notes'}; none is certain.`
 }
 
 // ───────────── the state kept beside the notes: <library>/.cortex/diagnoses.json ─────────────

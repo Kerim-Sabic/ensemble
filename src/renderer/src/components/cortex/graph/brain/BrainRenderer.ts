@@ -481,7 +481,7 @@ export class BrainRenderer {
         uW: this.U.uW,
         uFlat: this.U.uFlat,
         uColor: { value: new THREE.Color(0.55, 0.78, 1.0) },
-        uOpacity: { value: 0.12 },
+        uOpacity: { value: 0.1 },
       },
       vertexShader: SUGG_VERT,
       fragmentShader: SUGG_FRAG,

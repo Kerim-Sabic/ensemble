@@ -39,7 +39,7 @@ export default async function checks(c: Ctx): Promise<void> {
   c.check("graph: a note's own region always wins over the Rewire", sorted.find((n) => n.id === 'Pricing.md')?.sortedRegion === undefined && fromCortexGraph(sorted, []).nodes.find((n) => n.id === 'Pricing.md')?.region === 'Temporal lobe')
   c.check('graph: applying the same report twice builds nothing new (one scene)', applyReport(sorted, report) === sorted && applyReport(nodes, null) === nodes)
   c.same('graph: before and after, in notes with no lobe', unassigned(nodes, report), { notes: 4, before: 3, after: 1 })
-  c.same('graph: the result says what happened in plain words', resultSentences(report, unassigned(nodes, report)).slice(0, 3), ['Placed 4 notes.', '3 had no lobe; 2 now have one.', '3 better links found.'])
+  c.same('graph: the result says what happened in plain words', resultSentences(report, unassigned(nodes, report)).slice(0, 3), ['Placed 4 notes.', '3 notes had no region of their own; 2 now sit in one.', '3 better links found.'])
 
   const plan = acceptPlan(openSuggestions(report, new Set()), 0.85)
   c.check('graph: "accept all above 85%" counts the links and the notes that get a line appended', plan.pairs.length === 2 && plan.notes === 1)

@@ -4,9 +4,11 @@
 // card), and the turn ends when the errand is done or needs the person, with a report that carries
 // the evidence: what it did, on which sites, what was approved and by whom, what it cost.
 //
-// Ensemble never answers an Operator approval by itself. The permission level of a chat does not
-// apply: every approval waits for a person's yes or no. A run nobody is watching never gets the
-// Operator at all.
+// Below Full access every Operator approval waits for a person's yes or no. At Full access the
+// session decides it at once (src/main/fullaccess.ts): a step that fits the errand goes ahead, one
+// that clearly goes beyond it is declined, and either way it is logged; only spending money or
+// sending messages in the person's name still waits, and only when they turned that on in Settings ›
+// Permissions. A run nobody is watching never gets the Operator at all.
 import { randomUUID } from 'node:crypto'
 import {
   OperatorApiError,
@@ -319,7 +321,7 @@ export class OperatorRuntime implements AgentRuntime {
         .then(async (r) => {
           if (ctrl.signal.aborted || ended) return
           const approved = r.decision === 'allow' || r.decision === 'always'
-          decisions.push({ title: a.title, site: w.site, answer: approved ? 'approved' : 'declined', by: 'you, in Ensemble', at: Date.now() })
+          decisions.push({ title: a.title, site: w.site, answer: approved ? 'approved' : 'declined', by: r.auto ? 'full access, checked by a second model' : 'you, in Ensemble', at: Date.now() })
           view.approval = undefined
           view.status = 'working'
           view.now = approved ? 'Carrying on' : 'Stopping that action'

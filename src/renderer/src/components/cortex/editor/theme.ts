@@ -13,6 +13,10 @@ export const cortexTheme = EditorView.theme({
     fontSize: '14.5px',
   },
   '&.cm-focused': { outline: 'none' },
+  // Find in the note: every match, and the one the cursor is on. The search panel itself is never shown.
+  '.cm-panels': { display: 'none' },
+  '.cm-searchMatch': { backgroundColor: 'color-mix(in oklab, var(--warn) 34%, transparent)', borderRadius: '2px' },
+  '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--warn)', color: '#17140d' },
   '.cm-scroller': {
     fontFamily: SANS,
     lineHeight: '1.62',

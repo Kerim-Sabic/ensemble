@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CortexAcceptResult, CortexGraphNode, CortexResortReport } from '@shared/cortex-types'
 import { DAYS_WORDS, DEFAULT_DIAGNOSE, DEFAULT_REWIRE, toEngine } from '../resort/options'
-import { acceptPlan, acceptQuestion, applyReport, batchSentence, groupBySource, strongSummary, colourDistance, describeAccept, describeUndo, undonePairs, legendShapes, lobeName, luminance, onDark, openSuggestions, pairKey, plainReason, resultSentences, unassigned } from '../resort/model'
+import { acceptPlan, acceptQuestion, applyReport, batchSentence, groupBySource, strongSummary, colourDistance, describeAccept, describeUndo, undonePairs, legendShapes, lobeName, luminance, onDark, openSuggestions, pairKey, plainReason, noStrongText, resultSentences, unassigned } from '../resort/model'
 import { fromCortexGraph } from '../fromCortex'
 import { plainError, wasStopped } from '../plainError'
 import { keptPositions, placementKey } from '../positions'
@@ -90,7 +90,7 @@ describe('the result in plain words', () => {
     const r = report({ notes: 97, placed: { total: 97, wasUnplaced: 67, byNote: 30, byLinks: 20, byMeaning: 41 }, suggestions: Array.from({ length: 23 }, (_, i) => ({ source: `s${i}`, target: `t${i}`, score: 0.7, why: 'x' })), duplicates: [{ a: 'a', b: 'b', score: 0.9 }, { a: 'c', b: 'd', score: 0.9 }, { a: 'e', b: 'f', score: 0.9 }], missing: Array.from({ length: 12 }, (_, i) => ({ target: `m${i}`, from: [] })) })
     expect(resultSentences(r, { notes: 97, before: 67, after: 6 })).toEqual([
       'Placed 97 notes.',
-      '67 had no lobe; 61 now have one.',
+      '67 notes had no region of their own; 61 now sit in one.',
       '23 better links found.',
       '3 notes look duplicated.',
       '12 notes are linked to but missing.',
@@ -99,15 +99,15 @@ describe('the result in plain words', () => {
 
   it('is honest when nothing was found, and says when the meaning model was not used', () => {
     const s = resultSentences(report({ placed: { total: 4, wasUnplaced: 0, byNote: 4, byLinks: 0, byMeaning: 0 }, mode: 'words' }), { notes: 4, before: 0, after: 0 })
-    expect(s).toContain('Every note already had a lobe.')
+    expect(s).toContain('Every note already had its own region.')
     expect(s).toContain('No better links found.')
-    expect(s.join(' ')).toMatch(/words in common/)
+    expect(s.join(' ')).toMatch(/words the notes share/)
     expect(s.join(' ')).not.toMatch(/duplicated|missing/)
   })
 
   it('uses the singular', () => {
     const s = resultSentences(report({ placed: { total: 1, wasUnplaced: 1, byNote: 0, byLinks: 1, byMeaning: 0 }, duplicates: [{ a: 'a', b: 'b', score: 0.9 }], missing: [{ target: 'm', from: [] }], suggestions: [{ source: 'a', target: 'b', score: 0.9, why: '' }] }), { notes: 1, before: 1, after: 0 })
-    expect(s).toEqual(['Placed 1 note.', '1 had no lobe; 1 now has one.', '1 better link found.', '1 note looks duplicated.', '1 note is linked to but missing.'])
+    expect(s).toEqual(['Placed 1 note.', '1 note had no region of their own; 1 now sits in one.', '1 better link found.', '1 note looks duplicated.', '1 note is linked to but missing.'])
   })
 
   it('names the lobe without its bracket', () => {
@@ -257,5 +257,18 @@ describe('errors from across the bridge', () => {
   it('knows a stopped run is not an error to show', () => {
     expect(wasStopped(new Error("Error invoking remote method 'ensemble': Error: Rewire was stopped. Nothing was kept."))).toBe(true)
     expect(wasStopped(new Error('Rewire could not finish: x'))).toBe(false)
+  })
+})
+
+describe('why there is no one-click Apply', () => {
+  it('says plainly why when only words were compared, and what to do', () => {
+    const t = noStrongText(report({ mode: 'words' }), 100, 0.85)
+    expect(t).toMatch(/100 links look useful, but none is sure enough to add in one click/)
+    expect(t).toMatch(/Search by meaning is not ready, so Cortex could only compare shared words/)
+    expect(t).toMatch(/Add the ones you like below, or Rewire again once it is ready/)
+    expect(t).not.toMatch(/meaning model|embedding/i)
+  })
+  it('names the bar when search by meaning was on', () => {
+    expect(noStrongText(report({ mode: 'meaning' }), 1, 0.85)).toBe('1 link looks useful, but none is sure enough to add in one click (every one scores under 85%). Add the ones you like one by one below.')
   })
 })

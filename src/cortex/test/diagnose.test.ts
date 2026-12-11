@@ -89,7 +89,7 @@ describe('diagnose', () => {
     // The project note leads agents to the old guide: point it at the new one.
     expect(top.rewire?.cut).toEqual([{ source: 'Projects/Northwind app.md', target: 'Guides/Animation export.md' }])
     expect(top.rewire?.add[0].target).toBe('Guides/Animation export 2026.md')
-    expect(diagnosis.verdict).toMatch(/evidence alone/)
+    expect(diagnosis.verdict).toMatch(/no recent chats|came up in/)
     expect(diagnosis.tumors.some((t) => t.path === 'Guides/Animation export 2026.md')).toBe(false)
   })
 
@@ -109,7 +109,7 @@ describe('diagnose', () => {
     const { diagnosis } = await diagnose({ symptom: 'the animations look bad', notes: scanLibrary(root), chats: ev, now: NOW })
     expect(diagnosis.inCortex).toBe('no')
     expect(diagnosis.tumors).toEqual([])
-    expect(diagnosis.verdict).toMatch(/probably in the request, the prompt, the model or the tools/)
+    expect(diagnosis.verdict).toMatch(/probably not in your notes.*the request, the prompt, the model or the tools/)
   })
 
   it('checks the model: a made-up quote, an unknown note and a link that is not there are dropped; likelihood is capped', async () => {
@@ -165,7 +165,7 @@ describe('diagnose', () => {
     const root = library(STALE_LIBRARY)
     const { diagnosis } = await diagnose({ symptom: 'my models generate bad animations', notes: scanLibrary(root), chats: BAD_READS, ask: async () => null, now: NOW })
     expect(diagnosis.looked.judged).toBe(false)
-    expect(diagnosis.verdict).toMatch(/No model answered/)
+    expect(diagnosis.verdict).toMatch(/going by the notes/)
     expect(diagnosis.tumors[0].path).toBe('Guides/Animation export.md')
   })
 
@@ -331,5 +331,43 @@ describe('diagnose: a read path the trace partly hid', () => {
     // A key is still hidden, inside a path or on its own.
     expect(redact('see /srv/aB3dEf9GhIj2KlMnOp4QrStUvWx/Yz5aBcDeF7gHiJkLmN+oP8q/end')).toBe('see /srv/[hidden]/[hidden]/end')
     expect(redact('token aB3dEf9GhIj2KlMnOp4QrStUvWx/Yz5aBcDeF7gHiJkLmN+oP8q')).toBe('token [hidden]')
+  })
+})
+
+describe('diagnose: the evidence alone, with no chats at all', () => {
+  const TIDE = (units: string, lead: string): string => `# Tide launch checklist${lead}\n\nBefore the launch on 21 April 2026, confirm each item and tick it off in order.\n\n1. Firmware 1.4.2 flashed on all ${units} retail units.\n2. Press email scheduled for 08:00 on 2026-04-21.\n3. Product page copy approved by Ada.\n4. Returns labels printed for the first 300 orders.\n5. Support macros loaded and tested by Tomas.\n6. Launch film uploaded in four cuts.\n\nOwner: Ada. Backup: Tomas.\n`
+  const files = (): Record<string, string> => ({
+    'Playbooks/Tide launch checklist.md': TIDE('3,200', ''),
+    'Inbox/Tide launch checklist copy.md': TIDE('3,000', ' copy'),
+    'Projects/Tide launch plan.md': '# Tide launch plan\n\nThe Tide speaker ships in April. Budget and dates for the launch live here.\n',
+    'Projects/Northwind app.md': '# Northwind app\n\nThe ordering app. Screens are built in React and tested on phones.\n',
+    'Knowledge/Brand colours.md': '# Brand colours\n\nNavy for headings, sand for backgrounds, one accent per screen.\n',
+    'Guides/Animation export.md': '# Animation export\n\nExport every animation at 60 fps for the web.\n',
+  })
+
+  it('finds two near-duplicate notes on the subject, and the figure they disagree on', async () => {
+    const root = library(files())
+    const { diagnosis } = await diagnose({ symptom: 'Two Tide launch checklists say different things', notes: scanLibrary(root), chats: [], now: NOW })
+    expect(diagnosis.inCortex).toBe('maybe')
+    const paths = diagnosis.tumors.map((t) => t.path).sort()
+    expect(paths).toEqual(['Inbox/Tide launch checklist copy.md', 'Playbooks/Tide launch checklist.md'])
+    expect(diagnosis.tumors.every((t) => t.confidence === 'possible' && t.likelihood <= 0.6)).toBe(true)
+    expect(diagnosis.tumors.some((t) => t.kind === 'contradicts' && t.evidence.some((e) => /3,000|3,200/.test(e.quote || e.text)))).toBe(true)
+    expect(diagnosis.verdict).toMatch(/Tide launch checklist/)
+    expect(diagnosis.verdict).not.toMatch(/probably not in your notes/)
+  })
+
+  it('names a plain duplicate with no differing figure, and says nothing about agents or models', async () => {
+    const f = files()
+    f['Inbox/Tide launch checklist copy.md'] = f['Playbooks/Tide launch checklist.md'].replace('# Tide launch checklist', '# Tide launch checklist copy')
+    const { diagnosis } = await diagnose({ symptom: 'there are two copies of the Tide launch checklist', notes: scanLibrary(library(f)), chats: [], now: NOW })
+    expect(diagnosis.tumors).toHaveLength(1)
+    expect(diagnosis.tumors[0].kind).toBe('duplicate')
+    expect(diagnosis.tumors[0].why).not.toMatch(/\bmodel\b/)
+  })
+
+  it('does not call two unrelated notes a problem', async () => {
+    const { diagnosis } = await diagnose({ symptom: 'the Tide launch checklist is confusing', notes: scanLibrary(library({ ...files(), 'Inbox/Tide launch checklist copy.md': '# Something else\n\nNavy and sand.\n' })), chats: [], now: NOW })
+    expect(diagnosis.tumors.some((t) => t.kind === 'duplicate')).toBe(false)
   })
 })

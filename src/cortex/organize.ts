@@ -501,6 +501,10 @@ const NOISE = new Set(
       'gli della delle dello degli nel nella con per che non sono come anche più questo questa quello essere ' +
       'uma dos das não nao com por para que mais como mas foi são sao tem pelo pela isso esta este ' +
       'het een van en dat niet met voor zijn aan ook als bij maar naar dan nog wel deze dit door over ' +
+      // Inflected German ("neuen", "allen", "diesem"), more Spanish, and Bosnian/Croatian/Serbian: a word like these linking two notes says nothing.
+      'neu neue neuen neuer neues neuem alle allen aller alles andere anderen anderer anderes diese diesen dieser dieses diesem jede jeden jeder jedes jedem einen einem einer sein seine seinen seiner ihre ihren ihrer ihr euch werden wurde wurden worden wird sein sind waren ware kein keine keinen keiner sowie bereits zwischen unter gegen ohne durch dann damit weil doch schon immer wieder jetzt hier dort sehr viel viele vielen gibt geht gehen geben machen mussen mussen konnen sollen soll muss kann ganz gut gute guten erste ersten letzte letzten naechste ' +
+      'nuevo nueva nuevos nuevas todo toda todos todas otro otra otros otras cada esto eso ese esa esos esas ser estar esta estan tiene tienen hacer hace puede pueden asi aqui ahora siempre nunca hay segun durante antes despues mismo misma mismos otro primer primera ultimo ultima ' +
+      'nov nova novo novi nove novih ovaj ova ovo ovi ove ovih taj ta ti te tih ovdje ovde tamo tu mora moraju moram trebaju trebati mogu mozes moze mozemo biti bio bila bili bile bilo budu bude jesu jeste nije nisu nismo niste smo ste sam sa preko poslije nakon prije izmedu zbog jer ali ili ako kada dok nego vec jos samo svi sve svaki svaka svako svakog drugi druga drugo druge nekoliko bez kroz medu protiv prema oko uz uvijek nikad nikada sada onda koji koja koje kojih kojim kojeg ciji sto sta nesto nista netko niko svatko dobro dobra dobar prvi prva prvo zadnji zadnja ' +
       'note notes md http https www com org net todo tbd etc also new one two three like may much many via per yes see day time thing things way lot really still even well back good first next last without within around another every each either rather quite maybe never always often might must shall let lets going done doing put take taken come came say says said look looks set kind sort part number example',
   ),
 )
@@ -1032,7 +1036,7 @@ export async function organize(input: OrganizeInput, hooks: RewireHooks = {}): P
   }
 
   // ── lobes
-  tell('placing', 0, n, 'Placing every note in a lobe')
+  tell('placing', 0, n, 'Placing every note in a region')
   // The names in use: a library that already calls its plans "Prefrontal cortex (decisions)" keeps that name.
   const ownCount = new Map<string, number>()
   for (const x of notes) if (x.region) ownCount.set(x.region, (ownCount.get(x.region) || 0) + 1)

@@ -237,9 +237,7 @@ export function withTumor(list: CortexTumor[], next: CortexTumor): CortexTumor[]
   return list.some((t) => t.id === next.id) ? list.map((t) => (t.id === next.id ? next : t)) : [...list, next]
 }
 
-/** What the Diagnose panel says about how the look was done. */
-export function lookedText(l: { chats: number; chatsWithSymptom: number; notes: number; judged: boolean }): string {
-  const chats = l.chats ? `${l.chats.toLocaleString()} ${l.chats === 1 ? 'chat' : 'chats'}${l.chatsWithSymptom ? ` (${l.chatsWithSymptom.toLocaleString()} where this went wrong)` : ''}` : 'no chats'
-  const notes = `${l.notes.toLocaleString()} ${l.notes === 1 ? 'note' : 'notes'}`
-  return `Looked at ${chats} and ${notes}. ${l.judged ? 'A model weighed the evidence.' : 'No model was available, so this is the evidence only.'}`
+/** How the look was done, in one line (what was read is already in the verdict). */
+export function lookedText(l: { judged: boolean; chats?: number }): string {
+  return l.judged ? 'An AI model weighed the evidence.' : `No AI model weighed in: this rests on your notes${l.chats === 0 ? '' : ' and chats'} alone.`
 }

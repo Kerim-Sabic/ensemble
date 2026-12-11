@@ -262,7 +262,7 @@ export const SUGG_FRAG = `
   in float vA;
   out vec4 fragColor;
   void main() {
-    float dash = step(0.5, fract(vDist / 7.0));
+    float dash = step(0.35, fract(vDist / 18.0));
     float a = dash * uOpacity * vA;
     if (a <= 0.001) discard;
     fragColor = vec4(uColor * a, 1.0);

@@ -1,5 +1,5 @@
 // The Rewire button in the graph's toolbar, with its small options box. While it runs the button itself shows the step and a
-// calm bar, with a Cancel. Rewire places every note in a lobe, groups them by topic and finds links they should have.
+// calm bar, with a Cancel. Rewire places every note in a region, groups them by topic and finds links they should have.
 import { ArrowUpDown, ChevronDown } from 'lucide-react'
 import type { CortexResortProgress } from '@shared/cortex-types'
 import { Pop } from '../toolbar/Pop'
@@ -47,7 +47,7 @@ export function RewireControl({ running, progress, options, onOptions, lastAt, p
               </span>
             </button>
           ) : (
-            <button className="cp-go" onClick={onStart} aria-label="Rewire" title="Rewire: place every note in a lobe, group them by topic and find the links they should have. Your notes are not changed.">
+            <button className="cp-go" onClick={onStart} aria-label="Rewire" title="Rewire: place every note in a region, group them by topic and find the links they should have. Your notes are not changed.">
               <ArrowUpDown aria-hidden="true" />
               <span>Rewire</span>
             </button>
@@ -65,7 +65,7 @@ export function RewireControl({ running, progress, options, onOptions, lastAt, p
       {({ close }) => (
         <div className="cp-form">
           <h3>Rewire</h3>
-          <p className="cp-hint" style={{ margin: '0 0 12px' }}>Places every note in a lobe, groups them by topic and finds links they should have. It never changes a note on its own.</p>
+          <p className="cp-hint" style={{ margin: '0 0 12px' }}>Places every note in a region, groups them by topic and finds links they should have. It never changes a note on its own.</p>
 
           <div className="cp-field">
             <span className="cp-lab" id="rw-strength">How strong a link must be to suggest</span>
@@ -90,7 +90,7 @@ export function RewireControl({ running, progress, options, onOptions, lastAt, p
             <input type="checkbox" checked={options.keep} onChange={(e) => onOptions({ ...options, keep: e.target.checked })} />
             <span>
               Keep the result
-              <small>{options.keep ? 'The graph and the reader use it from now on.' : 'A look only: nothing is kept, and the graph goes back as it was.'}</small>
+              <small>{options.keep ? 'Notes you open will show these links.' : 'A look only: nothing is kept, and the graph goes back as it was.'}</small>
             </span>
           </label>
 
@@ -101,7 +101,7 @@ export function RewireControl({ running, progress, options, onOptions, lastAt, p
             {lastAt !== null && !panelOpen && (
               <button className="cp-btn" onClick={() => { onShow(); close() }}>Last result · {ago(lastAt)}</button>
             )}
-            <button className="cp-btn ghost" onClick={() => onOptions(DEFAULT_REWIRE)}>Back to the usual</button>
+            <button className="cp-btn ghost" onClick={() => onOptions(DEFAULT_REWIRE)}>Reset</button>
           </div>
         </div>
       )}

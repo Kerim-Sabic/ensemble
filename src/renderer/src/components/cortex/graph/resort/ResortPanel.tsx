@@ -5,7 +5,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Check, X } from 'lucide-react'
 import type { CortexGraphNode, CortexResortReport } from '@shared/cortex-types'
 import { G } from '../graphApi'
-import { acceptPlan, batchSentence, describeAccept, describeUndo, groupBySource, lobeName, openSuggestions, pairKey, percent, plural, resultSentences, strongSummary, titleOfPath, unassigned, undonePairs, type AcceptSummary, type LastBatch } from './model'
+import type { Family } from '../brain/parcels'
+import { familyOf } from '../brain/parcels'
+import { FAMILY_PLAIN, familyCss, labeller } from '../regions'
+import { acceptPlan, batchSentence, describeAccept, describeUndo, groupBySource, noStrongText, openSuggestions, pairKey, percent, plural, resultSentences, strongSummary, unassigned, undonePairs, type AcceptSummary, type LastBatch } from './model'
 
 /** A suggested link at or above this is "strong": it can be added with one click. */
 export const STRONG = 0.85
@@ -58,16 +61,18 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
   useEffect(() => root.current?.focus(), [])
 
   const ua = useMemo(() => unassigned(nodes, report), [nodes, report])
-  const sentences = useMemo(() => resultSentences(report, nodes.length ? ua : null), [report, nodes.length, ua])
   const open = useMemo(() => openSuggestions(report, resolved), [report, resolved])
   const plan = useMemo(() => acceptPlan(open, STRONG), [open])
-  const titleOf = useMemo(() => new Map(nodes.map((n) => [n.id, n.title])), [nodes])
-  const nameOf = (p: string): string => titleOf.get(p) ?? titleOfPath(p)
-  const groups = useMemo(() => groupBySource(plan.pairs, (p) => titleOf.get(p) ?? titleOfPath(p)), [plan.pairs, titleOf])
+  const sentences = useMemo(() => resultSentences(report, nodes.length ? ua : null, plan.pairs.length), [report, nodes.length, ua, plan.pairs.length])
+  const nameOf = useMemo(() => labeller(nodes), [nodes])
+  const groups = useMemo(() => groupBySource(plan.pairs, nameOf), [plan.pairs, nameOf])
   const empty = report.notes === 0 && !report.placements.length
-  // Lobes with no notes are one line, not ten rows of zero.
-  const used = useMemo(() => [...report.regions].filter((r) => r.notes > 0).sort((a, b) => b.notes - a.notes), [report.regions])
-  const empty0 = useMemo(() => report.regions.filter((r) => r.notes === 0), [report.regions])
+  // One row per region (the family the legend names), however many finer lobes the engine used for it. Regions with no notes are left out.
+  const used = useMemo(() => {
+    const by = new Map<Family, number>()
+    for (const r of report.regions) if (r.notes > 0) by.set(familyOf(r.region), (by.get(familyOf(r.region)) ?? 0) + r.notes)
+    return [...by.entries()].sort((a, b) => b[1] - a[1]).map(([family, notes]) => ({ family, notes }))
+  }, [report.regions])
 
   async function apply(pairs: Pair[]): Promise<void> {
     if (!pairs.length || busy) return
@@ -135,15 +140,6 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
             <section className="cp-sec">
               <div className="cp-lead">
                 {sentences.map((t, i) => <p key={i}>{t}</p>)}
-                {nodes.length > 0 && ua.before > 0 && (
-                  <div className="cp-ba" aria-label={`Without a lobe: ${ua.before} before, ${ua.after} after`}>
-                    <span>Without a lobe</span>
-                    <b>{ua.before}</b>
-                    <span className="arrow" aria-hidden="true">→</span>
-                    <b>{ua.after}</b>
-                    {ua.before > ua.after && <span className="good">−{ua.before - ua.after}</span>}
-                  </div>
-                )}
               </div>
               <p className="cp-hint" style={{ margin: '8px 2px 0' }}>{preview ? 'A look only: nothing was kept, so the graph goes back as it was when you leave.' : 'The brain already shows this.'} Nothing in your notes changed, and a note's own brain region always wins.</p>
             </section>
@@ -181,6 +177,15 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
               </section>
             )}
 
+            {plan.pairs.length === 0 && open.length > 0 && (
+              <section className="cp-sec">
+                <div className="cp-note" role="status">
+                  <AlertTriangle aria-hidden="true" />
+                  <span>{noStrongText(report, open.length, STRONG)}</span>
+                </div>
+              </section>
+            )}
+
             {/* The one step on the notes: the summary is the confirm, the button is one click, Undo comes right after. */}
             {plan.pairs.length > 0 && (
               <section className="cp-sec">
@@ -207,22 +212,21 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
               </section>
             )}
 
-            {report.regions.length > 0 && (
+            {used.length > 0 && (
               <section className="cp-sec">
-                <h3 className="cp-h">Lobes <em>{used.length} with notes</em></h3>
+                <h3 className="cp-h">Regions <em>{used.length} with notes</em></h3>
                 <div className="cp-list">
                   {used.map((r) => (
-                    <div key={r.region} className="cp-row">
-                      <i className="cp-dot" style={{ background: r.color }} />
+                    <div key={r.family} className="cp-row">
+                      <i className="cp-dot" style={{ background: familyCss(r.family) }} />
                       <span className="cp-main">
-                        <b>{lobeName(r.region)}</b>
-                        <small>{r.meaning}</small>
+                        <b>{r.family}</b>
+                        <small>{FAMILY_PLAIN[r.family]}</small>
                       </span>
                       <span className="cp-n">{r.notes.toLocaleString()}</span>
                     </div>
                   ))}
                 </div>
-                {empty0.length > 0 && <p className="cp-hint" style={{ margin: '6px 0 0' }}>No notes yet in {empty0.map((r) => lobeName(r.region)).join(', ')}.</p>}
               </section>
             )}
 
@@ -235,7 +239,7 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
                       <i className="cp-dot" style={{ background: t.color }} />
                       <span className="cp-main">
                         <b>{t.name}</b>
-                        <small>{lobeName(t.region)}{t.terms.length ? ` · ${t.terms.slice(0, 3).join(', ')}` : ''}</small>
+                        <small>{familyOf(t.region)}{t.terms.length ? ` · ${t.terms.slice(0, 3).join(', ')}` : ''}</small>
                       </span>
                       <span className="cp-n">{t.notes.toLocaleString()}</span>
                     </button>
@@ -245,7 +249,7 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
             )}
 
             <section className="cp-sec">
-              <h3 className="cp-h">Suggested links <em>{open.length ? `${open.length} open` : 'none open'}</em></h3>
+              <h3 className="cp-h">Suggested links <em>{open.length > 60 ? `${open.length} open, strongest 60 listed` : open.length ? `${open.length} open` : 'none open'}</em></h3>
               {open.length === 0 ? (
                 <p className="cp-small">{report.suggestions.length ? 'Every suggestion has been handled.' : 'No better links were found.'}</p>
               ) : (
@@ -255,14 +259,13 @@ export function ResortPanel({ report, preview, nodes, resolved, batch, onBatch, 
                       <div className="pair">
                         <span className="a" title={s.source}>{nameOf(s.source)}</span>
                         <span className="b" title={s.target}><i aria-hidden="true">→</i>{nameOf(s.target)}</span>
-                        <span className="cp-score" title="How strongly the two notes belong together">{percent(s.score)}</span>
+                        <span className="cp-score" title="How strongly the two notes belong together">{percent(s.score)} match</span>
                       </div>
                       <div className="why">{s.why}</div>
-                      <div className="does">Adds [[{nameOf(s.target)}]] to the end of “{nameOf(s.source)}”.</div>
                       <div className="acts">
-                        <button className="cp-btn sm" disabled={busy} onClick={() => void apply([{ source: s.source, target: s.target }])}>Add link</button>
+                        <button className="cp-btn sm" disabled={busy} title={`Adds [[${nameOf(s.target)}]] to the end of “${nameOf(s.source)}”. You can undo it.`} onClick={() => void apply([{ source: s.source, target: s.target }])}>Add link</button>
                         <button className="cp-btn sm ghost" onClick={() => onResolve([{ source: s.source, target: s.target }])}>Dismiss</button>
-                        <button className="cp-btn sm ghost" onClick={() => onShow(s.source)}>Show</button>
+                        <button className="cp-btn sm ghost" onClick={() => onShow(s.source)}>Show on brain</button>
                       </div>
                     </div>
                   ))}

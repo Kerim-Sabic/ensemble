@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
-import { ArrowLeft, CalendarDays, FileText, Folder, Pin, Search } from 'lucide-react'
+import { ArrowLeft, CalendarDays, FileText, Folder, Hash, Pin, Search, Table2 } from 'lucide-react'
 import type { CortexGraphNode, CortexLibraryInfo, CortexNoteRow, CortexTreeNode } from '@shared/cortex-types'
 import { api, cn } from '@/lib/util'
 import { useCortex, folderOf, titleOf } from './cortexStore'
 import { folderNotes, type NoteSort } from './noteLists'
+import { TableView } from './TableView'
+import { TagsPane } from './TagsPane'
 import { TumorMark } from './Tumors'
 
 function moveFocus(e: KeyboardEvent<HTMLElement>) {
@@ -25,6 +27,8 @@ export function LibraryList({ info, recent, nodes, marked }: { info: CortexLibra
   const pins = useCortex(s => s.pins)
   const rev = useCortex(s => s.rev)
   const { open, today } = useCortex.getState()
+  const [table, setTable] = useState<string | null>(null)
+  const [tagsOpen, setTagsOpen] = useState(false)
   const [folder, setFolder] = useState(folderOf(note || ''))
   const [root, setRoot] = useState<CortexTreeNode | null>(null)
   const [rows, setRows] = useState<CortexNoteRow[]>([])
@@ -55,20 +59,28 @@ export function LibraryList({ info, recent, nodes, marked }: { info: CortexLibra
       <Icon className="mt-0.5 size-3.5 shrink-0 text-ink-3" /><span className="min-w-0 flex-1 break-words">{title}</span>{marked.has(path) && <TumorMark />}
     </button>
   }
-  return <nav aria-label="Library notes" onKeyDown={moveFocus} className="flex h-full w-[clamp(215px,17vw,310px)] shrink-0 flex-col border-r border-line">
+  if (tagsOpen) return <TagsPane onClose={() => setTagsOpen(false)} />
+  function tableButton(path: string) {
+    return <button type="button" aria-label={'Show ' + (path || info.name) + ' as a table'} title="Show as a table" onClick={() => setTable(path)} className="grid size-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-ink"><Table2 className="size-3.5" /></button>
+  }
+  return <><nav aria-label="Library notes" onKeyDown={moveFocus} className="flex h-full w-[clamp(215px,17vw,310px)] shrink-0 flex-col border-r border-line">
     <div className="min-h-0 flex-1 overflow-y-auto p-2">
       <button onClick={today} aria-current={!note ? 'page' : undefined} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[13px] font-medium hover:bg-hover', !note && 'bg-active')}><CalendarDays className="size-4" />Today</button>
+      <button onClick={() => setTagsOpen(true)} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[13px] font-medium text-ink-2 hover:bg-hover"><Hash className="size-4" />Tags</button>
       {pins.some(p => index.has(p)) && <><h2 className={heading}>Pinned</h2>{pins.filter(p => index.has(p)).map(p => row(p, index.get(p)?.title || titleOf(p), true))}</>}
       {recentRows.length > 0 && <><h2 className={heading}>Recent</h2>{recentRows.map(n => row(n.path, n.title))}</>}
       <div className="mt-3 border-t border-line px-2 pt-3">
-        <div className="flex items-center gap-2 text-[12.5px] font-semibold">{folder && <button title="Parent folder" aria-label="Parent folder" onClick={() => setFolder(folderOf(folder))}><ArrowLeft className="size-4" /></button>}<span className="min-w-0 flex-1 break-words">{folder ? folder.replaceAll('/', ' › ') : info.name}</span><span className="tabular text-[11px] font-normal text-ink-3">{current?.count}</span></div>
+        <div className="flex items-center gap-2 text-[12.5px] font-semibold">{folder && <button title="Parent folder" aria-label="Parent folder" onClick={() => setFolder(folderOf(folder))}><ArrowLeft className="size-4" /></button>}<span className="min-w-0 flex-1 break-words">{folder ? folder.replaceAll('/', ' › ') : info.name}</span><span className="tabular text-[11px] font-normal text-ink-3">{current?.count}</span>{tableButton(folder)}</div>
         <label className="my-2 flex items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-ink-3 focus-within:border-link"><Search className="size-3.5 shrink-0" /><input value={query} onChange={e => { setQuery(e.target.value); setLimit(40) }} placeholder="Filter this folder" aria-label="Filter this folder" className="h-7 w-full bg-transparent text-[12px] text-ink outline-none" /></label>
         <label className="mb-2 flex items-center justify-between text-[11.5px] text-ink-3">Sort<select aria-label="Sort notes" value={sort} onChange={e => setSort(e.target.value as NoteSort)} className="max-w-full bg-surface-2 text-ink-2"><option value="name">Name</option><option value="changed">Recently changed</option><option value="links">Most linked</option></select></label>
       </div>
-      {current?.children.filter(f => f.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(f => <button key={f.path} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-ink-2 hover:bg-hover" onClick={() => setFolder(f.path)}><Folder className="size-3.5 shrink-0 text-ink-3" /><span className="min-w-0 flex-1 break-words">{f.name}</span><span className="tabular text-[11px] text-ink-3">{f.count}</span></button>)}
+      {current?.children.filter(f => f.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(f => <div key={f.path} className="flex items-center gap-0.5">
+        <button className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-ink-2 hover:bg-hover" onClick={() => setFolder(f.path)}><Folder className="size-3.5 shrink-0 text-ink-3" /><span className="min-w-0 flex-1 break-words">{f.name}</span><span className="tabular text-[11px] text-ink-3">{f.count}</span></button>
+        {tableButton(f.path)}
+      </div>)}
       {listed.slice(0, limit).map(n => row(n.path, n.title))}
       {query && !listed.length && !current?.children.some(f => f.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) && <p className="p-2 text-[12px] text-ink-3">No matches in this folder.</p>}
       {listed.length > limit && <button className="px-2 py-2 text-[12px] text-link" onClick={() => setLimit(n => n + 40)}>Show more ({listed.length - limit})</button>}
     </div>
-  </nav>
+  </nav>{table !== null && <TableView key={table} folder={table} onClose={() => setTable(null)} />}</>
 }

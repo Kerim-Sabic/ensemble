@@ -16,6 +16,7 @@ import speed from './speed'
 import load from './load'
 import watches from './watches'
 import guard from './guard'
+import fullaccess from './fullaccess'
 import reach from './reach'
 import recall from './recall'
 import inboxui from './inboxui'
@@ -60,6 +61,7 @@ export const CHECKS: [string, Checks][] = [
   ['a light engine', load],
   ['watches and the inbox', watches],
   ['safe unattended runs', guard],
+  ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
   ['watches and inbox in the window', inboxui],

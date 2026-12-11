@@ -64,21 +64,32 @@ export function unassigned(nodes: CortexGraphNode[], report: CortexResortReport 
 }
 
 /** The result in plain words, one sentence per fact. */
-export function resultSentences(report: CortexResortReport, ua: Unassigned | null): string[] {
+export function resultSentences(report: CortexResortReport, ua: Unassigned | null, strong = 0): string[] {
   const out: string[] = []
   out.push(`Placed ${plural(report.placed.total || report.notes, 'note')}.`)
   const had = ua ? ua.before : report.placed.wasUnplaced
   const now = ua ? ua.before - ua.after : report.placed.wasUnplaced
-  if (had > 0) out.push(`${had.toLocaleString()} had no lobe; ${now.toLocaleString()} now ${now === 1 ? 'has' : 'have'} one.`)
-  else out.push('Every note already had a lobe.')
+  if (had > 0) out.push(`${plural(had, 'note')} had no region of their own; ${now.toLocaleString()} now sit${now === 1 ? 's' : ''} in one.`)
+  else out.push('Every note already had its own region.')
   const s = report.suggestions.length
   out.push(s ? `${plural(s, 'better link')} found.` : 'No better links found.')
   const d = report.duplicates.length
   if (d) out.push(`${plural(d, 'note')} look${d === 1 ? 's' : ''} duplicated.`)
   const m = report.missing.length
   if (m) out.push(`${plural(m, 'note')} ${m === 1 ? 'is' : 'are'} linked to but missing.`)
-  if (report.mode === 'words') out.push('The meaning model was not ready, so words in common were used instead.')
+  // With nothing strong enough to add in one click, the panel explains why in its own words (see noStrongText).
+  if (report.mode === 'words' && !(strong === 0 && s > 0)) out.push('Search by meaning was not ready, so links come from words the notes share.')
   return out
+}
+
+/**
+ * Why there is no one-click Apply, and what to do instead. Said only when links were found but none reaches the bar.
+ * Words alone never reach it: with search by meaning off (demo, or its model not downloaded yet) the best a pair can score is lower.
+ */
+export function noStrongText(report: CortexResortReport, open: number, bar: number): string {
+  const n = `${plural(open, 'link')} ${open === 1 ? 'looks' : 'look'} useful, but none is sure enough to add in one click`
+  if (report.mode === 'words') return `${n}. Search by meaning is not ready, so Cortex could only compare shared words. Add the ones you like below, or Rewire again once it is ready.`
+  return `${n} (every one scores under ${Math.round(bar * 100)}%). Add the ones you like one by one below.`
 }
 
 /** Suggestions still open: not accepted, not dismissed, strongest first. */

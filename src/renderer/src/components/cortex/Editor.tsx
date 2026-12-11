@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { Annotation, EditorState, Prec, Transaction } from '@codemirror/state'
 import { EditorView, keymap, type KeyBinding, type ViewUpdate } from '@codemirror/view'
 import { history } from '@codemirror/commands'
+import { SearchQuery, closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel, replaceAll, replaceNext, search, searchPanelOpen, setSearchQuery } from '@codemirror/search'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { FileText } from 'lucide-react'
 import { cn } from '@/lib/util'
@@ -24,6 +25,90 @@ export interface EditorProps {
   asset(ref: string): Promise<string | null> // data URL of an embedded picture, or null
   autoFocus?: boolean
   className?: string
+  /** Hands over the editor's search once it is there (and null when it goes), for the find bar (FindBar.tsx). */
+  onFind?(find: EditorFind | null): void
+}
+
+/** How many matches there are, and which one is selected (1-based; 0 when none is). */
+export interface FindState {
+  count: number
+  index: number
+}
+
+/** The editor's own search (@codemirror/search), driven from outside: the find bar has the fields, the editor the matches. */
+export interface EditorFind {
+  /** Looks for the words and selects the first match at or after the cursor. */
+  query(text: string, o: { caseSensitive: boolean; replace?: string }): FindState
+  next(): FindState
+  previous(): FindState
+  /** Replaces the selected match (or selects the next one first) with the words given to `query`. One Ctrl+Z undoes it. */
+  replace(): FindState
+  replaceAll(): FindState
+  close(): void
+}
+
+const FIND_MOST = 2000
+
+function findState(view: EditorView): FindState {
+  const q = getSearchQuery(view.state)
+  if (!q.search || !q.valid) return { count: 0, index: 0 }
+  const sel = view.state.selection.main
+  let count = 0
+  let index = 0
+  const cursor = q.getCursor(view.state)
+  for (let m = cursor.next(); !m.done && count < FIND_MOST; m = cursor.next()) {
+    count++
+    if (m.value.from === sel.from && m.value.to === sel.to) index = count
+  }
+  return { count, index }
+}
+
+function editorFind(view: EditorView): EditorFind {
+  return {
+    query(text, o) {
+      // The matches are only marked while the search panel is open; ours is an empty one, the fields are in the find bar.
+      if (!searchPanelOpen(view.state)) openSearchPanel(view)
+      view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: text, caseSensitive: o.caseSensitive, literal: true, replace: o.replace ?? '' })) })
+      const q = getSearchQuery(view.state)
+      if (text && q.valid) {
+        // The first match at or after the cursor, or the first of all: typing a longer word stays on the same match.
+        const from = view.state.selection.main.from
+        let first: { from: number; to: number } | null = null
+        let here: { from: number; to: number } | null = null
+        const cursor = q.getCursor(view.state)
+        let seen = 0
+        for (let m = cursor.next(); !m.done && seen < FIND_MOST; m = cursor.next(), seen++) {
+          first ??= m.value
+          if (m.value.from >= from) {
+            here = m.value
+            break
+          }
+        }
+        const pick = here || first
+        if (pick) view.dispatch({ selection: { anchor: pick.from, head: pick.to }, effects: EditorView.scrollIntoView(pick.from, { y: 'center' }) })
+      }
+      return findState(view)
+    },
+    next() {
+      findNext(view)
+      return findState(view)
+    },
+    previous() {
+      findPrevious(view)
+      return findState(view)
+    },
+    replace() {
+      replaceNext(view)
+      return findState(view)
+    },
+    replaceAll() {
+      replaceAll(view)
+      return findState(view)
+    },
+    close() {
+      closeSearchPanel(view)
+    },
+  }
 }
 
 type Suggestion = { title: string; path: string; folder: string }
@@ -266,6 +351,14 @@ export default function Editor(props: EditorProps): JSX.Element {
           markdown({ base: markdownLanguage, extensions: [obsidianSyntax], completeHTMLTags: false }),
           livePreview(loader),
           cortexTheme,
+          // Find and replace: the editor's search with no panel of its own (the bar is drawn by FindBar.tsx).
+          search({
+            createPanel: () => {
+              const dom = document.createElement('div')
+              dom.style.display = 'none'
+              return { dom }
+            },
+          }),
           EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', 'aria-label': 'Note text', 'aria-multiline': 'true' }),
           // Esc that closes the popup stops there, so it does not also leave edit mode in the app.
           Prec.highest(
@@ -353,7 +446,9 @@ export default function Editor(props: EditorProps): JSX.Element {
     viewRef.current = view
     lastValue.current = propsRef.current.value
     if (propsRef.current.autoFocus) view.focus()
+    propsRef.current.onFind?.(editorFind(view))
     return () => {
+      propsRef.current.onFind?.(null)
       window.clearTimeout(timer.current)
       fetchSeq.current++
       popupRef.current = null

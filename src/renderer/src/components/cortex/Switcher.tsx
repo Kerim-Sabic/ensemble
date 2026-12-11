@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from 'radix-ui'
-import { ArrowLeft, CalendarDays, ChevronRight, CornerDownLeft, ExternalLink, FilePlus2, FileText, FolderInput, GitFork, House, LayoutTemplate, Lightbulb, Link2, ListChecks, Network, PenLine, Pin, ScanSearch, TextSearch } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, CalendarDays, ChevronRight, Columns2, CornerDownLeft, ExternalLink, FilePlus2, FileText, FolderInput, GitFork, House, LayoutTemplate, Lightbulb, Link2, ListChecks, Network, PenLine, Pin, Replace, ScanSearch, SquarePlus, TextSearch, X } from 'lucide-react'
 import type { CortexHit, CortexNoteRow } from '@shared/cortex-types'
 import { api, cn } from '@/lib/util'
 import { useStore } from '@/store'
 import { Kbd } from '../ui'
-import { folderOf, useCortex, type SwitcherMode } from './cortexStore'
+import { folderOf, openIn, useCortex, type SwitcherMode } from './cortexStore'
 import { fuzzy, rankByName } from './notesKit'
 import { cleanName, createNote, listTemplates, openToday } from './noteActions'
 import { niceTitle } from './plain'
@@ -111,6 +111,8 @@ export function Switcher() {
   const close = (): void => setSwitcher(null)
   const { open: openNote, setTab, setEdit, togglePin, back, openResort, openDiagnose, showInGraph, setSearch, setImport, today } = useCortex.getState()
 
+  const tabCount = useCortex((s) => s.layout.panes[s.layout.focus]?.tabs.length ?? 1)
+  const split = useCortex((s) => s.layout.panes.length > 1)
   const commands = useMemo<Command[]>(() => {
     const here = notePath
     const name = here ? (here.replace(/\.md$/i, '').split('/').pop() || here) : ''
@@ -126,6 +128,15 @@ export function Switcher() {
       { id: 'graph-note', label: 'Show this note in the graph', icon: <Network />, when: !!here, run: () => { if (here) showInGraph(here) } },
       { id: 'back', label: 'Back to the previous note', kbd: 'Alt ←', icon: <ArrowLeft />, when: useCortex.getState().trail.length > 0, run: back },
       { id: 'obsidian', label: 'Open this note in Obsidian', icon: <ExternalLink />, when: !!here, run: () => { if (here) void api.vaultOpen(here) } },
+      // Tabs, the split view, and find in a note (tabsState.ts, Tabs.tsx, FindBar.tsx).
+      { id: 'tab-new', label: 'Open this note in a new tab', hint: 'Ctrl+click a link or a note does the same', kbd: 'Ctrl T', icon: <SquarePlus />, when: !!here, run: () => { if (here) openNote(here, { where: 'tab' }) } },
+      { id: 'tab-right', label: 'Open this note to the right', hint: 'Two notes side by side; Alt+click a link does the same', kbd: 'Ctrl \\', icon: <Columns2 />, when: !!here, run: () => { if (here) openNote(here, { where: 'right' }) } },
+      { id: 'tab-close', label: 'Close this tab', kbd: 'Ctrl W', icon: <X />, when: !!here || tabCount > 1 || split, run: () => useCortex.getState().closeTab() },
+      { id: 'tab-next', label: 'Go to the next tab', kbd: 'Ctrl Tab', icon: <ArrowLeftRight />, when: tabCount > 1, run: () => useCortex.getState().cycleTab(1) },
+      { id: 'tab-prev', label: 'Go to the tab before', kbd: 'Ctrl Shift Tab', icon: <ArrowLeftRight />, when: tabCount > 1, run: () => useCortex.getState().cycleTab(-1) },
+      { id: 'split-close', label: 'Close the split view', icon: <X />, when: split, run: () => useCortex.getState().closePane(useCortex.getState().layout.focus) },
+      { id: 'find', label: 'Find in this note', kbd: 'Ctrl F', icon: <TextSearch />, when: !!here, run: () => useCortex.getState().setFind('find') },
+      { id: 'replace', label: 'Find and replace in this note', kbd: 'Ctrl H', icon: <Replace />, when: !!here, run: () => useCortex.getState().setFind('replace') },
       { id: 'go-today', label: 'Go to Today', icon: <House />, run: today },
       { id: 'go-review', label: 'Go to Review', icon: <ListChecks />, run: () => setTab('review') },
       { id: 'go-graph', label: 'Go to the graph', icon: <Network />, run: () => setTab('graph') },
@@ -136,7 +147,7 @@ export function Switcher() {
     ]
     return c.filter((x) => x.when !== false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notePath, edit, pinned])
+  }, [notePath, edit, pinned, tabCount, split])
 
   const rows = useMemo<Row[]>(() => {
     if (naming) return []
@@ -203,7 +214,13 @@ export function Switcher() {
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (e.key === 'ArrowDown') (e.preventDefault(), setSel((s) => Math.min(rows.length - 1, s + 1)))
     else if (e.key === 'ArrowUp') (e.preventDefault(), setSel((s) => Math.max(0, s - 1)))
-    else if (e.key === 'Enter') (e.preventDefault(), void run(rows[sel], e.shiftKey))
+    else if (e.key === 'Enter') {
+      e.preventDefault()
+      // Ctrl+Enter opens the note in a new tab, Alt+Enter to the right.
+      if (e.ctrlKey || e.metaKey) openIn('tab')
+      else if (e.altKey) openIn('right')
+      void run(rows[sel], e.shiftKey)
+    }
     else if (e.key === 'Backspace' && !q && (mode !== 'notes' || naming)) {
       e.preventDefault()
       if (naming) setNaming(null)
@@ -301,7 +318,9 @@ export function Switcher() {
           <div className="flex h-10 items-center gap-4 border-t border-line px-4 text-[11.5px] text-ink-3">
             <span className="flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
             <span className="flex items-center gap-1.5"><Kbd>Enter</Kbd> {naming ? 'make it' : mode === 'commands' ? 'run' : mode === 'template' ? 'choose' : 'open'}</span>
+            {mode === 'notes' && !naming && <span className="flex items-center gap-1.5"><Kbd>Ctrl Enter</Kbd> in a new tab</span>}
             {mode === 'notes' && !naming && <span className="flex items-center gap-1.5"><Kbd>Shift Enter</Kbd> new note with this name</span>}
+
             <span className="flex-1" />
             {mode === 'notes' && !naming ? <span><Kbd>&gt;</Kbd> commands</span> : <span><Kbd>⌫</Kbd> back</span>}
           </div>

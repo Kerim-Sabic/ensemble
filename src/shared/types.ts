@@ -170,6 +170,8 @@ export interface Settings {
   notifications: boolean
   /** The daily limits on work nobody is watching (watches, memory reviews). Unset: DEFAULT_CAPS in watches.ts. */
   unattended?: import('./watches').UnattendedCaps
+  /** Even at Full access, ask before the Operator spends money or sends messages in the person's name. Both off unless turned on. */
+  fullAccessAsk?: import('./fullaccess').FullAccessAsk
   sidebarCollapsed: boolean
   /** The Team list in the sidebar is folded to one row of lights. */
   teamCollapsed?: boolean
@@ -1192,6 +1194,8 @@ export interface EnsembleApi extends OperatorBridge {
    * API list prices (src/shared/spend-types.ts). `days` is the last N days or 'all' (the default).
    */
   usageSpend(opts?: import('./spend-types').SpendOptions): Promise<import('./spend-types').SpendReport>
+  /** Steps decided for the user at Full access, newest first: the quiet "Approved for you" list in the Inbox. */
+  approvedForYou(limit?: number): Promise<import('./fullaccess').AutoDecision[]>
   /** The same figures as CSV text: one line per day, account and model in the range. */
   usageSpendCsv(opts?: import('./spend-types').SpendOptions): Promise<string>
   /** Asks where to save that CSV and writes it. Null when the person closed the dialog. */
@@ -1295,6 +1299,8 @@ export interface EnsembleApi extends OperatorBridge {
   cortexDecide(id: string, state: ReviewItem['state'], snoozeDays?: number): Promise<void>
   cortexGraph(opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData>
   cortexActivity(): Promise<CortexActivity[]>
+  /** Tags and property names of every note, read from the library's cached index (no note is read here). Used by the Tags pane. */
+  cortexPropertyIndex(): Promise<import('./cortex-types').CortexPropertyIndexRow[]>
   /** Obsidian's daily-note and template settings for the open library (read only). */
   cortexNoteSettings(): Promise<import('./cortex-types').CortexNoteSettings>
   /** Goes through every note: places it, groups it by topic, finds links and duplicates. Progress arrives on the 'cortex:resort' event. */

@@ -7,6 +7,7 @@ import { cn } from '@/lib/util'
 import { Button, Segmented } from '../ui'
 import { InboxList, markAllDone } from './InboxList'
 import { WatchList } from './WatchList'
+import { ApprovedForYou } from './ApprovedForYou'
 import { groupInbox, inboxCount } from './words'
 import { openWatchEditor, startWatches, useWatches } from './state'
 import { useRepo } from './WatchEditor'
@@ -58,7 +59,14 @@ export function InboxView() {
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[760px] px-6 pt-6 pb-10">{tab === 'inbox' ? <InboxList now={now} /> : <WatchList now={now} cwd={cwd} repo={repo} />}</div>
+        <div className="mx-auto w-full max-w-[760px] px-6 pt-6 pb-10">{tab === 'inbox' ? (
+            <>
+              <InboxList now={now} />
+              <ApprovedForYou />
+            </>
+          ) : (
+            <WatchList now={now} cwd={cwd} repo={repo} />
+          )}</div>
       </div>
     </div>
   )

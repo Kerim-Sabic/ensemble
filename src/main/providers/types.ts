@@ -80,7 +80,11 @@ export type RuntimeEvent =
 
 export interface RuntimeHost {
   emit(ev: RuntimeEvent): void
-  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string }>
+  /**
+   * `auto` is set when nobody was asked: at Full access the step was decided at once by a second
+   * model (src/main/fullaccess.ts). A refusal's reason is then in `note`, written for the agent.
+   */
+  askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }>
   askQuestion(questions: QuestionSpec[], signal: AbortSignal): Promise<Record<string, string> | null>
 }
 

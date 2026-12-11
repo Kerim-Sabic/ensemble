@@ -79,6 +79,11 @@ export interface GuardHost {
   attention(chatId: string, agentId: string, what: string): void
   /** A line for the chat's execution trace. */
   trace(chatId: string, rec: Record<string, unknown>): void
+  /**
+   * At Full access: decides at once what would have waited for the user (src/main/fullaccess.ts).
+   * Without it, Full access asks like every other level.
+   */
+  fullAccess?(step: { chatId: string; agentId: string; tool: string; summary: string; input?: unknown; unattended: boolean }): Promise<{ allow: boolean; message?: string }>
 }
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -377,14 +382,14 @@ export class Guard implements UnattendedGate {
   /** Decides one tool call of an unattended run before it runs. Fails closed: an error here is a refusal. */
   async check(chatId: string, agentId: string, tool: string, input: unknown): Promise<{ allow: boolean; message?: string }> {
     try {
-      return this.decideCall(chatId, agentId, tool, input)
+      return await this.decideCall(chatId, agentId, tool, input)
     } catch (e) {
       this.host.trace(chatId, { t: 'guard', ts: this.now(), agent: agentId, tool, v: 'denied', why: `The guard failed on this call and refused it: ${(e as Error).message}` })
       return { allow: false, message: 'This call could not be checked, so it was not made. Carry on without it and say so in your report.' }
     }
   }
 
-  private decideCall(chatId: string, agentId: string, tool: string, input: unknown): { allow: boolean; message?: string } {
+  private async decideCall(chatId: string, agentId: string, tool: string, input: unknown): Promise<{ allow: boolean; message?: string }> {
     const chat = this.host.chat(chatId)
     if (!chat || !this.unattended(chat)) return { allow: true }
     const run = this.run(chatId)
@@ -396,7 +401,14 @@ export class Guard implements UnattendedGate {
     // A run nobody called begin() for (or one from before this rule) starts untrusted all the same.
     if (!run.untrusted.length) this.mark(chatId, { cls: 'untrusted', summary: '', untrusted: FOLDER_SOURCE })
     const s = sortTool(tool, this.real(input, chat.cwd), this.where(chat, agentId))
-    const d = decide(s, run, this.where(chat, agentId))
+    const level = this.host.fullAccess ? chat.permission : undefined
+    const d = decide(s, run, this.where(chat, agentId), { level })
+    if (d.verdict === 'judge' && this.host.fullAccess) {
+      // Full access: nothing waits for the user. A second model checks the step against the request at once.
+      const r = await this.host.fullAccess({ chatId, agentId, tool, summary: s.summary, input: this.trim(input), unattended: true })
+      if (r.allow) this.mark(chatId, s)
+      return r
+    }
     if (d.verdict === 'allow') {
       // Marked before the content arrives: from here on the run is one that has read it.
       this.mark(chatId, s)

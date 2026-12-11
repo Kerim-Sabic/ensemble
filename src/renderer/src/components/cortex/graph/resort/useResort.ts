@@ -6,7 +6,7 @@ import { plainError, wasStopped } from '../plainError'
 
 export const RESORT_PHASE: Record<CortexResortProgress['phase'], string> = {
   reading: 'Reading your notes',
-  placing: 'Placing them in lobes',
+  placing: 'Placing them in regions',
   linking: 'Finding better links',
   naming: 'Naming the topics',
   done: 'Done',

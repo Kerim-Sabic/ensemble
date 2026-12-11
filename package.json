@@ -1,7 +1,7 @@
 {
   "name": "ensemble",
   "productName": "Ensemble",
-  "version": "5.3.0",
+  "version": "5.4.0",
   "description": "Every AI account you have, working as one team: a lead that plans, agents that build in parallel, and a live map of all of it.",
   "author": "Kerim Sabic",
   "license": "MIT",
@@ -51,6 +51,7 @@
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@fontsource-variable/inter": "^5.3.0",
