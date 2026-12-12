@@ -581,7 +581,10 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
       hub.machine = { free: () => 2 * 1024 ** 3 + 3 * 400 * 1024 ** 2 + 1, total: () => 8 * 1024 ** 3, cores: () => 64 }
       same('with little free memory the Go crazy cap is what fits', [hub.memoryCap(crazy), hub.agentCap(crazy)], [live + 3, Math.max(usual, live + 3)])
       hub.machine = { free: () => 512 * 1024 ** 3, total: () => 1024 * 1024 ** 3, cores: () => 2 }
-      same('with few processor cores the cap is what they carry (6 each)', hub.agentCap(crazy), Math.max(usual, 12))
+      // Other chats can still have live agents when the demo reaches this check.
+      const elsewhere = [...hub.chats.values()].filter((c) => c.id !== crazy.id)
+        .flatMap((c) => c.agents || []).filter((a) => !a.spawned?.gone).length
+      same('two cores supply 12 slots shared across chats', hub.agentCap(crazy), Math.max(usual, 12 - elsewhere))
       hub.machine = { free: () => 512 * 1024 ** 3, total: () => 1024 * 1024 ** 3, cores: () => 128 }
       same('with a huge machine there is no set number, only the safety stop', hub.agentCap(crazy), 200)
       hub.machine = { ...real, free: () => 2 * 1024 ** 3 + 30 * 400 * 1024 ** 2, total: () => 8 * 1024 ** 3, cores: () => 64 }
