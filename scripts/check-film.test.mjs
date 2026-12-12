@@ -47,6 +47,20 @@ test('local film export checks', { skip: process.platform !== 'win32' }, async t
     assert.equal(r.status, 1)
     assert.equal(r.failures.length, 4)
   })
+  await t.test('phone orientation, a single black frame and shifted audio survive export checks', () => {
+    const cut = join(dir, 'Cut with gap.mp4')
+    const phone = join(dir, 'Phone.mp4')
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=2',
+      '-itsoffset', '0.35', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2', '-vf', "drawbox=c=black:t=fill:enable='eq(n,13)'",
+      '-c:v', 'libx264', '-c:a', 'aac', cut])
+    const spin = spawnSync('ffmpeg', ['-v', 'error', '-nostdin', '-display_rotation:v:0', '90', '-i', cut, '-c', 'copy', phone])
+    if (spin.status) execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', cut, '-c', 'copy', '-metadata:s:v:0', 'rotate=90', phone])
+    const r = check(phone, '-Width', '180', '-Height', '320', '-RequireAudio')
+    assert.deepEqual([r.status, r.result, r.width, r.height], [0, 'inspect', 180, 320])
+    assert.ok(r.cues.some(c => c.kind === 'black' && Math.abs(c.at * 24 - 13) < 0.01 && Math.abs(c.duration * 24 - 1) < 0.01))
+    assert.ok(r.audioOffsetSeconds > 0.3 && r.audioOffsetSeconds < 0.4)
+    assert.ok(r.warnings.some(w => w.includes('opening')) && r.warnings.some(w => w.includes('ending')))
+  })
   await t.test('an intentional silent hold needs inspection', () => {
     const r = check(still)
     assert.equal(r.status, 0)

@@ -22,12 +22,16 @@ try {
   $decode = (Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
   if (!$probe -or !$decode) { Stop-Inspection 'FFmpeg and FFprobe must be on PATH.' }
   $inputArgs = @('-protocol_whitelist','file','-format_whitelist','mov,matroska,webm','-i',$file.FullName)
-  $info = & $probe -v error -show_entries 'format=duration:stream=index,codec_type,codec_name,width,height,duration,avg_frame_rate:stream_disposition=attached_pic' -of json @inputArgs
+  $info = & $probe -v error -show_entries 'format=duration:stream=index,codec_type,codec_name,width,height,start_time,duration,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation' -of json @inputArgs
   if ($LASTEXITCODE) { Stop-Inspection 'FFprobe could not read the export.' }
   $meta = $info -join ' ' | ConvertFrom-Json
   $v = $meta.streams | Where-Object { $_.codec_type -eq 'video' -and !$_.disposition.attached_pic } | Select-Object -First 1
   $a = $meta.streams | Where-Object codec_type -eq 'audio' | Select-Object -First 1
   if (!$v -or !$v.width -or !$v.height) { Stop-Inspection 'No playable video stream found.' }
+  # Phone footage often stores a landscape raster with a quarter-turn display matrix.
+  $rotation = [double]($v.side_data_list | Where-Object { $null -ne $_.rotation } | Select-Object -First 1 -ExpandProperty rotation)
+  $viewWidth, $viewHeight = $v.width, $v.height
+  if ([math]::Abs($rotation) % 180 -eq 90) { $viewWidth, $viewHeight = $v.height, $v.width }
   $ratio = $v.avg_frame_rate.Split('/')
   if ($ratio.Length -ne 2 -or [double]$ratio[1] -le 0) { Stop-Inspection 'Unknown frame rate.' }
   $rate = [double]$ratio[0] / [double]$ratio[1]
@@ -35,7 +39,7 @@ try {
   $length = if ($v.duration) { [double]$v.duration } else { [double]$meta.format.duration }
   if ($length -le 0) { Stop-Inspection 'Unknown duration.' }
 
-  $scan = @('-map',"0:$($v.index)",'-vf','scale=min(640\,iw):-2,blackdetect=d=0.35:pix_th=0.04,freezedetect=n=-50dB:d=1.5')
+  $scan = @('-map',"0:$($v.index)",'-vf','scale=min(640\,iw):-2,blackdetect=d=0:pix_th=0.04,freezedetect=n=-50dB:d=1.5')
   if ($a) { $scan += @('-map',"0:$($a.index)",'-af','silencedetect=n=-50dB:d=1,volumedetect') }
   # Windows PowerShell represents native stderr as error records. Inspect the exit
   # status and final progress explicitly. Avoid treating informational lines as errors.
@@ -47,12 +51,14 @@ try {
   $ErrorActionPreference = 'Stop'
   $frames = ($log | Where-Object { $_ -match '^frame=\d+$' } | Select-Object -Last 1) -replace '^frame=', ''
   if ($status -or $log -notcontains 'progress=end' -or [int]$frames -lt 1) { Stop-Inspection 'Video did not decode completely.' }
-  $flags = @()
+  $flags = [Collections.Generic.List[object]]::new()
   $peak = $null
   $mean = $null
   foreach ($line in $log) {
     if ($line -match '(black|freeze|silence)_start:\s*([-0-9.]+)') {
-      $flags += [ordered]@{ kind = $Matches[1]; at = [double]$Matches[2] }
+      $cue = [ordered]@{ kind = $Matches[1]; at = [double]$Matches[2] }
+      if ($line -match 'black_duration:\s*([0-9.]+)') { $cue.duration = [double]$Matches[1] }
+      $flags.Add($cue)
     } elseif ($line -match 'max_volume:\s*([-0-9.]+)') { $peak = [double]$Matches[1] }
     elseif ($line -match 'mean_volume:\s*([-0-9.]+)') { $mean = [double]$Matches[1] }
   }
@@ -62,11 +68,12 @@ try {
   # Keep the timestamps available and require inspection of the source.
   $errors = @($log | Where-Object { $_ -match $decoderError }).Count
   if ($errors) { $warnings += 'Decoder reported errors. Check the source and re-export before delivery.' }
-  if ($Width -and $v.width -ne $Width) { $failures += "Expected width $Width" }
-  if ($Height -and $v.height -ne $Height) { $failures += "Expected height $Height" }
+  if ($Width -and $viewWidth -ne $Width) { $failures += "Expected width $Width" }
+  if ($Height -and $viewHeight -ne $Height) { $failures += "Expected height $Height" }
   if ($Seconds -and [math]::Abs($length - $Seconds) -gt [math]::Max(0.05, 1 / $rate)) { $failures += "Expected $Seconds seconds" }
   if ($Fps -and [math]::Abs($rate - $Fps) -gt 0.01) { $failures += "Expected $Fps fps" }
   if ($RequireAudio -and !$a) { $failures += 'Missing required audio' }
+  $audioOffset = $null
   if ($a) {
     if ($null -eq $peak) { Stop-Inspection 'Could not measure the audio stream.' }
     if ($peak -le -90) {
@@ -74,7 +81,11 @@ try {
       else { $warnings += 'Audio appears silent' }
     }
     if ($peak -ge -0.1) { $warnings += 'Peak near full scale. Listen for distortion.' }
-    if ($a.duration -and $v.duration -and [math]::Abs([double]$a.duration - $length) -gt 0.15) { $warnings += 'Check the ending. Audio and picture lengths differ.' }
+    if ($null -ne $a.start_time -and $null -ne $v.start_time) {
+      $audioOffset = [math]::Round([double]$a.start_time - [double]$v.start_time, 4)
+      if ([math]::Abs($audioOffset) -gt 0.15) { $warnings += 'Check the opening. Audio and picture start at different times.' }
+    }
+    if ($a.duration -and $v.duration -and [math]::Abs([double]$a.duration + [double]$audioOffset - $length) -gt 0.15) { $warnings += 'Check the ending. Audio and picture end at different times.' }
   }
   if ($Sheet) {
     $Sheet = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Sheet)
@@ -88,9 +99,9 @@ try {
   }
   $result = if ($errors) { 'incomplete' } elseif ($failures.Count) { 'failed' } elseif ($flags.Count -or $warnings.Count) { 'inspect' } else { 'technical-pass' }
   [ordered]@{
-    result=$result; width=$v.width; height=$v.height; seconds=$length
+    result=$result; width=$viewWidth; height=$viewHeight; rotation=$rotation; seconds=$length
     averageFps=[math]::Round($rate, 4); frames=[int]$frames; codec=$v.codec_name
-    audio=$a.codec_name; peakDb=$peak; meanDb=$mean
+    audio=$a.codec_name; audioOffsetSeconds=$audioOffset; peakDb=$peak; meanDb=$mean
     failures=$failures; warnings=$warnings; decoderErrors=$errors; cueCount=$flags.Count; sheet=$Sheet
     cues=@($flags | Sort-Object { $_.at } | Select-Object -First 30)
   } | ConvertTo-Json -Depth 4 -Compress

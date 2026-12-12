@@ -34,6 +34,8 @@ Watch the actual export once at normal speed without scrubbing. Then review with
 
 On Windows, if the local checker path is provided below and FFmpeg and FFprobe are installed, run the checker on the final MP4, MOV or WebM. Pass only requirements the brief specifies. Optional flags are -Width, -Height, -Seconds, -Fps and -RequireAudio. Exit 1 means a failed requirement, 2 means inspection could not finish. Inspect flagged holds, near-black intervals and silence in context. Intentional pauses can be good. A technical pass cannot establish taste, readability or sync.
 
+The checker uses the displayed orientation of phone footage. Inspect even a one-frame black gap at a cut by stepping through its neighbors. Check any audio offset against the first and last intended cues. A positive audioOffsetSeconds means the audio stream starts later than the picture. Stream timing alone cannot tell whether a beat lands correctly.
+
 For a visual overview use -Sheet with a new PNG path. Open the 12 sampled frames in reading order. Look for repeating layouts, weak contrast, competing focal points or sudden changes in scale. Verify each concern in motion. A sample can miss a one-frame defect.
 
 Rank issues by impact and timestamp. Fix the highest-impact issue, render the affected shot and compare side by side at the same timestamps. Keep the better version. Recheck the complete final file after the last change. Stop when the brief is satisfied or revisions cease improving it. Report the playable path, editable sources, runtime, dimensions, audio status, checks and any unverified parts. Never imply you watched or heard media you could not inspect.
