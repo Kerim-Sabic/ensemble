@@ -7,7 +7,7 @@ One report over results that `pnpm replay:parity --use-allowance` already saved
     node out/lab57.mjs run1.jsonl run2.jsonl run3.jsonl
     node out/lab57.mjs run1.jsonl run2.jsonl --tasks studio,depot,seats --json lab.json
 
-Give each repeat as its own file. Without `--tasks` the original five tasks are read,
+Give each repeat as its own file. The CLI rejects unreadable or identical inputs and requires a new file for `--json`. Without `--tasks` the original five tasks are read,
 so reports stay comparable with `--report`.
 
 ## What counts

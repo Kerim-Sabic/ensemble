@@ -1,10 +1,7 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import type { Ctx } from './ctx'
 import { labJson, labMarkdown, labReport, readSample, signTest, verdict } from '../replay/lab57/report'
 
-// Intelligence Lab: an offline report over saved paired parity runs. Invented inputs, plus a
-// read-only pass over saved runs when they are on this computer. No model is called.
+// Use invented runs only. The CLI takes explicit paths for real comparisons.
 export default async function checks(c: Ctx): Promise<void> {
   const { check, same } = c
   const ids = ['release', 'proof', 'conversion']
@@ -55,13 +52,9 @@ export default async function checks(c: Ctx): Promise<void> {
   check('answers, paths and prompts in a line never reach the report', ![md, js].some((s) => /Harbor Audio|C:\/Users|confidential|private/.test(s)))
   same('an empty report says there is nothing to compare', /No complete pairs: nothing can be compared\./.test(labMarkdown(labReport([''], ids))), true)
 
-  // ----- read-only: saved runs on this computer, when there are any -----
-  const dir = path.join(process.env.USERPROFILE || process.env.HOME || '', 'ensemble-56-checks')
-  const saved = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^round\d.*\.jsonl$|^parity.*\.jsonl$/.test(f)).sort() : []
-  if (saved.length) {
-    const texts = saved.map((f) => fs.readFileSync(path.join(dir, f), 'utf8'))
-    const all = labReport(texts, ['release', 'proof', 'conversion', 'timeline', 'inventory'])
-    const text = labMarkdown(all)
-    check(`saved runs (${saved.length} files) report without error, with pairs scored and no path printed`, all.pairs.length > 0 && !text.includes(dir) && !/ensemble-56-checks|\.jsonl/.test(text), `${all.pairs.length} pairs`)
-  } else check('no saved runs on this computer: the read-only pass is skipped', true)
+  same('repeating a task selector does not inflate the sample', labReport([autoBetter], ids, [...ids, ...ids]).pairs.length, 6)
+  same('malformed identifiers cannot coerce into valid model names', readSample(line({ id: 'proof', model: ['sonnet'] }), ids), 'a result for proof on an unknown model')
+  check('balanced large samples do not overflow', signTest(1024, 2048)! > 0.99999)
+  check('the tail stays finite above 1024 trials', Math.abs(signTest(1023, 2048)! - 0.98237) < 0.0001)
+  check('an absent requested task is reported', labReport([autoBetter], [...ids, 'extra'], ['extra']).problems.length > 0)
 }

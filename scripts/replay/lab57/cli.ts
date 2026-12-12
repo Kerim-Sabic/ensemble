@@ -2,6 +2,7 @@
 //   node out/lab57.mjs <run.jsonl> [<run.jsonl> ...] [--tasks release,proof] [--json report.json]
 // See README.md in this folder.
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import { allTasks } from '../parity'
 import { labJson, labMarkdown, labReport } from './report'
 
@@ -11,7 +12,13 @@ let tasks: string[] | undefined
 let json: string | undefined
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--tasks') tasks = (args[++i] || '').split(',').map((s) => s.trim()).filter(Boolean)
-  else if (args[i] === '--json') json = args[++i]
+  else if (args[i] === '--json') {
+    json = args[++i]
+    if (!json || json.startsWith('--')) {
+      console.error('Choose a new report file with --json.')
+      process.exit(2)
+    }
+  }
   else files.push(args[i])
 }
 const known = allTasks.map((t) => t.id)
@@ -19,17 +26,31 @@ if (!files.length || (tasks && (!tasks.length || tasks.some((t) => !known.includ
   console.error(`Usage: node out/lab57.mjs <run.jsonl> [...] [--tasks ${known.slice(0, 2).join(',')}] [--json report.json]\nKnown tasks: ${known.join(', ')}`)
   process.exit(2)
 }
-const texts = files.map((f) => {
+const seen = new Set<string>()
+const texts = files.map((f, i) => {
   try {
-    return fs.readFileSync(f, 'utf8')
+    const text = fs.readFileSync(f, 'utf8')
+    const hash = createHash('sha256').update(text.trim().replaceAll('\r\n', '\n')).digest('hex')
+    if (seen.has(hash)) {
+      console.error(`Run ${i + 1} repeats a previous file. Supply each run once.`)
+      process.exit(2)
+    }
+    seen.add(hash)
+    return text
   } catch {
-    // The path itself is not printed: it may be private. The run's number says which one.
-    console.error(`Run ${files.indexOf(f) + 1} could not be read; it is reported as empty.`)
-    return ''
+    console.error(`Run ${i + 1} could not be read.`)
+    process.exit(2)
   }
 })
 // Default scope: the original five tasks, so reports stay comparable; name others with --tasks.
 const scope = tasks || allTasks.slice(0, 5).map((t) => t.id)
 const report = labReport(texts, known, scope)
 console.log(labMarkdown(report))
-if (json) fs.writeFileSync(json, `${JSON.stringify(labJson(report), null, 2)}\n`)
+if (json) {
+  try {
+    fs.writeFileSync(json, `${JSON.stringify(labJson(report), null, 2)}\n`, { flag: 'wx' })
+  } catch {
+    console.error('Could not save the report. Choose a new, writable file.')
+    process.exit(2)
+  }
+}

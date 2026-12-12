@@ -86,11 +86,11 @@ export function readSample(line: string, knownIds: string[]): Sample | string {
     return 'a line that is not JSON'
   }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return 'a line that is not a result'
-  const id = String(o.id ?? '')
-  const model = String(o.model ?? '')
-  const where = `${knownIds.includes(id) ? id : 'an unknown task'} on ${MODELS[model] ? model : 'an unknown model'}`
+  const id = typeof o.id === 'string' ? o.id : ''
+  const model = typeof o.model === 'string' ? o.model : ''
   if (!knownIds.includes(id)) return `a result for an unknown task`
-  if (!MODELS[model]) return `a result for ${id} on an unknown model`
+  if (!Object.hasOwn(MODELS, model)) return `a result for ${id} on an unknown model`
+  const where = `${id} on ${model}`
   if (o.provider !== MODELS[model]) return `${where}: provider does not match the model`
   if (typeof o.auto !== 'boolean' || typeof o.pass !== 'boolean') return `${where}: arm or result missing`
   if (![o.ms, o.tokens, o.output].every(isCount)) return `${where}: time or token counts missing or invalid`
@@ -106,13 +106,18 @@ const looksLikeParity = (text: string): boolean => text.split(/\r?\n/).some((l) 
 export function signTest(k: number, n: number): number | null {
   if (!n) return null
   const lo = Math.min(k, n - k)
-  let tail = 0
-  let c = 1
-  for (let i = 0; i <= lo; i++) {
-    if (i > 0) c = (c * (n - i + 1)) / i
-    tail += c
+  if (lo === Math.floor(n / 2)) return 1
+  if (lo === 0) return 2 ** (1 - n)
+  // Start at the largest probability in the tail, then sum toward zero.
+  let logTerm = -n * Math.LN2
+  for (let i = 1; i <= lo; i++) logTerm += Math.log((n - i + 1) / i)
+  let term = Math.exp(logTerm)
+  let tail = term
+  for (let i = lo; i > 0; i--) {
+    term *= i / (n - i + 1)
+    tail += term
   }
-  return Math.min(1, (2 * tail) / 2 ** n)
+  return Math.min(1, 2 * tail)
 }
 
 function median(xs: number[]): number {
@@ -154,6 +159,7 @@ function cellOf(id: string, model: string, ps: Pair[]): Cell {
  * order given. `ids` limits the tasks (default: every task parity.ts knows).
  */
 export function labReport(files: string[], knownIds: string[], ids: string[] = knownIds): LabReport {
+  ids = [...new Set(ids.filter(id => knownIds.includes(id)))]
   const pairs: Pair[] = []
   const problems: Problem[] = []
   const skipped: number[] = []
@@ -178,6 +184,7 @@ export function labReport(files: string[], knownIds: string[], ids: string[] = k
     }
     for (const [what, n] of bad) problems.push({ run, what: n > 1 ? `${what} (${n} lines), left out` : `${what}, left out` })
     const models = new Set([...bySlot.keys()].map((k) => k.split('|')[0]))
+    if (!models.size) problems.push({ run, what: 'No valid answers for the requested tasks' })
     // The comparison is across providers: a run with one side only says so.
     for (const m of models) if (!models.has(COUNTERPART[m])) problems.push({ run, what: `${m} has no ${COUNTERPART[m]} results in this run, so this run compares one provider only` })
     for (const m of models) {
@@ -262,7 +269,7 @@ export function labMarkdown(r: LabReport): string {
   } else out.push('No complete pairs: nothing can be compared.', '')
   out.push('## Missing or left out', '')
   if (r.problems.length) for (const p of r.problems) out.push(`- run ${p.run}: ${p.what}`)
-  else out.push('- Nothing: every requested task has a complete pair on every model in every run.')
+  else out.push(r.pairs.length ? '- All requested pairs in the scored runs are complete.' : '- No runs were scored.')
   out.push('', 'Sample sizes are small: intervals are Wilson 95%, and "too few pairs to call it" means a two-sided sign test over the pairs where only one arm passed gave p ≥ 0.05. A missing or invalid pair is never counted as a win, a tie or a miss.')
   return out.join('\n')
 }

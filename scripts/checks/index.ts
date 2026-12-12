@@ -21,6 +21,8 @@ import astra57 from './astra57'
 import routing57 from './routing57'
 import film57 from './film57'
 import studio57 from './studio57'
+import activity57 from './activity57'
+import lab57 from './lab57'
 import effortui57 from './effortui57'
 import watches from './watches'
 import guard from './guard'
@@ -74,6 +76,8 @@ export const CHECKS: [string, Checks][] = [
   ['Persistent effort in the account and model menus', effortui57],
   ['Film production, editing and review guidance', film57],
   ['Studio video review and revision drafts', studio57],
+  ['Activity groups and returning to a chat', activity57],
+  ['Intelligence Lab offline paired comparisons', lab57],
   ['routing by measured cost', routing57],
   ['watches and the inbox', watches],
   ['safe unattended runs', guard],

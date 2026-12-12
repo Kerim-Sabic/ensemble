@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowRight, Ban, Check, ChevronRight, CircleAlert, CircleDashed, Coins, ExternalLink, FilePen, FileText, FolderOpen, Gauge, GitBranch, GitMerge, Globe, Pause, RefreshCw, Search, ShieldQuestion } from 'lucide-react'
-import type { Account, AgentPhase, AgentState, ChangedFile, Item, Task } from '@shared/types'
+import type { Account, AgentState, ChangedFile, Item, Task } from '@shared/types'
 import { taskUsageLine } from '@shared/usage-report'
 import { agentKey, focusOf, isBusy, leadOf, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, duration, prettyModel, runLabel, siteOf, until } from '@/lib/util'
@@ -524,28 +524,26 @@ function TasksSection({ chatId }: { chatId: string }) {
   // The agents that wait for the person or stopped, as one string: other changes do not redraw this.
   const agentSig = useLazyStore(
     (s) =>
-      team
-        .map((a) => {
+      JSON.stringify(team.flatMap((a) => {
           const st = s.agents[agentKey(chatId, a.id)]
-          return st?.phase === 'waiting' || st?.phase === 'error' ? [a.id, st.phase, st.activity || '', st.taskId || ''].join('\t') : ''
-        })
-        .filter(Boolean)
-        .join('\n'),
+          return st?.phase === 'waiting' || st?.phase === 'error'
+            ? [{ accountId: a.id, phase: st.phase, activity: st.activity, taskId: st.taskId }]
+            : []
+        })),
     `${chatId}|${team.map((a) => a.id).join()}`,
   )
   // "While you were away": from the last time this chat's panel was looked at to now; stamped again on leaving.
   const [away] = useState(() => {
-    const last = Number(localStorage.getItem(seenKey(chatId)) || 0)
-    return last > 0 ? { from: last, to: Date.now() } : null
+    try {
+      const last = Number(localStorage.getItem(seenKey(chatId)) || 0)
+      return last > 0 ? { from: last, to: Date.now() } : null
+    } catch { return null }
   })
-  useEffect(() => () => localStorage.setItem(seenKey(chatId), String(Date.now())), [chatId])
+  useEffect(() => () => {
+    try { localStorage.setItem(seenKey(chatId), String(Date.now())) } catch { /* Optional local history. */ }
+  }, [chatId])
   const work = useMemo(() => {
-    const agents: AgentNow[] = agentSig
-      ? agentSig.split('\n').map((line) => {
-          const [accountId, phase, activity, taskId] = line.split('\t')
-          return { accountId, phase: phase as AgentPhase, activity: activity || undefined, taskId: taskId || undefined }
-        })
-      : []
+    const agents: AgentNow[] = JSON.parse(agentSig)
     return workOf(tasks, agents, away)
   }, [tasks, agentSig, away])
   const [allActive, setAllActive] = useState(false)
