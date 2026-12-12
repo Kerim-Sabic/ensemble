@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowRight, Ban, Check, ChevronRight, CircleAlert, CircleDashed, Coins, ExternalLink, FilePen, FileText, FolderOpen, Gauge, GitBranch, Globe, Pause, RefreshCw, Search, ShieldQuestion } from 'lucide-react'
+import { ArrowRight, Ban, Check, ChevronRight, CircleAlert, CircleDashed, Coins, ExternalLink, FilePen, FileText, FolderOpen, Gauge, GitBranch, GitMerge, Globe, Pause, RefreshCw, Search, ShieldQuestion } from 'lucide-react'
 import type { Account, AgentState, ChangedFile, Item, Task } from '@shared/types'
 import { taskUsageLine } from '@shared/usage-report'
 import { agentKey, focusOf, isBusy, leadOf, useStore, useTeam } from '@/store'
@@ -19,6 +19,7 @@ import { groupAgents } from './ultra/groups'
 import { GroupRow, usePhases } from './ultra/Team'
 import { began, Done, rendered } from '@/lib/perf'
 import { useLazyStore } from '@/lib/lazy'
+import { awaitsReview, finishedOpen, needLine, seenKey, workLine, workOf, type AgentNow, type Need } from './activity'
 import { deliverables, type Deliverable } from './deliverables'
 import { DeliverablesList } from './DeliverablesList'
 
@@ -127,12 +128,12 @@ const TeamRow = memo(function TeamRow({ chatId, account, lead, focused, nested }
           {lead && <span className="text-[10.5px] text-ink-3">Lead</span>}
           {account.spawned && <span className="min-w-0 truncate text-[10.5px] text-ink-4">{account.role}</span>}
         </span>
-        <span className="block truncate text-[11.5px] leading-[15px]">
+        <span className={cn('block text-[11.5px] leading-[15px]', waiting ? 'break-words' : 'truncate')}>
           {out ? (
             <span className="text-warn">Signed out</span>
           ) : waiting ? (
-            <span className="flex items-center gap-1 font-medium text-warn">
-              <ShieldQuestion className="size-3" /> {st?.activity || 'Needs your OK'}
+            <span className="flex items-start gap-1 font-medium text-warn">
+              <ShieldQuestion className="mt-0.5 size-3 shrink-0" /> <span className="min-w-0">{st?.activity || 'Needs your OK'}</span>
             </span>
           ) : busy ? (
             <span className="shimmer-text">{st?.activity || 'Working'}</span>
@@ -435,15 +436,20 @@ export function TaskStatusIcon({ status, className }: { status: Task['status']; 
   return <Ban className={cn('size-3.5 text-ink-3', className)} />
 }
 
-/** A task whose worktree waits for the person: finished, not merged or discarded yet. */
-export const awaitsReview = (t: Task | undefined): boolean => !!t && t.status === 'done' && t.worktree?.state === 'active'
+// A task whose worktree waits for the person: finished, not merged or discarded yet (kept exported from here too).
+export { awaitsReview }
 
-const TaskLine = memo(function TaskLine({ task }: { task: Task }) {
+const TaskLine = memo(function TaskLine({ task, fresh }: { task: Task; fresh?: boolean }) {
   const to = useStore((s) => s.members[task.to])
   const setModal = useStore((s) => s.setModal)
   const live = task.status === 'running'
   const elapsed = useElapsed(live ? task.startedAt : undefined)
   const took = task.startedAt && task.finishedAt ? task.finishedAt - task.startedAt : 0
+  const timer = live ? (elapsed >= 1000 ? duration(elapsed) : '') : took > 1500 ? duration(took) : ''
+  const wait = task.status === 'queued' && task.parkedUntil ? until(task.parkedUntil) : ''
+  const dependency = task.status === 'queued' && task.waitingOn?.length
+    ? task.waitingFor || (task.waitingOn.length === 1 ? 'another task' : `${task.waitingOn.length} tasks`)
+    : ''
   return (
     <button
       onClick={() => setModal({ kind: 'task', taskId: task.id })}
@@ -453,9 +459,21 @@ const TaskLine = memo(function TaskLine({ task }: { task: Task }) {
       <span className="flex size-4 shrink-0 items-center justify-center">
         <TaskStatusIcon status={task.status} />
       </span>
-      <span className={cn('min-w-0 flex-1 truncate text-[12.5px]', task.status === 'done' || task.status === 'cancelled' ? 'text-ink-2' : 'text-ink')}>{task.title}</span>
+      <span className={cn('min-w-0 flex-1 break-words text-[12.5px] leading-snug', task.status === 'done' || task.status === 'cancelled' ? 'text-ink-2' : 'text-ink')}>
+        {task.title}
+        {wait ? (
+          <span className="block text-[11.5px] text-ink-3">{wait === 'now' ? 'Starting soon' : `Starts in ${wait}`}</span>
+        ) : dependency && (
+          <span className="block text-[11.5px] text-ink-3">After {dependency}</span>
+        )}
+      </span>
       {awaitsReview(task) && <span className="shrink-0 rounded-[6px] bg-hover px-1.5 py-px text-[10.5px] font-medium text-ink-2">Review</span>}
-      <span className="tabular shrink-0 text-[11px] text-ink-4">{live ? (elapsed >= 1000 ? duration(elapsed) : '') : took > 1500 ? duration(took) : task.status === 'queued' && task.waitingOn?.length ? `after ${task.waitingFor || (task.waitingOn.length === 1 ? 'another task' : `${task.waitingOn.length} tasks`)}` : ''}</span>
+      {fresh && (
+        <Tip label="Finished while you were away" side="left">
+          <span aria-label="New since you last looked" className="size-1.5 shrink-0 rounded-full bg-[var(--action)]" />
+        </Tip>
+      )}
+      {timer && <span className="tabular shrink-0 text-[11px] text-ink-3">{timer}</span>}
       <Tip label={[to?.name || 'Teammate', runLabel(task)].filter(Boolean).join(' · ')} side="left">
         <span className="flex">
           <Orb account={to} size={14} live={live} />
@@ -465,47 +483,157 @@ const TaskLine = memo(function TaskLine({ task }: { task: Task }) {
   )
 })
 
+const NEED_ICON: Record<Need['kind'], { icon: typeof CircleAlert; tone: string }> = {
+  approval: { icon: ShieldQuestion, tone: 'text-warn' },
+  failed: { icon: CircleAlert, tone: 'text-bad' },
+  interrupted: { icon: Pause, tone: 'text-warn' },
+  stopped: { icon: CircleAlert, tone: 'text-bad' },
+  review: { icon: GitMerge, tone: 'text-link' },
+}
+
+/** One thing that waits for the person: it opens where they can act on it. */
+const NeedRow = memo(function NeedRow({ need }: { need: Need }) {
+  const who = useStore((s) => s.members[need.accountId])
+  const setModal = useStore((s) => s.setModal)
+  const setFocus = useStore((s) => s.setFocus)
+  const { icon: Icon, tone } = NEED_ICON[need.kind]
+  const name = who?.name || 'A teammate'
+  const title = need.task ? need.task.title : need.kind === 'approval' ? `${name} needs your OK` : name
+  // An approval or a stopped agent is answered in its own transcript; a task opens in full.
+  const open = (): void => (need.task ? setModal({ kind: 'task', taskId: need.task.id }) : setFocus(need.accountId))
+  return (
+    <button onClick={open} style={accentVars(who?.accent)} className="flex w-full items-start gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-hover">
+      <span className="flex size-4 shrink-0 items-center justify-center pt-0.5">
+        <Icon className={cn('size-3.5', tone)} strokeWidth={2} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words text-[12.5px] font-medium text-ink">{title}</span>
+        <span className="block break-words text-[11.5px] leading-snug text-ink-3">{needLine(need, name)}</span>
+      </span>
+      <span className="flex pt-0.5">
+        <Orb account={who} size={14} />
+      </span>
+    </button>
+  )
+})
+
+const Heading = ({ children, count, tone }: { children: ReactNode; count: number; tone?: string }) => (
+  <h4 className={cn('flex items-center justify-between px-2 pt-2 pb-0.5 text-[10.5px] font-medium tracking-[0.04em] uppercase', tone || 'text-ink-4')}>
+    {children}
+    <span className="tabular tracking-normal">{count}</span>
+  </h4>
+)
+
+/**
+ * The chat's work as someone coming back wants it: what needs them (approvals, unfinished or stopped
+ * work, reviews), what is under way, and what finished, folded while something else is going on, with
+ * what finished while they were away marked. All from the real tasks and agents; nothing estimated.
+ */
 function TasksSection({ chatId }: { chatId: string }) {
   const tasks = useLazyStore((s) => s.tasks[chatId] ?? NO_TASKS, chatId)
-  const [all, setAll] = useState(false)
-  const [issuesOnly, setIssuesOnly] = useState(false)
-  const { ordered, issues, done, active } = useMemo(() => {
-    const live = tasks.filter((t) => t.status === 'running' || t.status === 'queued')
-    const problems = tasks.filter((t) => t.status === 'failed' || t.status === 'interrupted').reverse()
-    const closed = tasks.filter((t) => t.status === 'done' || t.status === 'cancelled').reverse()
-    return { ordered: [...live, ...problems, ...closed], issues: problems, done: closed.filter((t) => t.status === 'done').length, active: live.length }
-  }, [tasks])
-  if (!tasks.length) return null
-  const filtered = issuesOnly && issues.length > 0
-  const list = filtered ? issues : ordered
-  const shown = all ? list : list.slice(0, 6)
-  const stopped = tasks.length - done - active - issues.length
+  const team = useTeam()
+  // The agents that wait for the person or stopped, as one string: other changes do not redraw this.
+  const agentSig = useLazyStore(
+    (s) =>
+      JSON.stringify(team.flatMap((a) => {
+          const st = s.agents[agentKey(chatId, a.id)]
+          return st?.phase === 'waiting' || st?.phase === 'error'
+            ? [{ accountId: a.id, phase: st.phase, activity: st.activity, taskId: st.taskId }]
+            : []
+        })),
+    `${chatId}|${team.map((a) => a.id).join()}`,
+  )
+  // "While you were away": from the last time this chat's panel was looked at to now; stamped again on leaving.
+  const [away] = useState(() => {
+    try {
+      const last = Number(localStorage.getItem(seenKey(chatId)) || 0)
+      return last > 0 ? { from: last, to: Date.now() } : null
+    } catch { return null }
+  })
+  useEffect(() => () => {
+    try { localStorage.setItem(seenKey(chatId), String(Date.now())) } catch { /* Optional local history. */ }
+  }, [chatId])
+  const work = useMemo(() => {
+    const agents: AgentNow[] = JSON.parse(agentSig)
+    return workOf(tasks, agents, away)
+  }, [tasks, agentSig, away])
+  const [allActive, setAllActive] = useState(false)
+  const [allDone, setAllDone] = useState(false)
+  const [doneOpen, setDoneOpen] = useState<boolean | null>(null)
+  if (!work.total && !work.needs.length) return null
+  const showDone = doneOpen ?? finishedOpen(work)
+  const active = allActive ? work.active : work.active.slice(0, 6)
+  const finished = allDone ? work.finished : work.finished.slice(0, 6)
+  const issues = work.needs.filter((n) => n.kind === 'failed' || n.kind === 'interrupted').length
   return (
-    <Section title="Tasks" right={<span className="tabular pr-1 text-[11.5px] text-ink-2">{done} of {tasks.length} done</span>}>
-      <div className="mb-2 flex h-1 overflow-hidden rounded-full bg-active" aria-hidden>
-        <span className="bg-ok" style={{ width: `${100 * done / tasks.length}%` }} />
-        <span className="bg-link" style={{ width: `${100 * active / tasks.length}%` }} />
-        <span className="bg-bad" style={{ width: `${100 * issues.length / tasks.length}%` }} />
-      </div>
-      <div className="mb-1 flex flex-wrap items-center gap-x-3 text-[11.5px] text-ink-2">
-        {active > 0 && <span>{active} active</span>}
-        {stopped > 0 && <span>{stopped} cancelled</span>}
-        {issues.length > 0 && (
-          <button aria-pressed={filtered} className="py-1 text-bad hover:underline" onClick={() => { setIssuesOnly(!filtered); setAll(false) }}>
-            {filtered ? 'Show all tasks' : `View ${issues.length} unfinished`}
-          </button>
+    <Section title="Work" right={<span className="tabular truncate pr-1 text-[11.5px] text-ink-2">{workLine(work)}</span>}>
+      {work.total > 0 && (
+        <div className="mb-1 flex h-1 overflow-hidden rounded-full bg-active" aria-hidden>
+          <span className="bg-ok" style={{ width: `${(100 * work.done) / work.total}%` }} />
+          <span className="bg-link" style={{ width: `${(100 * work.active.length) / work.total}%` }} />
+          <span className="bg-bad" style={{ width: `${(100 * issues) / work.total}%` }} />
+        </div>
+      )}
+      <div className="-mx-2">
+        {work.needs.length > 0 && (
+          <section aria-label="Needs you">
+            <Heading count={work.needs.length} tone="text-warn">
+              Needs you
+            </Heading>
+            <div className="space-y-px">
+              {work.needs.map((n) => (
+                <NeedRow key={`${n.kind}:${n.task?.id || n.accountId}`} need={n} />
+              ))}
+            </div>
+          </section>
+        )}
+        {work.active.length > 0 && (
+          <section aria-label="Under way">
+            <Heading count={work.active.length}>Under way</Heading>
+            <div className="space-y-px">
+              {active.map((t) => (
+                <TaskLine key={t.id} task={t} />
+              ))}
+            </div>
+            {work.active.length > 6 && (
+              <button onClick={() => setAllActive((a) => !a)} className="ml-2 py-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
+                {allActive ? 'Show fewer' : `Show all ${work.active.length}`}
+              </button>
+            )}
+          </section>
+        )}
+        {work.finished.length > 0 && (
+          <section aria-label="Finished">
+            <button
+              aria-expanded={showDone}
+              onClick={() => setDoneOpen(!showDone)}
+              className="flex w-full items-center gap-1 rounded-[8px] px-2 pt-2 pb-0.5 text-left text-[10.5px] font-medium tracking-[0.04em] text-ink-4 uppercase hover:text-ink-2"
+            >
+              <ChevronRight className={cn('size-3 shrink-0 transition-transform duration-200', showDone && 'rotate-90')} />
+              <span className="flex-1">Finished</span>
+              {work.fresh.size > 0 && <span className="tracking-normal text-[var(--action)] normal-case">{work.fresh.size} while you were away</span>}
+              <span className="tabular ml-1.5 tracking-normal">
+                {work.done}
+                {work.cancelled > 0 && ` + ${work.cancelled} cancelled`}
+              </span>
+            </button>
+            {showDone && (
+              <>
+                <div className="space-y-px">
+                  {finished.map((t) => (
+                    <TaskLine key={t.id} task={t} fresh={work.fresh.has(t.id)} />
+                  ))}
+                </div>
+                {work.finished.length > 6 && (
+                  <button onClick={() => setAllDone((a) => !a)} className="ml-2 py-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
+                    {allDone ? 'Show fewer' : `Show all ${work.finished.length}`}
+                  </button>
+                )}
+              </>
+            )}
+          </section>
         )}
       </div>
-      <div className="-mx-2 space-y-px">
-        {shown.map((t) => (
-          <TaskLine key={t.id} task={t} />
-        ))}
-      </div>
-      {list.length > 6 && (
-        <button onClick={() => setAll((a) => !a)} className="mt-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
-          {all ? 'Show fewer' : `Show all ${list.length}`}
-        </button>
-      )}
     </Section>
   )
 }

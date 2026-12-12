@@ -8,6 +8,7 @@ import { Button, IconButton, Spinner } from './ui'
 import { Orb } from './Orb'
 import { Logo } from './Sidebar'
 import { SignInPanel } from './Accounts'
+import './onboarding.css'
 
 /**
  * First run, in two screens: connect an AI account (installing Claude Code if it is missing), then
@@ -24,7 +25,6 @@ const PROVIDERS: Record<Provider, { name: string; blurb: string; accent: 'clay' 
   chatgpt: { name: 'ChatGPT', blurb: 'Plans, builds and checks the work too, and draws images. Uses your ChatGPT plan.', accent: 'green' },
 }
 
-
 const keyOf = (c: AccountCandidate): string => `${c.provider}:${c.configDir || ''}`
 
 export function Onboarding() {
@@ -36,42 +36,48 @@ export function Onboarding() {
 
   const index = step === 'connect' ? 0 : 1
   return (
-    <div className="fixed inset-0 z-40 flex justify-center overflow-y-auto bg-window">
+    <div className="onb fixed inset-0 z-40 flex items-start justify-center overflow-y-auto">
+      <div className="onb-glow" aria-hidden />
       <div className="drag absolute inset-x-0 top-0 h-11" />
-      <div className="w-[560px] max-w-[92vw] animate-rise py-12">
-        <div className="mb-8 flex items-center justify-center gap-3">
-          <Logo size={26} />
-          <div className="flex items-center gap-1.5" aria-label={`Step ${index + 1} of 2`}>
-            {[0, 1].map((i) => (
-              <span key={i} className={cn('h-1.5 rounded-full transition-all duration-300', i === index ? 'w-6 bg-ink' : i < index ? 'w-1.5 bg-ink-3' : 'w-1.5 bg-line-2')} />
-            ))}
-          </div>
+      <main className="relative w-[540px] max-w-[92vw] animate-rise pt-[clamp(40px,8vh,88px)] pb-12">
+        <div className="mb-7 flex flex-col items-center gap-2.5">
+          <span className="onb-mark">
+            <Logo size={52} />
+          </span>
+          <span className="onb-word">Ensemble</span>
         </div>
-        {step === 'connect' && <ConnectStep status={status} onStatus={setStatus} onNext={() => setStep('task')} />}
-        {step === 'task' && <TaskStep status={status} onBack={() => setStep('connect')} />}
-      </div>
+        {step === 'connect' && <ConnectStep status={status} onStatus={setStatus} onNext={() => setStep('task')} step={index} />}
+        {step === 'task' && <TaskStep status={status} onBack={() => setStep('connect')} step={index} />}
+      </main>
     </div>
   )
 }
 
-function Heading({ title, children }: { title: string; children: ReactNode }) {
+function Heading({ title, step, children }: { title: string; step: number; children: ReactNode }) {
   return (
     <div className="text-center">
-      <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.03em]">{title}</h1>
-      <p className="mx-auto mt-2.5 max-w-[440px] text-[14px] leading-relaxed text-ink-2">{children}</p>
+      <h1>{title}</h1>
+      <p className="onb-lede mx-auto mt-2.5 max-w-[430px]">{children}</p>
+      <div className="onb-steps mt-4" aria-label={`Step ${step + 1} of 2`}>
+        <i data-on={step === 0} />
+        <i data-on={step === 1} />
+        <span className="ml-1">Step {step + 1} of 2</span>
+      </div>
     </div>
   )
 }
 
 // ───────────── 1. accounts ─────────────
 
-function ConnectStep({ status, onStatus, onNext }: { status: SetupStatus | null; onStatus(s: SetupStatus): void; onNext(): void }) {
+function ConnectStep({ status, onStatus, onNext, step }: { status: SetupStatus | null; onStatus(s: SetupStatus): void; onNext(): void; step: number }) {
   const run = useStore((s) => s.run)
   const accounts = useStore((s) => s.accounts)
   const statuses = useStore((s) => s.statuses)
   const [found, setFound] = useState<AccountCandidate[] | null>(null)
+  const [lookFailed, setLookFailed] = useState(false)
   const [picked, setPicked] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
+  const [failedAdds, setFailedAdds] = useState<string[]>([])
 
   useEffect(() => {
     void api.discoverAccounts().then(
@@ -79,7 +85,11 @@ function ConnectStep({ status, onStatus, onNext }: { status: SetupStatus | null;
         setFound(list)
         setPicked(Object.fromEntries(list.filter((c) => c.signedIn).map((c) => [keyOf(c), true])))
       },
-      () => setFound([]),
+      () => {
+        // Looking for accounts already on this computer is a shortcut, not a requirement: say so and go on.
+        setLookFailed(true)
+        setFound([])
+      },
     )
   }, [])
 
@@ -90,7 +100,15 @@ function ConnectStep({ status, onStatus, onNext }: { status: SetupStatus | null;
   const vaultPath = useStore((s) => s.settings.vaultPath)
   const next = async (): Promise<void> => {
     setBusy(true)
-    for (const c of chosen) await run(api.addAccount({ name: c.suggestedName, provider: c.provider, configDir: c.configDir }))
+    setFailedAdds([])
+    const failed: string[] = []
+    for (const c of chosen) if (!(await run(api.addAccount({ name: c.suggestedName, provider: c.provider, configDir: c.configDir })))) failed.push(c.suggestedName)
+    // Nothing on the team after all: stay here and say which ones did not come in, rather than go on with none.
+    if (failed.length && failed.length === chosen.length && !ready.length) {
+      setFailedAdds(failed)
+      setBusy(false)
+      return
+    }
     // The memory no longer asks: keep the one already chosen, or make one quietly. Settings changes it.
     if (!vaultPath) void run(api.createVault())
     setBusy(false)
@@ -99,8 +117,10 @@ function ConnectStep({ status, onStatus, onNext }: { status: SetupStatus | null;
 
   return (
     <>
-      <Heading title="Connect your AI">Sign in with the Claude or ChatGPT plan you already have. No API keys, nothing to configure. One account is enough; more make the team faster.</Heading>
-      <div className="mt-8 space-y-3">
+      <Heading title="Connect your AI" step={step}>
+        Choose a Claude or ChatGPT account to get started. You can add more teammates later.
+      </Heading>
+      <div className="mt-8 space-y-2.5">
         {(['claude', 'chatgpt'] as Provider[]).map((p) => (
           <ProviderCard
             key={p}
@@ -114,12 +134,23 @@ function ConnectStep({ status, onStatus, onNext }: { status: SetupStatus | null;
           />
         ))}
       </div>
-      <div className="mt-7 flex flex-col items-center gap-2.5">
-        <Button variant="primary" size="lg" className="w-[240px]" disabled={busy || count === 0} onClick={() => void next()}>
+      {lookFailed && <p className="onb-quiet mt-3 text-center">Ensemble could not check for accounts already signed in on this computer. Signing in below still works.</p>}
+      {failedAdds.length > 0 && (
+        <div role="alert" className="mt-3 flex items-start gap-2 rounded-[11px] bg-bad-soft px-3 py-2.5 text-[12.5px] text-bad">
+          <CircleAlert className="mt-px size-4 shrink-0" />
+          <span>
+            {failedAdds.join(' and ')} could not be added. Try again, or sign in with the button on {failedAdds.length === 1 ? 'its card' : 'their cards'}.
+          </span>
+        </div>
+      )}
+      <div className="onb-next mt-7 flex flex-col items-center gap-2.5">
+        <Button variant="primary" size="lg" className="w-[260px]" disabled={busy || count === 0} onClick={() => void next()}>
           {busy ? <Spinner className="text-inverse" /> : null}
           Continue <ArrowRight className="size-4" />
         </Button>
-        <p className="text-[12px] text-ink-3">{count === 0 ? 'Connect at least one account to continue.' : `${count} ${count === 1 ? 'account' : 'accounts'} on your team.`}</p>
+        <p className="onb-quiet" aria-live="polite">
+          {count === 0 ? 'Connect at least one account to continue.' : `${count} ${count === 1 ? 'account' : 'accounts'} on your team.`}
+        </p>
       </div>
       <TryDemo />
     </>
@@ -129,19 +160,22 @@ function ConnectStep({ status, onStatus, onNext }: { status: SetupStatus | null;
 /** The second way in: watch a scripted team work before signing in to anything. */
 function TryDemo() {
   const [going, setGoing] = useState(false)
+  const [failed, setFailed] = useState(false)
   return (
-    <div className="mt-7 flex items-center gap-3 rounded-[14px] border border-line px-4 py-3">
-      <Sparkles className="size-4 shrink-0 text-accent" />
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold text-ink">See it work first</div>
-        <div className="text-[12px] text-ink-3">A scripted team: no account, no allowance, nothing sent anywhere.</div>
-      </div>
+    <div className="mt-8 flex items-center justify-center gap-2 border-t border-line pt-5 text-center">
+      <Sparkles className="size-3.5 shrink-0 text-ink-3" />
+      <span className="onb-quiet">{failed ? 'The demo could not start. Try again.' : 'Want to see it work first? A scripted team, nothing sent anywhere.'}</span>
       <Button
         size="sm"
+        variant="ghost"
         disabled={going}
         onClick={() => {
           setGoing(true)
-          void api.switchDemo(true).catch(() => setGoing(false))
+          setFailed(false)
+          void api.switchDemo(true).catch(() => {
+            setGoing(false)
+            setFailed(true)
+          })
         }}
       >
         {going ? <Spinner /> : null}
@@ -177,12 +211,15 @@ function ProviderCard({
   const setup = useStore((s) => s.setup)
   const [signing, setSigning] = useState<string | null>(null)
   const [installing, setInstalling] = useState(false)
+  const [problem, setProblem] = useState('')
 
   const mine = accounts.filter((a) => a.provider === provider)
   const connected = mine.filter((a) => statuses[a.id]?.state === 'ready')
   const signingAccount = signing ? accounts.find((a) => a.id === signing) : undefined
   const login = signing ? logins[signing] : undefined
   const needsInstall = provider === 'claude' && status !== null && !status.claude
+  const pickedHere = !!(found && found.some((c) => picked[keyOf(c)]))
+  const on = connected.length > 0 || pickedHere
 
   // A finished sign-in folds back into the connected list.
   useEffect(() => {
@@ -190,11 +227,12 @@ function ProviderCard({
   }, [signing, login?.state])
 
   const connect = async (): Promise<void> => {
+    setProblem('')
     if (needsInstall) {
       setInstalling(true)
       const ok = await api.installClaude().catch(() => false)
       setInstalling(false)
-      onStatus(await api.setupStatus())
+      onStatus(await api.setupStatus().catch(() => status as SetupStatus))
       if (!ok) return
     }
     // Prefer the provider's usual folder (~/.claude, ~/.codex), so the account is the same one its own app uses.
@@ -210,48 +248,57 @@ function ProviderCard({
         ),
       )
     }
-    if (!account) return
+    if (!account) {
+      setProblem(`${meta.name} could not be set up for sign-in. Try again in a moment.`)
+      return
+    }
     await run(api.login(account.id))
     setSigning(account.id)
   }
 
   const showInstall = installing || (needsInstall && setup && setup.stage !== 'done')
   return (
-    <div className="rounded-[18px] bg-surface p-4 shadow-float">
+    <section aria-label={meta.name} className="onb-card p-4" data-on={on}>
       <div className="flex items-start gap-3.5">
-        <Orb account={{ accent: meta.accent }} size={34} />
+        <Orb account={{ accent: meta.accent }} size={32} />
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold">{meta.name}</div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[15px] font-semibold tracking-[-0.01em]">{meta.name}</span>
+            <span className="onb-status" data-on={on}>
+              {connected.length ? `${connected.length > 1 ? `${connected.length} accounts` : 'Connected'}` : pickedHere ? 'Ready to add' : 'Not connected'}
+            </span>
+          </div>
           <div className="mt-0.5 text-[12.5px] leading-snug text-ink-3">{meta.blurb}</div>
         </div>
       </div>
 
       {(connected.length > 0 || (found && found.length > 0)) && (
-        <div className="mt-3 space-y-1">
+        <div className="mt-3 space-y-0.5 pl-[46px]">
           {connected.map((a) => (
-            <div key={a.id} className="flex items-center gap-3 rounded-[11px] bg-ok-soft/60 px-3 py-2">
-              <span className="flex size-[18px] items-center justify-center rounded-full bg-ok text-inverse">
-                <Check className="size-3" strokeWidth={3} />
+            <div key={a.id} className="flex items-center gap-2.5 py-1.5">
+              <span className="flex size-[16px] items-center justify-center rounded-full bg-ok text-inverse">
+                <Check className="size-2.5" strokeWidth={3.5} />
               </span>
               <span className="min-w-0 flex-1 truncate text-[13px]">
                 <span className="font-medium">{a.name}</span>
-                <span className="text-ink-3">{statuses[a.id]?.email ? ` · ${statuses[a.id]?.email}` : ''} · connected</span>
+                <span className="text-ink-3">{statuses[a.id]?.email ? ` · ${statuses[a.id]?.email}` : ''}</span>
               </span>
             </div>
           ))}
+          {found && found.length > 0 && <div className="pt-1 pb-0.5 text-[11.5px] text-ink-3">Already signed in on this computer</div>}
           {found?.map((c) => {
             const k = keyOf(c)
-            const on = !!picked[k]
+            const isOn = !!picked[k]
             return (
-              <button key={k} role="checkbox" aria-checked={on} onClick={() => onPick(k)} className="flex w-full items-center gap-3 rounded-[11px] px-3 py-2 text-left hover:bg-hover">
-                <span className={cn('flex size-[18px] shrink-0 items-center justify-center rounded-[6px] border transition-colors', on ? 'border-ink bg-ink text-inverse' : 'border-ink-4')}>
-                  {on && <Check className="size-3" strokeWidth={3} />}
+              <button key={k} role="checkbox" aria-checked={isOn} aria-label={`Add ${c.suggestedName}${c.email ? `, ${c.email}` : ''}, already signed in on this computer`} onClick={() => onPick(k)} className="-ml-2 flex w-[calc(100%+8px)] items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left hover:bg-hover focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
+                <span className={cn('flex size-[16px] shrink-0 items-center justify-center rounded-[5px] border transition-colors', isOn ? 'border-ink bg-ink text-inverse' : 'border-ink-4')}>
+                  {isOn && <Check className="size-2.5" strokeWidth={3.5} />}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[13px]">
                   <span className="font-medium">{c.suggestedName}</span>
                   <span className="text-ink-3">
                     {c.email ? ` · ${c.email}` : ''}
-                    {c.plan ? ` · ${c.plan}` : ''} · already signed in on this computer
+                    {c.plan ? ` · ${c.plan}` : ''}
                   </span>
                 </span>
               </button>
@@ -261,7 +308,7 @@ function ProviderCard({
       )}
 
       {signingAccount && login?.state !== 'success' ? (
-        <div className="mt-3 rounded-[14px] bg-surface-2">
+        <div className="mt-3 rounded-[12px] bg-surface-2">
           <SignInPanel account={signingAccount} />
           {(login?.state === 'failed' || login?.state === 'cancelled') && (
             <div className="-mt-3 pb-4 text-center">
@@ -274,29 +321,35 @@ function ProviderCard({
       ) : showInstall ? (
         <InstallProgress />
       ) : (
-        <div className="mt-3.5">
-          {connected.length === 0 && !(found && found.some((c) => picked[keyOf(c)])) ? (
+        <div className="mt-3.5 pl-[46px]">
+          {connected.length === 0 && !pickedHere ? (
             <>
               {setup?.stage === 'failed' && provider === 'claude' && (
-                <div className="mb-3 flex items-start gap-2 rounded-[11px] bg-bad-soft px-3 py-2.5 text-[12.5px] text-bad">
+                <div role="alert" className="mb-3 flex items-start gap-2 rounded-[10px] bg-bad-soft px-3 py-2.5 text-[12.5px] text-bad">
                   <CircleAlert className="mt-px size-4 shrink-0" />
-                  <span className="selectable">{setup.message}</span>
+                  <span className="selectable">{setup.message || 'Claude Code could not be set up.'} Check the connection and try again.</span>
                 </div>
               )}
-              <Button variant="primary" className="w-full" disabled={status === null || found === null} onClick={() => void connect()}>
-                {needsInstall ? <Download className="size-4" /> : null}
+              {problem && (
+                <div role="alert" className="mb-3 flex items-start gap-2 rounded-[10px] bg-bad-soft px-3 py-2.5 text-[12.5px] text-bad">
+                  <CircleAlert className="mt-px size-4 shrink-0" />
+                  <span>{problem}</span>
+                </div>
+              )}
+              <Button variant="secondary" className="w-full" disabled={status === null || found === null} onClick={() => void connect()}>
+                {status === null || found === null ? <Spinner /> : needsInstall ? <Download className="size-4" /> : null}
                 {needsInstall ? (setup?.stage === 'failed' ? 'Try again' : `Set up ${meta.name} and sign in`) : `Sign in with ${meta.name}`}
               </Button>
-              {needsInstall && <p className="mt-2 text-center text-[11.5px] leading-relaxed text-ink-3">Ensemble downloads Claude Code from Anthropic (about 350 MB) and installs it for you. It takes a few minutes.</p>}
+              {needsInstall && <p className="onb-quiet mt-2 text-center">Ensemble downloads Claude Code from Anthropic (about 350 MB) and installs it for you. It takes a few minutes.</p>}
             </>
           ) : (
-            <button onClick={() => (connected.length ? setModal({ kind: 'add-account' }) : void connect())} className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-3 hover:text-ink">
+            <button onClick={() => (connected.length ? setModal({ kind: 'add-account' }) : void connect())} className="flex items-center gap-1.5 rounded-[7px] text-[12.5px] font-medium text-ink-3 hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
               <Plus className="size-3.5" /> Add another {meta.name} account
             </button>
           )}
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -304,13 +357,13 @@ function InstallProgress() {
   const setup = useStore((s) => s.setup)
   const pct = setup?.stage === 'download' ? setup.pct || 0 : setup?.stage === 'install' || setup?.stage === 'done' ? 100 : 0
   return (
-    <div className="mt-3.5 rounded-[12px] bg-surface-2 px-3.5 py-3">
+    <div className="mt-3.5 rounded-[12px] bg-surface-2 px-3.5 py-3" role="status">
       <div className="flex items-center gap-2 text-[12.5px]">
         <Spinner />
         <span className="flex-1">{setup?.stage === 'install' || setup?.stage === 'done' ? 'Setting up Claude Code…' : 'Downloading Claude Code…'}</span>
         {setup?.stage === 'download' && <span className="tabular text-ink-3">{pct}%</span>}
       </div>
-      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-line">
+      <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-line">
         <div className="h-full rounded-full bg-ink transition-[width] duration-300" style={{ width: `${pct}%` }} />
       </div>
     </div>
@@ -333,7 +386,7 @@ const placeOf = (p: string): string => {
  * starts. Never the home folder, a personal folder itself or a drive root. The three tasks offered
  * fit that folder: about the project when it is code, ones that need no files when it is empty.
  */
-function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): void }) {
+function TaskStep({ status, onBack, step }: { status: SetupStatus | null; onBack(): void; step: number }) {
   const run = useStore((s) => s.run)
   const accounts = useStore((s) => s.accounts)
   const vault = useStore((s) => s.vault)
@@ -353,8 +406,11 @@ function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): vo
   const chosen = startFolder(draftCwd, home)
 
   useEffect(() => {
+    // Screenshot runs in the demo may hand in invented recent projects, so no real project name is captured.
+    const fake = demo ? (window as unknown as { __demoFolders?: FirstFolders }).__demoFolders : undefined
+    if (fake) return setFolders(fake)
     void api.firstFolders().then(setFolders, () => setFolders({ app: '', recent: [] }))
-  }, [])
+  }, [demo])
   useEffect(() => {
     let live = true
     setProbe(null)
@@ -387,7 +443,13 @@ function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): vo
       delete w.__pickFolder
     }
   })
-  const pick = async (): Promise<void> => choose(await api.pickFolder())
+  const pick = async (): Promise<void> => {
+    try {
+      choose(await api.pickFolder())
+    } catch {
+      setRefused('The folder picker did not open. Try again.')
+    }
+  }
 
   const start = async (task?: FirstTask): Promise<void> => {
     setBusy(task?.title || 'empty')
@@ -406,16 +468,17 @@ function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): vo
   const helpers = team.filter((a) => a.id !== lead?.id)
   const recent = (folders?.recent || []).filter((r) => r.path !== chosen).slice(0, 4)
   const appPlace = folders?.app ? placeOf(folders.app) : 'Ensemble in Documents'
+  const gone = !!(chosen && probe?.missing)
 
   return (
     <>
-      <Heading title="Start with one real task">
+      <Heading title="Start with one real task" step={step}>
         Pick one and {lead?.name || 'your lead'} starts on it now{helpers.length ? `, with ${andList(helpers.map((a) => a.name))} on the team` : ''}. You can watch it work and steer it as it goes.
       </Heading>
 
-      <div className="mt-7 rounded-[16px] bg-surface p-4 shadow-card">
+      <section aria-label="Where the team works" className="onb-card mt-8 p-4">
         <div className="flex items-center gap-3">
-          <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-[10px]', chosen ? 'bg-ok-soft text-ok' : 'bg-surface-2 text-ink-2')}>
+          <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-[10px]', chosen && !gone ? 'bg-ok-soft text-ok' : 'bg-surface-2 text-ink-2')}>
             {chosen && probe?.git ? <FolderGit2 className="size-[18px]" /> : <FolderOpen className="size-[18px]" />}
           </span>
           <div className="min-w-0 flex-1">
@@ -424,17 +487,21 @@ function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): vo
                 <div className="truncate text-[14px] font-semibold" title={chosen}>
                   {probe?.name || placeOf(chosen)}
                 </div>
-                <div className="truncate text-[12.5px] text-ink-3" title={chosen}>
-                  {[kind?.code ? `${kind.kind ? `${kind.kind} project` : 'Code project'}` : probe && !probe.missing ? (probe.entries.length ? 'Folder' : 'Empty folder') : null, probe?.git ? 'git' : null, tildify(chosen, home)]
-                    .filter(Boolean)
-                    .join(' · ')}
+                <div className={cn('truncate text-[12.5px]', gone ? 'text-warn' : 'text-ink-3')} title={chosen}>
+                  {gone
+                    ? 'This folder could not be read. Choose it again or pick another.'
+                    : [kind?.code ? `${kind.kind ? `${kind.kind} project` : 'Code project'}` : probe ? (probe.entries.length ? 'Folder' : 'Empty folder') : null, probe?.git ? 'git' : null, tildify(chosen, home)].filter(Boolean).join(' · ')}
                 </div>
               </>
             ) : (
               <>
                 <div className="text-[14px] font-semibold">Where should the team work?</div>
                 <div className="text-[12.5px] leading-snug text-ink-3">
-                  Choose your project folder. Without one, the team works in a new folder, <span className="font-medium text-ink-2" title={folders?.app || undefined}>{appPlace}</span>.
+                  Choose your project folder. Without one, the team works in a new folder,{' '}
+                  <span className="font-medium text-ink-2" title={folders?.app || undefined}>
+                    {appPlace}
+                  </span>
+                  .
                 </div>
               </>
             )}
@@ -444,22 +511,26 @@ function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): vo
               <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void pick()}>
                 Change
               </Button>
-              <IconButton label="Use a new folder instead" disabled={!!busy} onClick={() => {
+              <IconButton
+                label="Use a new folder instead"
+                disabled={!!busy}
+                onClick={() => {
                   setRefused(null)
                   setDraftCwd(null)
-                }}>
+                }}
+              >
                 <X className="size-3.5" />
               </IconButton>
             </div>
           ) : (
-            <Button variant="primary" size="md" disabled={!!busy} onClick={() => void pick()}>
+            <Button variant="secondary" size="md" disabled={!!busy} onClick={() => void pick()}>
               Choose a project folder
             </Button>
           )}
         </div>
 
         {recent.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
+          <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
             <span className="mr-1 text-[12px] text-ink-3">{chosen ? 'Or another recent project' : 'Recent projects'}</span>
             {recent.map((r) => (
               <button
@@ -467,7 +538,7 @@ function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): vo
                 title={r.path}
                 disabled={!!busy}
                 onClick={() => choose(r.path)}
-                className="flex max-w-[180px] items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+                className="flex max-w-[180px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[12.5px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line-2)] transition-colors hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none disabled:opacity-50"
               >
                 <FolderGit2 className="size-3.5 shrink-0 text-ink-3" />
                 <span className="truncate">{r.name}</span>
@@ -482,35 +553,32 @@ function TaskStep({ status, onBack }: { status: SetupStatus | null; onBack(): vo
             <span>{refused}</span>
           </div>
         )}
-      </div>
+      </section>
 
-      <div className="mt-5 mb-2 px-1 text-[12px] font-medium text-ink-3">{chosen ? `Then pick a task for ${probe?.name || 'this folder'}` : 'Then pick a task'}</div>
-      <div className="space-y-2">
+      <div className="mt-6 mb-2 px-1 text-[12px] font-medium text-ink-3">{chosen ? `Then pick a task for ${probe?.name || 'this folder'}` : 'Then pick a task'}</div>
+      <div className="onb-card" role="list" aria-busy={!ready || undefined}>
         {(ready ? tasks : [null, null, null]).map((t, i) =>
           t ? (
-            <button
-              key={t.title}
-              disabled={!!busy}
-              onClick={() => void start(t)}
-              className="group flex w-full items-center gap-3.5 rounded-[14px] bg-surface px-4 py-3.5 text-left shadow-card transition-all duration-150 hover:-translate-y-px hover:shadow-float disabled:opacity-50"
-            >
+            <button key={t.title} role="listitem" disabled={!!busy} onClick={() => void start(t)} className="onb-task disabled:opacity-50">
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] font-semibold">{t.title}</span>
+                <span className="block text-[14px] font-semibold tracking-[-0.01em]">{t.title}</span>
                 <span className="mt-0.5 block text-[12.5px] leading-snug text-ink-3">{t.blurb}</span>
               </span>
-              {busy === t.title ? <Spinner /> : <ArrowRight className="size-4 shrink-0 text-ink-4 transition-colors group-hover:text-ink" />}
+              {busy === t.title ? <Spinner /> : <ArrowRight className="onb-go size-4 shrink-0" />}
             </button>
           ) : (
-            <div key={i} className="h-[66px] animate-pulse-soft rounded-[14px] bg-surface-2" />
+            <div key={i} className="onb-task">
+              <span className="h-[38px] flex-1 animate-pulse-soft rounded-[8px] bg-surface-2" />
+            </div>
           ),
         )}
       </div>
 
-      <p className="mt-4 text-center text-[12px] leading-relaxed text-ink-3">
+      <p className="onb-quiet mt-4 text-center">
         {vault ? `Your team keeps its notes in ${vault.name}. Change that any time in Settings.` : 'Your team keeps its notes in a vault made for you. Change that any time in Settings.'}
       </p>
       {status && !status.gitBash && team.some((a) => a.provider === 'claude') && (
-        <p className="mt-1.5 text-center text-[12px] leading-relaxed text-ink-3">
+        <p className="onb-quiet mt-1.5 text-center">
           Claude runs commands best with Git for Windows.{' '}
           <button onClick={() => void api.openExternal('https://git-scm.com/downloads/win')} className="inline-flex items-center gap-1 font-medium text-link hover:underline">
             Get it (free) <ExternalLink className="size-3" />

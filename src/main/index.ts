@@ -9,6 +9,9 @@ import type { Attachment, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput,
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
+import { saveFilmProject } from './film-project'
+import { FilmJobs } from './film-jobs'
+import { scanFilm } from './film-scan'
 import { spendOptions } from './spend'
 import { cortexApi } from './cortex/ipc'
 import { connectApi } from './cortex/connect'
@@ -279,13 +282,17 @@ function createWindow(): void {
     setTimeout(() => win && !win.isDestroyed() && win.webContents.reload(), 400)
   }
   win.webContents.on('render-process-gone', (_e, d) => {
+    filmJobs.stopAll()
     hub?.screenViewersGone()
     if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason})`)
   })
   // A page that is replaced (reload, a crash that was reloaded) runs no cleanup, so the viewers it had of the
   // agents' browsers were never taken off: without this, those browsers are never closed when unused.
   win.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) hub?.screenViewersGone()
+    if (details.isMainFrame && !details.isSameDocument) {
+      filmJobs.stopAll()
+      hub?.screenViewersGone()
+    }
   })
   let hung: NodeJS.Timeout | null = null
   win.on('unresponsive', () => {
@@ -308,6 +315,7 @@ function createWindow(): void {
 
   // Agents' browsers are windows too, hidden ones. When ours is gone for good, so are they.
   win.on('closed', () => {
+    filmJobs.stopAll()
     win = null
     void hub?.dispose().finally(() => app.quit())
   })
@@ -435,6 +443,7 @@ function switchDemo(on: boolean): void {
   void (hub ? hub.dispose() : Promise.resolve()).catch(() => undefined).finally(done)
 }
 
+const filmJobs = new FilmJobs(scanFilm)
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...cortexApi({
@@ -668,6 +677,13 @@ function registerIpc(): void {
       const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a project folder' })
       return r.canceled ? null : r.filePaths[0]
     },
+    scanFilm: (path: string, id: string) => filmJobs.start(path, id),
+    cancelFilmScan: (id: string) => filmJobs.cancel(id),
+    saveFilmProject: async (idea: unknown) => {
+      if (!win) return null
+      const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose where to create a new film folder' })
+      return r.canceled || !r.filePaths.length ? null : saveFilmProject(r.filePaths[0], idea)
+    },
     pickFiles: async (): Promise<Attachment[]> => {
       if (!win) return []
       const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], title: 'Attach files' })
@@ -717,6 +733,8 @@ function registerIpc(): void {
   }
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
+    if (['scanFilm', 'cancelFilmScan', 'saveFilmProject'].includes(method) &&
+        (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Open Studio in the main window.')
     const fn = handlers[method]
     if (!fn) throw new Error(`Unknown method ${method}`)
     return await fn(...(args as never[]))
@@ -792,6 +810,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
   })
 
   app.on('before-quit', (event) => {
+    filmJobs.stopAll()
     if (!quitting && !TESTING) note('lifecycle', { event: 'quitting', pid: process.pid })
     try { hub?.flushBeforeUpdate() } catch (error) { note('shutdown', error) }
     if (updateStatus?.state === 'installing') {

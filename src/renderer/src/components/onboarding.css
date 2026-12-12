@@ -1,0 +1,107 @@
+/* First run (5.9): a quiet surface, the three lights as the only colour, precise type and hairlines.
+   Scoped to .onb so nothing outside the first-run screens changes. */
+
+.onb {
+  --onb-a: #ff7240;
+  --onb-b: #7e5eff;
+  --onb-c: #1bcbb8;
+  background: var(--window);
+}
+/* The three lights, far behind the mark: a glow, never a gradient wash over the page. */
+.onb-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* Three soft ellipses around where the mark sits, each fading to nothing well inside its own size. */
+  background:
+    radial-gradient(ellipse 300px 200px at calc(50% - 40px) 150px, color-mix(in srgb, var(--onb-b) 9%, transparent), transparent 75%),
+    radial-gradient(ellipse 300px 200px at calc(50% + 40px) 150px, color-mix(in srgb, var(--onb-c) 8%, transparent), transparent 75%),
+    radial-gradient(ellipse 320px 210px at 50% 100px, color-mix(in srgb, var(--onb-a) 9%, transparent), transparent 75%);
+}
+.dark .onb-glow {
+  background:
+    radial-gradient(ellipse 300px 200px at calc(50% - 40px) 150px, color-mix(in srgb, var(--onb-b) 13%, transparent), transparent 75%),
+    radial-gradient(ellipse 300px 200px at calc(50% + 40px) 150px, color-mix(in srgb, var(--onb-c) 10%, transparent), transparent 75%),
+    radial-gradient(ellipse 320px 210px at 50% 100px, color-mix(in srgb, var(--onb-a) 11%, transparent), transparent 75%);
+}
+
+.onb-mark {
+  filter: drop-shadow(0 10px 26px rgba(70, 48, 140, 0.2));
+}
+.dark .onb-mark { filter: drop-shadow(0 12px 30px rgba(126, 94, 255, 0.28)); }
+.onb-word { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink-2); }
+
+.onb h1 {
+  font-size: clamp(26px, 2.4vw, 31px);
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.032em;
+  text-wrap: balance;
+}
+.onb-lede { font-size: 14px; line-height: 1.6; color: var(--ink-2); text-wrap: pretty; }
+
+/* Cards: one hairline and a whisper of shadow; no floating stacks. */
+.onb-card {
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(24, 20, 12, 0.04), 0 10px 30px -22px rgba(24, 20, 12, 0.22);
+}
+.dark .onb-card {
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--window));
+  box-shadow: 0 0 0 1px var(--line), 0 14px 34px -24px rgba(0, 0, 0, 0.9);
+}
+.onb-card[data-on='true'] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 38%, var(--line)), 0 1px 2px rgba(24, 20, 12, 0.04), 0 10px 30px -22px rgba(24, 20, 12, 0.22); }
+
+.onb-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
+.onb-status::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: var(--ink-4); }
+.onb-status[data-on='true'] { color: var(--ok); }
+.onb-status[data-on='true']::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
+
+/* Steps: two quiet ticks under the heading. */
+.onb-steps { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-3); }
+.onb-steps i { display: block; height: 4px; width: 4px; border-radius: 999px; background: var(--line-2); transition: width 0.3s, background 0.3s; }
+.onb-steps i[data-on='true'] { width: 16px; background: var(--ink-2); }
+
+/* Task rows: a single surface with hairline separators, each row a button. */
+.onb-task {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  text-align: left;
+  transition: background 0.15s;
+}
+.onb-task + .onb-task { border-top: 1px solid var(--line); }
+.onb-task:hover:not(:disabled) { background: var(--hover); }
+.onb-task:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--action) 55%, transparent); }
+.onb-task:first-child { border-top-left-radius: 16px; border-top-right-radius: 16px; }
+.onb-task:last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+.onb-task .onb-go { color: var(--ink-4); transition: transform 0.15s, color 0.15s; }
+.onb-task:hover:not(:disabled) .onb-go { color: var(--ink); transform: translateX(2px); }
+
+.onb-quiet { font-size: 12px; line-height: 1.55; color: var(--ink-3); }
+.onb-link { font-weight: 500; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.onb-link:hover:not(:disabled) { color: var(--ink); text-decoration-color: currentColor; }
+.onb-link:disabled { opacity: 0.5; }
+
+.onb-next {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: linear-gradient(to bottom, transparent, var(--window) 20px);
+  padding: 22px 0 14px;
+  margin-top: 0;
+}
+.onb { scroll-padding-bottom: 102px; }
+@media (max-height: 820px) {
+  .onb main { padding-top: 36px; }
+  .onb main > div:first-child { flex-direction: row; justify-content: center; margin-bottom: 10px; }
+  .onb-mark > * { width: 40px; height: 40px; }
+  .onb .onb-lede { margin-top: 6px; line-height: 1.4; }
+  .onb .onb-steps { margin-top: 9px; }
+  .onb main > .mt-8 { margin-top: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .onb-steps i, .onb-task .onb-go { transition: none; }
+}

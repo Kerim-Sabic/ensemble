@@ -273,7 +273,11 @@ export class SkillLibrary {
     const m = e.file.meta
     const head = `<skill name="${m.name}" origin="${e.curated ? 'curated' : m.origin}" learned="${m.learned}">\n${READ_NOTE}\n`
     const src = m.sources.length ? `\n\nSources: ${m.sources.map((s, i) => `[${i + 1}] ${s}`).join(' · ')}` : ''
-    return `${head}\n${e.file.body}${src}\n</skill>`
+    const checker = path.join(e.dir, 'check-film.ps1')
+    const local = process.platform === 'win32' && e.curated && name === 'film-production' && fs.existsSync(checker)
+      ? "\n\nWindows export check in PowerShell\n& '" + checker.replaceAll("'", "''") + "' -Video '<export path>'"
+      : ''
+    return `${head}\n${e.file.body}${local}${src}\n</skill>`
   }
 
   /** The whole file, for the window: the version in use, or the proposal when nothing is in use yet. */

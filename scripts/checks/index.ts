@@ -18,8 +18,21 @@ import history57 from './history57'
 import project57 from './project57'
 import deliver57 from './deliver57'
 import astra57 from './astra57'
+import videoAccounts from './video-accounts'
+import connectorScope from './connector-scope'
+import mcp57 from './mcp57'
+import connect57 from './connect57'
 import routing57 from './routing57'
 import film57 from './film57'
+import studio57 from './studio57'
+import director58 from './director58'
+import review59 from './review59'
+import opening59 from './opening59'
+import scan58 from './scan58'
+import cutui58 from './cutui58'
+import filmlab58 from './filmlab58'
+import activity57 from './activity57'
+import lab57 from './lab57'
 import effortui57 from './effortui57'
 import watches from './watches'
 import guard from './guard'
@@ -70,8 +83,21 @@ export const CHECKS: [string, Checks][] = [
   ['project memory freshness and recall', project57],
   ['deliverables and offline previews', deliver57],
   ['Astra native effort and video attachments', astra57],
+  ['Video attachments across multiple accounts', videoAccounts],
+  ['Connector changes across multiple accounts', connectorScope],
+  ['Connector checks across sign-ins and service changes', mcp57],
+  ['Connector search, account visibility and access changes', connect57],
   ['Persistent effort in the account and model menus', effortui57],
   ['Film production, editing and review guidance', film57],
+  ['Studio video review and revision drafts', studio57],
+  ['Studio film planning, safe export and cancellation', director58],
+  ['Studio measured cut comparison and revision notes', review59],
+  ['Opening workspace and project selection', opening59],
+  ['Studio local film analysis', scan58],
+  ['Studio analysis timeline and blind playback', cutui58],
+  ['Studio blind film review benchmark', filmlab58],
+  ['Activity groups and returning to a chat', activity57],
+  ['Intelligence Lab offline paired comparisons', lab57],
   ['routing by measured cost', routing57],
   ['watches and the inbox', watches],
   ['safe unattended runs', guard],

@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.9.0 (2026-12-13)
+
+- **A quicker start.** The three lights now appear while Ensemble opens. Reload the window if startup stalls, choose your accounts in two steps and return to recent projects from a new chat.
+- **Plan a film.** Start from the composer, choose a format and visual direction, refine the timed shots and save a brief. New-chat plans stay with their project folder.
+- **Review a cut.** In Studio on Windows, add notes at the playhead or compare two local videos blind. After you choose a cut, check both and draft revisions without sending them. Local picture and sound analysis uses FFmpeg and ffprobe when installed.
+- **Find the right connector.** Search services and tools, filter by account and see who gains access before expanding it. Connection tests now follow paginated tool lists and discard stale results after an edit.
+- **Catch up on work.** See what needs your attention, what is running and what finished while you were away.
+
 ## 5.6.0 (2026-12-12)
 
 - **Auto, Direct and Max.** Let Auto organize the work, use Direct for one model, or choose Max for more independent attempts and checks. Find the other options in More ways.

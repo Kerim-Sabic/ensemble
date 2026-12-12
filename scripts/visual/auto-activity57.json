@@ -1,0 +1,178 @@
+[
+ {
+  "size": [
+   1280,
+   800
+  ],
+  "theme": "light",
+  "wait": 2200
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }\n{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }\nwindow.__sl = (ms) => new Promise(r => setTimeout(r, ms));\nwindow.__S = () => window.__ensemble.getState();\nwindow.__ta = () => document.querySelector('.composer textarea');\nwindow.__type = (v) => { const ta = window.__ta(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta, v); ta.dispatchEvent(new Event('input',{bubbles:true})); ta.focus(); };\nwindow.__enter = () => window.__ta().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));\nwindow.__work = () => [...document.querySelectorAll('aside section')].find(s => /^Work/.test((s.querySelector('button')?.textContent || '').trim()));\nwindow.__say = () => { const w = window.__work(); if (!w) return 'no Work section'; const head = w.querySelector('button')?.parentElement?.textContent?.replace(/\\s+/g, ' ').trim(); const groups = [...w.querySelectorAll('section[aria-label]')].map(g => g.getAttribute('aria-label') + ':' + g.querySelectorAll(':scope > div > button, :scope > div > div > button').length); return head + ' | ' + groups.join(' ') };\nwindow.__reopen = async () => { const s = window.__S(); if (s.settings.inspector) { s.toggleInspector(); await window.__sl(500); } window.__S().toggleInspector(); await window.__sl(900); };\nreturn 'ready'",
+  "wait": 600
+ },
+ {
+  "js": "window.__type('Build the Northwind pricing page and a short launch brief.'); await window.__sl(200); window.__enter(); const t0 = Date.now(); while (Date.now() - t0 < 90000) { const s = window.__S(); const busy = Object.entries(s.agents).some(([k, a]) => k.startsWith(s.chatId + ':') && a && a.phase && a.phase !== 'idle'); const k = s.chatId && (s.chatId + ':' + (s.chats.find(c => c.id === s.chatId)?.leadId || s.settings.leadId)); if (k && (s.items[k] || []).some(i => i.kind === 'turn') && !busy) break; await window.__sl(500); } await window.__sl(1200); await window.__reopen(); const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); return 'done | ' + window.__say()",
+  "wait": 600
+ },
+ {
+  "js": "return 'real | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "size": [
+   1280,
+   800
+  ],
+  "theme": "light",
+  "wait": 900,
+  "js": "const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); return 'size 1280'"
+ },
+ {
+  "theme": "light",
+  "wait": 500,
+  "shot": "auto-activity57-1280-01-finished-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-activity57-1280-01-finished-dark.png"
+ },
+ {
+  "size": [
+   1600,
+   1000
+  ],
+  "theme": "light",
+  "wait": 900,
+  "js": "const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); return 'size 1600'"
+ },
+ {
+  "theme": "light",
+  "wait": 500,
+  "shot": "auto-activity57-1600-01-finished-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-activity57-1600-01-finished-dark.png"
+ },
+ {
+  "theme": "light",
+  "size": [
+   1280,
+   800
+  ],
+  "wait": 300
+ },
+ {
+  "js": "const s = window.__S(); const id = s.chatId; const team = s.accounts.filter(a => a.enabled); const lead = s.chats.find(c => c.id === id)?.leadId || s.settings.leadId; const others = team.filter(a => a.id !== lead); const to = (i) => (others[i % others.length] || team[0]).id; const now = Date.now(); const real = s.tasks[id] || []; const T = (title, status, i, extra) => ({ id: 'inv-' + title.replace(/\\W+/g, '-').toLowerCase(), chatId: id, title, brief: '', from: lead, to: to(i), status, createdAt: now - 600000, ...extra }); const extra = [T('Checkout webhook retries', 'failed', 0, { startedAt: now - 400000, finishedAt: now - 300000 }), T('Harbor Audio price import', 'interrupted', 1, { startedAt: now - 500000 }), T('Pricing page copy review', 'done', 2, { startedAt: now - 300000, finishedAt: now - 200000, worktree: { state: 'active', branch: 'pricing-copy', path: '' } }), T('Route cost dashboard', 'running', 0, { startedAt: now - 140000 }), T('Plan comparison table', 'running', 1, { startedAt: now - 60000 }), T('Launch brief, second draft', 'queued', 2, { waitingOn: ['x'], waitingFor: 'Route cost dashboard' }), T('Warehouse map export', 'done', 1, { startedAt: now - 3600000, finishedAt: now - 3000000 })]; const tasks = [...real, ...extra]; const scout = others[0]; const agents = { ...s.agents }; if (scout) agents[id + ':' + scout.id] = { ...(agents[id + ':' + scout.id] || { chatId: id, accountId: scout.id }), phase: 'waiting', activity: 'Wants to publish the pricing page to staging' }; const firstReal = Math.min(...real.map(t => t.finishedAt || now)); if (window.__S().settings.inspector) { window.__S().toggleInspector(); await window.__sl(500); } localStorage.setItem('ensemble.activity.seen.' + id, String(Math.min(firstReal, now - 250000) - 1)); window.__ensemble.setState({ tasks: { ...s.tasks, [id]: tasks }, agents }); window.__S().toggleInspector(); await window.__sl(900); const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); await window.__sl(300); return 'busy | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "size": [
+   1280,
+   800
+  ],
+  "theme": "light",
+  "wait": 900,
+  "js": "const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); return 'size 1280'"
+ },
+ {
+  "theme": "light",
+  "wait": 500,
+  "shot": "auto-activity57-1280-02-busy-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-activity57-1280-02-busy-dark.png"
+ },
+ {
+  "size": [
+   1600,
+   1000
+  ],
+  "theme": "light",
+  "wait": 900,
+  "js": "const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); return 'size 1600'"
+ },
+ {
+  "theme": "light",
+  "wait": 500,
+  "shot": "auto-activity57-1600-02-busy-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-activity57-1600-02-busy-dark.png"
+ },
+ {
+  "theme": "light",
+  "size": [
+   1280,
+   800
+  ],
+  "wait": 300
+ },
+ {
+  "js": "const b = window.__work()?.querySelector('section[aria-label=Finished] > button'); if (b) b.click(); await window.__sl(400); return 'finished open ' + (b && b.getAttribute('aria-expanded')) + ' | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "size": [
+   1280,
+   800
+  ],
+  "theme": "light",
+  "wait": 900,
+  "js": "const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); return 'size 1280'"
+ },
+ {
+  "theme": "light",
+  "wait": 500,
+  "shot": "auto-activity57-1280-03-finished-open-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-activity57-1280-03-finished-open-dark.png"
+ },
+ {
+  "size": [
+   1600,
+   1000
+  ],
+  "theme": "light",
+  "wait": 900,
+  "js": "const w = window.__work(); if (w) w.scrollIntoView({ block: 'start' }); return 'size 1600'"
+ },
+ {
+  "theme": "light",
+  "wait": 500,
+  "shot": "auto-activity57-1600-03-finished-open-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-activity57-1600-03-finished-open-dark.png"
+ },
+ {
+  "theme": "light",
+  "size": [
+   1280,
+   800
+  ],
+  "wait": 300
+ },
+ {
+  "keys": [
+   "Tab"
+  ],
+  "wait": 200
+ },
+ {
+  "js": "const row = window.__work()?.querySelector('section[aria-label=\"Needs you\"] button'); if (row) row.click(); await window.__sl(600); const s = window.__S(); return 'approval row opens the agent: ' + (row ? row.textContent.slice(0, 40) : 'none') + ' | focus now ' + (s.accounts.find(a => a.id === s.focus?.[s.chatId])?.name || 'none')",
+  "wait": 300
+ }
+]

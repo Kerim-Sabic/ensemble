@@ -4,8 +4,59 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ensemble</title>
+    <!-- First paint must work before the app bundle and even if it fails to load. -->
+    <style>
+      #opening {
+        --paper: #fbfaf7; --text: #202127; --muted: #60616b; --shine: .08;
+        position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+        background: var(--paper); color: var(--text); text-align: center;
+        font: 14px/1.55 "Inter Variable", "Segoe UI", sans-serif; -webkit-app-region: drag;
+      }
+      @media (prefers-color-scheme: dark) {
+        #opening { --paper: #090b10; --text: #f2f3f5; --muted: #a6abba; --shine: .16 }
+      }
+      #opening .signature { position: relative; margin-top: -5vh; isolation: isolate }
+      #opening .signature::before {
+        content: ""; position: absolute; left: 50%; top: 40px; z-index: -1;
+        transform: translate(-50%,-50%); width: 520px; height: 480px; opacity: var(--shine);
+        background: radial-gradient(ellipse 175px 165px at 50% 37%, #ff7445, transparent),
+          radial-gradient(ellipse 180px 158px at 37% 56%, #7559ff, transparent),
+          radial-gradient(ellipse 180px 158px at 63% 56%, #14ceb1, transparent);
+      }
+      #opening img { display: block; width: 88px; height: 88px; margin: 0 auto 16px }
+      #opening strong { display: block; font-size: 32px; line-height: 1.2; letter-spacing: -.05em; font-weight: 560 }
+      #opening .state { color: var(--muted); margin: 14px 0 0; font-size: 13px }
+      #opening .trouble { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); width: min(370px,88vw);
+        visibility: hidden; animation: recover 0s 10s forwards; -webkit-app-region: no-drag }
+      #opening a { display: inline-block; font-size: 13px; background: var(--text); color: var(--paper);
+        border-radius: 9px; padding: 8px 18px; margin-top: 14px; font-weight: 550; text-decoration: none }
+      #opening a:focus-visible { outline: 2px solid var(--text); outline-offset: 4px }
+      #opening[data-failed] .trouble { animation: none; visibility: visible }
+      #opening[data-failed] .signature { margin-top: -14vh }
+      #opening[data-failed] .state { color: var(--text); font-size: 15px; font-weight: 500 }
+      #opening[data-failed] .state::before { content: "!"; display: inline-grid; place-items: center;
+        margin-right: 8px; border: 1.5px solid; border-radius: 50%; width: 17px; height: 17px; font-size: 12px }
+      #opening:not([data-failed]) .failure, #opening[data-failed] .slow { display: none }
+      @keyframes recover { to { visibility: visible } }
+      @keyframes opening-light { 50% { opacity: .88; transform: scale(.96) } }
+      @media (prefers-reduced-motion: no-preference) {
+        #opening:not([data-failed]) img { animation: opening-light 2.8s ease-in-out infinite }
+      }
+    </style>
   </head>
   <body>
+    <div id="opening">
+      <div class="signature">
+        <img src="/src/ensemble.svg#lights" alt="" draggable="false" />
+        <strong>Ensemble</strong>
+        <p class="state slow" role="status">Opening your workspace…</p>
+        <div class="trouble">
+          <p class="state slow">This is taking longer than usual.</p>
+          <p class="state failure" role="alert">Your workspace couldn’t open.</p>
+          <a href="">Reload window</a>
+        </div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

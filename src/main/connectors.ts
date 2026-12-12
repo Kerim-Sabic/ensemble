@@ -34,11 +34,91 @@ function launch(spec: ConnectorSpec): { command: string; args: string[] } {
   return { command: cmd, args }
 }
 
+/** What a test needs of an MCP client: list a page of tools, and close. Replaceable in checks. */
+export interface ToolLister {
+  listTools(params?: { cursor?: string }): Promise<{ tools: { name: string }[]; nextCursor?: string }>
+  close(): Promise<void>
+}
+export type ConnectFn = (spec: ConnectorSpec, headers: Record<string, string>) => Promise<ToolLister>
+
+/** A connector's tools are read a page at a time, up to these bounds, so a misbehaving server cannot hold a test forever. */
+export const TOOL_PAGES = 50
+export const TOOL_LIMIT = 2000
+
+/** The real connection: an MCP client over the connector's transport. */
+const realConnect: ConnectFn = async (s, headers) => {
+  const client = new Client({ name: 'ensemble', version: '1.0.0' })
+  const transport =
+    s.kind === 'stdio'
+      ? new StdioClientTransport({ ...launch(s), env: { ...getDefaultEnvironment(), ...process.env, ...(s.env || {}) } as Record<string, string>, stderr: 'ignore' })
+      : s.kind === 'sse'
+        ? new SSEClientTransport(new URL(s.url || ''), { requestInit: { headers } })
+        : new StreamableHTTPClientTransport(new URL(s.url || ''), { requestInit: { headers } })
+  try {
+    await client.connect(transport)
+  } catch (e) {
+    await client.close().catch(() => undefined)
+    throw e
+  }
+  return { listTools: (params) => client.listTools(params), close: () => client.close() }
+}
+
+/** Every tool name, page after page, within the bounds; a cursor seen twice ends it. */
+export async function allTools(lister: ToolLister, pages = TOOL_PAGES, limit = TOOL_LIMIT): Promise<{ tools: string[]; more: boolean }> {
+  const names: string[] = []
+  const unique = new Set<string>()
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  for (let page = 0; page < pages; page++) {
+    const r = await lister.listTools(cursor ? { cursor } : undefined)
+    for (const tool of r.tools || []) {
+      if (!tool?.name || typeof tool.name !== 'string' || unique.has(tool.name)) continue
+      if (names.length >= limit) return { tools: names, more: true }
+      unique.add(tool.name)
+      names.push(tool.name)
+    }
+    cursor = r.nextCursor || undefined
+    if (!cursor) return { tools: names, more: false }
+    if (names.length >= limit) return { tools: names, more: true }
+    if (seen.has(cursor)) return { tools: names, more: true }
+    seen.add(cursor)
+  }
+  return { tools: names, more: !!cursor }
+}
+
+/**
+ * An error as the window may show it: the connector's own secret values, bearer tokens, the query
+ * part of addresses (where keys often travel) and long key-shaped strings taken out, then clipped.
+ */
+export function safeError(msg: string, secrets: string[] = []): string {
+  let out = String(msg || 'It failed without saying why.')
+  for (const v of secrets) if (v && v.length >= 4) out = out.split(v).join('[hidden]')
+  out = out
+    .replace(/\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [hidden]')
+    .replace(/(https?:\/\/[^\s?#"']+)\?[^\s"']*/gi, '$1?[hidden]')
+    .replace(/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}\b/g, '[hidden]')
+  return out.length > 300 ? `${out.slice(0, 299)}…` : out
+}
+
 export class ConnectorStore {
   private file: string
   private list: Connector[]
   /** Opens a sign-in page in the person's browser. */
   opener: (url: string) => void = () => undefined
+  /** How a test connects. Replaced in checks with a fake. */
+  connect: ConnectFn = realConnect
+  /** How a sign-in is renewed. Replaced in checks with a fake. */
+  renewer: typeof renew = renew
+  /** How long a test may take, all pages included. */
+  testMs = 90_000
+  /**
+   * Each connector's revision: it moves on whenever the connection may have changed (an edit, a
+   * removal, a sign-out, a new sign-in). A test, a renewal or a sign-in started at one revision
+   * never writes its result over a later one.
+   */
+  private revs = new Map<string, number>()
+  /** Tests under way, by connector and revision: a second request for the same one shares it. */
+  private running = new Map<string, Promise<ConnectorTest>>()
 
   constructor(
     dataDir: string,
@@ -50,6 +130,17 @@ export class ConnectorStore {
 
   private persist(): void {
     writeJson(this.file, this.list)
+  }
+
+  private rev(id: string): number {
+    return this.revs.get(id) || 0
+  }
+  private bump(id: string): void {
+    this.revs.set(id, this.rev(id) + 1)
+  }
+  /** Still the same connector, unchanged since `rev`. */
+  private current(id: string, rev: number): Connector | undefined {
+    return this.rev(id) === rev ? this.list.find((x) => x.id === id) : undefined
   }
 
   all(): Connector[] {
@@ -65,8 +156,10 @@ export class ConnectorStore {
     }
   }
 
-  private saveOauth(id: string, st: OAuthState): void {
-    const c = this.list.find((x) => x.id === id)
+  private saveOauth(id: string, st: OAuthState, rev?: number): void {
+    // A sign-in or a renewal that finishes after the connector changed (another address, removed,
+    // signed out) belongs to the old connection: it is dropped, not saved over the new one.
+    const c = rev === undefined ? this.list.find((x) => x.id === id) : this.current(id, rev)
     if (!c) return
     c.oauth = this.sealer.seal(JSON.stringify(st))
     this.persist()
@@ -163,17 +256,20 @@ export class ConnectorStore {
       createdAt: had?.createdAt || Date.now(),
     }
     this.list = had ? this.list.map((x) => (x.id === c.id ? c : x)) : [...this.list, c]
+    // A changed connection or sign-in: whatever was under way for the old one must not land on it.
+    if (had && (had.enabled !== c.enabled || JSON.stringify(had.spec) !== JSON.stringify(spec) || had.oauth !== c.oauth || JSON.stringify(had.accounts) !== JSON.stringify(c.accounts))) this.bump(c.id)
     this.persist()
     return c
   }
 
   remove(id: string): void {
     this.list = this.list.filter((c) => c.id !== id)
+    this.bump(id)
     this.persist()
   }
 
-  setTest(id: string, test: ConnectorTest): void {
-    const c = this.list.find((x) => x.id === id)
+  setTest(id: string, test: ConnectorTest, rev?: number): void {
+    const c = rev === undefined ? this.list.find((x) => x.id === id) : this.current(id, rev)
     if (!c) return
     c.test = test
     this.persist()
@@ -213,46 +309,72 @@ export class ConnectorStore {
     return out
   }
 
-  /** Connects, lists the tools, and disconnects. A first run of an npx connector downloads it, so it gets a while. */
-  async test(id: string): Promise<ConnectorTest> {
+  /**
+   * Connects, lists every tool (page by page, within bounds), and disconnects. A first run of an npx
+   * connector downloads it, so it gets a while. Two requests for the same connector at the same
+   * revision share one test; a result is saved only if the connector is still what was tested.
+   */
+  test(id: string): Promise<ConnectorTest> {
+    const key = `${id}#${this.rev(id)}`
+    const going = this.running.get(key)
+    if (going) return going
+    const p = this.runTest(id, this.rev(id)).finally(() => {
+      if (this.running.get(key) === p) this.running.delete(key)
+    })
+    this.running.set(key, p)
+    return p
+  }
+
+  private async runTest(id: string, rev: number): Promise<ConnectorTest> {
     const c = this.list.find((x) => x.id === id)
     if (!c) return { ok: false, tools: [], error: 'That connector no longer exists.', at: Date.now() }
     const s = this.open(c)
-    if (appOnly(s)) {
-      const r: ConnectorTest = { ok: false, tools: [], at: Date.now(), error: 'This tool is part of the Codex desktop app and only runs inside it. Remove it here; Codex keeps it.' }
-      this.setTest(id, r)
-      return r
+    const done = (r: ConnectorTest): ConnectorTest => {
+      this.setTest(id, r, rev)
+      // The connector changed while it was being tried: say so instead of reporting on the old one.
+      return this.rev(id) === rev ? r : { ok: false, tools: [], at: Date.now(), error: this.list.some((x) => x.id === id) ? 'The connector changed while it was being tried. Try it again.' : 'That connector no longer exists.' }
     }
-    if (s.kind !== 'stdio' && this.oauthOf(c).tokens) {
-      try {
-        await renew(s.url || '', this.oauthOf(c), (st) => this.saveOauth(id, st))
-      } catch (e) {
-        if (e instanceof NeedsSignIn) {
-          const r: ConnectorTest = { ok: false, tools: [], at: Date.now(), needsSignIn: true, error: 'The sign-in ran out. Sign in again.' }
-          this.setTest(id, r)
-          return r
-        }
-      }
-    }
-    const headers = this.bearer(c, s) || {}
-    const client = new Client({ name: 'ensemble', version: '1.0.0' })
+    if (appOnly(s)) return done({ ok: false, tools: [], at: Date.now(), error: 'This tool is part of the Codex desktop app and only runs inside it. Remove it here; Codex keeps it.' })
+    const secrets = Object.entries({ ...s.env, ...s.headers }).filter(([k]) => c.secrets.includes(k)).map(([, v]) => v)
+    let lister: ToolLister | null = null
+    let timer: ReturnType<typeof setTimeout> | null = null
+    /** Set once the test is over: a connection that arrives later closes itself at once. */
+    let over = false
     let result: ConnectorTest
     try {
-      const transport =
-        s.kind === 'stdio'
-          ? new StdioClientTransport({ ...launch(s), env: { ...getDefaultEnvironment(), ...process.env, ...(s.env || {}) } as Record<string, string>, stderr: 'ignore' })
-          : s.kind === 'sse'
-            ? new SSEClientTransport(new URL(s.url || ''), { requestInit: { headers } })
-            : new StreamableHTTPClientTransport(new URL(s.url || ''), { requestInit: { headers } })
       const work = (async () => {
-        await client.connect(transport)
-        const { tools } = await client.listTools()
-        return tools.map((t) => t.name)
+        const auth = this.oauthOf(c)
+        if (s.kind !== 'stdio' && auth.tokens) {
+          secrets.push(auth.tokens.access_token, auth.tokens.refresh_token || '')
+          try {
+            await this.renewer(s.url || '', auth, (st) => { if (!over) this.saveOauth(id, st, rev) })
+          } catch (e) {
+            if (e instanceof NeedsSignIn) throw e
+          }
+        }
+        // A refresh may have finished after a sign-out, transfer or timeout.
+        const now = this.current(id, rev)
+        if (!now || over) throw new Error('Connector changed.')
+        const headers = this.bearer(now, s) || {}
+        const tokens = this.oauthOf(now).tokens
+        if (tokens) secrets.push(tokens.access_token, tokens.refresh_token || '')
+        const l = await this.connect(s, headers)
+        if (over) {
+          await l.close().catch(() => undefined)
+          throw new Error('late')
+        }
+        lister = l
+        return allTools(l)
       })()
-      const tools = await Promise.race([work, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('It did not answer within 90 seconds.')), 90_000))])
-      result = { ok: true, tools, at: Date.now() }
+      const late = new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error(`It did not answer within ${Math.round(this.testMs / 1000)} seconds.`)), this.testMs)
+      })
+      work.catch(() => undefined)
+      const { tools, more } = await Promise.race([work, late])
+      result = { ok: true, tools, ...(more ? { partial: true } : {}), at: Date.now() }
     } catch (e) {
-      const msg = (e as Error).message || String(e)
+      if (e instanceof NeedsSignIn) return done({ ok: false, tools: [], at: Date.now(), needsSignIn: true, error: 'The sign-in ran out. Sign in again.' })
+      const msg = (e as Error)?.message || String(e)
       const keyed = c.secrets.length > 0 && Object.values({ ...s.env, ...s.headers }).some(Boolean)
       const wantsSignIn = s.kind !== 'stdio' && !keyed && WANTS_SIGN_IN.test(msg)
       result = {
@@ -265,23 +387,30 @@ export class ConnectorStore {
             ? 'The service turned the sign-in down. Sign in again.'
             : 'Sign in to start using it.'
           : /401|403|unauthori[sz]ed|forbidden/i.test(msg)
-          ? 'The service refused the key. Check the token and its permissions.'
-          : /ENOENT|not recognized|cannot find/i.test(msg)
-            ? `${s.command} is not installed on this computer.${s.command === 'uvx' ? ' Install uv from astral.sh/uv.' : s.command === 'npx' ? ' Install Node.js from nodejs.org.' : ''}`
-            : msg.slice(0, 300),
+            ? 'The service refused the key. Check the token and its permissions.'
+            : /ENOENT|not recognized|cannot find/i.test(msg)
+              ? `${s.command} is not installed on this computer.${s.command === 'uvx' ? ' Install uv from astral.sh/uv.' : s.command === 'npx' ? ' Install Node.js from nodejs.org.' : ''}`
+              : safeError(msg, secrets),
       }
     } finally {
-      await client.close().catch(() => undefined)
+      over = true
+      if (timer) clearTimeout(timer)
+      const l = lister as ToolLister | null
+      if (l) void l.close().catch(() => undefined)
     }
-    this.setTest(id, result)
-    return result
+    return done(result)
   }
 
   /** Signs in to an online connector with the service's own page, then tries it. */
   async signIn(id: string): Promise<ConnectorTest> {
     const c = this.list.find((x) => x.id === id)
     if (!c || c.spec.kind === 'stdio') throw new Error('Only online connectors have a sign-in.')
-    await oauthSignIn(c.spec.url || '', this.oauthOf(c), (st) => this.saveOauth(id, st), this.opener)
+    // A new sign-in is a new connection: tests of the old one are left to finish unsaved.
+    this.bump(id)
+    const rev = this.rev(id)
+    await oauthSignIn(c.spec.url || '', this.oauthOf(c), (st) => this.saveOauth(id, st, rev), this.opener)
+    if (this.rev(id) !== rev) throw new Error(this.list.some((x) => x.id === id) ? 'The connector changed while you were signing in. Sign in again.' : 'That connector was removed while you were signing in.')
+    this.bump(id)
     return this.test(id)
   }
 
@@ -295,6 +424,7 @@ export class ConnectorStore {
     if (!c) return
     delete c.oauth
     c.test = undefined
+    this.bump(id)
     this.persist()
   }
 
@@ -302,16 +432,26 @@ export class ConnectorStore {
    * Renews sign-ins that run out soon. True when any token changed, so agents can be restarted with it.
    * One that only a new sign-in can fix is marked, so the window can ask for it.
    */
-  async renewAll(): Promise<boolean> {
+  async renewAll(onSaved?: (scope: Connector['accounts']) => void): Promise<boolean> {
     let changed = false
     for (const c of this.list) {
       if (!c.enabled || !c.oauth || c.spec.kind === 'stdio') continue
       const st = this.oauthOf(c)
       if (!st.tokens) continue
+      const rev = this.rev(c.id)
       try {
-        if (await renew(c.spec.url || '', st, (next) => this.saveOauth(c.id, next), 15 * 60e3)) changed = true
+        let saved = false
+        await this.renewer(c.spec.url || '', st, (next) => {
+          const before = this.current(c.id, rev)?.oauth
+          this.saveOauth(c.id, next, rev)
+          saved = saved || this.current(c.id, rev)?.oauth !== before
+        }, 15 * 60e3)
+        if (saved && this.current(c.id, rev)) {
+          changed = true
+          onSaved?.(c.accounts)
+        }
       } catch (e) {
-        if (e instanceof NeedsSignIn) this.setTest(c.id, { ok: false, tools: [], at: Date.now(), needsSignIn: true, error: 'The sign-in ran out. Sign in again.' })
+        if (e instanceof NeedsSignIn) this.setTest(c.id, { ok: false, tools: [], at: Date.now(), needsSignIn: true, error: 'The sign-in ran out. Sign in again.' }, rev)
       }
     }
     return changed

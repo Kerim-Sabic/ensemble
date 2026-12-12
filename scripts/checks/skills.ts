@@ -110,6 +110,11 @@ export default async function checks(c: Ctx): Promise<void> {
   const real = path.join(process.cwd(), 'resources', 'skills')
   if (fs.existsSync(path.join(real, 'image-direction', 'SKILL.md'))) {
     const shipped = mk({ curatedDir: real, dataDir: path.join(tmp, 'data-real') })
+    const film = shipped.read('film-production', { chatId: 'cut', accountId: 'director' })
+    check('skills: the film skill covers motion tests and export review', !!film?.includes('opening') && film.includes('motion tests') && film.includes('actual export'))
+    check('skills: only Windows is pointed at the local PowerShell checker', !!film?.includes('check-film.ps1') === (process.platform === 'win32'))
+    check('skills: film routing respects disabling the built-in method', shipped.setEnabled('film-production', false) &&
+      !shipped.read('film-production', { chatId: 'cut', accountId: 'director' }) && shipped.setEnabled('film-production', true))
     check('skills: the skill that ships with the app (image-direction) is read by the loader', shipped.list().some((s) => s.name === 'image-direction' && s.curated && s.status === 'active') && shipped.problems.length === 0, JSON.stringify(shipped.problems))
   }
 

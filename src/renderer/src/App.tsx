@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Tooltip } from 'radix-ui'
 import { isGlobalView, useStore } from './store'
 import { api, cn } from './lib/util'
@@ -25,6 +25,8 @@ import { AccountSheet, AddAccountDialog } from './components/Accounts'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
 import { HistoryDialog } from './components/chat/HistoryDialog'
 import { DeliverablesDialog } from './components/DeliverablesDialog'
+import { StudioDialog } from './components/studio/StudioDialog'
+import { FilmPlanner } from './components/studio/FilmPlanner'
 import { Onboarding } from './components/Onboarding'
 import { Viewer } from './components/Viewer'
 import { rendered } from '@/lib/perf'
@@ -40,13 +42,19 @@ export function App() {
   const view = useStore((s) => s.view)
   const chatId = useStore((s) => s.chatId)
 
+  // Bootstrap installs window-lifetime subscriptions. StrictMode can re-run effects.
+  const started = useRef(false)
   useEffect(() => {
-    void init()
+    if (started.current) return
+    started.current = true
+    void init().catch(() => document.getElementById('opening')?.setAttribute('data-failed', ''))
   }, [init])
 
-  useEffect(() => {
+  // Never hold a ready workspace for the animation. Apply its theme before first paint.
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
-  }, [dark])
+    if (ready) document.getElementById('opening')?.remove()
+  }, [dark, ready])
   useEffect(() => {
     document.documentElement.classList.toggle('mica', mica)
   }, [mica])
@@ -164,6 +172,8 @@ export function App() {
       <ConfirmDialog />
       <HistoryDialog />
       <DeliverablesDialog />
+      <StudioDialog director={(chatId, path) => useStore.getState().setModal({ kind: 'director', chatId, path })} />
+      <FilmPlanner />
       <Palette />
       <Viewer />
       <Toasts />

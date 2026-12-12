@@ -1,0 +1,39 @@
+[
+  {
+    "size": [
+      960,
+      700
+    ],
+    "theme": "light",
+    "wait": 1750
+  },
+  {
+    "js": "window.sl=ms=>new Promise(r=>setTimeout(r,ms));window.$=s=>document.querySelector(s);window.$$=s=>[...document.querySelectorAll(s)];window.S=()=>window.__ensemble.getState();window.expect=(x,m)=>{if(!x) throw Error(m)};for(let i=0;i<9;i++){const b=$$('button').find(b=>/^(Continue|Start using Ensemble|Get started|Start with an empty chat)$/i.test(b.textContent.trim()));if(!b) break;b.click();await sl(850)};expect($('.composer'),'No composer');localStorage.setItem('ensemble.network.open','0');window.clickText=t=>{const b=$$('button,[role=menuitem]').find(b=>b.innerText.trim()===t);expect(b,t+' missing');b.click()};const a=S().accounts.find(a=>a.provider==='chatgpt');expect(a,'No ChatGPT');await window.ensemble.updateAccount(a.id,{model:'gpt-6-luna'});await sl(380);const chat=await window.ensemble.createChat({cwd:'scripts/visual/northwind57',title:'Review a Harbor Audio launch film'});await window.ensemble.setChatLead(chat.id,a.id);await sl(400);await S().openChat(chat.id,a.id);await sl(1300);const key=chat.id+':'+a.id;const line={kind:'user',id:'sample',ts:Date.now(),text:'Review the opening cut and check whether the logo lands on the beat.',attachments:[{name:'Harbor launch.mp4',kind:'file',path:'Harbor launch.mp4'},{name:'Alternate.webm',kind:'file',path:'Alternate.webm'}]};window.__ensemble.setState({items:{...S().items,[key]:[line]}});await sl(400);$('.composer textarea').focus();return 'Ready'"
+  },
+  {
+    "keys": [
+      "Up"
+    ],
+    "wait": 450
+  },
+  {
+    "js": "window.boxes=()=>$$('input[aria-label^=\"Use native video\"]');const a=S().accounts.find(x=>x.provider==='chatgpt');const b=S().accounts.find(x=>x.provider==='claude');window.editor=a.id;window.alternate=b.id;window.initial=$('.composer textarea').value;expect(initial.includes('opening cut'),'No draft');const other=['Editorial','Production','Sound','Design','Motion','Studio','Cuts','Creative'].map((name,i)=>({...a,id:'reviewer'+i,name}));const statuses={...S().statuses};for(const [i,acc] of other.entries()){statuses[acc.id]={...statuses[a.id],accountId:acc.id,state:i%3===0?'signed-out':'ready',models:i%3===1?[]:statuses[a.id].models}};window.__ensemble.setState({statuses,accounts:[...S().accounts,...other]});S().setFocus(alternate);await sl(500);expect(!boxes().length,'Unexpected native box');clickText('Choose reviewer');await sl(800);window.rows=()=>$$('[data-video-reviewers] button');expect(rows().length===9,'Reviewers '+rows().length);return '9 accounts listed'",
+    "shot": "reviewers-light.png"
+  },
+  {
+    "size": [
+      1440,
+      900
+    ],
+    "theme": "dark",
+    "wait": 500,
+    "shot": "reviewers-dark.png"
+  },
+  {
+    "js": "const filter=$('input[aria-label=\"Find reviewer\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(filter,'chatgpt');filter.dispatchEvent(new Event('input',{bubbles:true}));await sl(300);expect(rows().length===1&&!rows()[0].disabled,'Search or selection failed');rows()[0].click();await sl(600);expect($('.composer textarea').value===initial,'Draft changed');expect(boxes().length===2&&boxes().every(b=>!b.checked),'Old approval or missing controls: '+$('.composer').innerText);expect(S().accounts.find(a=>a.id===editor).model==='gpt-6-luna','Saved model changed');boxes()[0].click();await sl(300);expect(boxes()[0].checked&&!boxes()[1].checked,'Approval leaked');return 'Temporary reviewer, draft and approval passed'",
+    "shot": "review-selected-dark.png"
+  },
+  {
+    "js": "S().setFocus(alternate);await sl(300);S().setFocus(editor);await sl(400);expect(!boxes().length,'Retained temporary choice');clickText('Choose reviewer');await sl(500);rows()[0].click();await sl(400);expect(boxes().length===2&&boxes().every(b=>!b.checked),'Retained old consent');const t=$('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Review the clip offline.');t.dispatchEvent(new Event('input',{bubbles:true}));await sl(350);expect(!boxes().length&&!$('.composer').innerText.includes('Choose reviewer'),'Offline retained cloud options');return 'Offline and re-approval passed'"
+  }
+]

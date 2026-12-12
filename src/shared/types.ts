@@ -486,6 +486,8 @@ export interface AgentState {
 export interface Attachment {
   /** Explicit per-message permission for native video review on this account. */
   nativeVideoFor?: string
+  /** Explicit one-message model choice. Only used with matching nativeVideoFor. */
+  nativeVideoModel?: string
   path: string
   name: string
   kind: 'image' | 'file'
@@ -1460,6 +1462,9 @@ export interface EnsembleApi extends OperatorBridge {
   installUpdate(): Promise<void>
   pickFolder(): Promise<string | null>
   pickFiles(): Promise<Attachment[]>
+  scanFilm(path: string, requestId: string): Promise<import('./film-scan').FilmScanResult>
+  cancelFilmScan(requestId: string): Promise<void>
+  saveFilmProject(idea: import('./director').FilmIdea): Promise<string | null>
   /** Saves a pasted picture so it can be attached. */
   saveImage(bytes: ArrayBuffer, mime: string): Promise<Attachment | null>
   openPath(path: string): Promise<void>

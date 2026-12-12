@@ -1,9 +1,10 @@
 import { memo, useEffect, useMemo, useState } from 'react'
+import { ArrowUpRight, Clapperboard, History } from 'lucide-react'
+import { recentWork } from './continue'
 import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ShieldQuestion, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
 import type { Account, AgentPhase } from '@shared/types'
-import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
-import { agentKey, focusOf, isBusy, leadOf, useStore, useTeam } from '@/store'
-import { accentVars, api, cn, folderLabel, tildify } from '@/lib/util'
+import { agentKey, focusOf, isBusy, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
+import { accentVars, api, cn, folderLabel, relative, tildify } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { Inspector } from '../Inspector'
@@ -302,51 +303,6 @@ function FolderPicker() {
   )
 }
 
-/**
- * On the new-chat screen: when the usual lead is short of its strongest model and another
- * account has plenty, offers to let that account lead the chat about to start.
- */
-function LeadHint() {
-  const smart = useStore((s) => s.settings.smartModels)
-  const accounts = useStore((s) => s.accounts)
-  const usage = useStore((s) => s.usage)
-  const statuses = useStore((s) => s.statuses)
-  const usual = useStore((s) => leadOf(s, null, true))
-  const draftLead = useStore((s) => s.draftLead)
-  const setDraftLead = useStore((s) => s.setDraftLead)
-  const hint = useMemo(() => {
-    // This hint is about the strongest Claude model's own allowance, which only Claude plans meter.
-    if (!smart || !usual || usual.provider !== 'claude' || usual.model) return null
-    const mine = budgetOf(usage[usual.id])
-    const advice = adviseModel(mine, 'lead')
-    if (!advice || advice.tier === 'top') return null
-    const better = accounts
-      .filter((a) => a.enabled && a.id !== usual.id && a.provider === 'claude' && !a.model && statuses[a.id]?.state === 'ready')
-      .map((a) => ({ a, b: budgetOf(usage[a.id]) }))
-      .filter((x) => adviseModel(x.b, 'lead')?.tier === 'top' && x.b.weekly?.pace !== 'out' && x.b.weekly?.pace !== 'save' && x.b.session?.pace !== 'out')
-      .sort((x, y) => (y.b.top?.left ?? 0) - (x.b.top?.left ?? 0))[0]
-    if (!better) return null
-    const models = statuses[usual.id]?.models || []
-    return { other: better.a, left: better.b.top?.left, top: modelForTier(models, 'top')?.label || mine.top?.label || 'the strongest model', now: modelForTier(models, advice.tier)?.label || 'a lesser model', mine: mine.top?.left }
-  }, [smart, usual, accounts, usage, statuses])
-  if (!hint || !usual) return null
-  const picked = draftLead === hint.other.id
-  return (
-    <p className="lead-hint animate-rise">
-      {picked ? (
-        <>
-          <b>{hint.other.name}</b> will lead this chat on {hint.top}.
-        </>
-      ) : (
-        <>
-          <b>{usual.name}</b> is on {hint.now} for now{hint.mine !== undefined ? `, with ${Math.round(hint.mine * 100)}% of its ${hint.top} allowance left` : ''}. <b>{hint.other.name}</b> has{' '}
-          {hint.left !== undefined ? `${Math.round(hint.left * 100)}%` : 'plenty'}.
-        </>
-      )}
-      <button onClick={() => setDraftLead(picked ? null : hint.other.id)}>{picked ? `Keep ${usual.name}` : `Let ${hint.other.name} lead`}</button>
-    </p>
-  )
-}
 
 /** On the new-chat screen started from a folder: which folder the chat goes in, and whether it has instructions. */
 function DraftFolder() {
@@ -386,10 +342,43 @@ function EmptyState() {
     <div className="welcome">
       <Overture />
       <h1>What are we working on?</h1>
-      <LeadHint />
       <DraftFolder />
     </div>
   )
+}
+
+function ContinueWork() {
+  const chats = useStore(s => s.chats)
+  const cwd = useStore(s => s.draftCwd)
+  const folder = useStore(s => s.draftFolder)
+  const env = useStore(s => s.env)
+  const open = useStore(s => s.openChat)
+  const live = useLiveByChat()
+  const recent = useMemo(() => recentWork(chats, cwd, folder, env.platform === 'win32'), [chats, cwd, folder, env.platform])
+  const [expanded, show] = useState(() => {
+    try { return localStorage.getItem('ensemble.continue.collapsed') !== '1' } catch { return true }
+  })
+  const sidebar = useStore(s => !s.settings.sidebarCollapsed)
+  if (!recent.length || (sidebar && chats.length <= 3 && !folder)) return null
+  return <section className="continue-work" aria-label="Recent work">
+    <button className="continue-label" aria-expanded={expanded} onClick={() => {
+      show(!expanded)
+      try { localStorage.setItem('ensemble.continue.collapsed', expanded ? '1' : '0') } catch { /* In-memory only. */ }
+    }}>
+      Continue working <ChevronDown size={13} />
+    </button>
+    {expanded && recent.map(c => {
+      const activity = live.get(c.id)
+      const status = activity?.waiting ? 'Needs you' : activity?.live.length ? 'Working' : c.recovery ? 'Interrupted' : ''
+      return <button key={c.id} className="continue-row" title={c.title + '\n' + tildify(c.cwd, env.home)} onClick={() => void open(c.id)}>
+        <History size={15} strokeWidth={1.7} />
+        <span className="truncate text-ink">{c.title}</span>
+        <span className="truncate">{folderLabel(c.cwd, env.home)}</span>
+        <span className={cn('text-right tabular-nums', status && (activity?.waiting || c.recovery ? 'text-warn' : 'text-ok'))}>{status || relative(c.updatedAt)}</span>
+        <ArrowUpRight size={14} />
+      </button>
+    })}
+  </section>
 }
 
 function Shortcuts() {
@@ -398,6 +387,7 @@ function Shortcuts() {
   const settings = useStore((s) => s.settings)
   const hasVault = useStore((s) => !!s.vault)
   const [more, setMore] = useState(false)
+  const setModal = useStore(s => s.setModal)
   if (!team.length) return null
   const can = { gpt: team.some((a) => a.provider === 'chatgpt'), browser: env.canBrowse && settings.browser, computer: env.canControl && settings.computer !== 'off' }
   const starters = STARTERS.filter((s) => !('needs' in s) || can[s.needs])
@@ -409,12 +399,16 @@ function Shortcuts() {
     <div className="shortcuts">
       <div className="workspace-row">
         <FolderPicker />
+        <button className="lp-quiet ml-auto shrink-0" onClick={() => setModal({ kind: 'director', chatId: null })}>
+          <Clapperboard size={15} strokeWidth={1.8} /> Plan a film
+        </button>
         <button className="lp-quiet" aria-expanded={more} aria-controls="lp-starters" onClick={() => setMore(!more)}>
           <LayoutGrid className="size-3.5" strokeWidth={1.8} />
           Ways to start
           <ChevronDown className="lp-chev size-3 text-ink-4 transition-transform" />
         </button>
       </div>
+      {!more && <ContinueWork />}
       {more && (
         <div className="animate-rise">
           <div id="lp-starters" className="lp-starters">
