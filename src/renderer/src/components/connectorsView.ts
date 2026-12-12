@@ -61,6 +61,7 @@ export function healthOf(c: ConnectorView): Health {
   if (!c.enabled) return { state: 'off', label: 'Off', tone: 'quiet', tools }
   if (wantsSignIn(c)) return { state: 'sign-in', label: c.signedIn ? 'Sign in again' : 'Needs you to sign in', tone: 'warn', tools }
   if (!c.test) return { state: 'untried', label: c.signedIn ? 'Signed in, not tried yet' : 'Not tried yet', tone: 'quiet', tools }
+  if (c.test.ok && c.test.partial) return { state: 'working', label: 'Partial tool list', tone: 'warn', tools }
   if (c.test.ok) return { state: 'working', label: `Works · ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}${c.signedIn ? ' · signed in' : ''}`, tone: 'ok', tools }
   return { state: 'failing', label: c.test.error?.trim() || 'Did not connect', tone: 'bad', tools }
 }
@@ -94,7 +95,11 @@ export function toolHits(c: ConnectorView, q: string): string[] {
 }
 
 /** A connected service matches by its name, short name, description, where it came from, or any of its tools. */
-export const connectorMatches = (c: ConnectorView, q: string): boolean => !words(q).length || hit([c.name, c.slug, c.blurb, c.source, ...healthOf(c).tools], words(q))
+export const connectorMatches = (c: ConnectorView, q: string): boolean => !words(q).length || hit([c.name, c.slug, c.blurb, c.source, ...healthOf(c).tools.map(t => toolName(c.slug, t))], words(q))
+export function connectorArgs(text: string, saved?: string[]): string[] {
+  if (saved && saved.join('\n') === text) return saved
+  return text.split(/\r?\n/).filter(line => line.trim())
+}
 export const catalogMatches = (e: CatalogEntry, q: string): boolean => !words(q).length || hit([e.name, e.slug, e.blurb, e.group], words(q))
 export const foundMatches = (f: FoundConnector, q: string): boolean => !words(q).length || hit([f.name, f.slug, f.where], words(q))
 

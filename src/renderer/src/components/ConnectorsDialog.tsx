@@ -5,7 +5,7 @@ import { useStore } from '@/store'
 import { api, cn, errorText, relative } from '@/lib/util'
 import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, Modal, Segmented, Spinner, Tip, Toggle, inputClass } from './ui'
 import { OrbStack } from './Orb'
-import { catalogMatches, connectorMatches, foundMatches, healthLine, healthOf, reaches, scopeOf, toolHits, toolName, wantsSignIn, widening, wideningLine } from './connectorsView'
+import { catalogMatches, connectorArgs, connectorMatches, foundMatches, healthLine, healthOf, reaches, scopeOf, toolHits, toolName, wantsSignIn, widening, wideningLine } from './connectorsView'
 
 type Step = { kind: 'list' } | { kind: 'catalog'; entry: CatalogEntry } | { kind: 'custom'; edit?: ConnectorView }
 
@@ -80,21 +80,24 @@ function ScopePicker({ value, onChange, before }: { value: 'all' | string[]; onC
 /** The tools a connector offers, by the names agents call them; a search's matches first. */
 function ToolList({ c, hits }: { c: ConnectorView; hits: string[] }) {
   const tools = healthOf(c).tools
-  const order = [...hits, ...tools.filter((t) => !hits.includes(t))]
+  const matches = new Set(hits)
+  const order = [...hits, ...tools.filter((t) => !matches.has(t))]
+  const [limit, setLimit] = useState(40)
   return (
     <div className="mt-2 mb-0.5 rounded-[10px] bg-surface-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
       <div className="mb-1.5 text-[11px] text-ink-3">
         Agents call these as <span className="font-mono text-ink-2">{toolName(c.slug, '…')}</span>
       </div>
       <ul className="flex flex-wrap gap-1">
-        {order.map((t) => (
+        {order.slice(0, limit).map((t) => (
           <li key={t}>
-            <span title={toolName(c.slug, t)} className={cn('selectable inline-block max-w-[260px] truncate rounded-[6px] px-1.5 py-0.5 font-mono text-[11px]', hits.includes(t) ? 'bg-[color-mix(in_oklab,var(--action)_16%,transparent)] text-ink' : 'bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
+            <span title={toolName(c.slug, t)} className={cn('selectable inline-block max-w-[260px] break-all rounded-[6px] px-1.5 py-0.5 font-mono text-[11px]', matches.has(t) ? 'bg-[color-mix(in_oklab,var(--action)_16%,transparent)] text-ink' : 'bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
               {t}
             </span>
           </li>
         ))}
       </ul>
+      {order.length > limit && <button className="mt-2 text-xs text-link" onClick={() => setLimit(limit + 40)}>Show {Math.min(order.length - limit, 40)} more tools</button>}
     </div>
   )
 }
@@ -105,11 +108,11 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
   const toast = useStore((s) => s.toast)
   const [testing, setTesting] = useState(false)
   const [signing, setSigning] = useState(false)
-  const [open, setOpen] = useState(false)
+  const [expanded, setExpanded] = useState<{ query: string; open: boolean }>()
   const scope = scopeOf(c.accounts, accounts)
   const health = healthOf(c)
   const hits = toolHits(c, query)
-  const showTools = health.tools.length > 0 && (open || hits.length > 0)
+  const showTools = health.tools.length > 0 && (expanded?.query === query ? expanded.open : hits.length > 0)
   const test = async (): Promise<void> => {
     setTesting(true)
     await run(api.connectorTest(c.id))
@@ -121,13 +124,13 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
     const t = await run(api.connectorSignIn(c.id))
     setSigning(false)
     onChange()
-    if (t) toast(t.ok ? `Signed in to ${c.name}: ${t.tools.length} tools for ${scope.phrase}.` : `Signed in to ${c.name}, but it did not connect: ${t.error || 'unknown error'}`, t.ok ? 'info' : 'warn')
+    if (t) toast(t.ok ? `Signed in to ${c.name}. Found ${t.partial ? 'at least ' : ''}${t.tools.length} tools for ${scope.phrase}.` : `Signed in to ${c.name}, but it did not connect: ${t.error || 'unknown error'}`, t.ok ? 'info' : 'warn')
   }
   const remove = async (): Promise<void> => {
     await run(api.connectorRemove(c.id))
     onChange()
   }
-  const reached = accounts.filter((a) => scope.names.includes(a.name))
+  const reached = accounts.filter((a) => reaches(c, a.id))
   return (
     <div className="py-2.5">
       <div className="flex items-center gap-3">
@@ -157,7 +160,7 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
         {health.tools.length > 0 && (
           <button
             aria-expanded={showTools}
-            onClick={() => setOpen(!showTools)}
+            onClick={() => setExpanded({ query, open: !showTools })}
             className="flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[11.5px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
           >
             <Wrench className="size-3" /> {health.tools.length}
@@ -188,7 +191,7 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
       </div>
       {showTools && (
         <div className="pl-11">
-          <ToolList c={c} hits={hits} />
+          <ToolList key={query} c={c} hits={hits} />
         </div>
       )}
     </div>
@@ -308,8 +311,7 @@ function CustomForm({ edit, onDone }: { edit?: ConnectorView; onDone(): void }) 
     setConfirm(false)
     setBusy(true)
     setResult(null)
-    // Arguments go one per line; a single line is split on spaces, the way it is usually pasted.
-    const list = args.includes('\n') ? args.split(/\r?\n/).map((a) => a.trim()).filter(Boolean) : args.trim().split(/\s+/).filter(Boolean)
+    const list = connectorArgs(args, edit?.spec.args)
     const c = await run(
       api.connectorSave({
         id: edit?.id,
@@ -359,14 +361,14 @@ function CustomForm({ edit, onDone }: { edit?: ConnectorView; onDone(): void }) 
             </div>
             <div>
               <div className="mb-1.5 text-[12px] font-medium text-ink-2">
-                Arguments <span className="font-normal text-ink-4">· one per line, or one line split on spaces</span>
+                Arguments <span className="font-normal text-ink-4">· one per line, spaces are kept</span>
               </div>
               {/* Several lines, so an argument with spaces in it (a script, a path) survives an edit as it was saved. */}
               <textarea
                 value={args}
                 onChange={(e) => setArgs(e.target.value)}
-                rows={Math.min(4, Math.max(1, args.split(/\r?\n/).length))}
-                placeholder="-y @some/mcp-server"
+                rows={Math.min(4, Math.max(2, args.split(/\r?\n/).length))}
+                placeholder={'-y\n@some/mcp-server'}
                 spellCheck={false}
                 className={cn(inputClass, 'h-auto min-h-8 resize-y py-1.5 font-mono text-[12px] leading-[1.45] whitespace-pre')}
               />
@@ -469,7 +471,7 @@ export function ConnectorsDialog() {
   const have = useMemo(() => new Set(list.map((c) => c.catalogId).filter(Boolean)), [list])
   const fresh = found.filter((f) => !f.added && !f.appOnly)
   const account = accounts.find((a) => a.id === forAccount)
-  const shown = list.filter((c) => connectorMatches(c, query) && (!forAccount || reaches(c, forAccount)))
+  const shown = list.filter((c) => connectorMatches(c, query) && (!account || (c.enabled && reaches(c, account.id))))
   const shownFound = fresh.filter((f) => foundMatches(f, query))
   const shownCatalog = CATALOG.filter((e) => catalogMatches(e, query))
   const nothing = !!query.trim() && !shown.length && !shownFound.length && !shownCatalog.length
@@ -490,7 +492,7 @@ export function ConnectorsDialog() {
       load()
     }
     const scope = scopeOf(c.accounts, accounts)
-    toast(t?.ok ? `${f.name} works: ${t.tools.length} tools for ${scope.phrase}.` : `${f.name} was added but did not connect${t?.error ? `: ${t.error}` : '.'}`, t?.ok ? 'info' : 'warn')
+    toast(t?.ok ? `${f.name} works. Found ${t.partial ? 'at least ' : ''}${t.tools.length} tools for ${scope.phrase}.` : `${f.name} was added but did not connect${t?.error ? `: ${t.error}` : '.'}`, t?.ok ? 'info' : 'warn')
   }
 
   const title = step.kind === 'catalog' ? `Connect ${step.entry.name}` : step.kind === 'custom' ? (step.edit ? step.edit.name : 'Add a connector by hand') : 'Connectors'

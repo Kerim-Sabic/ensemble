@@ -1,7 +1,7 @@
 import type { Ctx } from './ctx'
 import type { ConnectorView } from '../../src/shared/connectors'
 import { CATALOG } from '../../src/shared/connectors'
-import { catalogMatches, connectorMatches, healthLine, healthOf, reaches, scopeOf, toolHits, toolName, widening, wideningLine } from '../../src/renderer/src/components/connectorsView'
+import { catalogMatches, connectorArgs, connectorMatches, healthLine, healthOf, reaches, scopeOf, toolHits, toolName, widening, wideningLine } from '../../src/renderer/src/components/connectorsView'
 
 // The Connectors window's rules (src/renderer/src/components/connectorsView.ts): true scope wording, health
 // from the last real try, search across services, tools and the catalog, and no widening by accident.
@@ -27,6 +27,10 @@ export default async function connectChecks(c: Ctx): Promise<void> {
   same('connectors: the counts line says only what is there', healthLine([ok, C({}), C({ enabled: false }), C({ test: { ok: false, tools: [], error: 'x', at: 1 } })]), '4 connected · 1 working · 1 not working · 1 not tried · 1 off')
 
   // Search: services, their tools, and the catalog.
+  same('connectors: incomplete discovery is labelled', healthOf(C({ test: { ok: true, tools: ['edit'], partial: true, at: 8 } })).label, 'Partial tool list')
+  check('connectors: pasting a full tool name finds the service', connectorMatches(ok, 'mcp__video__cut_clip'))
+  same('connectors: a single path with spaces stays one argument', connectorArgs('Film assets/take one'), ['Film assets/take one'])
+  same('connectors: editing scope preserves multi-line arguments', connectorArgs('-e\na()\nb()', ['-e', 'a()\nb()']), ['-e', 'a()\nb()'])
   check('connectors: a search finds a service by a tool it offers', connectorMatches(ok, 'export_mp4') && !connectorMatches(ok, 'invoice'))
   same('connectors: the tools a search names, by short or full name', [toolHits(ok, 'clip'), toolHits(ok, 'mcp__video__render'), toolHits(ok, '')], [['cut_clip'], ['render_scene'], []])
   same('connectors: tools are named the way agents call them', toolName('video', 'cut_clip'), 'mcp__video__cut_clip')
