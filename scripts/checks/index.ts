@@ -20,6 +20,7 @@ import deliver57 from './deliver57'
 import astra57 from './astra57'
 import videoAccounts from './video-accounts'
 import connectorScope from './connector-scope'
+import mcp57 from './mcp57'
 import routing57 from './routing57'
 import film57 from './film57'
 import studio57 from './studio57'
@@ -77,6 +78,7 @@ export const CHECKS: [string, Checks][] = [
   ['Astra native effort and video attachments', astra57],
   ['Video attachments across multiple accounts', videoAccounts],
   ['Connector changes across multiple accounts', connectorScope],
+  ['Connector checks across sign-ins and service changes', mcp57],
   ['Persistent effort in the account and model menus', effortui57],
   ['Film production, editing and review guidance', film57],
   ['Studio video review and revision drafts', studio57],

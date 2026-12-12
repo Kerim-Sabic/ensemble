@@ -14,6 +14,8 @@ export interface ConnectorSpec {
 
 export interface ConnectorTest {
   ok: boolean
+  /** Discovery stopped at a page or tool limit, or a repeated cursor. */
+  partial?: boolean
   /** The tools it offers, by name. */
   tools: string[]
   error?: string

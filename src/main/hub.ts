@@ -776,14 +776,16 @@ export class Hub implements SessionHost {
       this.failover.sweep(this.accounts.accounts.map((a) => a.id))
     }, 5 * 60 * 1000)
     // Connector sign-ins are renewed before they run out; agents pick up the new token with their next turn.
-    const renewSignIns = (): void =>
-      void this.connectors.renewAll().then(
-        (changed) => {
-          if (changed) this.retool()
+    const renewSignIns = (): void => {
+      const scopes: ConnectorView['accounts'][] = []
+      void this.connectors.renewAll(scope => scopes.push(scope)).then(
+        () => {
+          if (scopes.length) this.retool(...scopes)
           this.emit({ type: 'connectors' })
         },
         () => undefined,
       )
+    }
     if (!this.host.demo) {
       setTimeout(renewSignIns, 15_000)
       this.renewTimer = setInterval(renewSignIns, 5 * 60 * 1000)

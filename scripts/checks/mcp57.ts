@@ -37,9 +37,27 @@ export default async function checks(c: Ctx): Promise<void> {
     const capped = await allTools(endless, 5, 100)
     same('pages are bounded', [calls, capped.tools.length, capped.more], [5, 5, true])
     same('tools are bounded', (await allTools(pages([Array.from({ length: 30 }, (_, i) => `tool_${i}`)]), 50, 10)).tools.length, 10)
+    same('an exact last page is complete', await allTools(pages([['film', 'edit']]), 1, 2), { tools: ['film', 'edit'], more: false })
 
     // ----- the store, with a fake connection -----
     const store = new ConnectorStore(dir)
+    // Real SDK transport with a local two-page fixture. No sign-in or network.
+    const child = `
+      require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        const { id, method, params } = JSON.parse(line)
+        if (id === undefined) return
+        const second = params?.cursor === 'next'
+        const result = method === 'initialize'
+          ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: {name:'studio',version:'1'} }
+          : { tools: [{name: second ? 'check_audio' : 'render', inputSchema: {type:'object'}}], nextCursor: second ? undefined : 'next' }
+        console.log(JSON.stringify({jsonrpc:'2.0',id,result}))
+      })`
+    const local = store.put({ source: 'custom', name: 'Local Studio', spec: { kind: 'stdio', command: process.execPath, args: ['-e', child] } })
+    store.testMs = 10000
+    const connected = await store.test(local.id)
+    same('the real client reads both pages from a local program', [connected.ok, connected.tools, connected.error], [true, ['render', 'check_audio'], undefined])
+    store.remove(local.id)
+    store.testMs = 90000
     const conn = store.put({ source: 'custom', name: 'Northwind Media', spec: { kind: 'http', url: 'https://media.northwind.example/mcp' } })
     let connects = 0
     const gate = later()
@@ -54,6 +72,8 @@ export default async function checks(c: Ctx): Promise<void> {
     const [ra, rb] = await Promise.all([a, b])
     same('two tests at once share one connection and one result', [connects, ra === rb, ra.tools], [1, true, ['render_video', 'export_film']])
     check('the result is saved and the connection closed', store.all()[0].test?.ok === true && closed.n === 1)
+    store.connect = async () => loop
+    check('the window can distinguish partial discovery', (await store.test(conn.id)).partial)
 
     // An edit while a test runs: the old result is not written over the new connection.
     const slow = later()
@@ -112,11 +132,13 @@ export default async function checks(c: Ctx): Promise<void> {
       save({ tokens: { access_token: 'tok-new', refresh_token: 'r-new' } })
       return true
     }) as never
-    store.connect = (async () => pages([['studio']])) as ConnectFn
+    let postRefresh = 0
+    store.connect = async () => { postRefresh++; return pages([['studio']]) }
     const during = store.test(online.id)
     store.signOut(online.id)
     renewGate.open()
     await during
+    same('no connection starts after sign-out during a renewal', postRefresh, 0)
     check('a renewal that finishes after a sign-out does not sign it back in', store.all().find((x) => x.id === online.id)!.oauth === undefined)
     store.all().find((x) => x.id === online.id)!.oauth = seal({ tokens: { access_token: 'tok-a', refresh_token: 'r-a' } })
     const rGate = later()
@@ -135,6 +157,17 @@ export default async function checks(c: Ctx): Promise<void> {
     }) as never
     await store.renewAll()
     check('a sign-in that ran out is marked for the window', store.all().find((x) => x.id === online.id)!.test?.needsSignIn === true)
+    store.testMs = 20
+    const hung = later()
+    store.renewer = async () => { await hung.promise; return false }
+    const timeout = await store.test(online.id)
+    hung.open()
+    await Promise.resolve()
+    check('the time limit covers sign-in renewal too', !timeout.ok && /did not answer/.test(timeout.error || '') && postRefresh === 0)
+    store.renewer = async (_url, state, save) => { save({ ...state, redirect: 'https://studio.example/return' }); return true }
+    const scopes: unknown[] = []
+    await store.renewAll(scope => scopes.push(scope))
+    same('renewal identifies only changed connector scopes', scopes, ['all'])
 
     // ----- scoping is unchanged -----
     const scoped = store.put({ source: 'custom', name: 'Harbor Audio Voices', spec: { kind: 'stdio', command: 'voices' }, accounts: ['acc-ada'] })
