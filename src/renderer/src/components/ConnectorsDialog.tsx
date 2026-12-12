@@ -40,26 +40,41 @@ function TestBadge({ c }: { c: ConnectorView }) {
 function ScopePicker({ value, onChange, before }: { value: 'all' | string[]; onChange(v: 'all' | string[]): void; before?: 'all' | string[] }) {
   const accounts = useStore((s) => s.accounts)
   const scope = scopeOf(value, accounts)
+  const [filter, setFilter] = useState('')
+  const query = filter.trim().toLowerCase()
+  const shown = accounts.filter(a => a.name.toLowerCase().includes(query))
+  const scroll = useRef<HTMLDivElement>(null)
+  useEffect(() => { scroll.current?.scrollTo(0, 0) }, [query])
   const removed = value === 'all' ? [] : value.filter((id) => !accounts.some((a) => a.id === id))
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[12px]">
-        <span className="font-medium text-ink-2">Which accounts' agents get it</span>
-        <span className="truncate text-ink-3">{scope.label}</span>
+        <span className="shrink-0 font-medium text-ink-2">Account access</span>
+        <span className="truncate text-ink-3" title={scope.names.join(', ')}>{scope.label}</span>
       </div>
-      <div role="group" aria-label="Accounts that get it" className="flex flex-wrap gap-1.5">
-        <button
+      {(accounts.length > 12 || filter) && (
+        <label className="mb-2 flex h-8 items-center gap-2 rounded-[9px] bg-surface px-2.5 text-[12px] text-ink-3 shadow-[inset_0_0_0_1px_var(--line-2)] focus-within:shadow-[inset_0_0_0_1px_var(--a2)]">
+          <Search className="size-3.5" />
+          <input aria-label="Find an account" type="search" placeholder="Find an account" value={filter} onChange={e => setFilter(e.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-ink outline-none" />
+          <span aria-live="polite">{shown.length} of {accounts.length}</span>
+        </label>
+      )}
+      <div ref={scroll} role="group" aria-label="Accounts that get it" className="flex max-h-[84px] flex-wrap gap-1.5 overflow-y-auto p-0.5">
+        {!query && <button
           aria-pressed={value === 'all'}
           onClick={() => onChange('all')}
           className={cn('h-7 rounded-full px-3 text-[12px]', value === 'all' ? 'bg-ink text-inverse' : 'shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover')}
         >
           All, and new ones
-        </button>
-        {accounts.map((a) => {
+        </button>}
+        {query && !shown.length && <span className="text-xs text-ink-3">No matching accounts. Your selection is unchanged.</span>}
+        {shown.map((a) => {
           const on = value !== 'all' && value.includes(a.id)
           return (
             <button
               key={a.id}
+              title={a.name}
               aria-pressed={value === 'all' || on}
               onClick={() => onChange(value === 'all' ? [a.id] : on ? value.filter((x) => x !== a.id) : [...value, a.id])}
               className={cn('h-7 max-w-[180px] truncate rounded-full px-3 text-[12px]', on ? 'bg-ink text-inverse' : value === 'all' ? 'text-ink-3 shadow-[inset_0_0_0_1px_var(--line)]' : 'shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover')}
@@ -501,7 +516,7 @@ export function ConnectorsDialog() {
       open={open}
       onClose={() => setModal(null)}
       title={title}
-      description={step.kind === 'list' ? 'Services the team’s agents can use: code hosts, databases, search, media tools, folders. Each one goes to the accounts you choose.' : undefined}
+      description={step.kind === 'list' ? 'Choose which accounts can use each service and see the tools it offers.' : undefined}
       width={680}
     >
       {step.kind !== 'list' && (
@@ -570,7 +585,7 @@ export function ConnectorsDialog() {
               <>
                 <div className="mb-0.5 flex items-baseline justify-between gap-3">
                   <span className="text-[12px] font-medium text-ink-3">{account ? `What ${account.name}'s agents get` : 'Connected'}</span>
-                  <span className="truncate text-[11.5px] text-ink-4">{healthLine(account ? shown : list)}</span>
+                  <span className="truncate text-[11.5px] text-ink-4">{healthLine(shown)}</span>
                 </div>
                 {shown.length > 0 ? (
                   <div className="divide-y divide-line">
@@ -634,7 +649,7 @@ export function ConnectorsDialog() {
               <p className="text-[12.5px] text-ink-3">{nothing ? `Nothing matches “${query.trim()}”. A service that is not listed can be added by hand.` : 'No catalog entry matches.'}</p>
             )}
             <p className="mt-3 text-[11.5px] leading-relaxed text-ink-4">
-              Services that need a browser sign-in (Notion, Slack, Linear and the like) can be added by hand with a token for now. Agents ask before anything a connector does that sends, pays, publishes or deletes, as they do everywhere else.
+              Only connect services you trust. Check which accounts have access and what the service lets them change.
             </p>
           </div>
         )}
