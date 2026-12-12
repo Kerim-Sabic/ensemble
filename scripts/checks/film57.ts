@@ -47,6 +47,7 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ----- what the direction says -----
   const make = filmDirection('Make a 30 second launch video for the Northwind app with music, 9:16', false)
+  check('ambitious films compare openings and inspect the export', make.includes('two short opening renders') && make.includes('film-production') && make.includes('local export check'))
   check('making a film: intent, beats, visual direction, a real render, review, fix, export check, honest report', ['Intent', 'Beats', 'Visual direction', 'actually render', 'frame by frame', 'Fix and render again', 'final export', 'honest gaps'].every((w) => make.includes(w)), make)
   check('a launch film shows the real product; vertical and music notes are added because they were asked for', make.includes('Show the real product') && make.includes('Vertical:') && make.includes('Sound:') && !make.includes('Animation:') && !make.includes('Captions:'))
   const review = filmDirection('Watch this video and tell me what is wrong', true)

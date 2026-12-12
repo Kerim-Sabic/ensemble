@@ -69,9 +69,9 @@ const EDIT_STEPS = [
   'Render, then watch the whole export at full speed. Report the output path, length, resolution and what changed.',
 ]
 const MAKE_STEPS = [
-  'Film production, in order: (1) Intent: audience, the one thing they should feel or do, length, aspect ratio, platform, language. (2) Beats with timings: a hook in the first seconds, a payoff every few seconds, a clear ending. (3) Visual direction: style, palette, type, motion language, and the references the user gave.',
-  '(4) Build and actually render it: a script or storyboard is not the film. (5) Review the render at full speed and frame by frame: motion and easing, cuts, sound (voice, music, levels, sync), text readable on a phone and with sound off. (6) Fix and render again. (7) Check the final export: it plays, has sound, the right length, size and format.',
-  'Report the file paths, what you checked and how, and the honest gaps: anything not watched or heard, and the licences of music, voice and footage. Promise no views.',
+  'Intent: audience, takeaway, format and length. Beats with timings: open with proof, build tension, land the payoff. Visual direction: original staging, typography, motion and sound. For ambitious work, compare two short opening renders and carry the stronger idea through the cut.',
+  'Build editable scenes and actually render the film. Review the render at full speed and frame by frame at cuts. Check motion continuity, phone legibility, sound and sync. Fix and render again. Check the final export against the brief, including decode, duration, size, frame rate and intended audio.',
+  'Report paths, checks, licences and honest gaps in what you could watch or hear.',
 ]
 
 /** Notes for the kind of film the request names. Only those that apply are added. */
@@ -95,6 +95,7 @@ export function filmDirection(text: string, hasVideo: boolean): string {
   const t = String(text || '')
   const lines = ['Follow the requested scope. For a script, plan or review alone, stop there. Never spend credits without permission.',
     ...(task === 'review' ? REVIEW_STEPS : task === 'edit' ? EDIT_STEPS : MAKE_STEPS), ...extras(t, task)]
+  if (task !== 'review') lines.push('If available, use the film-production skill and its local export check. Inspect flagged moments before delivery.')
   if (task !== 'make' || hasVideo) lines.push(CANT_SEE)
   if (hasVideo || task !== 'make' || PRIVATE.test(t)) lines.push(PRIVACY)
   if (PRIVATE.test(t)) lines.push('The user asked for private, offline handling: keep every step local.')
