@@ -4689,32 +4689,42 @@ ${task.brief}`.slice(0, 3000)
     return findConnectors(this.accounts.accounts).map((f) => ({ ...f, added: have.has(`${f.slug}|${f.spec.url || f.spec.command || ''}`) }))
   }
 
-  /** What every agent is told, and which tools it holds, changes with the connectors: they start fresh with their next turn. */
-  private retool(): void {
-    for (const s of this.sessions.values()) s.recycle()
+  private connectorScope(id?: string): ConnectorView['accounts'] {
+    return this.connectors.all().find(c => c.id === id && c.enabled)?.accounts ?? []
+  }
+
+  /** Include agents losing access as well as those gaining it. Busy sessions refresh after their turn. */
+  private retool(...scopes: ConnectorView['accounts'][]): void {
+    const all = !scopes.length || scopes.includes('all')
+    const ids = new Set(scopes.flatMap(scope => scope === 'all' ? [] : scope))
+    for (const s of this.sessions.values()) {
+      if (all || ids.has(s.account.spawned?.base || s.account.id)) s.recycle()
+    }
   }
 
   connectorSave(input: ConnectorInput): ConnectorView {
+    const before = this.connectorScope(input.id)
     const c = this.connectors.put(input)
-    this.retool()
+    this.retool(before, c.enabled ? c.accounts : [])
     return this.connectors.views().find((v) => v.id === c.id) as ConnectorView
   }
 
   connectorRemove(id: string): void {
+    const before = this.connectorScope(id)
     this.connectors.remove(id)
-    this.retool()
+    this.retool(before)
   }
 
   /** The service's own sign-in page opens in the browser; once signed in, agents get the connector with their next turn. */
   async connectorSignIn(id: string): Promise<ConnectorTest> {
     const result = await this.connectors.signIn(id)
-    this.retool()
+    this.retool(this.connectorScope(id))
     return result
   }
 
   connectorSignOut(id: string): void {
     this.connectors.signOut(id)
-    this.retool()
+    this.retool(this.connectorScope(id))
   }
 
   // ----- the team board -----
