@@ -43,7 +43,7 @@
     "@anthropic-ai/sdk": "^1.8.0",
     "@huggingface/transformers": "4.3.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@openai/codex-sdk": "0.169.0",
+    "@openai/codex-sdk": "0.177.3",
     "electron-updater": "^6.8.11",
     "zod": "^4.6.7"
   },

@@ -16,6 +16,7 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 ### Better
 
+- **GPT-6.3-Astra on ChatGPT accounts.** Ensemble now runs Codex 0.177.3, which offers OpenAI's newest model (and makes it the default for a ChatGPT account that has not chosen one). The older Codex inside 5.3 was never offered it.
 - **Diagnose finds two notes that disagree.** Two copies of the same checklist with different figures are found from your notes alone, with the figures side by side, and the verdict says "possibly in your notes" instead of claiming certainty.
 - **The brain is easier to read.** One set of region names and colours everywhere, colour by topic, no dashed scratches across the whole brain (the note you select shows its three best possible links), plain words instead of anatomy terms on a note's card, and popovers that are no longer hidden under the side cards.
 - **Rewire says why there is no one-click Apply** and what to do instead, and lists one row per brain region. Link suggestions show how well they match, and German, Spanish and Bosnian filler words no longer count as links.
