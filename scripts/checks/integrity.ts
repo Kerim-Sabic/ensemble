@@ -298,10 +298,10 @@ export default async function (c: Ctx): Promise<void> {
     let release: () => void = () => undefined
     const held = new Promise<void>((r) => (release = r))
     let reached = false
-    saveIo.renameAsync = async (from: string, to: string) => {
+    saveIo.renameAsync = async (from, to, current) => {
       reached = true
       await held
-      return real(from, to)
+      return real(from, to, current)
     }
     state = v2
     saver.now()
@@ -314,6 +314,44 @@ export default async function (c: Ctx): Promise<void> {
     saveIo.renameAsync = real
     await pause(20)
     check('a read while a background save is held at the swap: no rollback, and the newer state lands', reached && untouched && JSON.stringify(during) === next && bytes(h) === next && (onDisk(`${h}.sum`) as { cur: string }).cur === sha(next), JSON.stringify({ reached, untouched, during, final: bytes(h).slice(0, 40) }))
+  }
+  {
+    // A late rename or a retry during shutdown must never overwrite the final transcript.
+    for (const retry of [false, true]) {
+      const f = fresh()
+      writeJson(f, v1)
+      let latest: unknown = v2
+      const saver = new Saver(f, () => latest, 0)
+      const swap = saveIo.renameAsync
+      let reached = false
+      let attempts = 0
+      let release!: () => void
+      const held = new Promise<void>(r => { release = r })
+      try {
+        saveIo.renameAsync = async (from, to, current) => {
+          if (to === f) {
+            attempts++
+            if (retry && attempts === 1) throw Object.assign(new Error('file busy'), { code: 'EBUSY' })
+            // Hold the actual retry. Polling for the first failure can miss the 40 ms backoff.
+            reached = true
+            await held
+          }
+          return swap(from, to, current)
+        }
+        saver.now()
+        await c.until('background save to reach its swap', () => reached, 5000)
+        latest = v3
+        saver.touch()
+        saver.flushSync()
+        release()
+        await c.until('older save to settle', () => !saver['writing'], 5000)
+        check('shutdown keeps the final revision after a ' + (retry ? 'retry' : 'delayed swap'),
+          attempts === (retry ? 2 : 1) && JSON.stringify(onDisk(f)) === JSON.stringify(v3) && JSON.stringify(readJson(f, null)) === JSON.stringify(v3))
+      } finally {
+        release()
+        saveIo.renameAsync = swap
+      }
+    }
   }
   {
     // Recovering a damaged file keeps the good last-good copy, and keeps the damaged file aside for diagnosis.
@@ -347,7 +385,7 @@ export default async function (c: Ctx): Promise<void> {
     const old = JSON.stringify(v1)
     fs.writeFileSync(f, old)
     const last = JSON.stringify(v2)
-    const crashed = `${f}.${DEAD}.tmp`
+    const crashed = `${f}.${DEAD}.a42.tmp`
     fs.writeFileSync(crashed, last)
     fs.writeFileSync(`${f}.sum`, JSON.stringify({ v: 1, cur: sha(last), prev: sha(old), at: Date.now() }))
     const torn = `${f}.${DEAD + 1}.tmp`

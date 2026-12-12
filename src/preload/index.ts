@@ -80,6 +80,8 @@ const METHODS = [
   'firstFolders',
   'makeFirstFolder',
   'fileDiff',
+  'previewDeliverable',
+  'videoCapability',
   'rewind',
   'listImages',
   'saveImage',
@@ -185,6 +187,7 @@ const METHODS = [
   'showInFolder',
   'copyImage',
   'openExternal',
+  'checkUpdates',
   'installUpdate',
 ] as const
 

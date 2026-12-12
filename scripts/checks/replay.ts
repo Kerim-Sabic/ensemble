@@ -9,6 +9,7 @@ import type { Ctx } from './ctx'
 import type { Chat } from '../../src/shared/types'
 import { cleanCheck, extract, splitShell } from '../replay/extract'
 import { runAttempt, fromTranscripts, projectDirName, transcriptsFor } from '../replay/attempt'
+import { allTasks, arithmetic, parityReport, score, promptFor, tasks } from '../replay/parity'
 import { abRun } from '../replay/ab'
 import { median, paired, readResults, reportMarkdown, summarize, wilson } from '../replay/stats'
 import type { ReplayCase, ReplaySet } from '../replay/types'
@@ -77,6 +78,42 @@ export default async function (c: Ctx): Promise<void> {
   const asked: string[] = []
   const order: string[] = []
   const h = hub as unknown as Record<string, unknown>
+  const config = { cases: casesFile, out: path.join(root, 'invalid.jsonl'), trials: 1, minutes: 1, harness: process.cwd(), arms: ['A', 'B'].map(label => ({ label, dir: root })) }
+  for (const [kind, line] of [['missing', ''], ['misattributed', '{"arm":"B","caseId":"r-pass","verified":true}'], ['duplicate', '{}\n{}']]) {
+    let rejected = false
+    try {
+      const out = path.join(root, kind + '.jsonl')
+      await abRun({ ...config, out, runOne: async () => { if (line) fs.appendFileSync(out, line + '\n') } })
+    } catch (e) { rejected = /No result|Wrong result|JSON/.test(String(e)) }
+    check('replay: refuses ' + kind + ' output instead of reporting partial results', rejected)
+  }
+  for (const task of tasks) for (const provider of ['chatgpt', 'claude'] as const) {
+    const auto = promptFor(task.id, provider, true)
+    const native = promptFor(task.id, provider, false)
+    const array = task.id === 'timeline' || task.id === 'inventory'
+    check('parity: preserves the whole request with only a brief array hint where needed, ' + provider + ' ' + task.id, auto.system === '' && auto.text.endsWith(native.text) && (array ? auto.text.startsWith('Return the JSON array') && auto.text.length - native.text.length <= 70 : auto.text === native.text))
+  }
+  for (const task of allTasks) {
+    const auto = promptFor(task.id, 'chatgpt', true, true)
+    const native = promptFor(task.id, 'chatgpt', false, true)
+    const effort = ['release', 'proof'].includes(task.id) ? 'medium' : 'high'
+    check('parity: matched effort with unmodified user text, ' + task.id, auto.effort === effort && native.effort === effort && auto.text.endsWith(native.text) && promptFor(task.id, 'claude', true, true).effort === 'medium')
+  }
+  const answers = [[45, 0], ['00:14', 32, 26], [91, 17, 74], { total: 615, held: 80, available: 535 }, [2, 5, 40], { onTime: 2, parcels: 4, percent: 50 }]
+  check('parity: additional calculations accept exact answers and reject a wrong shape', arithmetic.every((t, i) => score(t.id, JSON.stringify(answers[i])) && !score(t.id, '[]')))
+  const samples = ['sonnet', 'gpt-6-luna'].flatMap(model => [false, true].map(auto => JSON.stringify({
+    model, provider: model === 'sonnet' ? 'claude' : 'chatgpt', auto, pass: auto, id: 'proof', tokens: 12, chars: 25, ms: 123, output: 4,
+  })))
+  const report = parityReport(samples.join('\n'), ['proof'])
+  check('parity: native and Auto scores stay separate', report.includes('Native | 0/1') && report.includes('Auto | 1/1'))
+  check('parity: reports overhead against the same model and task count', report.includes('sonnet | Auto minus Native | +0 input tokens across 1 task'))
+  for (const bad of [samples.slice(1), [...samples, samples[0]], samples.slice(0, 2), [JSON.stringify({ ...JSON.parse(samples[0]), effort: 'high' }), ...samples.slice(1)]]) {
+    let rejected = false
+    try { parityReport(bad.join('\n'), ['proof']) } catch { rejected = true }
+    check('parity: rejects incomplete pairs, duplicate results, mismatched effort or missing providers', rejected)
+  }
+  check('parity: checks actual patch effect', score('release', '[{"op":"replace","path":"/jobs/arm/required","value":true},{"op":"replace","path":"/jobs/intel/required","value":true},{"op":"replace","path":"/publish/draft","value":true},{"op":"replace","path":"/publish/needs","value":["win","arm","intel"]}]') && !score('release', '[]') && !score('release', '[{"op":"remove","path":"/jobs"}]'))
+  check('parity: rejects prose or wrong types', !score('timeline', 'Result: ["10:20",25,4]') && !score('timeline', '["10:20","25",4]') && score('timeline', '["10:20",25,4]'))
   await abRun({
     cases: casesFile,
     out,

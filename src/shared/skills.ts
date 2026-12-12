@@ -265,6 +265,10 @@ export interface Rankable {
   usage?: { good: number }
 }
 
+// Shared verbs such as "edit" and "exist" do not distinguish subjects. A skill
+// named with one of these words still matches by name.
+const GENERIC_DESCRIPTION = new Set(['exist', 'meet', 'edit', 'built', 'brief', 'merely', 'include', 'includ', 'creat'])
+
 /** The skills that fit a text, best first; a skill none of whose words meet the text is left out. */
 export function rankSkills<T extends Rankable>(skills: T[], query: string): { skill: T; score: number }[] {
   const q = [...new Set(wordsOf(query))]
@@ -274,7 +278,7 @@ export function rankSkills<T extends Rankable>(skills: T[], query: string): { sk
     const nameWords = new Set(wordsOf(skill.name.replace(/-/g, ' ')))
     const descWords = new Set(wordsOf(skill.description))
     let score = 0
-    for (const w of q) score += (nameWords.has(w) ? 3 : 0) + (descWords.has(w) ? 2 : 0)
+    for (const w of q) score += (nameWords.has(w) ? 3 : 0) + (!GENERIC_DESCRIPTION.has(w) && descWords.has(w) ? 2 : 0)
     if (score > 0) ranked.push({ skill, score })
   }
   return ranked.sort((a, b) => b.score - a.score || Number(!!b.skill.curated) - Number(!!a.skill.curated) || (b.skill.usage?.good || 0) - (a.skill.usage?.good || 0) || a.skill.name.localeCompare(b.skill.name))

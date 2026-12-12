@@ -94,6 +94,7 @@ const GPT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const DEMO_GPT_MODELS: ModelOption[] = [
   { value: '', label: 'Default', description: 'GPT-6.1-Sol' },
   { value: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', description: 'Latest workhorse model for coding and everyday work.', efforts: GPT_EFFORTS, isDefault: true },
+  { value: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', description: 'Complex work, design and video review.', efforts: [...GPT_EFFORTS, 'persistent'], inputModalities: ['text', 'image', 'audio'] },
   { value: 'gpt-6-astra', label: 'GPT-6-Astra', description: 'Frontier intelligence for the most demanding work.', efforts: GPT_EFFORTS },
   { value: 'gpt-6-luna', label: 'GPT-6-Luna', description: 'Fast and affordable model for easier tasks.', efforts: GPT_EFFORTS },
 ]

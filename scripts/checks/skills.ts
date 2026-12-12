@@ -191,6 +191,9 @@ export default async function checks(c: Ctx): Promise<void> {
   // ───────────── the index in every briefing ─────────────
   const fifty = Array.from({ length: 50 }, (_, i) => ({ name: `skill-number-${i}-about-${i % 2 ? 'spreadsheets' : 'cooking'}`, description: `Method ${i}: ${'a long description of what this is for and when to use it, '.repeat(6)}`, curated: i === 7, usage: { good: i } }))
   fifty.push({ name: 'revit-api-scripting', description: 'Script Autodesk Revit through its API: elements, transactions, and the add-in loop.', curated: false, usage: { good: 0 } })
+  const pictures = [{ name: 'image-direction', description: 'Make pictures that meet a brief, illustrations and edits of an existing picture.' }]
+  check('skills: editing an existing query does not summon an image specialist', !rankSkills(pictures, 'Edit the existing query to meet this brief').length)
+  check('skills: a specific subject or the skill name still matches', rankSkills(pictures, 'Edit the existing illustration').length && rankSkills([{ name: 'edit', description: 'x' }], 'edit').length)
   const idx = skillIndex(fifty, 'Write a Revit API script for the elements in my model')
   check('skills: with 50 skills the index stays within the fixed budget', idx.lines.length <= INDEX_LINES && idx.lines.join('\n').length <= INDEX_CHARS && idx.lines.every((l) => l.length <= 150) && idx.total === 51, `${idx.lines.length} lines, ${idx.lines.join('\n').length} chars`)
   check('skills: and it picks the relevant one first, leaving the rest out', /^- revit-api-scripting:/.test(idx.lines[0] || '') && idx.lines.length >= 1 && !idx.lines.some((l) => /cooking/.test(l)), idx.lines.join('\n'))

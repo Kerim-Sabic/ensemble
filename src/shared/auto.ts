@@ -6,19 +6,19 @@ import { parseAddress } from './github'
 
 /** What each way of working is called and what it does, for menus and tips. */
 export const MODE_INFO: Record<WorkMode, { label: string; hint: string }> = {
-  chat: { label: 'Team', hint: 'The lead solves the task and delegates independent work when useful' },
+  chat: { label: 'Auto', hint: 'Work directly or split up independent tasks as needed' },
   direct: { label: 'Direct', hint: 'Solve and verify the full task with the selected model, without handoffs' },
   quick: { label: 'Quick', hint: 'Answered now, without the team' },
   plan: { label: 'Plan first', hint: 'You get a plan to approve before any work starts' },
   thorough: { label: 'Verified', hint: 'The team does it, a reviewer who did none of the work checks it, and you see the evidence' },
   council: { label: 'Council', hint: 'Every model answers on its own, then the lead compares them' },
   research: { label: 'Deep research', hint: 'Several angles, a source for every claim, and a check of the facts' },
-  ultra: { label: 'Ultra', hint: 'High effort with targeted review. Can use more allowance' },
-  gocrazy: { label: 'Go crazy', hint: 'Ultra at full scale, with rounds of building, judging and refining. Uses allowance fastest' },
+  ultra: { label: 'Max', hint: 'High effort with targeted review. Can use more allowance' },
+  gocrazy: { label: 'Go crazy', hint: 'Build and compare alternatives in rounds. Uses the most allowance' },
 }
 
 /** What the app says when /gocrazy is sent while the chat's Ultra is off. */
-export const GOCRAZY_NEEDS_ULTRA = 'Go crazy works in Ultra mode. Turn Ultra on first (/ultra on).'
+export const GOCRAZY_NEEDS_ULTRA = 'Pin Max first to use Go crazy (/max on).'
 
 /** How many extra agents one chat may have at once, by the way the current message is being worked. */
 export const SPAWN_CAP_ULTRA = 20
@@ -54,8 +54,8 @@ export function isSmallTalk(text: string): boolean {
   const t = text.trim()
   if (!t) return true
   if (/^(?:Chose|Answers):/i.test(t)) return true
-  if (t.length < 40 && /^(thanks|thank you|thx|ty|cheers|great|nice|perfect|awesome|ok|okay|cool|looks good|got it|yes|no)\b/i.test(t)) return true
-  return t.length < 80 && /\?$/.test(t) && /\b(status|where are we|how far|done yet|progress|how is it going|any news)\b/i.test(t)
+  if (t.length < 40 && /^(?:thanks|thank you|thx|ty|cheers|great|nice|perfect|awesome|ok|okay|cool|looks good|got it|yes|no)(?:[, ]+(?:thanks|thank you|great|perfect))?[.!\s]*$/i.test(t)) return true
+  return /^(?:(?:what['’]s|what is|any|the|current|what['’]s the|what is the)\s+)?(?:status|progress|where are we|how far(?: along)?|(?:are you |are we )?done(?: yet)?|how is it going|news|updates)(?: on (?:this|that|it))?\s*\?+$/i.test(t)
 }
 
 /**
@@ -140,18 +140,18 @@ export function parseEvery(raw: string): number | undefined {
 
 /** The commands the app itself answers to, whoever the message is for. Offered when "/" is typed. */
 export const APP_COMMANDS: { name: string; description: string; hint?: string }[] = [
-  // The three main ways of working first. "/thorough" still works when typed; "/verified" is its name now.
-  { name: 'quick', description: 'Quick: answered now, without the team', hint: '<request>' },
-  { name: 'team', description: 'Team: the lead delegates independent work when useful', hint: '<request>' },
-  { name: 'verified', description: 'Verified: the team does it, a reviewer who did none of the work checks it, and you see the evidence', hint: '<request>' },
+  // Keep the original spellings as typed aliases without duplicating menu entries.
+  { name: 'auto', description: MODE_INFO.chat.hint, hint: '<request>' },
   { name: 'direct', description: MODE_INFO.direct.hint, hint: '<request>' },
+  { name: 'max', description: MODE_INFO.ultra.hint, hint: 'on | off  ·  <request>' },
+  { name: 'quick', description: MODE_INFO.quick.hint, hint: '<request>' },
+  { name: 'verified', description: MODE_INFO.thorough.hint, hint: '<request>' },
   { name: 'goal', description: 'Keep working until this is done, checking after every reply', hint: '<what done looks like>  ·  pause | resume | stop' },
   { name: 'loop', description: 'Send this again by itself, on a timer or when the lead judges it is time', hint: '[5m | 2h | 1d] <what to do>  ·  stop' },
   { name: 'plan', description: 'Get a plan to approve before any work starts', hint: '<request>' },
   { name: 'council', description: 'Every model answers on its own, then the lead compares them', hint: '<question>' },
   { name: 'research', description: 'Several angles, sources for every claim, a check of the facts', hint: '<question>' },
-  { name: 'ultra', description: 'High effort with targeted review. Can use more allowance', hint: 'on | off  ·  <request>' },
-  { name: 'gocrazy', description: 'Ultra at full scale, with rounds of building, judging and refining. Needs Ultra on', hint: '<request>' },
+  { name: 'gocrazy', description: 'Compare alternatives in rounds. Pin Max first', hint: '<request>' },
   // Opened by the window (From GitHub); the engine never sees it as a command.
   { name: 'github', description: 'Start from a GitHub issue, pull request or failed run, as verified work', hint: '<address>' },
   // Opened by the window too (the make-a-watch screen); the engine never passes it to an agent.
@@ -188,7 +188,7 @@ export type AppCommand =
  * Returns null for anything else, which is then sent as it is.
  */
 export function parseCommand(text: string): AppCommand | null {
-  const m = /^\/(goal|loop|plan|quick|direct|team|verified|thorough|council|research|ultra|gocrazy|go-crazy|github|watch|learn)(?:\s+([\s\S]*))?$/i.exec(text.trim())
+  const m = /^\/(goal|loop|plan|quick|direct|team|auto|max|verified|thorough|council|research|ultra|gocrazy|go-crazy|github|watch|learn)(?:\s+([\s\S]*))?$/i.exec(text.trim())
   if (!m) return null
   const name = m[1].toLowerCase()
   const rest = (m[2] || '').trim()
@@ -209,7 +209,8 @@ export function parseCommand(text: string): AppCommand | null {
     }
     return { kind: 'loop', every: null, prompt: rest }
   }
-  if (name === 'ultra') {
+  if (name === 'auto' && !rest) return { kind: 'ultra', on: false }
+  if (name === 'ultra' || name === 'max') {
     const word = rest.toLowerCase()
     if (!word || word === 'toggle') return { kind: 'ultra' }
     if (word === 'on' || word === 'start') return { kind: 'ultra', on: true }
@@ -221,7 +222,7 @@ export function parseCommand(text: string): AppCommand | null {
   if (name === 'learn') return rest ? { kind: 'learn', topic: rest } : null
   if (name === 'go-crazy') return rest ? { kind: 'mode', mode: 'gocrazy', text: rest } : null
   // The names people see: Team is the usual way ('chat'), Verified is 'thorough'.
-  if (name === 'team') return rest ? { kind: 'mode', mode: 'chat', text: rest } : null
+  if (name === 'team' || name === 'auto') return rest ? { kind: 'mode', mode: 'chat', text: rest } : null
   if (name === 'verified') return rest ? { kind: 'mode', mode: 'thorough', text: rest } : null
   return rest ? { kind: 'mode', mode: name as WorkMode, text: rest } : null
 }

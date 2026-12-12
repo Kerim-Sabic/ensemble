@@ -258,28 +258,32 @@ export const ActivityGroup = memo(function ActivityGroup({
     if (items[0]) opened.set(items[0].id, v)
     setOpenNow(v)
   }
-  const running = items.some((i) => (i.kind === 'thinking' ? i.streaming : i.status === 'running'))
-  const failed = items.filter((i) => i.kind !== 'thinking' && i.status === 'error').length
+  // Leave the live step in place. Earlier steps fold once, even in a long-running turn.
+  const live = (it: ActivityItem) => it.kind === 'thinking' ? it.streaming : it.status === 'running'
   const foldable = items.length > 3
-  const expanded = open ?? (!foldable || active || running)
-  const total = items.reduce((ms, i) => ms + (i.durationMs || 0), 0)
+  const expanded = open ?? !foldable
+  const history = foldable ? items.filter(i => !live(i)) : items
+  const failed = history.filter(i => i.kind !== 'thinking' && i.status === 'error').length
+  const total = history.reduce((ms, i) => ms + (i.durationMs || 0), 0)
+  const visible = expanded ? items : items.filter(live)
 
   return (
     <div className="my-1.5">
-      {foldable && !(active || running) && (
+      {foldable && history.length > 0 && (
         <button
+          aria-expanded={expanded}
           onClick={() => setOpen(!expanded)}
           className="group/sum -mx-1.5 flex h-7 w-[calc(100%+12px)] items-center gap-2 rounded-[7px] px-1.5 text-left text-[13px] text-ink-2 hover:bg-hover"
         >
           <ChevronRight className={cn('size-[15px] shrink-0 text-ink-3 transition-transform duration-200', expanded && 'rotate-90')} strokeWidth={1.75} />
-          <span className="flex-1 truncate">{summarize(items)}</span>
+          <span className="flex-1 truncate">{active ? history.length + (history.length === 1 ? ' earlier step' : ' earlier steps') : summarize(history)}</span>
           {failed > 0 && <span className="text-[11.5px] text-bad">{failed} failed</span>}
           {total > 2000 && <span className="tabular text-[11.5px] text-ink-4">{duration(total)}</span>}
         </button>
       )}
-      {expanded && (
-        <div className={cn(foldable && !(active || running) && 'ml-[7px] border-l border-line pl-[15px]')}>
-          {items.map((it) =>
+      {visible.length > 0 && (
+        <div className={cn(foldable && expanded && 'ml-[7px] border-l border-line pl-[15px]')}>
+          {visible.map((it) =>
             it.kind === 'tool' ? (
               <ToolRow key={it.id} item={it} childCount={children.get(it.id)} />
             ) : it.kind === 'screen' ? (

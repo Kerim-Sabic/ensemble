@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { activityFor, requestStart, taskLabel } from '../../src/renderer/src/components/ultra/activity'
+import type { Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
-import { APP_COMMANDS, MODE_INFO, parseCommand } from '../../src/shared/auto'
+import modePicker from './modepicker'
+import { APP_COMMANDS, MODE_INFO, isSmallTalk, parseCommand } from '../../src/shared/auto'
 import { appFolder, firstTasks, projectKind, startFolder, unsafeFolder, type FolderProbe } from '../../src/shared/firstrun'
 import { appFolderPath, folderProbe, makeAppFolder, recentProjects } from '../../src/main/firstrun'
 
@@ -14,10 +17,39 @@ const COUNTS_AGENTS = /\b(agents?|agent's|swarms?)\b|\b(\d+|one|two|three|four|f
 
 // Quick, Team and Verified as the main ways of working; the first task chosen from the folder.
 export default async function (c: Ctx): Promise<void> {
+  await modePicker(c)
+  const start = requestStart([
+    { kind: 'user', id: '1', ts: 2, text: 'Build the checkout' },
+    { kind: 'user', id: '2', ts: 3, text: 'Keep the header', steered: true },
+    { kind: 'user', id: '3', ts: 4, text: 'Next one', queued: true },
+  ])
+  c.same('activity: steering and queued messages keep the current task list', start, 2)
+  const task = (id: string, status: Task['status'], createdAt: number): Task => ({ id, status, createdAt, from: 'a', to: 'b', chatId: 'chat', title: id, brief: '' })
+  const progress = activityFor([
+    task('older', 'done', 1), task('in progress', 'running', 1), task('done', 'done', 2),
+    task('error', 'failed', 3), task('queued', 'queued', 4),
+  ], start)
+  c.same('activity: unfinished work stays visible and problems come first', progress.visible.map(t => t.id), ['error', 'in progress', 'queued', 'done'])
+  c.same('activity: completed, waiting and failed work stay distinct', progress.summary, '1 of 4 done · 1 needs attention · 1 waiting')
+  c.same('activity: dependency shows a name', taskLabel({ ...task('review', 'queued', 4), waitingFor: 'Ada' }), 'Waiting for Ada')
+  c.same('activity: a closed task from an unloaded chat stays out', activityFor([task('old', 'done', 1)], undefined).count, 0)
+  c.same('activity: failures take priority over running titles', [progress.headline, progress.working], ['error', 1])
+  const held = { ...task('review', 'running', 3), holding: true }
+  const current = activityFor([held, task('Check totals', 'running', 4)], start)
+  c.same('activity: a worker holding for reports is waiting', [current.headline, current.working], ['Check totals', 1])
+  c.same('activity: waiting labels distinguish reports and allowance', [activityFor([held], start).headline, activityFor([{ ...task('queued', 'queued', 4), parkedUntil: 100 }], start).headline], ['Waiting for reports', 'Waiting for allowance'])
+  c.same('activity: cancelled tasks never imply completion', activityFor([task('cancelled', 'cancelled', 5)], start).headline, 'Work stopped')
+  c.same('activity: finished tasks can be revisited', activityFor([task('done', 'done', 5)], start).headline, 'Tasks complete')
   // The names people see. Mode ids stay as they were.
-  c.same('modes: chat is shown as Team', MODE_INFO.chat.label, 'Team')
+  c.same('modes: chat is shown as Auto', MODE_INFO.chat.label, 'Auto')
   c.same('modes: thorough is shown as Verified', MODE_INFO.thorough.label, 'Verified')
   c.same('modes: quick is shown as Quick', MODE_INFO.quick.label, 'Quick')
+
+  c.same('modes: Max keeps the existing mode id', MODE_INFO.ultra.label, 'Max')
+  c.same('modes: /max works for one message', parseCommand('/max check my work'), parseCommand('/ultra check my work'))
+  c.same('modes: /auto returns to normal', parseCommand('/auto'), parseCommand('/ultra off'))
+  c.same('modes: /auto preserves the user request', parseCommand('/auto build this'), {kind: 'mode', mode: 'chat', text: 'build this'})
+  c.check('modes: politeness does not discard a substantive request', !isSmallTalk('ok build a calendar') && !isSmallTalk('thanks, fix the crash too') && isSmallTalk('Thanks!'))
 
   // The rule itself catches the texts it was written against.
   c.check(
@@ -40,7 +72,7 @@ export default async function (c: Ctx): Promise<void> {
   c.same('modes: /quick still works', parseCommand('/QUICK what time is it in Tokyo'), { kind: 'mode', mode: 'quick', text: 'what time is it in Tokyo' })
   c.same('modes: /verified alone is not a command', parseCommand('/verified'), null)
   c.same('modes: /teamwork is not /team', parseCommand('/teamwork now'), null)
-  c.same('modes: the "/" list starts with Quick, Team, Verified', APP_COMMANDS.slice(0, 3).map((x) => x.name), ['quick', 'team', 'verified'])
+  c.same('modes: the "/" list starts with Auto, Direct, Max', APP_COMMANDS.slice(0, 3).map((x) => x.name), ['auto', 'direct', 'max'])
   c.check('modes: every listed command parses', APP_COMMANDS.every((x) => parseCommand(`/${x.name} something`) !== null), APP_COMMANDS.map((x) => x.name).join(','))
 
   // The first task, from what a folder holds (made-up folders, no disk).

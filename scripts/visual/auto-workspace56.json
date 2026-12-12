@@ -1,0 +1,180 @@
+[
+ {
+  "size": [
+   1400,
+   900
+  ],
+  "theme": "light",
+  "wait": 2200
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }\n{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }\nwindow.__sl = (ms) => new Promise(r => setTimeout(r, ms));\nwindow.__S = () => window.__ensemble.getState();\nwindow.__ta = () => document.querySelector('.composer textarea');\nwindow.__type = (v) => { const ta = window.__ta(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta, v); ta.dispatchEvent(new Event('input',{bubbles:true})); ta.focus(); };\nwindow.__enter = () => window.__ta().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));\nwindow.__pd = (el) => el && el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}));\nwindow.__close = async () => { for (let i=0;i<3 && document.querySelector('[role=\"menu\"]');i++){ document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await window.__sl(250) } };\nwindow.__items = (root) => [...(root || document).querySelectorAll('[role^=\"menuitem\"]')];\nwindow.__pill = () => document.querySelector('.composer button[aria-label^=\"Way of working\"]');\nwindow.__modelBtn = () => { const g = document.querySelector('.composer .lucide-gauge'); return g && g.closest('button'); };\nwindow.__say = () => { const p = window.__pill(); const m = window.__modelBtn(); const lead = window.__S().accounts.find(a => a.id === (window.__S().chats.find(c => c.id === window.__S().chatId)?.leadId || window.__S().settings.leadId)); return 'pill=' + (p && p.textContent.trim()) + ' | model=' + (m ? m.textContent.trim() : 'none') + ' | lead.model=' + (lead && lead.model) + ' | tabs=' + !!document.querySelector('.agent-strip') + ' | chat=' + !!window.__S().chatId; };\nconst vis = (sel) => !!document.querySelector(sel);\nreturn 'ready | launchpad.calm=' + vis('.launchpad.calm') + ' tabs=' + vis('.agent-strip') + ' mark=' + vis('.overture-mark') + ' leadhint=' + vis('.lead-hint') + ' | folder: ' + (document.querySelector('.workspace-row .lp-quiet')?.textContent || '')",
+  "wait": 600
+ },
+ {
+  "js": "window.__ta().blur(); return window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-01-new-chat-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-01-new-chat-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const b = [...document.querySelectorAll('.workspace-row button')].find(x => /Ways to start/.test(x.textContent)); b.click(); await window.__sl(500); return 'open ' + b.getAttribute('aria-expanded') + ' rows ' + document.querySelectorAll('.lp-starters > button').length",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-02-ways-to-start-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-02-ways-to-start-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const b = [...document.querySelectorAll('.workspace-row button')].find(x => /Ways to start/.test(x.textContent)); if (b.getAttribute('aria-expanded') === 'true') b.click(); await window.__sl(300); return 'closed'",
+  "wait": 200
+ },
+ {
+  "js": "window.__type(\"Build the Northwind pricing page. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone. Plans by warehouse and route count, a yearly toggle, and a comparison table that holds on a phone.\"); await window.__sl(400); const t = document.querySelector('.composer button[aria-label=\"Make the box taller\"]'); return 'toggle ' + !!t",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-03-long-draft-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-03-long-draft-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const t = document.querySelector('.composer button[aria-label=\"Make the box taller\"]'); if (t) t.click(); await window.__sl(500); return 'tall: ' + window.__ta().style.height",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-04-tall-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-04-tall-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const t = document.querySelector('.composer button[aria-label=\"Make the box smaller\"]'); if (t) t.click(); window.__type(''); await window.__sl(300); return 'reset, toggle left ' + !!document.querySelector('.composer button[aria-pressed][aria-label^=\"Make the box\"]')",
+  "wait": 200
+ },
+ {
+  "js": "window.__type('Draft a launch checklist for the Harbor Audio headphones.'); await window.__sl(200); window.__enter(); const t0 = Date.now(); while (Date.now() - t0 < 60000) { const s = window.__S(); const k = s.chatId && (s.chatId + ':' + (s.chats.find(c => c.id === s.chatId)?.leadId || s.settings.leadId)); const st = k && s.agents[k]; const items = (k && s.items[k]) || []; if (items.some(i => i.kind === 'turn') && (!st || st.phase === 'idle')) break; await window.__sl(400); } return 'sent | ' + window.__say()",
+  "wait": 800
+ },
+ {
+  "keys": [
+   "Alt+U"
+  ],
+  "wait": 600
+ },
+ {
+  "js": "return window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-05-chat-pinned-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-05-chat-pinned-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "window.__pd(window.__pill()); await window.__sl(450); const d = window.__items().find(x => /^Direct/.test(x.textContent.trim())); if (d) d.click(); await window.__sl(500); return 'direct | ' + window.__say()",
+  "wait": 300
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-06-chat-pinned-direct-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-06-chat-pinned-direct-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "window.__pd(window.__modelBtn()); await window.__sl(500); return 'models: ' + window.__items().map(x => x.textContent.trim().slice(0, 18)).join(' | ')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-07-model-menu-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-07-model-menu-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const its = window.__items().filter(x => !/Auto|effort/i.test(x.textContent)); const pick = its.find(x => /Sonnet/.test(x.textContent)) || its[1]; const name = pick && pick.textContent.trim().slice(0, 20); if (pick) pick.click(); await window.__sl(900); return 'picked ' + name + ' | ' + window.__say()",
+  "wait": 300
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-workspace56-08-direct-model-picked-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-workspace56-08-direct-model-picked-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__close(); return 'end | ' + window.__say()",
+  "wait": 200
+ }
+]

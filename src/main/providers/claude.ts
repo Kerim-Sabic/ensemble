@@ -217,7 +217,7 @@ export class ClaudeRuntime implements AgentRuntime {
       includePartialMessages: true,
       permissionMode: MODE[this.level],
       allowDangerouslySkipPermissions: this.level === 'full',
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: o.briefing },
+      systemPrompt: { type: 'preset', preset: 'claude_code', ...(o.briefing ? { append: o.briefing } : {}) },
       thinking: { type: 'adaptive', display: 'summarized' },
       enableFileCheckpointing: true,
       promptSuggestions: !!o.suggestions,
@@ -269,6 +269,12 @@ export class ClaudeRuntime implements AgentRuntime {
       },
     }
     if (o.guard) guarded(options, o.guard)
+    if (o.jsonOnly) {
+      options.tools = []
+      options.allowedTools = []
+      options.mcpServers = {}
+      options.strictMcpConfig = true
+    }
     if (o.direct) options.disallowedTools = [...(options.disallowedTools || []), 'Agent', 'Task', 'TeamCreate', 'SendMessage']
     if (o.executable) options.pathToClaudeCodeExecutable = o.executable
     if (o.resumeId) {

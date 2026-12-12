@@ -13,13 +13,18 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) then:
 
 1. **Windows** (`windows-latest`): type-check, `pnpm audit --prod --audit-level high` (a high or critical advisory stops the release), build the NSIS installer, signed if signing secrets exist.
-2. **macOS** (`macos-15` for arm64, `macos-15-intel` for x64): build a `.dmg` and a `.zip` each, ad-hoc signed. A Mac failure does not hold back the Windows release.
+2. **macOS** (`macos-15` for arm64, `macos-15-intel` for x64): build a `.dmg` and a `.zip` each, ad-hoc signed. Both processors and Windows must build successfully before publication.
 3. **Publish** (`ubuntu-latest`, the only job that can write):
    - merges the two Mac update feeds into one `latest-mac.yml`;
    - signs the installers with the project's update key (when set up);
    - writes an SPDX SBOM and `SHA256SUMS.txt`;
    - makes a GitHub build-provenance attestation for every file;
-   - creates the release.
+   - checks the feeds, installers, blockmaps and checksums locally, then uploads to a draft on a tag push
+   - verifies every uploaded file by name, size and SHA-256 before publishing, then checks again after publication.
+
+A manual workflow run stops after local validation. Rerunning a failed tag build reuses a single matching draft and skips identical uploads. It refuses to overwrite an existing public release. If the final check detects a mismatch, the workflow attempts to withdraw the release and reports whether that succeeded. Check GitHub directly if the result is uncertain.
+
+Run `node --test scripts/release-check.test.mjs` to test these checks offline.
 
 Every action is pinned to a full commit SHA. Dependabot keeps those pins and the npm packages current ([`.github/dependabot.yml`](../.github/dependabot.yml)). [CI](../.github/workflows/ci.yml) runs the type checks, the audit and `pnpm auto-test` on every push and pull request. [CodeQL](../.github/workflows/codeql.yml) scans the code on pushes to `main`, on pull requests and weekly.
 

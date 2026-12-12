@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { Codex, type CodexOptions, type Input, type Thread, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk'
 import type { PermissionLevel } from '@shared/types'
+import { videoReceipt } from '@shared/astra'
 import { isLimitText } from '@shared/limits'
 import { IMAGE_EXT } from '@shared/tools'
 import { cleanEnv, clip, uid } from '../util'
@@ -60,8 +61,17 @@ export function codexOwnModel(configDir: string | null): string | undefined {
  * (as the program's own config docs say), and the old `[features].multi_agent` switch covers its
  * fallback. The sleep tool goes too: reports are handed over between turns, so waiting holds them back.
  */
-export function codexConfig(servers: Record<string, unknown>): Record<string, unknown> {
-  return { ...(Object.keys(servers).length ? { mcp_servers: servers } : {}), features: { sleep_tool: false, multi_agent: false }, agents: { enabled: false } }
+export function codexConfig(servers: Record<string, unknown>, nativeVideo = false): Record<string, unknown> {
+  return {
+    ...(Object.keys(servers).length ? { mcp_servers: servers } : {}),
+    // Permission to use the account's existing connector never turns it on in account settings.
+    ...(!nativeVideo ? { apps: { connector_openai_video_tool: { enabled: false } } } : {}),
+    features: { sleep_tool: false, multi_agent: false }, agents: { enabled: false },
+  }
+}
+
+export function allowNativeVideo(o: RuntimeOptions, input: TurnInput): boolean {
+  return !o.guard && !o.jsonOnly && input.origin.kind === 'human' && input.nativeVideoFor === o.account.id
 }
 
 /**
@@ -101,6 +111,12 @@ export function threadOptions(o: RuntimeOptions, level: PermissionLevel): Thread
     opts.webSearchMode = 'disabled'
     delete opts.additionalDirectories
   }
+  if (o.jsonOnly) {
+    opts.sandboxMode = 'read-only'
+    opts.webSearchMode = 'disabled'
+    opts.networkAccessEnabled = false
+    delete opts.additionalDirectories
+  }
   return opts
 }
 
@@ -115,7 +131,7 @@ function prettyCommand(cmd: string): string {
 }
 
 export class CodexRuntime implements AgentRuntime {
-  private codex: Codex
+  private nativeVideo = false
   private thread: Thread
   private abort: AbortController | null = null
   private disposed = false
@@ -137,6 +153,11 @@ export class CodexRuntime implements AgentRuntime {
     this.threadId = o.resumeId || null
     // A resumed conversation already has its briefing, unless the role or the team changed since.
     this.briefed = !!o.resumeId && o.briefed !== false
+    this.thread = this.makeThread()
+  }
+
+  private makeThread(nativeVideo = false): Thread {
+    const o = this.o
     // The team tools are ours and only touch the hub, so they never need a prompt
     // (Codex cannot show one when driven from another app anyway).
     // A tool call can wait on the person (the OK to use the computer), so it gets a long leash.
@@ -145,18 +166,14 @@ export class CodexRuntime implements AgentRuntime {
     const servers = codexServers(o)
     // Codex gives its models a sleep tool, and they use it to wait for a teammate's report. Reports
     // are only handed over between turns, so that waiting holds back the very thing it waits for.
-    const config = codexConfig(servers) as unknown as CodexOptions['config']
-    this.codex = new Codex({
+    const config = codexConfig(servers, nativeVideo) as unknown as CodexOptions['config']
+    const codex = new Codex({
       env: codexEnv(o.configDir),
       ...(o.executable ? { codexPathOverride: o.executable } : {}),
       config,
     })
-    this.thread = this.makeThread()
-  }
-
-  private makeThread(): Thread {
     const opts = threadOptions(this.o, this.level)
-    return this.threadId ? this.codex.resumeThread(this.threadId, opts) : this.codex.startThread(opts)
+    return this.threadId ? codex.resumeThread(this.threadId, opts) : codex.startThread(opts)
   }
 
   private emit(ev: RuntimeEvent): void {
@@ -189,7 +206,7 @@ export class CodexRuntime implements AgentRuntime {
 
     for (;;) {
       let text = input.text
-      if (!this.briefed) {
+      if (!this.briefed && this.o.briefing) {
         const again = this.threadId ? 'Your role or the team has changed. This briefing replaces the one you were given earlier.\n\n' : ''
         text = `<team-briefing>\n${again}${this.o.briefing}\n</team-briefing>\n\n${text}`
         this.briefed = true
@@ -238,15 +255,23 @@ export class CodexRuntime implements AgentRuntime {
             finish(item.changes.map((c) => `${c.kind}  ${c.path}`).join('\n'), item.status === 'failed')
             return
           }
-          case 'mcp_tool_call':
-            begin(`mcp__${item.server}__${item.tool}`, item.arguments)
+          case 'mcp_tool_call': {
+            const video = /(?:^|__)video_understanding_video_view$/.test(item.tool) || (item.tool === 'video_view' && /video/.test(item.server))
+            const metadata = /(?:^|__)video_understanding_get_metadata$/.test(item.tool) || (item.tool === 'get_metadata' && /video/.test(item.server))
+            const args = item.arguments as Record<string, unknown> | undefined
+            begin(`mcp__${item.server}__${item.tool}`, video ? { start: args?.start, end: args?.end, fps: args?.fps, modalities: args?.modalities }
+              : metadata ? { path: typeof args?.path === 'string' ? path.basename(args.path) : '' } : item.arguments)
             if (phase === 'completed') {
-              const out = item.error
+              const out = (video || metadata) && (item.error || item.status === 'failed') ? 'Video review failed.'
+                : metadata ? 'Requested video details.'
+                : item.error
                 ? item.error.message
+                : video ? videoReceipt(item.result?.content || [])
                 : (item.result?.content || []).map((c) => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
               finish(out, item.status === 'failed')
             }
             return
+          }
           case 'web_search':
             begin('WebSearch', { query: item.query })
             if (phase === 'completed') finish('', false)
@@ -263,6 +288,12 @@ export class CodexRuntime implements AgentRuntime {
       }
 
       try {
+        const allowed = allowNativeVideo(this.o, input)
+        if (allowed !== this.nativeVideo) {
+          // Config belongs to the SDK client. Resume the same conversation under the new policy.
+          this.thread = this.makeThread(allowed)
+          this.nativeVideo = allowed
+        }
         const { events } = await this.thread.runStreamed(payload, { signal: this.abort.signal })
         for await (const ev of events) {
           if (ev.type === 'thread.started') {
@@ -310,6 +341,7 @@ export class CodexRuntime implements AgentRuntime {
       this.steering = false
       this.abort = new AbortController()
       input = {
+        nativeVideoFor: more.every(m => allowNativeVideo(this.o, m)) ? this.o.account.id : undefined,
         text: `${more.map((m) => m.text).join('\n\n')}\n\n(The person sent this while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`,
         images: more.flatMap((m) => m.images || []),
         origin: { kind: 'human' },
@@ -374,7 +406,10 @@ export class CodexRuntime implements AgentRuntime {
   async setPermission(level: PermissionLevel): Promise<void> {
     this.level = level
     this.o.permission = level
-    if (!this.abort) this.thread = this.makeThread()
+    if (!this.abort) {
+      this.thread = this.makeThread()
+      this.nativeVideo = false
+    }
   }
 
   dispose(): void {

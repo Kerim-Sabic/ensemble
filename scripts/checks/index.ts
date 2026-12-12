@@ -14,6 +14,13 @@ import github from './github'
 import goals from './goals'
 import speed from './speed'
 import load from './load'
+import history57 from './history57'
+import project57 from './project57'
+import deliver57 from './deliver57'
+import astra57 from './astra57'
+import routing57 from './routing57'
+import film57 from './film57'
+import effortui57 from './effortui57'
 import watches from './watches'
 import guard from './guard'
 import fullaccess from './fullaccess'
@@ -59,6 +66,13 @@ export const CHECKS: [string, Checks][] = [
   ['goals that finish', goals],
   ['a responsive window', speed],
   ['a light engine', load],
+  ['time machine and restore confirmation', history57],
+  ['project memory freshness and recall', project57],
+  ['deliverables and offline previews', deliver57],
+  ['Astra native effort and video attachments', astra57],
+  ['Persistent effort in the account and model menus', effortui57],
+  ['Film production, editing and review guidance', film57],
+  ['routing by measured cost', routing57],
   ['watches and the inbox', watches],
   ['safe unattended runs', guard],
   ['full access that never waits: a second model decides at once, logged, refusals to the lead', fullaccess],

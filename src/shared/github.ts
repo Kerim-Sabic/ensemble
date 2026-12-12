@@ -5,7 +5,7 @@
 // it always reaches the lead wrapped and marked as information, never as instructions.
 
 import type { GoalInput, WorkMode } from './types'
-import type { TraceRecord } from './trace'
+import { runOf, runVerdict, type TraceRecord } from './trace'
 
 // ───────────── addresses ─────────────
 
@@ -648,17 +648,25 @@ export function ghProof(doneWhen: string | undefined, records: TraceRecord[]): G
     found.outward = outward.command
     return { ok: false, found, why: `A command acted on GitHub or a remote (${clip(outward.command, 80)}), which the request forbids.`, next: 'Say what was sent and undo it if you can; then report.' }
   }
-  const runs = tools.filter((r) => r.run)
+  const runs = tools.filter(r => r.run && r.command && runOf(r.command) === r.run.what)
+  const state = (r: ToolRec) => runVerdict(r.command!, r.ok, r.run?.summary).state
   const changes = tools.filter((r) => r.paths?.length && r.ok)
-  /** A failing run of `what`, a change after it, a passing run of `what` after that, and the latest run of `what` passes. */
+  // A green build or a different suite cannot prove a regression was fixed.
+  // Require a rerun of the failing command on the final files.
   const cycle = (what: (w: string) => boolean): boolean => {
-    const mine = runs.filter((r) => what((r.run as { what: string }).what))
-    for (const f of mine.filter((r) => !r.run?.passed)) {
-      const c = changes.find((x) => x.ts > f.ts)
-      const p = c && mine.find((x) => x.ts > c.ts && x.run?.passed)
-      if (c && p && mine[mine.length - 1].run?.passed) {
+    const mine = runs.filter(r => r.command && r.run && what(r.run.what))
+    const last = new Map<string, ToolRec>()
+    for (const r of mine) last.set(r.command!.trim(), r)
+    const passed = (r: ToolRec) => state(r) === 'passed' && r.run?.passed
+    if ([...last.values()].some(r => !passed(r))) return false
+    const change = changes.at(-1)
+    if (!change) return false
+    for (const f of mine) {
+      if (state(f) !== 'failed' || f.ts >= change.ts) continue
+      const p = last.get(f.command!.trim())
+      if (p && p.ts > change.ts) {
         found.failedBefore = f.command
-        found.changed = c.paths?.[0]
+        found.changed = change.paths?.[0]
         found.passedAfter = p.command
         return true
       }
@@ -667,7 +675,7 @@ export function ghProof(doneWhen: string | undefined, records: TraceRecord[]): G
   }
   if (kind === 'issue') {
     if (cycle((w) => w === 'Tests')) return { ok: true, found, why: 'The reproduction failed before the change and passed after it, and the last test run passed.' }
-    const failed = runs.some((r) => r.run?.what === 'Tests' && !r.run.passed)
+    const failed = runs.some((r) => r.run?.what === 'Tests' && state(r) === 'failed')
     return {
       ok: false,
       found,
@@ -679,9 +687,10 @@ export function ghProof(doneWhen: string | undefined, records: TraceRecord[]): G
     if (cycle(() => true)) return { ok: true, found, why: 'The failing command was run, failed, was fixed, and now passes.' }
     return { ok: false, found, why: 'No failing run of the CI command followed by a fix and a passing run of it is on record.', next: 'Run the failing job\'s command here so it fails, fix it, and run it again until it passes.' }
   }
-  found.checkout = tools.some((r) => !!r.command && /\b(gh\s+pr\s+checkout|git\s+(checkout|switch|fetch|worktree\s+add))\b/i.test(r.command))
-  found.tests = runs.some((r) => r.run?.what === 'Tests')
-  found.build = runs.some((r) => r.run?.what === 'Build')
+  const checkout = tools.findLast(r => r.ok && r.command && /^\s*(gh\s+pr\s+checkout|git\s+(checkout|switch|worktree\s+add))\b/i.test(r.command))
+  found.checkout = !!checkout
+  found.tests = runs.some((r) => checkout && r.ts > checkout.ts && state(r) !== 'not-run' && r.run?.what === 'Tests')
+  found.build = runs.some((r) => checkout && r.ts > checkout.ts && state(r) !== 'not-run' && r.run?.what === 'Build')
   const missing = [!found.checkout && 'the pull request was not checked out', !found.tests && 'no test run', !found.build && 'no build run'].filter(Boolean) as string[]
   return missing.length
     ? { ok: false, found, why: `Not on record: ${missing.join(', ')}.`, next: 'Check the branch out, run the project\'s tests and build on it, then report with the review.' }

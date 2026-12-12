@@ -56,6 +56,9 @@ export type Modal =
   | { kind: 'add-account' }
   | { kind: 'account'; id: string }
   | { kind: 'palette' }
+  | { kind: 'history'; chatId: string }
+  | { kind: 'deliverables'; chatId: string }
+  | { kind: 'preview'; chatId: string; path: string }
   | { kind: 'task'; taskId: string }
   | { kind: 'diff'; chatId: string; path: string }
   | { kind: 'review'; chatId: string; taskId: string }
@@ -103,7 +106,7 @@ interface State {
   unread: Record<string, number>
   logins: Record<string, LoginProgress>
   /** A newer version of Ensemble, once one is found. */
-  update: { state: 'downloading' | 'ready'; version: string } | null
+  update: NonNullable<Bootstrap['update']> | null
   /** Installing Claude Code from the first-run screen. */
   setup: { stage: 'download' | 'install' | 'done' | 'failed'; pct?: number; message?: string } | null
   /** Bumped when connectors change in the background, so an open Connectors window re-reads them. */
@@ -358,7 +361,7 @@ export const useStore = create<State>((set, get) => {
       case 'vault':
         return { vault: ev.vault }
       case 'update':
-        return { update: { state: ev.state, version: ev.version } }
+        return { update: ev }
       case 'setup':
         return { setup: { stage: ev.stage, pct: ev.pct, message: ev.message } }
       case 'connectors':
@@ -534,6 +537,7 @@ export const useStore = create<State>((set, get) => {
       set({
         ready: true,
         env: b.env,
+        update: b.update ?? null,
         settings: b.settings,
         accounts: b.accounts,
         statuses: withAgents(Object.fromEntries(b.statuses.map((s) => [s.accountId, s])), b.chats),

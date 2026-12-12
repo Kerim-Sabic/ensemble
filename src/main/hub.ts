@@ -44,6 +44,7 @@ import {
   type WorktreeReview, baseOf } from '@shared/types'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
+import { taskProfile } from '@shared/taskfit'
 import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
 import { Resources, capacityLine } from './resources'
@@ -65,7 +66,7 @@ import { operatorStep, operatorStillAsks } from '@shared/fullaccess'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import type { PermissionAsk } from './providers/types'
 import { watchSource, type PickAccount } from '@shared/guard'
-import type { Evidence, EvidenceRef, TraceRecord } from '@shared/trace'
+import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
 import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
@@ -76,6 +77,8 @@ import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
+import { cannotRestore, foldersOverlap } from './restore'
+import { previewFile } from './deliverable-preview'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
 import { CodexRuntime, askCodexOnce } from './providers/codex'
 import { DemoRuntime, demoChanges, demoDiff, demoWatchAnswer, demoWatchPage, demoWorktreeWork } from './providers/demo'
@@ -89,11 +92,13 @@ import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
 import type { AgentRuntime, RuntimeEvent, TeamTool } from './providers/types'
-import { ENHANCE_SYSTEM, directBriefing, leadBriefing, memberBriefing, turnContext, modeNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
+import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
+import { probeCodex } from './providers/codex-probe'
+import { approvedVideos, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
 import { NEW_USER, installClaude, setupStatus } from './setup'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
@@ -190,7 +195,7 @@ const DEFAULTS: Settings = {
   notifications: true,
   sidebarCollapsed: false,
   suggestions: true,
-  inspector: true,
+  inspector: false,
   keepRunning: false,
   globalHotkey: true,
   launchAtLogin: false,
@@ -334,6 +339,8 @@ export class Hub implements SessionHost {
   private briefs = new Map<string, string>()
   /** Per session: a fingerprint of the last turn context its conversation was given (turnContext), and whether it has the team tools. */
   private contextSent = new Map<string, string>()
+  /** Per session: the fuller methods (building, research) its conversation was already given with an Auto note (prompts.ts autoNote). */
+  private methodsTold = new WeakMap<AgentSession, Set<string>>()
   /** The checks set this to test turnContext on the scripted team, which otherwise gets none. */
   contextInDemo = false
   /** Per session: the model its conversation was last started or resumed on, and the task its last task turn was for (freshStart). */
@@ -615,13 +622,15 @@ export class Hub implements SessionHost {
       out: (chat, a) => this.outFrom(chat, a).length,
       under: (chat, a) => this.underWay(chat, a),
       sweep: (chat) => this.sweepStale(chat),
-      changed: (chat) => {
+      changed: (chat, checkpoint) => {
         // A goal that kept Go crazy going and is now over takes it with it.
         this.syncCrazy(chat)
         this.saveChats()
+        if (checkpoint) this.saveChats.flush()
         this.emit({ type: 'chat', chat })
       },
       goalWay: (chat) => this.goalWay(chat),
+      checks: async (chat) => goalEvidence(await this.evidence(chat.id, { kind: 'goal' })),
       // From GitHub goals carry a "done when" the app checks itself, from the trace since the goal was set.
       proof: async (chat, goal) => (goal.doneWhen && Object.values(DONE_WHEN).includes(goal.doneWhen as never) ? ghProof(goal.doneWhen, await this.tracer.read(chat.id, { since: goal.createdAt })) : null),
       preface: (chat, a) => {
@@ -680,7 +689,7 @@ export class Hub implements SessionHost {
         options: [
           { label: 'Add a pricing page with a monthly and yearly toggle', detail: 'The lead splits the work across the team, checks it and opens the page' },
           { label: '/goal the pricing page works and its tests pass', detail: 'A goal: the team keeps going until a fresh checker says it is done' },
-          { label: '/gocrazy design the landing page', detail: 'Ultra at full scale: scouts, builders with their own critics, judges, and the winner running' },
+          { label: '/gocrazy design the landing page', detail: 'Compare independent approaches and check the best one in action' },
         ],
       }) +
       '\n```'
@@ -1013,7 +1022,25 @@ export class Hub implements SessionHost {
 
   // ----- accounts passthrough that needs hub knowledge -----
 
+  async videoCapability(id: string): Promise<'ready' | 'unavailable' | 'unknown'> {
+    const account = this.accounts.get(id)
+    if (!account || account.provider !== 'chatgpt') return 'unavailable'
+    if (this.host.demo) return 'unknown'
+    const exe = findCodex()
+    if (!exe) return 'unavailable'
+    try {
+      const { video } = await probeCodex(exe, account.configDir, 'video')
+      return video === undefined ? 'unknown' : video ? 'ready' : 'unavailable'
+    } catch { return 'unknown' }
+  }
+
   updateAccount(id: string, patch: Parameters<AccountManager['update']>[1]): Account {
+    const before = this.accounts.get(id)
+    // Switching models keeps a deliberate preference dormant. Only a new choice needs validation.
+    if (before && patch.effort === 'persistent') {
+      const model = selectedModel(this.choices(before), patch.model === undefined ? before.model : patch.model)
+      if (!supportsPersistent(model)) throw new Error('Choose a model that offers Persistent on this account.')
+    }
     const a = this.accounts.update(id, patch)
     if (patch.model !== undefined || patch.effort !== undefined) {
       for (const s of this.sessions.values()) if (s.account.id === id) s.recycle()
@@ -1445,8 +1472,8 @@ export class Hub implements SessionHost {
     const top = a.model ? list.find((m) => m.value === a.model) : (!this.topOut(a) && modelForTier(list, 'top')) || modelForTier(list, 'strong')
     if (!top) return null
     const efforts = (top.efforts || []).filter((e) => e !== 'ultra')
-    const effort = (mode === 'gocrazy' ? ['max', 'xhigh', 'high'] : ['xhigh', 'max', 'high']).find((e) => efforts.includes(e))
-    return { model: top.value, effort, why: `${top.label}${effort ? `, ${effort} effort` : ''}. ${mode === 'gocrazy' ? 'Go crazy' : 'Ultra'} runs the lead on its strongest model at full effort` }
+    const effort = a.effort && efforts.includes(a.effort) ? a.effort : (mode === 'gocrazy' ? ['max', 'xhigh', 'high'] : ['xhigh', 'max', 'high']).find((e) => efforts.includes(e))
+    return { model: top.value, effort, why: `${top.label}${effort ? `, ${effort} effort` : ''}. ${mode === 'gocrazy' ? 'Go crazy' : 'Max'} uses the strongest available model` }
   }
 
   /** Notes how the chat's lead is working, and gives it a fresh start when that changes what it should run. */
@@ -1641,9 +1668,9 @@ export class Hub implements SessionHost {
   }
 
   /** What an agent is told about its role, its team and its tools when it starts in a chat. */
-  private brief(chat: Chat, account: Account, hasTools: boolean): string {
+  private brief(chat: Chat, account: Account, hasTools: boolean, coding = false): string {
     const ctx = this.briefingContext(chat, account, hasTools)
-    return this.lead(chat)?.id === account.id ? leadBriefing(ctx) : memberBriefing(ctx)
+    return this.lead(chat)?.id === account.id ? leadBriefing(ctx, coding) : memberBriefing(ctx)
   }
 
   /**
@@ -1653,6 +1680,7 @@ export class Hub implements SessionHost {
    * itself never has to change and the provider's cached prefix survives restarts.
    */
   turnContext(session: AgentSession): string | undefined {
+    if (session.jsonOnly) return undefined
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
     const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
@@ -1739,7 +1767,7 @@ export class Hub implements SessionHost {
     return now ? `${this.brief(chat, account, true)}\n\n${now}` : this.brief(chat, account, true)
   }
 
-  /** The briefing alone, exactly as the provider is given it (the cached prefix), for the checks. */
+  /** Default briefing before turn-specific choices such as Direct or a focused coding request. */
   briefingText(chatId: string, accountId: string): string {
     const account = this.accounts.get(accountId)
     return account ? this.brief(this.need(chatId), account, true) : ''
@@ -1749,24 +1777,30 @@ export class Hub implements SessionHost {
     const { chat, account } = session
     // The Operator runs errands on its own engine; a chat nobody is watching never gets it (the runtime refuses).
     if (account.provider === 'operator') return new OperatorRuntime({ service: this.operator, host: session, chatId: chat.id, accountId: account.id, unattended: !!this.guard.gateFor(chat.id, account.id) })
-    const tools = this.toolsFor(session)
+    const tools = session.jsonOnly ? [] : this.toolsFor(session)
     const isLead = this.lead(chat)?.id === account.id
-    const toolsUrl = account.provider === 'chatgpt' ? this.toolServer.register(session.key, tools) : undefined
+    const toolsUrl = !session.jsonOnly && account.provider === 'chatgpt' ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = account.provider === 'claude' || !!toolsUrl
     this.sessionTools.set(session.key, hasTools)
     // A conversation that starts here has been told nothing yet.
+    // The first queued message already carries its method before buildRuntime runs.
     if (!chat.sessions[account.id]?.providerSessionId) this.contextSent.delete(session.key)
     const vault = this.vault?.exists ? this.vault : null
     // Nobody chose a model for this: go by what the account's allowance can afford.
-    const smart = run?.model ? null : this.smartRun(chat, account)
+    const pinned = account.effort === 'persistent' && !run?.model ? selectedModel(this.choices(account), account.model) : undefined
+    const smart = run?.model || pinned ? null : this.smartRun(chat, account)
     // In Ultra the lead is not held back either: its strongest model, thinking as hard as it can.
-    const boost = isLead && !run?.model ? this.ultraLead(chat, account) : null
+    const boost = isLead && !run?.model && !pinned ? this.ultraLead(chat, account) : null
+    const model = run?.model ?? account.model ?? pinned?.value ?? boost?.model ?? smart?.model
+    const requested = run?.effort ?? account.effort ?? boost?.effort ?? smart?.effort
+    const unsupported = requested === 'persistent' && !supportsPersistent(selectedModel(this.choices(account), model))
+    if (unsupported) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'Persistent is unavailable on the chosen model. Using its default effort for this reply.' })
     session.inform({ modelWhy: run?.why ?? boost?.why ?? smart?.why })
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
-    const connectors = this.host.demo ? {} : account.provider === 'claude' ? this.connectors.forClaude(base, ownConnectors(base)) : this.connectors.forCodex(base)
-    const briefing = session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools)
+    const connectors = this.host.demo || session.jsonOnly ? {} : account.provider === 'claude' ? this.connectors.forClaude(base, ownConnectors(base)) : this.connectors.forCodex(base)
+    const briefing = session.jsonOnly ? jsonBriefing(this.briefingContext(chat, account, false)) : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
     this.briefs.set(session.key, brief)
@@ -1780,8 +1814,8 @@ export class Hub implements SessionHost {
       configDir: account.configDir,
       cwd: chat.cwd,
       permission: chat.permission,
-      model: run?.model ?? account.model ?? boost?.model ?? smart?.model,
-      effort: run?.effort ?? account.effort ?? boost?.effort ?? smart?.effort,
+      model,
+      effort: unsupported ? undefined : requested,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
       extraDirs: [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
@@ -1791,11 +1825,12 @@ export class Hub implements SessionHost {
       connectors,
       briefing,
       direct: session.direct,
+      jsonOnly: session.jsonOnly,
       briefed,
       tools,
       toolsUrl,
       // Only the lead is the one you normally type to next.
-      suggestions: this.settings.suggestions && isLead,
+      suggestions: !session.jsonOnly && this.settings.suggestions && isLead,
       // The scripted team fails a turn on an account with nothing left, as a real one does.
       outUntil: this.host.demo ? () => this.accounts.limitedUntil(account.id) : undefined,
       // Set only in a chat nobody is watching: the provider then runs under the guard's rules.
@@ -1840,6 +1875,7 @@ export class Hub implements SessionHost {
     if (!was || !target || was === target) return undefined
     delete session.chat.sessions[session.account.id]
     this.contextSent.delete(key)
+    this.methodsTold.delete(session)
     this.saveChats()
     return this.handover(session.chat, session.account, next.taskId)
   }
@@ -1944,7 +1980,7 @@ export class Hub implements SessionHost {
   }
 
   private smartRun(chat: Chat, a: Account, task?: Task): { model: string; effort?: string; why: string } | null {
-    if (!this.settings.smartModels || a.model) return null
+    if (!this.settings.smartModels || a.model || a.effort === 'persistent') return null
     const depth = this.depthOf(chat, a)
     const budget = budgetOf(this.accounts.usage.get(a.id))
     // Claude plans meter their strongest model on its own, so there the allowance says which model
@@ -2113,9 +2149,10 @@ export class Hub implements SessionHost {
     const a = this.accounts.accounts.find((x) => x.enabled && x.provider === provider && this.choices(x).length > 0)
     if (!a) return ''
     const list = this.choices(a)
-    const efforts = (list.find((m) => m.efforts?.length)?.efforts || []).filter((e) => e !== 'ultra')
+    const efforts = (list.find((m) => m.efforts?.length)?.efforts || []).filter((e) => e !== 'ultra' && e !== 'persistent')
+    const persistent = list.filter(supportsPersistent).map(m => m.value)
     const lines = list.map((m) => `  - ${m.value}${m.label.toLowerCase() !== m.value.toLowerCase() ? ` (${m.label})` : ''}${m.description ? `: ${m.description.replace(/\.$/, '')}` : ''}`)
-    return `${lines.join('\n')}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}`
+    return `${lines.join('\n')}${efforts.length ? `\n  Effort levels: ${efforts.join(', ')}.` : ''}${persistent.length ? `\n  Persistent is opt-in only on ${persistent.join(', ')}. Use it only when the user asks.` : ''}`
   }
 
   /** Turns what the lead asked for ("opus", "Sonnet 5.5", "high") into a setting the teammate really has. */
@@ -2138,8 +2175,12 @@ export class Hub implements SessionHost {
     }
     const e = (effort || '').trim().toLowerCase()
     if (e && !/^(default|usual|same)$/.test(e)) {
-      const current = chosen || list.find((x) => x.value === a.model) || list.find((x) => x.isDefault) || list.find((x) => x.efforts?.length)
+      const current = chosen || selectedModel(list, a.model) || (e === 'persistent' ? undefined : list.find((x) => x.efforts?.length))
       const allowed = current?.efforts || []
+      if (e === 'persistent') {
+        if (!supportsPersistent(current) || !current) return 'Persistent is unavailable on this model. Choose a supporting model from the roster.'
+        run.model = current.value
+      }
       // A known level the model lacks ("max" on a model that stops at "xhigh") runs at the nearest one it has
       // below, rather than refusing the work; only a word that is no level at all is refused.
       const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
@@ -2323,6 +2364,8 @@ export class Hub implements SessionHost {
     if (!session) return false
     const taken = session.dequeueItem(itemId)
     if (taken) {
+      // A withdrawal must survive a crash before we acknowledge it.
+      session.flush()
       // Notes and reports that were to come with it wait for the next thing, as they did before.
       for (const part of taken.back || []) if (part.text.trim()) this.hold(chat, account, { text: part.text, itemIds: part.itemIds })
       return true
@@ -2334,6 +2377,7 @@ export class Hub implements SessionHost {
     list.splice(at, 1)
     if (!list.length) this.dropWaiting(key)
     session.patch(itemId, { queued: false, withdrawn: true })
+    session.flush()
     return true
   }
 
@@ -2493,8 +2537,12 @@ ${task.brief}`.slice(0, 3000)
     }
     const files = attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : ''
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments : undefined, steered: true }
-    if (!session.steer(text + files, images, item.id)) {
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
+    const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
+    const recipient = account?.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
+    const review = videoContext(attachments, text, recipient)
+    const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
+    if (!session.steer(extra + review + text + files, images, item.id, approval)) {
       this.send(req)
       return 'sent'
     }
@@ -2549,7 +2597,7 @@ ${task.brief}`.slice(0, 3000)
     if (cmd?.kind === 'ultra') {
       const on = cmd.on ?? !chat.ultra
       this.setUltra(chat.id, on)
-      this.emit({ type: 'toast', level: 'info', text: on ? 'Ultra is on for this chat. High effort and targeted review can use more allowance.' : 'Ultra is off for this chat.' })
+      this.emit({ type: 'toast', level: 'info', text: on ? 'Max is pinned. High effort and review can use more allowance.' : 'Max is unpinned.' })
       return
     }
     // A study: "/learn <topic>", or plain words that ask the team to learn something. The message goes to the agent
@@ -2567,6 +2615,7 @@ ${task.brief}`.slice(0, 3000)
       loopIn = { ...loopIn, prompt: cmd.prompt, every: cmd.every ?? loopIn?.every }
       text = cmd.prompt
     } else if (cmd?.kind === 'mode') {
+      if (cmd.mode === 'chat' && chat.ultra && /^\/auto\s/i.test(text)) this.setUltra(chat.id, false)
       mode = cmd.mode === 'chat' ? undefined : cmd.mode
       text = cmd.text
     } else if (!words && /^\/(gocrazy|go-crazy)\s*$/i.test(text) && !attachments.length) {
@@ -2593,7 +2642,7 @@ ${task.brief}`.slice(0, 3000)
     // In the demo team, Go crazy turns Ultra on by itself: the point is to see it.
     if (mode === 'gocrazy' && !chat.ultra && this.host.trial) {
       this.setUltra(chat.id, true)
-      this.emit({ type: 'toast', level: 'info', text: 'Ultra is on for this chat, so Go crazy can run.' })
+      this.emit({ type: 'toast', level: 'info', text: 'Max is pinned so Go crazy can run.' })
     }
     if (mode === 'gocrazy' && !chat.ultra && req.mode !== 'ultra') {
       this.emit({ type: 'toast', level: 'info', text: GOCRAZY_NEEDS_ULTRA })
@@ -2606,7 +2655,7 @@ ${task.brief}`.slice(0, 3000)
     if (goalWay && (!mode || mode === 'ultra')) mode = goalWay
     const files = attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : ''
     if (loopIn) {
-      const prompt = (loopIn.prompt?.trim() || text) + files
+      const prompt = videoContext(attachments, text) + (loopIn.prompt?.trim() || text) + files
       this.auto.addLoop(chat, { ...loopIn, prompt, to: loopIn.to || account.id })
       this.nameChat(chat, text)
       this.touch(chat, text)
@@ -2628,10 +2677,12 @@ ${task.brief}`.slice(0, 3000)
       ts: Date.now(),
       text,
       direct: mode === 'direct' || undefined,
-      attachments: attachments.length ? attachments : undefined,
+      attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
       queued: session.busy,
     }
-    let body = text + files
+    const native = account.provider === 'chatgpt' && !control && !goalIn && !chat.recovery &&
+      videoModel(selectedModel(this.choices(account), account.model)) && !this.accounts.limitedUntil(account.id)
+    let body = videoContext(attachments, text, native ? account.id : undefined) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -2656,11 +2707,20 @@ ${task.brief}`.slice(0, 3000)
       // What is known of the ChatGPT accounts' allowance is looked at again (it costs nothing), so an account that refilled is not passed over.
       this.freshen()
     }
+    // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
+    const fit = toLead && !words && !goalIn && !studying && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy
+    const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
+    const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
+    // Start small and stay there across adjacent coding turns. Once the full
+    // instructions are in history, switching back only invalidates the cache.
+    const coding = plainAuto && !!fit.coding && (first || session.hasCodingRuntime)
     // How the user wants this one handled comes right before their words.
     if (mode && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
       body =
         modeNote(mode, {
+          task: mode === 'ultra' ? fit : undefined,
           lead: toLead,
           team: this.teamOf(chat).length > 1,
           spawn: this.spawnRoom(chat, account) > 0,
@@ -2669,6 +2729,13 @@ ${task.brief}`.slice(0, 3000)
           depth: ultra ? this.maxDepth(chat) : undefined,
           mates: ultra && toLead ? this.branchMates(chat, true).map((a) => a.name) : undefined,
         }) + body
+    }
+    // Auto: an ordinary message to the lead. What it reads as, and the check that fits, go ahead of the user's words, which stay as written.
+    else if (fit && toLead && !mode && !jsonOnly) {
+      const told = this.methodsTold.get(session) || new Set<string>()
+      const auto = autoNote(fit, { team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
+      if (auto.method) this.methodsTold.set(session, told.add(auto.method))
+      body = auto.note + body
     }
     if (studying) body = studyNote({ topic: topicLine(studying), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, lead: toLead }) + body
     // A goal set in Ultra or Go crazy keeps that way of working for every round (Goal.mode).
@@ -2687,8 +2754,9 @@ ${task.brief}`.slice(0, 3000)
       this.saveChats()
       body = this.importDigest(session) + body
     }
-    // The first thing said in a chat is where earlier work matters most.
-    if (toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
+    // An explicitly input-only request defers recall to the first normal message.
+    if (jsonOnly) item.inputOnly = true
+    if (!jsonOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
     // The lead is known to be out of allowance: the message waits for the refill, or for whoever takes over, instead of failing.
     const dry = toLead && !goalIn ? this.accounts.limitedUntil(account.id) : null
     if (dry) {
@@ -2700,9 +2768,19 @@ ${task.brief}`.slice(0, 3000)
     }
     const pre = this.takeWaiting(chat, account)
     const leadIn = this.catchUp(chat, account) + pre.text
+    const standalone = jsonOnly && !leadIn && body === text
+    const tune = standalone && account.provider === 'chatgpt' && !account.effort &&
+      this.settings.smartModels && this.settings.economy !== 'saver'
+    const model = tune ? this.choices(account).find(m => account.model ? m.value === account.model : m.isDefault) : undefined
+    const plan = standalone ? jsonPlan(text, model) : undefined
+    const reviewModel = native && approvedVideos(attachments, text, account.id).length ? selectedModel(this.choices(account), account.model) : undefined
     session.enqueue({
       kind: 'user',
-      text: leadIn + body,
+      text: (plan?.hint || '') + leadIn + body,
+      nativeVideoFor: reviewModel ? account.id : undefined,
+      run: reviewModel ? { model: reviewModel.value, why: 'Native video review on the selected model' } : plan?.run,
+      jsonOnly: standalone,
+      coding: coding && !jsonOnly && !leadIn,
       images,
       origin: { kind: 'human' },
       itemIds: [...pre.itemIds, item.id],
@@ -2718,7 +2796,11 @@ ${task.brief}`.slice(0, 3000)
     const first = chat.title === NEW_TITLE && !chat.titleLocked
     // A typed command says nothing about what the chat is about; wait for a real message.
     if (first && text && !text.startsWith('/')) {
-      chat.title = truncate(text.split('\n')[0].replace(/\s+/g, ' '), 46)
+      // The sidebar has two lines. Keep a useful first line when smart titles
+      // are off or unavailable, without splitting a Unicode surrogate pair.
+      const firstLine = text.trim().split('\n')[0].replace(/\s+/g, ' ')
+      const chars = Array.from(firstLine)
+      chat.title = chars.length > 72 ? chars.slice(0, 71).join('').trimEnd() + '…' : firstLine
       if (this.settings.smartTitles && !this.host.demo) void this.smartTitle(chat, text)
     }
   }
@@ -3088,26 +3170,31 @@ ${task.brief}`.slice(0, 3000)
         const n = chat.recovery.tasks.length
         const mid = sessions.filter((x) => x.unfinished?.worked).map((x) => x.account.name)
         const what = [n ? `${n} ${n === 1 ? 'task was' : 'tasks were'} cut short` : '', mid.length ? `${mid.join(' and ')} ${mid.length === 1 ? 'was' : 'were'} in the middle of working` : ''].filter(Boolean).join(', and ')
-        this.session(chat, lead).add({
+        const owner = this.session(chat, lead)
+        owner.add({
           id: uid('n'),
           kind: 'notice',
           ts: Date.now(),
           level: 'warn',
-          text: `Ensemble closed while the team was working here${what ? `: ${what}` : ''}. Nothing is lost. Every conversation and every file is as it was at that moment.`,
+          text: `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
           action: { kind: 'resume' },
         })
+        owner.flush()
       }
     }
-    writeJson(this.file('running.json'), {})
+    // Do not consume the recovery marker until both the offer and the chat
+    // index have reached disk. A second crash at startup must keep Continue.
     this.saveChats()
+    if (ids.size) this.saveChats.flush()
+    writeJson(this.file('running.json'), {})
   }
 
   /** What the lead is told about an interruption. `restarted` is whether the work has been started again. */
   private recoveryNote(chat: Chat, restarted: boolean, extra: string[] = []): string {
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
-    const when = clock(chat.recovery?.at || chat.updatedAt)
     const cut = this.tasksOf(chat.id).filter((t) => t.status === 'interrupted')
-    const lines = [`Ensemble closed unexpectedly at ${when} while the team was working, and has been reopened. Your conversation is intact up to that moment, and so are the files on disk.`]
+    // The last chat edit is neither the shutdown time nor evidence of a crash.
+    const lines = ['Ensemble reopened with unfinished work in this chat. Check the saved conversation, files and running jobs before repeating any steps.']
     if (!restarted && cut.length) {
       lines.push(`Cut short and not started again: ${cut.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}. If the user wants that work carried on, call resume_work; otherwise leave it.`)
     }
@@ -3124,7 +3211,6 @@ ${task.brief}`.slice(0, 3000)
     this.openChat(chatId)
     const lead = this.lead(chat)
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
-    const when = clock(chat.recovery?.at || chat.updatedAt)
     const sessions = this.sessionsOf(chatId)
     const was = new Map(sessions.map((x) => [x.account.id, x.unfinished]))
     // Cut earlier and never picked up: left as they are, with their offer, when only this start's cut goes again.
@@ -3160,7 +3246,7 @@ ${task.brief}`.slice(0, 3000)
       t.waitingOn = waits.length ? waits : undefined
       this.wordWaits(t)
       if (t.waitingOn) this.commitTask(t)
-      else this.begin(t, `you had started this task when the app closed unexpectedly at ${when}. ${this.accounts.get(t.to)?.spawned?.moved ? '' : 'Your conversation so far is intact. '}Look at what is already done before redoing anything, then finish the task and report as usual.`)
+      else this.begin(t, 'this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.')
     }
 
     // Whatever reached an agent and was never read is put in front of it again.
@@ -3173,14 +3259,23 @@ ${task.brief}`.slice(0, 3000)
       if (opts.agents && !opts.agents.includes(x.account.id)) continue
       if (!u && !(isLead && opts.said)) continue
       const parts: string[] = []
-      let unanswered = ''
+      const unanswered: string[] = []
+      const inputIds: string[] = []
+      const images: string[] = []
       for (const it of u?.inputs || []) {
-        if (it.kind === 'user') unanswered = it.text
-        else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
+        if (it.kind === 'user' && !it.withdrawn) {
+          const files = (it.attachments || []).map(a => {
+            if (!exists(a.path)) return '- ' + a.name + ' (unavailable after restart)'
+            if (a.kind === 'image') images.push(a.path)
+            return '- ' + a.path
+          })
+          unanswered.push(videoContext(it.attachments || [], it.text) + it.text + (files.length ? '\n\nAttached files:\n' + files.join('\n') : ''))
+          inputIds.push(it.id)
+        } else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
         else if (it.kind === 'peer' && it.tag === 'message') parts.push(`<team-message from="${esc(name(it.from))}">\n${it.text}\n</team-message>`)
       }
       // A teammate that was only on a task is picked up through that task.
-      if (!isLead && !parts.length && !unanswered) continue
+      if (!isLead && !parts.length && !unanswered.length) continue
       const extra: string[] = []
       if (u?.worked) extra.push('You were in the middle of your work when it closed. Look at what is already done before redoing anything, then carry on from where you stopped.')
       if (isLead && restarted.length) extra.push(`The tasks that were out have been started again with the same teammates and will report as usual: ${restarted.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}.`)
@@ -3188,13 +3283,16 @@ ${task.brief}`.slice(0, 3000)
       if (parts.length) extra.push('What follows reached you just before it closed and you had not read it yet.')
       const said = isLead ? opts.said : undefined
       if (said) x.add(said.item)
-      const tail = said ? `\n\n${said.text}` : unanswered ? `\n\nThe user's last message, which you had not answered yet:\n${unanswered}` : ''
+      // A typed "continue" supplements the user's requests. It must not
+      // replace them, nor should pressing the button replay a withdrawn row.
+      const tail = (unanswered.length ? "\n\nUser messages from the interrupted work, in order. Check what is already done before continuing.\n" + unanswered.join('\n\n') : '') +
+        (said ? `\n\n${said.text}` : '')
       x.enqueue({
         kind: said ? 'user' : 'team',
         text: `${this.recoveryNote(chat, true, extra)}${parts.length ? `\n\n${parts.join('\n\n')}` : ''}${tail}`,
-        images: said?.images,
+        images: [...images, ...(said?.images || [])],
         origin: said ? { kind: 'human' } : { kind: 'peer', name: 'Ensemble' },
-        itemIds: said ? [said.item.id] : [],
+        itemIds: said ? [...inputIds, said.item.id] : inputIds,
       })
       if (isLead) leadTold = true
     }
@@ -3314,7 +3412,7 @@ ${task.brief}`.slice(0, 3000)
     task.kind ||= kindOf(task.title, task.brief)
     // Nobody named a model: the app picks one for this task, by how far down the team it is,
     // what the account can afford, and what has worked before on this kind of work.
-    if (!task.model && !to.model && this.settings.smartModels) {
+    if (!task.model && !to.model && task.effort !== 'persistent' && this.settings.smartModels) {
       const smart = this.smartRun(chat, to, task)
       if (smart) {
         task.model = smart.model
@@ -3529,6 +3627,12 @@ ${task.brief}`.slice(0, 3000)
     set.add(session.account.id)
     this.running.set(session.chat.id, set)
     this.saveRunning()
+    if (pending.kind === 'user') {
+      // Recovery consults these indexes before it reads any transcripts. A
+      // fast crash used to orphan even a fully saved message for 250–400 ms.
+      if (!session.chat.sessions[session.account.id]) this.saveChats.flush()
+      this.saveRunning.flush()
+    }
     // An agent started in the chat whose account has run out moves to one with room before this turn
     // runs, whatever brought the turn about, and is told what it had done so far.
     const a = session.account
@@ -3733,7 +3837,7 @@ ${task.brief}`.slice(0, 3000)
             (e) => {
               const proof = this.learning.proveFrom(ranOn, task, e)
               // Skills this agent read while on the task get the outcome: tests passed or an independent review said yes, or a run failed.
-              const kind = proof === 'fail' ? 'bad' : proof === 'pass' || e.reviewed.some((r) => r.ok && !r.earlier) ? 'good' : null
+              const kind = proof === 'fail' ? 'bad' : proof === 'pass' || (!e.uncertain.length && e.reviewed.some((r) => r.ok && !r.earlier)) ? 'good' : null
               if (kind) this.skills.settle({ chatId: chat.id, accountId: task.to, since: task.startedAt || task.createdAt, kind })
             },
             () => {},
@@ -4029,6 +4133,15 @@ ${task.brief}`.slice(0, 3000)
       }
       if (cut) void this.resumeChat(chat.id, { only: cutNow.tasks, agents: cutNow.agents }).catch((e) => console.error('[recalibrate]', (e as Error).message))
     }
+  }
+
+  // Save pending writes without tearing down live sessions if the installer cannot start.
+  flushBeforeUpdate(): void {
+    for (const session of this.sessions.values()) session.flush()
+    this.saveRunning.flush()
+    this.saveChats.flush()
+    this.taskWrites.flush()
+    this.fullAccess.flush()
   }
 
   /**
@@ -4859,11 +4972,39 @@ ${task.brief}`.slice(0, 3000)
     return chat
   }
 
-  rewind(chatId: string, accountId: string, turnId: string, apply: boolean): Promise<RewindPreview> {
+  // A watch or a message can arrive during the provider's asynchronous file
+  // write. Leave it in the normal, cancellable queue until the writer exits.
+  private readonly restores = new Map<string, Set<() => void>>()
+
+  deferForRestore(cwd: string, resume: () => void): boolean {
+    for (const [root, waiting] of this.restores) {
+      if (!foldersOverlap(root, cwd)) continue
+      waiting.add(resume)
+      return true
+    }
+    return false
+  }
+
+  async rewind(chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string): Promise<RewindPreview> {
     const chat = this.need(chatId)
     const account = this.accounts.get(accountId)
     if (!account) throw new Error('That teammate is no longer on the team.')
-    return this.session(chat, account).rewind(turnId, apply)
+    const owner = this.session(chat, account)
+    const root = path.resolve(chat.cwd)
+    for (const active of this.restores.keys()) {
+      if (foldersOverlap(root, active)) return cannotRestore('Another restore is still running in this project.')
+    }
+    const idle = (): boolean => this.chats.has(chatId) && !path.relative(root, chat.cwd) && ![...this.sessions.values()].some(s =>
+      s !== owner && (s.busy || s.state.queued) && foldersOverlap(root, s.chat.cwd))
+    if (!apply) return owner.rewind(turnId, false, previewId, idle)
+    const waiting = new Set<() => void>()
+    this.restores.set(root, waiting)
+    try {
+      return await owner.rewind(turnId, true, previewId, idle)
+    } finally {
+      this.restores.delete(root)
+      if (!this.closing) for (const resume of waiting) resume()
+    }
   }
 
   private deliver(chat: Chat, from: Account, args: { to: string; text: string }): string {
@@ -5597,7 +5738,13 @@ ${task.brief}`.slice(0, 3000)
       }
       files.push(file)
     }
-    return { repo: true, branch: branch || undefined, files }
+    return { repo: true, root, branch: branch || undefined, files }
+  }
+
+  async previewDeliverable(chatId: string, rel: string) {
+    const { cwd } = this.need(chatId)
+    const root = this.host.demo ? cwd : (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim() || cwd
+    return previewFile(root, rel)
   }
 
   // ----- task worktrees (src/main/worktrees.ts) -----
@@ -5930,6 +6077,7 @@ ${task.brief}`.slice(0, 3000)
     if (!turn) return null
     try {
       const e = await this.evidence(chat.id, { kind: 'turn', accountId, itemId: turn.id })
+      if (e.uncertain.length) return null
       const passed = e.passed.at(-1)
       // A run that was seen to pass in that reply, or a fresh checker's or reviewer's yes (below).
       if (passed) return `Proven by ${/passed|pass$/i.test(passed.what) ? passed.what.toLowerCase() : `${passed.what.toLowerCase()} passing`}${passed.detail ? ` (${passed.detail})` : ''}`
@@ -6033,7 +6181,16 @@ ${task.brief}`.slice(0, 3000)
       .map(({ score: _score, ...h }) => h)
   }
 
-  async dispose(): Promise<void> {
+  private closing?: Promise<void>
+
+  dispose(): Promise<void> {
+    // Both window closure and app shutdown may request disposal.
+    return this.closing ??= this.closeHub()
+  }
+
+  private async closeHub(): Promise<void> {
+    // Save pending messages before waiting for the database to stop.
+    try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.operator.dispose()
     this.auto.dispose()
     this.guard.dispose()

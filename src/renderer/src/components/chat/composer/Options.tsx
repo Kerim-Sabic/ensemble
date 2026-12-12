@@ -1,76 +1,96 @@
 import { useRef, useState } from 'react'
-import { CalendarClock, Flame, Hourglass, Repeat, Target, Timer, UserCheck, X } from 'lucide-react'
-import { UltraGlyph } from '../../ultra/Ultra'
-import { WORK_MODES, type Account, type WorkMode } from '@shared/types'
-import { EVERY_PRESETS, MODE_INFO, ROUND_PRESETS, everyLabel, parseEvery } from '@shared/auto'
+import { CalendarClock, ChevronRight, Ellipsis, Hourglass, Pin, Repeat, Target, Timer, UserCheck, X } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
+import type { Account, WorkMode } from '@shared/types'
+import { EVERY_PRESETS, ROUND_PRESETS, everyLabel, parseEvery } from '@shared/auto'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../../ui'
 import { Orb } from '../../Orb'
-import { CHECKS, RUN_LIMITS, TIME_LIMITS, gocrazyAllowed, paceLabel, type Extras } from './extras'
+import { CHECKS, RUN_LIMITS, TIME_LIMITS, paceLabel, type Extras } from './extras'
 import { InlineField, MODE_ICON, Pill } from './bits'
+import { PRIMARY_MODES, SPECIALIST_MODES, activeMode, modeHint, modeLabel, pickMode, pillLabel, type ModeChoice, type ModeState } from './modes'
 
-/** The main ways of working, then the others. Ultra and Go crazy sit apart, under Advanced. */
-export const MAIN_MODES: WorkMode[] = ['chat', 'direct', 'quick', 'thorough']
-export const MORE_MODES: WorkMode[] = WORK_MODES.filter((m) => !MAIN_MODES.includes(m) && m !== 'ultra' && m !== 'gocrazy')
+const icon = (m: WorkMode) => {
+  const I = MODE_ICON[m]
+  return <I className="size-[15px]" strokeWidth={1.75} />
+}
 
 /**
- * How the lead goes about the next message. Goes back to Team once it is sent. Ultra is not a
- * way of working for one message here but the chat's own switch, so it shows as checked while on.
+ * How the lead goes about the next message: Auto, Direct or Max, the specialised ways one level down,
+ * and Max pinned for the whole chat (the chat's Ultra switch, Alt+U). The message's way goes back to
+ * Auto once it is sent; the pin stays until it is turned off.
  */
 export function ModePill({ mode, onChange, ultra, onUltra }: { mode: WorkMode; onChange(m: WorkMode): void; ultra: boolean; onUltra(on: boolean): void }) {
-  const Icon = MODE_ICON[mode]
-  const item = (m: WorkMode) => {
-    const I = MODE_ICON[m]
-    return (
-      <MenuItem key={m} icon={<I className="size-[15px]" strokeWidth={1.75} />} checked={m === mode} hint={m === 'chat' && ultra ? 'In Ultra, while it is on for this chat' : MODE_INFO[m].hint} onSelect={() => onChange(m)}>
-        {MODE_INFO[m].label}
-      </MenuItem>
-    )
+  const state: ModeState = { mode, pinned: ultra }
+  const active = activeMode(state)
+  const Icon = MODE_ICON[active]
+  const choose = (c: ModeChoice) => {
+    const next = pickMode(c, state)
+    if (next.pinned !== ultra) onUltra(next.pinned)
+    onChange(next.mode)
   }
-  const locked = !gocrazyAllowed(ultra)
+  const item = (m: WorkMode) => (
+    <MenuItem key={m} icon={icon(m)} checked={m === active} hint={modeHint(m, state)} onSelect={() => choose(m)}>
+      {modeLabel(m)}
+    </MenuItem>
+  )
+  const specialist = SPECIALIST_MODES.includes(active) || active === 'gocrazy'
+  const maxLook = active === 'ultra' || active === 'gocrazy'
   return (
     <Menu
       side="top"
       width={316}
       trigger={
-        mode === 'gocrazy' ? (
-          // Go crazy is Ultra's own: it wears Ultra's colours, not the teammate's.
-          <Pill className="cu-pill font-semibold" icon={<Flame className="cu-icon size-[14px] shrink-0" strokeWidth={2} />} aria-label={`Way of working: ${MODE_INFO[mode].label}`}>
-            <span className="cu-text">{MODE_INFO[mode].label}</span>
-          </Pill>
-        ) : (
-          <Pill on={mode !== 'chat'} icon={<Icon className="size-[14px] shrink-0" strokeWidth={1.75} />} aria-label={`Way of working: ${MODE_INFO[mode].label}`}>
-            {MODE_INFO[mode].label}
-          </Pill>
-        )
+        // Max and Go crazy wear Max's colours, as the composer's ring does; the other ways the accent.
+        <Pill
+          on={active !== 'chat'}
+          className={cn(maxLook && 'cu-pill font-semibold')}
+          icon={<Icon className={cn('size-[14px] shrink-0', maxLook && 'cu-icon')} strokeWidth={maxLook ? 2 : 1.75} />}
+          aria-label={'Way of working: ' + pillLabel(state) + (ultra && !maxLook ? ', Max stays pinned' : '')}
+        >
+          {maxLook ? <span className="cu-text">{pillLabel(state)}</span> : pillLabel(state)}
+          {/* Direct or another way for this message, with Max still pinned for the chat: a small pin says so. */}
+          {ultra && !maxLook && <Pin aria-hidden className="cu-icon ml-0.5 inline size-[11px] -translate-y-px" strokeWidth={2.25} />}
+        </Pill>
       }
     >
-      <MenuLabel>Way of working for this message</MenuLabel>
-      {MAIN_MODES.map(item)}
+      <MenuLabel>{ultra ? 'Max is pinned for this chat' : 'Way of working for this message'}</MenuLabel>
+      {PRIMARY_MODES.map(item)}
+      <DropdownMenu.Sub>
+        <DropdownMenu.SubTrigger
+          aria-label={'More ways of working' + (specialist ? ', ' + modeLabel(active) + ' chosen' : '')}
+          className="flex min-h-8 cursor-default items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover"
+        >
+          <span className="flex size-4 items-center justify-center text-ink-3">
+            {specialist ? icon(active) : <Ellipsis className="size-[15px]" strokeWidth={1.75} />}
+          </span>
+          <span className="min-w-0 flex-1 truncate">More ways</span>
+          {specialist && <span className="truncate text-[12px] text-accent">{modeLabel(active)}</span>}
+          <ChevronRight className="size-3.5 shrink-0 text-ink-4" />
+        </DropdownMenu.SubTrigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.SubContent
+            sideOffset={6}
+            alignOffset={-4}
+            collisionPadding={10}
+            className="no-drag z-[71] max-h-[70vh] w-[300px] max-w-[85vw] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop outline-none"
+          >
+            <MenuLabel>For this message</MenuLabel>
+            {SPECIALIST_MODES.map(item)}
+            <MenuSeparator />
+            <MenuLabel>Uses allowance very fast</MenuLabel>
+            <MenuItem icon={icon('gocrazy')} checked={mode === 'gocrazy'} disabled={!ultra} hint={modeHint('gocrazy', state)} onSelect={() => choose('gocrazy')}>
+              {modeLabel('gocrazy')}
+            </MenuItem>
+          </DropdownMenu.SubContent>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Sub>
       <MenuSeparator />
-      <MenuLabel>More</MenuLabel>
-      {MORE_MODES.map(item)}
-      <MenuSeparator />
-      <MenuLabel>Advanced · uses allowance very fast</MenuLabel>
-      <MenuItem
-        icon={<UltraGlyph size={15} className={cn(!ultra && 'opacity-70 grayscale')} />}
-        checked={ultra}
-        hint={ultra ? 'On for this chat. Choose again to turn it off' : 'High effort with targeted review. Stays on for this chat'}
-        onSelect={() => onUltra(!ultra)}
-      >
+      <MenuItem icon={<Pin className="size-[15px]" strokeWidth={1.75} />} checked={ultra} hint={modeHint('pin', state)} onSelect={() => choose('pin')}>
         <span className="flex items-center gap-2">
-          Ultra <Kbd>Alt+U</Kbd>
+          {ultra ? 'Max pinned' : 'Pin Max'} <Kbd>Alt+U</Kbd>
         </span>
-      </MenuItem>
-      <MenuItem
-        icon={<Flame className="size-[15px]" strokeWidth={1.75} />}
-        checked={mode === 'gocrazy'}
-        disabled={locked}
-        hint={locked ? 'Turn Ultra on first' : MODE_INFO.gocrazy.hint}
-        onSelect={() => onChange(mode === 'gocrazy' ? 'chat' : 'gocrazy')}
-      >
-        {MODE_INFO.gocrazy.label}
       </MenuItem>
     </Menu>
   )

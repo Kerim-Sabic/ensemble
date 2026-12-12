@@ -12,7 +12,7 @@ import { useOperatorView } from './state'
 type SectionProps = { title: string; children: ReactNode }
 type RowProps = { label: string; hint?: string; children: ReactNode }
 
-export function OperatorSettings({ Section, Row }: { Section: ComponentType<SectionProps>; Row: ComponentType<RowProps> }) {
+export function OperatorSettings({ Section, Row, showComputer = true }: { showComputer?: boolean; Section: ComponentType<SectionProps>; Row: ComponentType<RowProps> }) {
   const view = useOperatorView()
   const run = useStore((s) => s.run)
   const [models, setModels] = useState<OperatorModelsView | null>(null)
@@ -227,7 +227,7 @@ export function OperatorSettings({ Section, Row }: { Section: ComponentType<Sect
           </div>
         </Row>
       )}
-      <OperatorComputer view={view} />
+      {showComputer && <OperatorComputer view={view} />}
 
     </Section>
   )

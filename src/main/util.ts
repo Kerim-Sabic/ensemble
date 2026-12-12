@@ -17,7 +17,7 @@ export const uid = (prefix = ''): string => prefix + randomUUID().replace(/-/g, 
 //   x.json.pending  the new state when swapping it in kept failing (a scanner or backup holding the file).
 //                   The live file is never truncated and rewritten in place; the reader prefers a pending
 //                   copy whose checksum is the committed one.
-// A temp file is `x.json.<pid>.tmp` (`.a.tmp` for background saves); those of dead processes are removed.
+// A temp file is `x.json.<pid>.tmp` (`.a<writer>.tmp` for background saves, formerly `.a.tmp`).
 
 /** Files up to this size keep a last-good copy beside them. Larger ones (long transcripts) rely on the checked swap alone. */
 export const BAK_MAX = 8 * 1024 * 1024
@@ -25,7 +25,11 @@ export const BAK_MAX = 8 * 1024 * 1024
 /** The file calls a save makes, replaceable in checks to make a rename fail or to stop a save midway. */
 export const saveIo = {
   rename: (from: string, to: string): void => fs.renameSync(from, to),
-  renameAsync: (from: string, to: string): Promise<void> => fs.promises.rename(from, to),
+  // Keep the final generation check and atomic rename in one event-loop turn.
+  // Large writes and fsync stay asynchronous. Only committing the name is serialized.
+  renameAsync: async (from: string, to: string, current: () => boolean): Promise<void> => {
+    if (current()) fs.renameSync(from, to)
+  },
 }
 
 /** What the reader had to do to give back a whole state, newest last (at most 50). Shown loudly in the log as well. */
@@ -75,7 +79,7 @@ const alive = (pid: number): boolean => {
     return (e as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
-const TEMP = /\.(\d+)\.(?:a\.)?tmp$/
+const TEMP = /\.(\d+)\.(?:a\d*\.)?tmp$/
 /** The temp files beside a state file, with the process that wrote each. */
 const tempsOf = (file: string): { path: string; pid: number }[] => {
   try {
@@ -335,6 +339,10 @@ export function writeJson(file: string, data: unknown): boolean {
  * and a `.pending` copy instead of an in-place write when the swap keeps failing.
  */
 export class Saver {
+  // A disposed writer may still be removing its temp file as the same
+  // transcript is reopened in this process. Never reuse that writer's path.
+  private static serial = 0
+  private readonly writer = ++Saver.serial
   private dirty = false
   private writing = false
   private timer: NodeJS.Timeout | null = null
@@ -404,7 +412,7 @@ export class Saver {
     this.writing = true
     this.last = Date.now()
     const epoch = this.epoch
-    const tmp = `${this.file}.${process.pid}.a.tmp`
+    const tmp = `${this.file}.${process.pid}.a${this.writer}.tmp`
     try {
       const json = JSON.stringify(this.get())
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
@@ -416,32 +424,37 @@ export class Saver {
         await fh.close()
       }
       // A save made while this one was on its way to disk is newer; do not put this one over it.
-      if (epoch !== this.epoch) {
-        await fs.promises.rm(tmp, { force: true })
-        return
-      }
+      if (epoch !== this.epoch) return
       const trusted = trustedLive(this.file)
       writeSynced(`${this.file}.sum`, nextSum(this.file, sha(json)))
       for (let i = 0; ; i++) {
         try {
           if (i === 0) keepLastGood(this.file, trusted)
-          await saveIo.renameAsync(tmp, this.file)
+          await saveIo.renameAsync(tmp, this.file, () => epoch === this.epoch)
+          if (epoch !== this.epoch) return
           remember(this.file)
-          await fs.promises.rm(`${this.file}.pending`, { force: true })
+          fs.rmSync(this.file + '.pending', { force: true })
           break
         } catch (e) {
+          if (epoch !== this.epoch) return
           if (i >= 5 || !RETRY.has((e as NodeJS.ErrnoException).code || '')) {
             // Kept beside the file for the reader; the next save tries the swap again.
-            await fs.promises.rename(tmp, `${this.file}.pending`).catch(() => undefined)
+            try {
+              fs.renameSync(tmp, this.file + '.pending')
+            } catch {
+              // The checksum still identifies the temporary copy.
+            }
             throw e
           }
           await new Promise((r) => setTimeout(r, 40 * (i + 1)))
         }
       }
     } catch (e) {
+      if (epoch !== this.epoch) return
       this.dirty = true
       console.error('[save failed]', this.file, (e as Error).message)
     } finally {
+      if (epoch !== this.epoch) await fs.promises.rm(tmp, { force: true }).catch(() => undefined)
       this.writing = false
       if (this.dirty && this.urgent) {
         this.urgent = false
@@ -460,7 +473,9 @@ export class Saver {
     if (!this.dirty && !this.writing) return
     this.dirty = false
     this.epoch++
-    writeJson(this.file, this.get())
+    this.urgent = false
+    this.soonMs = 0
+    if (!writeJson(this.file, this.get())) this.dirty = true
   }
 }
 

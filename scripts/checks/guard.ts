@@ -347,7 +347,8 @@ export default async function checks(c: Ctx): Promise<void> {
         fs.mkdirSync(longDir, { recursive: true })
         let short = ''
         try {
-          short = execFileSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${longDir}") do @echo %~sI"`], { windowsVerbatimArguments: true, encoding: 'utf8' }).trim()
+          const options = { windowsVerbatimArguments: true, encoding: 'utf8' as const }
+          short = execFileSync('cmd.exe', ['/d', '/s', '/c', `"for %I in ("${longDir}") do @echo %~sI"`], options).trim()
         } catch {
           /* no short names on this drive */
         }
@@ -419,6 +420,8 @@ export default async function checks(c: Ctx): Promise<void> {
     const sb = o2.sandbox as { enabled?: boolean; failIfUnavailable?: boolean; allowUnsandboxedCommands?: boolean; network?: { allowedDomains?: string[] } }
     check('guard (Claude): with a sandbox the shell stays, inside it, with no way round and no network', !(o2.disallowedTools as string[]).includes('Bash') && sb.enabled === true && sb.failIfUnavailable === true && sb.allowUnsandboxedCommands === false && sb.network?.allowedDomains?.length === 0)
     const base = { cwd: 'C:\\work', extraDirs: ['C:\\Notes'], account: {}, tools: [] } as never as Parameters<typeof threadOptions>[0]
+    const standalone = threadOptions({ ...base, jsonOnly: true }, 'full')
+    check('JSON (Codex): self-contained answer has no extra directories, writes or web search', standalone.sandboxMode === 'read-only' && standalone.webSearchMode === 'disabled' && !standalone.networkAccessEnabled && !standalone.additionalDirectories)
     const loose = threadOptions(base, 'full')
     const held = threadOptions({ ...base, guard: gate }, 'full')
     same('guard (Codex): a chat the user is in keeps its level', [loose.sandboxMode, loose.networkAccessEnabled, loose.additionalDirectories?.length], ['danger-full-access', true, 1])

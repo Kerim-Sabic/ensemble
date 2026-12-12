@@ -201,6 +201,30 @@ export const AutoRow = memo(function AutoRow({ item }: { item: Of<'auto'> }) {
 export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'peer'>; onOpen(accountId: string): void }) {
   const from = useAccountOf(item.from)
   const name = from?.name || 'A teammate'
+  // A returned report is available in full on demand. Keep questions, failures
+  // and other messages visible, since those can require an immediate decision.
+  const [expanded, setExpanded] = useState(false)
+  if (item.tag === 'result' && item.status === 'done' && item.title) {
+    return (
+      <div className="my-1 text-[12.5px]" style={accentVars(from?.accent)}>
+        <div className="flex items-center gap-2">
+          <button className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-2 text-left text-ink-2 hover:bg-hover"
+            aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.3} />
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.title}</span>
+            {item.queued && <Tip label="The lead will read this report next"><span className="text-ink-3">Awaiting lead</span></Tip>}
+            <ChevronDown className={cn('size-3.5 shrink-0 text-ink-3', expanded && 'rotate-180')} />
+          </button>
+          <button className="flex max-w-[30%] items-center gap-1.5 text-ink-2 hover:underline" disabled={!from}
+            onClick={() => from && onOpen(from.id)} aria-label={'Open ' + name}>
+            <Orb account={from} size={14} />
+            <span className="truncate">{name}</span>
+          </button>
+        </div>
+        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} /></div>}
+      </div>
+    )
+  }
   const verb =
     item.tag === 'task'
       ? 'handed over a task'
@@ -1082,7 +1106,7 @@ function UndoButton({ item, chatId, accountId }: { item: Of<'turn'>; chatId: str
         body: `${names.join(', ')}${more} will go back to how ${p.files.length === 1 ? 'it was' : 'they were'} before this reply. Changes made after it are undone too. The conversation itself stays.`,
         action: 'Undo changes',
         run: () =>
-          void api.rewind(chatId, accountId, item.id, true).then(
+          void api.rewind(chatId, accountId, item.id, true, p.previewId).then(
             (r) => !r.ok && toast(r.error || 'The changes could not be undone.', 'error'),
             () => toast('The changes could not be undone.', 'error'),
           ),
@@ -1138,14 +1162,15 @@ export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: 
   const parts: string[] = []
   if (item.status === 'interrupted') parts.push('Stopped')
   else if (item.durationMs >= 1500) parts.push(`Worked for ${duration(item.durationMs)}`)
-  // A token count on its own under a one-line reply is noise.
-  if (parts.length && item.tokens && item.tokens >= 500) parts.push(`${compactNumber(item.tokens)} tokens`)
+  const usage = item.tokens ? compactNumber(item.tokens) + ' tokens' : ''
   if (item.undone) parts.push('file changes undone')
   const canUndo = !!item.checkpoint && !item.undone
   if (!parts.length && !canUndo && !canCheck) return <div className="h-3" />
   return (
     <div className="group/turn tabular mt-1 mb-3 flex min-h-[20px] items-center gap-2 text-[11.5px] text-ink-4">
-      <span>{parts.join(' · ')}</span>
+      {usage && parts.length ? (
+        <Tip label={usage} side="top"><span tabIndex={0} className="cursor-help hover:text-ink-2">{parts.join(' · ')}</span></Tip>
+      ) : <span>{parts.join(' · ')}</span>}
       {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} />}
       {canCheck && <CheckButton chatId={chatId} accountId={accountId} />}
     </div>

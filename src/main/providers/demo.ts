@@ -273,6 +273,9 @@ class Steered extends Error {}
 
 /** The scripted team's running cost per conversation (its session object), carried across restarts as the real SDK does. */
 const DEMO_COST = new WeakMap<object, number>()
+// The runtime can be recycled between the edit and a preview. Keep its
+// simulated checkpoints with the session, just like cumulative demo cost.
+const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 
 export class DemoRuntime implements AgentRuntime {
   private stopped = false
@@ -286,6 +289,7 @@ export class DemoRuntime implements AgentRuntime {
   private used = 18000
   /** Whether the turn in progress wrote files, which is what gives it an undo point. */
   private wrote = false
+  private readonly editedPaths = new Set<string>()
 
   constructor(
     private o: RuntimeOptions,
@@ -380,6 +384,10 @@ export class DemoRuntime implements AgentRuntime {
     this.emit({ type: 'tool-start', id, name, input })
     await this.pause(ms)
     this.emit({ type: 'tool-end', id, output, isError })
+    if (!isError && (name === 'Write' || name === 'Edit')) {
+      const file = (input as { file_path?: string })?.file_path
+      if (file) this.editedPaths.add(file)
+    }
     return true
   }
 
@@ -439,6 +447,7 @@ export class DemoRuntime implements AgentRuntime {
     this.stopped = false
     this.turn++
     this.wrote = false
+    this.editedPaths.clear()
     let last = ''
     let edited = false
     const MODELS: Record<string, string> = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }
@@ -491,6 +500,12 @@ export class DemoRuntime implements AgentRuntime {
       costTotal = Math.round(((DEMO_COST.get(this.o.host) || 0) + turn) * 1e6) / 1e6
       DEMO_COST.set(this.o.host, costTotal)
     }
+    const checkpoint = edited && this.editedPaths.size && !this.stopped ? uid('cp') : undefined
+    if (checkpoint) {
+      const previews = DEMO_PREVIEWS.get(this.o.host) ?? new Map<string, string[]>()
+      previews.set(checkpoint, [...this.editedPaths])
+      DEMO_PREVIEWS.set(this.o.host, previews)
+    }
     this.emit({
       type: 'turn-end',
       status: this.stopped ? 'interrupted' : 'done',
@@ -500,7 +515,7 @@ export class DemoRuntime implements AgentRuntime {
       tokens: output,
       usage,
       costTotal,
-      checkpoint: edited && !this.stopped ? uid('cp') : undefined,
+      checkpoint,
     })
     if (this.o.account.provider === 'claude') this.emit({ type: 'context', used: this.used, max: 200000 })
     if (this.isLead && this.o.suggestions && this.plan.every((s) => s.status === 'completed')) {
@@ -1611,9 +1626,12 @@ ${said}`
 
   async setPermission(_level: PermissionLevel): Promise<void> {}
 
-  async rewind(_checkpoint: string, _apply: boolean): Promise<RewindPreview> {
+  async rewind(checkpoint: string, _apply: boolean): Promise<RewindPreview> {
     await wait(300)
-    return { ok: true, files: [`${this.o.cwd}\\src\\pages\\Pricing.tsx`, `${this.o.cwd}\\src\\routes.tsx`], added: 3, removed: 99 }
+    const files = DEMO_PREVIEWS.get(this.o.host)?.get(checkpoint)
+    if (!files) return { ok: false, files: [], added: 0, removed: 0, error: 'This demo checkpoint has expired.' }
+    const edits = DEMO_FILES.filter(f => files.some(file => file.replaceAll('\\', '/').endsWith('/' + f.path)))
+    return { ok: true, files, added: edits.reduce((n, f) => n + (f.removed || 0), 0), removed: edits.reduce((n, f) => n + (f.added || 0), 0) }
   }
 
   dispose(): void {

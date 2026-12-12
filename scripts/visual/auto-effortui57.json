@@ -1,0 +1,134 @@
+[
+ {
+  "size": [
+   1400,
+   900
+  ],
+  "theme": "light",
+  "wait": 2200
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }\n{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }\nwindow.__sl = (ms) => new Promise(r => setTimeout(r, ms));\nwindow.__S = () => window.__ensemble.getState();\nwindow.__gpt = () => window.__S().accounts.find(a => a.provider === 'chatgpt');\n\nwindow.__pd = (el) => el && el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}));\nwindow.__close = async () => { for (let i=0;i<3 && document.querySelector('[role=\"menu\"]');i++){ document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await window.__sl(250) } };\nwindow.__items = () => [...document.querySelectorAll('[role=\"menu\"] [role^=\"menuitem\"]')];\nwindow.__modelBtn = () => { const g = document.querySelector('.composer .lucide-gauge, .composer .lucide-infinity'); return g && g.closest('button'); };\nwindow.__open = async () => { await window.__close(); await window.__sl(200); window.__pd(window.__modelBtn()); await window.__sl(500); return !!document.querySelector('[role=\"menu\"]') };\nwindow.__sub = async () => { const t = window.__items().find(x => /^Effort/.test(x.textContent.trim())); if (!t) return 'no effort row'; t.focus(); t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})); await window.__sl(500); return 'menus open ' + document.querySelectorAll('[role=\"menu\"]').length };\nwindow.__pick = async (re) => { const it = window.__items().find(x => re.test(x.textContent.trim())); if (!it) throw Error('Missing option '+re); it.click(); await window.__sl(900); return 'picked ' + (it ? it.textContent.trim().slice(0, 30) : 'MISSING ' + re) };\nwindow.__say = () => { const a = window.__gpt(); const m = window.__modelBtn(); return 'pill=' + (m ? m.textContent.trim() : 'none') + ' | effort=' + a.effort + ' | model=' + a.model };\nawait window.ensemble.updateAccount(window.__gpt().id, {model:'gpt-6.3-astra',effort:null}); window.__S().setFocus(window.__gpt().id); await window.__sl(600);\nreturn 'ready | ' + window.__say()",
+  "wait": 600
+ },
+ {
+  "js": "const o = await window.__open(); return 'menu ' + o + ' | items: ' + window.__items().map(x => x.textContent.trim().slice(0, 22)).join(' | ')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-effortui57-01-menu-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-effortui57-01-menu-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const r = await window.__sub(); return r + ' | ' + window.__items().map(x => x.textContent.trim().slice(0, 18)).join(' | ')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-effortui57-01b-effort-sub-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-effortui57-01b-effort-sub-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const r = await window.__pick(/^Persistent reasoning/); await window.__close(); await window.__sl(300); return r + ' | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-effortui57-02-persistent-on-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-effortui57-02-persistent-on-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const o = await window.__open(); return 'menu ' + o",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-effortui57-03-menu-on-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-effortui57-03-menu-on-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const r = await window.__pick(/^GPT-6-Luna/); return r + ' | ' + window.__say()",
+  "wait": 300
+ },
+ {
+  "js": "const o = await window.__open(); const r = await window.__sub(); return r + ' | ' + 'menu ' + o + ' | ' + window.__items().map(x => x.textContent.trim().slice(0, 26)).join(' | ')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-effortui57-04-not-offered-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-effortui57-04-not-offered-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const r = await window.__pick(/^GPT-6.3-Astra/); await window.__close(); return r + ' | kept: ' + window.__say()",
+  "wait": 300
+ },
+ {
+  "js": "await window.__close(); window.__S().setModal({ kind: 'account', id: window.__gpt().id }); await window.__sl(800); await window.__sl(300); const rows = [...document.querySelectorAll('[role=dialog] button')]; const eff = rows.find(b => /Persistent|Default|Low|High/.test(b.textContent.trim()) && b.closest('div') && /Effort/.test(b.closest('div').parentElement?.textContent || '')); if (eff) { eff.scrollIntoView({block:'center'}); window.__pd(eff); } await window.__sl(600); return 'settings picker ' + !!eff + ' | items: ' + window.__items().map(x => x.textContent.trim().slice(0, 24)).join(' | ')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-effortui57-05-settings-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-effortui57-05-settings-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__close(); window.__S().setModal(null); if (!window.__say().includes('Astra · Persistent')) throw Error(window.__say()); return 'closed | ' + window.__say()",
+  "wait": 200
+ }
+]

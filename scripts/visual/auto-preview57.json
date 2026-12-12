@@ -1,0 +1,67 @@
+[
+  {
+    "size": [
+      960,
+      700
+    ],
+    "theme": "light",
+    "wait": 1750
+  },
+  {
+    "js": "window.sl=ms=>new Promise(r=>setTimeout(r,ms));window.$=s=>document.querySelector(s);window.$$=s=>[...document.querySelectorAll(s)];window.S=()=>window.__ensemble.getState();window.expect=(x,m)=>{if(!x) throw Error(m)};for(let i=0;i<9;i++){const b=$$('button').find(b=>/^(Continue|Start using Ensemble|Get started|Start with an empty chat)$/i.test(b.textContent.trim()));if(!b) break;b.click();await sl(850)};expect($('.composer'),'No composer');localStorage.setItem('ensemble.network.open','0');window.clickText=t=>{const b=$$('button,[role=menuitem]').find(b=>b.innerText.trim()===t);expect(b,t+' missing');b.click()};const chat=await window.ensemble.createChat({cwd:'scripts/visual/northwind57',title:'Review the Northwind dispatch report'});await sl(500);await S().openChat(chat.id);await sl(1500);const changes={repo:true,branch:'report',files:[{path:'index.html',status:'added',added:43},{path:'Dispatch.md',status:'modified',added:10}]};window.__ensemble.setState({changes:{...S().changes,[chat.id]:changes}});await sl(200);$('header [aria-label=\"Chat options\"]').focus();return 'Ready'"
+  },
+  {
+    "keys": [
+      "Enter"
+    ],
+    "wait": 350
+  },
+  {
+    "js": "clickText('Deliverables');await sl(450);window.pick=t=>{const b=$('[data-deliverables] button[title=\"'+t+'\"]');expect(b,'Missing '+t);b.click()};expect($('[data-deliverables]'),'No deliverables');return $('[data-deliverables]').innerText",
+    "shot": "files-light.png"
+  },
+  {
+    "js": "pick('index.html');await sl(900);window.preview=()=>{const f=$('[data-file-preview] iframe');expect(f&&f.sandbox.value==='allow-scripts'&&f.src.startsWith('ensemble-app://'),'No isolated page. '+$('[data-file-preview]')?.innerText);return f.clientWidth};return preview()",
+    "shot": "page-light.png"
+  },
+  {
+    "appClick": "footer button",
+    "wait": 400,
+    "shot": "shares.png"
+  },
+  {
+    "size": [
+      1440,
+      900
+    ],
+    "theme": "dark",
+    "wait": 420,
+    "js": "clickText('Phone');await sl(420);expect(preview()===390,'Bad width');return 'Phone passed'",
+    "shot": "phone-dark.png"
+  },
+  {
+    "js": "clickText('Deliverables');await sl(370);pick('Dispatch.md');await sl(650);expect($('[data-file-preview] article table')?.innerText.includes('Harbor'),'No Markdown table');return 'Markdown passed'",
+    "shot": "document-dark.png"
+  },
+  {
+    "js": "clickText('Close');await sl(400)"
+  },
+  {
+    "keys": [
+      "Ctrl+K"
+    ],
+    "wait": 300
+  },
+  {
+    "js": "const b=$$('[cmdk-item]').find(b=>b.innerText.includes('Deliverables'));expect(b,'No command');b.click();await sl(500);expect($('[data-deliverables]'),'No dialog');return 'Palette passed'"
+  },
+  {
+    "js": "S().setModal(null);await sl(300);S().setView('memory');await sl(1000);window.__cortex?.getState().setTab('learned');await sl(900);window.memoryButton=t=>$$('button').find(b=>b.innerText.trim()===t);const b=memoryButton('Retire');expect(b,'No retire button');b.scrollIntoView({block:'center'});await sl(320);b.click();await sl(700);window.filterMemory=async v=>{const sel=$('select[aria-label=\"Which notes\"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(sel,v);sel.dispatchEvent(new Event('change',{bubbles:true}));await sl(460)};await filterMemory('retired');const r=memoryButton('Restore');expect(r,'No restore button');r.scrollIntoView({block:'center'});await sl(400);window.retiredId=S().memory.find(n=>n.status==='replaced')?.id;expect(retiredId,'No saved retirement');return 'Retire passed'",
+    "shot": "retired-dark.png"
+  },
+  {
+    "theme": "light",
+    "js": "memoryButton('Restore').click();await sl(800);expect(S().memory.some(n=>n.id===retiredId&&n.status==='active'),'Restore did not reactivate');await filterMemory('current');const b=memoryButton('Retire');expect(b,'No active card');b.scrollIntoView({block:'center'});await sl(350);return 'Restore passed'",
+    "shot": "restored-light.png"
+  }
+]

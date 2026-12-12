@@ -364,7 +364,7 @@ try {
     if (turn) {
       const preview = await hub.rewind(chat.id, id, turn.id, false)
       log('preview:', JSON.stringify(preview))
-      const done = await hub.rewind(chat.id, id, turn.id, true)
+      const done = await hub.rewind(chat.id, id, turn.id, true, preview.previewId)
       log('applied:', JSON.stringify(done))
       log('file exists after undo:', fs.existsSync(file))
     }

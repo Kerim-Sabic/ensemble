@@ -1,0 +1,262 @@
+[
+ {
+  "size": [
+   1400,
+   900
+  ],
+  "theme": "light",
+  "wait": 2200
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }\n{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }\nwindow.__sl = (ms) => new Promise(r => setTimeout(r, ms));\nwindow.__pill = () => document.querySelector('.composer button[aria-label^=\"Way of working\"]');\nwindow.__model = () => !!document.querySelector('.composer button[aria-label^=\"Model\"], .composer [data-model-pill]');\nwindow.__menu = () => document.querySelector('[role=\"menu\"]');\nwindow.__items = (root) => [...(root || document).querySelectorAll('[role^=\"menuitem\"]')];\nwindow.__close = async () => { for (let i=0;i<3 && document.querySelector('[role=\"menu\"]');i++){ document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await window.__sl(250) } };\nwindow.__open = async () => { await window.__close(); const b = window.__pill(); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); await window.__sl(450); return !!window.__menu() };\nwindow.__pick = async (re) => { const it = window.__items().find(x => re.test(x.textContent.trim())); if (!it) return 'missing ' + re; it.click(); await window.__sl(450); return 'picked ' + it.textContent.trim().slice(0, 20) };\nwindow.__more = async () => { const t = window.__items().find(x => /^More ways/.test(x.textContent.trim())); if (!t) return false; t.focus(); t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})); await window.__sl(500); return document.querySelectorAll('[role=\"menu\"]').length };\nwindow.__say = () => { const p = window.__pill(); const c = document.querySelector('.composer'); const send = [...document.querySelectorAll('.composer button')].map(b => b.getAttribute('aria-label') || '').find(l => /^Send|^Go crazy|^Start/.test(l)); return 'pill=' + (p && p.textContent.trim()) + ' ring=' + !!c.dataset.ultra + ' modelpill=' + window.__modelPill() + ' send=' + send };\nwindow.__modelPill = () => !!document.querySelector('.composer .lucide-gauge');\nreturn 'ready pill=' + !!window.__pill()",
+  "wait": 600
+ },
+ {
+  "js": "await window.__close(); return window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-01-auto-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-01-auto-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const o = await window.__open(); return 'menu ' + o + ' items: ' + window.__items().map(x => x.textContent.trim().split(/(?=[A-Z][a-z]+ )/)[0].slice(0,14)).join(' | ')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-02-menu-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-02-menu-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const n = await window.__more(); return 'menus open ' + n + ' | ' + window.__items(document.querySelectorAll('[role=\"menu\"]')[1]).map(x => x.textContent.trim().slice(0, 12)).join(' | ')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-03-more-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-03-more-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__open(); const r = await window.__pick(/^Direct/); return r + ' | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-04-direct-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-04-direct-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__open(); const r = await window.__pick(/^Max/); return r + ' | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-05-max-once-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-05-max-once-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__open(); const r = await window.__pick(/^Auto/); return r + ' | ' + window.__say()",
+  "wait": 300
+ },
+ {
+  "keys": [
+   "Alt+U"
+  ],
+  "wait": 500
+ },
+ {
+  "js": "return window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-06-pinned-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-06-pinned-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const o = await window.__open(); return 'menu ' + o + ' | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-07-pinned-menu-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-07-pinned-menu-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const r = await window.__pick(/^Direct/); return r + ' | ' + window.__say()",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-08-pinned-direct-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-08-pinned-direct-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__open(); const n = await window.__more(); const it = window.__items(document.querySelectorAll('[role=\"menu\"]')[1]).find(x => /^Go crazy/.test(x.textContent.trim())); return 'go crazy enabled ' + (it && it.getAttribute('aria-disabled') !== 'true')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-09-pinned-gocrazy-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-09-pinned-gocrazy-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const it = window.__items(document.querySelectorAll('[role=\"menu\"]')[1]).find(x => /^Go crazy/.test(x.textContent.trim())); if (it) it.click(); await window.__sl(500); return window.__say()",
+  "wait": 300
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-10-gocrazy-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-10-gocrazy-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__open(); const r = await window.__pick(/^Auto/); return r + ' (unpins) | ' + window.__say()",
+  "wait": 300
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-11-unpinned-by-auto-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-11-unpinned-by-auto-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__open(); const n = await window.__more(); const it = window.__items(document.querySelectorAll('[role=\"menu\"]')[1]).find(x => /^Go crazy/.test(x.textContent.trim())); const dis = it && it.getAttribute('aria-disabled'); const pl = window.__items(document.querySelectorAll('[role=\"menu\"]')[1]).find(x => /^Plan first/.test(x.textContent.trim())); if (pl) pl.click(); await window.__sl(500); return 'go crazy disabled unpinned=' + dis + ' | ' + window.__say()",
+  "wait": 300
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-12-specialist-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-12-specialist-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const o = await window.__open(); return 'menu ' + o",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 600,
+  "shot": "auto-composer-modes56-13-specialist-menu-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 600,
+  "shot": "auto-composer-modes56-13-specialist-menu-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "await window.__close(); return 'closed'",
+  "wait": 200
+ }
+]

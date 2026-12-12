@@ -4,6 +4,7 @@ import { resetsFromCodex } from '@shared/resets'
 import { codexEnv } from './codex'
 
 export interface CodexProbe {
+  video?: boolean
   email?: string
   plan?: string
   models: ModelOption[]
@@ -37,6 +38,7 @@ interface RateLimits {
 }
 
 interface ModelRow {
+  inputModalities?: string[]
   model: string
   displayName: string
   description: string
@@ -51,7 +53,7 @@ interface ModelRow {
  * plan offers and how much allowance is left. Nothing is sent to a model, so it
  * costs no usage. `what: 'usage'` asks for the allowance alone.
  */
-export function probeCodex(executable: string, configDir: string | null, what: 'all' | 'usage' = 'all'): Promise<CodexProbe> {
+export function probeCodex(executable: string, configDir: string | null, what: 'all' | 'usage' | 'video' = 'all'): Promise<CodexProbe> {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ['app-server'], { env: codexEnv(configDir), windowsHide: true })
     const pending = new Map<number, (m: { result?: unknown; error?: { message?: string } }) => void>()
@@ -69,7 +71,7 @@ export function probeCodex(executable: string, configDir: string | null, what: '
       }
       fn()
     }
-    const timer = setTimeout(() => finish(() => reject(new Error('Timed out asking ChatGPT for the account details'))), 25000)
+    const timer = setTimeout(() => finish(() => reject(new Error('Timed out asking ChatGPT for the account details'))), what === 'video' ? 45000 : 25000)
     child.on('error', (e) => finish(() => reject(e)))
     child.on('exit', () => finish(() => reject(new Error('The ChatGPT runtime closed before answering'))))
     child.stderr?.on('data', () => undefined)
@@ -109,6 +111,23 @@ export function probeCodex(executable: string, configDir: string | null, what: '
         await call('initialize', { clientInfo: { name: 'ensemble', title: 'Ensemble', version: '3.0.0' }, capabilities: null })
         child.stdin?.write(`${JSON.stringify({ method: 'initialized' })}\n`)
         const out: CodexProbe = { models: [], usage: null }
+        // Only when a clip is attached. Do not delay model discovery or send
+        // a file path, user prompt or media to the account probe.
+        if (what === 'video') {
+          let cursor: string | undefined
+          for (let page = 0; page < 8 && !settled; page++) {
+            const result: { data: { id: string; isAccessible: boolean; isEnabled: boolean }[]; nextCursor?: string } =
+              await call('app/list', { limit: 100, cursor, forceRefetch: false })
+            const video = result.data.find(x => x.id === 'connector_openai_video_tool')
+            if (video || !result.nextCursor) {
+              out.video = video?.isAccessible === true && video.isEnabled === true
+              break
+            }
+            cursor = result.nextCursor
+          }
+          finish(() => resolve(out))
+          return
+        }
         const jobs: Promise<void>[] = [
           call<{ rateLimits?: RateLimits; rateLimitResetCredits?: unknown }>('account/rateLimits/read').then(
             (r) => {
@@ -147,6 +166,7 @@ export function probeCodex(executable: string, configDir: string | null, what: '
                   .filter((m) => !m.hidden)
                   .map((m) => ({
                     value: m.model,
+                    inputModalities: m.inputModalities,
                     label: m.displayName,
                     description: m.description,
                     efforts: (m.supportedReasoningEfforts || []).map((e) => e.reasoningEffort),

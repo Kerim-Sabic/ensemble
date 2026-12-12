@@ -6,10 +6,13 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
 import { readJson, Saver, uid } from './util'
+import { cannotRestore, RestoreGuard } from './restore'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput } from './providers/types'
 
 /** A turn waiting to run (or running). */
 export interface Pending {
+  /** In-memory consent, tied to one message and its intended account. */
+  nativeVideoFor?: string
   /**
    * 'ask' is a teammate's question: someone is waiting on the answer. 'auto' is something the
    * app sends by itself on the user's standing instruction: the next round of a goal, a loop's run.
@@ -17,6 +20,10 @@ export interface Pending {
   kind: 'user' | 'task' | 'team' | 'ask' | 'auto'
   /** For an 'auto' turn that belongs to a loop: which one. */
   auto?: { of: 'goal' | 'loop'; ref: string }
+  /** One self-contained user request. Never inherited by later turns. */
+  jsonOnly?: boolean
+  /** Narrower lead briefing only. Permissions and available tools do not change. */
+  coding?: boolean
   /** What the model reads. */
   text: string
   images?: string[]
@@ -62,6 +69,7 @@ export type TurnEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
 
 export interface SessionHost {
   dataDir: string
+  deferForRestore?(cwd: string, resume: () => void): boolean
   emit(ev: HubEvent): void
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): void
@@ -175,6 +183,8 @@ export class AgentSession implements RuntimeHost {
   private started = new Map<string, number>()
   private hidden = new Set<string>()
   private idleTimer: NodeJS.Timeout | null = null
+  private readonly restoreGuard = new RestoreGuard()
+  private restoring = false
   private openAsks = new Set<string>()
   /** Media already put on show, by path and when it was written, so a file is shown once per version. */
   private shown = new Set<string>()
@@ -219,6 +229,9 @@ export class AgentSession implements RuntimeHost {
     // Anything that was mid-flight when the app last closed is over now.
     for (const it of this.items) {
       if ('streaming' in it && it.streaming) it.streaming = false
+      // Queued input may be above the previous reply's closing row. Keep
+      // that fact across another restart, even though the live queue is gone.
+      if (it.kind === 'user' && it.queued && !it.withdrawn) it.awaitingReply = true
       if ('queued' in it && it.queued) it.queued = false
       if (it.kind === 'tool' && it.status === 'running') it.status = 'done'
       if ((it.kind === 'permission' || it.kind === 'question' || it.kind === 'signin') && it.status === 'pending') it.status = 'expired'
@@ -239,7 +252,9 @@ export class AgentSession implements RuntimeHost {
     }
     const tail = this.items.slice(last + 1)
     const worked = tail.some((i) => i.kind === 'assistant' || i.kind === 'thinking' || i.kind === 'tool' || i.kind === 'screen' || i.kind === 'delegate' || i.kind === 'ask' || i.kind === 'outgoing')
-    const inputs = tail.filter((i) => i.kind === 'user' || i.kind === 'peer')
+    const inputs = this.items.filter((i, index) => i.kind === 'user'
+      ? !i.withdrawn && (index > last || i.awaitingReply)
+      : index > last && i.kind === 'peer')
     if (worked || inputs.length) this.unfinished = { worked, inputs }
     this.state = { chatId: chat.id, accountId: account.id, phase: 'idle', queued: 0 }
     this.saver = new Saver(this.file, () => this.items, SAVE_GAP_MS)
@@ -261,6 +276,7 @@ export class AgentSession implements RuntimeHost {
   /** Draws a line under work that was cut short, once it has been dealt with. */
   closeTail(): void {
     if (!this.unfinished) return
+    for (const i of this.unfinished.inputs) if (i.kind === 'user') delete i.awaitingReply
     this.unfinished = null
     this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: 'interrupted', durationMs: 0 })
   }
@@ -276,10 +292,22 @@ export class AgentSession implements RuntimeHost {
   }
 
   get busy(): boolean {
-    return this.current !== null
+    return this.current !== null || this.restoring
   }
 
   // Read the actual queued user item, never infer authority from text inside a report.
+  get coding(): boolean {
+    return this.current?.kind === 'user' && !!this.current.coding
+  }
+
+  get hasCodingRuntime(): boolean {
+    return this.spec.endsWith('|coding')
+  }
+
+  get jsonOnly(): boolean {
+    return this.current?.kind === 'user' && this.current.jsonOnly === true
+  }
+
   get direct(): boolean {
     return !!this.current?.itemIds.some((id) => {
       const item = this.byId.get(id)
@@ -385,8 +413,12 @@ export class AgentSession implements RuntimeHost {
     return true
   }
 
+  private readonly resumeAfterRestore = (): void => this.pump()
+
   private pump(): void {
-    if (this.ended || this.current || !this.queue.length) return
+    if (this.ended || this.current || this.restoring || !this.queue.length) return
+    if (this.host.deferForRestore?.(this.chat.cwd, this.resumeAfterRestore)) return
+    this.restoreGuard.clear()
     const next = this.queue.shift() as Pending
     // Several teammate notes waiting at once are read together in one turn.
     if (next.kind === 'team') {
@@ -397,7 +429,11 @@ export class AgentSession implements RuntimeHost {
         next.itemIds.push(...more.itemIds)
       }
     }
-    for (const id of next.itemIds) this.patch(id, { queued: false })
+    for (const id of next.itemIds) {
+      const item = this.byId.get(id)
+      if (item?.kind === 'user' && !item.withdrawn) item.awaitingReply = true
+      this.patch(id, { queued: false })
+    }
     this.current = next
     this.loops.reset(this.host.taskLimits?.())
     this.haltWhy = null
@@ -415,7 +451,7 @@ export class AgentSession implements RuntimeHost {
       const said = typeof handover === 'string' && handover ? `${handover}\n\n${next.text}` : next.text
       // A task can ask for its own model and effort; otherwise the conversation carries over.
       // Direct and team turns expose different tools even on the same model.
-      const spec = specKey(next.run) + (this.direct ? '|direct' : '')
+      const spec = specKey(next.run) + (this.jsonOnly ? '|json' : this.direct ? '|direct' : this.coding ? '|coding' : '')
       if (this.stale || (this.runtime && this.spec !== spec)) {
         this.stale = false
         this.runtime?.dispose()
@@ -430,7 +466,8 @@ export class AgentSession implements RuntimeHost {
       // What changed since the conversation was last told (who is free, memory, skills) rides with the
       // turn, after its words, so the briefing and the cached prefix stay the same (hub turnContext).
       const now = this.host.turnContext?.(this)
-      this.runtime.send({ text: now ? `${said}\n\n${now}` : said, images: next.images, origin: next.origin })
+      this.runtime.send({ text: now ? `${said}\n\n${now}` : said, images: next.images, origin: next.origin,
+        nativeVideoFor: next.kind === 'user' ? next.nativeVideoFor : undefined })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
@@ -441,11 +478,11 @@ export class AgentSession implements RuntimeHost {
    * they also join the turn's own text, so a retry of the turn carries them. False when no turn is
    * running or the runtime cannot take words mid-turn: the caller lines them up instead.
    */
-  steer(text: string, images: string[] | undefined, itemId: string): boolean {
+  steer(text: string, images: string[] | undefined, itemId: string, nativeVideoFor?: string): boolean {
     const cur = this.current
     if (this.ended || !cur || !this.runtime?.steer) return false
     const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
-    if (!this.runtime.steer({ text: words, images, origin: { kind: 'human' } })) return false
+    if (!this.runtime.steer({ text: words, images, origin: { kind: 'human' }, nativeVideoFor })) return false
     cur.itemIds.push(itemId)
     cur.text += `\n\n${words}`
     if (images?.length) cur.images = [...(cur.images || []), ...images]
@@ -517,7 +554,7 @@ export class AgentSession implements RuntimeHost {
 
   /** Drop the process so the next turn starts fresh (new model, new role). */
   recycle(): void {
-    if (this.current) {
+    if (this.current || this.restoring) {
       this.stale = true
       return
     }
@@ -537,32 +574,37 @@ export class AgentSession implements RuntimeHost {
   }
 
   /** Puts files back to how they were before the reply a turn row belongs to. */
-  async rewind(turnId: string, apply: boolean): Promise<RewindPreview> {
-    const no = (error: string): RewindPreview => ({ ok: false, error, files: [], added: 0, removed: 0 })
+  async rewind(turnId: string, apply: boolean, previewId?: string, available: () => boolean = () => true): Promise<RewindPreview> {
     const turn = this.byId.get(turnId)
-    if (turn?.kind !== 'turn' || !turn.checkpoint) return no('There is nothing to undo for that reply.')
-    if (this.current) return no(`Wait for ${this.account.name} to finish first.`)
+    if (turn?.kind !== 'turn' || !turn.checkpoint || turn.undone) return cannotRestore('There is nothing to undo for that reply.')
+    if (this.ended || this.busy || this.queue.length || !available()) return cannotRestore('Wait for work in this project to finish first.')
     if (this.stale) this.recycle()
     if (!this.runtime) {
       this.runtime = this.host.buildRuntime(this)
       this.spec = specKey()
       this.builtAt = this.chat.permission
     }
-    if (!this.runtime.rewind) return no(`${this.account.name} cannot undo file changes.`)
-    // The provider only lists the files when asked for a preview, so look first.
-    const before = apply ? await this.runtime.rewind(turn.checkpoint, false) : null
-    const r = await this.runtime.rewind(turn.checkpoint, apply)
-    if (apply && r.ok && before?.ok && !r.files.length) r.files = before.files
-    if (apply && r.ok) {
-      // Everything after this point was built on the files being as they were.
-      const at = this.items.indexOf(turn)
-      for (const it of this.items.slice(at)) if (it.kind === 'turn' && it.checkpoint) this.patch(it.id, { undone: true })
-      const n = r.files.length
-      this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: n ? `Put ${n} ${n === 1 ? 'file' : 'files'} back to how ${n === 1 ? 'it was' : 'they were'} before that reply.` : 'Files are back to how they were before that reply.' })
-    }
+    const runtime = this.runtime
+    if (!runtime.rewind) return cannotRestore(`${this.account.name} cannot undo file changes.`)
     if (this.idleTimer) clearTimeout(this.idleTimer)
-    this.idleTimer = setTimeout(() => this.recycle(), IDLE.closeMs)
-    return r
+    this.restoring = true
+    try {
+      const checkpoint = turn.checkpoint
+      const r = await this.restoreGuard.run(turnId, this.chat.cwd, apply, previewId,
+        write => runtime.rewind!(checkpoint, write),
+        () => !this.ended && !this.stale && this.runtime === runtime && !this.queue.length && available())
+      if (apply && r.ok) {
+        for (const it of this.items.slice(this.items.indexOf(turn))) if (it.kind === 'turn' && it.checkpoint) this.patch(it.id, { undone: true })
+        const n = r.files.length
+        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `Restored ${n} ${n === 1 ? 'file' : 'files'} to the state before that reply.` })
+      }
+      return r
+    } finally {
+      this.restoring = false
+      if (this.stale) this.recycle()
+      if (!this.ended && this.runtime) this.idleTimer = setTimeout(() => this.recycle(), IDLE.closeMs)
+      this.pump()
+    }
   }
 
   dispose(): void {
@@ -736,7 +778,12 @@ export class AgentSession implements RuntimeHost {
         ev.tools = this.state.steps || 0
         // Tokens by kind and this turn's share of the conversation's running cost (src/shared/usage.ts).
         if (this.host.meter) ev.usage = this.host.meter(this, ev)
-        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model })
+        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model, inputIds: pending?.itemIds })
+        // Commit the closing row and its consumed inputs in the same snapshot.
+        for (const id of pending?.itemIds || []) {
+          const item = this.byId.get(id)
+          if (item?.kind === 'user') delete item.awaitingReply
+        }
         // A finished reply is the moment to be fully on disk.
         this.unfinished = null
         this.saver.now()

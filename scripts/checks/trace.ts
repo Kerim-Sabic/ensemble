@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
 import { TRACE_KEEP_FILES, Tracer } from '../../src/main/trace'
-import { admitted, commandOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, gapsIn, inputLine, pathsOf, redact, replySpan, runOf, runSummary, type TraceRecord } from '../../src/shared/trace'
+import { admitted, commandOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, exitOf, gapsIn, goalEvidence, inputLine, pathsOf, proofOf, redact, replySpan, runOf, runPassed, runSummary, runVerdict, type TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
 
 // The execution trace and the evidence drawn from it.
@@ -65,6 +65,88 @@ export default async function (c: Ctx): Promise<void> {
   const goal = evidenceOf([{ t: 'auto', ts: 5, agent: 'lead', of: 'goal', event: 'check', title: 'Check 1', text: 'No test run shown.' }, { t: 'auto', ts: 9, agent: 'lead', of: 'goal', event: 'met', title: 'Goal met', text: 'Tests pass.' }], 0, 10)
   check('a goal that is met clears the checker\'s earlier objection', goal.passed.some((p) => p.what === 'The goal was checked and is met') && !goal.uncertain.length, JSON.stringify(goal.uncertain))
 
+  // ----- what a check run really showed: no pass that could not have failed -----
+  same('a run\'s exit is its own, hidden by a pipe, or masked', [exitOf('pnpm test'), exitOf('cd web && pnpm test'), exitOf('pnpm test 2>&1 | tail -20'), exitOf('pnpm test | Select-Object -Last 20'), exitOf('set -o pipefail; pnpm test | tee out.log'), exitOf('pnpm test || true'), exitOf('npx vitest run; echo done'), exitOf('pnpm test && echo ok')], ['direct', 'direct', 'piped', 'piped', 'direct', 'masked', 'masked', 'direct'])
+  same('verdicts: a real pass, a real failure, and the false passes', [
+    runVerdict('pnpm test', true, 'Tests  14 passed (14)').state,
+    runVerdict('pnpm test', false, '2 failed').state,
+    runVerdict('pnpm test 2>&1 | tail -20', true).state,
+    runVerdict('pnpm test 2>&1 | tail -20', true, 'Tests  14 passed (14)').state,
+    runVerdict('pnpm test 2>&1 | tail -20', true, 'Tests  2 failed | 12 passed (14)').state,
+    runVerdict('pnpm test || true', true).state,
+    runVerdict('pnpm test || true', true, '3 failed').state,
+    runVerdict('npx vitest run; echo done', true).state,
+    runVerdict('npx vitest run', true, 'Tests  3 failed | 11 passed (14)').state,
+    runVerdict('pytest', true, 'no tests ran in 0.01s').state,
+    runVerdict('npx jest --listTests', true).state,
+    runVerdict('pnpm build --dry-run', true).state,
+    runVerdict('set -o pipefail; pnpm test | tee out.log', true).state,
+  ], ['passed', 'failed', 'unknown', 'passed', 'failed', 'unknown', 'failed', 'unknown', 'failed', 'unknown', 'not-run', 'not-run', 'passed'])
+  check('a contradiction is said in words: exit 0 with failures counted', /although the command ended without an error/.test(runVerdict('npx vitest run', true, 'Tests  3 failed | 11 passed (14)').why || ''))
+  same('runPassed: exit and summary alone, and with the command', [runPassed(true, 'Tests  14 passed (14)'), runPassed(true), runPassed(false, '14 passed'), runPassed(true, 'Tests  3 failed | 11 passed (14)'), runPassed(true, 'no tests ran in 0.01s'), runPassed(true, undefined, 'pnpm test 2>&1 | tail -5'), runPassed(true, 'Tests  14 passed (14)', 'pnpm test 2>&1 | tail -5'), runPassed(true, undefined, 'npx jest --listTests')], [true, true, false, false, false, false, true, false])
+  check('echo is not a run, whatever it says', runOf('echo "pnpm test: 14 passed"') === null && runOf('Write-Output "tests passed"') === null)
+
+  const T = 2_000_000
+  const tool = (ts: number, command: string, ok: boolean, summary?: string, agent = 'lead'): TraceRecord => ({ t: 'tool', ts, agent, id: `x${ts}`, name: 'Bash', input: command, ok, command, run: runOf(command) ? { what: runOf(command) as string, passed: ok, summary } : undefined, tail: ok ? undefined : summary })
+  const edit = (ts: number, p: string): TraceRecord => ({ t: 'tool', ts, agent: 'lead', id: `e${ts}`, name: 'Edit', input: p, ok: true, paths: [p] })
+  const say = (rs: TraceRecord[]) => evidenceOf(rs, T, T + 1000)
+
+  // 1. A pass of one suite never hides the failure of another.
+  const two = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test:unit', false, '3 failed'), tool(T + 20, 'pnpm test:e2e', true, '8 passed')])
+  check('a different suite passing does not hide the failed one', two.passed.some((p) => p.what === 'Tests passed' && /test:e2e/.test(p.detail || '')) && two.uncertain.some((u) => u.what === 'Tests failed on the last run' && /test:unit/.test(u.detail || '')), JSON.stringify([two.passed, two.uncertain]))
+  same('and the work is not proven', [proofOf(two), /tests failed/.test(evidenceLine(two))], ['fail', true])
+  check('a failed suite takes precedence in the headline', !evidenceLine(two).includes('tests passed'))
+  // 2. A retry of the same command that passes is kept as the pass.
+  const retry = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test', false, '1 failed'), edit(T + 15, 'src/cart.ts'), tool(T + 20, 'pnpm test', true, '14 passed')])
+  same('a same-command retry that passes stands', [retry.passed.map((p) => p.what), retry.uncertain.map((u) => u.what), proofOf(retry)], [['Tests passed'], [], 'pass'])
+  // 3. The whole suite passing covers one file of it failing earlier; not the other way round.
+  const broad = say([tool(T + 10, 'npx vitest run src/cart.test.ts', false, '1 failed'), tool(T + 20, 'npx vitest run', true, '40 passed')])
+  const narrow = say([tool(T + 10, 'npx vitest run', false, '2 failed'), tool(T + 20, 'npx vitest run src/cart.test.ts', true, '5 passed')])
+  same('a broader passing run covers a narrower failure, a narrower pass does not cover a broader failure', [proofOf(broad), proofOf(narrow)], ['pass', 'fail'])
+  // 3b. The whole suite passing on the final code covers a narrowed run of the test tool from before the last change (the demo team's own pattern); a named part like test:e2e covers nothing else.
+  const whole = say([tool(T + 5, 'npx vitest run src/pages', true, '6 passed'), edit(T + 10, 'src/api/checkout.ts'), tool(T + 20, 'npx vitest run src/api', true, '14 passed'), tool(T + 30, 'npm test', true, 'Tests  87 passed (87)')])
+  same('the whole suite after the last change settles an earlier narrowed run', [whole.uncertain.map((u) => u.what), whole.runs?.map((r) => r.state), proofOf(whole)], [[], ['passed'], 'pass'])
+  const wholeEarly = say([tool(T + 5, 'npx vitest run src/pages', true, '6 passed'), tool(T + 6, 'npm test', true, '87 passed'), edit(T + 10, 'src/pages/Pricing.tsx')])
+  check('a whole-suite pass from before the change settles nothing', wholeEarly.runs?.every((r) => r.state === 'stale') && proofOf(wholeEarly) === null, JSON.stringify(wholeEarly.runs))
+  const named = say([tool(T + 5, 'pnpm test:unit', false, '3 failed'), tool(T + 6, 'npm test', true, '87 passed')])
+  same('a plain "npm test" does not settle a failed named part (test:unit)', proofOf(named), 'fail')
+  same('a package test cannot hide a failing Python suite', proofOf(say([tool(T + 5, 'pytest -k cart', false), tool(T + 6, 'npm test', true)])), 'fail')
+  same('same shell prefix does not merge unrelated runs', proofOf(say([tool(T + 5, 'cd app; npm test:unit', false), tool(T + 6, 'cd app; npm test:e2e', true)])), 'fail')
+  same('the recorded line preserves empty runs, contradictions and TAP failures', [
+    runSummary('hello\nno tests ran in 0.01s'), runSummary('3 failed\nok cleanup'), runSummary('# pass 8\n# fail 2\n# skipped 0'),
+  ], ['no tests ran in 0.01s', '3 failed', '# fail 2'])
+  same('node test execution is recognised', runOf('node --test tests/cart.mjs'), 'Tests')
+  check('the goal checker sees failed and passing suites without private arguments', goalEvidence(two).includes('Tests failed') && goalEvidence(two).includes('Tests passed') && !goalEvidence(two).includes('pnpm'))
+  // 4. Code changed after the pass: the pass is out of date, and it says so.
+  const outdated = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test', true, '14 passed'), edit(T + 20, 'src/pay.ts')])
+  check('a pass followed by a code change is not shown as passed', !outdated.passed.length && outdated.runs?.[0]?.state === 'stale' && outdated.uncertain.some((u) => u.what === 'Files changed after the last tests run' && /src\/pay\.ts changed after it passed/.test(u.detail || '')), JSON.stringify(outdated.uncertain))
+  same('it reads "not rerun after changes", and proves nothing', [/tests not rerun after changes/.test(evidenceLine(outdated)), proofOf(outdated)], [true, null])
+  // 5. Words and pictures are not code: they neither make a pass stale nor call for a test.
+  const docs = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test', true, '14 passed'), edit(T + 20, 'README.md'), edit(T + 21, 'docs/shot.png')])
+  same('a doc edit after the pass leaves it standing', [docs.passed.map((p) => p.what), proofOf(docs)], [['Tests passed'], 'pass'])
+  const benign = say([edit(T + 1, 'notes/plan.md')])
+  same('changing only a note asks for no test: nothing is held against it', [benign.uncertain, evidenceLine(benign)], [[], '1 file changed'])
+  const code = say([edit(T + 1, 'src/cart.ts')])
+  check('changing code with nothing run says "not tested"', code.uncertain.some((u) => u.what.startsWith('Files changed, and no test')) && /not tested/.test(evidenceLine(code)))
+  // 6. A run whose result was hidden: not a pass, and the Ran list knows it.
+  const piped = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test 2>&1 | tail -5', true)])
+  check('a piped run with no count of passes is not a pass', !piped.passed.length && piped.uncertain.some((u) => u.what === 'Tests ran, but did not show a result') && piped.ran[0].verdict === 'unknown' && proofOf(piped) === null, JSON.stringify(piped.uncertain))
+  const pipedOk = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test 2>&1 | tail -5', true, 'Tests  14 passed (14)')])
+  same('a piped run whose output counts passes is a pass', [pipedOk.passed.map((p) => p.what), proofOf(pipedOk)], [['Tests passed'], 'pass'])
+  const masked = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test || true', true)])
+  same('"|| true" is not a pass', [masked.passed.length, masked.ran[0].verdict, proofOf(masked)], [0, 'unknown', null])
+  // 7. Exit 0 with failures in the output is a failure, said plainly.
+  const contra = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'npx vitest run', true, 'Tests  3 failed | 11 passed (14)')])
+  check('exit 0 with "3 failed" is a failure, not a pass', !contra.passed.length && contra.ran[0].ok && contra.ran[0].verdict === 'failed' && contra.uncertain.some((u) => u.what === 'Tests failed on the last run' && /although the command ended without an error/.test(u.detail || '')) && proofOf(contra) === 'fail', JSON.stringify(contra.uncertain))
+  // 8. Listing the tests is not running them; no tests at all is not a pass.
+  const listed = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'npx jest --listTests', true)])
+  check('listing the tests does not count as running them', !listed.passed.length && listed.uncertain.some((u) => u.what === 'Tests were not actually run'), JSON.stringify(listed.uncertain))
+  const empty = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pytest -k checkout', true, 'no tests ran in 0.01s')])
+  same('"no tests ran" is not a pass', [empty.passed.length, proofOf(empty)], [0, null])
+  // 9. A benign answer with no work in it has nothing against it.
+  const quiet = say([{ t: 'turn-start', ts: T, agent: 'lead', name: 'Main', depth: 0, kind: 'user', permission: 'auto', provider: 'claude' }, { t: 'turn-end', ts: T + 5, agent: 'lead', item: 'q1', status: 'done', said: 'Here is the summary you asked for.' }])
+  same('a reply that only talked has an empty line and no doubts', [evidenceLine(quiet), quiet.uncertain], ['', []])
+
   // ----- the writer: rotation, damage, and never failing a turn -----
   const dir = path.join(os.tmpdir(), 'ensemble-auto-trace')
   fs.rmSync(dir, { recursive: true, force: true })
@@ -104,9 +186,23 @@ export default async function (c: Ctx): Promise<void> {
   // ----- the real hub with the scripted team -----
   const { hub, lead, leadId } = c
   const chat = hub.createChat({ cwd: c.work })
-  hub.send({ chatId: chat.id, to: leadId, text: 'Add a pricing page with a checkout flow' })
+  // Exercise the real Auto dispatch with a scripted team, including the first runtime start.
+  const request = 'Build a pricing app with:\n- a pricing page\n- a checkout flow\n- an illustration'
+  const session = hub['session'](chat, lead)
+  const enqueue = session.enqueue
+  let submitted = ''
+  session.enqueue = function (next) { submitted = next.text; return enqueue.call(this, next) }
+  hub.contextInDemo = true
+  try {
+    hub.send({ chatId: chat.id, to: leadId, text: request })
+  } finally {
+    session.enqueue = enqueue
+    hub.contextInDemo = false
+  }
+  check('the scripted team receives the Auto build method before the exact request', submitted.includes('mode="auto"') && submitted.includes('For a project or a feature') && submitted.endsWith(request))
   const allIdle = (): boolean => hub.openChat(chat.id).states.every((s) => s.phase === 'idle' && !s.queued) && !hub.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')
   await c.until('the team to finish the pricing page', () => c.rows(chat).filter((i) => i.kind === 'turn').length >= 1 && allIdle() && c.rows(chat).some((i) => i.kind === 'assistant' && /tests pass/i.test(i.text)), 90_000)
+  check('runtime startup retains the method for the next request', hub['methodsTold'].get(session)?.has('build') === true)
   hub.tracer.breakWrites = false
   const all = await hub.trace(chat.id)
   const starts = all.filter((r) => r.t === 'turn-start') as Extract<TraceRecord, { t: 'turn-start' }>[]

@@ -12,7 +12,8 @@ fs.mkdirSync(out, { recursive: true })
 
 // Keep the taskbar and the in-app mark on one source of truth.
 const artwork = fs.readFileSync(path.join(root, 'src/renderer/src/ensemble.svg'), 'utf8')
-const svg = (size) => artwork.replace('width="512" height="512"', `width="${size}" height="${size}"`)
+// Trim the outer margin on small Windows taskbar icons.
+const svg = (size, small = false) => artwork.replace('0 0 1024 1024', small ? '64 64 896 896' : '0 0 1024 1024').replace('width="512" height="512"', `width="${size}" height="${size}"`)
 
 async function capture(html, width, height) {
   const win = new BrowserWindow({ width, height, show: false, frame: false, transparent: true, useContentSize: true, webPreferences: { offscreen: true } })
@@ -66,6 +67,7 @@ app.whenReady().then(async () => {
     const images = sizes.map((size) => ({ size, png: at(size) }))
     fs.writeFileSync(path.join(out, 'icon.ico'), ico(images))
     fs.writeFileSync(path.join(out, 'icon.png'), master.resize({ width: 512, height: 512, quality: 'best' }).toPNG())
+    fs.writeFileSync(path.join(root, 'resources/remote/icon.png'), compact.resize({ width: 180, height: 180, quality: 'best' }).toPNG())
     console.log('icon written', sizes.join(','), 'master', JSON.stringify(master.getSize()))
 
     const dir = process.argv.find((a) => a.startsWith('--sizes='))?.slice('--sizes='.length)

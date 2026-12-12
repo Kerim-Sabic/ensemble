@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Command } from 'cmdk'
+import { Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { Activity, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
@@ -14,6 +15,7 @@ import { Orb } from './Orb'
 import { CortexConnectRows } from './CortexConnect'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
 import { Logo } from './Sidebar'
+import { useUpdateControls } from './updateControls'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
 import { plain } from './auto/plain'
@@ -313,10 +315,10 @@ function WorktreeRows() {
 }
 
 /** A settings row that steps aside when the search does not match it, its hint or its section's name. */
-function SRow(props: ComponentProps<typeof Row>) {
+function SRow({ keywords, ...props }: ComponentProps<typeof Row> & { keywords?: string }) {
   const q = useContext(FindCtx)
   const section = useContext(SectionCtx)
-  if (!hits(q, section, props.label, props.hint)) return null
+  if (!hits(q, section, props.label, props.hint, keywords)) return null
   return (
     <div className="srow">
       <Row {...props} />
@@ -390,6 +392,7 @@ function SettingsFinder({ find, setFind, none, scroller }: { find: string; setFi
 }
 
 export function SettingsDialog() {
+  const updates = useUpdateControls()
   const open = useStore((s) => s.modal?.kind === 'settings')
   const vault = useStore((s) => s.vault)
   const settings = useStore((s) => s.settings)
@@ -455,7 +458,7 @@ export function SettingsDialog() {
           </SRow>
           <SRow
             label="Voice"
-            hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer. Spoken commands, said on their own: "send it", "stop", "new chat", "ultra on", "ultra off", "make this a goal".`}
+            hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer. Spoken commands, said on their own: "send it", "stop", "new chat", "pin max", "unpin max", "make this a goal".`}
           >
             <select
               aria-label="Language you speak"
@@ -497,7 +500,7 @@ export function SettingsDialog() {
           {/* What this computer can carry now, as the engine measured it. Nothing until it has. */}
           {capacity?.text && <p className="-mt-1.5 pb-3 text-[12px] leading-snug text-ink-3">{capacity.text}</p>}
           </div>
-          <SRow label="Agents one agent may start" hint="Keeps any single agent below the lead from fanning out too far. How many levels deep a team may go depends on the way of working: two as a rule, more in Ultra and Go crazy.">
+          <SRow label="Agents one agent may start" hint="Keeps any single agent below the lead from fanning out too far. How many levels deep a team may go depends on the way of working: two as a rule, more in Max and Go crazy.">
             <Picker<string>
               value={String(settings.maxPerAgent)}
               width={170}
@@ -531,7 +534,8 @@ export function SettingsDialog() {
           </SRow>
         </Section>
 
-        <OperatorSettings Section={Section} Row={SRow} />
+        <OperatorSettings Section={Section} Row={SRow}
+          showComputer={hits(find.trim().toLowerCase(), 'operator computer linux wsl browser setup space disk downloads remove')} />
 
         <Section title="Models and allowance">
           <SRow
@@ -640,6 +644,11 @@ export function SettingsDialog() {
         </Found>
 
         <Section title="On this computer">
+          <SRow label="Software updates" keywords="check for updates download install restart version" hint={updates.hint || 'Ensemble ' + env.version}>
+            {updates.action
+              ? <Button size="sm" onClick={updates.action}>{updates.label}</Button>
+              : <span role="status" className="text-[12.5px] font-medium tabular-nums text-ink-2">{updates.label}</span>}
+          </SRow>
           <SRow label="Keep working when the window is closed" hint="Ensemble stays in the system tray so the team can finish. Quit from the tray icon.">
             <Toggle checked={settings.keepRunning} onChange={(keepRunning) => set({ keepRunning })} label="Keep working when the window is closed" />
           </SRow>
@@ -696,7 +705,7 @@ const SHORTCUTS: { keys: string[]; what: string }[] = [
   { keys: ['Esc'], what: 'Stop the current reply' },
   { keys: ['Alt', 'G'], what: 'Make the message a goal' },
   { keys: ['Alt', 'L'], what: 'Make the message a loop' },
-  { keys: ['Alt', 'U'], what: 'Turn Ultra on or off for this chat' },
+  { keys: ['Alt', 'U'], what: 'Pin or unpin Max for this chat' },
   { keys: ['Ctrl', 'Shift', 'E'], what: 'Rewrite my message more clearly' },
   { keys: ['@'], what: 'Message one teammate directly' },
   { keys: ['/'], what: 'Run a command the teammate knows' },
@@ -930,6 +939,12 @@ export function Palette() {
               <Command.Item className={itemClass} value="save export chat document markdown" onSelect={go(() => void api.exportChat(chatId).then((p) => p && toast('Saved the chat as a document.')))}>
                 <Download /> Save this chat as a document
               </Command.Item>
+              <Command.Item className={itemClass} value="deliverables preview pages files documents" onSelect={() => setModal({ kind: 'deliverables', chatId })}>
+                <Files /> Deliverables
+              </Command.Item>
+              <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
+                <History /> Time machine
+              </Command.Item>
               <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
                 <Target /> Set a goal for this chat
               </Command.Item>
@@ -938,10 +953,10 @@ export function Palette() {
               </Command.Item>
               <Command.Item
                 className={itemClass}
-                value="ultra mode many agents strongest models full effort"
+                value="max pin unpin ultra mode strongest models effort"
                 onSelect={go(() => void run(api.setUltra(chatId, !chat?.ultra)))}
               >
-                <UltraGlyph size={16} /> {chat?.ultra ? 'Turn Ultra off for this chat' : 'Turn Ultra on for this chat'}
+                <UltraGlyph size={16} /> {chat?.ultra ? 'Unpin Max for this chat' : 'Pin Max for this chat'}
               </Command.Item>
               {worktreesOn && (
                 <Command.Item

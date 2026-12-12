@@ -42,7 +42,7 @@ export interface AutoHost {
    */
   sweep?(chat: Chat): number
   /** Saves the chat and tells the window. */
-  changed(chat: Chat): void
+  changed(chat: Chat, checkpoint?: boolean): void
   /** What every turn of this agent starts with: what it missed, and notes that were waiting for it. */
   preface(chat: Chat, account: Account): { text: string; itemIds: string[] }
   /** Tells the user something happened: a desktop notification when the window is not in front, a line in the window when it is. */
@@ -55,6 +55,7 @@ export interface AutoHost {
   loopRun(account: Account, model?: string | null): Pending['run']
   /** What goes ahead of each round of a goal that keeps a way of working (Ultra, Go crazy): '' when it keeps none. */
   goalWay?(chat: Chat): string
+  checks?(chat: Chat): Promise<string>
   /**
    * What the app can check of a goal by itself, from the chat's trace (From GitHub goals: see ghProof).
    * null when it has nothing to say about this goal; a goal is not met while this says not ok.
@@ -93,6 +94,7 @@ export const CHECKER = `You check whether a goal has been met. You did none of t
 
 How to judge:
 - You are asked only once everything the team was doing has ended and reported. So go by where things stand at the end of the record: a line that says something was still running earlier is not a reason to answer "still in progress" if a later line shows it ended.
+- For implementation goals, check the latest suite results across rounds. A failed or stale check relevant to the deliverable needs a passing rerun on the final changes. A hidden result, empty run or list of tests proves nothing. A review or diagnosis can succeed by identifying a failure.
 - The record is fact: those steps happened and returned what is shown. The report is the lead's account of them. Take both as true unless they contradict each other, and go by the record where they do. Your job is to judge whether what was done covers the goal, not to doubt that it happened.
 - "met" is true when the goal, and its "done when" if there is one, is achieved in full. Where the goal can be checked (tests pass, a page works, a file holds something, a number is reached), the record or the report must show that it was checked and what the check showed. A bare "it works" with no step behind it is not enough when checking was possible.
 - An open-ended goal ("make it as good as you can", "improve X") is met when substantial finished work covers what was asked and no clear, worthwhile next step is left that the team could take without the user.
@@ -187,6 +189,12 @@ export class Autopilot {
       for (const l of chat.loops || []) {
         if (l.running) {
           l.running = false
+          touched = true
+        }
+        if (l.status === 'active' && l.maxRuns && l.runs >= l.maxRuns) {
+          l.status = 'done'
+          l.nextAt = null
+          l.note = 'The run limit was reached before Ensemble closed. Check the last result.'
           touched = true
         }
         // A run that fell due while the app was closed is not made the moment it opens: it waits a full pace.
@@ -656,11 +664,13 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
         ? { met: false, why: 'The work is there, but nothing shows it was run and checked end to end.', next: 'Run it, look at the result, and report what you saw.' }
         : { met: true, why: 'The report shows it was run and checked, and everything asked for is there.' }
     }
+    const checks = await this.host.checks?.(chat).catch(() => '')
     const earlier = goal.log.slice(-3).map((l) => `- Round ${l.round + 1}: ${l.met ? 'met' : 'not met'}. ${l.note}`)
     const prompt = [
       `Goal: ${goal.text}`,
       goal.doneWhen ? `Done when: ${goal.doneWhen}` : '',
       `The team's folder: ${chat.cwd}`,
+      checks ? "App's latest check results across the goal (all agents): " + checks : '',
       `This was round ${goal.round + 1} of ${goal.maxRounds}.`,
       earlier.length ? `Earlier checks:\n${earlier.join('\n')}` : '',
       record ? `The app's record of the steps taken since the last check:\n${record}` : 'The app recorded no steps since the last check: the lead only wrote.',
@@ -944,6 +954,10 @@ ${lines.join(' ')}
   }
 
   private fire(chat: Chat, loop: Loop, first = false): void {
+    if (loop.maxRuns && loop.runs >= loop.maxRuns) {
+      this.endLoop(chat, loop, 'The run limit was reached.')
+      return
+    }
     const to = this.runner(chat, loop)
     if (!to) {
       this.endLoop(chat, loop, 'Whoever ran it is no longer on the team.')
@@ -969,7 +983,9 @@ ${lines.join(' ')}
     loop.nextAt = null
     this.plans.delete(loop.id)
     if (!first) this.row(chat, to, { of: 'loop', event: 'run', ref: loop.id, title: `Run ${loop.runs}${loop.maxRuns ? ` of ${loop.maxRuns}` : ''} · ${everyLabel(loop.every)}`, text: loop.prompt, round: loop.runs, max: loop.maxRuns || undefined })
-    this.host.changed(chat)
+    // Charge a bounded attempt before dispatch so an abrupt exit cannot
+    // silently reset its budget during the normal chat-save debounce.
+    this.host.changed(chat, !!loop.maxRuns)
     this.send(chat, to, this.loopText(chat, loop, to), { auto: { of: 'loop', ref: loop.id }, run: this.host.loopRun(to, loop.model), onDone: (ev) => this.ran(chat, loop, started, ev) })
   }
 
@@ -987,6 +1003,11 @@ ${lines.join(' ')}
       this.pauseLoop(chat, loop, 'Paused when you stopped it.')
       return
     } else if (ev.status === 'error') {
+      if (loop.maxRuns && loop.runs >= loop.maxRuns) {
+        loop.last = oneLine(ev.error || 'The reply stopped.', 160)
+        this.endLoop(chat, loop, 'The last allowed run failed. ' + loop.last)
+        return
+      }
       const un = to ? this.host.unavailable(to) : null
       const fails = (this.fails.get(loop.id) || 0) + 1
       this.fails.set(loop.id, fails)
@@ -1062,7 +1083,7 @@ ${lines.join(' ')}
       return
     }
     if (patch.status === 'active' && loop.status !== 'active') {
-      if (loop.maxRuns && loop.runs >= loop.maxRuns) loop.maxRuns = null
+      if (loop.maxRuns && loop.runs >= loop.maxRuns) loop.maxRuns = loop.runs + 1
       loop.status = 'active'
       loop.note = undefined
       this.fails.delete(loop.id)
@@ -1094,7 +1115,7 @@ ${lines.join(' ')}
     if (!loop) throw new Error('That loop no longer exists.')
     if (loop.running) return
     if (loop.status !== 'active') {
-      if (loop.maxRuns && loop.runs >= loop.maxRuns) loop.maxRuns = null
+      if (loop.maxRuns && loop.runs >= loop.maxRuns) loop.maxRuns = loop.runs + 1
       loop.status = 'active'
       loop.note = undefined
     }

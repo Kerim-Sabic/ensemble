@@ -17,6 +17,8 @@ export default async function (c: Ctx): Promise<void> {
   c.same('alone: new chat', ['New chat.', 'Start a new chat.', 'Open a new chat please.'].map((s) => cmd(s)), ['new-chat', 'new-chat', 'new-chat'])
   c.same('alone: ultra on and off', ['Ultra on.', 'Turn ultra on.', 'Turn on Ultra mode.', 'Ultra off.', 'Turn off ultra.', 'Switch Ultra off please.'].map((s) => cmd(s)), ['ultra-on', 'ultra-on', 'ultra-on', 'ultra-off', 'ultra-off', 'ultra-off'])
   c.same('alone: make this a goal', ['Make this a goal.', 'make it a goal', 'Set this as a goal.'].map((s) => cmd(s)), ['goal', 'goal', 'goal'])
+  c.same('alone: Max, the name shown now', ['Pin Max.', 'Max on.', 'Turn Max on please.', 'Unpin Max.', 'Max off.', 'Turn off Max.'].map((s) => cmd(s)), ['ultra-on', 'ultra-on', 'ultra-on', 'ultra-off', 'ultra-off', 'ultra-off'])
+  c.same('Max inside a sentence is dictation', ['Pin Max to the top of the list.', 'Turn Max on in the settings.', 'Plan the launch. Max on.'].map((s) => cmd(s)), [null, null, null])
   c.check('a command said alone leaves nothing to type', words('Send it.') === '' && words('Ultra on.') === '')
 
   // A message that ends with its own "send it" or "make this a goal".

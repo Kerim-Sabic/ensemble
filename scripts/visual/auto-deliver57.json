@@ -1,0 +1,136 @@
+[
+ {
+  "size": [
+   1400,
+   900
+  ],
+  "theme": "light",
+  "wait": 2200
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }\n{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }\nwindow.__sl = (ms) => new Promise(r => setTimeout(r, ms));\nwindow.__S = () => window.__ensemble.getState();\nwindow.__ta = () => document.querySelector('.composer textarea');\nwindow.__type = (v) => { const ta = window.__ta(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta, v); ta.dispatchEvent(new Event('input',{bubbles:true})); ta.focus(); };\nwindow.__enter = () => window.__ta().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));\nwindow.__sec = () => [...document.querySelectorAll('aside section')].find(s => /^Deliverables/.test((s.querySelector('button')?.textContent || '').trim()));\nwindow.__scroll = () => { const s = window.__sec(); if (s) s.scrollIntoView({ block: 'start' }); return !!s };\nwindow.__rows = () => [...document.querySelectorAll('[data-deliverables] button[data-deliv]')].map(b => b.getAttribute('aria-label'));\nreturn 'ready'",
+  "wait": 600
+ },
+ {
+  "js": "window.__type('Build the Northwind pricing page with a dashboard and a short launch brief.'); await window.__sl(200); window.__enter(); const t0 = Date.now(); while (Date.now() - t0 < 90000) { const s = window.__S(); const k = s.chatId && (s.chatId + ':' + (s.chats.find(c => c.id === s.chatId)?.leadId || s.settings.leadId)); const st = k && s.agents[k]; const items = (k && s.items[k]) || []; const busy = Object.entries(s.agents).some(([kk, a]) => kk.startsWith(s.chatId + ':') && a && a.phase && a.phase !== 'idle'); if (items.some(i => i.kind === 'turn') && !busy) break; await window.__sl(500); } await window.__sl(1500); if (!window.__S().settings.inspector) { const b = document.querySelector('button[aria-label=\"Show activity\"]'); if (b) b.click(); else window.__S().toggleInspector?.(); await window.__sl(900); } return 'done | panel=' + window.__S().settings.inspector + ' | section=' + !!window.__sec() + ' | rows=' + window.__rows().length + ' | ' + window.__rows().slice(0, 12).join(' || ')",
+  "wait": 600
+ },
+ {
+  "js": "const ok = window.__scroll(); await window.__sl(400); return 'scrolled ' + ok + ' | inspector=' + !!document.querySelector('aside')",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-deliver57-01-deliverables-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-deliver57-01-deliverables-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "return 'real demo rows=' + window.__rows().length",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-deliver57-01b-demo-real-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-deliver57-01b-demo-real-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const s = window.__S(); const id = s.chatId; const cur = s.changes[id] || { repo: true, files: [] }; const extra = [['site/index.html','added',120,0],['site/pricing.html','added',88,0],['dashboards/route-costs.html','added',240,0],['docs/README.md','modified',12,2],['docs/Northwind launch brief.md','added',64,0],['docs/archive/2026/old-pricing-notes-from-the-first-workshop.md','deleted',0,31],['data/routes.csv','added',400,0],['data/warehouses.json','modified',8,3],['public/og-card.png','added',0,0],['media/teaser.mp4','added',0,0],['apps/northwind/web/src/pages/checkout/steps/ShippingStep.tsx','added',150,0],['apps/northwind/web/src/pages/checkout/steps/PaymentStep.tsx','added',132,0],['package.json','modified',3,1],['vite.config.ts','modified',4,0]].map(([path,status,added,removed]) => ({ path, status, added, removed })); window.__ensemble.setState({ changes: { ...s.changes, [id]: { ...cur, repo: true, files: [...extra, ...(cur.files || [])] } } }); await window.__sl(700); window.__scroll(); await window.__sl(300); return 'busy rows=' + window.__rows().length",
+  "wait": 300
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-deliver57-01c-busy-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-deliver57-01c-busy-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const r = document.querySelector('[data-deliverables] button[data-deliv]'); if (r) { r.focus(); } await window.__sl(300); return 'focused ' + (r && r.getAttribute('aria-label'))",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-deliver57-02-hover-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-deliver57-02-hover-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const i = document.querySelector('input[aria-label=\"Filter the files\"]'); if (i) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i, 'pricing'); i.dispatchEvent(new Event('input',{bubbles:true})); } await window.__sl(400); return 'filter ' + !!i + ' rows=' + window.__rows().length",
+  "wait": 500
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-deliver57-03-filter-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-deliver57-03-filter-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const i = document.querySelector('input[aria-label=\"Filter the files\"]'); if (i) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i, ''); i.dispatchEvent(new Event('input',{bubbles:true})); } const g = [...document.querySelectorAll('[aria-label=\"Show a kind of file\"] button')]; const c = g.find(b => /^Code/.test(b.textContent)) || g[1]; if (c) c.click(); await window.__sl(400); return 'group ' + (c && c.textContent) + ' rows=' + window.__rows().length",
+  "wait": 300
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-deliver57-04-group-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-deliver57-04-group-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "keys": [
+   "ArrowDown"
+  ],
+  "wait": 300
+ },
+ {
+  "js": "const g = [...document.querySelectorAll('[aria-label=\"Show a kind of file\"] button')]; if (g[0]) g[0].click(); await window.__sl(300); return 'all again rows=' + window.__rows().length",
+  "wait": 200
+ }
+]

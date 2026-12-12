@@ -9,6 +9,7 @@ import { UPDATE_PUBLIC_KEY } from '../../src/main/release-key'
 import { claudePlaces, codexPackage, codexPlaces, exeName, guiPath, iconFile, obsidianPlaces, parseShellPath, windowChrome, type Plat } from '../../src/main/platform'
 import { embeddedKey, readPrivateKey, signOne, signRelease, updateMessage as scriptMessage, withSignatures } from '../update-sign.mjs'
 import { embedKey, makeKeys } from '../update-keys.mjs'
+import updates from './updates'
 import { mergeMacFeeds } from '../mac-feed.mjs'
 
 // Signed distribution, update verification, CI and macOS support (Launch, t71).
@@ -18,6 +19,7 @@ export default async function (c: Ctx): Promise<void> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-platform-'))
   try {
     await updateChecks(c, tmp, root)
+    await updates(c)
     platformChecks(c)
     configChecks(c, root)
   } finally {

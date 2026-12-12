@@ -1,0 +1,39 @@
+[
+  {
+    "size": [
+      960,
+      700
+    ],
+    "theme": "light",
+    "wait": 1750
+  },
+  {
+    "js": "window.sl=ms=>new Promise(r=>setTimeout(r,ms));window.$=s=>document.querySelector(s);window.$$=s=>[...document.querySelectorAll(s)];window.S=()=>window.__ensemble.getState();window.expect=(x,m)=>{if(!x) throw Error(m)};for(let i=0;i<9;i++){const b=$$('button').find(b=>/^(Continue|Start using Ensemble|Get started|Start with an empty chat)$/i.test(b.textContent.trim()));if(!b) break;b.click();await sl(850)};expect($('.composer'),'No composer');localStorage.setItem('ensemble.network.open','0');window.clickText=t=>{const b=$$('button,[role=menuitem]').find(b=>b.innerText.trim()===t);expect(b,t+' missing');b.click()};const a=S().accounts.find(a=>a.provider==='chatgpt');expect(a,'No ChatGPT');await window.ensemble.updateAccount(a.id,{model:'gpt-6.3-astra',effort:'persistent'});await sl(380);const chat=await window.ensemble.createChat({cwd:'scripts/visual/northwind57',title:'Review a Harbor Audio launch film'});await window.ensemble.setChatLead(chat.id,a.id);await sl(400);await S().openChat(chat.id,a.id);await sl(1300);const key=chat.id+':'+a.id;const line={kind:'user',id:'sample',ts:Date.now(),text:'Review the opening cut and check whether the logo lands on the beat.',attachments:[{name:'Harbor launch.mp4',kind:'file',path:'Harbor launch.mp4'},{name:'Alternate.webm',kind:'file',path:'Alternate.webm'}]};window.__ensemble.setState({items:{...S().items,[key]:[line]}});await sl(400);$('.composer textarea').focus();return 'Ready'"
+  },
+  {
+    "keys": [
+      "Up"
+    ],
+    "wait": 450
+  },
+  {
+    "js": "window.boxes=()=>$$('input[aria-label^=\"Use native video\"]');expect(boxes().length===2,'Review options '+$('.composer').innerText);expect(boxes().every(b=>!b.checked),'Default not off');boxes()[0].click();await sl(300);expect(boxes()[0].checked&&!boxes()[1].checked,'Selection leaked');return 'One clip selected'",
+    "shot": "selected-light.png"
+  },
+  {
+    "size": [
+      1440,
+      900
+    ],
+    "theme": "dark",
+    "wait": 380,
+    "shot": "selected-dark.png"
+  },
+  {
+    "js": "window.typeText=t=>{let ta=$('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(ta,t);ta.dispatchEvent(new Event('input',{bubbles:true}))};typeText('Check the opening offline.');await sl(400);expect(boxes().length===0,'Offline request retained an upload option');return 'Offline passed'",
+    "shot": "offline-dark.png"
+  },
+  {
+    "js": "typeText('Check the opening.');await sl(400);expect(boxes().length===2&&boxes().every(b=>!b.checked),'Retained old approval');return 'Re-approval required'"
+  }
+]

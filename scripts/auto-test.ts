@@ -90,7 +90,7 @@ same('/ultra with a request', parseCommand('/ultra build the landing page'), { k
 same('/gocrazy', parseCommand('/gocrazy design the landing page'), { kind: 'mode', mode: 'gocrazy', text: 'design the landing page' })
 same('/gocrazy alone', parseCommand('/gocrazy'), null)
 same('Ultra is sticky for messages with no mode', [effectiveMode(undefined, true), effectiveMode('chat', true), effectiveMode('quick', true), effectiveMode(undefined, false)], ['ultra', 'ultra', 'quick', 'chat'])
-check('APP_COMMANDS lists ultra and gocrazy', APP_COMMANDS.some((c) => c.name === 'ultra') && APP_COMMANDS.some((c) => c.name === 'gocrazy'))
+check('APP_COMMANDS lists max and gocrazy', APP_COMMANDS.some((c) => c.name === 'max') && APP_COMMANDS.some((c) => c.name === 'gocrazy'))
 {
   const team = '- 4 ChatGPT accounts (A, B, C, D): strongest GPT-6-Astra (`gpt-6-astra`, effort up to max); fastest GPT-6-Luna (`gpt-6-luna`)'
   const crazy = modeNote('gocrazy', { lead: true, team: true, spawn: true, cap: 24, models: team })
@@ -144,7 +144,7 @@ check('APP_COMMANDS lists ultra and gocrazy', APP_COMMANDS.some((c) => c.name ==
     check('branch follow-up has a way out: a small job, or the user asked to leave them out', /If the request is small enough to finish well without them, or the user asked to leave them out, say so in one line instead/.test(one) && /say so in one line instead/.test(two))
     check('the Go crazy follow-up names the idle teammates when there are any', /take regions first, with assign_task \(to: the name\): A, B\./.test(crazyFollowUp({ started: 2, floor: 8, room: 30, depth: 8, mates: ['A', 'B'] })) && !/take regions first/.test(follow))
     const bn = branchNote({ crazy: false, room: 5, depth: 3 })
-    check('branch note: the teammate leads its branch on its own account, with agents of its own', /You lead this branch of the work, on your own account/.test(bn) && /you can start 5 right now/.test(bn) && /in Ultra/.test(bn))
+    check('branch note: the teammate leads its branch on its own account, with agents of its own', /You lead this branch of the work, on your own account/.test(bn) && /you can start 5 right now/.test(bn) && /running in Max\./.test(bn) && !/\bUltra\b/.test(bn))
   }
   const codex = codexConfig({ team: { url: 'http://127.0.0.1:1/mcp/x' } }) as { agents?: { enabled?: boolean }; features?: Record<string, boolean>; mcp_servers?: Record<string, unknown> }
   check("ChatGPT agents get the team's tool server and none of Codex's own agent tools", codex.agents?.enabled === false && codex.features?.multi_agent === false && codex.features?.sleep_tool === false && !!codex.mcp_servers?.team)

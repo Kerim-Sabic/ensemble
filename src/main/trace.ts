@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
-import { commandOf, evidenceOf, inputLine, pathsOf, redact, replySpan, runOf, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { commandOf, evidenceOf, inputLine, pathsOf, redact, replySpan, runOf, runPassed, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -376,7 +376,10 @@ export class Tracer {
       rec.paths = paths
       if (ok) rec.hashes = paths.map((p) => this.hash(chatId, p))
     }
-    if (what) rec.run = { what, passed: ok, summary: output ? runSummary(output) : undefined }
+    if (what && command) {
+      const summary = output ? runSummary(output) : undefined
+      rec.run = { what, passed: runPassed(ok, summary, command), summary }
+    }
     const url = urlOf(name, input)
     if (url) rec.url = url
     if (!ok && output) rec.tail = clip(redact(output.slice(-600)).replace(/\s+/g, ' ').trim(), 400)

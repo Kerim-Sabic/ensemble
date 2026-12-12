@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { Bug, ChevronDown, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ShieldQuestion, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
+import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ShieldQuestion, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
 import type { Account, AgentPhase } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { agentKey, focusOf, isBusy, leadOf, useStore, useTeam } from '@/store'
@@ -20,6 +20,7 @@ import { AnimatePresence } from 'motion/react'
 import { BrainPanel } from '../brain/BrainView'
 import { useBrainMode } from '../brain/hooks'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
+import './launchpad.css'
 
 
 /** True when the window is wide enough to show the panel beside the chat. */
@@ -257,22 +258,24 @@ function FolderPicker() {
     }
     return out
   }, [chats, cwd])
-  const here = cwd && folderLabel(cwd, home) !== 'Home folder' ? tildify(cwd, home) : 'your home folder'
+  const named = !!cwd && folderLabel(cwd, home) !== 'Home folder'
+  // The folder's name only: a long path (a temporary folder, a deep project) stays in the tooltip and the menu.
+  const here = named ? folderLabel(cwd as string, home) : 'your home folder'
   const pick = async (): Promise<void> => {
     const p = await api.pickFolder()
     if (p) setDraftCwd(p)
   }
   return (
     <Menu
-      align="center"
+      align="start"
       width={300}
       trigger={
-        <button className="flex h-8 max-w-full items-center gap-2 rounded-full bg-surface-2 pr-2.5 pl-3.5 text-[12.5px] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:bg-surface-3 hover:text-ink">
-          <FolderOpen className="size-3.5 shrink-0" />
+        <button className="lp-quiet" aria-label={`Working in ${here}. Change the folder`} title={named ? tildify(cwd as string, home) : undefined}>
+          <FolderOpen className="size-3.5" strokeWidth={1.8} />
           <span className="truncate">
-            Working in <span className="font-medium text-ink">{here}</span>
+            Working in <b>{here}</b>
           </span>
-          <ChevronDown className="size-3 shrink-0 text-ink-3" />
+          <ChevronDown className="size-3 text-ink-4" />
         </button>
       }
     >
@@ -290,8 +293,8 @@ function FolderPicker() {
       <MenuItem icon={<FolderPlus className="size-3.5" />} onSelect={() => void pick()}>
         Choose a folder…
       </MenuItem>
-      {cwd && folderLabel(cwd, home) !== 'Home folder' && (
-        <MenuItem icon={<Search className="size-3.5" />} onSelect={() => void api.openPath(cwd)}>
+      {named && (
+        <MenuItem icon={<Search className="size-3.5" />} onSelect={() => void api.openPath(cwd as string)}>
           Open in File Explorer
         </MenuItem>
       )}
@@ -329,33 +332,19 @@ function LeadHint() {
   if (!hint || !usual) return null
   const picked = draftLead === hint.other.id
   return (
-    <div className="mt-4 flex max-w-[560px] animate-rise items-center gap-3 rounded-[14px] bg-surface py-2 pr-2 pl-3.5 text-[12.5px] shadow-card" style={accentVars(hint.other.accent)}>
-      <Sparkles className="size-4 shrink-0 text-[var(--a2)]" strokeWidth={1.9} />
-      <span className="min-w-0 flex-1 leading-snug text-ink-2">
-        {picked ? (
-          <>
-            <span className="font-medium text-ink">{hint.other.name}</span> will lead this chat on {hint.top}.
-          </>
-        ) : (
-          <>
-            <span className="font-medium text-ink">{usual.name}</span> is on {hint.now} for now{hint.mine !== undefined ? `: ${Math.round(hint.mine * 100)}% of its ${hint.top} allowance is left` : ''}. <span className="font-medium text-ink">{hint.other.name}</span> has{' '}
-            {hint.left !== undefined ? `${Math.round(hint.left * 100)}%` : 'plenty'}.
-          </>
-        )}
-      </span>
-      <button
-        onClick={() => setDraftLead(picked ? null : hint.other.id)}
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-surface-2 px-2.5 font-medium shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:bg-surface-3"
-      >
-        {picked ? (
-          `Keep ${usual.name}`
-        ) : (
-          <>
-            <Orb account={hint.other} size={14} /> Let {hint.other.name} lead
-          </>
-        )}
-      </button>
-    </div>
+    <p className="lead-hint animate-rise">
+      {picked ? (
+        <>
+          <b>{hint.other.name}</b> will lead this chat on {hint.top}.
+        </>
+      ) : (
+        <>
+          <b>{usual.name}</b> is on {hint.now} for now{hint.mine !== undefined ? `, with ${Math.round(hint.mine * 100)}% of its ${hint.top} allowance left` : ''}. <b>{hint.other.name}</b> has{' '}
+          {hint.left !== undefined ? `${Math.round(hint.left * 100)}%` : 'plenty'}.
+        </>
+      )}
+      <button onClick={() => setDraftLead(picked ? null : hint.other.id)}>{picked ? `Keep ${usual.name}` : `Let ${hint.other.name} lead`}</button>
+    </p>
   )
 }
 
@@ -412,34 +401,45 @@ function Shortcuts() {
   if (!team.length) return null
   const can = { gpt: team.some((a) => a.provider === 'chatgpt'), browser: env.canBrowse && settings.browser, computer: env.canControl && settings.computer !== 'off' }
   const starters = STARTERS.filter((s) => !('needs' in s) || can[s.needs])
+  const seed = (text: string): void => {
+    seedComposer(text)
+    setMore(false)
+  }
   return (
     <div className="shortcuts">
       <div className="workspace-row">
         <FolderPicker />
-        <button className="more-tools" aria-expanded={more} onClick={() => setMore(!more)}>
-          {more ? 'Fewer tools' : 'More tools'} <ChevronDown size={14} />
+        <button className="lp-quiet" aria-expanded={more} aria-controls="lp-starters" onClick={() => setMore(!more)}>
+          <LayoutGrid className="size-3.5" strokeWidth={1.8} />
+          Ways to start
+          <ChevronDown className="lp-chev size-3 text-ink-4 transition-transform" />
         </button>
       </div>
-      <div className="quick-actions">
-        {starters.slice(0, more ? starters.length : 4).map((s) => (
-          <Tip key={s.title} label={s.blurb}>
-            <button onClick={() => seedComposer(hasVault && s.title === 'Research in parallel' ? RESEARCH_FILED : s.text)}>
-              <s.icon size={16} strokeWidth={1.7} />{s.title}
-            </button>
-          </Tip>
-        ))}
-      </div>
       {more && (
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
-          {MODE_STARTERS.map((m) => (
-            <Tip key={m.label} label={m.tip}>
-              <button onClick={() => seedComposer(m.text)} className="flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] text-ink-2 shadow-card hover:bg-hover">
-                <m.icon size={14} />{m.label}
+        <div className="animate-rise">
+          <div id="lp-starters" className="lp-starters">
+            {starters.map((s) => (
+              <button key={s.title} onClick={() => seed(hasVault && s.title === 'Research in parallel' ? RESEARCH_FILED : s.text)}>
+                <s.icon size={16} strokeWidth={1.7} />
+                <span className="min-w-0">
+                  <span className="t">{s.title}</span>
+                  <span className="d">{s.blurb}</span>
+                </span>
               </button>
-            </Tip>
-          ))}
-          <GithubStarter />
-          <JoinStarter />
+            ))}
+          </div>
+          <div className="lp-more">
+            {MODE_STARTERS.map((m) => (
+              <Tip key={m.label} label={m.tip}>
+                <button onClick={() => seed(m.text)} className="flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line-2)] transition-colors hover:bg-hover hover:text-ink">
+                  <m.icon size={14} className="text-ink-3" />
+                  {m.label}
+                </button>
+              </Tip>
+            ))}
+            <GithubStarter />
+            <JoinStarter />
+          </div>
         </div>
       )}
     </div>
@@ -473,10 +473,10 @@ export function ChatView() {
     <div className="flex h-full min-h-0">
       <div className="relative flex h-full min-w-0 flex-1 flex-col">
         {ultra && <UltraEdge />}
-        <Tabs canInspect={!!chatId && wide} />
+        {chatId && <Tabs canInspect={wide} />}
         {chatId && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
-        <div className={chatId ? 'contents' : 'launchpad'}>
+        <div className={chatId ? 'contents' : 'launchpad calm'}>
           {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop={strip || brain.on} /> : <EmptyState />}
           <Live />
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}

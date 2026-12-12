@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { evidenceOf } from '../../src/shared/trace'
 import type { Ctx } from './ctx'
 import type { Hub } from '../../src/main/hub'
 import { MemoryStore, scrubFiles } from '../../src/main/memory'
@@ -150,7 +151,7 @@ export default async function checks(c: Ctx): Promise<void> {
       faithfulTo('Always use npm.', 'never use npm, always use pnpm'),
     ], [true, true, false, false, false])
 
-    // A proven note: the reply it rests on ran the tests and they passed.
+    // The demo tests pass, but its reviewer identifies an untested duplicate webhook.
     const proven = h.createChat({ cwd: work })
     h.send({ chatId: proven.id, to: lead.id, text: 'Add a pricing page' })
     await waitFor('the pricing page work to finish', () => settled(proven) && leadRows(proven).filter((i) => i.kind === 'assistant').length > 0 && h.tasksOf(proven.id).every((t) => t.status !== 'running' && t.status !== 'queued'), 90_000)
@@ -162,7 +163,22 @@ export default async function checks(c: Ctx): Promise<void> {
     const pn = notes.find((n) => n.title === 'Pricing page done')
     const passedRun = ev.passed.length > 0
     console.log(`  (the demo's pricing reply: passed ${ev.passed.map((p) => p.what).join(', ') || 'nothing'}, uncertain ${ev.uncertain.length}, note trust ${pn?.trust})`)
-    check('a reply whose evidence shows a passing run gives "proven", with what proved it, and is used at once', passedRun && pn?.trust === 'proven' && /^Proven by tests passed/.test(pn.source?.proof || '') && pn.status === 'active', `${ev.passed.map((p) => p.what).join(', ')} | ${pn?.trust} | ${pn?.source?.proof}`)
+    check('a passing run with an open review gap stays inferred and waits for confirmation',
+      passedRun && ev.uncertain.some(u => /review named a gap/.test(u.what)) && pn?.trust === 'inferred' && !pn.source?.proof && pn.status === 'waiting',
+      JSON.stringify([ev.uncertain, pn?.trust, pn?.status]))
+
+    // A separate clean trace fixture, run through the same proof and activation logic.
+    const evidence = h.evidence
+    try {
+      h.evidence = async () => evidenceOf([
+        { t: 'tool', ts: 1, agent: lead.id, id: 'check', name: 'Bash', input: 'npm test', command: 'npm test', ok: true, run: { what: 'Tests', passed: true, summary: '87 passed' } },
+      ], 0, 2)
+      await h.reviewer.apply(proven, [{ label: 'r2', item: answer, accountId: lead.id }], [{ action: 'add', kind: 'lesson', title: 'Checkout tests', body: 'The checkout tests passed.', scope: 'project', quote: sentence, row: 'r2' }])
+      const clean = notes.find(n => n.title === 'Checkout tests')
+      check('a verified reply without outstanding issues is proven and active', clean?.trust === 'proven' && /^Proven by tests passed/.test(clean.source?.proof || '') && clean.status === 'active', JSON.stringify(clean))
+    } finally {
+      h.evidence = evidence
+    }
 
     // The full look back in the demo (the scripted answer): it reads the new rows and keeps what a quote backs.
     const look = h.createChat({ cwd: work })

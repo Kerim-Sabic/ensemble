@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useState, type DragEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { History } from 'lucide-react'
 import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
@@ -17,8 +18,18 @@ import { operatorLine } from './operator/OperatorParts'
 import { useOperatorView } from './operator/state'
 
 import mark from '../ensemble.svg'
+import { openReleases, useUpdateControls } from './updateControls'
 
 export function Logo({ size = 20 }: { size?: number }) {
+  if (size <= 16) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <circle cx="12" cy="8" r="6" />
+        <circle cx="8" cy="15" r="6" />
+        <circle cx="16" cy="15" r="6" />
+      </svg>
+    )
+  }
   return <img src={mark} width={size} height={size} alt="" className="shrink-0" />
 }
 
@@ -40,7 +51,7 @@ function AutoMarks({ chat }: { chat: Chat }) {
   const tip = [
     goal ? `Goal: ${goalLine(goal)}` : '',
     loops.length ? (loops.length === 1 ? `Loop${loops[0].status === 'paused' ? ', paused' : ''}` : `${loops.length} loops`) : '',
-    ultra ? 'Ultra is on' : '',
+    ultra ? 'Max is pinned' : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -73,7 +84,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
   const toast = useStore((s) => s.toast)
   const home = useStore((s) => s.env.home)
   const [renaming, setRenaming] = useState(false)
-  const [menu, setMenu] = useState(false)
+  const title = useRef<HTMLButtonElement>(null)
 
   const save = (title: string): void => {
     setRenaming(false)
@@ -88,53 +99,90 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
         e.dataTransfer.effectAllowed = 'move'
       }}
       onClick={() => !renaming && void openChat(chat.id)}
-      onMouseLeave={() => setMenu(false)}
+      data-chat-row
       className={cn(
-        'group/chat relative flex cursor-default flex-col rounded-[9px] px-2.5 py-[7px] transition-colors duration-100',
-        active ? 'bg-active' : 'hover:bg-hover',
+        'group/chat relative flex cursor-default flex-col gap-0.5 rounded-[10px] px-3 py-2 transition-colors duration-100',
+        active ? 'current-chat' : 'hover:bg-hover',
       )}
     >
-      <div className="flex h-[19px] items-center gap-2">
-        {chat.pinned && <Pin className="size-3 shrink-0 text-ink-3" />}
+      <div className="flex min-h-[19px] items-start gap-2">
+        {chat.pinned && <Pin className="mt-1 size-3 shrink-0 text-ink-3" />}
         {renaming ? (
           <input
             autoFocus
+            aria-label="Rename chat"
+            onFocus={e => e.currentTarget.select()}
             defaultValue={chat.title}
             onClick={(e) => e.stopPropagation()}
             onBlur={(e) => save(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || (e.key !== 'Escape' && e.key !== 'Enter')) return
+              e.preventDefault()
+              e.stopPropagation()
               if (e.key === 'Enter') save(e.currentTarget.value)
-              if (e.key === 'Escape') setRenaming(false)
+              else setRenaming(false)
+              requestAnimationFrame(() => title.current?.focus())
             }}
             className="selectable -mx-1 min-w-0 flex-1 rounded-[5px] bg-surface px-1 text-[13px] shadow-[0_0_0_1.5px_var(--link)] outline-none"
           />
         ) : (
-          <span className={cn('min-w-0 flex-1 truncate text-[13px]', active || unread ? 'font-medium text-ink' : 'text-ink')}>{chat.title}</span>
+          <button
+            ref={title}
+            data-open-chat
+            aria-current={active ? 'page' : undefined}
+            title={chat.title}
+            className={cn('line-clamp-2 min-w-0 flex-1 rounded text-left text-[13px] leading-[18px] text-ink [overflow-wrap:anywhere] focus-visible:line-clamp-none', (active || unread) && 'font-medium')}
+            onKeyDown={e => {
+              if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                if (!e.repeat) void openChat(chat.id)
+                return
+              }
+              if (e.key === 'F2') {
+                e.preventDefault()
+                setRenaming(true)
+                return
+              }
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+              e.preventDefault()
+              const list = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sidebar] [data-open-chat]')).filter(b => b.getClientRects().length)
+              const index = list.indexOf(e.currentTarget)
+              const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : index + (e.key === 'ArrowDown' ? 1 : -1)
+              list[next]?.focus()
+            }}
+          >
+            {chat.title}
+          </button>
         )}
+      </div>
+      <div className="flex min-h-5 items-center gap-2 text-[11.5px] text-ink-3">
+        <span className="min-w-0 flex-1 truncate">{folderLabel(chat.cwd, home)}</span>
         {!renaming && (
           <span className="flex shrink-0 items-center gap-1.5">
             <AutoMarks chat={chat} />
-            {waiting && <span className="size-[7px] animate-pulse-soft rounded-full bg-warn" title="Needs your OK" />}
+            {waiting && <span className="font-medium text-warn">Needs your OK</span>}
             {unread && !waiting && (
               <Tip label="New reply" side="right">
                 <span className="size-[7px] rounded-full bg-link" aria-label="New reply" />
               </Tip>
             )}
             {live.length > 0 ? (
-              <span className={cn(menu ? 'hidden' : 'group-hover/chat:hidden')}>
+              <span className="flex items-center gap-1.5" aria-label={live.map(a => a.name).join(', ') + ' working'}>
+                {!waiting && <span className="text-ink-2">{live.length} working</span>}
                 <OrbStack accounts={live.map((a) => ({ ...a, live: true }))} size={12} max={3} />
               </span>
             ) : (
-              <span className={cn('tabular text-[11px] text-ink-3', menu ? 'hidden' : 'group-hover/chat:hidden')}>{relative(chat.updatedAt)}</span>
+              <span className="tabular text-[11px] text-ink-3">{relative(chat.updatedAt)}</span>
             )}
-            <span className={cn(menu ? 'block' : 'hidden group-hover/chat:block')} onClick={(e) => e.stopPropagation()}>
+            <span className="opacity-0 transition-opacity group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 has-[[data-state=open]]:opacity-100" onClick={(e) => e.stopPropagation()}>
               <Menu
                 align="start"
                 width={220}
                 trigger={
                   <button
                     aria-label="Chat options"
-                    onClick={() => setMenu(true)}
+                    title={`Options for ${chat.title}`}
                     className="-my-1 -mr-1 flex size-6 items-center justify-center rounded-[6px] text-ink-3 hover:bg-active hover:text-ink"
                   >
                     <Ellipsis className="size-4" />
@@ -155,6 +203,12 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
                 </MenuItem>
                 <MenuItem icon={<Download className="size-3.5" />} onSelect={() => void run(api.exportChat(chat.id)).then((p) => p && toast('Saved the chat as a document.'))}>
                   Save as a document…
+                </MenuItem>
+                <MenuItem icon={<History className="size-3.5" />} onSelect={async () => {
+                  await openChat(chat.id)
+                  if (useStore.getState().loaded[chat.id]) setModal({ kind: 'history', chatId: chat.id })
+                }}>
+                  Time machine
                 </MenuItem>
                 <MenuSeparator />
                 <MenuLabel>File under</MenuLabel>
@@ -187,7 +241,6 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
           </span>
         )}
       </div>
-      <div className="mt-px truncate text-[11.5px] leading-[16px] text-ink-3">{folderLabel(chat.cwd, home)}</div>
     </div>
   )
 })
@@ -280,11 +333,11 @@ function FolderSection({
           <>
             {waiting && <span className="mr-1 size-[7px] shrink-0 animate-pulse-soft rounded-full bg-warn" title="Needs your OK" />}
             {working.length > 0 && (
-              <span className={cn('mr-1 shrink-0', menu ? 'hidden' : 'group-hover/folder:hidden')}>
+              <span className={cn('mr-1 shrink-0', menu ? 'hidden' : 'group-hover/folder:hidden group-focus-within/folder:hidden')}>
                 <OrbStack accounts={working.map((a) => ({ ...a, live: true }))} size={12} max={3} />
               </span>
             )}
-            <span className={cn('shrink-0 items-center', menu ? 'flex' : 'hidden group-hover/folder:flex')}>
+            <span className={cn('shrink-0 items-center', menu ? 'flex' : 'hidden group-hover/folder:flex group-focus-within/folder:flex')}>
               <Tip label={`New chat in ${folder.name}`} side="top">
                 <button aria-label={`New chat in ${folder.name}`} onClick={() => newChat(folder.id)} className="flex size-6 items-center justify-center rounded-[6px] text-ink-3 hover:bg-active hover:text-ink">
                   <Plus className="size-3.5" />
@@ -351,6 +404,9 @@ function ChatList() {
   const home = useStore((s) => s.env.home)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [overLoose, setOverLoose] = useState(false)
+  // Background replies reorder chats by recency. Pin their positions while
+  // navigating the list, keeping live titles and status updates flowing.
+  const [readingOrder, setReadingOrder] = useState<Map<string, number> | null>(null)
 
   // Changes only when who is busy in which chat changes, not on every move an agent makes.
   const live: Live = useLiveByChat()
@@ -360,7 +416,9 @@ function ChatList() {
     const filed = new Map<string, Chat[]>()
     const days: { label: string; chats: Chat[] }[] = []
     const pinned: Chat[] = []
-    for (const c of chats) {
+    const ordered = readingOrder ? [...chats].sort((a, b) =>
+      (readingOrder.get(a.id) ?? chats.length) - (readingOrder.get(b.id) ?? chats.length)) : chats
+    for (const c of ordered) {
       if (c.pinned) pinned.push(c)
       else if (c.folderId && known.has(c.folderId)) filed.set(c.folderId, [...(filed.get(c.folderId) || []), c])
       else {
@@ -371,7 +429,7 @@ function ChatList() {
       }
     }
     return { pinned, filed, days }
-  }, [chats, folders])
+  }, [chats, folders, readingOrder])
 
   const addFolder = async (chat?: Chat): Promise<void> => {
     // A folder made for a chat starts out named after the project that chat works in.
@@ -388,7 +446,14 @@ function ChatList() {
   }
 
   return (
-    <div className="space-y-3 pb-3">
+    <div className="space-y-3 pb-3"
+      onFocusCapture={() => setReadingOrder(order => order ?? new Map(chats.map((c, i) => [c.id, i])))}
+      onBlurCapture={event => {
+        const list = event.currentTarget
+        if (!list.contains(event.relatedTarget)) requestAnimationFrame(() => {
+          if (!list.contains(document.activeElement)) setReadingOrder(null)
+        })
+      }}>
       {pinned.length > 0 && (
         <div>
           <div className="px-2.5 pb-1 text-[11px] font-medium text-ink-3">Pinned</div>
@@ -408,14 +473,12 @@ function ChatList() {
             </IconButton>
           </span>
         </div>
-        {folders.length > 0 ? (
+        {folders.length > 0 && (
           <div className="mt-0.5 space-y-px">
             {folders.map((f) => (
               <FolderSection key={f.id} folder={f} chats={filed.get(f.id) || []} chatId={chatId} live={live} folders={folders} renaming={renaming === f.id} setRenaming={setRenaming} onNewFolder={onNewFolder} />
             ))}
           </div>
-        ) : (
-          <div className="px-2.5 pt-0.5 text-[11.5px] leading-relaxed text-ink-4">Organize chats by project.</div>
         )}
       </div>
 
@@ -446,34 +509,48 @@ function ChatList() {
   )
 }
 
-/** A newer version, downloading or ready. It installs by itself when Ensemble next closes; this restarts sooner. */
-function UpdatePill() {
-  const update = useStore((s) => s.update)
+function VersionMenu() {
+  const env = useStore(s => s.env)
+  const state = useStore(s => s.update?.state)
   const { working } = useWorkSummary()
-  const setModal = useStore((s) => s.setModal)
-  if (!update) return null
-  if (update.state === 'downloading') {
-    return <div className="mt-1.5 flex h-7 items-center gap-2 rounded-[9px] px-3 text-[11.5px] text-ink-3"><Download className="size-3.5 shrink-0" /> Downloading version {update.version}…</div>
-  }
-  const install = (): void => void api.installUpdate()
+  const { action, label } = useUpdateControls()
   return (
-    <button
-      onClick={() =>
-        working
-          ? setModal({
-              kind: 'confirm',
-              title: `Restart to update to ${update.version}?`,
-              body: `${working} ${working === 1 ? 'agent is' : 'agents are'} working and would be stopped; Ensemble offers to pick up where they left off. Or leave it: the update installs by itself the next time you close Ensemble.`,
-              action: 'Restart now',
-              run: install,
-            })
-          : install()
-      }
-      className="mt-1.5 flex h-8 w-full items-center gap-2.5 rounded-[10px] bg-ok-soft px-3 text-left text-[12.5px] font-medium text-ok transition-colors hover:brightness-95"
-    >
-      <Download className="size-[15px] shrink-0" />
-      <span className="min-w-0 flex-1 truncate">Version {update.version} is ready</span>
-      <span className="shrink-0 text-[11px] font-normal">Restart</span>
+    <Menu trigger={
+      <button className="no-drag rounded-lg hover:bg-hover" aria-label="Ensemble version and updates" title="Version and updates">
+        <span className={cn('block', working > 1 && 'ensemble-working')}><Logo size={30} /></span>
+      </button>
+    }>
+      <MenuLabel>Ensemble {env?.version}</MenuLabel>
+      {!env?.demo && state !== 'unavailable' && (
+        <MenuItem disabled={!action} onSelect={action}>{label}</MenuItem>
+      )}
+      {!env?.demo && state === 'ready' && <MenuItem onSelect={() => void api.checkUpdates()}>Check for updates</MenuItem>}
+      <MenuItem onSelect={openReleases}>Release notes and downloads</MenuItem>
+    </Menu>
+  )
+}
+
+function UpdatePill() {
+  const update = useStore(s => s.update)
+  const demo = useStore(s => s.env?.demo)
+  const { action, label, hint } = useUpdateControls()
+  if (demo || !update || update.state === 'current' || update.state === 'unavailable') return null
+  if (update.state === 'checking' && !update.manual) return null
+  if ((update.state === 'retry' || update.state === 'failed') && update.background) return null
+  if (!action) {
+    return (
+      <div role="status" className="mt-1.5 px-3 py-1.5 text-[12px] text-ink-2">
+        <span className="flex items-center gap-2"><Download className="size-3.5" />{label}</span>
+        {update.state === 'downloading' && update.percent !== undefined && (
+          <progress className="update-progress mt-2 block h-1 w-full" aria-label="Download progress" value={update.percent} max={100} />
+        )}
+      </div>
+    )
+  }
+  return (
+    <button onClick={action} className="mt-1.5 w-full rounded-lg px-3 py-2 text-left text-[12px] leading-relaxed text-ink-2 hover:bg-hover">
+      <span role="status">{hint}</span>
+      <span className="block font-medium text-link">{label}</span>
     </button>
   )
 }
@@ -515,7 +592,7 @@ function TeamDock() {
   const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   const operator = useOperatorView()
   // Folded: the list becomes one row of lights, so the chats above get the room.
-  const minimised = useStore((s) => !!s.settings.teamCollapsed)
+  const minimised = useStore((s) => s.settings.teamCollapsed ?? s.accounts.length > 2)
 
   /** One teammate as a light only, for the folded list: who it is and how it stands, in its tip. */
   const light = (a: Account) => {
@@ -691,10 +768,11 @@ export function Sidebar() {
     <aside data-sidebar=""
       className={cn('flex h-full shrink-0 flex-col overflow-hidden transition-[width,opacity] duration-300 ease-out', collapsed ? 'w-0 opacity-0' : 'w-[268px] opacity-100')}
       aria-hidden={collapsed}
+      inert={collapsed}
     >
       <div className="flex w-[268px] flex-1 flex-col overflow-hidden">
         <div className="drag flex h-11 shrink-0 items-center gap-2 pr-2 pl-4">
-          <Logo size={26} />
+          <VersionMenu />
           <span className="flex-1 text-[16px] font-semibold tracking-[-0.04em]">Ensemble</span>
           <IconButton label="Search" kbd="Ctrl K" onClick={() => setModal({ kind: 'palette' })}>
             <Search className="size-[15px]" />

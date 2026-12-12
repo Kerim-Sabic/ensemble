@@ -1,0 +1,80 @@
+[
+  {
+    "size": [
+      960,
+      700
+    ],
+    "theme": "light",
+    "wait": 1750
+  },
+  {
+    "js": "window.sl=ms=>new Promise(r=>setTimeout(r,ms));window.$=s=>document.querySelector(s);window.$$=s=>[...document.querySelectorAll(s)];window.S=()=>window.__ensemble.getState();window.expect=(x,m)=>{if(!x) throw Error(m)};for(let i=0;i<9;i++){const b=$$('button').find(b=>/^(Continue|Start using Ensemble|Get started|Start with an empty chat)$/i.test(b.textContent.trim()));if(!b) break;b.click();await sl(850)};expect($('.composer'),'No composer');localStorage.setItem('ensemble.network.open','0');window.clickText=t=>{const b=$$('button,[role=menuitem]').find(b=>b.innerText.trim()===t);expect(b,t+' missing');b.click()};await S().send('Add a pricing page with a checkout flow, and a hero image for it.');for(let i=0;i<110;i++){if($('[data-network-strip]')?.innerText.includes('Tasks complete'))break;await sl(300)};await sl(1200);$('header [aria-label=\"Chat options\"]').focus();return Object.values(S().items).flat().filter(i=>i.checkpoint).length"
+  },
+  {
+    "keys": [
+      "Enter"
+    ],
+    "wait": 350
+  },
+  {
+    "js": "clickText('Time machine');await sl(420);expect($('[data-history]'),'No history');return $('[data-history]').innerText",
+    "shot": "history-light.png"
+  },
+  {
+    "js": "$('[aria-label=\"Find a change\"]').focus()"
+  },
+  {
+    "keys": [
+      "p",
+      "r",
+      "i",
+      "c",
+      "i",
+      "n",
+      "g"
+    ],
+    "wait": 350,
+    "js": "expect($$('[data-history] button[aria-pressed]').length===1,'Search did not narrow results');return 'Pricing found'"
+  },
+  {
+    "js": "clickText('Checkpoints');await sl(260);clickText('Preview restore');await sl(700);const listed=$('[data-history-detail]').innerText;expect(listed.includes('Files to restore')&&listed.includes('src/'),'No preview');return listed",
+    "shot": "preview-light.png"
+  },
+  {
+    "theme": "dark",
+    "size": [
+      1400,
+      900
+    ],
+    "wait": 520,
+    "shot": "preview-dark.png"
+  },
+  {
+    "js": "clickText('Cancel');await sl(300);clickText('All');const input=$('[aria-label=\"Find a change\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'');input.dispatchEvent(new Event('input',{bubbles:true}));await sl(350);expect(!$('[data-history]').innerText.includes('Restore files'),'Cancel');return $('[data-history]').scrollWidth<=$('[data-history]').clientWidth",
+    "shot": "history-dark.png"
+  },
+  {
+    "js": "clickText('Checkpoints');await sl(350);clickText('Preview restore');await sl(700);clickText('Restore files');await sl(800);expect(!$('[data-history]'),'Still open');expect(Object.values(S().items).flat().some(i=>i.undone),'Demo restore was not recorded');return 'Restored checkpoint via demo provider'"
+  },
+  {
+    "keys": [
+      "Ctrl+K"
+    ],
+    "wait": 260
+  },
+  {
+    "js": "const b=$$('[cmdk-item]').find(b=>b.innerText.includes('Time machine'));expect(b,'No command');b.click();await sl(400);expect($('[data-history]').innerText.includes('Restored'),'No restore label');clickText('View reply');await sl(500);expect(!$('[data-history]'),'Did not navigate');return 'Palette and view reply passed'"
+  },
+  {
+    "js": "$('[data-sidebar] [aria-label=\"Chat options\"]').focus()"
+  },
+  {
+    "keys": [
+      "Enter"
+    ],
+    "wait": 280
+  },
+  {
+    "js": "clickText('Time machine');await sl(400);expect($('[data-history]'),'Sidebar failed');clickText('Current diff');await sl(550);expect(S().modal?.kind==='diff','No diff');return 'Sidebar and current diff passed'"
+  }
+]

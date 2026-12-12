@@ -176,8 +176,8 @@ export function Menu({
           side={side}
           sideOffset={6}
           collisionPadding={10}
-          style={{ minWidth: width || 200 }}
-          className="no-drag z-[70] max-h-[70vh] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop outline-none"
+          style={{ minWidth: width || 200, maxHeight: 'min(70vh, var(--radix-dropdown-menu-content-available-height, 70vh))' }}
+          className="no-drag z-[70] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop outline-none"
         >
           {children}
         </DropdownMenu.Content>

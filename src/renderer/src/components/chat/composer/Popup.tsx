@@ -24,8 +24,8 @@ export function popupFor(text: string, team: Account[], known: Command[] | undef
   const cmd = /^\/([\w:-]*)$/.exec(text)?.[1]
   if (cmd === undefined) return null
   const q = cmd.toLowerCase()
-  // Go crazy only runs in Ultra: it stays in the list, greyed, so it can be found.
-  const app = rank(APP_COMMANDS, q).map((c) => (c.name === 'gocrazy' && !ultra ? { ...c, app: true, disabled: true, description: 'Turn Ultra on first (Alt+U)' } : { ...c, app: true }))
+  // Go crazy only runs with Max pinned: it stays in the list, greyed, so it can be found.
+  const app = rank(APP_COMMANDS, q).map((c) => (c.name === 'gocrazy' && !ultra ? { ...c, app: true, disabled: true, description: 'Pin Max first (Alt+U)' } : { ...c, app: true }))
   // A teammate's own command of the same name would never be reached: the app answers first.
   const theirs = rank((known || []).filter((c) => !APP_COMMANDS.some((a) => a.name === c.name.toLowerCase())), q).slice(0, 8)
   const items = [...app, ...theirs]

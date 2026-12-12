@@ -952,7 +952,7 @@ export function BrainPanel({ chatId, mode, onOpen }: { chatId: string; mode: Bra
         <div className="relative flex items-start gap-3 px-4 pt-3 pb-1">
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-ink-3">
-              <Tip label="Shown while Ultra goes crazy on a goal: every agent, grouped by the work it does, around the goal" side="bottom">
+              <Tip label="See each team working toward the goal in Go crazy mode" side="bottom">
                 <span className="flex shrink-0 items-center gap-1.5 font-medium text-ink-2">
                   <Brain className="size-3.5" strokeWidth={1.9} />
                   Brain view

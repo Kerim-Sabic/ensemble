@@ -1,7 +1,9 @@
 import path from 'node:path'
 import type { Goal, ModelRecord, Task } from '@shared/types'
-import { runOf } from '@shared/trace'
+import { proofOf, type Evidence } from '@shared/trace'
 import { TIER_ORDER, type Tier } from '@shared/budget'
+import { costOf } from '@shared/prices'
+import type { UsageTotal } from '@shared/usage'
 import { readJson, writeJson } from './util'
 
 // What the team has learned about its models, and how it picks the model for a task it hands out.
@@ -81,6 +83,31 @@ const SIM_FULL = 0.8
 /** The held-out results needed before similar-word grouping may replace the kind, and by how much it must predict better. */
 const GROUPING_MIN = 20
 const GROUPING_MARGIN = 0.01
+/**
+ * Measured cost: attempts with a known cost each tier needs before cost can change a decision, and by
+ * how much one way must beat the other. Below either, cost says nothing and quality alone decides.
+ */
+export const COST_MIN = 5
+export const COST_MARGIN = 0.1
+/** With no measured cost for the tier a missed task is redone on, it is taken to cost this many times the tier that missed. */
+const REDO_FACTOR = 1.5
+/** A hard task steps down only on this much independent evidence (reviews, goal checks, runs) about the cheaper tier: the assigner's own rating is not enough. */
+export const HARD_INDEPENDENT = 4
+
+/**
+ * What routing takes into account beyond the share of work that fell short.
+ * - conflicts: evidence that disagrees about one attempt (a passing review and a failing run) counts on both sides, instead of the strongest hiding the other.
+ * - costs: the allowance attempts really used (and the redo a miss costs) can stop a step down that saves nothing, and take a step up that costs less in all.
+ * - protectHard: hard tasks never step down on ratings alone.
+ */
+export interface RoutingPolicy {
+  conflicts: boolean
+  costs: boolean
+  protectHard: boolean
+}
+export const POLICY: RoutingPolicy = { conflicts: true, costs: true, protectHard: true }
+/** Routing as it was before measured costs (5.6): kept so the checks can run both on the same tasks. */
+export const LEGACY_POLICY: RoutingPolicy = { conflicts: false, costs: false, protectHard: false }
 
 /** A stable hash (FNV-1a, then mixed): the same answer on every machine and after every restart. */
 function hash(s: string): number {
@@ -102,7 +129,8 @@ export const heldOut = (key: string): boolean => hash(key) % 1000 < HOLDOUT.shar
 
 export type Difficulty = 'easy' | 'standard' | 'hard'
 type Features = { kind: string; difficulty: Difficulty; words: string[] }
-type RoutingTask = { title: string; brief?: string; effort?: string; kind?: string; chatId: string; id: string }
+/** `usage` and `startedAt` are read when a task ends (the hub's Task carries both): what the attempt cost and how long it took. */
+type RoutingTask = { title: string; brief?: string; effort?: string; kind?: string; chatId: string; id: string; usage?: Partial<UsageTotal>; startedAt?: number }
 type Model = string | undefined | null
 type Decision = { tier: Tier; why: string; trial: boolean }
 
@@ -139,13 +167,15 @@ export function taskFeatures(task: Pick<RoutingTask, 'title' | 'brief' | 'effort
 }
 
 /** What is known of one model's attempt at one task. */
-type Attempt = { ok?: boolean; vote?: Verdict; review?: Verdict; run?: 'pass' | 'fail'; goal?: boolean }
+/** `cost`: US dollars at list price for this attempt alone (what a plan's allowance meters follows it); `ms`: how long it took. */
+type Attempt = { ok?: boolean; vote?: Verdict; review?: Verdict; run?: 'pass' | 'fail'; goal?: boolean; cost?: number; ms?: number }
 type Observation = Features & { key: string; at: number; attempts: Record<string, Attempt>; trial?: boolean }
 type History = { version: 3; models: Record<string, ModelRecord>; recent: Observation[]; easySinceTrial: number }
 const empty = (): History => ({ version: 3, models: {}, recent: [], easySinceTrial: 0 })
 const validKind = (k: unknown): k is string => k === 'other' || KINDS.some(({ kind }) => kind === k)
 const object = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x)
 const count = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? Math.floor(x) : 0)
+const amount = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : undefined)
 const counts = (x: Record<string, unknown>) => ({ enough: count(x.enough), weak: count(x.weak), more: count(x.more) })
 const names = (tier: Tier): string => ({ top: 'top', strong: 'strong', mid: 'mid-sized', light: 'lightweight' })[tier]
 const taskKey = (t: Pick<RoutingTask, 'chatId' | 'id'>): string => t.chatId + '/' + t.id
@@ -183,6 +213,8 @@ function loadHistory(raw: unknown): History {
         review: verdictOf(a.review),
         run: a.run === 'pass' || a.run === 'fail' ? a.run : undefined,
         goal: a.goal === true ? true : undefined,
+        cost: amount(a.cost),
+        ms: amount(a.ms),
       }
     }
     const words = Array.isArray(s.words) ? s.words.filter((w): w is string => typeof w === 'string').slice(0, 40).sort() : []
@@ -191,15 +223,55 @@ function loadHistory(raw: unknown): History {
   return h
 }
 
-/** What is known of a finished attempt's quality. A task that only ended has none, and a failed one is counted apart. */
-function quality(a: Attempt): { w: number; bad: boolean } | null {
+/**
+ * What is known of a finished attempt's quality: how much evidence (`w`) and how much of it says the
+ * work fell short (`bad`). A task that only ended has none, and a failed one is counted apart.
+ * When the evidence agrees, the strongest decides, as before. When it disagrees (a reviewer said
+ * "enough" and the task's own test run failed), `split` keeps both sides at their own weight, so a
+ * rating cannot hide a failing run and a passing run cannot hide a reviewer who found it too weak.
+ */
+function quality(a: Attempt, split = true): { w: number; bad: number } | null {
   if (a.ok === false) return null
-  if (a.review) return { w: WEIGHTS.review, bad: a.review === 'too_weak' }
-  if (a.goal) return { w: WEIGHTS.goal, bad: false }
-  if (a.run) return { w: WEIGHTS.run, bad: a.run === 'fail' }
-  if (a.vote) return { w: WEIGHTS.vote, bad: a.vote === 'too_weak' }
-  return null
+  // The strongest evidence there is (`first`), and the strongest on each side. Plain numbers: this runs for every attempt on record at every decision.
+  let first = 0
+  let firstBad = false
+  let worst = 0
+  let best = 0
+  if (a.review) {
+    first = WEIGHTS.review
+    firstBad = a.review === 'too_weak'
+    if (firstBad) worst = first
+    else best = first
+  }
+  if (a.goal) {
+    if (!first) first = WEIGHTS.goal
+    best = Math.max(best, WEIGHTS.goal)
+  }
+  if (a.run) {
+    const bad = a.run === 'fail'
+    if (!first) {
+      first = WEIGHTS.run
+      firstBad = bad
+    }
+    if (bad) worst = Math.max(worst, WEIGHTS.run)
+    else best = Math.max(best, WEIGHTS.run)
+  }
+  if (a.vote) {
+    const bad = a.vote === 'too_weak'
+    if (!first) {
+      first = WEIGHTS.vote
+      firstBad = bad
+    }
+    if (bad) worst = Math.max(worst, WEIGHTS.vote)
+    else best = Math.max(best, WEIGHTS.vote)
+  }
+  if (!first) return null
+  if (split && worst && best) return { w: worst + best, bad: worst }
+  // In agreement (or the old way): the first, strongest kind of evidence decides.
+  return { w: first, bad: firstBad ? first : 0 }
 }
+/** Evidence about quality that did not come from whoever handed the task out. */
+const independent = (a: Attempt): boolean => a.ok !== false && !!(a.review || a.goal || a.run)
 
 /**
  * The evidence on one tier for one kind of task. Weighted (by time, likeness and the kind of
@@ -220,21 +292,40 @@ type Tally = {
   short: number
   ratings: number
   over: number
+  /** Quality evidence that is independent of the assigner (weighted). */
+  indep: number
+  /** Measured cost: the weighted sum, the weight it rests on, and the plain number of attempts with a cost. The same for time. */
+  cost: number
+  costW: number
+  costN: number
+  ms: number
+  msW: number
 }
-const zero = (): Tally => ({ ended: 0, failed: 0, judged: 0, bad: 0, rated: 0, excess: 0, n: 0, short: 0, ratings: 0, over: 0 })
-function add(t: Tally, a: Attempt, w: number, counted = true): void {
+const zero = (): Tally => ({ ended: 0, failed: 0, judged: 0, bad: 0, rated: 0, excess: 0, n: 0, short: 0, ratings: 0, over: 0, indep: 0, cost: 0, costW: 0, costN: 0, ms: 0, msW: 0 })
+function add(t: Tally, a: Attempt, w: number, counted = true, split = true): void {
   if (a.ok !== undefined) {
     t.ended += w
     if (!a.ok) t.failed += w
   }
-  const q = quality(a)
+  const q = quality(a, split)
   if (q) {
     t.judged += w * q.w
-    if (q.bad) t.bad += w * q.w
+    t.bad += w * q.bad
+    if (independent(a)) t.indep += w * q.w
   }
   if (counted && (a.ok === false || q)) {
     t.n++
-    if (a.ok === false || q?.bad) t.short++
+    // In the plain count an attempt fell short when at least half of what is known of it says so.
+    if (a.ok === false || (q && q.bad > 0 && q.bad * 2 >= q.w)) t.short++
+  }
+  if (a.cost !== undefined) {
+    t.cost += w * a.cost
+    t.costW += w
+    t.costN++
+  }
+  if (a.ms !== undefined) {
+    t.ms += w * a.ms
+    t.msW += w
   }
   const rating = a.review || a.vote
   if (rating && a.ok !== false) {
@@ -301,6 +392,8 @@ function judge(t: Tally): Fit {
   if (t.ended >= FLOOR && shortChance(t, DOWN, 'below') >= SURE) return 'good'
   return 'unknown'
 }
+/** The share that falls short as the fitted set best estimates it: failing at the work, or finishing work that is not good enough. With little evidence it sits near a half, so nothing unknown looks cheap. */
+const shortShare = (t: Tally): number => 1 - (1 - (t.failed + 1) / (t.ended + 2)) * (1 - (t.bad + 1) / (t.judged + 2))
 /** Ratings say a tier is more than this work needs: confidently at least half the time. */
 const overqualified = (t: Tally): boolean => t.rated >= FLOOR && above(mass(t.excess, t.rated - t.excess), 0.5) >= SURE
 
@@ -354,7 +447,7 @@ export class Learning {
   private tokenCache = new WeakMap<Observation, string[]>()
   private splitCache = new WeakMap<Observation, boolean>()
 
-  constructor(dataDir: string, private now: () => number = Date.now) {
+  constructor(dataDir: string, private now: () => number = Date.now, private policy: RoutingPolicy = POLICY) {
     this.file = path.join(dataDir, 'learning.json')
     const raw = readJson<unknown>(this.file, null)
     this.data = loadHistory(raw)
@@ -401,15 +494,39 @@ export class Learning {
     const r = this.rec(model)
     if (!r) return
     if (task) {
-      const a = (this.row(task).attempts[r.family] ||= {})
+      const row = this.row(task)
+      const a = (row.attempts[r.family] ||= {})
       if (a.ok !== undefined) return
       a.ok = ok
+      this.measure(row, a, model, task)
       this.changes++
     }
     if (ok) r.done++
     else r.failed++
     r.updatedAt = this.now()
     this.save()
+  }
+
+  /**
+   * What this attempt used: the task's cost so far, less what earlier attempts at it on other models
+   * were already charged (a task retried on a stronger model carries both in its total), and the time
+   * since it started. The provider's own cost figure where it gives one, the list price of the tokens
+   * where it does not; nothing when neither is known, and nothing is ever guessed.
+   */
+  private measure(row: Observation, a: Attempt, model: Model, task: RoutingTask): void {
+    const u = task.usage
+    if (u) {
+      const tokens = { input: u.input || 0, cacheWrite: u.cacheWrite || 0, cacheRead: u.cacheRead || 0, output: u.output || 0 }
+      // An incomplete total cannot be priced as if all of the turns used the last model.
+      const total = u.unpriced ? null : u.usd && u.usd > 0 ? u.usd : costOf(tokens, model)
+      if (total !== null && total > 0) {
+        const before = Object.values(row.attempts).reduce((sum, x) => sum + (x !== a && x.cost ? x.cost : 0), 0)
+        const mine = total - before
+        if (mine > 0) a.cost = Math.round(mine * 1e6) / 1e6
+      }
+    }
+    const took = task.startedAt ? this.now() - task.startedAt : 0
+    if (took > 0 && took < 7 * 86_400_000) a.ms = took
   }
 
   workFailure(error?: string): boolean {
@@ -456,17 +573,12 @@ export class Learning {
 
   /**
    * Tests, builds, type checks and lint the task's own work ran, as the execution trace recorded
-   * them (hub.evidence for the task). The last run of each kind counts: all passing is evidence of
+   * them (hub.evidence for the task). The last run of each command counts: all passing is evidence of
    * good work, any failing of work that fell short. With none, nothing is recorded.
    */
-  proveFrom(model: Model, task: RoutingTask, evidence: { ran: { command: string; ok: boolean; ts: number }[] }): 'pass' | 'fail' | null {
-    const last = new Map<string, boolean>()
-    for (const r of [...evidence.ran].sort((a, b) => a.ts - b.ts)) {
-      const what = runOf(r.command)
-      if (what) last.set(what, r.ok)
-    }
-    if (!last.size) return null
-    const result = [...last.values()].every(Boolean) ? 'pass' : 'fail'
+  proveFrom(model: Model, task: RoutingTask, evidence: Evidence): 'pass' | 'fail' | null {
+    const result = proofOf(evidence)
+    if (!result || (result === 'pass' && (evidence.uncertain.length || !evidence.passed.length))) return null
     this.mark(model, task, 'run', result)
     return result
   }
@@ -528,7 +640,7 @@ export class Learning {
       for (const [family, a] of Object.entries(s.attempts)) {
         const i = tiers.indexOf(familyOf(family)?.tier as Tier)
         // The plain counts in the sentence take only tasks at least half alike.
-        if (i >= 0) add(out[i], a, w, like >= 0.5)
+        if (i >= 0) add(out[i], a, w, like >= 0.5, this.policy.conflicts)
       }
     }
     return out
@@ -557,10 +669,10 @@ export class Learning {
             score[mode].se += (Number(!a.ok) - f) ** 2
             score[mode].w += 1
           }
-          const q = quality(a)
+          const q = quality(a, this.policy.conflicts)
           if (q) {
             const p = (e.bad + 1) / (e.judged + 2)
-            score[mode].se += q.w * (Number(q.bad) - p) ** 2
+            score[mode].se += q.w * (q.bad / q.w - p) ** 2
             score[mode].w += q.w
           }
         }
@@ -605,21 +717,65 @@ export class Learning {
       if (index < baseline) why = `${about} fell short ${shortOf(fit[baseline])} on ${names(base)} models, and ${heldOf(held[baseline])}, so this one runs on a stronger model`
       else if (blocked >= 0) why = `${about} fell short ${shortOf(fit[baseline])} on ${names(base)} models, but the held-out check does not bear that out yet (${held[baseline].short} out of ${held[baseline].n}), so the usual model stays`
       else {
+        // What a finished task costs in all on a tier, from measured use: its own attempt, plus the redo
+        // one tier up for the share that falls short. Null until enough attempts there carry a cost.
+        const costAt = (i: number): number | null => {
+          const n = fit[i].costN + held[i].costN
+          const w = fit[i].costW + held[i].costW
+          return n >= COST_MIN && w > 0 ? (fit[i].cost + held[i].cost) / w : null
+        }
+        const inAll = (i: number): number | null => {
+          const c = costAt(i)
+          if (c === null) return null
+          return c + shortShare(fit[i]) * (i > 0 ? (costAt(i - 1) ?? c * REDO_FACTOR) : c)
+        }
+        const money = (x: number): string => `$${x.toFixed(2)}`
+        let costly = -1
+        let guarded = -1
         for (let i = tiers.length - 1; i > baseline; i--) {
           if (verdicts[i] === 'good' && bearsOut(held[i], 'down')) {
+            // A hard task steps down only on independent evidence about the cheaper tier, never on the assigner's ratings alone.
+            if (this.policy.protectHard && row.difficulty === 'hard' && fit[i].indep < HARD_INDEPENDENT) {
+              guarded = i
+              continue
+            }
+            // Good enough, but not cheaper: when measured use says a finished task costs as much there, the step saves nothing.
+            const there = this.policy.costs ? inAll(i) : null
+            const here = this.policy.costs ? inAll(baseline) : null
+            if (there !== null && here !== null && there > here * (1 - COST_MARGIN)) {
+              costly = i
+              why = `${about} did well enough on ${names(tiers[i])} models, but measured use says a finished task costs about as much there (${money(there)} against ${money(here)}, misses redone), so the usual model stays`
+              continue
+            }
             index = i
             break
           }
         }
-        if (index > baseline) why = `${about} fell short only ${shortOf(fit[index])} on ${names(tiers[index])} models, and ${heldOf(held[index])}, so this one runs on that cheaper model`
+        if (index === baseline && guarded >= 0 && costly < 0) why = `${about}: ${names(tiers[guarded])} models look good enough, but a hard task steps down only on independent checks of them, and there are too few yet, so the usual model stays`
+        // Between the two lines quality alone moves nothing. Measured cost can: when the misses, redone
+        // one tier up, make a finished task cost more here than on the stronger model, the stronger one
+        // is both better and cheaper. Only with costs measured on both, and the held-out set agreeing.
+        if (this.policy.costs && index === baseline && baseline > 0 && verdicts[baseline] !== 'good') {
+          const here = inAll(baseline)
+          const up = inAll(baseline - 1)
+          const h = held[baseline]
+          const heldShort = 1 - (1 - (h.ended > 0 ? h.failed / h.ended : 0)) * (1 - (h.judged > 0 ? h.bad / h.judged : 0))
+          if (here !== null && up !== null && fit[baseline].judged >= FLOOR && fit[baseline - 1].judged >= FLOOR / 2 && here > up * (1 + COST_MARGIN) && h.failed + h.judged >= HOLDOUT.up && heldShort > DOWN) {
+            index = baseline - 1
+            why = `${about} fell short ${shortOf(fit[baseline])} on ${names(base)} models, and with the misses redone a finished task costs more there than on a stronger model (about ${money(here)} against ${money(up)}), so this one runs on the stronger model`
+          }
+        }
+        if (index > baseline) why =`${about} fell short only ${shortOf(fit[index])} on ${names(tiers[index])} models, and ${heldOf(held[index])}, so this one runs on that cheaper model`
         const cheaper = index + 1
         // Still open: nothing is known of the cheaper tier, or the fitted set thinks it good and the
         // held-out set has not borne that out yet. Trials go on until it is settled, so the held-out
         // set can fill; stopping them there would leave it short for good.
         const open = cheaper < tiers.length && (verdicts[cheaper] === 'unknown' || (verdicts[cheaper] === 'good' && !bearsOut(held[cheaper], 'down')))
-        if (open && verdicts[index] !== 'poor') {
+        // A step up just taken on cost is not followed by a trial of something cheaper.
+        if (open && verdicts[index] !== 'poor' && index >= baseline) {
           const e = fit[index]
-          if (overqualified(e) && bearsOut(held[index], 'over')) {
+          // Ratings of "more than needed" come mostly from whoever handed the task out: not enough to step a hard task down.
+          if (overqualified(e) && bearsOut(held[index], 'over') && !(this.policy.protectHard && row.difficulty === 'hard')) {
             index = cheaper
             why = `Ratings found ${names(tiers[index - 1])} models more than needed ${times(e.over)} out of ${e.ratings} for ${about.toLowerCase()}, and ${held[index - 1].over} out of ${held[index - 1].ratings} in the held-out check, so this one runs a step down`
           } else if (row.difficulty === 'easy') {
@@ -649,11 +805,37 @@ export class Learning {
     return judge(e) === 'poor' && TIER_ORDER.indexOf(tier) > 0 ? 1 : 0
   }
 
+  /**
+   * What attempts on each model family really used, from the tasks on record: how many carry a cost,
+   * the mean cost of one (US dollars at list price) and the mean time. Null where fewer than COST_MIN were measured.
+   */
+  measured(): { family: string; n: number; usd: number | null; minutes: number | null }[] {
+    const by = new Map<string, { n: number; usd: number; t: number; ms: number }>()
+    for (const s of this.data.recent) {
+      for (const [family, a] of Object.entries(s.attempts)) {
+        const m = by.get(family) || { n: 0, usd: 0, t: 0, ms: 0 }
+        if (a.cost !== undefined) {
+          m.n++
+          m.usd += a.cost
+        }
+        if (a.ms !== undefined) {
+          m.t++
+          m.ms += a.ms
+        }
+        by.set(family, m)
+      }
+    }
+    return [...by.entries()].map(([family, m]) => ({ family, n: m.n, usd: m.n >= COST_MIN ? Math.round((m.usd / m.n) * 100) / 100 : null, minutes: m.t >= COST_MIN ? Math.round(m.ms / m.t / 6000) / 10 : null }))
+  }
+
   summary(): string {
+    const used = new Map(this.measured().map((m) => [m.family, m]))
     return this.list()
       .map((r) => {
         const votes = [r.enough && r.enough + ' enough', r.weak && r.weak + ' too weak', r.more && r.more + ' more than needed'].filter(Boolean).join(', ')
-        return '- ' + r.family + ': finished ' + r.done + ' of ' + (r.done + r.failed) + ' attempts' + (votes ? ', rated ' + votes : '')
+        const m = used.get(r.family)
+        const cost = m && m.usd !== null ? `; a task took about $${m.usd.toFixed(2)}${m.minutes !== null ? ` and ${m.minutes} min` : ''} (${m.n} measured)` : ''
+        return '- ' + r.family + ': finished ' + r.done + ' of ' + (r.done + r.failed) + ' attempts' + (votes ? ', rated ' + votes : '') + cost
       })
       .join('\n')
   }

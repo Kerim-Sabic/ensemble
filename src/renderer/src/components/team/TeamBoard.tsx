@@ -4,7 +4,7 @@ import { HoverCard } from 'radix-ui'
 import { Check, ChevronDown, CornerDownRight, Minus } from 'lucide-react'
 import type { Account, AgentState, Task } from '@shared/types'
 import { agentKey, useStore } from '@/store'
-import { accentVars, cn, duration, prettyModel } from '@/lib/util'
+import { accentVars, cn, duration, effortLabel, prettyModel } from '@/lib/util'
 import { taskUsageLine } from '@shared/usage-report'
 import { Orb, OrbStack } from '../Orb'
 import { LABEL, RANK, columnsFor, isFinished, sections, statusOf, taskOf, waitsFor, type Section, type Status } from './model'
@@ -18,7 +18,6 @@ import { friendlyError } from '@/lib/friendlyError'
 const GAP = 10
 const MIN_CARD = 220
 const CARD_H = 86
-const EFFORT: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 
 // Moves are quick and short, so a busy board never shows a card on its way somewhere. When a lot
 // changes at once (more than MANY cards in new places), when the board has only just opened, or
@@ -100,7 +99,7 @@ function useModel(account: Account, st: AgentState | undefined, task: Task | und
   const status = useStore((s) => s.statuses[account.id] || (account.spawned ? s.statuses[account.spawned.base] : undefined))
   const label = task?.modelLabel || prettyModel(st?.model || task?.ranOn || task?.model || account.model) || status?.models?.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : 'Claude')
   const effort = task?.effort || account.effort
-  return effort && EFFORT[effort] ? `${label} · ${EFFORT[effort]}` : label
+  return effort && effort !== 'ultra' ? `${label} · ${effortLabel(effort)}` : label
 }
 
 /** Everything about an agent that does not fit on its card, shown when you rest on it. */

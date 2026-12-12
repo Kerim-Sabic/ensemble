@@ -1,0 +1,60 @@
+[
+ {
+  "size": [
+   1400,
+   900
+  ],
+  "theme": "light",
+  "wait": 2200
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }\n{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }\nreturn 'onboarded'",
+  "wait": 600
+ },
+ {
+  "js": "const sl=(ms)=>new Promise(r=>setTimeout(r,ms)); window.__ensemble.getState().setView('memory'); await sl(900); if (window.__cortex) window.__cortex.getState().setTab('learned'); await sl(1200); const sel=[...document.querySelectorAll('select')].map(s=>s.getAttribute('aria-label')+'='+s.value); const __s=document.querySelector('select[aria-label=\"Which notes\"]'); if(__s){ __s.scrollIntoView({block:'start'}); const sc=__s.closest('[class*=overflow-y-auto]'); if(sc) sc.scrollTop-=60 } return 'notes='+window.__ensemble.getState().memory.length+' selects='+sel.join(',')+' | '+(document.querySelector('main')?.innerText||'').slice(0,300)",
+  "wait": 600,
+  "shot": "learned-1400-light.png"
+ },
+ {
+  "theme": "dark",
+  "js": "const sl=(ms)=>new Promise(r=>setTimeout(r,ms)); await sl(300); const __s=document.querySelector('select[aria-label=\"Which notes\"]'); if(__s){ __s.scrollIntoView({block:'start'}); const sc=__s.closest('[class*=overflow-y-auto]'); if(sc) sc.scrollTop-=60 } return 'dark'",
+  "wait": 700,
+  "shot": "learned-1400-dark.png"
+ },
+ {
+  "size": [
+   960,
+   800
+  ],
+  "js": "const sl=(ms)=>new Promise(r=>setTimeout(r,ms)); const setSel=(label,v)=>{const s=document.querySelector('select[aria-label=\"'+label+'\"]'); if(!s) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,v); s.dispatchEvent(new Event('change',{bubbles:true})); return true}; setSel('Which notes','current'); await sl(400); const i=document.querySelector('input[aria-label=\"Search what the team learned\"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'pricing'); i.dispatchEvent(new Event('input',{bubbles:true})); await sl(700); const __s=document.querySelector('select[aria-label=\"Which notes\"]'); if(__s){ __s.scrollIntoView({block:'start'}); const sc=__s.closest('[class*=overflow-y-auto]'); if(sc) sc.scrollTop-=60 } return 'search | '+(document.querySelector('main')?.innerText||'').slice(0,300)",
+  "wait": 700,
+  "shot": "learned-search-960-dark.png"
+ },
+ {
+  "theme": "light",
+  "js": "const sl=(ms)=>new Promise(r=>setTimeout(r,ms)); await sl(300); const __s=document.querySelector('select[aria-label=\"Which notes\"]'); if(__s){ __s.scrollIntoView({block:'start'}); const sc=__s.closest('[class*=overflow-y-auto]'); if(sc) sc.scrollTop-=60 } return 'light'",
+  "wait": 700,
+  "shot": "learned-search-960-light.png"
+ },
+ {
+  "js": "const sl=(ms)=>new Promise(r=>setTimeout(r,ms)); const setSel=(label,v)=>{const s=document.querySelector('select[aria-label=\"'+label+'\"]'); if(!s) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,v); s.dispatchEvent(new Event('change',{bubbles:true})); return true}; const S=window.__ensemble.getState(); const n=S.memory.find(m=>m.status==='active'&&m.kind!=='preference'); if(n) await window.ensemble.deleteMemory(n.id); await sl(900); const ok=setSel('Which notes','retired'); await sl(700); const __s=document.querySelector('select[aria-label=\"Which notes\"]'); if(__s){ __s.scrollIntoView({block:'start'}); const sc=__s.closest('[class*=overflow-y-auto]'); if(sc) sc.scrollTop-=60 } return 'retired '+(n&&n.title)+' filter '+ok+' | '+(document.querySelector('main')?.innerText||'').slice(0,300)",
+  "wait": 700,
+  "shot": "learned-retired-960-light.png"
+ },
+ {
+  "theme": "dark",
+  "js": "const sl=(ms)=>new Promise(r=>setTimeout(r,ms)); await sl(300); const __s=document.querySelector('select[aria-label=\"Which notes\"]'); if(__s){ __s.scrollIntoView({block:'start'}); const sc=__s.closest('[class*=overflow-y-auto]'); if(sc) sc.scrollTop-=60 } return 'dark'",
+  "wait": 700,
+  "shot": "learned-retired-960-dark.png"
+ },
+ {
+  "size": [
+   1400,
+   900
+  ],
+  "js": "const sl=(ms)=>new Promise(r=>setTimeout(r,ms)); await sl(400); const __s=document.querySelector('select[aria-label=\"Which notes\"]'); if(__s){ __s.scrollIntoView({block:'start'}); const sc=__s.closest('[class*=overflow-y-auto]'); if(sc) sc.scrollTop-=60 } return 'big'",
+  "wait": 700,
+  "shot": "learned-retired-1400-dark.png"
+ }
+]

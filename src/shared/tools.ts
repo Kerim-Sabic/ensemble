@@ -178,6 +178,12 @@ export function describeTool(name: string, input: unknown): ToolSummary {
     }
   }
 
+  if (/^mcp__.*video_understanding_(get_metadata|video_view)$/.test(name)) {
+    if (name.endsWith('get_metadata')) return { icon: 'screen', doing: 'Checking clip details', done: 'Requested clip details', target: baseName(file) }
+    const range = [i.start, i.end].filter((n): n is number => typeof n === 'number' && Number.isFinite(n)).map(s => s + 's').join('–')
+    const streams = Array.isArray(i.modalities) ? i.modalities.filter(m => m === 'frames' || m === 'audio').join(' + ') : ''
+    return { icon: 'screen', doing: 'Requesting video', done: 'Requested video', target: [range, streams].filter(Boolean).join(' · ') }
+  }
   if (name.startsWith('mcp__')) {
     const [, server = '', tool = ''] = name.split('__')
     const pretty = tool.replace(/[_-]+/g, ' ')

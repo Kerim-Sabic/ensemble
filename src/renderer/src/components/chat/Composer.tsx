@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUp, ChevronDown, Clock, CornerDownLeft, FileText, Flame, Navigation2, Paperclip, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Navigation2, Paperclip, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
 import type { Attachment, UsageWindow, WorkMode } from '@shared/types'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { IMAGE_EXT } from '@shared/tools'
+import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel } from '@shared/astra'
 import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, Spinner, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { ModelPill } from './composer/ModelPill'
 import { GoalOptions, LoopOptions, ModePill } from './composer/Options'
+import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, popupFor } from './composer/Popup'
 import { NudgeChip, PreviewChip, UndoChip } from './composer/Chips'
 import { NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
 import { openGithub } from '../github/FromGithub'
 import { openWatchEditor } from '../watches/state'
 import './composer/ultra'
-import { UltraGlyph } from '../ultra/Ultra'
 import { VoiceButton } from './composer/VoiceButton'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
@@ -149,6 +150,26 @@ export function Composer() {
   const gone = !!target?.spawned?.gone
   const signedOut = target ? statuses[target.id]?.state === 'signed-out' : false
   const limited = target ? limitedWindow(usage[target.id]) : undefined
+  const hasClips = attachments.some(a => videoFile(a.path))
+  const supportsClips = attachments.some(a => nativeClip(a.path))
+  const currentModel = selectedModel(target && statuses[target.id]?.models, target?.model)
+  const videoAccount = supportsClips && target?.provider === 'chatgpt' && videoModel(currentModel) ? target.id : undefined
+  const [videoState, setVideoState] = useState<'checking' | 'ready' | 'unavailable' | 'unknown'>('checking')
+  const [approved, approve] = useState<string[]>([])
+  const single = !extras.kind && !hasGoal && !text.trim().startsWith('/') && !text.trim().startsWith('@')
+  const offline = hasClips && localVideoOnly(text)
+  const eligible = !!videoAccount && single && !offline && !limited && !signedOut
+  useEffect(() => {
+    approve([])
+  }, [slot, attachments, videoAccount, currentModel?.value, eligible])
+  useEffect(() => {
+    if (!videoAccount || !eligible) return
+    let live = true
+    setVideoState('checking')
+    void api.videoCapability(videoAccount).then(result => { if (live) setVideoState(result) }, () => { if (live) setVideoState('unknown') })
+    return () => { live = false }
+  }, [videoAccount, eligible])
+  const offerReview = eligible && videoState !== 'unavailable'
   const suggestion = !text && !busy && attachments.length === 0 && !extras.kind ? stateSuggestion : undefined
 
   const command = useMemo(() => commandOf(text), [text])
@@ -219,12 +240,18 @@ export function Composer() {
     }
   }, [focusEnd])
 
+  // A long draft: the box can grow to most of the window, and back. It goes back by itself once the box is empty.
+  const [tall, setTall] = useState(false)
+  const [overflow, setOverflow] = useState(false)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
+    const cap = tall ? Math.round(window.innerHeight * 0.6) : 240
     el.style.height = '0px'
-    el.style.height = `${Math.min(el.scrollHeight, 240)}px`
-  }, [text])
+    el.style.height = `${Math.min(el.scrollHeight, cap)}px`
+    setOverflow(el.scrollHeight > 240)
+    if (!text && tall) setTall(false)
+  }, [text, tall])
 
   // Steering: the person's words reach the agent's work under way. Plain words only: a goal, a loop,
   // a way of working or a command is sent the usual way.
@@ -233,7 +260,7 @@ export function Composer() {
   const submit = useCallback(async (wait = false) => {
     let body = text.trim()
     if (!body && !attachments.length) return
-    // "/loop 15m" and nothing more would start a loop whose whole job is "15m"; "/gocrazy" needs Ultra on.
+    // "/loop 15m" and nothing more would start a loop whose whole job is "15m"; "/gocrazy" needs Max pinned.
     if (previewOf(commandOf(body), ultra)?.incomplete) return
     // "/github" and an address (or nothing) opens From GitHub: an issue, a pull request or a failed run to start from.
     const gh = commandOf(body)
@@ -265,7 +292,7 @@ export function Composer() {
     // A typed command says it all: the engine reads it, and the switches below stay out of its way.
     const opts: SendOptions = {}
     if (!commandOf(body)) {
-      if (extras.mode !== 'chat' && extras.mode !== 'ultra' && (extras.mode !== 'gocrazy' || gocrazyAllowed(ultra))) opts.mode = extras.mode
+      if (extras.mode !== 'chat' && (extras.mode !== 'gocrazy' || gocrazyAllowed(ultra))) opts.mode = extras.mode
       if (extras.kind === 'goal' && body) {
         opts.goal = goalOf(extras, { rounds: settings.goalRounds ?? 12, check: settings.goalCheck ?? 'fresh' })
         if (leadId) to = leadId
@@ -289,14 +316,16 @@ export function Composer() {
       }
     }
     setAfterReply(false)
-    const ok = await send(body, sent.attachments, to, opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : undefined)
+    const outgoing = sent.attachments.map(({ name, path, kind }) => offerReview && approved.includes(path) && nativeClip(path)
+      ? { name, path, kind, nativeVideoFor: videoAccount } : { name, path, kind })
+    const ok = await send(body, outgoing, to, opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : undefined)
     if (!ok) {
       setText(sent.text)
       setAttachments(sent.attachments)
       setExtras(sent.extras)
       setUndo(sent.undo)
     }
-  }, [text, attachments, extras, undo, team, send, slot, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint])
+  }, [text, attachments, extras, undo, team, send, slot, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, videoAccount])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -388,8 +417,8 @@ export function Composer() {
       else if (h.command === 'new-chat') newChat()
       else if (h.command === 'ultra-on' || h.command === 'ultra-off') {
         flipUltra(h.command === 'ultra-on')
-        // Heard, not clicked: say so, in case it was heard wrong. Ultra uses allowance very fast.
-        if (h.command === 'ultra-on') useStore.getState().toast('Ultra is on, from what you said: the next message uses allowance very fast. Say "Ultra off" or press Alt+U to turn it off.', 'warn')
+        // Heard, not clicked: say so, in case it was heard wrong. Max uses allowance very fast.
+        if (h.command === 'ultra-on') useStore.getState().toast('Max is pinned for this chat, from what you said: every message uses allowance very fast. Say "Unpin Max" or press Alt+U to unpin it.', 'warn')
       }
       else if (h.command === 'goal') setExtras((x) => ({ ...x, kind: 'goal' }))
       ref.current?.focus()
@@ -481,6 +510,8 @@ export function Composer() {
   const canSend = (!!text.trim() || attachments.length > 0) && !!target && !signedOut && !gone && !enhancing && !preview?.incomplete
   const canEnhance = text.trim().length >= ENHANCE_MIN && !!target && !gone
   const kind = command ? null : extras.kind
+  // Max for this message, Max pinned for the chat, or Go crazy: the composer wears Max's ring.
+  const highEffort = runsMax({ mode: extras.mode, pinned: ultra })
   const placeholder = !target
     ? 'Add an account to get started'
     : gone
@@ -497,8 +528,8 @@ export function Composer() {
             ? 'What should happen each time? It runs now, then again by itself.'
             : suggestion
               ? suggestion
-              : target.id === leadId
-                ? ultra
+              : target.id === leadId && extras.mode !== 'direct'
+                ? highEffort
                   ? `Ask ${target.name} to solve and verify a task…`
                   : `Ask ${target.name} anything, or describe a task…`
                 : `Message ${target.name} directly`
@@ -536,14 +567,14 @@ export function Composer() {
       }}
     />
   ) : !text && !busy && !suggestion && !extras.kind ? (
-    <span className="mr-1 hidden items-center gap-1 text-[11.5px] text-ink-4 lg:flex">
+    <span className="composer-hints mr-1 hidden items-center gap-1 text-[11.5px] text-ink-4 lg:flex">
       <Kbd>@</Kbd> teammate <Kbd className="ml-1.5">/</Kbd> command
     </span>
   ) : null
 
   const crazy = !kind && !command && extras.mode === 'gocrazy' && gocrazyAllowed(ultra)
   const steering = steerable && !afterReply && canSend
-  const sendLabel = kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy' : steering ? 'Steer: reaches the work under way now' : busy ? 'Send when the current reply ends' : ultra ? 'Send in Ultra' : 'Send'
+  const sendLabel = kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy' : steering ? 'Steer: reaches the work under way now' : busy ? 'Send when the current reply ends' : highEffort ? 'Send in Max' : 'Send'
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
 
   return (
@@ -605,10 +636,10 @@ export function Composer() {
         data-dragging={dragging || undefined}
         data-busy={busy ? 'true' : undefined}
         data-auto={extras.kind || undefined}
-        data-ultra={ultra || undefined}
-        className={cn('composer relative rounded-[22px] bg-surface shadow-float transition-shadow duration-200', ultra && 'cu-card', dragging && 'shadow-[0_0_0_2px_var(--a2)]')}
+        data-ultra={highEffort || undefined}
+        className={cn('composer relative rounded-[22px] bg-surface shadow-float transition-shadow duration-200', highEffort && 'cu-card', dragging && 'shadow-[0_0_0_2px_var(--a2)]')}
       >
-        {ultra && (
+        {highEffort && (
           <span aria-hidden className="cu-ring">
             <span className="cu-spin" />
           </span>
@@ -641,6 +672,14 @@ export function Composer() {
               <span key={a.path} className="group/att relative flex h-8 animate-pop items-center gap-1.5 overflow-hidden rounded-[9px] bg-surface-2 pr-2 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
                 {a.kind === 'image' ? <img src={api.fileUrl(a.path)} alt="" className="size-8 object-cover" /> : <FileText className="ml-2 size-3.5 text-ink-3" />}
                 <span className="max-w-[160px] truncate">{a.name}</span>
+                {offerReview && nativeClip(a.path) && (
+                  <label className="flex cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2">
+                    <input type="checkbox" className="accent-[var(--link)]" checked={approved.includes(a.path)}
+                      aria-label={`Use native video review for ${a.name}`}
+                      onChange={e => approve(e.target.checked ? [...approved, a.path] : approved.filter(p => p !== a.path))} />
+                    Native review
+                  </label>
+                )}
                 <button aria-label={`Remove ${a.name}`} onClick={() => setAttachments((x) => x.filter((y) => y.path !== a.path))} className="text-ink-3 hover:text-ink">
                   <X className="size-3" />
                 </button>
@@ -648,6 +687,15 @@ export function Composer() {
             ))}
           </div>
         )}
+        {hasClips && <p role="status" className="px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
+          {offline ? 'Native review is off. The agent will be asked to inspect the clips locally.'
+            : !supportsClips ? 'Native review accepts MP4 or WebM. The agent will be asked to use local tools.'
+            : !single || limited || signedOut ? 'Native review requires a single message and an available account.'
+            : !videoAccount ? 'File only. Choose a ChatGPT model with video support, such as GPT-6.3-Astra, for native review.'
+            : videoState === 'unavailable' ? 'Video Understanding is unavailable on this account. The agent will be asked to use local tools.'
+            : <>{videoState === 'checking' ? 'Checking video access… ' : videoState === 'unknown' ? 'Video access unconfirmed. ' : ''}
+              {approved.length ? 'OpenAI may receive video and audio. The agent is instructed to upload only the selected clips.' : 'Native review is off. Selecting a clip allows review by OpenAI for this message.'}</>}
+        </p>}
         <div className="relative">
           <textarea
             ref={ref}
@@ -705,12 +753,30 @@ export function Composer() {
               }
             }}
             className={cn(
-              'selectable block max-h-[240px] w-full resize-none bg-transparent px-[18px] pb-1 text-[14.5px] leading-[1.5] text-ink outline-none transition-[color,padding] duration-200 placeholder:text-ink-3',
+              'selectable block w-full resize-none bg-transparent px-[18px] pb-1 text-[14.5px] leading-[1.5] text-ink outline-none transition-[color,padding] duration-200 placeholder:text-ink-3',
               extras.kind ? 'pt-[9px]' : 'pt-[15px]',
               suggestion && 'pr-[70px] placeholder:text-ink-4',
+              tall ? 'max-h-[60vh]' : 'max-h-[240px]',
+              (overflow || tall) && 'pr-11',
               enhancing && 'text-ink-3',
             )}
           />
+          {(overflow || tall) && (
+            <Tip label={tall ? 'Make the box smaller' : 'Make the box taller'} side="top">
+              <button
+                type="button"
+                aria-label={tall ? 'Make the box smaller' : 'Make the box taller'}
+                aria-pressed={tall}
+                onClick={() => {
+                  setTall(!tall)
+                  ref.current?.focus()
+                }}
+                className="absolute top-2.5 right-2.5 flex size-7 animate-fade-in items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+              >
+                {tall ? <Minimize2 className="size-3.5" strokeWidth={1.8} /> : <Maximize2 className="size-3.5" strokeWidth={1.8} />}
+              </button>
+            </Tip>
+          )}
           {suggestion && (
             <span className="pointer-events-none absolute top-[15px] right-4 flex animate-fade-in items-center gap-1 text-[11.5px] text-ink-4">
               <Kbd>Tab</Kbd>
@@ -766,8 +832,8 @@ export function Composer() {
             }}
           />
 
-          {/* Ultra runs every agent on the strongest model at full effort, so a model picked here would not apply. */}
-          {target && !signedOut && !ultra && <ModelPill account={target} />}
+          {/* Max runs the lead on its strongest model, so a model picked here would not apply; Direct keeps it, even with Max pinned. */}
+          {target && !signedOut && showsModelPicker({ mode: extras.mode, pinned: ultra }) && <ModelPill account={target} strongest={ultra && extras.mode === 'direct' && target.id === leadId} />}
 
           {/* The model pill gives way first (down to its icon and a few letters), then this. */}
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>
@@ -797,40 +863,6 @@ export function Composer() {
 
           <span className="ml-1 flex shrink-0 items-center gap-0.5">
             <VoiceButton onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
-            {ultra ? (
-              <Tip label="Ultra is on for this chat. Click to turn it off" kbd="Alt+U" side="top">
-                <button
-                  type="button"
-                  aria-pressed
-                  aria-label="Ultra is on"
-                  onClick={() => flipUltra(false)}
-                  className="cu-pill mr-1 flex h-7 shrink-0 animate-pop items-center gap-1.5 rounded-full pr-2.5 pl-2 text-[12.5px] font-semibold transition-colors"
-                >
-                  <UltraGlyph size={14} />
-                  <span className="cu-text">Ultra</span>
-                </button>
-              </Tip>
-            ) : (
-              <Tip
-                label={
-                  <span>
-                    <span className="font-semibold">Ultra.</span> High effort with targeted review. Can use more allowance.
-                  </span>
-                }
-                kbd="Alt+U"
-                side="top"
-              >
-                <button
-                  type="button"
-                  aria-pressed={false}
-                  aria-label="Turn Ultra on"
-                  onClick={() => flipUltra(true)}
-                  className="no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink active:bg-active"
-                >
-                  <UltraGlyph size={15} className="opacity-70 grayscale" />
-                </button>
-              </Tip>
-            )}
             <IconButton label="Improve this message" kbd="Ctrl+Shift+E" side="top" disabled={!canEnhance && !enhancing} aria-busy={enhancing || undefined} onClick={() => void enhance()}>
               {enhancing ? <Spinner className="text-accent" /> : <WandSparkles className="size-[15px]" strokeWidth={1.75} />}
             </IconButton>
@@ -887,7 +919,7 @@ export function Composer() {
                 className={cn(
                   'send-task ml-1.5 flex h-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 hover:scale-105 active:scale-95 disabled:scale-100 disabled:bg-active disabled:text-ink-4 disabled:shadow-none disabled:[background-image:none]',
                   crazy || steering ? 'gap-1.5 pr-3.5 pl-3 text-[12.5px] font-semibold hover:scale-[1.03]' : 'w-8',
-                  kind ? 'bg-accent text-white' : ultra ? 'cu-send' : 'bg-ink text-inverse',
+                  kind ? 'bg-accent text-white' : highEffort ? 'cu-send' : 'bg-ink text-inverse',
                 )}
               >
                 {crazy ? (

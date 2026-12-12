@@ -3,6 +3,16 @@ name: Release
 # Push a tag such as v3.8.0 and this builds the installers and publishes them as a GitHub release.
 # Installed copies of Ensemble find it and update themselves.
 #
+# A release is public only once it is complete. It needs all three builds (Windows, Mac arm64 and Mac
+# x64): if any fails there is no release, and re-running the failed job carries on where it stopped.
+# The files are checked (scripts/release-check.mjs local), uploaded to a DRAFT release, and what
+# GitHub then holds is checked file by file (names, sizes, sha256) before the draft is made public.
+# A re-run reuses the draft and uploads only what is missing or different. A release that is already
+# public is never changed: the run stops with the reason.
+#
+# Started by hand (Run workflow), it builds and checks everything and stops: it never creates,
+# changes or publishes a release, not even on a tag.
+#
 # What it adds to the files themselves (all optional, all driven by repository secrets and variables;
 # none set means the release is built exactly as before, unsigned):
 # - Windows code signing: Azure Trusted Signing (AZURE_* secrets and variables) or a certificate (WIN_CSC_LINK).
@@ -118,7 +128,7 @@ jobs:
             dist/Ensemble-Setup-*.exe.blockmap
             dist/latest.yml
 
-  # macOS is new: a failure here does not hold back the Windows release.
+  # Both Mac builds are required: a release without them is never published.
   mac:
     strategy:
       fail-fast: false
@@ -129,7 +139,6 @@ jobs:
           - runner: macos-15-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
-    continue-on-error: true
     timeout-minutes: 60
     permissions:
       contents: read
@@ -166,15 +175,22 @@ jobs:
             dist/latest-mac-*.yml
 
   publish:
+    # Serialize the latest-version decision even when two different tags build at once.
+    concurrency:
+      group: publish-ensemble-${{ github.event_name }}
+      cancel-in-progress: false
     needs: [windows, mac]
-    # Only a version tag publishes. A run started by hand builds the installers (as artifacts) and stops there.
-    if: ${{ !cancelled() && needs.windows.result == 'success' && github.ref_type == 'tag' }}
+    # Every build must have succeeded. A run started by hand stops after the checks (see "stage" below).
+    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.mac.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
-      contents: write # create the release and upload its files
+      contents: write # create the draft, upload its files, publish it
       id-token: write # sign the build-provenance attestation
       attestations: write # store the attestation
+    env:
+      # Only a pushed version tag stages and publishes; everything else is a dry run.
+      STAGE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,25 +208,23 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
+          node scripts/release-check.mjs tag "$version" >> "$GITHUB_OUTPUT"
           tag="v$version"
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
             echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: One macOS update feed for both processors
         shell: bash
         run: |
           set -euo pipefail
           cd dist
-          if [ -f latest-mac-arm64.yml ]; then
-            node ../scripts/mac-feed.mjs latest-mac-arm64.yml latest-mac-x64.yml latest-mac.yml
-          elif [ -f latest-mac-x64.yml ]; then
-            cp latest-mac-x64.yml latest-mac.yml
-          else
-            echo "No Mac build this time."
-          fi
+          # Both are required: a feed with only one processor would leave the other's copies without updates.
+          for f in latest-mac-arm64.yml latest-mac-x64.yml; do
+            [ -f "$f" ] || { echo "Missing $f: both Mac builds are required for a release." >&2; exit 1; }
+          done
+          node ../scripts/mac-feed.mjs latest-mac-arm64.yml latest-mac-x64.yml latest-mac.yml
           rm -f latest-mac-arm64.yml latest-mac-x64.yml
       - name: Sign the installers for the app's update check
         env:
@@ -231,25 +245,120 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
+          rm -f SHA256SUMS.txt
           sha256sum -- * > ../SHA256SUMS.txt
           mv ../SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Check the release is complete and consistent
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: node scripts/release-check.mjs local dist "$VERSION"
       - name: Build-provenance attestation for every file in the release
+        if: ${{ env.STAGE == 'true' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS.txt
-      # Published here in one step rather than by electron-builder: it uploads its files in
-      # parallel, and each upload can create its own copy of a release that doesn't exist yet.
-      - name: Publish the release
+      - name: Dry run ends here
+        if: ${{ env.STAGE != 'true' }}
+        run: echo "Not a pushed version tag, so no release is created or changed. The files above passed every check."
+      # Staged as a draft, which nobody can download and installed copies do not see. Safe to run
+      # again: the one draft for the tag is reused and only missing or different files are uploaded.
+      - name: Stage the files on a draft release
+        id: stage
+        if: ${{ env.STAGE == 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.v.outputs.tag }}
-          VERSION: ${{ steps.v.outputs.version }}
+          TITLE: ${{ steps.v.outputs.title }}
+          PRERELEASE: ${{ steps.v.outputs.prerelease }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+          retry() { local n=1; until "$@"; do if [ "$n" -ge 4 ]; then return 1; fi; echo "Retrying ($n): $*" >&2; sleep $((n * 10)); n=$((n + 1)); done; }
+          retry gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | {id, tag_name, draft}' | jq -s . > releases.json
+          plan=$(node scripts/release-check.mjs plan releases.json "$TAG")
+          if [ "$plan" = "create" ]; then
+            # Not retried: a retry after a lost answer could make a second draft (the next run would then stop and say so).
+            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+              -f name="$TITLE" -F draft=true -F prerelease="$PRERELEASE" -F generate_release_notes=true --jq .id)
+            echo "Created draft release $id for $TAG."
           else
-            gh release create "$TAG" dist/* --title "Ensemble $VERSION" --generate-notes --target "$GITHUB_SHA"
+            id=${plan#reuse }
+            echo "Reusing draft release $id for $TAG."
           fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          # Each round reads the draft again and does only what is left: a failed or half-finished upload
+          # is deleted and sent again in the next round, a file already there and identical is kept.
+          for round in 1 2 3 4; do
+            retry gh api "repos/$GITHUB_REPOSITORY/releases/$id" > release.json
+            node scripts/release-check.mjs uploads dist release.json "$GITHUB_REF_NAME" > steps.tsv
+            if ! grep -qvP '^skip\t' steps.tsv; then echo "All files are on the draft."; exit 0; fi
+            while IFS=$'\t' read -r what name aid; do
+              case "$what" in
+                skip) ;;
+                delete) gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" || echo "Could not delete $name yet." >&2 ;;
+                upload)
+                  echo "Uploading $name (round $round)"
+                  gh api -X POST -H "Content-Type: application/octet-stream" \
+                    "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$name" --input "dist/$name" > /dev/null \
+                    || echo "Upload of $name failed; it is tried again in the next round." >&2 ;;
+              esac
+            done < steps.tsv
+            sleep $((round * 10))
+          done
+          # The final round may have completed the upload. The next step checks the result.
+      - name: Check what GitHub holds before publishing
+        if: ${{ env.STAGE == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.stage.outputs.id }}
+        run: |
+          set -euo pipefail
+          # Uploads can take a moment to show as finished, so the check is tried a few times.
+          for n in 1 2 3 4 5; do
+            gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > release.json
+            if node scripts/release-check.mjs remote dist release.json "$GITHUB_REF_NAME" draft; then exit 0; fi
+            sleep $((n * 10))
+          done
+          echo "The draft does not hold exactly the checked files, so it stays a draft." >&2
+          exit 1
+      - name: Publish the release
+        if: ${{ env.STAGE == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.stage.outputs.id }}
+        run: |
+          set -euo pipefail
+          # Still a draft, still the checked files: nothing changed it between the check and here.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > release.json
+          [ "$(jq -r .draft release.json)" = "true" ] || { echo "Release $ID is no longer a draft; not touching it." >&2; exit 1; }
+          node scripts/release-check.mjs remote dist release.json "$GITHUB_REF_NAME" draft
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | {tag_name, draft, prerelease}' | jq -s . > versions.json
+          latest=$(node scripts/release-check.mjs latest versions.json "$GITHUB_REF_NAME")
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest="$latest" > /dev/null
+          # A stale read may still show the draft. Only withdraw on repeated integrity failures.
+          mismatches=0
+          for n in 1 2 3; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/$ID" > public.json; then
+              if node scripts/release-check.mjs remote dist public.json "$GITHUB_REF_NAME" public; then
+                echo "Published $(jq -r .tag_name public.json): $(jq -r .html_url public.json)"
+                exit 0
+              fi
+              if [ "$(jq -r .draft public.json)" = false ] && [ "$(jq -r .tag_name public.json)" = "$GITHUB_REF_NAME" ]; then
+                mismatches=$((mismatches + 1))
+              fi
+            fi
+            sleep 10
+          done
+          if [ "$mismatches" -ge 2 ]; then
+            if gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=true --jq .draft | grep -qx true; then
+              echo "::error::Published files did not verify. Release $ID is back in draft."
+            else
+              echo "::error::Could not confirm withdrawal. Check release $ID immediately."
+            fi
+            exit 1
+          fi
+          echo "::error::Could not confirm publication. Check release $ID on GitHub."
+          exit 1

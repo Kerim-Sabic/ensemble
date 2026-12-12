@@ -9,6 +9,7 @@ import { LaterWrites, WRITE_LATER_MS } from '../../src/main/later'
 import { Resources, SETTLED_EVERY_MS, type AgentReading } from '../../src/main/resources'
 import type { Chat, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
+import endurance from './endurance'
 
 // A light engine (Auditor, 4.1): fewer and smaller writes, idle agent programs closed and resumed,
 // helper processes started rarely, and nothing that matters lost to a crash. Numbers are fed in; no real processes.
@@ -30,6 +31,7 @@ const valid = (file: string): boolean => {
 }
 
 export default async function checks(c: Ctx): Promise<void> {
+  await endurance(c)
   /** Waits for something that changes on disk (c.until re-tests only when the hub says something). */
   const poll = async (what: string, test: () => boolean, ms = 60_000): Promise<void> => {
     const end = Date.now() + ms

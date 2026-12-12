@@ -1,9 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { familyOf, FLOOR, heldOut, HOLDOUT, Learning, taskFeatures } from '../../src/main/learning'
+import { evidenceOf, type TraceRecord } from '../../src/shared/trace'
 import type { Tier } from '../../src/shared/budget'
 import type { Account, Chat, Goal, HubEvent, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
+import checkBriefings from './brief56'
 
 // Model routing: outcomes count only on real evidence, a held-out set must bear out every move,
 // grouping by similar words is used only when it predicts better on held-out data, and difficulty
@@ -24,6 +26,7 @@ function random(seed: number): () => number {
 type Job = { chatId: string; id: string; title: string; brief: string; effort?: string }
 
 export default async function (c: Ctx): Promise<void> {
+  await checkBriefings(c)
   const { dataDir, check, same } = c
   const dir = path.join(dataDir, 'routing-checks')
   // A clean folder: a checksum or backup left by an earlier run would make the old file below look damaged.
@@ -144,10 +147,20 @@ export default async function (c: Ctx): Promise<void> {
 
   // Evidence from the execution trace: the last run of each kind decides.
   const ran = job()
-  const ranAt = (command: string, ok: boolean, ts: number) => ({ command, ok, ts })
-  same('a passing test run in the trace is evidence of good work', learn.proveFrom('haiku', ran, { ran: [ranAt('npx vitest run src/api', false, 1), ranAt('npx vitest run src/api', true, 2), ranAt('git status', false, 3)] }), 'pass')
-  same('a failing last build is evidence of work that fell short', learn.proveFrom('haiku', job(), { ran: [ranAt('npm test', true, 1), ranAt('npm run build', false, 2)] }), 'fail')
-  same('no test or build run is no evidence', learn.proveFrom('haiku', job(), { ran: [ranAt('git status', true, 1)] }), null)
+  const ranAt = (command: string, ok: boolean, ts: number, summary?: string): TraceRecord => ({
+    t: 'tool', agent: 'lead', id: String(ts), name: 'Shell', input: command, command, ok, ts,
+    ...(summary ? { run: { what: 'Tests', passed: ok, summary } } : {}),
+  })
+  const observed = (records: TraceRecord[]) => evidenceOf(records, 0, 100)
+  same('a passing test run in the trace is evidence of good work', learn.proveFrom('haiku', ran, observed([ranAt('npx vitest run src/api', false, 1), ranAt('npx vitest run src/api', true, 2), ranAt('git status', true, 3)])), 'pass')
+  same('a pass with an unresolved failed step remains uncertain', learn.proveFrom('haiku', job(), observed([ranAt('npx vitest run src/api', false, 1), ranAt('npx vitest run src/api', true, 2), ranAt('git status', false, 3)])), null)
+  same('a failing last build is evidence of work that fell short', learn.proveFrom('haiku', job(), observed([ranAt('npm test', true, 1), ranAt('npm run build', false, 2)])), 'fail')
+  same('a different suite cannot erase a failing suite', learn.proveFrom('haiku', job(), observed([ranAt('pnpm test api', false, 1), ranAt('pnpm test ui', true, 2)])), 'fail')
+  same('incomplete verification does not teach a positive outcome', learn.proveFrom('haiku', job(), { ...observed([ranAt('npm test', true, 1)]), uncertain: [{ what: 'files changed' }] }), null)
+  same('no observed pass cannot earn a routing preference', learn.proveFrom('haiku', job(), { ...observed([ranAt('npm test', true, 1)]), passed: [] }), null)
+  same('no test or build run is no evidence', learn.proveFrom('haiku', job(), observed([ranAt('git status', true, 1)])), null)
+  same('a command with hidden exit and no result earns nothing', learn.proveFrom('haiku', job(), observed([ranAt('npm test | tail', true, 1)])), null)
+  same('a contradictory successful exit is counted as a failure', learn.proveFrom('haiku', job(), observed([ranAt('npm test', true, 1, '1 failed')])), 'fail')
   // A goal met by a fresh checker credits the tasks of the round it judged; the lead's own word does not.
   const goal = (check: Goal['check']): Pick<Goal, 'check' | 'createdAt' | 'log'> => ({ check, createdAt: now - 10_000, log: [{ round: 0, ts: now - 5_000, met: false, note: 'not yet' }] })
   const tasks = [

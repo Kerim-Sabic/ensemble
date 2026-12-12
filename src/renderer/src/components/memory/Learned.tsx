@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { BookOpen, Check, CornerUpLeft, ExternalLink, EyeOff, X } from 'lucide-react'
+import { Archive, ArchiveRestore, BookOpen, Check, CornerUpLeft, ExternalLink, EyeOff, Search, X } from 'lucide-react'
 import type { MemoryCore, MemoryNote } from '@shared/types'
-import { dayLabel, receiptLine, type NoteKind } from '@shared/memory'
+import { dayLabel, receiptLine, scopeKey, type NoteKind } from '@shared/memory'
+import { expired, freshnessLine, projectCounts, projectNotes, type ShowState } from '@shared/project-memory'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
-import { Button, Tip } from '../ui'
+import { Button, Tip, inputClass } from '../ui'
 import { revealItem } from '../chat/Transcript'
 
 const KIND: Record<NoteKind, string> = { preference: 'How you like it', fact: 'Fact', decision: 'Decision', lesson: 'Lesson' }
@@ -42,15 +43,19 @@ export function LearnedEntry({ note, inCore }: { note: MemoryNote; inCore: boole
   const replaced = note.status === 'replaced'
   const chatThere = note.source?.chatId && chats.some((c) => c.id === note.source!.chatId)
   const target = note.replaces ? useStore.getState().memory.find((n) => n.id === note.replaces) : undefined
+  // How old its evidence is: an unconfirmed note that is out of date is no longer given to chats.
+  const fresh = freshnessLine(note)
+  const old = expired(note) || /check it still holds/.test(fresh)
 
   return (
-    <div className={cn('group/learned rounded-[14px] bg-surface px-4 py-3.5 shadow-card', replaced && 'opacity-60', waiting && 'ring-1 ring-warn')}>
+    <div className={cn('group/learned rounded-[14px] bg-surface px-4 py-3.5 shadow-card', replaced && 'ring-1 ring-line', waiting && 'ring-1 ring-warn')}>
       <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
         <span className="rounded-full bg-hover px-2 py-0.5 font-medium text-ink-2">{KIND[note.kind || 'fact']}</span>
         {note.scope ? <span className="rounded-full bg-hover px-2 py-0.5 text-ink-3">{folderName(note.scope)} only</span> : <span className="rounded-full bg-hover px-2 py-0.5 text-ink-3">Every project</span>}
         {waiting && <span className="rounded-full bg-warn-soft px-2 py-0.5 font-medium text-warn">Waiting for your yes</span>}
         {replaced && <span className="rounded-full bg-hover px-2 py-0.5 text-ink-3">No longer used</span>}
         {inCore && <span className="rounded-full bg-ok-soft px-2 py-0.5 font-medium text-ok">In every chat</span>}
+        {!replaced && !waiting && fresh && <span className={cn('rounded-full px-2 py-0.5', old ? 'bg-warn-soft font-medium text-warn' : 'bg-hover text-ink-3')}>{fresh}</span>}
       </div>
       <div className="mt-2 text-[13.5px] font-semibold">{note.title}</div>
       <p className="selectable mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-ink-2">{note.body}</p>
@@ -88,7 +93,21 @@ export function LearnedEntry({ note, inCore }: { note: MemoryNote; inCore: boole
               </Button>
             </Tip>
           )}
-          {!!note.versions?.length && (
+          {!waiting && !replaced && (
+            <Tip label="No longer true: stop using it. It stays here under Retired, and Restore brings it back.">
+              <Button size="sm" variant="ghost" onClick={() => void run(api.deleteMemory(note.id))}>
+                <Archive className="size-3.5" /> Retire
+              </Button>
+            </Tip>
+          )}
+          {replaced && !!note.versions?.length && (
+            <Tip label="Use it again, as it was before it was retired or replaced">
+              <Button size="sm" variant="ghost" onClick={() => void run(api.undoMemory(note.id))}>
+                <ArchiveRestore className="size-3.5" /> Restore
+              </Button>
+            </Tip>
+          )}
+          {!replaced && !!note.versions?.length && (
             <Tip label="Back to how it was before the last change">
               <Button size="sm" variant="ghost" onClick={() => void run(api.undoMemory(note.id))}>
                 <CornerUpLeft className="size-3.5" /> Undo
@@ -149,8 +168,12 @@ export function CoreCard({ core, notes }: { core: MemoryCore | null; notes: Memo
 /** The feed of what the team learned, newest first, grouped by day, with a filter by project. */
 export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
   const chatId = useStore((s) => s.chatId)
-  const [project, setProject] = useState<string>('all')
-  const [only, setOnly] = useState<'all' | 'waiting'>('all')
+  const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || null)
+  const here = scopeKey(cwd)
+  // The current chat's project first, when it has notes of its own; every project otherwise.
+  const [project, setProject] = useState<string>(() => (here && notes.some((n) => n.scope === here) ? here : 'all'))
+  const [show, setShow] = useState<ShowState>('current')
+  const [query, setQuery] = useState('')
   const [core, setCore] = useState<MemoryCore | null>(null)
 
   useEffect(() => {
@@ -162,11 +185,8 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
   }, [notes, chatId])
 
   const scopes = useMemo(() => [...new Set(notes.map((n) => n.scope).filter((s): s is string => !!s))].sort(), [notes])
-  const waiting = notes.filter((n) => n.status === 'waiting').length
-  const shown = notes
-    .filter((n) => (only === 'waiting' ? n.status === 'waiting' : true))
-    .filter((n) => (project === 'all' ? true : project === 'everywhere' ? !n.scope && n.status !== 'forgotten' : n.scope === project))
-      .sort((a, b) => learnedAt(b) - learnedAt(a))
+  const counts = projectCounts(notes, project)
+  const shown = projectNotes(notes, { project, show, query }).sort((a, b) => learnedAt(b) - learnedAt(a))
   const groups: [string, MemoryNote[]][] = []
   for (const n of shown) {
     const g = dayGroup(learnedAt(n))
@@ -194,10 +214,23 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
             </option>
           ))}
         </select>
-        <Button size="sm" variant={only === 'waiting' ? 'soft' : 'ghost'} onClick={() => setOnly(only === 'waiting' ? 'all' : 'waiting')} disabled={!waiting && only !== 'waiting'}>
-          Waiting for you{waiting ? ` (${waiting})` : ''}
-        </Button>
+        <select value={show} onChange={(e) => setShow(e.target.value as ShowState)} aria-label="Which notes" className="h-7 rounded-[8px] bg-surface px-2 text-[12.5px] text-ink shadow-card outline-none">
+          <option value="current">Current notes</option>
+          <option value="waiting">Waiting for you{counts.waiting ? ` (${counts.waiting})` : ''}</option>
+          <option value="retired">Retired{counts.retired ? ` (${counts.retired})` : ''}</option>
+          <option value="all">Everything</option>
+        </select>
+        <label className="relative min-w-[180px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-4" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search facts and decisions" aria-label="Search what the team learned" className={cn(inputClass, 'h-7 pl-8 text-[12.5px]')} />
+        </label>
       </div>
+      <p className="-mt-2 px-1 text-[12px] text-ink-3">
+        {counts.inUse} in use
+        {counts.waiting ? ` · ${counts.waiting} waiting for you` : ''}
+        {counts.retired ? ` · ${counts.retired} retired` : ''}
+        {counts.outOfDate ? ` · ${counts.outOfDate} out of date, recalled last` : ''}
+      </p>
       {groups.map(([label, list]) => (
         <section key={label}>
           <h2 className="mb-2 px-1 text-[12px] font-medium text-ink-3">{label}</h2>
@@ -211,10 +244,10 @@ export function LearnedFeed({ notes }: { notes: MemoryNote[] }) {
       {!shown.length && (
         <div className="flex flex-col items-center rounded-[14px] border border-dashed border-line-2 px-8 py-12 text-center">
           <BookOpen className="size-6 text-ink-4" strokeWidth={1.5} />
-          <div className="mt-3 text-[13.5px] font-medium">{notes.length ? 'Nothing here with this filter' : 'Nothing learned yet'}</div>
+          <div className="mt-3 text-[13.5px] font-medium">{notes.length ? (query ? `Nothing matches "${query}"` : 'Nothing here with this filter') : 'Nothing learned yet'}</div>
           <p className="mt-1 max-w-[340px] text-[12.5px] leading-relaxed text-ink-3">
             {notes.length
-              ? 'Pick another project or show everything.'
+              ? 'Try other words, another project, or Everything.'
               : 'When a chat goes quiet, the team looks back at it and keeps what will still matter, with the words it rests on. You can also tell the lead "remember that I prefer TypeScript".'}
           </p>
         </div>

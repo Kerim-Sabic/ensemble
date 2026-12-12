@@ -99,7 +99,7 @@ const Row = memo(function Row({
   }
   if (b.type === 'delegates') {
     // A whole batch handed out at once is one card, not a wall of them.
-    if (b.items.length >= 5) return <DelegateGroup items={b.items} chatId={chatId} onOpen={onOpen} />
+    if (b.items.length >= 3) return <DelegateGroup items={b.items} chatId={chatId} onOpen={onOpen} />
     return (
       <div className={cn('my-3 grid gap-2.5', b.items.length > 1 && !compact ? 'grid-cols-[repeat(auto-fit,minmax(210px,1fr))]' : 'grid-cols-1')}>
         {b.items.map((d) => (
@@ -175,6 +175,9 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   useRenderTime('Transcript')
   const k = agentKey(chatId, accountId)
   const items = useStore((s) => s.items[k] ?? EMPTY)
+  const lastItem = items.at(-1)
+  const runningRow = lastItem?.kind === 'thinking' ? lastItem.streaming
+    : (lastItem?.kind === 'tool' || lastItem?.kind === 'screen') && lastItem.status === 'running'
   const state = useStore((s) => s.agents[k])
   const account = useStore((s) => s.members[accountId])
   const isLead = useStore((s) => leadOf(s)?.id === accountId)
@@ -378,7 +381,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
             </div>
           ))}
           <div data-end aria-hidden style={span.bottom > 0 ? { height: span.bottom } : undefined} />
-          {busy && state && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
+          {busy && state && (!runningRow || state.queued > 0) && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
         </div>
       </div>
       {away && (

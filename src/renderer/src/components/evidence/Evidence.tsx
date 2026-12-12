@@ -1,8 +1,8 @@
 import { memo, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, ChevronRight, CircleDot, CircleHelp, ClipboardCopy, FileText, FolderOpen, ShieldCheck, SquareTerminal, UserCheck, X } from 'lucide-react'
+import { Check, ChevronRight, CircleDot, CircleHelp, ClipboardCopy, FileText, FolderOpen, Minus, ShieldCheck, SquareTerminal, UserCheck, X } from 'lucide-react'
 import type { Item } from '@shared/types'
-import { evidenceLine, evidenceShown, evidenceStamp, evidenceWanted, type Evidence, type EvidenceRef, type ReplyEnd } from '@shared/trace'
+import { evidenceLine, evidenceShown, evidenceStamp, evidenceWanted, type Evidence, type EvidenceRef, type ReplyEnd, type RunState } from '@shared/trace'
 import { agentKey, useStore } from '@/store'
 import { api, cn, duration } from '@/lib/util'
 import { rendered } from '@/lib/perf'
@@ -70,6 +70,23 @@ function shortPath(p: string, cwd: string | undefined): { shown: string; rel: st
   return { shown: a, rel: null }
 }
 
+/**
+ * How a command in the Ran list is marked. A check run (tests, build, lint, type check) is marked
+ * by what it showed: a zero exit behind a pipe or "|| true", or with "0 tests" or "3 failed" in its
+ * output, is not a tick. Any other command by how it exited.
+ */
+function runMark(r: { ok: boolean; verdict?: RunState }): { tone: 'ok' | 'bad' | 'none'; note: string } {
+  const v = r.verdict
+  if (v === 'failed') return { tone: 'bad', note: r.ok ? 'failed by its output' : 'failed' }
+  if (v === 'unknown') return { tone: 'none', note: r.ok ? 'no result shown' : 'failed' }
+  if (v === 'not-run') return { tone: 'none', note: 'nothing run' }
+  if (v === 'passed') return { tone: 'ok', note: '' }
+  return r.ok ? { tone: 'ok', note: '' } : { tone: 'bad', note: 'failed' }
+}
+
+/** Parts of the one line that say something stands against the work. */
+const WARN_PART = /(unverified|failed|inconclusive|not rerun after changes|not tested)$/
+
 function Section({ icon, title, count, tone, children }: { icon: React.ReactNode; title: string; count: number; tone?: 'ok' | 'warn'; children: React.ReactNode }) {
   if (!count) return null
   return (
@@ -130,17 +147,20 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
         {ev.changed.length > 40 && <div className="px-1 text-[11.5px] text-ink-4">and {ev.changed.length - 40} more</div>}
       </Section>
       <Section icon={<SquareTerminal className="size-3.5" strokeWidth={1.9} />} title="Ran" count={ev.ran.length}>
-        {ev.ran.slice(-30).map((r, i) => (
-          <div key={`${r.ts}:${i}`} className="flex items-baseline gap-2 px-1 py-0.5">
-            <span className={cn('flex size-3 shrink-0 translate-y-[1px] items-center justify-center', r.ok ? 'text-ok' : 'text-bad')}>{r.ok ? <Check className="size-3" strokeWidth={2.6} /> : <X className="size-3" strokeWidth={2.6} />}</span>
-            <span className="selectable min-w-0 truncate font-mono text-[12px] text-ink" title={r.command}>
-              {r.command}
-            </span>
-            <span className="tabular ml-auto shrink-0 text-[11px] text-ink-4">
-              {[r.ok ? '' : 'failed', r.ms && r.ms >= 1000 ? duration(r.ms) : '', many ? r.by : ''].filter(Boolean).join(' · ')}
-            </span>
-          </div>
-        ))}
+        {ev.ran.slice(-30).map((r, i) => {
+          const m = runMark(r)
+          return (
+            <div key={`${r.ts}:${i}`} className="flex items-baseline gap-2 px-1 py-0.5">
+              <span className={cn('flex size-3 shrink-0 translate-y-[1px] items-center justify-center', m.tone === 'ok' ? 'text-ok' : m.tone === 'bad' ? 'text-bad' : 'text-ink-4')}>
+                {m.tone === 'ok' ? <Check className="size-3" strokeWidth={2.6} /> : m.tone === 'bad' ? <X className="size-3" strokeWidth={2.6} /> : <Minus className="size-3" strokeWidth={2.6} />}
+              </span>
+              <span className="selectable min-w-0 font-mono text-[12px] text-ink [overflow-wrap:anywhere]" title={r.command}>
+                {r.command}
+              </span>
+              <span className="tabular ml-auto shrink-0 text-[11px] text-ink-4">{[m.note, r.ms && r.ms >= 1000 ? duration(r.ms) : '', many ? r.by : ''].filter(Boolean).join(' · ')}</span>
+            </div>
+          )
+        })}
         {ev.ran.length > 30 && <div className="px-1 text-[11.5px] text-ink-4">the last 30 of {ev.ran.length}</div>}
       </Section>
       <Section icon={<Check className="size-3.5" strokeWidth={2.4} />} title="Passed" count={ev.passed.length} tone="ok">
@@ -174,7 +194,7 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
         ))}
       </Section>
       <div className="flex items-center gap-1 pt-1.5 pb-1 text-[11.5px] text-ink-3">
-        <span className="min-w-0 flex-1 truncate">From the record of what was done, not from what was said{ev.models.length ? ` · ${ev.models.length === 1 ? ev.models[0] : `${ev.models.length} models`}` : ''}</span>
+        <span className="min-w-0 flex-1 truncate" title="A check counts as passed only when it could have failed and did not, on the final code: its exit was its own (or its output counted passes), tests ran, and no code changed after it.">From the record of what was done, not from what was said{ev.models.length ? ` · ${ev.models.length === 1 ? ev.models[0] : `${ev.models.length} models`}` : ''}</span>
         <button onClick={() => void copy()} className="flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1.5 hover:bg-hover hover:text-ink">
           <ClipboardCopy className="size-3" /> Copy trace
         </button>
@@ -202,7 +222,7 @@ export const EvidenceBlock = memo(function EvidenceBlock({ chatId, evidenceRef, 
           {line.split(' · ').map((part, i) => (
             <span key={i}>
               {i > 0 && <span className="text-ink-4"> · </span>}
-              <span className={cn(/unverified$/.test(part) ? 'font-medium text-warn' : / passed$| is met$|^reviewed by /.test(part) ? 'text-ok' : undefined)}>{part}</span>
+              <span className={cn(WARN_PART.test(part) ? 'font-medium text-warn' : / passed$| is met$|^reviewed by /.test(part) ? 'text-ok' : undefined)}>{part}</span>
             </span>
           ))}
         </span>

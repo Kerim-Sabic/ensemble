@@ -1,0 +1,167 @@
+[
+  {
+    "size": [
+      960,
+      700
+    ],
+    "theme": "light",
+    "wait": 1800
+  },
+  {
+    "js": "window.sl=ms=>new Promise(r=>setTimeout(r,ms));window.$=s=>document.querySelector(s);window.$$=s=>[...document.querySelectorAll(s)];window.S=()=>window.__ensemble.getState();window.expect=(x,m)=>{if(!x) throw Error(m)};for(let i=0;i<9;i++){const b=$$('button').find(b=>/^(Continue|Start using Ensemble|Get started|Start with an empty chat)$/i.test(b.textContent.trim()));if(!b) break;b.click();await sl(850)};expect($('.composer'),'No composer');localStorage.setItem('ensemble.network.open','0');window.switcher=()=>$('[data-view-menu]');window.toggle=()=>$('[data-network-strip] button[aria-expanded]');window.tasks=()=>$$('[data-network-strip] details[name]>summary');window.layout=()=>{const t=$('[data-chat-title]');expect(t?.clientWidth>110,'Chat title too narrow');expect($('header').scrollWidth<=$('header').clientWidth,'Header overflows');expect($('.composer').getBoundingClientRect().bottom<=innerHeight,'Composer clipped');return [innerWidth,t.clientWidth,t.scrollWidth,$('[data-open-chat]').innerText,!!switcher(),toggle()?.innerText]};await S().send('Review the Northwind launch plan');await sl(1100);S().newChat();await sl(700);await S().send('Add a pricing page with a checkout flow, and a hero image for it.');await sl(950);return layout()",
+    "shot": "narrow-light.png"
+  },
+  {
+    "js": "switcher().focus()"
+  },
+  {
+    "keys": [
+      "Enter"
+    ],
+    "wait": 300,
+    "shot": "views-light.png"
+  },
+  {
+    "js": "expect($$('[role=menuitem]').length===4,'Lost view');return $$('[role=menuitem]').map(x=>x.innerText)"
+  },
+  {
+    "keys": [
+      "Escape"
+    ],
+    "wait": 200
+  },
+  {
+    "js": "for(let i=0;i<50&&!toggle()?.innerText.includes(' of ');i++)await sl(250);if(toggle()?.ariaExpanded==='false')toggle().click();await sl(650);return layout()",
+    "theme": "dark",
+    "wait": 450,
+    "shot": "narrow-dark.png"
+  },
+  {
+    "size": [
+      1400,
+      900
+    ],
+    "theme": "light",
+    "wait": 620
+  },
+  {
+    "js": "expect(!switcher(),'Expected view tabs');expect(tasks().length>1,'Expected tasks'); tasks()[0].click();await sl(550); tasks()[1].click();await sl(450);const open=$$('[data-network-strip] details[name][open]');expect(open.length===1,'Multiple task details open');open[0].querySelector('summary').focus();return layout()",
+    "shot": "task-light.png"
+  },
+  {
+    "keys": [
+      "Escape"
+    ],
+    "js": "expect(!$$('[data-network-strip] details[name][open]').length,'Escape failed');toggle().click();return 'One task open at a time, Escape closed it'",
+    "wait": 500
+  },
+  {
+    "size": [
+      1920,
+      1080
+    ],
+    "theme": "dark",
+    "wait": 650
+  },
+  {
+    "js": "return layout()",
+    "shot": "wide-dark.png"
+  },
+  {
+    "js": "window.chats=()=>$$('[data-open-chat]');expect(chats().length===2,'Expected two chats');window.other=chats().find(b=>!b.hasAttribute('aria-current'));window.targetTitle=other.innerText;window.targetRow=()=>chats().find(c=>c.innerText===targetTitle);chats().find(b=>b!==other).focus();window.recentKey='';document.addEventListener('keydown',e=>{window.recentKey=e.key},true);return 'Navigating to '+targetTitle"
+  },
+  {
+    "js": "const direction=targetRow()===chats()[0]?'ArrowUp':'ArrowDown';document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:direction,bubbles:true,cancelable:true}));await sl(400);expect(document.activeElement===targetRow(),'Arrow navigation '+recentKey+' focused '+document.activeElement.tagName+' '+document.activeElement.innerText.slice(0,60));return 'Arrow navigation OK'"
+  },
+  {
+    "keys": [
+      "F2"
+    ],
+    "js": "expect(document.activeElement===$('[data-chat-row] input'),'No input focus');return 'Rename OK'"
+  },
+  {
+    "keys": [
+      "Z",
+      "Escape"
+    ],
+    "js": "expect(!$('[data-chat-row] input')&&document.activeElement===targetRow(),'Escape must restore focus');return 'Escape restored focus'"
+  },
+  {
+    "keys": [
+      "Enter"
+    ],
+    "js": "for(let i=0;i<15&&targetRow()?.getAttribute('aria-current')!=='page';i++) await sl(100);expect(targetRow()?.getAttribute('aria-current')==='page','Enter failed '+recentKey+' '+document.activeElement.tagName);targetRow().focus();return 'Enter opened '+targetTitle"
+  },
+  {
+    "keys": [
+      "Tab",
+      "Enter"
+    ],
+    "js": "expect($('[role=menu]'),'Options failed');return 'Keyboard chat options OK'"
+  },
+  {
+    "keys": [
+      "Escape"
+    ],
+    "js": "chats().find(b=>b.innerText.startsWith('Add a pricing')).click();await sl(800);return layout()"
+  },
+  {
+    "size": [
+      1400,
+      900
+    ],
+    "theme": "dark",
+    "wait": 600
+  },
+  {
+    "js": "for(let i=0;i<65&& !toggle()?.innerText.includes('Tasks complete'); i++) await sl(550);expect(toggle()?.innerText.includes('Tasks complete'),'No completion');if(toggle()?.ariaExpanded==='false')toggle().click();await sl(450);return layout()",
+    "shot": "complete-dark.png"
+  },
+  {
+    "size": [
+      1920,
+      1080
+    ],
+    "theme": "light",
+    "wait": 550
+  },
+  {
+    "js": "const done=tasks().find(t=>t.innerText.includes('Checkout endpoint'));expect(done,'Completed task disappeared');done.click();await sl(550);expect($('[data-network-strip]').innerText.includes('Evidence'),'No evidence');return layout()",
+    "shot": "evidence-light.png"
+  },
+  {
+    "keys": [
+      "Ctrl+B"
+    ],
+    "js": "expect($('[data-sidebar]').inert,'Hidden sidebar accepts focus');return 'Collapsed sidebar removed from tab order'"
+  },
+  {
+    "keys": [
+      "Ctrl+B"
+    ],
+    "js": "expect(!$('[data-sidebar]').inert,'Sidebar remained inert');return 'Sidebar restored'"
+  },
+  {
+    "size": [
+      960,
+      700
+    ],
+    "theme": "light",
+    "wait": 700
+  },
+  {
+    "js": "switcher().focus()"
+  },
+  {
+    "keys": [
+      "Enter"
+    ],
+    "js": "$$('[role=menuitem]').find(b=>b.innerText.startsWith('Team')).click();await sl(650);expect(S().view==='flow','View switching failed');switcher().focus();return 'Team selected'"
+  },
+  {
+    "keys": [
+      "Enter"
+    ],
+    "js": "$$('[role=menuitem]').find(b=>b.innerText==='Chat').click();await sl(650);expect(S().view==='chat','Chat not restored');return 'Chat restored'"
+  }
+]

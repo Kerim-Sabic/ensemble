@@ -5,6 +5,8 @@ import type { Account, AccountUsage, PermissionDecision, PermissionLevel, Questi
 /** One thing to hand an agent: a typed message, a task brief, or a teammate's note. */
 export interface TurnInput {
   text: string
+  /** Only a human request can opt in. Never recover this from conversation text. */
+  nativeVideoFor?: string
   images?: string[]
   /** Who is speaking. Agents treat a person and a teammate differently. */
   origin: { kind: 'human' } | { kind: 'peer'; name: string }
@@ -134,6 +136,8 @@ export interface RuntimeOptions {
   forkSession?: boolean
   /** Role and team briefing appended to the agent's own instructions. */
   direct?: boolean
+  /** JSON-only response to a self-contained prompt. */
+  jsonOnly?: boolean
   briefing: string
   /**
    * For a resumed conversation: false when the briefing has changed since it was last given

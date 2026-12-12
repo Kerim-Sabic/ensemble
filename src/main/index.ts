@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Attachment, HubEvent, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
+import type { Attachment, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
@@ -24,6 +24,7 @@ import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { Github } from './github'
 import { firstFolders, folderProbe, makeAppFolder } from './firstrun'
 import { guiPath, here, iconFile, loginShellPath, windowChrome } from './platform'
+import { startUpdateChecks } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
 import { operatorComputer, operatorEngine, operatorRunning, stopOperator } from './operator/runtime'
@@ -236,7 +237,7 @@ function createWindow(): void {
     icon: ICON,
     // Windows: our own title bar with Windows' buttons drawn over it (and Mica); macOS: the standard frame.
     ...windowChrome(process.platform, MICA, symbolColor()),
-    backgroundColor: MICA ? '#00000000' : dark ? '#151514' : '#F2F1EE',
+    backgroundColor: MICA ? '#00000000' : dark ? '#090B10' : '#F3F2EF',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
       sandbox: true,
@@ -343,7 +344,7 @@ function createWindow(): void {
  * the page, wait, save a screenshot) so the interface can be checked unattended.
  */
 async function runScript(w: BrowserWindow, file: string): Promise<void> {
-  const steps = readJson<{ js?: string; keys?: string[]; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
+  const steps = readJson<{ js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
   const outDir = path.dirname(file)
   // A step script can check that a key press did not close the window (Ctrl+W in the default menu).
@@ -353,6 +354,12 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
     try {
       if (s.size) w.setContentSize(s.size[0], s.size[1])
       if (s.theme) applyTheme(s.theme)
+      // Exercise an isolated page without granting the renderer access to its document.
+      if (DEMO && s.appClick) {
+        const frames = w.webContents.mainFrame.frames.filter(f => f.url.startsWith('ensemble-app://'))
+        if (frames.length !== 1) throw new Error('Expected one preview frame')
+        await frames[0].executeJavaScript(`document.querySelector(${JSON.stringify(s.appClick)}).click()`)
+      }
       if (s.keys) {
         // Real key presses, the way the keyboard sends them ("Ctrl+W", "Ctrl+Shift+Tab", "Escape"): they go
         // through the menu's accelerators and the page alike, which events made in the page do not.
@@ -416,6 +423,8 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
  * and it never holds the single-instance lock, so it cannot wake or block the real app.
  */
 function switchDemo(on: boolean): void {
+  if (updateStatus?.state === 'installing') return
+  updates?.stop()
   const args = process.argv.slice(1).filter((a) => a !== '--demo' && a !== '--hidden')
   app.relaunch({ args: on ? [...args, '--demo'] : args })
   quitting = true
@@ -455,7 +464,8 @@ function registerIpc(): void {
     })),
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
-    bootstrap: () => hub.bootstrap(),
+    bootstrap: () => ({ ...hub.bootstrap(), update: updateStatus }),
+    checkUpdates: () => updates?.check(),
     switchDemo: (on: boolean) => switchDemo(!!on),
     updateSettings: (patch: Partial<Settings>) => {
       if (patch.theme) applyTheme(patch.theme)
@@ -564,7 +574,10 @@ function registerIpc(): void {
     firstFolders: () => firstFolders(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
-    rewind: (chatId: string, accountId: string, turnId: string, apply: boolean) => hub.rewind(chatId, accountId, turnId, !!apply),
+    previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),
+    videoCapability: (id: string) => hub.videoCapability(id),
+    rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
+      hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
     listImages: () => hub.listImages(),
 
     screenWatch: (key: string, on: boolean, full?: boolean) => hub.screenWatch(String(key), !!on, !!full),
@@ -673,22 +686,7 @@ function registerIpc(): void {
       if (!img || img.isEmpty()) throw new Error('That picture cannot be copied.')
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })])
     },
-    installUpdate: () => {
-      // Only an update that passed this build's checks (startUpdates) may be installed.
-      if (!updateReady) {
-        note('update', 'restart refused: no checked update is ready')
-        return
-      }
-      quitting = true
-      // The next start knows this restart was the app's own, and picks up the work it cuts.
-      try {
-        hub?.markUpdateRestart()
-      } catch (e) {
-        note('update', e)
-      }
-      // Silent, and Ensemble opens again on the new version.
-      electronUpdater.autoUpdater.quitAndInstall(true, true)
-    },
+    installUpdate: () => updates?.install(),
     openExternal: async (url: string) => {
       if (/^https?:\/\//.test(url)) await shell.openExternal(url)
     },
@@ -736,58 +734,31 @@ function mimeOfMedia(p: string): string {
  * background and installed the next time Ensemble closes, so it never restarts in the middle
  * of the team's work; the window offers a restart for whoever wants it sooner.
  */
-let updateReady = false
+let updates: ReturnType<typeof startUpdateChecks> | undefined
+let updateStatus: UpdateStatus | undefined
 
 function startUpdates(): void {
-  if (!app.isPackaged || TESTING || DEMO || process.env.ENSEMBLE_NO_UPDATES === '1') return
-  // With a project key built in (release-key.ts), an update installs only once its signature checks out.
   const policy = updatePolicy(process.platform, UPDATE_PUBLIC_KEY, MAC_SELF_UPDATE)
-  note('update', policy.log)
-  if (!policy.run) return
-  const { autoUpdater } = electronUpdater
-  autoUpdater.autoDownload = true
-  autoUpdater.autoInstallOnAppQuit = !policy.verify
-  // A newer download replaces the file an earlier check passed, in the same place. From the moment it
-  // starts until it has passed its own check, nothing may install: not on quit, not on "restart to update".
-  // Each download gets a number: a check that ends after a newer download began speaks for a file that is gone.
-  let latest = 0
-  const hold = (): void => {
-    latest++
-    if (!policy.verify) return
-    updateReady = false
-    autoUpdater.autoInstallOnAppQuit = false
+  if (!app.isPackaged || TESTING || DEMO || process.env.ENSEMBLE_NO_UPDATES === '1' || !policy.run) {
+    updateStatus = { state: 'unavailable' }
+    send({ type: 'update', ...updateStatus })
+    return
   }
-  autoUpdater.on('update-available', (info) => {
-    hold()
-    send({ type: 'update', state: 'downloading', version: info.version })
+  note('update', policy.log)
+  updates = startUpdateChecks(electronUpdater.autoUpdater, {
+    prepareInstall: async () => {
+      await stopOperator()
+      if (operatorRunning()) throw new Error('Operator shutdown is still in progress')
+      hub.flushBeforeUpdate()
+    },
+    verify: policy.verify ? info => checkDownloaded(UPDATE_PUBLIC_KEY, info) : undefined,
+    log: error => note('update', error),
+    current: () => send({ type: 'toast', level: 'info', text: 'Ensemble ' + app.getVersion() + ' is up to date.' }),
+    show: status => {
+      updateStatus = status
+      send({ type: 'update', ...status })
+    },
   })
-  autoUpdater.on('update-downloaded', (info) => {
-    hold()
-    if (!policy.verify) {
-      updateReady = true
-      send({ type: 'update', state: 'ready', version: info.version })
-      return
-    }
-    const mine = latest
-    void checkDownloaded(UPDATE_PUBLIC_KEY, info).then((v) => {
-      if (mine !== latest) return
-      if (!v.ok) {
-        updateReady = false
-        note('update', `refused ${info.version}: ${v.why}`)
-        return
-      }
-      updateReady = true
-      autoUpdater.autoInstallOnAppQuit = true
-      // electron-updater sets up its install-on-quit when the download ends, and skipped it while
-      // that was off; set it up now that the file has been checked.
-      ;(autoUpdater as unknown as { addQuitHandler?: () => void }).addQuitHandler?.()
-      send({ type: 'update', state: 'ready', version: info.version })
-    })
-  })
-  autoUpdater.on('error', (e) => note('update', e))
-  const check = (): void => void autoUpdater.checkForUpdates().catch((e: unknown) => note('update', e))
-  setTimeout(check, 20_000)
-  setInterval(check, 4 * 3600e3)
 }
 
 function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {
@@ -807,6 +778,13 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
   app.quit()
 } else {
   app.on('second-instance', () => reveal())
+  if (!TESTING) {
+    note('lifecycle', { event: 'start', pid: process.pid, version: app.getVersion() })
+    app.on('quit', (_event, code) => note('lifecycle', { event: 'quit', pid: process.pid, code }))
+    app.on('child-process-gone', (_event, child) => {
+      if (child.reason !== 'clean-exit' && !quitting) note('child', { type: child.type, reason: child.reason, code: child.exitCode })
+    })
+  }
   ipcMain.on('frame-seen', (_e, key: string) => {
     unseen.delete(key)
     // A picture was held back while the last one was being drawn: send the current one now.
@@ -814,6 +792,11 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
   })
 
   app.on('before-quit', (event) => {
+    if (!quitting && !TESTING) note('lifecycle', { event: 'quitting', pid: process.pid })
+    try { hub?.flushBeforeUpdate() } catch (error) { note('shutdown', error) }
+    if (updateStatus?.state === 'installing') {
+      try { hub?.markUpdateRestart() } catch (error) { note('update', error) }
+    }
     quitting = true
     // The Operator's database is stopped cleanly before the app goes: no PostgreSQL is left behind.
     if (operatorRunning()) {
@@ -916,8 +899,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     createWindow()
     applyDesktop(hub.settings)
     hub.connectors.opener = (url) => void shell.openExternal(url)
-    await hub.start()
     startUpdates()
+    await hub.start()
 
     nativeTheme.on('updated', () => {
       if (!win || win.isDestroyed()) return
@@ -926,7 +909,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       } catch {
         /* overlay unsupported on this platform */
       }
-      if (!MICA) win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#151514' : '#F2F1EE')
+      if (!MICA) win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#090B10' : '#F3F2EF')
       send({ type: 'theme', dark: nativeTheme.shouldUseDarkColors })
     })
     win?.on('focus', () => win?.flashFrame(false))

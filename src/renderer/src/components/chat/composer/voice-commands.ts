@@ -21,8 +21,9 @@ const PHRASES: Record<VoiceCommand, string[]> = {
   send: ['send', 'send it', 'send that', 'send this', 'send message', 'send the message', 'send it now'],
   stop: ['stop', 'stop it', 'stop now', 'stop that'],
   'new-chat': ['new chat', 'start a new chat', 'open a new chat', 'start new chat', 'new conversation'],
-  'ultra-on': ['ultra on', 'turn ultra on', 'turn on ultra', 'ultra mode on', 'turn on ultra mode', 'turn ultra mode on', 'switch ultra on', 'switch on ultra'],
-  'ultra-off': ['ultra off', 'turn ultra off', 'turn off ultra', 'ultra mode off', 'turn off ultra mode', 'turn ultra mode off', 'switch ultra off', 'switch off ultra'],
+  // Max is the name people see; the Ultra phrases it had before still work.
+  'ultra-on': ['pin max', 'max on', 'turn max on', 'turn on max', 'max mode on', 'turn on max mode', 'switch max on', 'switch on max', 'ultra on', 'turn ultra on', 'turn on ultra', 'ultra mode on', 'turn on ultra mode', 'turn ultra mode on', 'switch ultra on', 'switch on ultra'],
+  'ultra-off': ['unpin max', 'max off', 'turn max off', 'turn off max', 'max mode off', 'turn off max mode', 'switch max off', 'switch off max', 'ultra off', 'turn ultra off', 'turn off ultra', 'ultra mode off', 'turn off ultra mode', 'turn ultra mode off', 'switch ultra off', 'switch off ultra'],
   goal: ['make this a goal', 'make it a goal', 'make that a goal', 'set this as a goal', 'set it as a goal', 'make this the goal'],
 }
 
@@ -153,8 +154,8 @@ export const COMMAND_WORDS: Record<VoiceCommand, string> = {
   send: 'Sent',
   stop: 'Stopped',
   'new-chat': 'New chat',
-  'ultra-on': 'Ultra on',
-  'ultra-off': 'Ultra off',
+  'ultra-on': 'Max pinned',
+  'ultra-off': 'Max unpinned',
   goal: 'Made it a goal',
 }
 

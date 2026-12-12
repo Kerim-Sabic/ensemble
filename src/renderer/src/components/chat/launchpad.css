@@ -1,0 +1,124 @@
+/* The new-chat screen (5.6): calm and quiet. One mark, one question, the message box, and everything
+   else one click away. Warm porcelain in light, obsidian in dark. Scoped to .launchpad.calm so it
+   overrides the older launchpad rules in styles/index.css without touching them. */
+
+.launchpad.calm {
+  --lp-bg: #fbfaf7;
+  --lp-glow: color-mix(in srgb, #ff9a6b 7%, transparent);
+  --lp-glow-2: color-mix(in srgb, #8f78ff 5%, transparent);
+  background:
+    radial-gradient(ellipse 46% 34% at 50% 30%, var(--lp-glow), transparent 70%),
+    radial-gradient(ellipse 38% 30% at 56% 40%, var(--lp-glow-2), transparent 70%),
+    var(--lp-bg);
+}
+.dark .launchpad.calm {
+  --lp-bg: #0a0b0e;
+  --lp-glow: color-mix(in srgb, #7e5eff 9%, transparent);
+  --lp-glow-2: color-mix(in srgb, #1bcbb8 5%, transparent);
+}
+.launchpad.calm::after { flex-grow: 1.6; }
+
+.launchpad.calm .welcome { padding: 0 28px 26px; }
+.overture-mark {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 22px;
+  user-select: none;
+  filter: drop-shadow(0 10px 24px rgba(40, 28, 90, 0.18));
+}
+.dark .overture-mark { filter: drop-shadow(0 10px 28px rgba(126, 94, 255, 0.22)); }
+.launchpad.calm .welcome h1 {
+  font-size: clamp(24px, 2.1vw, 31px);
+  font-weight: 560;
+  letter-spacing: -0.032em;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+/* The lead hint: one quiet line under the question, its choice a text button. */
+.lead-hint {
+  margin-top: 10px;
+  max-width: 660px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-align: center;
+  text-wrap: pretty;
+}
+.lead-hint b { font-weight: 550; color: var(--ink-2); }
+.lead-hint button {
+  margin-left: 6px;
+  font-weight: 550;
+  color: var(--action);
+  border-radius: 6px;
+  padding: 1px 4px;
+}
+.lead-hint button:hover { background: var(--hover); }
+.lead-hint button:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
+
+/* The message box: porcelain on porcelain, one hairline and a long soft shadow. */
+.launchpad.calm .composer:not([data-ultra]):not([data-dragging]) {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(24, 20, 12, 0.04), 0 22px 56px -28px rgba(36, 26, 12, 0.28);
+}
+.dark .launchpad.calm .composer:not([data-ultra]):not([data-dragging]) {
+  background: #121419;
+  box-shadow: 0 0 0 1px var(--line-2), 0 22px 60px -26px rgba(0, 0, 0, 0.8);
+}
+.launchpad.calm .composer-hints { display: none; }
+
+/* Under the box: where the work happens, and the ways to start, in one quiet row. */
+.launchpad.calm .shortcuts { padding-top: 10px; }
+.launchpad.calm .workspace-row { justify-content: space-between; gap: 8px; padding: 0 6px; }
+.lp-quiet {
+  display: inline-flex;
+  min-width: 0;
+  height: 30px;
+  align-items: center;
+  gap: 7px;
+  border-radius: 9px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+  transition: color 0.15s, background 0.15s;
+}
+.lp-quiet:hover, .lp-quiet[aria-expanded='true'], .lp-quiet[data-state='open'] { color: var(--ink); background: var(--hover); }
+.lp-quiet:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
+.lp-quiet b { font-weight: 550; color: var(--ink-2); }
+.lp-quiet svg { flex: none; }
+.lp-quiet[aria-expanded='true'] .lp-chev { transform: rotate(180deg); }
+
+/* The ways to start, when asked for: a calm list, not a row of buttons. */
+.lp-starters {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: 2px;
+  border-radius: 14px;
+  padding: 6px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.dark .lp-starters { background: #101216; }
+.lp-starters > button {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  border-radius: 10px;
+  padding: 9px 10px;
+  text-align: left;
+  transition: background 0.15s;
+}
+.lp-starters > button:hover { background: var(--hover); }
+.lp-starters > button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
+.lp-starters svg { margin-top: 2px; flex: none; color: var(--ink-3); }
+.lp-starters > button:hover svg { color: var(--action); }
+.lp-starters .t { display: block; font-size: 13px; font-weight: 520; color: var(--ink); }
+.lp-starters .d { display: block; margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+.lp-more { margin-top: 10px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+
+@media (max-height: 760px) {
+  .overture-mark { width: 40px; height: 40px; margin-bottom: 14px; }
+  .launchpad.calm .welcome { padding-bottom: 18px; }
+  .launchpad.calm:has(.lp-starters) .overture-mark { display: none; }
+}

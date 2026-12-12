@@ -2,12 +2,14 @@
 // colour along the top, and a live network of its agents at the top of the transcript.
 
 import './styles'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Maximize2 } from 'lucide-react'
 import { api, cn } from '@/lib/util'
-import { useStore, workingIn } from '@/store'
+import { agentKey, leadOf, useStore, workingIn } from '@/store'
 import { IconButton, Menu, MenuItem, MenuLabel, Tip } from '../ui'
+import { activityFor, ongoing, requestStart } from './activity'
+import { ActivityList } from './ActivityList'
 import { useNet } from './AgentNetwork'
 import { NeuralNetwork } from './neural/Neural'
 import { openNetwork } from './neural/NetworkView'
@@ -36,7 +38,7 @@ export function UltraGlyph({ size = 14, className }: { size?: number; className?
 
 /** The word "Ultra" in its colours. */
 export function UltraWord({ className }: { className?: string }) {
-  return <span className={cn('ux-ultra-text font-semibold tracking-[-0.005em]', className)}>Ultra</span>
+  return <span className={cn('ux-ultra-text font-semibold tracking-[-0.005em]', className)}>Max</span>
 }
 
 /** In the chat's header while Ultra is on. One click away from turning it off. */
@@ -47,21 +49,21 @@ export function UltraMark({ chatId }: { chatId: string }) {
       align="end"
       width={260}
       trigger={
-        <button aria-label="Ultra is on" className="ux-ultra-pill no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-full pr-2.5 pl-2 text-[12px] transition-opacity hover:opacity-85">
+        <button aria-label="Max is pinned" className="ux-ultra-pill no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-full pr-2.5 pl-2 text-[12px] transition-opacity hover:opacity-85">
           <UltraGlyph size={13} />
           <UltraWord />
         </button>
       }
     >
-      <MenuLabel>Ultra is on in this chat</MenuLabel>
-      <div className="px-2.5 pb-1.5 text-[11.5px] leading-snug text-ink-3">The strongest models at full effort, cross-checked. Uses allowance very fast.</div>
+      <MenuLabel>Max is pinned for this chat</MenuLabel>
+      <div className="px-2.5 pb-1.5 text-[11.5px] leading-snug text-ink-3">Uses the strongest available models and more allowance.</div>
       <MenuItem
         hint="New messages go back to the usual way of working"
         onSelect={() => {
           if (typeof api.setUltra === 'function') void run(api.setUltra(chatId, false))
         }}
       >
-        Turn Ultra off
+        Unpin Max
       </MenuItem>
     </Menu>
   )
@@ -70,48 +72,57 @@ export function UltraMark({ chatId }: { chatId: string }) {
 const OPEN_KEY = 'ensemble.network.open'
 
 /**
- * Whether the network strip is up in this chat: always in Ultra, and otherwise once more than
- * three agents are at work. It stays up until the work has been quiet for a few seconds, so it
+ * Whether the network strip is up in this chat: while Max is pinned or work is shared. It stays up until the work has been quiet for a few seconds, so it
  * does not jump in and out as agents start and finish, and the transcript under it holds still.
  */
 export function useStripShown(chatId: string | null | undefined): boolean {
   const ultra = useStore((s) => !!chatId && !!s.chats.find((c) => c.id === chatId)?.ultra)
   const many = useStore((s) => !!chatId && s.accounts.filter((a) => a.enabled).length + (s.chats.find((c) => c.id === chatId)?.agents?.length ?? 0) > 1)
   const busy = useStore((s) => workingIn(s, chatId))
+  const assigned = useStore(s => !!chatId && !!s.tasks[chatId]?.some(ongoing))
   const [held, setHeld] = useState(false)
+  useEffect(() => setHeld(false), [chatId])
   useEffect(() => {
-    if (busy > 3) {
+    if (assigned || busy > 1) {
       setHeld(true)
       return
     }
     if (!held || busy > 0) return
     const t = setTimeout(() => setHeld(false), 4000)
     return () => clearTimeout(t)
-  }, [busy, held])
-  useEffect(() => setHeld(false), [chatId])
-  return many && (ultra || busy > 3 || held)
+  }, [assigned, busy, held, chatId])
+
+  return many && (ultra || assigned || busy > 1 || held)
 }
 
 /**
- * At the top of a chat while Ultra is on, or while more than three agents are at work: one line
- * with how many are working and a thumbnail of the network. A click opens the full network
- * (about 120 px in all); another folds it back to the line.
+ * At the top of a chat one line summarizes shared work. Expand it for the individual
+ * assignments, their evidence and the interactive network.
  */
 export function NetworkStrip({ chatId, onOpen, off }: { chatId: string; onOpen?(id: string): void; /** Hidden while the brain view stands in for it. */ off?: boolean }) {
   rendered('NetworkStrip')
   const ultra = useStore((s) => !!s.chats.find((c) => c.id === chatId)?.ultra)
-  const { net, busy, tasks, finished } = useNet(chatId)
+  const { net, busy, tasks, leadId } = useNet(chatId)
+  const since = useStore(s => {
+    const lead = leadOf(s, chatId)
+    return lead && requestStart(s.items[agentKey(chatId, lead.id)])
+  })
+  const work = useMemo(() => activityFor(tasks, since), [tasks, since])
   const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) === '1')
-  const show = useStripShown(chatId) && net.nodes.length > 1 && !off
-  const done = tasks.filter((t) => t.status === 'done').length
+  const active = useStripShown(chatId)
+  const show = (active || work.count > 0) && net.nodes.length > 1 && !off
   const toggle = (): void => {
     setOpen((o) => {
       localStorage.setItem(OPEN_KEY, o ? '0' : '1')
       return !o
     })
   }
-  const n = net.nodes.length
   const bg = ultra ? 'var(--surface)' : 'var(--surface-2)'
+  const finishing = work.count && work.done === work.count && leadId && busy.has(leadId)
+  const label = finishing ? 'Lead still working'
+    : open && work.issues ? 'Needs attention'
+    : open && work.working ? `Task progress · ${work.working} working`
+    : work.headline || 'Team activity'
   return (
     <AnimatePresence initial={false}>
       {show && (
@@ -123,33 +134,19 @@ export function NetworkStrip({ chatId, onOpen, off }: { chatId: string; onOpen?(
           className="mx-auto w-full max-w-[780px] overflow-hidden px-7"
         >
           <div className={cn('mt-1 mb-2 rounded-[12px]', ultra ? 'ux-ultra-frame' : 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]')} data-network-strip>
-            <div className="flex h-9 w-full items-center pr-1.5">
-            <button onClick={toggle} aria-expanded={open} className="flex h-full min-w-0 flex-1 items-center gap-2 pr-1 pl-3 text-left text-[12px] text-ink-3">
-              {ultra && <UltraGlyph size={13} />}
-              {ultra && <UltraWord className="text-[12px]" />}
-              <span className="tabular min-w-0 flex-1 truncate">
-                {ultra && <span className="text-ink-4">· </span>}
-                <span className="text-ink-2">{n} agents</span>
-                {finished > 0 && (
-                  <Tip label={`${finished} more did their part and were sent home`} side="bottom">
-                    <span> · {finished} finished</span>
-                  </Tip>
-                )}
-                {busy.size > 0 && (
-                  <>
-                    <span className="text-ink-4"> · </span>
-                    <span className="font-medium text-ink">{busy.size} working</span>
-                  </>
-                )}
-                {tasks.length > 0 && (
-                  <>
-                    <span className="text-ink-4"> · </span>
-                    {done} of {tasks.length} tasks done
-                  </>
-                )}
+            <div className="flex min-h-10 w-full items-center pr-1.5">
+            <button onClick={toggle} aria-expanded={open} className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-[10px] py-1.5 pr-1 pl-3 text-left text-[12px] text-ink-3 hover:bg-hover">
+              <UltraGlyph size={15} />
+              <span title={label} className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-snug font-medium text-ink [overflow-wrap:anywhere]">{label}</span>
+              {work.count > 0 && (
+                <span aria-hidden className="h-1.5 w-[11%] shrink-0 overflow-hidden rounded-full bg-active">
+                  <span className={cn('block h-full rounded-full motion-safe:transition-[width]', work.done === work.count ? 'bg-ok' : 'bg-link')} style={{ width: `${100 * work.done / work.count}%` }} />
+                </span>
+              )}
+              <span className={cn('tabular max-w-[47%] text-right leading-snug', work.issues > 0 ? 'text-warn' : 'text-ink-2')} role="status">
+                {work.summary || (busy.size ? busy.size + ' working' : net.nodes.length + ' in chat')}
               </span>
-              {!open && <NeuralNetwork chatId={chatId} variant="mini" height={26} bg={bg} className="!w-[132px] shrink-0 max-[1000px]:!w-[96px]" />}
-              <Tip label={open ? 'Fold the network' : 'Show the network'} side="left">
+              <Tip label={open ? 'Hide activity' : 'Show activity'} side="left">
                 <ChevronDown className={cn('size-3.5 shrink-0 transition-transform duration-200', open && 'rotate-180')} />
               </Tip>
             </button>
@@ -166,7 +163,8 @@ export function NetworkStrip({ chatId, onOpen, off }: { chatId: string; onOpen?(
                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                   className="overflow-hidden"
                 >
-                  <NeuralNetwork chatId={chatId} variant="strip" height={84} bg={bg} onOpen={onOpen} className="-mt-1" />
+                  {work.count > 0 && <ActivityList tasks={work.visible} onOpen={onOpen} />}
+                  {!work.count && <NeuralNetwork chatId={chatId} variant="strip" height={84} bg={bg} onOpen={onOpen} className="-mt-1" />}
                 </motion.div>
               )}
             </AnimatePresence>

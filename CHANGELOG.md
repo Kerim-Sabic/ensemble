@@ -2,6 +2,16 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.6.0 (2026-12-12)
+
+- **Auto, Direct and Max.** Let Auto organize the work, use Direct for one model, or choose Max for more independent attempts and checks. Find the other options in More ways.
+- **Persistent reasoning.** On a supporting ChatGPT model, open the model menu and select Persistent reasoning. It can take longer and use more allowance. Your preference returns when you switch back to a supported model.
+- **Video review.** Attach an MP4 or WebM and opt in to native review for that message on supported accounts. OpenAI may receive the video and audio. The agent is instructed to use only the clips you select.
+- **Project memory and history.** Search what the team learned, retire outdated notes, and compare saved versions before restoring files.
+- **Deliverables.** Open Deliverables from the chat menu or command palette. Preview self-contained HTML pages at desktop and phone widths, plus Markdown and text.
+- **Clearer progress and recovery.** Follow the work on smaller screens, see when checks failed or became outdated, and resume interrupted requests.
+- **Updates.** Check for updates manually, see download progress and retry failed checks. A release waits for all Windows and Mac installers to pass verification.
+
 ## 5.5.0 (2026-12-12)
 
 - **Direct mode.** Pick Direct in the message menu or type `/direct` to work with your selected model for one full task without handing work off. The next message returns to your usual mode.

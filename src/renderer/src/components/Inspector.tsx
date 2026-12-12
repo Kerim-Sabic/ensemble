@@ -19,6 +19,8 @@ import { groupAgents } from './ultra/groups'
 import { GroupRow, usePhases } from './ultra/Team'
 import { began, Done, rendered } from '@/lib/perf'
 import { useLazyStore } from '@/lib/lazy'
+import { deliverables, type Deliverable } from './deliverables'
+import { DeliverablesList } from './DeliverablesList'
 
 const EMPTY: Item[] = []
 const NO_TASKS: Task[] = []
@@ -549,13 +551,15 @@ export function FileRow({ file, who, onOpen, active }: { file: { path: string; s
   )
 }
 
-function ChangesSection({ chatId }: { chatId: string }) {
-  const team = useTeam()
+/**
+ * What the chat made, organised (DeliverablesList): with git, its list of changes is the truth and the
+ * agents' writes add when and who; without git, what the agents wrote is the list.
+ */
+export function ChangesSection({ chatId }: { chatId: string }) {
+  const team = useTeam(true)
   const changes = useStore((s) => s.changes[chatId])
   const cwd = useStore((s) => s.chats.find((c) => c.id === chatId)?.cwd || '')
   const refresh = useStore((s) => s.refreshChanges)
-  const setModal = useStore((s) => s.setModal)
-  const [all, setAll] = useState(false)
   // Recomputed when a transcript grows or an agent changes phase, not on every streamed word.
   const sig = useLazyStore((s) => team.map((a) => `${s.items[agentKey(chatId, a.id)]?.length || 0}${s.agents[agentKey(chatId, a.id)]?.phase || ''}`).join('|'), `${chatId}|${team.map((a) => a.id).join()}`)
   const touched = useMemo(() => {
@@ -563,41 +567,21 @@ function ChangesSection({ chatId }: { chatId: string }) {
     return team.map((a) => ({ account: a, files: touchedFiles(st.items[agentKey(chatId, a.id)] || EMPTY) })).filter((x) => x.files.length)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig, chatId, team])
-
-  const whoTouched = (rel: string): Account[] => touched.filter((t) => t.files.some((f) => samePath(f.path, rel))).map((t) => t.account)
-
-  let rows: ReactNode[] = []
-  let count = 0
-  if (changes?.repo) {
-    count = changes.files.length
-    rows = (all ? changes.files : changes.files.slice(0, 12)).map((f) => (
-      <FileRow key={f.path} file={f} who={whoTouched(f.path)} onOpen={() => setModal({ kind: 'diff', chatId, path: f.path })} />
-    ))
-  } else {
-    // Not a git folder: list what the agents said they changed.
-    const seen = new Map<string, { path: string; who: Account[]; ts: number }>()
-    for (const t of touched) {
-      for (const f of t.files) {
-        const k = f.path.toLowerCase()
-        const e = seen.get(k) || { path: f.path, who: [], ts: 0 }
-        e.who.push(t.account)
-        e.ts = Math.max(e.ts, f.ts)
-        seen.set(k, e)
-      }
-    }
-    const list = [...seen.values()].sort((a, b) => b.ts - a.ts)
-    count = list.length
-    const base = cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    rows = (all ? list : list.slice(0, 12)).map((f) => {
-      const p = f.path.replace(/\\/g, '/')
-      const rel = base && p.toLowerCase().startsWith(`${base}/`) ? p.slice(base.length + 1) : p
-      return <FileRow key={f.path} file={{ path: rel }} who={f.who} onOpen={() => void api.openPath(f.path)} />
-    })
-  }
+  const list = useMemo(
+    () => deliverables({ base: changes?.root || cwd, changed: changes?.repo ? changes.files : undefined, touched: touched.flatMap((t) => t.files) }),
+    [cwd, changes, touched],
+  )
+  const whoOf = (d: Deliverable): Account[] => touched.filter((t) => t.files.some((f) => samePath(f.path, d.path))).map((t) => t.account)
+  const checking = changes === undefined && list.length === 0
 
   return (
     <Section
-      title="Changes"
+      title={
+        <span className="flex items-center gap-1.5">
+          Deliverables
+          {list.length > 0 && <span className="tabular font-normal text-ink-3">{list.length}</span>}
+        </span>
+      }
       right={
         <span className="flex items-center gap-1">
           {changes?.branch && (
@@ -614,17 +598,14 @@ function ChangesSection({ chatId }: { chatId: string }) {
         </span>
       }
     >
-      {count === 0 ? (
-        <p className="py-1 text-[12px] leading-relaxed text-ink-3">{changes?.repo ? 'Nothing has changed since the last commit.' : 'Files the team creates or edits will be listed here.'}</p>
+      {checking ? (
+        <p className="flex items-center gap-2 py-1 text-[12px] text-ink-3">
+          <Spinner className="size-3" /> Looking at what changed in the folder…
+        </p>
+      ) : list.length === 0 ? (
+        <p className="py-1 text-[12px] leading-relaxed text-ink-3">{changes?.repo ? 'Nothing has changed since the last commit.' : 'Pages, documents, data and code the team makes will be listed here, ready to open.'}</p>
       ) : (
-        <>
-          <div className="-mx-2 space-y-px">{rows}</div>
-          {count > 12 && (
-            <button onClick={() => setAll((a) => !a)} className="mt-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
-              {all ? 'Show fewer' : `Show all ${count}`}
-            </button>
-          )}
-        </>
+        <DeliverablesList list={list} chatId={chatId} whoOf={whoOf} />
       )}
     </Section>
   )

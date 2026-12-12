@@ -379,7 +379,7 @@ export function RoomsDialogs() {
 }
 
 /** In the title bar of a chat that is in a shared project: who it is shared with, and whether it is connected. Opens the dialog. */
-export function SharedBadge({ chat }: { chat: { id: string; shared?: ChatShared } }) {
+export function SharedBadge({ chat, compact }: { chat: { id: string; shared?: ChatShared }; compact?: boolean }) {
   const s = chat.shared
   if (!s) return null
   const who = s.people.length ? s.people.join(', ') : s.role === 'host' ? 'nobody has joined yet' : ''
@@ -387,7 +387,7 @@ export function SharedBadge({ chat }: { chat: { id: string; shared?: ChatShared 
     <Tip label={s.connected ? `Shared project "${s.name}"${who ? `, with ${who}` : ''}` : s.role === 'host' ? 'Shared, but nobody can reach this computer right now' : 'Shared project: not connected right now. Ensemble keeps trying.'}>
       <button onClick={() => openShare(chat.id)} className={cn('no-drag flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover', s.connected ? 'text-ink-2' : 'text-warn')}>
         {s.connected ? <Users className="size-3 text-ink-3" /> : <WifiOff className="size-3" />}
-        <span className="max-w-[180px] truncate">{s.connected ? `Shared${s.people.length ? ` with ${s.people.join(', ')}` : ''}` : 'Shared, not connected'}</span>
+        <span className={compact ? 'sr-only' : 'max-w-[180px] truncate'}>{s.connected ? `Shared${s.people.length ? ` with ${s.people.join(', ')}` : ''}` : 'Shared, not connected'}</span>
       </button>
     </Tip>
   )

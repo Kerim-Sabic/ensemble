@@ -1,4 +1,6 @@
+import { useMeasured } from './ultra/fit'
 import { useState } from 'react'
+import { Files, History } from 'lucide-react'
 import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
 import { useStore, useTeam, workingIn, type View } from '@/store'
 import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
@@ -31,6 +33,20 @@ export function TitleBar() {
   const teamSize = useTeam().length
   const [renaming, setRenaming] = useState(false)
 
+  // Base the layout on the space left after the sidebar and window controls.
+  const [measure, width] = useMeasured<HTMLElement>()
+  const room = width - (collapsed ? 70 : 0) - (chat?.shared ? 65 : 0)
+  const compact = room < 970
+  const narrow = room < 820
+  const views = [
+    { value: 'chat', label: 'Chat' },
+    { value: 'flow', label: 'Team', badge: agentCount ? teamSize : undefined },
+    { value: 'team', label: 'Side by side' },
+    ...(hands || operatorHere ? [{ value: 'live' as const, label: 'Live' }] : []),
+  ] satisfies { value: View; label: string; badge?: number }[]
+  const currentView = views.find(v => v.value === view)?.label
+  const liveDot = onScreen > 0 && <span className="size-1.5 animate-pulse-soft rounded-full bg-bad" aria-label="Screen active" />
+
   const permission = chat?.permission || defaultPermission
   const setPermission = (p: typeof permission): void => {
     if (chat) void run(api.updateChat(chat.id, { permission: p }))
@@ -41,7 +57,7 @@ export function TitleBar() {
     <>
     <DemoBar />
     <RoomsDialogs />
-    <header className="drag flex h-11 shrink-0 items-center gap-2 pr-[146px] pl-2">
+    <header ref={measure} className="drag flex h-11 shrink-0 items-center gap-2 pr-[146px] pl-2">
       {collapsed && (
         <div className="flex items-center gap-0.5">
           <IconButton label="Show sidebar" kbd="Ctrl B" onClick={() => void api.updateSettings({ sidebarCollapsed: false })}>
@@ -54,8 +70,8 @@ export function TitleBar() {
       )}
 
       <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5">
-        {view === 'memory' || view === 'library' || view === 'now' ? (
-          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : 'Mission control'}</span>
+        {view === 'memory' || view === 'library' || view === 'now' || view === 'inbox' ? (
+          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : view === 'inbox' ? 'Inbox' : 'Mission control'}</span>
         ) : chat ? (
           <>
             {renaming ? (
@@ -71,21 +87,21 @@ export function TitleBar() {
                   if (e.key === 'Enter') e.currentTarget.blur()
                   if (e.key === 'Escape') setRenaming(false)
                 }}
-                className="no-drag selectable h-7 w-[280px] max-w-full rounded-[7px] bg-surface px-2 text-[13px] font-semibold shadow-[0_0_0_1.5px_var(--link)] outline-none"
+                aria-label="Rename chat" className="no-drag selectable h-7 min-w-0 flex-1 rounded-[7px] bg-surface px-2 text-[13px] font-semibold shadow-[0_0_0_1.5px_var(--link)] outline-none"
               />
             ) : (
-              <Tip label="Rename">
-                <button onClick={() => setRenaming(true)} className="no-drag max-w-[38%] truncate rounded-[7px] px-1.5 py-1 text-[13px] font-semibold hover:bg-hover">
+              <Tip label={<span className="[overflow-wrap:anywhere]">{chat.title}<span className="mt-0.5 block opacity-75">Click to rename</span></span>}>
+                <button data-chat-title aria-label={`Rename chat, ${chat.title}`} onClick={() => setRenaming(true)} className="no-drag min-w-0 truncate rounded-[7px] px-1.5 py-1 text-[13px] font-semibold hover:bg-hover">
                   {chat.title}
                 </button>
               </Tip>
             )}
-            <SharedBadge chat={chat} />
+            <SharedBadge chat={chat} compact={compact} />
             <Menu
               trigger={
-                <button className="no-drag flex h-7 min-w-0 items-center gap-1.5 rounded-[7px] px-1.5 text-[12.5px] text-ink-2 hover:bg-hover hover:text-ink">
+                <button aria-label={`Working folder, ${folderLabel(chat.cwd, home)}`} title={folderLabel(chat.cwd, home)} className="no-drag flex h-7 max-w-[28%] shrink-0 items-center gap-1.5 rounded-[7px] px-1.5 text-[12.5px] text-ink-2 hover:bg-hover hover:text-ink">
                   <FolderOpen className="size-3.5 shrink-0" />
-                  <span className="truncate">{folderLabel(chat.cwd, home)}</span>
+                  {!narrow && (compact || room > 1160 || chat.title.length < 55) && <span className="truncate">{folderLabel(chat.cwd, home)}</span>}
                 </button>
               }
               width={260}
@@ -127,6 +143,12 @@ export function TitleBar() {
               >
                 Save as a document…
               </MenuItem>
+              <MenuItem icon={<Files className="size-3.5" />} onSelect={() => setModal({ kind: 'deliverables', chatId: chat.id })}>
+                Deliverables
+              </MenuItem>
+              <MenuItem icon={<History className="size-3.5" />} onSelect={() => setModal({ kind: 'history', chatId: chat.id })}>
+                Time machine
+              </MenuItem>
               <MenuItem icon={<Link2 className="size-3.5" />} onSelect={() => openShare(chat.id)}>
                 {chat.shared ? 'Shared project…' : 'Share this project…'}
               </MenuItem>
@@ -156,39 +178,37 @@ export function TitleBar() {
       {chat && inChat && working >= 1 && (
         <Tip label={working === 1 ? 'Stop the work in this chat' : `Stop all ${working} at work in this chat`}>
           <button
+            aria-label="Stop all work in this chat"
             onClick={() => void run(api.stop(chat.id))}
             className="no-drag flex h-7 animate-fade-in items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
           >
             <Square className="size-2.5 fill-current" strokeWidth={0} />
-            Stop all
+            {!narrow && 'Stop all'}
           </button>
         </Tip>
       )}
 
-      {chat && inChat && (
+      {chat && inChat && (compact ? (
+        <Menu align="end" trigger={
+          <button data-view-menu aria-label={`Switch view, ${currentView}`}
+            className="no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-hover px-2.5 text-[12.5px] font-medium hover:bg-active">
+            {liveDot}{currentView}<ChevronDown className="size-3 text-ink-3" />
+          </button>
+        }>
+          <MenuLabel>Conversation views</MenuLabel>
+          {views.map(v => (
+            <MenuItem key={v.value} checked={v.value === view} onSelect={() => setView(v.value)}>
+              {v.label}{v.value === 'flow' && agentCount > 0 ? ` (${teamSize})` : ''}
+            </MenuItem>
+          ))}
+        </Menu>
+      ) : (
         <Segmented<View>
           value={view}
           onChange={setView}
-          options={[
-            { value: 'chat', label: 'Chat' },
-            { value: 'flow', label: 'Team', badge: agentCount ? teamSize : undefined },
-            { value: 'team', label: 'Side by side' },
-            ...(hands || operatorHere
-              ? [
-                  {
-                    value: 'live' as View,
-                    label: (
-                      <>
-                        {onScreen > 0 && <span className="size-1.5 animate-pulse-soft rounded-full bg-bad" />}
-                        Live
-                      </>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
+          options={views.map(v => v.value === 'live' ? { ...v, label: <>{liveDot}Live</> } : v)}
         />
-      )}
+      ))}
 
       {inChat && (
         <Menu

@@ -21,7 +21,7 @@ export interface Extras {
   maxRuns: number | null
   /** The "make this a goal / loop" offer was turned down for this draft. */
   nudgeOff: boolean
-  /** Ultra picked on the new-chat screen, before there is a chat to keep it. */
+  /** Max pinned on the new-chat screen (the chat's Ultra switch), before there is a chat to keep it. */
   ultra: boolean
 }
 
@@ -72,7 +72,7 @@ export function loopOf(x: Extras): Partial<LoopInput> {
   return { every: x.every, until: x.until.trim() || undefined, maxRuns: x.maxRuns }
 }
 
-/** Go crazy only goes out while the chat's Ultra is on. */
+/** Go crazy only goes out while Max is pinned for the chat (its Ultra switch). */
 export const gocrazyAllowed = (ultra: boolean | undefined): boolean => !!ultra
 
 // ───────────── reading what was typed ─────────────
@@ -97,7 +97,7 @@ const GOAL_ACTION: Record<string, { label: string; hint: string }> = {
   more: { label: 'More rounds for the goal', hint: 'Another batch of rounds, and it carries on' },
 }
 
-/** What a typed command will do, in a few words, before it is sent. `ultra`: the chat's Ultra is on. */
+/** What a typed command will do, in a few words, before it is sent. `ultra`: Max is pinned for the chat. */
 export function previewOf(cmd: AppCommand | null, ultra = false): Preview | null {
   if (!cmd) return null
   switch (cmd.kind) {
@@ -118,8 +118,8 @@ export function previewOf(cmd: AppCommand | null, ultra = false): Preview | null
     case 'loop-stop':
       return { tone: 'stop', label: 'Stops the loops', hint: 'Every loop in this chat ends' }
     case 'mode':
-      // Go crazy only goes out while the chat's Ultra is on: say so before, not after.
-      if (cmd.mode === 'gocrazy' && !gocrazyAllowed(ultra)) return { tone: 'stop', label: 'Needs Ultra on', hint: GOCRAZY_NEEDS_ULTRA, mode: cmd.mode, incomplete: true }
+      // Go crazy only goes out while Max is pinned: say so before, not after.
+      if (cmd.mode === 'gocrazy' && !gocrazyAllowed(ultra)) return { tone: 'stop', label: 'Needs Max pinned', hint: GOCRAZY_NEEDS_ULTRA, mode: cmd.mode, incomplete: true }
       return { tone: 'mode', label: MODE_INFO[cmd.mode].label, hint: MODE_INFO[cmd.mode].hint, mode: cmd.mode }
     case 'github':
       return cmd.ok
@@ -129,10 +129,10 @@ export function previewOf(cmd: AppCommand | null, ultra = false): Preview | null
       return { tone: 'mode', label: 'New watch', hint: cmd.text ? 'Opens a new watch with this filled in' : 'Opens a new watch' }
     case 'ultra': {
       const on = cmd.on ?? !ultra
-      if (on === ultra) return { tone: 'stop', label: on ? 'Ultra is already on' : 'Ultra is already off', hint: 'Sending this changes nothing', mode: 'ultra' }
+      if (on === ultra) return { tone: 'stop', label: on ? 'Max is already pinned' : 'Max is not pinned', hint: 'Sending this changes nothing', mode: 'ultra' }
       return on
-        ? { tone: 'mode', label: 'Turns Ultra on', hint: 'Every message in this chat goes to the strongest models at full effort until you turn it off', mode: 'ultra' }
-        : { tone: 'stop', label: 'Turns Ultra off', hint: 'Messages go back to the usual way of working', mode: 'ultra' }
+        ? { tone: 'mode', label: 'Pins Max', hint: 'Every message in this chat goes to the strongest models at full effort until you unpin it', mode: 'ultra' }
+        : { tone: 'stop', label: 'Unpins Max', hint: 'Messages go back to the usual way of working', mode: 'ultra' }
     }
   }
   return null

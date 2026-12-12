@@ -57,6 +57,7 @@ export const baseOf = (a: Pick<Account, 'id' | 'spawned'>): string => a.spawned?
 
 export interface ModelOption {
   value: string
+  inputModalities?: string[]
   label: string
   description?: string
   efforts?: string[]
@@ -483,6 +484,8 @@ export interface AgentState {
 }
 
 export interface Attachment {
+  /** Explicit per-message permission for native video review on this account. */
+  nativeVideoFor?: string
   path: string
   name: string
   kind: 'image' | 'file'
@@ -502,7 +505,7 @@ interface ItemBase {
 
 export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent. */
-  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; attachments?: Attachment[]; queued?: boolean; withdrawn?: boolean; steered?: boolean })
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -626,6 +629,8 @@ export type Item =
       usage?: TurnUsage
       /** Present when the turn changed files and they can be put back. */
       checkpoint?: string
+      /** Queued messages can appear before a preceding turn's closing row. */
+      inputIds?: string[]
       /** The model the reply ran on. */
       model?: string
       undone?: boolean
@@ -831,14 +836,19 @@ export interface ChangedFile {
 }
 
 /** What is different on disk in a chat's folder, when it is a git repository. */
+export type FilePreview = { text: string; format: 'markdown' | 'text' | 'html' } | { error: string }
+
 export interface FolderChanges {
   repo: boolean
+  root?: string
   branch?: string
   files: ChangedFile[]
 }
 
 export interface RewindPreview {
   ok: boolean
+  /** Single-use confirmation bound to this file list and the current disk versions. */
+  previewId?: string
   error?: string
   files: string[]
   added: number
@@ -976,7 +986,18 @@ export interface SearchHit {
   ts: number
 }
 
+export type UpdateStatus =
+  | { state: 'checking'; manual: boolean }
+  | { state: 'current' | 'unavailable' }
+  | { state: 'retry'; reason: UpdateFailure; minutes: number; background?: boolean }
+  | { state: 'failed'; reason: UpdateFailure; background?: boolean }
+  | { state: 'downloading'; version: string; percent?: number }
+  | { state: 'verifying' | 'ready' | 'installing'; version: string }
+
+export type UpdateFailure = 'check' | 'download' | 'verification' | 'install'
+
 export interface Bootstrap {
+  update?: UpdateStatus
   settings: Settings
   accounts: Account[]
   statuses: AccountStatus[]
@@ -1051,7 +1072,7 @@ export type HubEvent =
   | { type: 'screen-closed'; chatId: string; accountId: string; kind: ScreenKind }
   | { type: 'vault'; vault: VaultInfo | null }
   /** A new version is on its way, or downloaded and ready to install. */
-  | { type: 'update'; state: 'downloading' | 'ready'; version: string }
+  | ({ type: 'update' } & UpdateStatus)
   /** Progress of installing Claude Code from the first-run screen. */
   | { type: 'setup'; stage: 'download' | 'install' | 'done' | 'failed'; pct?: number; message?: string }
   /** Connectors changed in the background (a sign-in renewed or ran out): the window re-reads them. */
@@ -1257,8 +1278,10 @@ export interface EnsembleApi extends OperatorBridge {
   /** First run: makes the app's own folder (Documents\Ensemble) and returns its path. */
   makeFirstFolder(): Promise<string>
   fileDiff(id: string, path: string): Promise<string>
+  previewDeliverable(id: string, path: string): Promise<FilePreview>
+  videoCapability(accountId: string): Promise<'ready' | 'unavailable' | 'unknown'>
   /** Puts files back to how they were before a reply. `apply: false` only previews. */
-  rewind(chatId: string, accountId: string, turnId: string, apply: boolean): Promise<RewindPreview>
+  rewind(chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string): Promise<RewindPreview>
   listImages(): Promise<LibraryImage[]>
 
   /** Ask for (or stop asking for) pictures of a screen while it is on show. `full` is every frame; otherwise an occasional one. */
@@ -1432,6 +1455,7 @@ export interface EnsembleApi extends OperatorBridge {
   skillRestore(name: string, n: number): Promise<boolean>
   skillProblems(): Promise<string[]>
 
+  checkUpdates(): Promise<void>
   /** Restarts Ensemble on the downloaded version. */
   installUpdate(): Promise<void>
   pickFolder(): Promise<string | null>

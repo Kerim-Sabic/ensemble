@@ -113,6 +113,11 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
   )
 }
 
+/** A file preview cannot propose a message or change its container. */
+export function PagePreview({ html, onNote }: { html: string; onNote(text: string): void }) {
+  return <Frame html={html} title="Page preview" height={400} fixedHeight fill onPropose={() => {}} onError={onNote} onNote={onNote} />
+}
+
 /** How wide a mini app may grow past the text column, when the pane has the room. */
 const WIDE = 960
 

@@ -9,7 +9,8 @@ declare global {
   }
 }
 
-export const api = window.ensemble
+// Outside the window (the checks run these helpers in Node) there is no bridge; nothing there calls it.
+export const api = (typeof window === 'undefined' ? undefined : window.ensemble) as EnsembleApi
 
 export const cn = (...v: ClassValue[]): string => clsx(v)
 
@@ -84,7 +85,7 @@ export function dayBucket(ts: number): string {
 export const PERMISSIONS: { value: PermissionLevel; label: string; hint: string }[] = [
   { value: 'ask', label: 'Ask first', hint: 'Agents check with you before changing files or running commands.' },
   { value: 'edits', label: 'Edit freely', hint: 'File edits go ahead. Commands still need your OK.' },
-  { value: 'auto', label: 'Auto', hint: 'Safe actions go ahead. Risky ones are checked with you.' },
+  { value: 'auto', label: 'Ask if risky', hint: 'Safe actions go ahead. Risky ones are checked with you.' },
   { value: 'full', label: 'Full access', hint: 'Nothing waits for you. Steps that go beyond what you asked are checked by a second model and logged.' },
 ]
 
@@ -108,11 +109,41 @@ export function siteOf(url?: string): string {
   }
 }
 
-export const EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' }
+export const EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' }
+
+/** What each effort does, in a few words, for menus. */
+export const EFFORT_HINT: Record<string, string> = {
+  low: 'Quick answers, least allowance',
+  medium: 'Balanced',
+  high: 'Thinks things through',
+  xhigh: 'Thinks hard about difficult work',
+  max: 'Everything it has on each step. Slow and costly',
+  persistent: 'Gives the model more time to try and verify solutions. Can take longer and use more allowance.',
+}
+
+/** The effort some models offer for long tasks: one teammate reasoning longer, not Max mode (the whole team on its strongest models). */
+export const PERSISTENT = 'persistent'
+
+/** An effort as people read it: "Extra high", "Persistent", or the provider's own word, capitalised. */
+export const effortLabel = (e?: string | null): string => (e ? EFFORT_LABEL[e] || e[0].toUpperCase() + e.slice(1) : '')
+
+/**
+ * The efforts a model offers, as its provider lists them (Ultra is the chat's mode, not an effort), with
+ * Persistent apart: it is shown only when the model lists it, never assumed. `current` is the effort set
+ * by hand: when the model does not offer it, it is kept and said so, never reset.
+ */
+export function effortChoices(efforts: string[], current?: string | null): { plain: string[]; persistent: boolean; missing: string | null } {
+  const list = efforts.filter((e) => e !== 'ultra')
+  return {
+    plain: list.filter((e) => e !== PERSISTENT),
+    persistent: list.includes(PERSISTENT),
+    missing: current && !list.includes(current) ? current : null,
+  }
+}
 
 /** "Opus 5.5 · High": the model and effort a task was given, when the lead chose them. */
 export function runLabel(t: { modelLabel?: string; model?: string; effort?: string }): string {
-  return [t.modelLabel || t.model, t.effort ? `${EFFORT_LABEL[t.effort] || t.effort} effort` : ''].filter(Boolean).join(' · ')
+  return [t.modelLabel || t.model, t.effort ? (t.effort === PERSISTENT ? 'Persistent reasoning' : `${effortLabel(t.effort)} effort`) : ''].filter(Boolean).join(' · ')
 }
 
 export function prettyModel(id?: string | null): string {

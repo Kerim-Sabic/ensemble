@@ -21,6 +21,8 @@ export const COMMAND_ICON: Record<string, ComponentType<LucideProps>> = {
   loop: Repeat,
   plan: ListChecks,
   quick: Zap,
+  auto: Sparkle,
+  max: Rocket,
   team: Sparkle,
   direct: UserRound,
   verified: ShieldCheck,

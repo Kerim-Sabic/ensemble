@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Northwind dispatch</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;padding:clamp(24px,6vw,84px);background:#f7f6f0;color:#123b35;font:15px/1.5 system-ui}
+    header,section,footer{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+    header{border-bottom:1px solid #bccdc4;padding-bottom:16px}
+    header b{font:600 22px Georgia}
+    h1{font:normal clamp(32px,5vw,57px)/1.1 Georgia;margin:40px 0 10px}
+    p,footer,header span{color:#4b6962}
+    section{align-items:center;margin:20px 0}
+    section span{flex:0 0 88px}
+    section div{flex:1;background:#e1e7df}
+    i{display:block;height:20px;background:#267c60}
+    section b{text-align:right;min-width:3ch;font-variant-numeric:tabular-nums}
+    footer{margin-top:40px;border-top:1px solid #bccdc4;padding-top:16px}
+    button{border:0;border-radius:20px;background:#123b35;padding:9px 16px;color:white;cursor:pointer}
+  </style>
+</head>
+<body>
+  <header><b>Northwind</b><span>Operations</span></header>
+  <h1>Dispatch report</h1>
+  <p>Orders packed by team · Week 24</p>
+  <main></main>
+  <footer><span id="total"></span><button>Show shares</button></footer>
+  <script>
+    const teams = [['Harbor', 84], ['Riverside', 64], ['Old Town', 52]]
+    const total = teams.reduce((n, [, count]) => n + count, 0)
+    const button = document.querySelector('button')
+    function render(shares) {
+      document.querySelector('main').innerHTML = teams.map(([name, count]) =>
+        '<section><span>' + name + '</span><div><i style="width:' + count / 84 * 100 + '%"></i></div><b>' +
+        (shares ? Math.round(count * 100 / total) + '%' : count) + '</b></section>').join('')
+      document.getElementById('total').textContent = total + ' orders packed'
+      button.textContent = shares ? 'Show orders' : 'Show shares'
+      button.onclick = () => render(!shares)
+    }
+    render(false)
+  </script>
+</body>
+</html>

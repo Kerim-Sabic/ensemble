@@ -3,7 +3,7 @@ import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut
 import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { leadOf, useStore } from '@/store'
-import { ACCENT, accentVars, api, cn, tildify, until } from '@/lib/util'
+import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, effortLabel, tildify, until } from '@/lib/util'
 import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputClass } from './ui'
 import { Orb, UsageBar } from './Orb'
 import { AccountResets } from './Resets'
@@ -23,7 +23,7 @@ export function Picker<T extends string>({
   width,
 }: {
   value: T | null
-  options: { value: T; label: string; hint?: string }[]
+  options: { value: T; label: string; hint?: ReactNode }[]
   onChange(v: T): void
   placeholder?: string
   width?: number
@@ -41,7 +41,7 @@ export function Picker<T extends string>({
       }
     >
       {options.map((o) => (
-        <MenuItem key={o.value} checked={o.value === value} hint={o.hint} onSelect={() => onChange(o.value)}>
+        <MenuItem key={o.value} checked={o.value === value} hint={o.hint ? <span className="block max-w-[264px] whitespace-normal">{o.hint}</span> : undefined} onSelect={() => onChange(o.value)}>
           {o.label}
         </MenuItem>
       ))}
@@ -310,8 +310,16 @@ export function AccountSheet() {
     ...(status?.models || []).filter((m) => m.value).map((m) => ({ value: m.value, label: m.label, hint: m.description })),
   ]
   const efforts =
-    (status?.models?.find((m) => m.value === (account.model || 'default')) || status?.models?.find((m) => m.isDefault) || status?.models?.find((m) => m.efforts?.length))?.efforts?.filter((e) => e !== 'ultra') ||
+    status?.models?.find(m => account.model && account.model !== 'default' ? m.value === account.model : m.isDefault)?.efforts?.filter((e) => e !== 'ultra') ||
     (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
+  // Persistent only when the model lists it; an effort set by hand that this model lacks is kept, and said so.
+  const effortsOf = effortChoices(efforts, account.effort)
+  const effortOptions = [
+    { value: '', label: 'Default', hint: 'Use the model’s usual effort' },
+    ...(effortsOf.persistent ? [{ value: PERSISTENT, label: 'Persistent reasoning', hint: EFFORT_HINT.persistent }] : []),
+    ...effortsOf.plain.map((e) => ({ value: e, label: effortLabel(e), hint: EFFORT_HINT[e] })),
+    ...(effortsOf.missing ? [{ value: effortsOf.missing, label: `${effortLabel(effortsOf.missing)} (not offered)`, hint: 'This model does not offer it, so it runs at its default effort. Kept as you set it' }] : []),
+  ]
   const inFlight = signingIn && login && login.state !== 'cancelled'
 
   return (
@@ -443,10 +451,11 @@ export function AccountSheet() {
                     <Picker value={account.model || ''} options={models} width={280} onChange={(v) => void run(api.updateAccount(account.id, { model: v || null }))} />
                   </Row>
                 )}
-                <Row label="Effort" hint="Higher thinks longer and uses more allowance.">
+                <Row label="Effort" hint={effortsOf.persistent ? 'Higher thinks longer and uses more allowance. Persistent keeps reasoning through long tasks.' : 'Higher thinks longer and uses more allowance.'}>
                   <Picker
                     value={account.effort || ''}
-                    options={[{ value: '', label: 'Default' }, ...efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0].toUpperCase() + e.slice(1) }))]}
+                    width={300}
+                    options={effortOptions}
                     onChange={(v) => void run(api.updateAccount(account.id, { effort: v || null }))}
                   />
                 </Row>

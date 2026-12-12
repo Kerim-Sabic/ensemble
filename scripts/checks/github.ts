@@ -257,11 +257,19 @@ export default async function (c: Ctx): Promise<void> {
 
   // ── proof of the outcome: the rule the app checks itself (pure) ──
   let ts = 1000
-  const tool = (command: string, ok: boolean, what?: string): TraceRecord => ({ t: 'tool', ts: ts++, agent: 'lead', id: `t${ts}`, name: 'Bash', input: command, ok, command, ...(what ? { run: { what, passed: ok } } : {}) })
+  const tool = (command: string, ok: boolean, what?: string, summary?: string): TraceRecord => ({ t: 'tool', ts: ts++, agent: 'lead', id: `t${ts}`, name: 'Bash', input: command, ok, command, ...(what ? { run: { what, passed: ok, summary } } : {}) })
   const edit = (path: string): TraceRecord => ({ t: 'tool', ts: ts++, agent: 'lead', id: `t${ts}`, name: 'Edit', input: path, ok: true, paths: [path] })
   const repro = 'npx vitest run src/a.repro.test.ts'
   const good = [tool(repro, false, 'Tests'), edit('src/a.ts'), tool(repro, true, 'Tests'), tool('npm test', true, 'Tests')]
   c.same('github: proof: an issue with fail, change, pass is proven', ghProof(DONE_WHEN.issue, good)?.ok, true)
+  c.same('github: proof: failure counts overrule a zero exit', ghProof(DONE_WHEN.issue, [tool(repro, false, 'Tests'), edit('a.ts'), tool(repro, true, 'Tests', '2 failed')])?.ok, false)
+  c.same('github: proof: an empty run is no reproduction', ghProof(DONE_WHEN.issue, [tool(repro, true, 'Tests', 'no tests ran'), edit('a.ts'), tool(repro, true, 'Tests')])?.ok, false)
+  c.same('github: proof: listing tests is no test run', ghProof(DONE_WHEN.pull, [tool('gh pr checkout 3', true), tool('npm test --listTests', true, 'Tests'), tool('npm run build', true, 'Build')])?.ok, false)
+  c.same('github: proof: unrelated tests cannot prove this fix', ghProof(DONE_WHEN.issue, [tool(repro, false, 'Tests'), edit('src/a.ts'), tool('npm test', true, 'Tests')])?.ok, false)
+  c.same('github: proof: the last change needs its own rerun', ghProof(DONE_WHEN.issue, [...good, edit('src/a.ts')])?.ok, false)
+  c.same('github: proof: a build cannot substitute for the failed CI tests', ghProof(DONE_WHEN.run, [tool('npm test', false, 'Tests'), edit('a.ts'), tool('npm run build', true, 'Build')])?.ok, false)
+  c.same('github: proof: a failed checkout does not count', ghProof(DONE_WHEN.pull, [tool('gh pr checkout 3', false), tool('npm test', true, 'Tests'), tool('npm run build', true, 'Build')])?.ok, false)
+  c.same('github: proof: tests must follow checkout', ghProof(DONE_WHEN.pull, [tool('npm test', true, 'Tests'), tool('gh pr checkout 3', true), tool('npm run build', true, 'Build')])?.ok, false)
   c.same('github: proof: only passing runs prove nothing', ghProof(DONE_WHEN.issue, [edit('src/a.ts'), tool('npm test', true, 'Tests')])?.ok, false)
   c.same('github: proof: fail then pass with no change between is not a fix', ghProof(DONE_WHEN.issue, [tool(repro, false, 'Tests'), tool(repro, true, 'Tests'), edit('src/a.ts')])?.ok, false)
   c.same('github: proof: ending on a failing test run is not done', ghProof(DONE_WHEN.issue, [...good, tool('npm test', false, 'Tests')])?.ok, false)

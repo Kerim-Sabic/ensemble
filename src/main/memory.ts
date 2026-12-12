@@ -1,3 +1,4 @@
+import { expired } from '@shared/project-memory'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { HubEvent, MemoryNote } from '@shared/types'
@@ -210,8 +211,14 @@ export class MemoryStore {
     return coreText(this.core(ctx))
   }
 
+  /**
+   * Notes that bear on a query. Retired and forgotten notes never come back (rankNotes); an expired
+   * one (unconfirmed, evidence out of date) ranks below every current one, so it is found but not trusted first.
+   */
   search(query: string, limit = 8, ctx: { scope?: string | null; everywhere?: boolean } = {}): MemoryNote[] {
+    const now = Date.now()
     return rankNotes(this.notes, query, ctx)
+      .sort((a, b) => Number(expired(a.note, now)) - Number(expired(b.note, now)))
       .slice(0, limit)
       .map((h) => h.note)
   }
@@ -367,6 +374,6 @@ export function demoNotes(folder: string | null, chatId?: string, chatTitle = 'P
     { title: 'Package manager', body: 'Use pnpm in every project, never npm.', kind: 'preference', scope: null, trust: 'user', source: { by: 'review', chatId, chatTitle, quote: 'Always use pnpm, never npm.', at: now - 3 * day } },
     { title: 'How to report', body: 'Lead with what changed and the evidence; keep the explanation to a few lines.', kind: 'preference', scope: null, trust: 'user', source: { by: 'review', chatId, chatTitle: 'Weekly report', quote: 'Lead with what changed and show me the evidence, keep it short.', at: now - 2 * day } },
     { title: 'Annual pricing', body: 'The annual plan is priced at ten months of the monthly price, and the toggle shows both.', kind: 'decision', scope: folder, trust: 'proven', source: { by: 'review', chatId, chatTitle, quote: 'the annual toggle changes the prices', proof: 'Proven by Tests passing (87 of 87)', at: now - day } },
-    { title: 'Design reviews', body: 'Kerim seems to want a screenshot of every page change before it is merged.', kind: 'preference', scope: null, trust: 'inferred', waiting: true, source: { by: 'review', chatId, chatTitle, at: now - 3_600_000 } },
+    { title: 'Design reviews', body: 'You seem to want a screenshot of every page change before it is merged.', kind: 'preference', scope: null, trust: 'inferred', waiting: true, source: { by: 'review', chatId, chatTitle, at: now - 3_600_000 } },
   ]
 }
