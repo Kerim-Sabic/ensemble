@@ -178,7 +178,10 @@ export function Composer() {
     void api.videoCapability(videoAccount).then(result => { if (live) setVideoState(result) }, () => { if (live) setVideoState('unknown') })
     return () => { live = false }
   }, [videoAccount, eligible, videoAccount && statuses[videoAccount]?.checkedAt])
-  const offerReview = eligible && videoState !== 'unavailable'
+  const offerReview = eligible && (videoState === 'ready' || videoState === 'unknown')
+  useEffect(() => {
+    if (videoState === 'unavailable') approve([])
+  }, [videoState])
   const suggestion = !text && !busy && attachments.length === 0 && !extras.kind ? stateSuggestion : undefined
 
   const command = useMemo(() => commandOf(text), [text])

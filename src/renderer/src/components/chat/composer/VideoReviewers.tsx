@@ -48,11 +48,11 @@ export function VideoReviewers({ current, choose, close }: {
               ? 'Access unconfirmed' : access === 'unavailable' ? 'Video unavailable' : 'Checking access')
             return <button key={account.id} disabled={disabled} onClick={() => choose({ id: account.id, model: model.value })}
               className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left enabled:hover:bg-hover">
-              <Orb account={account} size={22} />
+              <span className={disabled ? 'opacity-40 grayscale' : undefined}><Orb account={account} size={22} /></span>
               <span className="min-w-0 flex-1 break-words text-[13px]">
                 <span className="font-medium">{account.name}</span>
                 {current === account.id && <span className="ml-2 text-xs text-ink-3">Current</span>}
-                {model && <span className="block text-[12px] text-ink-2">{model.label}{temporary && !reason ? ' · This review only' : ''}</span>}
+                {model && <span className="block text-[12px] text-ink-2">{model.label}{temporary && !disabled ? ' · This review only' : ''}</span>}
               </span>
               <span className={cn('flex shrink-0 items-center gap-1 text-xs', access === 'ready' && !reason ? 'text-ok' : 'text-ink-3')}>
                 {!reason && !access && <Spinner className="size-3" />}{detail}
