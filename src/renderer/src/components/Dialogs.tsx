@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Command } from 'cmdk'
-import { Files, History } from 'lucide-react'
+import { Clapperboard, Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { Activity, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
@@ -941,6 +941,9 @@ export function Palette() {
               </Command.Item>
               <Command.Item className={itemClass} value="deliverables preview pages files documents" onSelect={() => setModal({ kind: 'deliverables', chatId })}>
                 <Files /> Deliverables
+              </Command.Item>
+              <Command.Item className={itemClass} value="studio review video clip movie film markers timing animation" onSelect={() => setModal({ kind: 'studio', chatId })}>
+                <Clapperboard /> Studio · Review video
               </Command.Item>
               <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
                 <History /> Time machine

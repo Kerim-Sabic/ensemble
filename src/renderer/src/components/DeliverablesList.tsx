@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { AppWindow, ExternalLink, FileCode2, FileDiff, FileText, FolderOpen, Image as ImageIcon, Search, Settings2, Table2, X } from 'lucide-react'
+import { AppWindow, Clapperboard, ExternalLink, FileCode2, FileDiff, FileText, FolderOpen, Image as ImageIcon, Search, Settings2, Table2, X } from 'lucide-react'
 import type { Account } from '@shared/types'
 import { SHOW_ONLY } from '@shared/links'
+import { VIDEO_EXT } from '@shared/tools'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Tip } from './ui'
@@ -74,6 +75,13 @@ function Row({ d, chatId, who }: { d: Deliverable; chatId: string; who: Account[
         {who.length > 0 && <OrbStack accounts={who} size={12} max={3} />}
       </span>
       <span className="hidden shrink-0 items-center gap-0.5 pr-1.5 group-focus-within/d:flex group-hover/d:flex">
+        {!deleted && VIDEO_EXT.test(d.full) && (
+          <Tip label="Review in Studio" side="top">
+            <button aria-label={`Review ${d.name} in Studio`} className={action} onClick={() => setModal({ kind: 'studio', chatId, path: d.full })}>
+              <Clapperboard className="size-3.5" />
+            </button>
+          </Tip>
+        )}
         {d.open !== 'system' && !deleted && !reveal && (
           <Tip label="Open in its app" side="top">
             <button aria-label={`Open ${d.name} in its app`} className={action} onClick={openLocal}>

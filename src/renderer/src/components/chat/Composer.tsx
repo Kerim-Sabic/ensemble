@@ -232,13 +232,26 @@ export function Composer() {
       setUndo(null)
       focusEnd()
     }
+    // An explicit Studio handoff appends to the open draft. Never send it or inherit a clip approval.
+    const onReview = (e: Event): void => {
+      const data = (e as CustomEvent<{ chatId: string; text: string; file: Attachment }>).detail
+      if (data.chatId !== chatId || e.defaultPrevented) return
+      e.preventDefault()
+      setText(prev => prev ? prev + '\n\n' + data.text : data.text)
+      setAttachments(files => [...files.filter(f => f.path !== data.file.path), data.file])
+      approve([])
+      setUndo(null)
+      focusEnd()
+    }
+    composerBus.addEventListener('studio-review', onReview)
     composerBus.addEventListener('seed', onSeed)
     uiBus.addEventListener('focus-composer', focusEnd)
     return () => {
       composerBus.removeEventListener('seed', onSeed)
+      composerBus.removeEventListener('studio-review', onReview)
       uiBus.removeEventListener('focus-composer', focusEnd)
     }
-  }, [focusEnd])
+  }, [focusEnd, chatId])
 
   // A long draft: the box can grow to most of the window, and back. It goes back by itself once the box is empty.
   const [tall, setTall] = useState(false)

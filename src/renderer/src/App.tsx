@@ -25,6 +25,7 @@ import { AccountSheet, AddAccountDialog } from './components/Accounts'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
 import { HistoryDialog } from './components/chat/HistoryDialog'
 import { DeliverablesDialog } from './components/DeliverablesDialog'
+import { StudioDialog } from './components/studio/StudioDialog'
 import { Onboarding } from './components/Onboarding'
 import { Viewer } from './components/Viewer'
 import { rendered } from '@/lib/perf'
@@ -164,6 +165,7 @@ export function App() {
       <ConfirmDialog />
       <HistoryDialog />
       <DeliverablesDialog />
+      <StudioDialog />
       <Palette />
       <Viewer />
       <Toasts />

@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { FolderOpen, Pause, Play, Video } from 'lucide-react'
+import { Clapperboard, FolderOpen, Pause, Play, Video } from 'lucide-react'
+import { useStore } from '@/store'
 import { mediaKind } from '@shared/tools'
 import { api, baseName, cn } from '@/lib/util'
 import { ExpandButton, viewFrom } from './Viewer'
@@ -10,9 +11,14 @@ import { ExpandButton, viewFrom } from './Viewer'
 
 /** Only one thing plays at a time, so voices can be compared one after another. */
 let current: HTMLMediaElement | null = null
-function claim(el: HTMLMediaElement): void {
+export function claim(el: HTMLMediaElement): void {
   if (current && current !== el) current.pause()
   current = el
+}
+
+export function releaseMedia(el: HTMLMediaElement): void {
+  if (current === el) current = null
+  el.pause()
 }
 
 const clock = (s: number): string => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00')
@@ -72,11 +78,19 @@ export const AudioPlayer = memo(function AudioPlayer({ path, label, compact }: {
 
 /** A video that plays in place. */
 export const VideoPlayer = memo(function VideoPlayer({ path, compact }: { path: string; compact?: boolean }) {
+  const chatId = useStore(s => s.chatId)
   const [failed, setFailed] = useState(false)
   if (failed) return null
   return (
     <span data-view-path={path} onClick={(e) => e.stopPropagation()} className={cn('group/vid relative block overflow-hidden rounded-[12px] bg-black shadow-float', compact ? 'w-full max-w-[320px]' : 'w-[520px] max-w-full')}>
       <video src={api.fileUrl(path)} controls preload="metadata" onPlay={(e) => claim(e.currentTarget)} onError={() => setFailed(true)} className="block max-h-[360px] w-full" />
+      {!compact && chatId && <button className="absolute left-2 top-2 flex items-center gap-1.5 rounded-lg bg-black/75 px-2 py-1.5 text-xs text-white opacity-0 hover:bg-black focus:opacity-100 group-hover/vid:opacity-100"
+        onClick={e => {
+          e.currentTarget.parentElement?.querySelector('video')?.pause()
+          useStore.getState().setModal({ kind: 'studio', chatId, path })
+        }}>
+        <Clapperboard className="size-3.5" /> Review in Studio
+      </button>}
       <ExpandButton path={path} className="absolute top-2 right-2 opacity-0 group-hover/vid:opacity-100" />
     </span>
   )

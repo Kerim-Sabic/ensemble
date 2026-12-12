@@ -1,6 +1,6 @@
 import { useMeasured } from './ultra/fit'
 import { useState } from 'react'
-import { Files, History } from 'lucide-react'
+import { Clapperboard, Files, History } from 'lucide-react'
 import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
 import { useStore, useTeam, workingIn, type View } from '@/store'
 import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
@@ -145,6 +145,9 @@ export function TitleBar() {
               </MenuItem>
               <MenuItem icon={<Files className="size-3.5" />} onSelect={() => setModal({ kind: 'deliverables', chatId: chat.id })}>
                 Deliverables
+              </MenuItem>
+              <MenuItem icon={<Clapperboard className="size-3.5" />} onSelect={() => setModal({ kind: 'studio', chatId: chat.id })}>
+                Studio · Review video
               </MenuItem>
               <MenuItem icon={<History className="size-3.5" />} onSelect={() => setModal({ kind: 'history', chatId: chat.id })}>
                 Time machine

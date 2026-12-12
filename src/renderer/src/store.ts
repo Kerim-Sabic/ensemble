@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
+import { reviewKey, reviewPaths } from './components/studio/review'
 import type {
   Account,
   AccountStatus,
@@ -58,6 +59,7 @@ export type Modal =
   | { kind: 'palette' }
   | { kind: 'history'; chatId: string }
   | { kind: 'deliverables'; chatId: string }
+  | { kind: 'studio'; chatId: string; path?: string }
   | { kind: 'preview'; chatId: string; path: string }
   | { kind: 'task'; taskId: string }
   | { kind: 'diff'; chatId: string; path: string }
@@ -312,7 +314,14 @@ export const useStore = create<State>((set, get) => {
         return { chats, focus, members: membersOf(s.accounts, chats), statuses: withAgents(s.statuses, chats), usage: withAgents(s.usage, chats) }
       }
       case 'chat-removed':
-        return { chats: s.chats.filter((c) => c.id !== ev.chatId), chatId: s.chatId === ev.chatId ? null : s.chatId }
+        try {
+          for (const path of reviewPaths(ev.chatId, Object.keys(localStorage))) localStorage.removeItem(reviewKey(ev.chatId, path))
+        } catch { /* Local storage may be unavailable. */ }
+        return {
+          chats: s.chats.filter((c) => c.id !== ev.chatId),
+          chatId: s.chatId === ev.chatId ? null : s.chatId,
+          modal: s.modal?.kind === 'studio' && s.modal.chatId === ev.chatId ? null : s.modal,
+        }
       case 'folders':
         return { folders: ev.folders }
       case 'agent': {
