@@ -72,4 +72,25 @@ test('local film export checks', { skip: process.platform !== 'win32' }, async t
     assert.equal(r.status, 2)
     assert.equal(r.result, 'incomplete')
   })
+  await t.test('portrait WebM locates mid-clip defects and respects decoder errors even on exit zero', () => {
+    const path = join(dir, 'Portrait.webm')
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=360x640:r=30:d=5',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=5', '-vf', "drawbox=c=black:t=fill:enable='between(t,1,2.1)'",
+      '-af', "volume=0:enable='between(t,2.5,4.1)'", '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8',
+      '-c:a', 'libopus', path])
+    // Different FFmpeg builds may log a packet error for this Opus stream.
+    const probe = spawnSync('ffmpeg', ['-nostdin', '-v', 'level+error', '-xerror', '-i', path, '-f', 'null', '-'], { encoding: 'utf8' })
+    const r = check(path, '-Width', '360', '-Height', '640', '-Fps', '30', '-RequireAudio')
+    if (probe.status || /\[(error|fatal|panic)\]/.test(probe.stderr)) {
+      assert.equal(r.result, 'incomplete')
+      assert.equal(r.status, 2)
+    } else {
+      assert.equal(r.result, 'inspect')
+    }
+    if (!probe.status) {
+      assert.equal(r.frames, 150)
+      assert.ok(r.cues.some(c => c.kind === 'black' && Math.abs(c.at - 1) < .05))
+      assert.ok(r.cues.some(c => c.kind === 'silence' && Math.abs(c.at - 2.5) < .05))
+    }
+  })
 })

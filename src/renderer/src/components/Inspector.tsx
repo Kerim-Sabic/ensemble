@@ -128,12 +128,12 @@ const TeamRow = memo(function TeamRow({ chatId, account, lead, focused, nested }
           {lead && <span className="text-[10.5px] text-ink-3">Lead</span>}
           {account.spawned && <span className="min-w-0 truncate text-[10.5px] text-ink-4">{account.role}</span>}
         </span>
-        <span className="block truncate text-[11.5px] leading-[15px]">
+        <span className={cn('block text-[11.5px] leading-[15px]', waiting ? 'break-words' : 'truncate')}>
           {out ? (
             <span className="text-warn">Signed out</span>
           ) : waiting ? (
-            <span className="flex items-center gap-1 font-medium text-warn">
-              <ShieldQuestion className="size-3" /> {st?.activity || 'Needs your OK'}
+            <span className="flex items-start gap-1 font-medium text-warn">
+              <ShieldQuestion className="mt-0.5 size-3 shrink-0" /> <span className="min-w-0">{st?.activity || 'Needs your OK'}</span>
             </span>
           ) : busy ? (
             <span className="shimmer-text">{st?.activity || 'Working'}</span>
@@ -445,6 +445,11 @@ const TaskLine = memo(function TaskLine({ task, fresh }: { task: Task; fresh?: b
   const live = task.status === 'running'
   const elapsed = useElapsed(live ? task.startedAt : undefined)
   const took = task.startedAt && task.finishedAt ? task.finishedAt - task.startedAt : 0
+  const timer = live ? (elapsed >= 1000 ? duration(elapsed) : '') : took > 1500 ? duration(took) : ''
+  const wait = task.status === 'queued' && task.parkedUntil ? until(task.parkedUntil) : ''
+  const dependency = task.status === 'queued' && task.waitingOn?.length
+    ? task.waitingFor || (task.waitingOn.length === 1 ? 'another task' : `${task.waitingOn.length} tasks`)
+    : ''
   return (
     <button
       onClick={() => setModal({ kind: 'task', taskId: task.id })}
@@ -454,15 +459,21 @@ const TaskLine = memo(function TaskLine({ task, fresh }: { task: Task; fresh?: b
       <span className="flex size-4 shrink-0 items-center justify-center">
         <TaskStatusIcon status={task.status} />
       </span>
-      <span className={cn('min-w-0 flex-1 truncate text-[12.5px]', task.status === 'done' || task.status === 'cancelled' ? 'text-ink-2' : 'text-ink')}>{task.title}</span>
+      <span className={cn('min-w-0 flex-1 break-words text-[12.5px] leading-snug', task.status === 'done' || task.status === 'cancelled' ? 'text-ink-2' : 'text-ink')}>
+        {task.title}
+        {wait ? (
+          <span className="block text-[11.5px] text-ink-3">{wait === 'now' ? 'Starting soon' : `Starts in ${wait}`}</span>
+        ) : dependency && (
+          <span className="block text-[11.5px] text-ink-3">After {dependency}</span>
+        )}
+      </span>
       {awaitsReview(task) && <span className="shrink-0 rounded-[6px] bg-hover px-1.5 py-px text-[10.5px] font-medium text-ink-2">Review</span>}
       {fresh && (
         <Tip label="Finished while you were away" side="left">
           <span aria-label="New since you last looked" className="size-1.5 shrink-0 rounded-full bg-[var(--action)]" />
         </Tip>
       )}
-      {/* What it waits for gives way to its own title. */}
-      <span className="tabular max-w-[46%] shrink-0 truncate text-[11px] text-ink-4">{live ? (elapsed >= 1000 ? duration(elapsed) : '') : took > 1500 ? duration(took) : task.status === 'queued' && task.parkedUntil ? `starts ${until(task.parkedUntil) === 'now' ? 'soon' : `in ${until(task.parkedUntil)}`}` : task.status === 'queued' && task.waitingOn?.length ? `after ${task.waitingFor || (task.waitingOn.length === 1 ? 'another task' : `${task.waitingOn.length} tasks`)}` : ''}</span>
+      {timer && <span className="tabular shrink-0 text-[11px] text-ink-3">{timer}</span>}
       <Tip label={[to?.name || 'Teammate', runLabel(task)].filter(Boolean).join(' · ')} side="left">
         <span className="flex">
           <Orb account={to} size={14} live={live} />
@@ -496,8 +507,8 @@ const NeedRow = memo(function NeedRow({ need }: { need: Need }) {
         <Icon className={cn('size-3.5', tone)} strokeWidth={2} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12.5px] font-medium text-ink">{title}</span>
-        <span className="block text-[11.5px] leading-snug text-ink-3">{needLine(need, name)}</span>
+        <span className="block break-words text-[12.5px] font-medium text-ink">{title}</span>
+        <span className="block break-words text-[11.5px] leading-snug text-ink-3">{needLine(need, name)}</span>
       </span>
       <span className="flex pt-0.5">
         <Orb account={who} size={14} />

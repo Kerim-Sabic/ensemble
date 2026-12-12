@@ -40,8 +40,9 @@ try {
   # Windows PowerShell represents native stderr as error records. Inspect the exit
   # status and final progress explicitly. Avoid treating informational lines as errors.
   $ErrorActionPreference = 'Continue'
-  $log = & $decode -hide_banner -nostdin -nostats -xerror -progress pipe:1 @inputArgs @scan -f null - 2>&1 |
-    ForEach-Object { "$_" } | Where-Object { $_ -match '^(frame=|progress=)|black_start:|freeze_start:|silence_start:|max_volume:|mean_volume:' }
+  $decoderError = '\[(error|fatal|panic)\]'
+  $log = & $decode -hide_banner -nostdin -nostats -loglevel level+info -xerror -progress pipe:1 @inputArgs @scan -f null - 2>&1 |
+    ForEach-Object { "$_" } | Where-Object { $_ -match $decoderError -or $_ -match '^(frame=|progress=)|black_start:|freeze_start:|silence_start:|max_volume:|mean_volume:' }
   $status = $LASTEXITCODE
   $ErrorActionPreference = 'Stop'
   $frames = ($log | Where-Object { $_ -match '^frame=\d+$' } | Select-Object -Last 1) -replace '^frame=', ''
@@ -57,6 +58,10 @@ try {
   }
   $failures = @()
   $warnings = @()
+  # Some codecs emit errors but the null muxer still exits successfully.
+  # Keep the timestamps available and require inspection of the source.
+  $errors = @($log | Where-Object { $_ -match $decoderError }).Count
+  if ($errors) { $warnings += 'Decoder reported errors. Check the source and re-export before delivery.' }
   if ($Width -and $v.width -ne $Width) { $failures += "Expected width $Width" }
   if ($Height -and $v.height -ne $Height) { $failures += "Expected height $Height" }
   if ($Seconds -and [math]::Abs($length - $Seconds) -gt [math]::Max(0.05, 1 / $rate)) { $failures += "Expected $Seconds seconds" }
@@ -81,14 +86,15 @@ try {
     & $decode -v error -nostdin -n -xerror @inputArgs -map "0:$($v.index)" -vf $grid -frames:v 1 -update 1 $Sheet
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $Sheet)) { Stop-Inspection 'Could not create the contact sheet.' }
   }
-  $result = if ($failures.Count) { 'failed' } elseif ($flags.Count -or $warnings.Count) { 'inspect' } else { 'technical-pass' }
+  $result = if ($errors) { 'incomplete' } elseif ($failures.Count) { 'failed' } elseif ($flags.Count -or $warnings.Count) { 'inspect' } else { 'technical-pass' }
   [ordered]@{
     result=$result; width=$v.width; height=$v.height; seconds=$length
     averageFps=[math]::Round($rate, 4); frames=[int]$frames; codec=$v.codec_name
     audio=$a.codec_name; peakDb=$peak; meanDb=$mean
-    failures=$failures; warnings=$warnings; cueCount=$flags.Count; sheet=$Sheet
+    failures=$failures; warnings=$warnings; decoderErrors=$errors; cueCount=$flags.Count; sheet=$Sheet
     cues=@($flags | Sort-Object { $_.at } | Select-Object -First 30)
   } | ConvertTo-Json -Depth 4 -Compress
+  if ($errors) { exit 2 }
   if ($failures.Count) { exit 1 }
   exit 0
 } catch { Stop-Inspection $_.Exception.Message }
