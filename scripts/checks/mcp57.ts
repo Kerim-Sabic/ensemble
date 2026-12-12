@@ -40,7 +40,7 @@ export default async function checks(c: Ctx): Promise<void> {
 
     // ----- the store, with a fake connection -----
     const store = new ConnectorStore(dir)
-    const conn = store.put({ name: 'Northwind Media', spec: { kind: 'http', url: 'https://media.northwind.example/mcp' } })
+    const conn = store.put({ source: 'custom', name: 'Northwind Media', spec: { kind: 'http', url: 'https://media.northwind.example/mcp' } })
     let connects = 0
     const gate = later()
     const closed = { n: 0 }
@@ -59,7 +59,7 @@ export default async function checks(c: Ctx): Promise<void> {
     const slow = later()
     store.connect = (async () => pages([['old_tool']], { gate: slow.promise })) as ConnectFn
     const stale = store.test(conn.id)
-    store.put({ id: conn.id, name: 'Northwind Media', spec: { kind: 'http', url: 'https://media2.northwind.example/mcp' } })
+    store.put({ source: 'custom', id: conn.id, name: 'Northwind Media', spec: { kind: 'http', url: 'https://media2.northwind.example/mcp' } })
     slow.open()
     const sr = await stale
     check('a test of the old connection is not saved after an edit, and says so', store.all()[0].test === undefined && !sr.ok && /changed while it was being tried/.test(sr.error || ''), JSON.stringify(sr))
@@ -68,7 +68,7 @@ export default async function checks(c: Ctx): Promise<void> {
     same('a test after the edit tries the new connection', (await store.test(conn.id)).tools, ['new_tool'])
 
     // Removed while a test runs: nothing is written back.
-    const gone = store.put({ name: 'Harbor Audio Stems', spec: { kind: 'stdio', command: 'harbor-stems' } })
+    const gone = store.put({ source: 'custom', name: 'Harbor Audio Stems', spec: { kind: 'stdio', command: 'harbor-stems' } })
     const hold = later()
     store.connect = (async () => pages([['stems']], { gate: hold.promise })) as ConnectFn
     const removed = store.test(gone.id)
@@ -94,7 +94,7 @@ export default async function checks(c: Ctx): Promise<void> {
     store.testMs = 90_000
 
     // ----- errors carry no secrets -----
-    const keyed = store.put({ name: 'Ada Captions', spec: { kind: 'http', url: 'https://captions.example/mcp', headers: { 'X-Api-Key': 'cap-live-7f3a9b2c41d0' } } })
+    const keyed = store.put({ source: 'custom', name: 'Ada Captions', spec: { kind: 'http', url: 'https://captions.example/mcp', headers: { 'X-Api-Key': 'cap-live-7f3a9b2c41d0' } } })
     store.connect = (async () => {
       throw new Error('connect ECONNRESET https://captions.example/mcp?key=cap-live-7f3a9b2c41d0&sig=abc while sending X-Api-Key cap-live-7f3a9b2c41d0')
     }) as ConnectFn
@@ -103,7 +103,7 @@ export default async function checks(c: Ctx): Promise<void> {
     same('safeError hides bearer tokens, address queries and key-shaped strings', safeError('401 Bearer eyJhbGciOiJIUzI1NiJ9.payload at https://x.example/a?token=zzz and key sk_9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d'), '401 Bearer [hidden] at https://x.example/a?[hidden] and key [hidden]')
 
     // ----- sign-ins and renewals that finish after a change are dropped -----
-    const online = store.put({ name: 'Northwind Studio', spec: { kind: 'http', url: 'https://studio.northwind.example/mcp' } })
+    const online = store.put({ source: 'custom', name: 'Northwind Studio', spec: { kind: 'http', url: 'https://studio.northwind.example/mcp' } })
     const seal = (st: unknown): string => `plain:${JSON.stringify(st)}`
     store.all().find((x) => x.id === online.id)!.oauth = seal({ tokens: { access_token: 'tok-old', refresh_token: 'r-old' } })
     const renewGate = later()
@@ -126,7 +126,7 @@ export default async function checks(c: Ctx): Promise<void> {
       return true
     }) as never
     const all = store.renewAll()
-    store.put({ id: online.id, name: 'Northwind Studio', spec: { kind: 'http', url: 'https://studio2.northwind.example/mcp' } })
+    store.put({ source: 'custom', id: online.id, name: 'Northwind Studio', spec: { kind: 'http', url: 'https://studio2.northwind.example/mcp' } })
     rGate.open()
     same('renewAll does not save a token for an address that has since changed, nor report a change', [await all, store.all().find((x) => x.id === online.id)!.oauth], [false, undefined])
     store.all().find((x) => x.id === online.id)!.oauth = seal({ tokens: { access_token: 'tok-c' } })
@@ -137,7 +137,7 @@ export default async function checks(c: Ctx): Promise<void> {
     check('a sign-in that ran out is marked for the window', store.all().find((x) => x.id === online.id)!.test?.needsSignIn === true)
 
     // ----- scoping is unchanged -----
-    const scoped = store.put({ name: 'Harbor Audio Voices', spec: { kind: 'stdio', command: 'voices' }, accounts: ['acc-ada'] })
+    const scoped = store.put({ source: 'custom', name: 'Harbor Audio Voices', spec: { kind: 'stdio', command: 'voices' }, accounts: ['acc-ada'] })
     const ada = { id: 'acc-ada' } as Account
     const other = { id: 'acc-other' } as Account
     check('a connector scoped to one account goes to that account only', !!store.forClaude(ada)[scoped.slug] && !store.forClaude(other)[scoped.slug] && !!store.forCodex(ada)[scoped.slug] && !store.forCodex(other)[scoped.slug])
