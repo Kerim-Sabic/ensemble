@@ -1,0 +1,98 @@
+[
+ {
+  "size": [
+   1440,
+   900
+  ],
+  "theme": "light",
+  "wait": 2200
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }\n{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }\nwindow.__sl = (ms) => new Promise(r => setTimeout(r, ms));\nwindow.__S = () => window.__ensemble.getState();\nwindow.__pd = (el) => el && el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}));\nwindow.__dlg = () => document.querySelector('[role=dialog]');\nwindow.__text = () => (window.__dlg()?.innerText || '').replace(/\\s+/g, ' ').slice(0, 400);\nconst s = window.__S();\nconst extra = ['Studio', 'Video', 'Research', 'Finance', 'Harbor Audio', 'Northwind Ops', 'Ada Support', 'QA'].map((name, i) => ({ ...s.accounts[i % s.accounts.length], id: 'inv-' + i, name, enabled: true, spawned: undefined }));\nwindow.__ensemble.setState({ accounts: [...s.accounts, ...extra] });\nawait window.__sl(300);\nconst id = (n) => window.__S().accounts.find(a => a.name === n)?.id;\nconst SERVER = \"const rl=require('readline').createInterface({input:process.stdin});const T=(process.env.TOOLS||'').split(',').filter(Boolean);rl.on('line',l=>{let m;try{m=JSON.parse(l)}catch{return}if(m.id===undefined)return;let r={};if(m.method==='initialize')r={protocolVersion:(m.params&&m.params.protocolVersion)||'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1.0.0'}};else if(m.method==='tools/list')r={tools:T.map(n=>({name:n,description:n,inputSchema:{type:'object'}}))};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:r})+String.fromCharCode(10))})\";\nconst mk = (x) => window.ensemble.connectorSave(x);\nconst made = [];\nmade.push(await mk({ name: 'Video tools', slug: 'video', blurb: 'Scenes, cuts, captions and exports', spec: { kind: 'stdio', command: 'node', args: ['-e', SERVER], env: { TOOLS: 'render_scene,cut_clip,add_captions,color_grade,mix_audio,export_mp4,upload_draft' } }, source: 'custom', accounts: [id('Studio'), id('Video')] }));\nmade.push(await mk({ name: 'Northwind docs', slug: 'northwind_docs', blurb: 'The team handbook', spec: { kind: 'stdio', command: 'node', args: ['-e', SERVER], env: { TOOLS: 'search_docs,read_page' } }, source: 'custom', accounts: 'all' }));\nmade.push(await mk({ name: 'Harbor Audio CRM', slug: 'harbor_crm', spec: { kind: 'http', url: 'http://127.0.0.1:9/mcp' }, source: 'custom', accounts: [id('Harbor Audio')] }));\nmade.push(await mk({ name: 'Finance sheets', slug: 'finance_sheets', spec: { kind: 'stdio', command: 'finance-sheets-mcp-not-installed' }, source: 'custom', accounts: [id('Finance'), id('Research'), id('Main')] }));\nmade.push(await mk({ name: 'Research library', slug: 'research_lib', blurb: 'Papers and notes', spec: { kind: 'stdio', command: 'node', args: ['-e', SERVER], env: { TOOLS: 'find_paper,cite,summarise' } }, source: 'custom', accounts: window.__S().accounts.filter(a => !a.spawned).map(a => a.id) }));\nmade.push(await mk({ name: 'Scratch folder', slug: 'scratch', spec: { kind: 'stdio', command: 'node', args: ['-e', SERVER], env: { TOOLS: 'list,read,write' } }, source: 'custom', accounts: [], enabled: false }));\nfor (const c of made.slice(0, 5)) { try { await window.ensemble.connectorTest(c.id) } catch {} }\nwindow.__S().setModal({ kind: 'connectors' });\nawait window.__sl(1500);\nreturn 'ready | made ' + made.length + ' | ' + window.__text()",
+  "wait": 800
+ },
+ {
+  "js": "return 'list | ' + window.__text()",
+  "wait": 600
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-connect57-01-list-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-connect57-01-list-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const i = window.__dlg().querySelector('input[aria-label^=\"Search connectors\"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i, 'clip'); i.dispatchEvent(new Event('input',{bubbles:true})); await window.__sl(500); return 'search clip | ' + window.__text()",
+  "wait": 600
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-connect57-02-search-tool-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-connect57-02-search-tool-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const i = window.__dlg().querySelector('input[aria-label^=\"Search connectors\"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i, ''); i.dispatchEvent(new Event('input',{bubbles:true})); await window.__sl(300); window.__pd(window.__dlg().querySelector('button[aria-label^=\"Show connectors for\"]')); await window.__sl(500); const it = [...document.querySelectorAll('[role=menu] [role^=menuitem]')].find(x => /^Finance/.test(x.textContent.trim())); if (it) it.click(); await window.__sl(600); return 'finance | ' + window.__text()",
+  "wait": 600
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-connect57-03-account-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-connect57-03-account-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "window.__pd(window.__dlg().querySelector('button[aria-label^=\"Show connectors for\"]')); await window.__sl(500); const it = [...document.querySelectorAll('[role=menu] [role^=menuitem]')].find(x => /^Every account/.test(x.textContent.trim())); if (it) it.click(); await window.__sl(500); return 'all again'",
+  "wait": 300
+ },
+ {
+  "js": "const e = window.__dlg().querySelector('button[aria-label=\"Edit Video tools\"]'); if (e) e.click(); await window.__sl(700); const all = [...window.__dlg().querySelectorAll('[aria-label=\"Accounts that get it\"] button')].find(b => /All, and new ones/.test(b.textContent)); if (all) all.click(); await window.__sl(300); const save = [...window.__dlg().querySelectorAll('button')].find(b => /Save and try it/.test(b.textContent)); if (save) save.click(); await window.__sl(600); return 'widen | alert=' + !!window.__dlg().querySelector('[role=alert]') + ' | ' + window.__text()",
+  "wait": 600
+ },
+ {
+  "theme": "light",
+  "wait": 700,
+  "shot": "auto-connect57-04-widen-asks-light.png"
+ },
+ {
+  "theme": "dark",
+  "wait": 700,
+  "shot": "auto-connect57-04-widen-asks-dark.png"
+ },
+ {
+  "theme": "light",
+  "wait": 200
+ },
+ {
+  "js": "const b = [...window.__dlg().querySelectorAll('button')].find(x => /Put them back/.test(x.textContent)); if (b) b.click(); await window.__sl(400); const back = [...window.__dlg().querySelectorAll('button')].find(x => /All connectors/.test(x.textContent)); if (back) back.click(); await window.__sl(900); const v = (await window.ensemble.connectors()).find(c => c.name === 'Video tools'); return 'put back, saved scope unchanged: ' + JSON.stringify(v.accounts)",
+  "wait": 300
+ },
+ {
+  "js": "const before = (await window.ensemble.connectors()).find(c => c.name === 'Northwind docs'); const e = window.__dlg().querySelector('button[aria-label=\"Edit Northwind docs\"]'); if (e) e.click(); await window.__sl(700); const save = [...window.__dlg().querySelectorAll('button')].find(b => /Save and try it/.test(b.textContent)); if (save) save.click(); await window.__sl(4000); const after = (await window.ensemble.connectors()).find(c => c.name === 'Northwind docs'); return 'edit round trip | args kept: ' + (JSON.stringify(after.spec.args) === JSON.stringify(before.spec.args)) + ' | scope kept: ' + JSON.stringify(after.accounts) + ' | works: ' + !!after.test?.ok",
+  "wait": 300
+ }
+]
