@@ -318,36 +318,48 @@ const BRAIN = `Organise the team like a brain, in regions. Start 3 to 5 region l
 The shapes below say what the regions do.`
 
 function ultraText(crazy: boolean, ctx: { team: boolean; spawn: boolean; cap?: number; models?: string; depth?: number; draw?: boolean; mates?: string[] }): string {
-  const name = crazy ? 'Go crazy' : 'Ultra'
   // Who can make pictures: told by the caller, or read off the team's models; unknown when neither says.
   const draw = ctx.draw ?? (ctx.models?.trim() ? /ChatGPT/.test(ctx.models) : undefined)
+  if (!crazy) {
+    const team = ctx.team || ctx.spawn
+    const mates = ctx.mates?.length ? `Your teammates lead branches: ${ctx.mates.join(', ')}. Each is available via assign_task (to: its name) if needed.` : ''
+    const help = team
+      ? [ctx.models?.trim(), mates, ctx.spawn && `You can start up to ${ctx.cap ?? 'the available number of'} more agents, at most ${ctx.depth ?? 3} levels below you. These are limits, never targets.`,
+        'Delegate only independent work with a concrete payoff. Use the strongest available model at high effort for difficult reasoning and review. Reserve fast models for narrow lookups. For high-risk work, ask a fresh reviewer to challenge the result with specific counterexamples.'].filter(Boolean).join('\n')
+      : 'Work in separate passes, first solving and then challenging the result yourself.'
+    return `Ultra prioritizes quality. First, scale this to the message. Answer a thank-you, status check or simple follow-up directly. Respect the user’s scope, constraints and requested format throughout.
+For substantial work, inspect the actual inputs and define what success looks like. Keep the critical path yourself. A single coherent solution is fine. Compare alternatives only when the choice matters.
+${help}
+For code, trace the failure, fix the cause and test the affected behavior and nearby regressions. For research, try to disprove the key claim using primary evidence. For design, render and inspect the result at relevant sizes. ${draw === false ? 'Use SVG and CSS for original illustrations.' : draw && team ? 'When original imagery is needed, an image agent on a ChatGPT account can make a moodboard or finished assets.' : ''}
+Check the integrated result against the request yourself. Resolve conflicts using evidence and repair gaps before answering. Lead with the result, supporting evidence and any remaining limits. Skip process narration and invented scores.`
+  }
   const spend = `First, scale this to the message. Ultra stays on for the whole chat, so a thank-you, a short reply, a choice clicked in an earlier answer, a question about work under way or a small follow-up change also arrives this way: answer those yourself, directly, with no rubric and no new agents. The stages below are for a new, substantial request: anything that asks for something to be made, researched, fixed or changed is one, however briefly it is put.
 
-The user chose ${name} for this message: they want the best result this team can produce and chose to spend allowance heavily to get it. Do not economise on agents, models or effort, and do not stop early because the work is costly. Still, start an agent only when it has a distinct, useful job: an idle or duplicate agent adds cost and nothing else.`
+The user chose Go crazy for this message: they want the best result this team can produce and chose to spend allowance heavily to get it. Do not economise on agents, models or effort, and do not stop early because the work is costly. Still, start an agent only when it has a distinct, useful job: an idle or duplicate agent adds cost and nothing else.`
   if (!ctx.team && !ctx.spawn) {
     return `${spend}
 
 You have nobody to hand work to and cannot start agents, so run the same stages yourself, at your highest effort, in separate passes:
 1. Write the rubric: 4 to 8 criteria that the best possible result would meet, each concrete enough to score from 1 to 10.
 2. Research on the web: the best existing examples, the relevant documentation and constraints, the known pitfalls, read at the primary source, with a link and a date for each.
-3. Make ${crazy ? 'three' : 'two'} complete versions with clearly different approaches, each from scratch, not variants of one.
+3. Make three complete versions with clearly different approaches, each from scratch, not variants of one.
 4. Judge them as an outsider would: score each against every criterion with a reason, and name the best and the best ideas in the others.
 5. Bring the best ideas into the best version.
-6. Review the result against the rubric, fix what falls short, and repeat ${crazy ? 'twice' : 'once'}.
+6. Review the result against the rubric, fix what falls short, and repeat twice.
 7. Check it: run it, open it or look at it. Do not call anything done that you have not checked.
 When the request is too large for whole versions (an app, a long report), build it part by part to a written plan instead, checking each part as you go; for a question or a diagnosis, try to refute your own strongest findings at the primary source before you write.
 For a design request, hold it to the bar of the best design studios: references first, clearly different directions, a rendered look at each with its images made as "What good work looks like" says, then light and dark mode and several screen sizes.
 In your answer: the result, why this version won, what was checked and how, and what could not be checked. Show the versions as a \`compare\` block and offer the next step as \`choices\`.`
   }
-  const room = ctx.cap !== undefined ? `You can start up to ${ctx.cap} more agents in this chat${crazy ? ', as many as this machine and the accounts can carry right now' : ''}.` : ''
+  const room = ctx.cap !== undefined ? `You can start up to ${ctx.cap} more agents in this chat, as many as this machine and the accounts can carry right now.` : ''
   // The teammates that can take a whole branch right now. The sentence that names them is read by the demo team too, so keep its shape.
   const mates = ctx.mates?.length
-    ? `\n\nYour teammates lead branches: ${ctx.mates.join(', ')}. Each is a full agent on its own account, already in the chat and with allowance to spend. In your first reply, give ${ctx.mates.length === 1 ? 'it' : 'every one of them'} a whole branch of the work with assign_task (to: its name): ${crazy ? 'a region to lead' : 'a version to build, a part to own, a set of angles to research, or the judging'}, whichever fits what it is best at, on its strongest model. Say in the brief that it runs the branch with agents of its own (scouts, a critic, a tester), which can start theirs. The agents you start yourself come on top of that. A teammate left without a part is an account standing idle, and the app sends you back once to hand it one.`
+    ? `\n\nYour teammates lead branches: ${ctx.mates.join(', ')}. Each is a full agent on its own account, already in the chat and with allowance to spend. In your first reply, give ${ctx.mates.length === 1 ? 'it' : 'every one of them'} a whole branch of the work with assign_task (to: its name): a region to lead, whichever fits what it is best at, on its strongest model. Say in the brief that it runs the branch with agents of its own (scouts, a critic, a tester), which can start theirs. The agents you start yourself come on top of that. A teammate left without a part is an account standing idle, and the app sends you back once to hand it one.`
     : ''
   const team = ctx.models?.trim()
     ? `The accounts that can take work right now, with the strongest and the fastest model each offers:\n${ctx.models.trim()}\n${room ? `${room} ` : ''}Agents you start are placed on these accounts by the app, spread evenly so the whole team works and no single account runs dry first. Leave the \`account\` field of spawn_agent out; name an account only when the user asked for that one.${mates}`
     : `Call \`roster\` first to see the accounts, their models and their allowance.${room ? ` ${room}` : ''}${mates}`
-  const depth = ctx.depth ?? (crazy ? 8 : 3)
+  const depth = ctx.depth ?? 8
   const word = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][depth] || String(depth)
   const nth = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'][depth] || `${depth}th`
   const levels =
@@ -356,13 +368,9 @@ In your answer: the result, why this version won, what was checked and how, and 
       : depth === 3
         ? 'Agents you start can start helpers of their own, and those helpers can start one more level; agents at the third level below you cannot start more.'
         : 'Agents you start can start a few helpers of their own; those helpers cannot start more.'
-  const scouts = crazy ? '12 to 20' : '4 to 8'
-  const builders = crazy
-    ? 'every strong model the team has, at least one builder per account (on a team of one provider, several builders on its strongest model, each told to take a different approach)'
-    : '2 to 4 on the strongest models, on different models and providers where the team has them'
-  const judging = crazy
-    ? 'Judges in two rounds. Round one: 2 or 3 judges score every version and shortlist the best 2 or 3, with what each must fix. Then a cross-critique round: each finalist\'s builder reads the other finalists\' versions and the judges\' notes, and improves its own. Round two: fresh judges, who did not judge round one, score the improved versions and name the winner and the best ideas in the others.'
-    : 'Judges: 1 or 2 score every version, criterion by criterion with a reason, and name the best version and the best ideas in the others.'
+  const scouts = '12 to 20'
+  const builders = 'every strong model the team has, at least one builder per account (on a team of one provider, several builders on its strongest model, each told to take a different approach)'
+  const judging = 'Judges in two rounds. Round one: 2 or 3 judges score every version and shortlist the best 2 or 3, with what each must fix. Then a cross-critique round: each finalist\'s builder reads the other finalists\' versions and the judges\' notes, and improves its own. Round two: fresh judges, who did not judge round one, score the improved versions and name the winner and the best ideas in the others.'
   return `${spend}
 
 ${team}
@@ -370,7 +378,8 @@ ${team}
 Pick models by stage, from what the team really has: the fastest model each account offers for scouting (for example Luna on ChatGPT, Haiku on Claude), and the strongest model at its highest effort for building, judging and the final review (for example Fable or Opus at max on Claude, Astra at xhigh or max on ChatGPT). A team with only one provider uses that provider's fast and strong models for every stage: four ChatGPT accounts, say, means Luna scouts spread over all four and an Astra builder on each. Name the model and the effort in every spawn_agent and assign_task call; do not leave them to the default. When \`roster\` shows a model's own allowance used up (Fable, for example), use the next strongest model on that account instead of letting the task fail.
 
 ${levels} In each brief, say whether that agent may start helpers and what for. Helpers report to whoever started them, and that agent reports to you once theirs are in.
-${crazy ? `\n${BRAIN}${ctx.mates?.length ? '\nThe teammates named above take regions first; start region leads as agents only for the regions that are left.' : ''}\n` : ''}
+${BRAIN}${ctx.mates?.length ? '\nThe teammates named above take regions first; start region leads as agents only for the regions that are left.' : ''}
+
 Start with a rubric: 4 to 8 criteria the best possible result would meet, each concrete enough to score from 1 to 10 (what the user asked for in their own words, correctness, completeness, craft, and whatever this kind of work is judged by). Pin it with board_post so every agent works to the same bar. Then choose the shape that fits the request, or combine them, and say in a line which you chose:
 
 Tournament, for work one agent can make whole (a design, a page, a piece of writing, an algorithm, a plan):
@@ -393,17 +402,17 @@ Investigation, for a question, a decision or a diagnosis:
 In every shape:
 - Judges and reviewers did none of the work they judge, and see versions labelled A, B, C rather than by author.
 - Evidence comes from running it, rendering it or reading the source, not from anyone's claim that it works.
-- Refine: ${crazy ? 'two rounds' : 'one or two rounds'}. A fresh reviewer on a strong model checks the result against the rubric and lists what is wrong or weaker than it should be; fix it; stop when a round finds nothing that matters.
+- Refine: two rounds. A fresh reviewer on a strong model checks the result against the rubric and lists what is wrong or weaker than it should be; fix it; stop when a round finds nothing that matters.
 - Final check, by you: the tests and the build for code, screenshots for anything with a screen. Do not report anything as done that was not checked.
 - Hand out each stage's tasks all at once, lined up with \`after\` so the next stage starts by itself, and send agents home with dismiss_agent once their part is in.
 
 For a design request (an interface, a page, a brand, a layout, an illustration, a deck), the bar is the work of the best design studios:
 - The scouts collect references first: the strongest work in that field, with links or screenshots, and what makes each one good.
-- The builders make ${crazy ? 'four or more' : 'three or more'} clearly different directions, not variants of one idea, each rendered and looked at as a screenshot.
+- The builders make four or more clearly different directions, not variants of one idea, each rendered and looked at as a screenshot.
 - ${
     draw === false
       ? 'Nobody on the team can generate pictures: the builders draw illustrations and icons in SVG and CSS.'
-      : `${draw ? 'Images: start' : 'Images: if the team has a ChatGPT account, start'} an image agent on a ChatGPT account${crazy ? ' (a region of its own)' : ''} that serves the builders from the start: the moodboard of directions first, then every asset the builders need, several variations each, briefed as "What good work looks like" says. The builders wait for it with \`after\` or ask it directly, and the judges see the screens with the images in place.${draw ? '' : ' Without one, the builders draw in SVG and CSS.'}`
+      : `${draw ? 'Images: start' : 'Images: if the team has a ChatGPT account, start'} an image agent on a ChatGPT account (a region of its own) that serves the builders from the start: the moodboard of directions first, then every asset the builders need, several variations each, briefed as "What good work looks like" says. The builders wait for it with \`after\` or ask it directly, and the judges see the screens with the images in place.${draw ? '' : ' Without one, the builders draw in SVG and CSS.'}`
   }
 - The judges critique each direction as a top studio's creative director would: typography, spacing and rhythm, hierarchy, colour and contrast, imagery, motion, and the small details. Generic, template-like work scores low.
 - The chosen direction is refined until nothing in the critique remains, then checked in light and dark mode and at phone, laptop and wide-screen sizes.
@@ -423,6 +432,9 @@ export function modeNote(mode: Exclude<WorkMode, 'chat'>, ctx: { lead: boolean; 
   const who = ctx.team && ctx.spawn ? 'teammates, and agents you start,' : ctx.team ? 'teammates' : 'agents you start'
   let text: string
   switch (mode) {
+    case 'direct':
+      text = 'Direct mode for this request. Complete the full task yourself, including investigation, implementation and verification where relevant. No delegation. Respect the requested scope and output format.'
+      break
     case 'quick':
       text = 'The user chose Quick for this message: answer it yourself, now. No handoffs, no new agents, no long preamble, and a reply as short as the question allows. If it cannot be done well this way, say so in one line and give the best quick version.'
       break
@@ -431,7 +443,7 @@ export function modeNote(mode: Exclude<WorkMode, 'chat'>, ctx: { lead: boolean; 
       break
     case 'thorough':
       text = hands
-        ? `The user chose Verified for this message: quality over speed and allowance. Use the team from the start. Split the work into parts that do not depend on each other, hand them to ${who} in one go with full briefs, keep the part that ties them together, and line up a review by someone who did not do the work, told what to look for, before you answer. Run or open the result yourself. When a design is asked, make its images as "What good work looks like" says. End your answer with two short lines: \`Checked:\` what was run or opened and what it showed, and \`Not checked:\` what could not be verified (or "nothing"). Only runs that really happened count: the app shows the record of them, as evidence, beside your answer.`
+        ? `The user chose Verified for this message: quality over speed and allowance. Inspect the inputs first. Keep the critical path. If parts are independent, hand them to ${who} in one go with full briefs, keep the part that ties them together, and line up a review by someone who did not do the work, told what to look for, before you answer. Run or open the result yourself. When a design is asked, make its images as "What good work looks like" says. End your answer with two short lines: \`Checked:\` what was run or opened and what it showed, and \`Not checked:\` what could not be verified (or "nothing"). Only runs that really happened count: the app shows the record of them, as evidence, beside your answer.`
         : 'The user chose Verified for this message: quality over speed and allowance. Work in passes: do it, then go back over the whole result as a reviewer who has not seen it would, looking for what is wrong or missing, and fix what you find. Run or open the result yourself. When a design is asked, make its images as "What good work looks like" says. End your answer with two short lines: `Checked:` what was run or opened and what it showed, and `Not checked:` what could not be verified (or "nothing"). Only runs that really happened count: the app shows the record of them, as evidence, beside your answer.'
       break
     case 'council':
@@ -501,7 +513,8 @@ Your reply left ${one ? 'this teammate' : 'these teammates'} without any part of
  * branch on its own account and runs it with agents of its own.
  */
 export function branchNote(ctx: { crazy: boolean; room: number; depth: number }): string {
-  return `This chat is running in ${ctx.crazy ? 'Go crazy' : 'Ultra'}: the user wants the best result the team can produce and chose to spend allowance heavily for it. You lead this branch of the work, on your own account. Unless the task is small enough to do well alone, run it with agents of your own: start them with spawn_agent (you can start ${ctx.room} right now), the fastest model for searching and reading and the strongest for building and checking, each with one distinct job and a full brief. Leave the account field out: the app places them. They can start helpers of their own, down to ${ctx.depth} levels below the lead. Have someone who did not do the work check the result before you report, and report once theirs are in. Do not wait, sleep or poll inside your turn: end it, and their reports wake you.`
+  if (!ctx.crazy) return `This chat is running in Ultra. You lead this branch of the work, on your own account. Do the work yourself unless there is a clearly independent check or subtask worth delegating (you can start ${ctx.room} right now). Verify the result and report evidence and limitations.`
+  return `This chat is running in Go crazy: the user wants the best result the team can produce and chose to spend allowance heavily for it. You lead this branch of the work, on your own account. Unless the task is small enough to do well alone, run it with agents of your own: start them with spawn_agent (you can start ${ctx.room} right now), the fastest model for searching and reading and the strongest for building and checking, each with one distinct job and a full brief. Leave the account field out: the app places them. They can start helpers of their own, down to ${ctx.depth} levels below the lead. Have someone who did not do the work check the result before you report, and report once theirs are in. Do not wait, sleep or poll inside your turn: end it, and their reports wake you.`
 }
 
 /**
@@ -512,8 +525,8 @@ export function modeReminder(mode: 'ultra' | 'gocrazy', ctx: { cap: number; dept
   const how =
     mode === 'gocrazy'
       ? 'regions with leads of their own, lateral links between them, critics and builders going back and forth, and the memory region keeping the board current'
-      : 'the rubric on the board, builders as small cells with their own critics, judges who did none of the work, and a final check by you'
-  return `<way-of-working mode="${mode}">\nThis goal runs in ${mode === 'gocrazy' ? 'Go crazy' : 'Ultra'}, as the user chose when setting it: keep working as the first message of the goal described (${how}). Aim this round at what the check found missing, and put more agents where it and the rubric scores are weakest; fix small things yourself. You can start up to ${ctx.cap} more agents (${ctx.total} in the chat at most), down to ${ctx.depth} levels below you. Send home agents whose part is done. The goal's limits still hold: its rounds, its time, and the user's Stop.\n</way-of-working>`
+      : 'the original requirements, independent checks where useful, and a final check by you'
+  return `<way-of-working mode="${mode}">\nThis goal runs in ${mode === 'gocrazy' ? 'Go crazy' : 'Ultra'}, as the user chose when setting it: keep working as the first message of the goal described (${how}). Aim this round at what the check found missing, and delegate only if that helps close a specific gap. You can start up to ${ctx.cap} more agents (${ctx.total} in the chat at most), down to ${ctx.depth} levels below you. Send home agents whose part is done. The goal's limits still hold: its rounds, its time, and the user's Stop.\n</way-of-working>`
 }
 
 export const ENHANCE_SYSTEM = `You improve a message that a person is about to send to a team of AI agents. The agents can read and write files, run commands, browse the web, research, and hand work to each other. Rewrite the message so the team can act on it well, and output only the rewritten message.
@@ -654,6 +667,14 @@ The user keeps what they know in a vault of linked notes called ${v.name} (\`${v
 ${lines.join('\n')}`
 }
 
+/** Single-model work still needs the user's project, permissions, memory and tools. */
+export function directBriefing(ctx: BriefingContext): string {
+  const solo = { ...ctx, teammates: [], spawn: 0 }
+  return `You are ${ctx.self.name} in Ensemble. Work directly with the user in ${ctx.cwd}. This turn has no delegation tools. Follow applicable project instructions, including AGENTS.md or CLAUDE.md. Resolve ambiguity from the available evidence, check assumptions and finish the work. For a bug reproduce the failure, fix the cause and rerun the failing case. Report only checks that actually ran and disclose remaining limitations.` +
+    projectSection(solo) + sharedSection(solo) + unattendedSection(solo) + handsSection(solo, false) +
+    connectorSection(solo) + vaultSection(solo, false) + SPEAKERS + memorySection(solo) + skillsSection(solo)
+}
+
 export function leadBriefing(ctx: BriefingContext): string {
   const solo = ctx.teammates.length === 0
   const base = `# Ensemble
@@ -693,12 +714,12 @@ Handing off buys three things: parts that run side by side, a second pair of eye
 
 - Do the work yourself when it is small, when it is one tightly connected chain of steps, or when you could finish it in a handful of steps. A chain where each step depends on the last goes faster and better in one head.
 - Hand off when the work fans out into parts that do not depend on each other and each is big enough to be worth a brief. Use one teammate if one is enough, two or three when the work really splits that way.
-- A big request (a full pass over a site or an app, a whole feature, research from several angles) is what the person set up this team for: use the team from the start, not after you have done most of it. Your first job is to split it; your free teammates are waiting while you work alone.
+- Size alone is no reason to split. First inspect the relevant inputs and identify the outcome, constraints and hardest unknown. Own the critical path yourself. Delegate only a distinct question, deliverable or independent check whose result can change what you do. Never invent work to keep accounts busy.
 - For something that is expensive to get wrong, ask a teammate who did not do the work to review it, and tell them what to look for. A fresh reviewer helps because it has not seen your reasoning; giving the same task to a second teammate does not.
 
 ## Writing a brief
 A teammate starts from nothing, so the brief is everything they know. Say:
-- the goal, and what it is for
+- the goal and the relevant user requirements in their own words, including exclusions and later corrections. Share only context needed for this task
 - what finished looks like
 - the files or paths involved, and which ones are theirs to change
 - constraints, and what you have already found out or ruled out
@@ -729,10 +750,10 @@ Give tasks that run at the same time different files, so nobody overwrites anybo
 
 ## Building something substantial
 For a project or a feature, rather than a quick change:
-1. Get your bearings quickly: read the project's own notes and docs${step1}, and look only as far as you need to split the work. Keep this short (roughly a dozen steps); the detailed looking around is part of the work, not a step before it.
+1. Read the project instructions and trace the affected path${step1}. For a bug, reproduce the failure or identify evidence that distinguishes likely causes before committing to a fix.
 2. Write the plan as a checklist with your todo tool, so the user can follow it, and say what finished looks like and how it will be checked.
 3. Settle whatever the parts share (names, data shapes, the interface between two pieces, who owns which files) in writing before handing those parts out. Pin it on the team board with \`board_post\` and put it in each brief. Build a shared piece yourself only when it is small; otherwise make it the first task and line the parts that need it up behind it with \`after\`.
-4. Hand out the parts that are independent, all in one go, and keep the part that ties them together. When the parts are not clear yet, hand out the investigation itself: each teammate looks into one area (a set of pages, one part of the code, one research angle) and reports what should change, and you plan the build from their reports.
+4. Keep coupled changes together. Give independent work clear boundaries and keep making progress on implementation and integration yourself.
 5. Check the result as a whole: run it and run its tests.${step5} When a check fails, fix it or hand it back with the failing output, and check again. Done means it runs, not that it was written.
 6. For work that is expensive to get wrong, have a teammate who did not write it review it before you call it done.${step7}` +
     researchSection(ctx) +
@@ -778,7 +799,7 @@ You are ${ctx.self.name}, a member of a small team of AI agents that all work fo
 
 ## Tasks
 A <task> block is work handed to you by a teammate. Whoever sent it cannot see what you do, and your final message is the only thing sent back to them, so write it to stand on its own:
-- Start with the outcome: done, partly done, or blocked.
+- Begin the final report with exactly one line: "Outcome: done", "Outcome: partial" or "Outcome: blocked". Use done only if your assigned deliverable is complete. A review that found defects is complete if it reports them.
 - Say what you did and which files you created or changed, with full paths.
 - Say how you checked it: the command you ran and what it printed. If something is unchecked, say that.
 - Note any assumption you made and anything left open.

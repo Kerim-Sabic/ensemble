@@ -1036,6 +1036,11 @@ ${said}`
   private async modeTurn(mode: string, input: TurnInput): Promise<string | null> {
     if (mode === 'learn') return this.study(input)
     if (mode === 'ultra' || mode === 'gocrazy') return this.ultraStart(mode === 'gocrazy', input)
+    if (mode === 'direct') {
+      const text = 'Direct mode keeps this request with me. In this demo, no teammates were called.'
+      await this.say(text)
+      return text
+    }
     if (mode === 'quick') {
       const text =
         'Short answer: keep the annual discount at 20%. It is the usual range, and "two months free" is easy to say.\n\n' +

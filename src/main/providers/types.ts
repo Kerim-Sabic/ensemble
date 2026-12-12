@@ -133,6 +133,7 @@ export interface RuntimeOptions {
   /** Carry the resumed conversation on in a copy of its own, leaving the original as it is. */
   forkSession?: boolean
   /** Role and team briefing appended to the agent's own instructions. */
+  direct?: boolean
   briefing: string
   /**
    * For a resumed conversation: false when the briefing has changed since it was last given

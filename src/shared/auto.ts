@@ -6,13 +6,14 @@ import { parseAddress } from './github'
 
 /** What each way of working is called and what it does, for menus and tips. */
 export const MODE_INFO: Record<WorkMode, { label: string; hint: string }> = {
-  chat: { label: 'Team', hint: 'The lead plans and brings in the team' },
+  chat: { label: 'Team', hint: 'The lead solves the task and delegates independent work when useful' },
+  direct: { label: 'Direct', hint: 'Solve and verify the full task with the selected model, without handoffs' },
   quick: { label: 'Quick', hint: 'Answered now, without the team' },
   plan: { label: 'Plan first', hint: 'You get a plan to approve before any work starts' },
   thorough: { label: 'Verified', hint: 'The team does it, a reviewer who did none of the work checks it, and you see the evidence' },
   council: { label: 'Council', hint: 'Every model answers on its own, then the lead compares them' },
   research: { label: 'Deep research', hint: 'Several angles, a source for every claim, and a check of the facts' },
-  ultra: { label: 'Ultra', hint: 'The strongest models at full effort, cross-checked. Uses allowance very fast' },
+  ultra: { label: 'Ultra', hint: 'High effort with targeted review. Can use more allowance' },
   gocrazy: { label: 'Go crazy', hint: 'Ultra at full scale, with rounds of building, judging and refining. Uses allowance fastest' },
 }
 
@@ -141,14 +142,15 @@ export function parseEvery(raw: string): number | undefined {
 export const APP_COMMANDS: { name: string; description: string; hint?: string }[] = [
   // The three main ways of working first. "/thorough" still works when typed; "/verified" is its name now.
   { name: 'quick', description: 'Quick: answered now, without the team', hint: '<request>' },
-  { name: 'team', description: 'Team: the lead plans and brings in the team', hint: '<request>' },
+  { name: 'team', description: 'Team: the lead delegates independent work when useful', hint: '<request>' },
   { name: 'verified', description: 'Verified: the team does it, a reviewer who did none of the work checks it, and you see the evidence', hint: '<request>' },
+  { name: 'direct', description: MODE_INFO.direct.hint, hint: '<request>' },
   { name: 'goal', description: 'Keep working until this is done, checking after every reply', hint: '<what done looks like>  ·  pause | resume | stop' },
   { name: 'loop', description: 'Send this again by itself, on a timer or when the lead judges it is time', hint: '[5m | 2h | 1d] <what to do>  ·  stop' },
   { name: 'plan', description: 'Get a plan to approve before any work starts', hint: '<request>' },
   { name: 'council', description: 'Every model answers on its own, then the lead compares them', hint: '<question>' },
   { name: 'research', description: 'Several angles, sources for every claim, a check of the facts', hint: '<question>' },
-  { name: 'ultra', description: 'The strongest models at full effort, cross-checked. Uses allowance very fast', hint: 'on | off  ·  <request>' },
+  { name: 'ultra', description: 'High effort with targeted review. Can use more allowance', hint: 'on | off  ·  <request>' },
   { name: 'gocrazy', description: 'Ultra at full scale, with rounds of building, judging and refining. Needs Ultra on', hint: '<request>' },
   // Opened by the window (From GitHub); the engine never sees it as a command.
   { name: 'github', description: 'Start from a GitHub issue, pull request or failed run, as verified work', hint: '<address>' },
@@ -186,7 +188,7 @@ export type AppCommand =
  * Returns null for anything else, which is then sent as it is.
  */
 export function parseCommand(text: string): AppCommand | null {
-  const m = /^\/(goal|loop|plan|quick|team|verified|thorough|council|research|ultra|gocrazy|go-crazy|github|watch|learn)(?:\s+([\s\S]*))?$/i.exec(text.trim())
+  const m = /^\/(goal|loop|plan|quick|direct|team|verified|thorough|council|research|ultra|gocrazy|go-crazy|github|watch|learn)(?:\s+([\s\S]*))?$/i.exec(text.trim())
   if (!m) return null
   const name = m[1].toLowerCase()
   const rest = (m[2] || '').trim()

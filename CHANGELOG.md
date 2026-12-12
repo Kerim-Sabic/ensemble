@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 5.5.0 (2026-12-12)
+
+- **Direct mode.** Pick Direct in the message menu or type `/direct` to work with your selected model for one full task without handing work off. The next message returns to your usual mode.
+- **Team and Ultra.** The lead keeps related work together and can ask for independent help when useful. Ultra no longer interrupts a reply to assign idle teammates. Go crazy remains available for large parallel runs.
+- **Task reports.** Empty reports and explicit partial or blocked outcomes stop dependent work. Long reports keep their conclusions. The task panel shows what finished, what is active and what needs attention.
+- **New workspace.** A centered prompt, expandable shortcuts, updated light and dark themes, and a new Ensemble icon.
+- **Recovery.** Small state files can keep a backup on disks that disallow hard links.
+
 ## 5.4.0 (2026-12-11)
 
 ### New

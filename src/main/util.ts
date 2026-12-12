@@ -12,7 +12,7 @@ export const uid = (prefix = ''): string => prefix + randomUUID().replace(/-/g, 
 //   x.json.sum      the SHA-256 of the state last committed (`cur`) and of the one before it (`prev`).
 //                   It is written before the swap, so whatever moment a crash hits, the reader can tell
 //                   which copy is whole and which is the newest.
-//   x.json.bak      the last good state: the previous live file, moved aside (a rename, never a copy),
+//   x.json.bak      the last good state: the previous live file, linked or copied before the swap,
 //                   kept for files up to BAK_MAX so a long transcript does not take twice its size for good.
 //   x.json.pending  the new state when swapping it in kept failing (a scanner or backup holding the file).
 //                   The live file is never truncated and rewritten in place; the reader prefers a pending
@@ -268,9 +268,17 @@ function keepLastGood(file: string, trusted: boolean): void {
     // A live file that fails its checksum is damage: the earlier last-good copy stays as it is.
     if (whole && !trusted) return
     fs.rmSync(`${file}.bak`, { force: true })
-    if (whole) fs.linkSync(file, `${file}.bak`)
+    if (whole) {
+      try {
+        fs.linkSync(file, `${file}.bak`)
+      } catch (error) {
+        // Sandboxed and non-NTFS folders may support ordinary writes but forbid hard links.
+        if (!['EPERM', 'EACCES', 'ENOTSUP', 'EXDEV', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code || '')) throw error
+        fs.copyFileSync(file, `${file}.bak`, fs.constants.COPYFILE_EXCL)
+      }
+    }
   } catch {
-    /* no live file yet, or the disk has no links: nothing to keep */
+    /* no live file yet, or the backup could not be written */
   }
 }
 

@@ -8,6 +8,7 @@ import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../ui
 import { Orb } from '../Orb'
 import { Inspector } from '../Inspector'
 import { Transcript } from './Transcript'
+import { Overture } from './Overture'
 import { Composer, seedComposer } from './Composer'
 import { AutoBar } from './AutoBar'
 import { GithubStarter } from '../github/FromGithub'
@@ -62,7 +63,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
 
   if (!team.length) return null
   return (
-    <div className="mx-auto flex w-full max-w-[780px] items-center gap-1 px-7 pt-3.5 pb-1">
+    <div className="agent-strip mx-auto flex w-full max-w-[820px] items-center gap-1 px-7 pt-3.5 pb-1">
       <div ref={rowRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
         {shown.map((a) => {
           const on = a.id === focusId
@@ -218,13 +219,13 @@ function LiveStrip() {
 }
 
 const STARTERS = [
-  { icon: ListTree, tone: 'clay', title: 'Build something', blurb: 'Plan it, split it across the team, check the result', text: 'Plan and build this. Split the independent parts across the team, then check the result yourself before telling me it is done:\n\n' },
+  { icon: ListTree, tone: 'clay', title: 'Build a feature', blurb: 'Plan it, split it across the team, check the result', text: 'Build this. Inspect the project first, then implement and verify the result end to end:\n\n' },
   { icon: Bug, tone: 'rose', title: 'Fix a bug', blurb: 'Find the cause, fix it, show what was wrong', text: 'Find the cause of this bug, fix it, and show me what was wrong:\n\n' },
-  { icon: GitCompareArrows, tone: 'violet', title: 'Get a second opinion', blurb: 'Two teammates review independently', text: 'Have two teammates review this project independently, one looking for bugs and one at design and maintainability. Then give me one combined list, most important first.' },
+  { icon: GitCompareArrows, tone: 'violet', title: 'Review code', blurb: 'Two teammates review independently', text: 'Have two teammates review this project independently, one looking for bugs and one at design and maintainability. Then give me one combined list, most important first.' },
   { icon: Telescope, tone: 'blue', title: 'Research in parallel', blurb: 'One teammate per angle, one summary back', text: 'Research this from several angles at once, one teammate per angle, then give me one summary with sources:\n\n' },
   { icon: MapIcon, tone: 'teal', title: 'Explain this project', blurb: 'How it is organised and where things live', text: 'Walk me through how this project is organised: the main parts, how they fit together, and where I would look to change something.' },
   { icon: ImagePlus, tone: 'green', title: 'Make an image', blurb: 'ChatGPT draws, the lead puts it to use', text: 'Create an image of ', needs: 'gpt' },
-  { icon: Globe, tone: 'amber', title: 'Work a website', blurb: 'Open it, click through it, report back. Watch live.', text: 'Open the browser and ', needs: 'browser' },
+  { icon: Globe, tone: 'amber', title: 'Browse the web', blurb: 'Open it, click through it, report back. Watch live.', text: 'Open the browser and ', needs: 'browser' },
   { icon: Monitor, tone: 'slate', title: 'Use my computer', blurb: 'Do it in an app, with your OK', text: 'On my computer, ', needs: 'computer' },
 ] as const
 
@@ -379,14 +380,7 @@ function DraftFolder() {
 
 function EmptyState() {
   const team = useTeam()
-  const lead = useStore((s) => leadOf(s))
   const setModal = useStore((s) => s.setModal)
-  const others = team.filter((a) => a.id !== lead?.id)
-  const env = useStore((s) => s.env)
-  const settings = useStore((s) => s.settings)
-  const hasVault = useStore((s) => !!s.vault)
-  const can = { gpt: team.some((a) => a.provider === 'chatgpt'), browser: env.canBrowse && settings.browser, computer: env.canControl && settings.computer !== 'off' }
-
   if (!team.length) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-8 text-center">
@@ -399,93 +393,55 @@ function EmptyState() {
     )
   }
 
-  // With extra agents allowed, one account can split work as well as several.
-  const solo = !others.length && settings.maxAgents === 0
-  const starters = STARTERS.filter((s) => !('needs' in s) || can[s.needs]).slice(0, solo ? 4 : 8)
-
   return (
-    <div className="hero flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 pb-4">
-      <div className="flex min-h-[40px] flex-1" />
-      <div className="relative flex animate-rise items-center">
-        {team.slice(0, 5).map((a, i) => (
-          <span key={a.id} className="animate-float" style={{ animationDelay: `${i * -1.3}s`, marginLeft: i ? -12 : 0, zIndex: 10 - i }}>
-            <Orb account={a} size={i === 0 ? 56 : 44} className="hero-orb" />
-          </span>
-        ))}
-      </div>
-      <h1 className="mt-7 animate-rise text-center text-[30px] leading-tight font-semibold tracking-[-0.032em]" style={{ animationDelay: '40ms' }}>
-        What should the team work on?
-      </h1>
-      <p className="mt-2.5 max-w-[480px] animate-rise text-center text-[14px] leading-relaxed text-ink-2" style={{ animationDelay: '80ms' }}>
-        {others.length ? (
-          <>
-            <span className="font-medium text-ink">{lead?.name}</span> leads and can hand work to{' '}
-            {others.map((a, i) => (
-              <span key={a.id}>
-                {i > 0 && (i === others.length - 1 ? ' and ' : ', ')}
-                <span className="font-medium text-ink">{a.name}</span>
-              </span>
-            ))}
-            .
-          </>
-        ) : (
-          <>
-            {settings.maxAgents !== 0 ? (
-              <>
-                <span className="font-medium text-ink">{lead?.name}</span> leads, and starts helper agents on your account whenever the work splits: a researcher per angle, a tester, a reviewer who has not seen its reasoning.
-              </>
-            ) : (
-              <>
-                <span className="font-medium text-ink">{lead?.name}</span> is on its own for now. Add another account, or allow extra agents in Settings, and it can share the work.
-              </>
-            )}
-          </>
-        )}
-      </p>
-
+    <div className="welcome">
+      <Overture />
+      <h1>What are we working on?</h1>
       <LeadHint />
       <DraftFolder />
+    </div>
+  )
+}
 
-      <div className="mt-5 max-w-full animate-rise" style={{ animationDelay: '120ms' }}>
+function Shortcuts() {
+  const team = useTeam()
+  const env = useStore((s) => s.env)
+  const settings = useStore((s) => s.settings)
+  const hasVault = useStore((s) => !!s.vault)
+  const [more, setMore] = useState(false)
+  if (!team.length) return null
+  const can = { gpt: team.some((a) => a.provider === 'chatgpt'), browser: env.canBrowse && settings.browser, computer: env.canControl && settings.computer !== 'off' }
+  const starters = STARTERS.filter((s) => !('needs' in s) || can[s.needs])
+  return (
+    <div className="shortcuts">
+      <div className="workspace-row">
         <FolderPicker />
+        <button className="more-tools" aria-expanded={more} onClick={() => setMore(!more)}>
+          {more ? 'Fewer tools' : 'More tools'} <ChevronDown size={14} />
+        </button>
       </div>
-
-      <div className={cn('mt-9 flex w-full animate-rise flex-wrap justify-center gap-2.5', starters.length > 6 ? 'max-w-[920px]' : 'max-w-[700px]')} style={{ animationDelay: '160ms' }}>
-        {starters.map((s) => (
-          <button
-            key={s.title}
-            onClick={() => seedComposer(hasVault && s.title === 'Research in parallel' ? RESEARCH_FILED : s.text)}
-            style={accentVars(s.tone)}
-            className={cn(
-              'starter group relative flex w-[calc(50%-5px)] flex-col items-start overflow-hidden rounded-[16px] bg-surface px-4 pt-3.5 pb-4 text-left shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:shadow-float',
-              starters.length > 6 ? 'lg:w-[calc(25%-7.5px)]' : 'lg:w-[calc(33.333%-6.67px)]',
-            )}
-          >
-            <span className="flex size-8 items-center justify-center rounded-[10px] bg-[var(--a-soft)] text-[var(--a2)] shadow-[inset_0_0_0_1px_var(--a-line)]">
-              <s.icon className="size-4" strokeWidth={1.9} />
-            </span>
-            <span className="mt-3 block text-[13.5px] font-medium">{s.title}</span>
-            <span className="mt-0.5 block text-[12px] leading-snug text-ink-3">{s.blurb}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-4 flex max-w-full animate-rise flex-wrap justify-center gap-1.5" style={{ animationDelay: '200ms' }}>
-        {MODE_STARTERS.map((m) => (
-          <Tip key={m.label} label={m.tip}>
-            <button
-              onClick={() => seedComposer(m.text)}
-              className="flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line-2)] transition-colors hover:bg-hover hover:text-ink"
-            >
-              <m.icon className="size-3.5 text-ink-3" strokeWidth={1.9} />
-              {m.label}
+      <div className="quick-actions">
+        {starters.slice(0, more ? starters.length : 4).map((s) => (
+          <Tip key={s.title} label={s.blurb}>
+            <button onClick={() => seedComposer(hasVault && s.title === 'Research in parallel' ? RESEARCH_FILED : s.text)}>
+              <s.icon size={16} strokeWidth={1.7} />{s.title}
             </button>
           </Tip>
         ))}
-        <GithubStarter />
-        <JoinStarter />
       </div>
-      <div className="flex min-h-[24px] flex-[1.3]" />
+      {more && (
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {MODE_STARTERS.map((m) => (
+            <Tip key={m.label} label={m.tip}>
+              <button onClick={() => seedComposer(m.text)} className="flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] text-ink-2 shadow-card hover:bg-hover">
+                <m.icon size={14} />{m.label}
+              </button>
+            </Tip>
+          ))}
+          <GithubStarter />
+          <JoinStarter />
+        </div>
+      )}
     </div>
   )
 }
@@ -520,10 +476,13 @@ export function ChatView() {
         <Tabs canInspect={!!chatId && wide} />
         {chatId && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
-        {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop={strip || brain.on} /> : <EmptyState />}
-        <Live />
-        {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
-        <Box />
+        <div className={chatId ? 'contents' : 'launchpad'}>
+          {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop={strip || brain.on} /> : <EmptyState />}
+          <Live />
+          {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
+          <Box />
+          {!chatId && <Shortcuts />}
+        </div>
       </div>
       {showPanel && chatId && <Panel chatId={chatId} />}
     </div>

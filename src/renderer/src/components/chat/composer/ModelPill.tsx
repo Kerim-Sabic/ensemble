@@ -36,7 +36,7 @@ export function ModelPill({ account }: { account: Account }) {
   const models = (status?.models || []).filter((m) => m.value)
   const chosen = models.find((m) => m.value === account.model)
   const efforts = (chosen?.efforts || models.find((m) => m.value === 'default')?.efforts || models.find((m) => m.isDefault)?.efforts || (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])).filter((e) => e !== 'ultra')
-  const name = chosen?.label.replace(/\s*\(.*\)$/, '') || prettyModel(live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : 'Default model')
+  const name = chosen?.label.replace(/\s*\(.*\)$/, '') || prettyModel(account.model === 'default' ? live : account.model || live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : 'Default model')
   const set = (patch: { model?: string | null; effort?: string | null }): void => void run(api.updateAccount(account.id, patch))
 
   return (

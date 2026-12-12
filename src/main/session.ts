@@ -279,6 +279,14 @@ export class AgentSession implements RuntimeHost {
     return this.current !== null
   }
 
+  // Read the actual queued user item, never infer authority from text inside a report.
+  get direct(): boolean {
+    return !!this.current?.itemIds.some((id) => {
+      const item = this.byId.get(id)
+      return item?.kind === 'user' && item.direct
+    })
+  }
+
   get currentTaskId(): string | undefined {
     return this.current?.taskId
   }
@@ -406,7 +414,9 @@ export class AgentSession implements RuntimeHost {
       }
       const said = typeof handover === 'string' && handover ? `${handover}\n\n${next.text}` : next.text
       // A task can ask for its own model and effort; otherwise the conversation carries over.
-      if (this.stale || (this.runtime && this.spec !== specKey(next.run))) {
+      // Direct and team turns expose different tools even on the same model.
+      const spec = specKey(next.run) + (this.direct ? '|direct' : '')
+      if (this.stale || (this.runtime && this.spec !== spec)) {
         this.stale = false
         this.runtime?.dispose()
         this.runtime = null
@@ -414,7 +424,7 @@ export class AgentSession implements RuntimeHost {
       if (!this.runtime) {
         this.setState({ phase: 'starting', activity: 'Waking up' })
         this.runtime = this.host.buildRuntime(this, next.run)
-        this.spec = specKey(next.run)
+        this.spec = spec
         this.builtAt = this.chat.permission
       }
       // What changed since the conversation was last told (who is free, memory, skills) rides with the

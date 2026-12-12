@@ -352,8 +352,8 @@ export interface Chat {
  * agents on the strongest models at full effort (scouts, builders, judges, refinement), spending
  * allowance freely. 'gocrazy': ultra at full scale; only allowed while the chat's Ultra is on.
  */
-export type WorkMode = 'chat' | 'quick' | 'plan' | 'thorough' | 'council' | 'research' | 'ultra' | 'gocrazy'
-export const WORK_MODES: WorkMode[] = ['chat', 'quick', 'plan', 'thorough', 'council', 'research', 'ultra', 'gocrazy']
+export type WorkMode = 'chat' | 'quick' | 'direct' | 'plan' | 'thorough' | 'council' | 'research' | 'ultra' | 'gocrazy'
+export const WORK_MODES: WorkMode[] = ['chat', 'quick', 'direct', 'plan', 'thorough', 'council', 'research', 'ultra', 'gocrazy']
 
 export type GoalCheck = 'fresh' | 'self'
 
@@ -502,7 +502,7 @@ interface ItemBase {
 
 export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent. */
-  | (ItemBase & { kind: 'user'; text: string; attachments?: Attachment[]; queued?: boolean; withdrawn?: boolean; steered?: boolean })
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; attachments?: Attachment[]; queued?: boolean; withdrawn?: boolean; steered?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string

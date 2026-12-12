@@ -16,50 +16,10 @@ import { isOperator } from '@shared/operator-ui'
 import { operatorLine } from './operator/OperatorParts'
 import { useOperatorView } from './operator/state'
 
-/** The app's mark, the same drawing as its icon: three lights that add up to white where they meet. */
+import mark from '../ensemble.svg'
+
 export function Logo({ size = 20 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="shrink-0">
-      <defs>
-        <linearGradient id="lg-t" x1="0.1" y1="0" x2="0.9" y2="1">
-          <stop offset="0" stopColor="#40309A" />
-          <stop offset="0.5" stopColor="#201852" />
-          <stop offset="1" stopColor="#0C0922" />
-        </linearGradient>
-        <radialGradient id="lg-a">
-          <stop offset="0" stopColor="#FFCDAB" />
-          <stop offset="0.68" stopColor="#FF7240" />
-          <stop offset="1" stopColor="#EE4E1C" />
-        </radialGradient>
-        <radialGradient id="lg-b">
-          <stop offset="0" stopColor="#D2C4FF" />
-          <stop offset="0.68" stopColor="#7E5EFF" />
-          <stop offset="1" stopColor="#5836EE" />
-        </radialGradient>
-        <radialGradient id="lg-c">
-          <stop offset="0" stopColor="#B0FFF1" />
-          <stop offset="0.68" stopColor="#1BCBB8" />
-          <stop offset="1" stopColor="#0AA394" />
-        </radialGradient>
-        <radialGradient id="lg-w">
-          <stop offset="0" stopColor="#fff" stopOpacity="0.95" />
-          <stop offset="1" stopColor="#fff" stopOpacity="0" />
-        </radialGradient>
-        <clipPath id="lg-clip">
-          <rect x="1" y="1" width="62" height="62" rx="15" />
-        </clipPath>
-      </defs>
-      <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#lg-t)" />
-      <g clipPath="url(#lg-clip)">
-        <g style={{ isolation: 'isolate' }}>
-          <circle cx="32" cy="24.5" r="16.5" fill="url(#lg-a)" style={{ mixBlendMode: 'screen' }} />
-          <circle cx="22.7" cy="40.5" r="16.5" fill="url(#lg-b)" style={{ mixBlendMode: 'screen' }} />
-          <circle cx="41.3" cy="40.5" r="16.5" fill="url(#lg-c)" style={{ mixBlendMode: 'screen' }} />
-        </g>
-        <circle cx="32" cy="35.2" r="9" fill="url(#lg-w)" />
-      </g>
-    </svg>
-  )
+  return <img src={mark} width={size} height={size} alt="" className="shrink-0" />
 }
 
 const busy = (s: AgentState): boolean => s.phase !== 'idle' && s.phase !== 'error'
@@ -455,7 +415,7 @@ function ChatList() {
             ))}
           </div>
         ) : (
-          <div className="px-2.5 pt-0.5 text-[11.5px] leading-relaxed text-ink-4">Group chats by project. Make a folder, or bring your sections in from Claude Code.</div>
+          <div className="px-2.5 pt-0.5 text-[11.5px] leading-relaxed text-ink-4">Organize chats by project.</div>
         )}
       </div>
 
@@ -728,14 +688,14 @@ export function Sidebar() {
   const view = useStore((s) => s.view)
 
   return (
-    <aside
+    <aside data-sidebar=""
       className={cn('flex h-full shrink-0 flex-col overflow-hidden transition-[width,opacity] duration-300 ease-out', collapsed ? 'w-0 opacity-0' : 'w-[268px] opacity-100')}
       aria-hidden={collapsed}
     >
       <div className="flex w-[268px] flex-1 flex-col overflow-hidden">
         <div className="drag flex h-11 shrink-0 items-center gap-2 pr-2 pl-4">
-          <Logo size={19} />
-          <span className="flex-1 text-[13.5px] font-semibold tracking-[-0.01em]">Ensemble</span>
+          <Logo size={26} />
+          <span className="flex-1 text-[16px] font-semibold tracking-[-0.04em]">Ensemble</span>
           <IconButton label="Search" kbd="Ctrl K" onClick={() => setModal({ kind: 'palette' })}>
             <Search className="size-[15px]" />
           </IconButton>
@@ -747,7 +707,7 @@ export function Sidebar() {
         <div className="px-2 pt-1 pb-2.5">
           <button
             onClick={() => newChat()}
-            className="no-drag flex h-9 w-full items-center gap-2.5 rounded-[10px] bg-glass px-3 text-[13px] font-medium shadow-card transition-all duration-150 hover:bg-surface active:scale-[0.99]"
+            className="new-chat no-drag flex h-9 w-full items-center gap-2.5 rounded-[10px] bg-glass px-3 text-[13px] font-medium shadow-card transition-all duration-150 hover:bg-surface active:scale-[0.99]"
           >
             <SquarePen className="size-[15px] text-ink-2" />
             <span className="flex-1 text-left">New chat</span>

@@ -7,20 +7,20 @@
 /* ───────────── design tokens ───────────── */
 
 :root {
-  --window: #f2f1ee;
+  --window: #eef1f7;
   --surface: #ffffff;
-  --surface-2: #f6f5f2;
-  --surface-3: #eeede9;
+  --surface-2: #f5f7fb;
+  --surface-3: #e9edf5;
   --raised: #ffffff;
   --glass: rgba(255, 255, 255, 0.62);
   --hover: rgba(24, 20, 12, 0.045);
   --active: rgba(24, 20, 12, 0.08);
   --line: rgba(24, 20, 12, 0.09);
   --line-2: rgba(24, 20, 12, 0.15);
-  --ink: #1b1a17;
-  --ink-2: #5c5a54;
-  --ink-3: #8f8c85;
-  --ink-4: #bab7b0;
+  --ink: #111a31;
+  --ink-2: #45536b;
+  --ink-3: #64718b;
+  --ink-4: #8390a6;
   --inverse: #ffffff;
   --link: #2f62e0;
   --ok: #1c9a55;
@@ -29,7 +29,7 @@
   --warn-soft: #fbf3e2;
   --bad-soft: #fceeec;
   --ok-soft: #e9f6ee;
-  --code-bg: #f7f6f3;
+  --code-bg: #f4f6fa;
   --shadow-card: 0 0 0 1px var(--line), 0 1px 2px rgba(24, 20, 12, 0.04);
   --shadow-float: 0 0 0 1px var(--line), 0 2px 6px rgba(24, 20, 12, 0.05), 0 12px 32px -12px rgba(24, 20, 12, 0.16);
   --shadow-pop: 0 0 0 1px var(--line), 0 4px 12px rgba(24, 20, 12, 0.08), 0 24px 60px -16px rgba(24, 20, 12, 0.28);
@@ -40,25 +40,29 @@
   --hl-comment: #9a978f;
   --hl-fn: #2f62e0;
   --hl-type: #0b7f8a;
+  --wave-a: #2943e6;
+  --wave-b: #6552e6;
+  --wave-c: #007baf;
+  --action: #3156cc;
   color-scheme: light;
 }
 
 .dark {
-  --window: #141413;
-  --surface: #1c1c1a;
-  --surface-2: #242422;
-  --surface-3: #2c2c29;
-  --raised: #262624;
+  --window: #090d16;
+  --surface: #0f1521;
+  --surface-2: #171f2e;
+  --surface-3: #212c40;
+  --raised: #1b2436;
   --glass: rgba(255, 255, 255, 0.06);
   --hover: rgba(255, 255, 255, 0.055);
   --active: rgba(255, 255, 255, 0.095);
   --line: rgba(255, 255, 255, 0.08);
   --line-2: rgba(255, 255, 255, 0.15);
-  --ink: #edece8;
-  --ink-2: #aaa8a1;
-  --ink-3: #7a7872;
-  --ink-4: #54524d;
-  --inverse: #151514;
+  --ink: #eef3ff;
+  --ink-2: #b4bfd3;
+  --ink-3: #8e9cb6;
+  --ink-4: #73819c;
+  --inverse: #0c1322;
   --link: #86a9ff;
   --ok: #45c985;
   --warn: #e3a743;
@@ -66,7 +70,7 @@
   --warn-soft: rgba(227, 167, 67, 0.12);
   --bad-soft: rgba(240, 105, 94, 0.12);
   --ok-soft: rgba(69, 201, 133, 0.12);
-  --code-bg: #232321;
+  --code-bg: #141e30;
   --shadow-card: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-float: 0 0 0 1px var(--line), 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px -12px rgba(0, 0, 0, 0.6);
   --shadow-pop: 0 0 0 1px var(--line-2), 0 4px 12px rgba(0, 0, 0, 0.4), 0 24px 60px -16px rgba(0, 0, 0, 0.75);
@@ -77,6 +81,10 @@
   --hl-comment: #77756f;
   --hl-fn: #8fb1ff;
   --hl-type: #6fd0d6;
+  --wave-a: #748dff;
+  --wave-b: #baa9ff;
+  --wave-c: #59dcff;
+  --action: #a7c4ff;
   color-scheme: dark;
 }
 
@@ -196,10 +204,10 @@
   }
   /* With Mica the OS paints the backdrop; the page only tints it. */
   html.mica body {
-    background: rgba(246, 245, 242, 0.42);
+    background: rgba(236, 241, 250, 0.82);
   }
   html.mica.dark body {
-    background: rgba(18, 18, 17, 0.38);
+    background: rgba(8, 13, 24, 0.82);
   }
   ::selection {
     background: color-mix(in oklab, var(--link) 26%, transparent);
@@ -297,21 +305,20 @@ html[data-modal='true'] * {
 /* ───────────── the orb: an agent's face ───────────── */
 
 .orb {
-  --orb-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.4), inset 0 -0.12em 0.22em rgba(0, 0, 0, 0.2), 0 0.5px 1.5px rgba(0, 0, 0, 0.22);
+  --orb-shadow: inset 0 0 0 1px color-mix(in srgb, var(--a2) 35%, transparent);
   position: relative;
   flex: none;
   border-radius: 9999px;
-  background: radial-gradient(125% 125% at 30% 22%, var(--a1) 0%, var(--a2) 58%, color-mix(in oklab, var(--a2) 72%, #000) 100%);
+  background: color-mix(in srgb, var(--a2) 15%, var(--surface));
   box-shadow: var(--orb-shadow);
   transition: filter 0.3s, opacity 0.3s;
 }
 .orb::before {
   content: '';
   position: absolute;
-  inset: 8% 18% 54% 18%;
-  border-radius: 9999px;
-  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0));
-  opacity: 0.75;
+  inset: 23%;
+  border-radius: inherit;
+  background: linear-gradient(140deg, var(--a1), var(--a2) 75%);
 }
 .orb[data-live='true'] {
   box-shadow: var(--orb-shadow), 0 0 0 3px color-mix(in oklab, var(--a2) 14%, transparent);
@@ -424,28 +431,69 @@ html[data-away='true'] .flow-dash {
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--a2) 30%, var(--line)), 0 2px 6px rgba(24, 20, 12, 0.05), 0 16px 40px -14px color-mix(in oklab, var(--a2) 45%, transparent);
 }
 
-/* A soft wash of the team's colours behind the start screen. */
-.hero {
-  background:
-    radial-gradient(520px 260px at 50% 30%, color-mix(in oklab, var(--hero-a, #e0603a) 7%, transparent), transparent 70%),
-    radial-gradient(420px 240px at 34% 36%, color-mix(in oklab, var(--hero-b, #6b4bea) 6%, transparent), transparent 70%),
-    radial-gradient(420px 240px at 66% 36%, color-mix(in oklab, var(--hero-c, #0e9c90) 6%, transparent), transparent 70%);
+/* The draft and active transcript share a mounted composer and keyboard focus. */
+[data-sidebar] > div > .drag { height: 56px; }
+[data-sidebar] .new-chat {
+  height: 38px;
+  color: var(--action);
+  background: color-mix(in srgb, var(--action) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 14%, transparent);
 }
-.hero-orb {
-  box-shadow: var(--orb-shadow), 0 10px 22px -8px color-mix(in oklab, var(--a2) 55%, transparent);
+[data-sidebar] .new-chat:hover { background: color-mix(in srgb, var(--action) 17%, transparent); }
+[data-sidebar] .new-chat svg { color: inherit; }
+[data-sidebar] .new-chat kbd { color: var(--ink-2); }
+.agent-strip { flex-shrink: 0; }
+.launchpad {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  background: radial-gradient(ellipse 52% 42% at 50% 34%, color-mix(in srgb, var(--wave-a) 6%, transparent), transparent);
 }
-.starter::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: radial-gradient(180px 90px at 0% 0%, var(--a-soft), transparent 70%);
-  opacity: 0;
-  transition: opacity 0.25s;
-  pointer-events: none;
+.launchpad::before, .launchpad::after { content: ''; flex: 1 0 22px; }
+.launchpad::after { flex-grow: 1.45; }
+.launchpad > * { flex-shrink: 0; }
+.welcome { display: flex; align-items: center; flex-direction: column; padding: 0 28px 30px; }
+.overture { width: min(100%, 740px); height: clamp(95px, 18vh, 180px); margin-bottom: 12px; }
+.welcome h1 {
+  font-size: clamp(26px, 3vw, 42px);
+  font-weight: 510;
+  line-height: 1.16;
+  letter-spacing: -.055em;
+  text-align: center;
+  text-wrap: balance;
 }
-.starter:hover::after {
-  opacity: 1;
+.launchpad .prompt-wrap { padding-bottom: 0; }
+.launchpad .composer { padding: 5px; }
+.launchpad .composer:not([data-ultra]):not([data-dragging]) {
+  background: color-mix(in srgb, var(--raised) 75%, var(--surface));
+  box-shadow: 0 0 0 1px var(--line-2), 0 16px 52px -22px #08153430;
+}
+.launchpad .composer:not([data-ultra]):not([data-dragging]):focus-within {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--action) 65%, transparent), 0 0 0 4px color-mix(in srgb, var(--action) 7%, transparent), 0 16px 55px -22px #08153440;
+}
+.launchpad .composer textarea { min-height: 80px; font-size: 16px; }
+.launchpad .composer > .absolute.bottom-full { max-height: min(300px, 31vh); }
+.composer .send-task:not(.cu-send):enabled { background: var(--action); color: var(--surface); }
+.shortcuts { width: min(100%, 820px); margin: 0 auto; padding: 12px 28px 0; }
+.workspace-row, .more-tools, .quick-actions button { display: flex; align-items: center; }
+.workspace-row { justify-content: space-between; gap: 8px; }
+.workspace-row > button { box-shadow: none; background: none; min-width: 0; padding: 0 8px; }
+.more-tools { flex: none; gap: 6px; font-size: 12.5px; color: var(--ink-2); height: 32px; border-radius: 9px; }
+.more-tools[aria-expanded=true] svg { transform: rotate(180deg); }
+.workspace-row button:hover, .quick-actions button:hover { color: var(--ink); background: var(--hover); }
+.quick-actions { margin-top: 22px; display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
+.quick-actions button { gap: 9px; color: var(--ink-2); font-weight: 460; font-size: 13px; border: 1px solid var(--line-2); border-radius: 12px; padding: 11px 15px; transition: background .15s, border-color .15s; }
+.quick-actions svg { color: var(--action); }
+.quick-actions button:hover { border-color: var(--action); }
+@media (max-height: 710px) {
+  .overture { height: 98px; margin-bottom: 4px; }
+  .welcome { padding-bottom: 22px; }
+  .quick-actions { margin-top: 10px; gap: 6px; }
+  .quick-actions button { padding: 8px 10px; font-size: 12px; }
+  .launchpad:has(.more-tools[aria-expanded=true]) .overture { display: none; }
+  .launchpad .composer textarea { min-height: 58px; }
 }
 
 /* ───────────── markdown ───────────── */

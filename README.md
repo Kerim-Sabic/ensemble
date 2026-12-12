@@ -113,15 +113,17 @@ What is different on a Mac: **computer control is Windows only** (the browser fo
 
 **Steer while it works.** You don't have to wait for a reply to change course. A message you send while an agent is working reaches that work at its next step, and the agent carries on with it in mind. To wait for the reply instead, press <kbd>Alt</kbd>+<kbd>Enter</kbd>.
 
+Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
+
 ### Ultra, Go crazy and deep teams
 
 <img src="docs/media/ensemble-loop.webp" alt="One /gocrazy message: the network of agents forms, four versions are built and judged, and the winning page runs inside the answer. A 14-second loop, sped up" width="100%" />
 
 <sub>One <code>/gocrazy</code> request with the demo team, a 14-second loop, sped up. The same loop as video: <code>docs/media/ensemble-loop.mp4</code>.</sub>
 
-- **Ultra** (Alt+U, or `/ultra on`) is for when the result matters more than the allowance. The lead writes a rubric first. Scouts on the fastest models research on the web, each on one angle. The strongest models each build their own complete version, without seeing the others. Judges who did none of the work score every version, the best one takes the best ideas of the rest, and it is refined and checked by running it or looking at it. Up to 20 extra agents. A thank-you or a small follow-up is still answered directly.
+- **Ultra** (Alt+U, or `/ultra on`) prioritizes quality. The lead inspects the task, keeps tightly connected work together and brings in specialists for independent work or review. Up to 20 extra agents are available. The lead checks the combined result against your request before answering.
 - **Go crazy** (`/gocrazy`, in Ultra only) is Ultra at full scale, organised like a brain. The lead starts regions for research, building, judging and memory, and each region has a lead of its own with a team under it. More builders, a round where the versions critique each other, and two rounds of judging. There is no fixed number of agents. Before each new agent, Ensemble checks how much this computer can carry (free memory and processor cores) and which accounts still have allowance. A goal set in Go crazy keeps Go crazy for every round.
-- **Deep teams.** Agents start agents. In Ultra each builder gets its own critic on a different model and a tester that runs or renders its draft, and a critic can start a fact-checker. A task stays open until its helpers have reported. Teams go two levels deep in an ordinary chat, three in Ultra and up to eight in Go crazy.
+- **Deep teams.** Agents start agents. A builder can ask for a separate test or review. Empty reports and reports explicitly marked partial or blocked stop dependent tasks and return the issue to the assigning agent. A task stays open until its helpers have reported. Teams go two levels deep in an ordinary chat, three in Ultra and up to eight in Go crazy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/network-done-dark.png" />

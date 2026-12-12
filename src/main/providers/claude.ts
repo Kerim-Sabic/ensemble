@@ -269,6 +269,7 @@ export class ClaudeRuntime implements AgentRuntime {
       },
     }
     if (o.guard) guarded(options, o.guard)
+    if (o.direct) options.disallowedTools = [...(options.disallowedTools || []), 'Agent', 'Task', 'TeamCreate', 'SendMessage']
     if (o.executable) options.pathToClaudeCodeExecutable = o.executable
     if (o.resumeId) {
       options.resume = o.resumeId

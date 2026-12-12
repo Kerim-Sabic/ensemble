@@ -89,7 +89,7 @@ import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
 import type { AgentRuntime, RuntimeEvent, TeamTool } from './providers/types'
-import { ENHANCE_SYSTEM, leadBriefing, memberBriefing, turnContext, modeNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
+import { ENHANCE_SYSTEM, directBriefing, leadBriefing, memberBriefing, turnContext, modeNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
@@ -276,6 +276,19 @@ function ago(ts: number): string {
 }
 
 const clock = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+// Preserve conclusions, caveats and worktree paths at the end of long reports.
+export function boundedReport(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const gap = '\n[… middle of report omitted …]\n'
+  const tail = Math.floor(limit / 3)
+  return text.slice(0, limit - gap.length - tail) + gap + text.slice(-tail)
+}
+
+// Only an explicit first-line outcome controls scheduling. Older agents send free text.
+export function incompleteReport(text: string): boolean {
+  return !text.trim() || /^Outcome:[ \t]*(partial|blocked)[ \t]*(?:\r?\n|$)/i.test(text.trim())
+}
 
 export class Hub implements SessionHost {
   settings: Settings
@@ -1462,7 +1475,7 @@ export class Hub implements SessionHost {
     this.emit({ type: 'chat', chat })
   }
 
-  /** Substantial Ultra and Go crazy requests whose first reply is still to be looked at, by chat: the message and when it was sent. */
+  /** Substantial Go crazy requests whose first reply is still to be looked at, by chat: the message and when it was sent. */
   private floors = new Map<string, { itemId: string; at: number }>()
 
   /**
@@ -1483,9 +1496,9 @@ export class Hub implements SessionHost {
   }
 
   /**
-   * The lead's first reply to a substantial Ultra or Go crazy request has ended. Two things send it
+   * The lead's first reply to a substantial Go crazy request has ended. Two things send it
    * back, once, in one message: going crazy, too few regions and agents (fewer than CRAZY_FLOOR, or
-   * than there is room for); and, in both, work put out to agents while teammates with allowance to
+   * than there is room for); and work put out to agents while teammates with allowance to
    * spend got no part of it. Once per message; never after Stop, a failed reply, or for a small follow-up.
    */
   private crazyFloor(session: AgentSession, pending: Pending, ev: TurnEnd): void {
@@ -1545,7 +1558,7 @@ export class Hub implements SessionHost {
     const f = this.floors.get(chat.id)
     if (!f) return
     const mode = this.ultraOf(chat)
-    if (this.quiet.has(chat.id) || !mode) {
+    if (this.quiet.has(chat.id) || mode !== 'gocrazy') {
       this.dropFloor(chat.id)
       return
     }
@@ -1643,7 +1656,8 @@ export class Hub implements SessionHost {
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
     const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
-    const text = turnContext(this.briefingContext(session.chat, session.account, hasTools))
+    const ctx = this.briefingContext(session.chat, session.account, hasTools)
+    const text = turnContext(session.direct ? { ...ctx, teammates: [], spawn: 0 } : ctx)
     if (!text) return undefined
     const mark = createHash('sha1').update(text).digest('hex').slice(0, 16)
     if (this.contextSent.get(session.key) === mark) return undefined
@@ -1752,7 +1766,7 @@ export class Hub implements SessionHost {
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
     const connectors = this.host.demo ? {} : account.provider === 'claude' ? this.connectors.forClaude(base, ownConnectors(base)) : this.connectors.forCodex(base)
-    const briefing = this.brief(chat, account, hasTools)
+    const briefing = session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
     this.briefs.set(session.key, brief)
@@ -1776,6 +1790,7 @@ export class Hub implements SessionHost {
       forkSession: !!kept?.fork,
       connectors,
       briefing,
+      direct: session.direct,
       briefed,
       tools,
       toolsUrl,
@@ -2534,7 +2549,7 @@ ${task.brief}`.slice(0, 3000)
     if (cmd?.kind === 'ultra') {
       const on = cmd.on ?? !chat.ultra
       this.setUltra(chat.id, on)
-      this.emit({ type: 'toast', level: 'info', text: on ? 'Ultra is on for this chat: the strongest models at full effort. Uses allowance very fast.' : 'Ultra is off for this chat.' })
+      this.emit({ type: 'toast', level: 'info', text: on ? 'Ultra is on for this chat. High effort and targeted review can use more allowance.' : 'Ultra is off for this chat.' })
       return
     }
     // A study: "/learn <topic>", or plain words that ask the team to learn something. The message goes to the agent
@@ -2544,7 +2559,7 @@ ${task.brief}`.slice(0, 3000)
     if (cmd?.kind === 'learn') {
       studying = cmd.topic
       text = `Learn ${cmd.topic}`
-    } else if (!cmd && !words && !chat.watchId && !goalIn && !loopIn) studying = learnIntent(text)
+    } else if (mode !== 'direct' && !cmd && !words && !chat.watchId && !goalIn && !loopIn) studying = learnIntent(text)
     if (cmd?.kind === 'goal') {
       goalIn = { ...goalIn, text: cmd.text }
       text = cmd.text
@@ -2612,6 +2627,7 @@ ${task.brief}`.slice(0, 3000)
       kind: 'user',
       ts: Date.now(),
       text,
+      direct: mode === 'direct' || undefined,
       attachments: attachments.length ? attachments : undefined,
       queued: session.busy,
     }
@@ -2620,7 +2636,7 @@ ${task.brief}`.slice(0, 3000)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
     // The team was cut short and you say "continue": everything that was under way is picked up.
-    if (cut && toLead && text.length < 160 && CONTINUE.test(text)) {
+    if (mode !== 'direct' && cut && toLead && text.length < 160 && CONTINUE.test(text)) {
       void this.resumeChat(chat.id, { said: { text: body, images, item } })
       this.touch(chat, text)
       return
@@ -2636,12 +2652,12 @@ ${task.brief}`.slice(0, 3000)
       // A substantial Go crazy request is looked at once the lead's first reply ends: too few agents, and it is asked once more.
       // A wait that belonged to an earlier message is over either way.
       this.dropFloor(chat.id)
-      if ((mode === 'gocrazy' || mode === 'ultra') && !goalIn && !this.goalMode(chat) && !isSmallTalk(text)) this.floors.set(chat.id, { itemId: item.id, at: Date.now() })
+      if (mode === 'gocrazy' && !goalIn && !this.goalMode(chat) && !isSmallTalk(text)) this.floors.set(chat.id, { itemId: item.id, at: Date.now() })
       // What is known of the ChatGPT accounts' allowance is looked at again (it costs nothing), so an account that refilled is not passed over.
       this.freshen()
     }
     // How the user wants this one handled comes right before their words.
-    if (mode && (toLead || mode === 'quick' || mode === 'plan')) {
+    if (mode && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
       body =
         modeNote(mode, {
@@ -3236,7 +3252,7 @@ ${task.brief}`.slice(0, 3000)
     if (status === 'done' || status === 'failed' || status === 'cancelled') task.finishedAt = Date.now()
     // How long work of this kind takes, for the record of what agents cost (resources.ts).
     if (status === 'done' && task.startedAt) this.resources.task(task.kind || 'other', (task.finishedAt || Date.now()) - task.startedAt)
-    if (result !== undefined) task.result = truncate(result, 20000)
+    if (result !== undefined) task.result = boundedReport(result, 20000)
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
     this.commitTask(task)
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
@@ -3293,7 +3309,7 @@ ${task.brief}`.slice(0, 3000)
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
     const earlier = (task.after || []).map((id) => this.findTask(chat.id, id)).filter((t): t is Task => !!t)
     const reports = earlier.length
-      ? `\n\nReports from the tasks this one was waiting for:\n${earlier.map((d) => `<task-result id="${d.id}" from="${esc(name(d.to))}" title="${esc(d.title)}" status="${d.status}">\n${truncate(d.result || '', 6000)}\n</task-result>`).join('\n')}`
+      ? `\n\nReports from the tasks this one was waiting for:\n${earlier.map((d) => `<task-result id="${d.id}" from="${esc(name(d.to))}" title="${esc(d.title)}" status="${d.status}">\n${boundedReport(d.result || '', 6000)}\n</task-result>`).join('\n')}`
       : ''
     task.kind ||= kindOf(task.title, task.brief)
     // Nobody named a model: the app picks one for this task, by how far down the team it is,
@@ -3707,7 +3723,9 @@ ${task.brief}`.slice(0, 3000)
       if (task && session.state.model) task.ranOn = session.state.model
       if (task && (task.status === 'running' || task.status === 'queued')) {
         // A finished task, or one that failed at its work, says something about the model. A stop or a limit does not.
-        if (ev.status === 'done' && !this.outFrom(chat, session.account).length) {
+        const waiting = ev.status === 'done' && this.outFrom(chat, session.account).length > 0
+        const incomplete = ev.status === 'done' && incompleteReport(ev.resultText)
+        if (ev.status === 'done' && !waiting && !incomplete) {
           this.learning.outcome(session.state.model, true, task)
           // Finishing is not evidence of good work: a test or build its own work ran (from the trace) is.
           const ranOn = session.state.model
@@ -3721,14 +3739,14 @@ ${task.brief}`.slice(0, 3000)
             () => {},
           )
         } else if (ev.status === 'error' && ev.reason === 'other' && !DIED.test(ev.error || '') && this.learning.workFailure(ev.error)) this.learning.outcome(session.state.model, false, task)
-        if (ev.status === 'done' && this.outFrom(chat, session.account).length) {
+        if (waiting) {
           // They handed parts of this to agents of their own and stopped to wait for them. The
           // task is not finished: it stays open, and what they say once those reports are in is the report.
           task.holding = true
           this.commitTask(task)
         } else if (ev.status === 'done') {
           task.holding = false
-          this.setTask(task, 'done', ev.resultText.trim() || 'Finished, but left no report.')
+          this.setTask(task, incomplete ? 'failed' : 'done', ev.resultText.trim() || 'No report returned. Inspect any changes before retrying. Dependent work was stopped.')
           this.reportBack(task)
         } else if (ev.status === 'interrupted' && this.haltedTasks.has(`${chat.id}:${task.id}`)) {
           // The app stopped it (a loop, or past its limits): the assigner is told why and what to do next.
@@ -3837,7 +3855,9 @@ ${task.brief}`.slice(0, 3000)
     const still = open.length ? `\n\nStill out: ${open.map((t) => `${t.id} with ${this.accounts.get(t.to)?.name || t.to}`).join(', ')}.` : '\n\nNo other tasks are out.'
     // Someone who is not the lead was waiting on this for a task of their own: the turn it wakes them for belongs to that task.
     const held = this.heldBy(chat, from)
-    const owed = held && !open.length ? `\n\nEverything you handed out for your own task ${held.id} ("${held.title}") is back. Check it, finish what is left, and write your report: your next message is what goes back to whoever gave you that task.` : ''
+    const owed = !open.length && !held && this.lead(chat)?.id === from.id
+      ? '\n\nCheck the actual result against the user’s request and latest corrections. Resolve conflicting reports and repair gaps, including cancelled dependencies, before answering. Verify the integrated result where possible and state any remaining limits.'
+      : held && !open.length ? `\n\nEverything you handed out for your own task ${held.id} ("${held.title}") is back. Check it, finish what is left, and write your report: your next message is what goes back to whoever gave you that task.` : ''
     s.enqueue({
       kind: 'team',
       text: `${this.catchUp(chat, from)}${pre.text}${block}${still}${owed}`,
@@ -4108,11 +4128,8 @@ ${task.brief}`.slice(0, 3000)
       const provider = this.providerOfModel(args.model)
       const wantsTop = this.isTop(args.model)
       // An account with room comes first, of either provider, before one that is running low.
-      to =
-        this.pick(chat, { exclude: [from.id], provider: provider || 'claude', wantsTop, roomy: true }) ||
-        (provider ? null : this.pick(chat, { exclude: [from.id], roomy: true })) ||
-        this.pick(chat, { exclude: [from.id], provider: provider || 'claude', wantsTop }) ||
-        (provider ? null : this.pick(chat, { exclude: [from.id] }))
+      const options = { exclude: [from.id], provider: provider || undefined, wantsTop }
+      to = this.pick(chat, { ...options, roomy: true }) || this.pick(chat, options)
       if (!to) return this.spawnRoom(chat, from) > 0 ? 'No other account can take work right now. Start an agent for it with spawn_agent (it works on your account), or do it yourself.' : 'Nobody on the team can take work right now (signed out or out of allowance). Do this yourself, or tell the user.'
     } else {
       to = this.accounts.byName(asked, chat.id)
@@ -5180,7 +5197,7 @@ ${task.brief}`.slice(0, 3000)
           description:
             "Hand a piece of work to a teammate and get their report back later. It returns at once: the teammate works in the background on their own account, and their final message reaches you as a <task-result> that wakes you, so there is nothing to wait for or poll. A handoff costs the teammate's allowance and a brief from you, so use it for work that is separable and worth a brief (parts that can run side by side, an independent review, images), not for something you could finish in a few steps yourself.",
           schema: {
-            to: z.string().describe(`A teammate's or agent's name from the roster, or "auto" to give it to the free Claude teammate with the most allowance to spare`),
+            to: z.string().describe(`A teammate's or agent's name from the roster, or "auto" to give it to the best available teammate by model compatibility, load and remaining allowance`),
             title: z.string().describe('A few words naming the task. The user sees it.'),
             brief: z
               .string()
@@ -5507,7 +5524,8 @@ ${task.brief}`.slice(0, 3000)
     }
     tools.push(...this.hands.toolsFor(session))
     tools.push(...this.rooms.tools(session.chat, session.account))
-    return this.guard.wrap(session.chat.id, session.account.id, tools)
+    const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
+    return this.guard.wrap(session.chat.id, session.account.id, session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools)
   }
 
   // ----- screens the person is watching -----

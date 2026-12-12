@@ -1,10 +1,11 @@
 import type { ButtonHTMLAttributes, ComponentType, ReactNode } from 'react'
-import { ChevronDown, Eye, GraduationCap, Flame, GitPullRequest, ListChecks, Repeat, Rocket, ShieldCheck, Sparkle, Target, Telescope, Users, Zap, type LucideProps } from 'lucide-react'
+import { UserRound, ChevronDown, Eye, GraduationCap, Flame, GitPullRequest, ListChecks, Repeat, Rocket, ShieldCheck, Sparkle, Target, Telescope, Users, Zap, type LucideProps } from 'lucide-react'
 import type { WorkMode } from '@shared/types'
 import { cn } from '@/lib/util'
 
 export const MODE_ICON: Record<WorkMode, ComponentType<LucideProps>> = {
   chat: Sparkle,
+  direct: UserRound,
   quick: Zap,
   plan: ListChecks,
   thorough: ShieldCheck,
@@ -21,6 +22,7 @@ export const COMMAND_ICON: Record<string, ComponentType<LucideProps>> = {
   plan: ListChecks,
   quick: Zap,
   team: Sparkle,
+  direct: UserRound,
   verified: ShieldCheck,
   thorough: ShieldCheck,
   council: Users,

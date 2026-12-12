@@ -466,24 +466,42 @@ const TaskLine = memo(function TaskLine({ task }: { task: Task }) {
 function TasksSection({ chatId }: { chatId: string }) {
   const tasks = useLazyStore((s) => s.tasks[chatId] ?? NO_TASKS, chatId)
   const [all, setAll] = useState(false)
-  const ordered = useMemo(() => {
-    const open = tasks.filter((t) => t.status === 'running' || t.status === 'queued')
-    const closed = tasks.filter((t) => t.status !== 'running' && t.status !== 'queued').reverse()
-    return [...open, ...closed]
+  const [issuesOnly, setIssuesOnly] = useState(false)
+  const { ordered, issues, done, active } = useMemo(() => {
+    const live = tasks.filter((t) => t.status === 'running' || t.status === 'queued')
+    const problems = tasks.filter((t) => t.status === 'failed' || t.status === 'interrupted').reverse()
+    const closed = tasks.filter((t) => t.status === 'done' || t.status === 'cancelled').reverse()
+    return { ordered: [...live, ...problems, ...closed], issues: problems, done: closed.filter((t) => t.status === 'done').length, active: live.length }
   }, [tasks])
   if (!tasks.length) return null
-  const open = tasks.filter((t) => t.status === 'running' || t.status === 'queued').length
-  const shown = all ? ordered : ordered.slice(0, 6)
+  const filtered = issuesOnly && issues.length > 0
+  const list = filtered ? issues : ordered
+  const shown = all ? list : list.slice(0, 6)
+  const stopped = tasks.length - done - active - issues.length
   return (
-    <Section title="Handed out" right={<span className="tabular text-[11.5px] text-ink-3">{open ? `${open} in progress` : `${tasks.length} done`}</span>}>
+    <Section title="Tasks" right={<span className="tabular pr-1 text-[11.5px] text-ink-2">{done} of {tasks.length} done</span>}>
+      <div className="mb-2 flex h-1 overflow-hidden rounded-full bg-active" aria-hidden>
+        <span className="bg-ok" style={{ width: `${100 * done / tasks.length}%` }} />
+        <span className="bg-link" style={{ width: `${100 * active / tasks.length}%` }} />
+        <span className="bg-bad" style={{ width: `${100 * issues.length / tasks.length}%` }} />
+      </div>
+      <div className="mb-1 flex flex-wrap items-center gap-x-3 text-[11.5px] text-ink-2">
+        {active > 0 && <span>{active} active</span>}
+        {stopped > 0 && <span>{stopped} cancelled</span>}
+        {issues.length > 0 && (
+          <button aria-pressed={filtered} className="py-1 text-bad hover:underline" onClick={() => { setIssuesOnly(!filtered); setAll(false) }}>
+            {filtered ? 'Show all tasks' : `View ${issues.length} unfinished`}
+          </button>
+        )}
+      </div>
       <div className="-mx-2 space-y-px">
         {shown.map((t) => (
           <TaskLine key={t.id} task={t} />
         ))}
       </div>
-      {ordered.length > 6 && (
+      {list.length > 6 && (
         <button onClick={() => setAll((a) => !a)} className="mt-1 text-[11.5px] font-medium text-ink-3 hover:text-ink">
-          {all ? 'Show fewer' : `Show all ${ordered.length}`}
+          {all ? 'Show fewer' : `Show all ${list.length}`}
         </button>
       )}
     </Section>
@@ -674,12 +692,12 @@ export function Inspector({ chatId }: { chatId: string }) {
     <aside className="flex h-full w-[296px] shrink-0 flex-col border-l border-line bg-surface-2/60">
       <div className="min-h-0 flex-1 overflow-y-auto">
         {focused && <PlanSection chatId={chatId} account={focused} isLead={focused.id === leadId} />}
+        <TasksSection key={chatId} chatId={chatId} />
         <TeamSection chatId={chatId} team={team} leadId={leadId} focusId={focusId} />
         <ScreensSection chatId={chatId} />
         <MadeSection chatId={chatId} />
         <SpendSection chatId={chatId} />
         <WebSection chatId={chatId} />
-        <TasksSection chatId={chatId} />
         <ChangesSection chatId={chatId} />
         <NotesSection chatId={chatId} />
       </div>

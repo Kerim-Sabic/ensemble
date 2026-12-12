@@ -4,7 +4,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
-import { Hub } from '../src/main/hub'
+import { Hub, boundedReport, incompleteReport } from '../src/main/hub'
 import { readVerdict } from '../src/main/autopilot'
 import { countdown, everyLabel, goalLine, loopLine, namesLine, parseCommand, parseEvery, span, APP_COMMANDS, GOCRAZY_NEEDS_ULTRA, effectiveMode, MAX_DEPTH_GOCRAZY, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, CRAZY_FLOOR, isSmallTalk } from '../src/shared/auto'
 import { leadBriefing, memberBriefing, modeNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, type BriefingContext } from '../src/main/prompts'
@@ -96,7 +96,11 @@ check('APP_COMMANDS lists ultra and gocrazy', APP_COMMANDS.some((c) => c.name ==
   const crazy = modeNote('gocrazy', { lead: true, team: true, spawn: true, cap: 24, models: team })
   check('go crazy note: the real team, a wide swarm, two judging rounds', crazy.includes(team) && /12 to 20/.test(crazy) && /two rounds/.test(crazy) && /up to 24 more agents/.test(crazy))
   const ultra = modeNote('ultra', { lead: true, team: true, spawn: true, cap: 16, models: team })
-  check('ultra note: rubric, scouts, builders, judges, design bar', /rubric/.test(ultra) && /4 to 8/.test(ultra) && /Judges/.test(ultra) && /design studios/.test(ultra) && /spend allowance heavily/.test(ultra))
+  check('ultra: keeps hard work and verifies integration', ultra.includes(team) && ultra.includes('Keep the critical path') && ultra.includes('Check the integrated result') && !ultra.includes('Judges'))
+  same('worker outcome only controls dependencies at the start of a report', ['', '  ', 'Outcome: blocked\r\nAccess required', 'Outcome: partial\nTests failed', 'Outcome: done\nOutcome: blocked', 'Legacy report'].map(incompleteReport), [true, true, true, true, false, false])
+  const long = 'Opening' + 'a'.repeat(30000) + 'failed regression'
+  const short = boundedReport(boundedReport(long, 20000), 6000)
+  check('dependency keeps conclusions after both report limits', short.length === 6000 && short.startsWith('Opening') && short.endsWith('failed regression') && short.includes('omitted') && boundedReport('exact', 6000) === 'exact')
   check('research note points to checking facts on the web', [true, false].every((team) => /Checking facts on the web/.test(modeNote('research', { lead: true, team, spawn: false }))))
   // Design work: generated images when the team has a ChatGPT account, SVG and CSS when it has none.
   {
@@ -121,7 +125,7 @@ check('APP_COMMANDS lists ultra and gocrazy', APP_COMMANDS.some((c) => c.name ==
   }
   check('ultra note: small follow-ups get a direct answer, the stages are for real work', /scale this to the message/.test(ultra) && /thank-you/.test(ultra) && /new, substantial request/.test(crazy))
   check('ultra note when alone: the stages in passes', /in separate passes/.test(modeNote('ultra', { lead: true, team: false, spawn: false })))
-  check('ultra note: the lead chooses a shape (tournament, divide and assemble, investigation)', /Tournament, for work/.test(ultra) && /Divide and assemble/.test(ultra) && /Investigation, for a question/.test(ultra) && /small cell/.test(ultra))
+  check('ultra: no forced tournament or agent counts', !/Tournament|small cell|4 to 8/.test(ultra) && /limits, never targets/.test(ultra))
   check('go crazy note: eight levels and a cross-critique round', /eight levels below you/.test(crazy) && /eighth level/.test(crazy) && /cross-critique round/.test(crazy))
   check('go crazy note: its numbers are floors, and only real small talk skips the stages', /floors, not ceilings/.test(crazy) && /at least 8 agents/.test(crazy) && /however briefly it is put/.test(crazy))
   same('small talk, as the app reads it', ['Thanks!', 'Chose: Use version B', 'status?', 'Any news?', 'build the landing page', 'fix it', 'Research our competitors and write it up'].map(isSmallTalk), [true, true, true, true, false, false, false])
@@ -130,7 +134,7 @@ check('APP_COMMANDS lists ultra and gocrazy', APP_COMMANDS.some((c) => c.name ==
   {
     const withMates = modeNote('ultra', { lead: true, team: true, spawn: true, cap: 16, models: team, mates: ['A', 'B'] })
     const noMates = modeNote('ultra', { lead: true, team: true, spawn: true, cap: 16, models: team, mates: [] })
-    check('ultra note: names the teammates that lead branches, with assign_task', /Your teammates lead branches: A, B\. Each is a full agent/.test(withMates) && /assign_task \(to: its name\)/.test(withMates) && /every one of them/.test(withMates))
+    check('ultra: teammates are optional', withMates.includes('A, B') && withMates.includes('assign_task') && !withMates.includes('every one of them'))
     check('ultra note: no teammates, no branches sentence', !/teammates lead branches/.test(noMates) && !/teammates lead branches/.test(modeNote('ultra', { lead: true, team: true, spawn: true, cap: 16, models: team })))
     check('go crazy note with teammates: they take regions first', /The teammates named above take regions first/.test(modeNote('gocrazy', { lead: true, team: true, spawn: true, cap: 24, models: team, mates: ['A'] })) && !/take regions first/.test(crazy))
     const one = branchFollowUp({ crazy: false, mates: ['A'], depth: 3 })
@@ -148,7 +152,7 @@ check('APP_COMMANDS lists ultra and gocrazy', APP_COMMANDS.some((c) => c.name ==
   check('ultra note: no regions, the brain is for Go crazy', !/in regions/.test(ultra))
   const keep = modeReminder('gocrazy', { cap: 30, depth: 5, total: 48 })
   check('goal reminder for Go crazy: the regions, the room and depth now, and the goal\'s limits', /mode="gocrazy"/.test(keep) && /regions/.test(keep) && /up to 30 more agents \(48 in the chat at most\), down to 5 levels/.test(keep) && /rounds, its time, and the user's Stop/.test(keep))
-  check('ultra note: three levels by default, no capitals for emphasis', /third level below you/.test(ultra) && !/\b[A-Z]{4,}\b/.test(ultra.replace(/\b(GPT|API|ChatGPT)\b/g, '')))
+  check('ultra note: three levels by default, no capitals for emphasis', /3 levels below you/.test(ultra) && !/\b[A-Z]{4,}\b/.test(ultra.replace(/\b(GPT|API|ChatGPT)\b/g, '')))
   // pnpm auto-test with ENSEMBLE_DUMP_NOTES=1 writes the note texts for reading.
   if (process.env.ENSEMBLE_DUMP_NOTES) {
     const mixed = '- 3 Claude accounts (Main, Claude 3, Hello): strongest Fable 5.2 (`fable`, effort up to max); fastest Haiku 5.5 (`haiku`)\n- 1 ChatGPT account (ChatGPT): strongest GPT-6.2-Astra (`gpt-6.2-astra`, effort up to max); fastest GPT-6-Luna (`gpt-6-luna`)'
@@ -401,6 +405,26 @@ try {
 
   console.log('\nways of working')
   {
+    const direct = hub.createChat({ cwd: work })
+    const session = hub['session'](direct, lead)
+    const calls: { direct: boolean; handoff: boolean }[] = []
+    const build = hub.buildRuntime
+    hub.buildRuntime = function (s, run) {
+      if (s === session) calls.push({ direct: s.direct, handoff: hub['toolsFor'](s).some((t) => ['ask', 'assign_task', 'spawn_agent', 'message'].includes(t.name)) })
+      return build.call(this, s, run)
+    }
+    try {
+      hub.send({ chatId: direct.id, to: leadId, text: '/direct Inspect and verify the change' })
+      await until('the direct answer', () => idle(direct) && rows(direct).some((i) => i.kind === 'assistant'))
+      check('direct runs without teammates', !hub.tasksOf(direct.id).length && rows(direct).some((i) => i.kind === 'user' && i.direct && i.text === 'Inspect and verify the change'))
+      hub.send({ chatId: direct.id, to: leadId, text: 'Thanks!' })
+      await until('the normal follow-up', () => idle(direct) && rows(direct).filter((i) => i.kind === 'assistant').length >= 2)
+      same('delegation tools are removed for Direct and restored on the next turn', calls, [{ direct: true, handoff: false }, { direct: false, handoff: true }])
+    } finally {
+      hub.buildRuntime = build
+    }
+  }
+  {
     const chat = hub.createChat({ cwd: work })
     hub.send({ chatId: chat.id, to: leadId, text: 'What should the annual discount be?', mode: 'quick' })
     await until('the quick answer', () => idle(chat) && rows(chat).some((i) => i.kind === 'assistant'))
@@ -421,6 +445,25 @@ try {
     hub.respondQuestion(q.requestId, { [q.questions[0].question]: 'Leave it' })
     await until('the lead to be idle', () => idle(chat))
     check('plan first: declined, nothing started', !hub.tasksOf(chat.id).length)
+    // A successful provider turn can still be an incomplete assignment.
+    for (const resultText of ['', 'Outcome: partial\nMissing fixtures', 'Outcome: blocked\nAccess required', 'Outcome: done\nAll checks passed']) {
+      const run = hub.createChat({ cwd: work })
+      const owner = hub.accounts.get(leadId)!
+      const worker = hub.accounts.accounts.find((a) => a.enabled && a.id !== leadId && hub.accounts.statuses.get(a.id)?.state === 'ready')!
+      const session = hub['session'](run, worker)
+      const reports: string[] = []
+      hub['session'](run, owner).enqueue = (p) => { reports.push(p.text) }
+      const workSent: string[] = []
+      session.enqueue = (p) => { workSent.push(p.text) }
+      hub['assign'](run, owner, { to: worker.name, title: 'Inspect', brief: 'Read the inputs.' })
+      hub['assign'](run, owner, { to: worker.name, title: 'Combine', brief: 'Combine findings.', after: ['t1'] })
+      hub.onTurnEnd(session, { kind: 'task', text: '', taskId: 't1', itemIds: [], origin: { kind: 'peer', name: owner.name } }, { type: 'turn-end', status: 'done', resultText, durationMs: 1 })
+      const [first, next] = hub.tasksOf(run.id)
+      const ok = resultText.startsWith('Outcome: done')
+      same('dependency release for ' + (resultText.split('\n')[0] || 'empty report'), [first.status, next.status, workSent.length], ok ? ['done', 'queued', 2] : ['failed', 'cancelled', 1])
+      if (!ok) check('lead receives the failure for repair', reports.some((text) => text.includes('status="failed"') && text.includes('repair gaps')))
+      else hub['setTask'](next, 'cancelled')
+    }
     const brief = hub.briefingFor(chat.id, leadId)
     check('the lead is told about goals and loops', /## Goals and loops/.test(brief) && /<way-of-working>/.test(brief))
     const member = hub.accounts.accounts.find((a) => a.id !== leadId)
@@ -514,7 +557,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
       const bigWatched = floors.has(talk.id)
       await hub.stop(talk.id)
       await until('that chat to stop', () => idle(talk), 30_000)
-      same('small talk in Ultra is not watched for a follow-up; a substantial request is', [smallWatched, bigWatched], [false, true])
+      same('Ultra never watches for a headcount follow-up', [smallWatched, bigWatched], [false, false])
     }
     const ultraText = rows(chat).find((i) => i.kind === 'assistant' && /Version B won/.test(i.text))?.text || ''
     const ub = blocksOk(ultraText)
@@ -1188,20 +1231,18 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     await pause(300)
     check('Stop prevents the follow-up', !rows(stopped).some((i) => i.kind === 'notice' && /asked once/.test(i.text)))
 
-    // Ultra, with a lead that leaves the teammates out: asked once, it hands each a part and starts nothing again.
+    // Ultra respects a choice to leave teammates out.
     const out = hub.createChat({ cwd: work })
     hub.setUltra(out.id, true)
     hub.send({ chatId: out.id, to: leadId, text: 'Design the landing page without the teammates' })
-    await until('the Ultra run without the teammates, the follow-up and the answer', () => idle(out) && rows(out).some((i) => i.kind === 'assistant' && /Version B won/.test(i.text)) && rows(out).some((i) => i.kind === 'assistant' && /cross-check/.test(i.text)), 120_000)
-    same('ultra: a lead that leaves the teammates out gets exactly one follow-up', rows(out).filter((i) => i.kind === 'notice' && /had no part of the work, so .+ was asked once to give/.test(i.text)).length, 1)
-    const outMates = hub['branchMates'](out) as Account[]
-    check('and then every teammate gets a part', outMates.length >= 2 && outMates.every((m) => hub.tasksOf(out.id).some((t) => t.to === m.id && t.from === leadId && t.title === 'Judge: cross-check')), hub.tasksOf(out.id).filter((t) => !hub.accounts.get(t.to)?.spawned).map((t) => `${t.title}@${hub.accounts.get(t.to)?.name}`).join(', '))
+    await until('the Ultra run without teammates', () => idle(out) && rows(out).some((i) => i.kind === 'assistant' && /Version B won/.test(i.text)), 120_000)
+    check('Ultra never forces idle teammates into a run', !rows(out).some((i) => i.kind === 'notice' && /had no part of the work/.test(i.text)) && !hub.tasksOf(out.id).some((t) => t.title === 'Judge: cross-check'))
     const outTasks = hub.tasksOf(out.id)
     same('and no second run is started (4 scouts, 2 builds, 1 judge, as before)', ['Scout:', 'Build:', 'Judge: round'].map((k) => outTasks.filter((t) => t.title.startsWith(k)).length), [4, 2, 1])
     check('and the lead started its agents as before, not twice', (out.agents || []).filter((a) => a.spawned?.by === leadId).length <= 8, String((out.agents || []).filter((a) => a.spawned?.by === leadId).length))
     const outStop = hub.createChat({ cwd: work })
     hub.setUltra(outStop.id, true)
-    hub.send({ chatId: outStop.id, to: leadId, text: 'Design the landing page without the teammates' })
+    hub.send({ chatId: outStop.id, to: leadId, mode: 'gocrazy', text: 'Design the landing page without the teammates' })
     // Stop once the lead has started agents, so the look is armed: Stop must take it back.
     await until('the lead to hand work out (the look timer armed)', () => (hub['floorTimers'] as Map<string, unknown>).has(outStop.id) && (outStop.agents || []).length >= 2, 60_000)
     await hub.stop(outStop.id)
@@ -1217,10 +1258,10 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
       const asked = (c: Chat): number => rows(c).filter((i) => i.kind === 'notice' && /had no part of the work/.test(i.text)).length
       type Fake = { chat: Chat; steered: string[]; queued: string[]; ses: Record<string, unknown> }
       // A chat whose lead is mid-turn on `turnItem` (the session looks busy) while `watched` is the message being watched.
-      const mid = (steers: boolean, watched: string, turnItem: string, mode: 'ultra' | 'gocrazy' = 'ultra'): Fake => {
+      const mid = (steers: boolean, watched: string, turnItem: string, mode: 'branches' | 'gocrazy' = 'branches'): Fake => {
         const c = hub.createChat({ cwd: work })
         hub.setUltra(c.id, true)
-        if (mode === 'gocrazy') hub['markUltra'](c, 'gocrazy')
+        hub['markUltra'](c, 'gocrazy')
         const ses = hub['session'](c, leadAcc) as unknown as Record<string, unknown>
         const steered: string[] = []
         const queued: string[] = []
@@ -1228,6 +1269,8 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
         ses.enqueue = (p: { text: string }) => void queued.push(p.text)
         ses.current = { kind: 'human', text: 'Design the landing page', origin: { kind: 'human' }, itemIds: [turnItem] }
         floors.set(c.id, { itemId: watched, at: Date.now() - 1 })
+        // Meet the Go crazy region floor so the idle-teammate check can run.
+        if (mode === 'branches') for (const name of ['Region one', 'Region two']) hub['spawn'](c, leadAcc, { name, role: 'leads a region' })
         return { chat: c, steered, queued, ses }
       }
       const done = (x: Fake): void => {
@@ -1245,7 +1288,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
       hub['spawn'](a.chat, leadAcc, { name: 'Early scout', role: 'scouts' })
       check('a hand-out by the lead in a watched reply arms the look timer', timers.has(a.chat.id))
       await fired(a.chat.id)
-      check('the timer looks during the turn: one notice, the follow-up steered into that turn', asked(a.chat) === 1 && a.steered.length === 1 && /^<way-of-working mode="ultra">\nYour reply left these teammates/.test(a.steered[0]) && !a.queued.length && !floors.has(a.chat.id), `${asked(a.chat)} notices, ${a.steered.length} steered, ${a.queued.length} queued`)
+      check('the timer looks during the turn: one notice, the follow-up steered into that turn', asked(a.chat) === 1 && a.steered.length === 1 && /^<way-of-working mode="gocrazy">\nYour reply left these teammates/.test(a.steered[0]) && !a.queued.length && !floors.has(a.chat.id), `${asked(a.chat)} notices, ${a.steered.length} steered, ${a.queued.length} queued`)
       hub['crazyFloor'](hub['session'](a.chat, leadAcc), { kind: 'human', text: '', origin: { kind: 'human' }, itemIds: ['w-a'] }, { status: 'done' })
       check('and the end of that turn does not ask again', asked(a.chat) === 1 && a.steered.length === 1 && !a.queued.length)
       // The watched message is queued behind another turn: a hand-out in that turn arms the timer, but the look waits for its own turn.
@@ -1455,9 +1498,8 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     const gout = gpt.createChat({ cwd: work })
     gpt.setUltra(gout.id, true)
     gpt.send({ chatId: gout.id, to: gLead.id, text: 'Design the landing page without the teammates' })
-    await until('the ChatGPT-only Ultra run without the teammates', () => gIdle(gout) && gRows(gout).some((i) => i.kind === 'assistant' && /Version B won/.test(i.text)) && gRows(gout).some((i) => i.kind === 'assistant' && /cross-check/.test(i.text)), 120_000)
-    same('ChatGPT only, Ultra: left out, the teammates are asked for once, by name', gRows(gout).filter((i) => i.kind === 'notice' && /^G2, G3 and G4 had no part of the work/.test(i.text)).length, 1)
-    same('and each then cross-checks, with no second run (4 scouts, 2 builds)', [['G2', 'G3', 'G4'].every((n) => gpt.tasksOf(gout.id).some((t) => gpt.accounts.get(t.to)?.name === n && t.title === 'Judge: cross-check')), gpt.tasksOf(gout.id).filter((t) => t.title.startsWith('Scout:')).length, gpt.tasksOf(gout.id).filter((t) => t.title.startsWith('Build:')).length], [true, 4, 2])
+    await until('the ChatGPT-only Ultra run without the teammates', () => gIdle(gout) && gRows(gout).some((i) => i.kind === 'assistant' && /Version B won/.test(i.text)), 120_000)
+    check('ChatGPT only, Ultra: no forced follow-up', !gRows(gout).some((i) => i.kind === 'notice' && /had no part of the work/.test(i.text)) && !gpt.tasksOf(gout.id).some((t) => t.title === 'Judge: cross-check'))
 
     // A teammate's branch lives on its own account while the accounts stay even.
     {

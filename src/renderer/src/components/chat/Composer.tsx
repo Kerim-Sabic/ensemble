@@ -199,7 +199,7 @@ export function Composer() {
       const seed = (e as CustomEvent<string>).detail
       // A bare "/goal ", "/loop 15m " or "/plan " from a starter turns the switch on instead,
       // so the options are there to see and the message is written in plain words.
-      const bare = /^\/(goal|loop|plan|quick|thorough|council|research)(?:\s+(\S+))?\s*$/i.exec(seed)
+      const bare = /^\/(goal|loop|plan|quick|direct|thorough|council|research)(?:\s+(\S+))?\s*$/i.exec(seed)
       const pace = bare?.[2] ? parseEvery(bare[2]) : undefined
       if (bare && (!bare[2] || (bare[1].toLowerCase() === 'loop' && pace))) {
         const name = bare[1].toLowerCase()
@@ -499,8 +499,8 @@ export function Composer() {
               ? suggestion
               : target.id === leadId
                 ? ultra
-                  ? `Ultra is on. Ask ${target.name} anything and the whole team goes all out.`
-                  : `Ask ${target.name} anything. It can bring in the rest of the team.`
+                  ? `Ask ${target.name} to solve and verify a task…`
+                  : `Ask ${target.name} anything, or describe a task…`
                 : `Message ${target.name} directly`
 
   // One quiet thing at a time beside the buttons: what is happening, or what could.
@@ -547,7 +547,7 @@ export function Composer() {
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
 
   return (
-    <div className="mx-auto w-full max-w-[780px] px-7 pb-5">
+    <div className="prompt-wrap mx-auto w-full max-w-[820px] px-7 pb-5">
       {/* Right after a failed reply the transcript already offers the way out. */}
       {limited && target && !errored && (
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-warn-soft py-2 pr-2 pl-3.5 text-[12.5px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
@@ -602,6 +602,7 @@ export function Composer() {
           addFiles(e.dataTransfer.files)
         }}
         style={accentVars((notLead ? lead : target)?.accent)}
+        data-dragging={dragging || undefined}
         data-busy={busy ? 'true' : undefined}
         data-auto={extras.kind || undefined}
         data-ultra={ultra || undefined}
@@ -813,7 +814,7 @@ export function Composer() {
               <Tip
                 label={
                   <span>
-                    <span className="font-semibold">Ultra.</span> The strongest models at full effort, cross-checked. Uses allowance very fast.
+                    <span className="font-semibold">Ultra.</span> High effort with targeted review. Can use more allowance.
                   </span>
                 }
                 kbd="Alt+U"
@@ -884,7 +885,7 @@ export function Composer() {
                 disabled={!canSend}
                 aria-label={sendLabel}
                 className={cn(
-                  'ml-1.5 flex h-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 hover:scale-105 active:scale-95 disabled:scale-100 disabled:bg-active disabled:text-ink-4 disabled:shadow-none disabled:[background-image:none]',
+                  'send-task ml-1.5 flex h-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 hover:scale-105 active:scale-95 disabled:scale-100 disabled:bg-active disabled:text-ink-4 disabled:shadow-none disabled:[background-image:none]',
                   crazy || steering ? 'gap-1.5 pr-3.5 pl-3 text-[12.5px] font-semibold hover:scale-[1.03]' : 'w-8',
                   kind ? 'bg-accent text-white' : ultra ? 'cu-send' : 'bg-ink text-inverse',
                 )}

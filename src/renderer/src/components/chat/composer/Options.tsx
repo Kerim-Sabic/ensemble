@@ -10,8 +10,8 @@ import { Orb } from '../../Orb'
 import { CHECKS, RUN_LIMITS, TIME_LIMITS, gocrazyAllowed, paceLabel, type Extras } from './extras'
 import { InlineField, MODE_ICON, Pill } from './bits'
 
-/** The three main ways of working, then the others. Ultra and Go crazy sit apart, under Advanced. */
-export const MAIN_MODES: WorkMode[] = ['quick', 'chat', 'thorough']
+/** The main ways of working, then the others. Ultra and Go crazy sit apart, under Advanced. */
+export const MAIN_MODES: WorkMode[] = ['chat', 'direct', 'quick', 'thorough']
 export const MORE_MODES: WorkMode[] = WORK_MODES.filter((m) => !MAIN_MODES.includes(m) && m !== 'ultra' && m !== 'gocrazy')
 
 /**
@@ -56,7 +56,7 @@ export function ModePill({ mode, onChange, ultra, onUltra }: { mode: WorkMode; o
       <MenuItem
         icon={<UltraGlyph size={15} className={cn(!ultra && 'opacity-70 grayscale')} />}
         checked={ultra}
-        hint={ultra ? 'On for this chat. Choose again to turn it off' : 'The strongest models at full effort, cross-checked. Stays on for this chat'}
+        hint={ultra ? 'On for this chat. Choose again to turn it off' : 'High effort with targeted review. Stays on for this chat'}
         onSelect={() => onUltra(!ultra)}
       >
         <span className="flex items-center gap-2">
