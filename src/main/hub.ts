@@ -99,6 +99,7 @@ import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
 import { approvedVideos, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
+import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { NEW_USER, installClaude, setupStatus } from './setup'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
@@ -1022,16 +1023,21 @@ export class Hub implements SessionHost {
 
   // ----- accounts passthrough that needs hub knowledge -----
 
+  private readonly videoChecks = new VideoChecks()
+
   async videoCapability(id: string): Promise<'ready' | 'unavailable' | 'unknown'> {
-    const account = this.accounts.get(id)
-    if (!account || account.provider !== 'chatgpt') return 'unavailable'
+    const account = this.accounts.get(this.accounts.baseId(id))
+    if (!account?.enabled || account.provider !== 'chatgpt') return 'unavailable'
+    const status = this.accounts.statuses.get(account.id)
+    if (status?.state === 'signed-out') return 'unavailable'
     if (this.host.demo) return 'unknown'
     const exe = findCodex()
     if (!exe) return 'unavailable'
-    try {
+    const key = JSON.stringify([account.id, account.configDir, status?.checkedAt])
+    return this.videoChecks.check(key, async () => {
       const { video } = await probeCodex(exe, account.configDir, 'video')
       return video === undefined ? 'unknown' : video ? 'ready' : 'unavailable'
-    } catch { return 'unknown' }
+    })
   }
 
   updateAccount(id: string, patch: Parameters<AccountManager['update']>[1]): Account {
@@ -2531,7 +2537,7 @@ ${task.brief}`.slice(0, 3000)
     const attachments = req.attachments || []
     const plain = !!account && !account.spawned?.gone && (!!text || attachments.length > 0) && !text.startsWith('/') && !req.mode && !req.goal && !req.loop && !req.fromControl
     const session = plain && account ? this.session(chat, account) : null
-    if (!session?.busy) {
+    if (!session?.busy || attachments.some(f => f.nativeVideoModel)) {
       this.send(req)
       return 'sent'
     }
@@ -2680,9 +2686,9 @@ ${task.brief}`.slice(0, 3000)
       attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
       queued: session.busy,
     }
-    const native = account.provider === 'chatgpt' && !control && !goalIn && !chat.recovery &&
-      videoModel(selectedModel(this.choices(account), account.model)) && !this.accounts.limitedUntil(account.id)
-    let body = videoContext(attachments, text, native ? account.id : undefined) + text + files
+    const reviewModel = !control && !goalIn && !chat.recovery && !this.accounts.limitedUntil(account.id) && status?.state === 'ready'
+      ? reviewTarget(attachments, text, account, this.choices(account)) : undefined
+    let body = videoContext(attachments, text, reviewModel ? account.id : undefined) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -2773,7 +2779,6 @@ ${task.brief}`.slice(0, 3000)
       this.settings.smartModels && this.settings.economy !== 'saver'
     const model = tune ? this.choices(account).find(m => account.model ? m.value === account.model : m.isDefault) : undefined
     const plan = standalone ? jsonPlan(text, model) : undefined
-    const reviewModel = native && approvedVideos(attachments, text, account.id).length ? selectedModel(this.choices(account), account.model) : undefined
     session.enqueue({
       kind: 'user',
       text: (plan?.hint || '') + leadIn + body,

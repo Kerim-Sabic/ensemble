@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Navigation2, Paperclip, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
-import type { Attachment, UsageWindow, WorkMode } from '@shared/types'
+import type { Attachment, WorkMode } from '@shared/types'
+import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
+import { VideoReviewers } from './composer/VideoReviewers'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { IMAGE_EXT } from '@shared/tools'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel } from '@shared/astra'
@@ -78,9 +80,6 @@ const STEER_HINT_KEY = 'ensemble.steer.hint'
 /** A message needs about this much to it before it is worth improving. */
 const ENHANCE_MIN = 12
 
-const limitedWindow = (u: { session?: UsageWindow; weekly?: UsageWindow } | undefined): UsageWindow | undefined =>
-  [u?.session, u?.weekly].find((w) => w && (w.status === 'rejected' || w.utilization >= 1) && w.resetsAt && w.resetsAt > Date.now())
-
 export function Composer() {
   began('Composer')
   rendered('Composer')
@@ -153,22 +152,32 @@ export function Composer() {
   const hasClips = attachments.some(a => videoFile(a.path))
   const supportsClips = attachments.some(a => nativeClip(a.path))
   const currentModel = selectedModel(target && statuses[target.id]?.models, target?.model)
-  const videoAccount = supportsClips && target?.provider === 'chatgpt' && videoModel(currentModel) ? target.id : undefined
+  const [showReviewers, setShowReviewers] = useState(false)
+  const [choice, setChoice] = useState<(VideoChoice & { slot: string; original?: string }) | null>(null)
+  const oneOff = choice && choice.slot === slot && choice.id === target?.id && choice.original === currentModel?.value
+    ? videoOptions(statuses[choice.id]).find(m => m.value === choice.model) : undefined
+  const reviewModel = oneOff || currentModel
+  const videoAccount = supportsClips && target?.provider === 'chatgpt' && videoModel(reviewModel) ? target.id : undefined
   const [videoState, setVideoState] = useState<'checking' | 'ready' | 'unavailable' | 'unknown'>('checking')
   const [approved, approve] = useState<string[]>([])
   const single = !extras.kind && !hasGoal && !text.trim().startsWith('/') && !text.trim().startsWith('@')
   const offline = hasClips && localVideoOnly(text)
-  const eligible = !!videoAccount && single && !offline && !limited && !signedOut
+  const canChoose = supportsClips && single && !offline
+  const eligible = !!videoAccount && canChoose && !limited && !gone && statuses[videoAccount]?.state === 'ready'
+  useEffect(() => {
+    if (!canChoose || !oneOff) setChoice(null)
+    if (!canChoose) setShowReviewers(false)
+  }, [canChoose, oneOff])
   useEffect(() => {
     approve([])
-  }, [slot, attachments, videoAccount, currentModel?.value, eligible])
+  }, [slot, attachments, videoAccount, reviewModel?.value, eligible])
   useEffect(() => {
     if (!videoAccount || !eligible) return
     let live = true
     setVideoState('checking')
     void api.videoCapability(videoAccount).then(result => { if (live) setVideoState(result) }, () => { if (live) setVideoState('unknown') })
     return () => { live = false }
-  }, [videoAccount, eligible])
+  }, [videoAccount, eligible, videoAccount && statuses[videoAccount]?.checkedAt])
   const offerReview = eligible && videoState !== 'unavailable'
   const suggestion = !text && !busy && attachments.length === 0 && !extras.kind ? stateSuggestion : undefined
 
@@ -330,7 +339,9 @@ export function Composer() {
     }
     setAfterReply(false)
     const outgoing = sent.attachments.map(({ name, path, kind }) => offerReview && approved.includes(path) && nativeClip(path)
-      ? { name, path, kind, nativeVideoFor: videoAccount } : { name, path, kind })
+      ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value } : { name, path, kind })
+    // A review runs in a fresh turn on the chosen model, never in a different model's live turn.
+    if (outgoing.some(a => a.nativeVideoFor)) delete opts.steer
     const ok = await send(body, outgoing, to, opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : undefined)
     if (!ok) {
       setText(sent.text)
@@ -338,7 +349,7 @@ export function Composer() {
       setExtras(sent.extras)
       setUndo(sent.undo)
     }
-  }, [text, attachments, extras, undo, team, send, slot, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, videoAccount])
+  }, [text, attachments, extras, undo, team, send, slot, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, videoAccount, reviewModel?.value])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -700,15 +711,28 @@ export function Composer() {
             ))}
           </div>
         )}
-        {hasClips && <p role="status" className="px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
+        {showReviewers && canChoose && <VideoReviewers current={focusId} close={() => setShowReviewers(false)} choose={next => {
+          const a = accounts.find(item => item.id === next.id)
+          if (!a) return
+          const original = selectedModel(statuses[a.id]?.models, a.model)?.value
+          approve([])
+          setChoice(original === next.model ? null : { ...next, slot, original })
+          setFocus(a.id)
+          setShowReviewers(false)
+        }} />}
+        {hasClips && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
+          <p role="status" className="min-w-0 flex-[1_1_260px]">
+          {canChoose && oneOff && <span className="font-medium text-ink">{oneOff.label} for this review only. </span>}
           {offline ? 'Native review is off. The agent will be asked to inspect the clips locally.'
             : !supportsClips ? 'Native review accepts MP4 or WebM. The agent will be asked to use local tools.'
-            : !single || limited || signedOut ? 'Native review requires a single message and an available account.'
+            : !single || limited || signedOut || gone || (videoAccount && !eligible) ? 'Native review requires a single message and an available account.'
             : !videoAccount ? 'File only. Choose a ChatGPT model with video support, such as GPT-6.3-Astra, for native review.'
             : videoState === 'unavailable' ? 'Video Understanding is unavailable on this account. The agent will be asked to use local tools.'
             : <>{videoState === 'checking' ? 'Checking video access… ' : videoState === 'unknown' ? 'Video access unconfirmed. ' : ''}
               {approved.length ? 'OpenAI may receive video and audio. The agent is instructed to upload only the selected clips.' : 'Native review is off. Selecting a clip allows review by OpenAI for this message.'}</>}
-        </p>}
+          </p>
+          {canChoose && <button type="button" className="shrink-0 font-medium text-link hover:underline" onClick={() => setShowReviewers(true)}>Choose reviewer</button>}
+        </div>}
         <div className="relative">
           <textarea
             ref={ref}

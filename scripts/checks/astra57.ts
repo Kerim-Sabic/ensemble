@@ -75,6 +75,12 @@ export default async function astra57(c: Ctx): Promise<void> {
     hub.send({ chatId: chat.id, text: 'Make a 30 second launch video', to: a.id })
     check('film production guidance reaches Auto without modifying user words', inputs[2]?.text.includes('actually render') && inputs[2].text.endsWith('Make a 30 second launch video'))
     hub.updateAccount(a.id, { model: 'gpt-6-luna' })
+    hub.send({ chatId: chat.id, text: 'Check motion', mode: 'direct', to: a.id, attachments: [{ ...clip, nativeVideoFor: a.id, nativeVideoModel: model }] })
+    check('a one-message review uses the chosen compatible model without changing account defaults',
+      inputs[3]?.run?.model === model && inputs[3].nativeVideoFor === a.id && hub.accounts.get(a.id)?.model === 'gpt-6-luna')
+    hub.send({ chatId: chat.id, text: 'Check motion', mode: 'direct', to: a.id, attachments: [{ ...clip, nativeVideoFor: a.id, nativeVideoModel: 'missing' }] })
+    check('a stale reviewer fails closed and never stores a model grant', !inputs[4]?.nativeVideoFor &&
+      !inputs[4]?.text.includes('get_metadata') && !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeVideoModel)))
     same('an unsupported model keeps the preference dormant', hub.accounts.get(a.id)?.effort, 'persistent')
     const inactive = hub.buildRuntime(s)
     const opts = (inactive as unknown as { o: RuntimeOptions }).o

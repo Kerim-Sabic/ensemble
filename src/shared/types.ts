@@ -486,6 +486,8 @@ export interface AgentState {
 export interface Attachment {
   /** Explicit per-message permission for native video review on this account. */
   nativeVideoFor?: string
+  /** Explicit one-message model choice. Only used with matching nativeVideoFor. */
+  nativeVideoModel?: string
   path: string
   name: string
   kind: 'image' | 'file'
