@@ -1,4 +1,8 @@
 # A standalone UI test. No registry writes, process checks, application files or launches.
+# The window stays up PREVIEW_HOLD_MS milliseconds (2000 unless the compile says otherwise).
+!ifndef PREVIEW_HOLD_MS
+  !define PREVIEW_HOLD_MS 2000
+!endif
 Unicode true
 RequestExecutionLevel user
 !define ONE_CLICK
@@ -37,7 +41,7 @@ Section
   StrCmp $checked "both" +2
     Abort
   IfSilent quiet
-  Sleep 2000
+  Sleep ${PREVIEW_HOLD_MS}
   SetErrorLevel 0
   Quit
   quiet:
