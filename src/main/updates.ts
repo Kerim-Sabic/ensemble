@@ -1,4 +1,5 @@
 import type { UpdateStatus } from '../shared/types'
+import type { CancellationToken } from 'electron-updater'
 import type { Verdict } from './updatesig'
 
 type Download = { version: string; downloadedFile: string }
@@ -6,16 +7,17 @@ interface Updater {
   autoDownload: boolean
   autoInstallOnAppQuit: boolean
   checkForUpdates(): Promise<{ downloadPromise?: Promise<unknown> | null } | null>
-  downloadUpdate(): Promise<unknown>
+  downloadUpdate(token: CancellationToken): Promise<unknown>
   quitAndInstall(silent: boolean, reopen: boolean): void
-  on(event: 'update-available', fn: (info: { version: string; sha512?: string }) => void): void
-  on(event: 'download-progress', fn: (info: { percent: number }) => void): void
+  on(event: 'update-available', fn: (info: { version: string; sha512?: string; files?: { sha512?: string }[] }) => void): void
+  on(event: 'download-progress', fn: (info: { percent: number; transferred?: number }) => void): void
   on(event: 'update-downloaded', fn: (info: Download) => void): void
   on(event: 'update-not-available', fn: () => void): void
   on(event: 'error', fn: (error: Error) => void): void
 }
 
 interface Options {
+  createToken(): CancellationToken
   show(status: UpdateStatus): void
   log(error: unknown): void
   current(): void
@@ -43,6 +45,20 @@ export function startUpdateChecks(updater: Updater, options: Options) {
   let stopped = false
   let readyKey: string | undefined
   let rejectedKey: string | undefined
+  let transfer: CancellationToken | undefined
+  let bytes = 0
+  let fraction = 0
+  // Time without progress, independent of the overall transfer duration.
+  function watchDownload(): void {
+    cancel?.()
+    const active = generation
+    cancel = schedule(() => {
+      if (active !== generation || stopped || status?.state !== 'downloading') return
+      const stale = transfer
+      fail(new Error('No update download progress for five minutes'))
+      stale?.cancel()
+    }, 300_000)
+  }
   // Decide after reading the feed. A periodic refresh must not replace a checked
   // installer with another copy of the same file, or fetch a rejected one forever.
   updater.autoDownload = false
@@ -59,12 +75,14 @@ export function startUpdateChecks(updater: Updater, options: Options) {
   function fail(error: unknown): void {
     if (stopped || status?.state === 'retry' || status?.state === 'failed') return
     const phase = status?.state
+    transfer = undefined
     if (phase === 'installing') readyKey = undefined
     options.log(error)
     generation++
     updater.autoInstallOnAppQuit = false
     const reason = phase === 'verifying' ? 'verification' : phase === 'downloading' ? 'download' : phase === 'installing' ? 'install' : 'check'
-    if (phase === 'downloading' && (error as { code?: string } | null)?.code === 'ERR_CHECKSUM_MISMATCH') {
+    const code = (error as { code?: string } | null)?.code
+    if (phase === 'downloading' && (code === 'ERR_CHECKSUM_MISMATCH' || code === 'ERR_UPDATER_INVALID_SIGNATURE')) {
       rejectedKey = downloadKey
       show({ state: 'failed', reason: 'verification' })
       poll(interval)
@@ -111,7 +129,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
   updater.on('update-available', info => {
     if (stopped || !status || !['checking', 'verifying'].includes(status.state)) return
     cancel?.()
-    const key = JSON.stringify([info.version, info.sha512])
+    const key = JSON.stringify([info.version, info.sha512, info.files?.map(file => file.sha512)])
     if (key === readyKey) {
       retries = 0
       updater.autoInstallOnAppQuit = true
@@ -129,16 +147,32 @@ export function startUpdateChecks(updater: Updater, options: Options) {
     if (key !== downloadKey) retries = 0
     downloadKey = key
     const active = ++generation
+    transfer = options.createToken()
+    bytes = fraction = 0
     show({ state: 'downloading', version: info.version })
-    void updater.downloadUpdate().catch(error => { if (active === generation) fail(error) })
+    watchDownload()
+    const rejected = (error: unknown) => { if (active === generation) fail(error) }
+    try {
+      void updater.downloadUpdate(transfer).catch(rejected)
+    } catch (error) {
+      rejected(error)
+    }
   })
-  updater.on('download-progress', ({ percent }) => {
-    if (stopped || status?.state !== 'downloading' || !Number.isFinite(percent)) return
+  updater.on('download-progress', ({ percent, transferred }) => {
+    if (stopped || status?.state !== 'downloading') return
+    if (transferred !== undefined && Number.isFinite(transferred)) {
+      if (transferred > bytes) watchDownload()
+      bytes = transferred
+    } else if (Number.isFinite(percent) && percent > fraction) watchDownload()
+    if (!Number.isFinite(percent)) return
+    fraction = percent
     const value = Math.max(0, Math.min(100, Math.floor(percent)))
     if (value !== status.percent) show({ ...status, percent: value })
   })
   updater.on('update-downloaded', info => {
     if (stopped || status?.state !== 'downloading' || status.version !== info.version) return
+    cancel?.()
+    transfer = undefined
     const mine = ++generation
     show({ state: 'verifying', version: info.version })
     async function finish(): Promise<void> {
@@ -169,6 +203,8 @@ export function startUpdateChecks(updater: Updater, options: Options) {
       stopped = true
       generation++
       cancel?.()
+      transfer?.cancel()
+      transfer = undefined
       updater.autoInstallOnAppQuit = false
     },
     async install() {

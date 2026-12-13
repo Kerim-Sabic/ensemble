@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.1.0 (2026-12-13)
+
+- **Resume interrupted work.** After an unexpected close, pick up independent tasks while teammates are offline. Tasks that need them stay paused. Add conditions when you continue, and see which tool results are still unknown.
+- **Start coding with project context.** Auto and Max can recognize the package manager, common folders and available checks from local project markers. Switching folders stops queued requests from starting in the wrong project.
+- **Choose models with more care.** Auto looks for evidence from similar work before using a lighter model for tasks such as database changes, payments and deployments.
+- **Preview a film plan.** Play the camera moves, step through individual frames and see when sound cues land. Compare a scanned export with the plan for picture size, frame rate, duration and audio.
+- **Set up and update on Windows.** Setup follows your theme. Track download progress from the logo, retry interrupted downloads and choose whether to restart now or install when you quit.
+
 ## 5.9.0 (2026-12-13)
 
 - **A quicker start.** The three lights now appear while Ensemble opens. Reload the window if startup stalls, choose your accounts in two steps and return to recent projects from a new chat.

@@ -28,6 +28,16 @@ import studio57 from './studio57'
 import director58 from './director58'
 import review59 from './review59'
 import opening59 from './opening59'
+import export60 from './export60'
+import cinema60 from './cinema60'
+import animatic60 from './animatic60'
+import intent60 from './intent60'
+import craft60 from './craft60'
+import recovery61 from './recovery61'
+import context61 from './context61'
+import signals61 from './signals61'
+import learning61 from './learning61'
+import updateui60 from './updateui60'
 import scan58 from './scan58'
 import cutui58 from './cutui58'
 import filmlab58 from './filmlab58'
@@ -93,6 +103,16 @@ export const CHECKS: [string, Checks][] = [
   ['Studio film planning, safe export and cancellation', director58],
   ['Studio measured cut comparison and revision notes', review59],
   ['Opening workspace and project selection', opening59],
+  ['Studio export specifications and production intent', export60],
+  ['Studio camera planning and exact frame coverage', cinema60],
+  ['Studio planning preview playback, framing, seeking and sound cues', animatic60],
+  ['Auto and Max distinguish advice from requests to act', intent60],
+  ['Coding and design verification for mixed requests', craft60],
+  ['Restart dependency recovery and retry after sign-in', recovery61],
+  ['Project hints at the provider boundary', context61],
+  ['Local project signals and script names', signals61],
+  ['Learned routing for consequential work', learning61],
+  ['Windows update progress and restart choices', updateui60],
   ['Studio local film analysis', scan58],
   ['Studio analysis timeline and blind playback', cutui58],
   ['Studio blind film review benchmark', filmlab58],

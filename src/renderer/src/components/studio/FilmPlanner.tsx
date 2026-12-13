@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, Clapperboard, FolderOpen, Pencil, Plug, X } from 'lucide-react'
+import { ArrowUpRight, Check, Clapperboard, Film, FolderOpen, Pencil, Plug, X } from 'lucide-react'
 import { directions, emptyIdea, filmBrief, formats, ideaKey, parseIdea, referenceRhythm, storyboard, type FilmIdea } from '@shared/director'
 import { VIDEO_EXT } from '@shared/tools'
 import { focusOf, useStore } from '@/store'
@@ -7,6 +7,8 @@ import { api, baseName, cn } from '@/lib/util'
 import { composerBus } from '../chat/Composer'
 import { Button, IconButton, Modal } from '../ui'
 import { healthOf } from '../connectorsView'
+import { CameraPlan } from './CameraPlan'
+import { cameraNotes } from '@shared/cinema'
 
 const field = 'mt-1 block w-full rounded-lg border border-line bg-raised px-2.5 py-2 text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-ink-2'
 
@@ -39,6 +41,8 @@ function Planner({ id, chatId, clip }: { id: string; chatId: string | null; clip
   const [seconds, duration] = useState(String(idea.seconds))
   const [busy, saving] = useState(false)
   const [editing, edit] = useState<number>()
+  const [camera, showCamera] = useState(false)
+  const [include, setInclude] = useState(false)
   const [scanning, scan] = useState(false)
   const [error, warn] = useState('')
   const [storage, unavailable] = useState(false)
@@ -109,7 +113,7 @@ function Planner({ id, chatId, clip }: { id: string; chatId: string | null; clip
     finally { saving(false) }
   }
   function draft() {
-    const text = filmBrief(idea) + (current ? '\nUse the editable studies and timeline in ' + current + '.' : '')
+    const text = filmBrief(idea) + (include ? '\n\n' + cameraNotes(idea) : '') + (current ? '\nUse the editable studies and timeline in ' + current + '.' : '')
     const event = new CustomEvent('studio-review', { cancelable: true, detail: { chatId, text } })
     if (!composerBus.dispatchEvent(event)) close()
     else warn('Open the original chat to add this to its draft.')
@@ -145,9 +149,25 @@ function Planner({ id, chatId, clip }: { id: string; chatId: string | null; clip
                 <span className="flex items-center justify-between px-1 pt-1.5 pb-0.5 text-xs font-medium">{directions[key].name}{idea.direction === key && <Check className="size-3.5" />}</span>
               </button>)}</div>
           </fieldset>
+          <div className="border-t border-line pt-3 text-xs text-ink-2">
+            {scanning ? <button onClick={() => { stop(); scan(false) }}>Reading timing… <u>Cancel</u></button> : ref ?
+              <div className="flex gap-2"><span className="flex-1">{ref.cuts} cuts in {ref.duration.toFixed(1)}s · {ref.cuts ? 'Timing applied' : 'Using default timing'}</span><button onClick={() => update({ reference: undefined })}>Remove</button></div> :
+              <><button className="mb-1 flex max-w-full items-center gap-1.5 rounded-md border border-line bg-raised px-2 py-1 font-medium text-ink hover:bg-active" onClick={() => void reference(clip)}>
+                <Film className="size-3.5 shrink-0" /><span className="truncate">{clip ? 'Use timing from ' + baseName(clip) : 'Use reference timing…'}</span>
+              </button>
+                <p className="mt-1">Only timing goes into the plan. The video stays local.</p></>}
+          </div>
         </section>
         <section className="flex min-w-0 flex-col gap-3 border-line bg-surface-2 p-5 min-[810px]:border-l">
-          <div className="flex items-center justify-between"><h3 className="font-semibold">Shot plan</h3><span className="text-xs tabular-nums text-ink-2">{formats[idea.format].join(' × ')} · {idea.seconds * idea.fps} frames</span></div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label="Planning view" className="flex rounded-lg bg-active p-0.5">
+              {['Shot plan', 'Camera'].map((label, i) => <button key={label} type="button" aria-pressed={camera === !!i}
+                className="rounded-md px-3 py-1 text-xs font-medium text-ink-2 aria-pressed:bg-raised aria-pressed:text-ink aria-pressed:shadow-sm"
+                onClick={() => { edit(undefined); showCamera(!!i) }}>{label}</button>)}
+            </div>
+            <span className="text-xs tabular-nums text-ink-2">{formats[idea.format].join(' × ')} · {idea.seconds * idea.fps} frames</span>
+          </div>
+          {camera ? <CameraPlan idea={idea} include={include} onInclude={setInclude} /> : <>
           <div className="flex h-1.5 shrink-0 gap-0.5 overflow-hidden rounded-full" aria-hidden>{beats.map((b, i) => <span key={b.name} style={{ flex: b.to - b.from, background: directions[idea.direction].accent, opacity: 1 - i * .15 }} />)}</div>
           <ol className="flex flex-1 flex-col justify-between gap-2">{beats.map((b, i) => <li key={b.name} className="grid grid-cols-[54px_1fr] gap-2">
             <span className="pt-0.5 font-mono text-xs text-ink-2">{(b.from / idea.fps).toFixed(2)}s</span>
@@ -163,13 +183,7 @@ function Planner({ id, chatId, clip }: { id: string; chatId: string | null; clip
               <span className="flex items-center gap-2 font-medium">{b.name}<Pencil className="size-3 text-ink-2 opacity-50 group-hover:opacity-100" /></span>
               <span className="block whitespace-pre-wrap leading-snug text-ink-2">{b.visual}</span>
             </button>}
-          </li>)}</ol>
-          <div className="border-t border-line pt-3 text-xs text-ink-2">
-            {scanning ? <button onClick={() => { stop(); scan(false) }}>Reading timing… <u>Cancel</u></button> : ref ?
-              <div className="flex gap-2"><span className="flex-1">{ref.cuts} cuts in {ref.duration.toFixed(1)}s · {ref.cuts ? 'Timing applied' : 'Using default timing'}</span><button onClick={() => update({ reference: undefined })}>Remove</button></div> :
-              <><button className="block max-w-full truncate font-medium text-ink hover:underline" onClick={() => void reference(clip)}>{clip ? 'Use timing from ' + baseName(clip) : 'Use reference timing…'}</button>
-                <p className="mt-1">Only timing goes into the plan. The video stays local.</p></>}
-          </div>
+          </li>)}</ol></>}
         </section>
       </div>
       {error && <p role="alert" className="px-5 py-2 text-warn">{error}</p>}

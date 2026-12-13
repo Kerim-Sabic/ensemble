@@ -104,8 +104,10 @@ export interface RoutingPolicy {
   conflicts: boolean
   costs: boolean
   protectHard: boolean
+  /** Work with stakes (stakesOf) is never a trial, never steps down on ratings, and steps down on quality only on independent checks of tasks with the same stakes. */
+  protectStakes?: boolean
 }
-export const POLICY: RoutingPolicy = { conflicts: true, costs: true, protectHard: true }
+export const POLICY: RoutingPolicy = { conflicts: true, costs: true, protectHard: true, protectStakes: true }
 /** Routing as it was before measured costs (5.6): kept so the checks can run both on the same tasks. */
 export const LEGACY_POLICY: RoutingPolicy = { conflicts: false, costs: false, protectHard: false }
 
@@ -128,11 +130,79 @@ function hash(s: string): number {
 export const heldOut = (key: string): boolean => hash(key) % 1000 < HOLDOUT.share * 1000
 
 export type Difficulty = 'easy' | 'standard' | 'hard'
-type Features = { kind: string; difficulty: Difficulty; words: string[] }
+
+// ----- what a mistake would cost: work that is hard to take back -----
+// A data migration, a release, deleting or overwriting something, a live production system,
+// credentials or payments. A cheaper model may well manage such a task, but a miss there is not
+// simply redone: so it is never a trial, never steps down on the assigner's ratings, and steps down on
+// quality only on independent checks of tasks like it that carried the same stakes. Read from the
+// task's own words, and only where they ask for it: "Do not push or release" rules a release out, and
+// writing about a migration is not one.
+
+/** The kind of consequence a task carries, as kept on record (a category, never the task's words). */
+export type Stakes = 'data' | 'destructive' | 'release' | 'production' | 'security' | 'money'
+const STAKES: { stakes: Stakes; match: RegExp; plain: string }[] = [
+  {
+    stakes: 'destructive',
+    match: /\b(?:drop(?:s|ping)?\s+(?:(?:the|a|an|all|old|legacy|unused)\s+)?(?:[\w-]+\s+){0,2}(?:tables?|columns?|databases?|db|schemas?|indexe?s|collections?)|truncat\w*\s+(?:the\s+)?(?:[\w-]+\s+){0,2}tables?|(?:delete|deletes|deleting|remove|removes|removing|purge|purging|wipe|wiping|erase|erasing|destroy\w*)\s+(?:(?:all|the|old|every|stale|unused|inactive|duplicate|orphan(?:ed)?|expired|legacy|our)\s+){0,3}(?:[\w-]+\s+)?(?:data|records?|rows?|users?|accounts?|customers?|backups?|databases?|tables?|buckets?|branch(?:es)?|repos|repositor(?:y|ies)|volumes?|snapshots?|production|histor(?:y|ies))|rm\s+-r?f|force[- ]push\w*|push\s+(?:-f|--force)|reset\s+--hard|rewrit\w*\s+(?:the\s+)?(?:git\s+)?history|irreversibl\w*|data loss)\b/,
+    plain: 'deletes or overwrites something that is hard to get back',
+  },
+  {
+    stakes: 'data',
+    match: /\b(?:(?:data(?:base)?|db|schema|table|user|customer|production|prod)\s+migrat\w*|migrat\w*\s+(?:(?:the|all|our|every)\s+)?(?:[\w-]+\s+){0,2}(?:data(?:base)?|db|schemas?|tables?|users?|records?|rows?|customers?|accounts?)|(?:run|runs|running|apply|applies|applying)\s+(?:the\s+)?(?:[\w-]+\s+)?migrations?|alter\s+table|backfill\w*|schema changes?|bulk[- ](?:update|delete|edit|import)\w*)\b/,
+    plain: 'changes stored data',
+  },
+  {
+    stakes: 'release',
+    match: /\b(?:release|publish|ship|deploy|roll ?out|hotfix)(?:e?s|ed|ing)?\b(?!\s+(?:notes?|announcement|post|blog|checklist|plan|email|page|copy|video|film|trailer|draft))|\bgo(?:es|ing)? live\b|\btag(?:ging)?\s+(?:the\s+)?(?:release\s+)?v?\d|\bpush(?:ing)?\s+(?:(?:it|this|that|the\s+[\w-]+)\s+)?to\s+(?:origin|main|master|production|prod)\b|\bmerg\w*\s+(?:[\w-]+\s+){0,2}(?:into|to)\s+(?:main|master|production)\b|\bcut\s+(?:a|the)\s+release\b/,
+    plain: 'ships or publishes a release',
+  },
+  {
+    stakes: 'production',
+    match: /\b(?:in|on|to|against|from)\s+(?:the\s+)?(?:production|prod)\b|\bproduction\s+(?:database|db|server|data|system|environment|cluster|config\w*|traffic)\b|\blive\s+(?:site|database|db|server|system|users|traffic)\b/,
+    plain: 'changes a live production system',
+  },
+  {
+    stakes: 'security',
+    match: /\b(?:rotat\w*|revok\w*|chang\w*|updat\w*|reset\w*|stor\w*|encrypt\w*|hash\w*|leak\w*|expos\w*)\s+(?:(?:the|all|our|user|users['’]?)\s+)?(?:[\w-]+\s+)?(?:credentials?|secrets?|api[- ]keys?|passwords?|private keys?|certificates?|signing keys?)|\b(?:authentication|authori[sz]ation|permission checks?|access control|rbac|oauth|sso|csrf|xss|sql injection|vulnerabilit\w*|security (?:fix|patch|hole|issue|bug)|session handling|token validation)\b/,
+    plain: 'touches credentials, sign-in or permissions',
+  },
+  {
+    stakes: 'money',
+    match: /\b(?:payments?|billing|invoic\w*|refunds?|payouts?|charg(?:e|es|ing)\s+(?:the\s+)?(?:customers?|cards?|users?)|tax calculation|pricing logic|ledger)\b/,
+    plain: 'touches payments or billing',
+  },
+]
+/** Descriptive work needs an explicit action before the risk rules apply. */
+const NO_STAKES_KINDS = new Set(['writing', 'research', 'media'])
+/** A word that rules out what follows it in the same clause: "do not push or release". */
+const NEGATED = /\b(?:do not|don['’]?t|dont|does not|doesn['’]?t|never|no|not|without|nor|avoid(?:ing)?|must not|mustn['’]?t|won['’]?t|neither|nothing)\b/
+
+/** The stakes a task's words ask for, or null. Only the start of a long brief is read. */
+export function stakesOf(title: string, brief = '', kind = kindOf(title, brief)): Stakes | null {
+  // A writing or media task can include an explicit action in a second
+  // sentence. Keep that action even when the title was classified first.
+  const descriptive = NO_STAKES_KINDS.has(kind)
+  const text = `${title}\n${brief.slice(0, 2000)}`.toLowerCase()
+  for (const raw of text.split(/[.;!?\n]+|\s+but\s+|\s[—–]\s/)) {
+    const cut = NEGATED.exec(raw)
+    const clause = cut ? raw.slice(0, cut.index) : raw
+    if (clause.trim().length < 3) continue
+    if (descriptive && !/^\s*(?:(?:then|also|finally)\s+)?(?:ship|deploy|publish|push|release|drop|delete|purge|erase|backfill|refund|charge|rotate|revoke|migrate|run|apply)\b/.test(clause)) continue
+    // A plan or a draft about a release is not the release.
+    const planning = /^\s*(?:[-*]\s*|\d+[.)]\s*)?(?:plan|draft|outline|summari[sz]e|describe|document|explain|write)\b/.test(clause)
+    for (const s of STAKES) if (!(planning && s.stakes === 'release') && s.match.test(clause)) return s.stakes
+  }
+  return null
+}
+export const stakesPlain = (s: Stakes): string => STAKES.find((x) => x.stakes === s)?.plain || 'carries real consequences'
+
+type Features = { kind: string; difficulty: Difficulty; words: string[]; stakes?: Stakes }
 /** `usage` and `startedAt` are read when a task ends (the hub's Task carries both): what the attempt cost and how long it took. */
 type RoutingTask = { title: string; brief?: string; effort?: string; kind?: string; chatId: string; id: string; usage?: Partial<UsageTotal>; startedAt?: number }
 type Model = string | undefined | null
-type Decision = { tier: Tier; why: string; trial: boolean }
+/** `stakes`: what a mistake would cost on this task (stakesOf), when it carries any. */
+type Decision = { tier: Tier; why: string; trial: boolean; stakes?: Stakes }
 
 /** Words that say little about the work itself. */
 const STOP = new Set(
@@ -157,13 +227,14 @@ export function taskFeatures(task: Pick<RoutingTask, 'title' | 'brief' | 'effort
   const text = task.title + '\n' + brief
   const kind = task.kind || kindOf(task.title, brief)
   const files = new Set(text.match(/\b[\w./\\-]+\.(?:[cm]?[jt]sx?|json|py|rs|go|sql|ya?ml|md|css|html|toml)\b/gi))
-  const hazards = new Set(text.toLowerCase().match(/\b(?:architecture|concurrency|concurrent|security|migration|migrate|deadlock|race condition|compatibility|distributed|cryptography)\b/g))
+  const hazards = new Set(text.toLowerCase().match(/\b(?:architecture|concurrency|concurrent|security|migration|migrate|deadlocks?|race conditions?|compatibility|distributed|cryptography)\b/g))
   const requirements = text.match(/(?:^\s*(?:[-*]|\d+[.)])\s+|\b(?:must|preserve|without|constraint|ensure)\b)/gim) || []
   const score = Math.min(2, hazards.size) * 2 + Number(files.size >= 2) + Number(files.size >= 4)
     + Number(requirements.length >= 3) + Number(brief.length >= 500) + Number(brief.length >= 1600)
     + Number(kind === 'review') + Number(/\bindependent(?:ly)?\b|\bsomeone else.s\b|\banother (?:agent|author|team)/i.test(text))
     + (['max', 'xhigh'].includes(task.effort || '') ? 3 : task.effort === 'high' ? 2 : 0)
-  return { kind, difficulty: score >= 4 ? 'hard' : score >= 1 ? 'standard' : 'easy', words: wordsOf(task.title, brief) }
+  const stakes = stakesOf(task.title, brief, kind)
+  return { kind, difficulty: score >= 4 ? 'hard' : score >= 1 ? 'standard' : 'easy', words: wordsOf(task.title, brief), ...(stakes ? { stakes } : {}) }
 }
 
 /** What is known of one model's attempt at one task. */
@@ -218,7 +289,8 @@ function loadHistory(raw: unknown): History {
       }
     }
     const words = Array.isArray(s.words) ? s.words.filter((w): w is string => typeof w === 'string').slice(0, 40).sort() : []
-    h.recent.push({ key: s.key, kind: s.kind, difficulty: s.difficulty, words, at: count(s.at), trial: s.trial === true, attempts })
+    const stakes = STAKES.find((x) => x.stakes === s.stakes)?.stakes
+    h.recent.push({ key: s.key, kind: s.kind, difficulty: s.difficulty, words, at: count(s.at), trial: s.trial === true, attempts, ...(stakes ? { stakes } : {}) })
   }
   return h
 }
@@ -694,9 +766,27 @@ export class Learning {
     const mode = this.grouping().mode
     const level = row.difficulty === 'standard' ? 'ordinary' : row.difficulty
     const about = mode === 'similar' ? `Tasks like this one at ${level} difficulty` : `${sentence(kindLabel(row.kind))} at ${level} difficulty`
-    const fit = this.tally(mode, row, tiers, this.data.recent.filter((s) => !this.held(s)))
-    const held = this.tally(mode, row, tiers, this.data.recent.filter((s) => this.held(s)))
+    const fitRows = this.data.recent.filter((s) => !this.held(s))
+    const heldRows = this.data.recent.filter((s) => this.held(s))
+    const fit = this.tally(mode, row, tiers, fitRows)
+    const held = this.tally(mode, row, tiers, heldRows)
     const verdicts = fit.map(judge)
+    // Work with stakes (a data migration, a release, deleting something, production, credentials,
+    // payments). Rows on record from before stakes were read get them from the task's words now.
+    if (!row.stakes) {
+      const stakes = stakesOf(task.title, task.brief || '', row.kind)
+      if (stakes) row.stakes = stakes
+    }
+    const guard = !!(this.policy.protectStakes && row.stakes)
+    // What a step down may rest on: for work with stakes, only tasks that carried the same stakes,
+    // with independent checks; how routine work went on a cheaper model says nothing about a miss here.
+    const same = (s: Observation): boolean => s.stakes === row.stakes
+    const downFit = guard ? this.tally(mode, row, tiers, fitRows.filter(same)) : fit
+    const downHeld = guard ? this.tally(mode, row, tiers, heldRows.filter(same)) : held
+    const goodBelow = (i: number): boolean => guard
+      ? judge(downFit[i]) === 'good' && bearsOut(downHeld[i], 'down') && downFit[i].indep >= HARD_INDEPENDENT
+      : verdicts[i] === 'good' && bearsOut(held[i], 'down')
+    const stakesWhy = row.stakes ? `this task ${stakesPlain(row.stakes)}` : ''
     // The sentence gives plain counts of the attempts behind the decision; the decision itself weighs
     // them (independent checks over the assigner's rating, recent over old, closer likeness over less).
     const times = (n: number): string => (n === 1 ? '1 time' : `${n} times`)
@@ -732,8 +822,11 @@ export class Learning {
         const money = (x: number): string => `$${x.toFixed(2)}`
         let costly = -1
         let guarded = -1
+        let staked = -1
         for (let i = tiers.length - 1; i > baseline; i--) {
-          if (verdicts[i] === 'good' && bearsOut(held[i], 'down')) {
+          // Routine evidence that would have moved it, held back because the task carries stakes.
+          if (guard && !goodBelow(i) && verdicts[i] === 'good' && bearsOut(held[i], 'down')) staked = i
+          if (goodBelow(i)) {
             // A hard task steps down only on independent evidence about the cheaper tier, never on the assigner's ratings alone.
             if (this.policy.protectHard && row.difficulty === 'hard' && fit[i].indep < HARD_INDEPENDENT) {
               guarded = i
@@ -752,6 +845,7 @@ export class Learning {
           }
         }
         if (index === baseline && guarded >= 0 && costly < 0) why = `${about}: ${names(tiers[guarded])} models look good enough, but a hard task steps down only on independent checks of them, and there are too few yet, so the usual model stays`
+        if (index === baseline && staked >= 0 && costly < 0) why = `${about}: ${names(tiers[staked])} models look good enough, but ${stakesWhy}, so it steps down only on independent checks of tasks with the same stakes, and there are too few yet; the usual model stays`
         // Between the two lines quality alone moves nothing. Measured cost can: when the misses, redone
         // one tier up, make a finished task cost more here than on the stronger model, the stronger one
         // is both better and cheaper. Only with costs measured on both, and the held-out set agreeing.
@@ -775,10 +869,13 @@ export class Learning {
         if (open && verdicts[index] !== 'poor' && index >= baseline) {
           const e = fit[index]
           // Ratings of "more than needed" come mostly from whoever handed the task out: not enough to step a hard task down.
-          if (overqualified(e) && bearsOut(held[index], 'over') && !(this.policy.protectHard && row.difficulty === 'hard')) {
+          if (guard && overqualified(e) && bearsOut(held[index], 'over')) {
+            // Ratings of "more than needed" never move work with stakes to a cheaper model.
+            if (index === baseline) why = `Ratings found ${names(tiers[index])} models more than needed for ${about.toLowerCase()}, but ${stakesWhy}, and ratings alone never move such work to a cheaper model, so the usual model stays`
+          } else if (overqualified(e) && bearsOut(held[index], 'over') && !(this.policy.protectHard && row.difficulty === 'hard')) {
             index = cheaper
             why = `Ratings found ${names(tiers[index - 1])} models more than needed ${times(e.over)} out of ${e.ratings} for ${about.toLowerCase()}, and ${held[index - 1].over} out of ${held[index - 1].ratings} in the held-out check, so this one runs a step down`
-          } else if (row.difficulty === 'easy') {
+          } else if (row.difficulty === 'easy' && !guard) {
             // Exploration: picked by a counter, never by the held-out hash, so trial outcomes fall
             // into the fitted and held-out sets in the same proportions as every other task's.
             if (!prior) this.data.easySinceTrial++
@@ -794,7 +891,7 @@ export class Learning {
       }
     }
     if (!prior) this.save()
-    return { tier: tiers[index] || base, why, trial }
+    return { tier: tiers[index] || base, why, trial, ...(row.stakes ? { stakes: row.stakes } : {}) }
   }
 
   /** Old callers with only a kind cannot establish difficulty or authorize exploration. */

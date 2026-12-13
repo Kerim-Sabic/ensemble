@@ -344,12 +344,27 @@ const BRAIN = `Organise the team like a brain, in regions. Start 3 to 5 region l
 - Attention: after each judging or review round, read the scores per criterion and put more agents where they are weakest.
 The shapes below say what the regions do.`
 
+// A diagnosis can still be a bug task. Keep the generic fix-and-test instructions
+// out of read-only turns, including when the user has pinned Max.
+function answerScope(p: TaskProfile, team: boolean): string {
+  if (!p.noEdit && !(p.advice && (p.kind === 'bug' || p.about))) return ''
+  const focus = p.kind === 'bug' || p.about === 'bug'
+    ? 'For a diagnosis, distinguish the evidence from possible causes and say what would confirm the cause.'
+    : 'Give the requested answer or review within the stated scope.'
+  const reading = p.kind === 'bug' ? 'The app reads this as a question about a failure (a diagnosis is asked for, not a fix).' : 'This reads as a question.'
+  return (p.noEdit ? 'Respect the restriction on edits.' : reading + ' Follow the user’s actual wording if it also requests action.') +
+    ' ' + focus + ' Do not make changes on the strength of a question alone.' +
+    (p.skipRun ? ' ' + staticCheck(p, team) : '')
+}
+
 function staticCheck(p: TaskProfile, team: boolean): string {
   const parts = p.parts > 1
     ? ' Trace dependencies between files. Check that each consumer uses the exact names, order and types its producer supplies.' : ''
   const handoff = team ? ' Pass the same limits and shared interfaces to anyone who helps.' : ''
+  // Rendering the screen is running the app: with running ruled out, a visual change is unseen, and is reported so.
+  const unseen = p.visual ? ' Nothing was rendered either: say so, and name what to look at on screen to confirm it.' : ''
   return 'Respect the user’s limits on execution. Review the work against the requested contract and trace boundary cases by inspection.' +
-    parts + handoff + ' Never claim an unrun check passed. Honor the requested output format without adding a status report to a machine-readable answer.'
+    parts + handoff + unseen + ' Never claim an unrun check passed. Honor the requested output format without adding a status report to a machine-readable answer.'
 }
 
 /**
@@ -388,8 +403,13 @@ function ultraText(crazy: boolean, ctx: { team: boolean; spawn: boolean; cap?: n
       : 'Work in separate passes, first solving and then challenging the result yourself.'
     // A thank-you or a status question while Ultra is on: the whole note would only be read past.
     if (ctx.task?.signals[0] === SMALL_TALK) return 'Max is on, and this message reads as a short reply or a question about how things stand: answer it directly. Nothing about the work under way changes.'
+    const scope = ctx.task && answerScope(ctx.task, team)
+    if (scope) return 'Max is on. Check the answer in a separate pass. ' + scope
     if (ctx.task?.skipRun) return 'Max is on. Use a separate review pass. ' + staticCheck(ctx.task, team)
-    const fit = ctx.task ? maxFit(ctx.task, team) : ''
+    const proof = ctx.task && (ctx.task.also || ctx.task.visual === 'fault' || ctx.task.visual === 'match')
+      ? '\nFor this request, check ' + evidenceFor(ctx.task, taskRoute(ctx.task, { hands: team, max: true })) + '.'
+      : ''
+    const fit = ctx.task ? maxFit(ctx.task, team) + proof : ''
     return `Max prioritizes quality. First, scale this to the message. Answer a thank-you, status check or simple follow-up directly. Respect the user’s scope, constraints and requested format throughout.
 For substantial work, inspect the actual inputs and define what success looks like. Keep the critical path yourself. A single coherent solution is fine. Compare alternatives only when the choice matters.
 ${help}${fit}
@@ -543,15 +563,29 @@ export interface FitContext {
   told?: ReadonlySet<string>
 }
 
+/** Ahead of a small change to named code: proof in scope, and no claim for a check that did not run. */
+const SMALL_CODE = `<way-of-working mode="auto">
+The app read this as a small code change. Check it in scope: run the tests that cover what you changed, with a case that would fail without the change, and say what you ran and what it printed. Never claim an unrun check passed.
+</way-of-working>
+
+`
+
 /** The evidence that proves each kind of work, in the words the note ends on. */
 function evidenceFor(p: TaskProfile, route: TaskRoute): string {
+  // Where the result is seen, the screen that proves it; where code is run, what ran. Both when both
+  // (p.also), and never a claim for a check that did not run.
+  const screen = p.visual === 'fault' ? 'the rendered screen where it failed, before and after'
+    : p.visual === 'match' ? 'the rendered screen beside the given design'
+      : 'the rendered screen you looked at, not the code that draws it'
+  const unrun = '; never claim an unrun check passed'
   switch (p.check) {
     case 'recalculate':
       return 'a reproducible calculation, a cross-check of the totals and a clear account of missing values and assumptions'
     case 'tests':
-      return p.kind === 'bug' ? 'the failing case passing and the tests around it, with what you ran and what it printed' : 'what you ran (the thing itself and the tests that could break) and what it printed'
+      return (p.kind === 'bug' ? 'the failing case passing and the tests around it, with what you ran and what it printed' : 'what you ran (the thing itself and the tests that could break) and what it printed') +
+        (p.also === 'render' ? `, and ${screen}` : '') + unrun
     case 'render':
-      return 'the rendered screen you looked at, not the code that draws it'
+      return p.also === 'tests' ? `${screen}, and the tests that cover the code you changed, with what ran and what it printed${unrun}` : screen
     case 'sources':
       return 'a link and a date at the primary source for every claim the answer rests on'
     case 'challenge':
@@ -572,14 +606,33 @@ function evidenceFor(p: TaskProfile, route: TaskRoute): string {
 export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; method?: 'build' | 'research' } {
   const hands = ctx.team || ctx.spawn
   const route = taskRoute(p, { hands })
+  const scope = answerScope(p, hands)
+  if (scope && (p.noEdit || route !== 'answer')) return { note: '<way-of-working mode="auto">\n' + scope + '\n</way-of-working>\n\n' }
   if (p.skipRun) return { note: '<way-of-working mode="auto">\n' + staticCheck(p, hands) + '\n</way-of-working>\n\n' }
   if (route === 'answer' || route === 'attempts') return { note: '' }
-  // A small change needs no telling, and neither does ordinary work with nothing special about it.
-  if (route === 'solo' && !['bug', 'analysis', 'resume'].includes(p.kind) && (p.size === 'small' || p.kind === 'other' || p.kind === 'writing' || p.kind === 'review')) return { note: '' }
+  // A small change to named code: one line on proving it in scope, not the whole note.
+  if (route === 'solo' && p.kind === 'build' && p.size === 'small' && p.coding && !p.visual) return { note: SMALL_CODE }
+  if (route === 'solo' && p.kind === 'build' && p.size === 'small' && p.visual === 'make') {
+    return { note: '<way-of-working mode="auto">\nRender the result at two sizes and check the main interaction. Run the tests covering your change.\nEvidence that counts: the rendered screen and the test results. Never claim an unrun check passed.\n</way-of-working>\n\n' }
+  }
+  // A small change needs no telling, and neither does ordinary work with nothing special about it. A fault
+  // seen on screen, or a design to match, is not ordinary: the code alone cannot show it is right.
+  const seen = p.visual === 'fault' || p.visual === 'match'
+  if (route === 'solo' && !seen && !['bug', 'analysis', 'resume'].includes(p.kind) && (p.size === 'small' || p.kind === 'other' || p.kind === 'writing' || p.kind === 'review')) return { note: '' }
   const who = ctx.team && ctx.spawn ? 'a teammate or an agent you start' : ctx.team ? 'a teammate' : 'an agent you start'
   const why = p.risky ? 'costly to get wrong' : p.hard ? 'hard' : 'large'
+  // Code named beside the screen is run as well as looked at.
+  const tests = p.also === 'tests' || p.check === 'tests'
   let how: string
-  if (p.kind === 'resume') {
+  if (seen && route !== 'split') {
+    how = p.visual === 'fault'
+      ? 'Reproduce it on screen first, where it fails (the size, theme or state the message names). Fix the cause in the layout or styles, not a nudge for one size, then render it again there and at one other size and theme.' +
+        (tests ? ' Run the tests that cover what you changed, and add one that would have caught this where the project can (DOM, snapshot or visual).' : '') +
+        (route === 'solo-review' ? ` Because it is ${why}, have ${who} who did not fix it look at the rendered screen where it failed.` : '')
+      : 'The design is given: match it, do not reinterpret it. Render the result beside it at a small and a large size and fix the differences you see (spacing, alignment, type, colour, states).' +
+        (tests ? ' Run the type check and the tests that cover the code you changed.' : '') +
+        (route === 'solo-review' ? ` Then have ${who} who did not build it compare the rendered screen with the design.` : '')
+  } else if (p.kind === 'resume') {
     how = 'Recover the last explicit objective and unfinished work from this project and conversation. Check the current files, recent changes and last verified result before continuing. Preserve newer edits. If the record is ambiguous, ask which objective to resume.'
   } else if (p.kind === 'analysis') {
     how = 'Read the inputs first. Confirm the units, period, denominator and duplicate handling. Keep the calculation reproducible and reconcile the result with an independent total.' + (route === 'solo-review' ? ' Ask ' + who + ' to recalculate the key result independently.' : '')
@@ -602,6 +655,7 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
       route === 'solo-review'
         ? `Look at strong references first. Where the direction matters, get two or three clearly different directions rather than variants of one, then refine the best. Render it and look at it at a small and a large size, in light and dark, and have ${who} who did not make it judge the rendered screen.`
         : 'Look at strong references first, render it, and look at it at a small and a large size, in light and dark, before calling it done.'
+    if (p.also === 'tests') how += ' Run the tests that cover the code you changed as well.'
   } else if (p.kind === 'research') {
     how =
       route === 'split'

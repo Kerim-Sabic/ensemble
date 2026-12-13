@@ -34,13 +34,19 @@ export type FilmTask = 'review' | 'edit' | 'make'
 export function filmTask(text: string, hasVideo: boolean): FilmTask | null {
   const t = String(text || '')
   if (!t.trim() && !hasVideo) return null
+  // Production guidance tells the model to render a file. Don't attach it to
+  // requests for advice, explanations, or instructions on editing a clip.
+  const advice = /^\s*(?:how (?:do (?:i|we)|can (?:i|we)|would (?:you|i|we)|should (?:i|we)|to)|what (?:would|should|can) (?:i|we|you)|(?:could you |can you |please )?(?:explain|tell me|show me) how|kako (?:da|bih|bi))\b/i
+  const action = /(?:[,;.!?]\s*|\b(?:and|then|also)\s+)(?:(?:then|please|also)\s+)*(?:make|build|create|render|produce|animate|export|edit|trim|napravi|izvezi)\b/i
+  if (advice.test(t) && !action.test(t)) return hasVideo ? 'review' : null
   if (NOT_FILM.test(t) && !FILM_SPECIFIC.test(t)) return null
   // "Short", "hook", "music" or an aspect ratio alone are common in unrelated requests.
   const medium = MEDIUM.test(t) || /\b(?:mp4|webm|mov|mkv|b-?roll|cutdown|snimku)\b/i.test(t)
   if (!medium && !hasVideo) return null
   // Distinguish "build an app for making launch videos" from "make a launch video for our app".
   const product = /\b(?:make|build|create|design|develop|improve|update|upgrade|fix)\s+(?:(?:a|an|the|our|my|this|new|better|web|desktop|mobile|online|video|movie|film|animation|editing|native)\s+){0,6}(?:apps?|applications?|websites?|sites?|editors?|platforms?|tools?|software|players?|libraries|plugins?|dashboards?)\b/i
-  if (product.test(t) && !/\b(?:and|then|also) (?:create|make|render|produce|animate|shoot)\b/i.test(t)) return null
+  if ((product.test(t) || /\b(?:design|build|develop|improve|fix|create|make)\s+(?:[\w-]+\s+){0,4}(?:video|film|movie)\s+editors?\b/i.test(t))
+      && !/\b(?:and|then|also) (?:create|make|render|produce|animate|shoot)\b/i.test(t)) return null
   if (!hasVideo && !REVIEW.test(t) && /\b(?:write|draft|plan|outline|storyboard|script|describe|ideas? for)\b/i.test(t)
       && !/\b(?:render|produce|export|shoot|animate|generate the video)\b/i.test(t)) return null
   if (!hasVideo && /\b(?:static|print|banner|text|search|image) ads?\b/i.test(t)) return null
@@ -48,6 +54,8 @@ export function filmTask(text: string, hasVideo: boolean): FilmTask | null {
   if (CODE.test(t) && !FILM_SPECIFIC.test(t)) return null
   // An existing video is being changed when one is attached, or the words point at one ("this clip", "my reel").
   const existing = hasVideo || /\b(this|my|ovaj|ovo|ovu|moj\w*)\b/i.test(t)
+  // “Render a first cut” uses cut as a noun. It asks for a new film.
+  if (!hasVideo && /\b(?:render|make|produce|create) (?:a |the )?(?:first|rough|initial) cut\b/i.test(t)) return 'make'
   if (REVIEW.test(t) && /\b(?:cuts|edits)\b/i.test(t) && !/\b(?:trim|edit|recut|shorten)\b/i.test(t)) return 'review'
   if (existing && (EDIT.test(t) || /\b(?:make|generate|create) (?:subtitles|captions)\b/i.test(t))) return 'edit'
   if (MAKE.test(t) && !(hasVideo && REVIEW.test(t))) return 'make'

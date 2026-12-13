@@ -15,7 +15,7 @@ import { Orb } from './Orb'
 import { CortexConnectRows } from './CortexConnect'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
 import { Logo } from './Sidebar'
-import { useUpdateControls } from './updateControls'
+import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
 import { plain } from './auto/plain'
@@ -392,7 +392,7 @@ function SettingsFinder({ find, setFind, none, scroller }: { find: string; setFi
 }
 
 export function SettingsDialog() {
-  const updates = useUpdateControls()
+  const updateHint = useUpdateHint(useStore((s) => s.env.version))
   const open = useStore((s) => s.modal?.kind === 'settings')
   const vault = useStore((s) => s.vault)
   const settings = useStore((s) => s.settings)
@@ -644,10 +644,8 @@ export function SettingsDialog() {
         </Found>
 
         <Section title="On this computer">
-          <SRow label="Software updates" keywords="check for updates download install restart version" hint={updates.hint || 'Ensemble ' + env.version}>
-            {updates.action
-              ? <Button size="sm" onClick={updates.action}>{updates.label}</Button>
-              : <span role="status" className="text-[12.5px] font-medium tabular-nums text-ink-2">{updates.label}</span>}
+          <SRow label="Software updates" keywords="check for updates download install restart version later release notes" hint={updateHint}>
+            <UpdateRowControls />
           </SRow>
           <SRow label="Keep working when the window is closed" hint="Ensemble stays in the system tray so the team can finish. Quit from the tray icon.">
             <Toggle checked={settings.keepRunning} onChange={(keepRunning) => set({ keepRunning })} label="Keep working when the window is closed" />

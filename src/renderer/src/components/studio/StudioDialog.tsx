@@ -226,7 +226,7 @@ function ReviewRoom({ path, chatId, close }: { path: string; chatId: string; clo
               aria-label={`Go to note ${i + 1} at ${timecode(c.at)}`} style={{ left: c.at / duration * 100 + '%' }} onClick={() => jump(c.at)} />
           ))}
         </div>
-        <AnalysisPanel path={path} ready={ready} canNote={!draft} onJump={jump}
+        <AnalysisPanel chatId={chatId} path={path} ready={ready} canNote={!draft} onJump={jump}
           onNote={(pos, text) => {
             jump(pos)
             update({ cues, editing: null, draft: { at: Math.min(duration, Math.max(0, pos)), note: text } })

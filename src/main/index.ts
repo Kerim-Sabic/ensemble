@@ -9,6 +9,7 @@ import type { Attachment, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput,
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
+import { projectSignals } from './project-signals'
 import { saveFilmProject } from './film-project'
 import { FilmJobs } from './film-jobs'
 import { scanFilm } from './film-scan'
@@ -764,6 +765,7 @@ function startUpdates(): void {
   }
   note('update', policy.log)
   updates = startUpdateChecks(electronUpdater.autoUpdater, {
+    createToken: () => new electronUpdater.CancellationToken(),
     prepareInstall: async () => {
       await stopOperator()
       if (operatorRunning()) throw new Error('Operator shutdown is still in progress')
@@ -873,6 +875,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     })
 
     hub = new Hub({
+      projectSignals: DEMO ? undefined : projectSignals,
       dataDir,
       version: app.getVersion(),
       demo: DEMO,

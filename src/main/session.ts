@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
 import { readJson, Saver, uid } from './util'
 import { cannotRestore, RestoreGuard } from './restore'
+import { readProject, type ReadProject } from './project-context'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput } from './providers/types'
 
 /** A turn waiting to run (or running). */
@@ -24,6 +25,8 @@ export interface Pending {
   jsonOnly?: boolean
   /** Narrower lead briefing only. Permissions and available tools do not change. */
   coding?: boolean
+  /** Scoped to a direct user request for project work, never saved to chat history. */
+  project?: { root: string; read: ReadProject }
   /** What the model reads. */
   text: string
   images?: string[]
@@ -164,6 +167,8 @@ export class AgentSession implements RuntimeHost {
   state: AgentState
   private queue: Pending[] = []
   private current: Pending | null = null
+  private preparing: Pending | null = null
+  private priorProject?: { root: string; hint: string }
   /** This turn's tool calls, watched for a loop (src/shared/runaway.ts). */
   private loops = new LoopWatch()
   /** Why the app is stopping the turn under way, once it decided to. */
@@ -233,7 +238,10 @@ export class AgentSession implements RuntimeHost {
       // that fact across another restart, even though the live queue is gone.
       if (it.kind === 'user' && it.queued && !it.withdrawn) it.awaitingReply = true
       if ('queued' in it && it.queued) it.queued = false
-      if (it.kind === 'tool' && it.status === 'running') it.status = 'done'
+      if (it.kind === 'tool' && it.status === 'running') {
+        it.status = 'error'
+        it.output = [it.output, 'Ensemble closed before the result arrived. The outcome is unknown. Check before retrying.'].filter(Boolean).join('\n')
+      }
       if ((it.kind === 'permission' || it.kind === 'question' || it.kind === 'signin') && it.status === 'pending') it.status = 'expired'
       if (it.kind === 'ask' && it.status === 'waiting') {
         it.status = 'failed'
@@ -440,6 +448,30 @@ export class AgentSession implements RuntimeHost {
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.setState({ phase: 'thinking', activity: 'Thinking', turnStartedAt: Date.now(), error: undefined, suggestion: undefined, steps: 0 })
     this.host.onTurnStart(this, next)
+    const project = next.project
+    if (project && next.kind === 'user' && !this.jsonOnly && !this.direct) {
+      if (project.root !== this.chat.cwd) return this.folderChanged()
+      this.preparing = next
+      void readProject(project.root, project.read).then(hint => {
+        if (this.ended || this.preparing !== next || this.current !== next) return
+        this.preparing = null
+        if (project.root !== this.chat.cwd) return this.folderChanged()
+        this.dispatch(next, hint)
+      })
+      return
+    }
+    this.dispatch(next)
+  }
+
+  private folderChanged(): void {
+    this.add({
+      id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn',
+      text: 'The working folder changed before this request started. Check the selected folder and resend the request there.',
+    })
+    this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
+  }
+
+  private dispatch(next: Pending, hint = ''): void {
     try {
       // A new task on another model starts a fresh conversation with a short handover, rather than
       // the whole history being read again, uncached, by the new model (hub freshStart).
@@ -466,7 +498,10 @@ export class AgentSession implements RuntimeHost {
       // What changed since the conversation was last told (who is free, memory, skills) rides with the
       // turn, after its words, so the briefing and the cached prefix stay the same (hub turnContext).
       const now = this.host.turnContext?.(this)
-      this.runtime.send({ text: now ? `${said}\n\n${now}` : said, images: next.images, origin: next.origin,
+      const fresh = hint && (this.priorProject?.root !== this.chat.cwd || this.priorProject.hint !== hint || typeof handover === 'string')
+      if (next.project) this.priorProject = hint ? { root: this.chat.cwd, hint } : undefined
+      const context = [fresh ? hint : '', now].filter(Boolean).join('\n\n')
+      this.runtime.send({ text: context ? `${said}\n\n${context}` : said, images: next.images, origin: next.origin,
         nativeVideoFor: next.kind === 'user' ? next.nativeVideoFor : undefined })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
@@ -480,7 +515,7 @@ export class AgentSession implements RuntimeHost {
    */
   steer(text: string, images: string[] | undefined, itemId: string, nativeVideoFor?: string): boolean {
     const cur = this.current
-    if (this.ended || !cur || !this.runtime?.steer) return false
+    if (this.ended || this.preparing || !cur || !this.runtime?.steer) return false
     const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
     if (!this.runtime.steer({ text: words, images, origin: { kind: 'human' }, nativeVideoFor })) return false
     cur.itemIds.push(itemId)
@@ -517,7 +552,8 @@ export class AgentSession implements RuntimeHost {
     if (!this.current || this.haltWhy) return
     this.haltWhy = why
     this.host.onHalt?.(this, this.current, why)
-    if (this.runtime) await this.runtime.interrupt()
+    if (this.preparing) this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
+    else if (this.runtime) await this.runtime.interrupt()
   }
 
   async stop(): Promise<void> {
@@ -534,7 +570,8 @@ export class AgentSession implements RuntimeHost {
     }
     this.setState({})
     for (const id of [...this.openAsks]) this.host.dropAsk(id)
-    if (this.current && this.runtime) await this.runtime.interrupt()
+    if (this.preparing) this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
+    else if (this.current && this.runtime) await this.runtime.interrupt()
   }
 
   /**
@@ -607,7 +644,13 @@ export class AgentSession implements RuntimeHost {
     }
   }
 
+  /** Keep the saved input unfinished, without starting a provider during shutdown. */
+  abandonPreparation(): void {
+    this.preparing = null
+  }
+
   dispose(): void {
+    this.abandonPreparation()
     this.flush()
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.runtime?.dispose()
@@ -747,6 +790,8 @@ export class AgentSession implements RuntimeHost {
         return
 
       case 'turn-end': {
+        this.preparing = null
+        if (ev.status !== 'done' && this.current?.project) this.priorProject = undefined
         this.flushDeltas()
         const pending = this.current
         for (const it of this.items) {

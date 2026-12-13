@@ -32,6 +32,9 @@ jobs:
       - run: pnpm typecheck
       - name: Check release staging and update feeds
         run: node --test scripts/release-check.test.mjs
+      - name: Exercise stalled and corrupt Windows downloads on localhost
+        timeout-minutes: 3
+        run: pnpm update:loopback
       - name: Check production dependencies for known vulnerabilities
         run: pnpm audit --prod --audit-level high
       - name: Engine checks against the demo team

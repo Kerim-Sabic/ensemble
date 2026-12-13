@@ -26,6 +26,13 @@ A manual workflow run stops after local validation. Rerunning a failed tag build
 
 Run `node --test scripts/release-check.test.mjs` to test these checks offline.
 
+### Windows setup and update checks
+
+- Run `pnpm update:loopback` on Windows. An isolated Electron process downloads inert bytes from a local server. It exercises interruption, checksum failure, recovery, cache reuse and withdrawal. Installation and relaunch are disabled. The test shortens the five-minute inactivity deadline to 1.2 seconds.
+- Run `node scripts/visual/updateui60.mjs` to exercise the sidebar and settings in the demo with simulated download states. Inspect the captures in `.shots/updateui60`.
+- After building the Windows installer once to populate the NSIS cache, run `powershell.exe -NoProfile -File scripts/visual/setup60.ps1`. Inspect `.shots/setup60` for both themes at two simulated scales. The preview exercises the same setup window and checks silent mode without running an installation. It substitutes harmless markers for the process checks. When updating electron-builder, compare the hook in `build/setup-window.nsh` with its one-click template and process-check macros.
+- For a real upgrade test use a disposable Windows profile or VM. Check first install, restart while work is running, defer until quit, and recovery of saved chats. The preview and local download test do not perform this step.
+
 Every action is pinned to a full commit SHA. Dependabot keeps those pins and the npm packages current ([`.github/dependabot.yml`](../.github/dependabot.yml)). [CI](../.github/workflows/ci.yml) runs the type checks, the audit and `pnpm auto-test` on every push and pull request. [CodeQL](../.github/workflows/codeql.yml) scans the code on pushes to `main`, on pull requests and weekly.
 
 ## What signs and checks what

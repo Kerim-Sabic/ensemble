@@ -39,6 +39,9 @@ export default async function director58({ check, same, dataDir }: Ctx) {
   check('opening programs use distinct geometry and encode all user text', programs[0].includes('torus') && programs[1].includes('box') &&
     programs.every(t => t.includes('&#60;') && !t.includes('img src') && !t.includes('alert') && !t.includes(unsafe.brief)))
   same('timeline carries edited shot', JSON.parse(await readFile(join(first, 'timeline.json'), 'utf8')).beats[1].visual, 'New reveal')
+  const camera = JSON.parse(await readFile(join(first, 'timeline.json'), 'utf8')).camera
+  check('editable camera shots and written notes export together', camera[0].from === 0 && camera.at(-1).to === unsafe.seconds * unsafe.fps &&
+    camera.some((s: {framing:string}) => s.framing.includes('New reveal')) && (await readFile(join(first, 'brief.md'), 'utf8')).includes('## Camera notes'))
   const jobs = new FilmJobs(async (path, signal) => {
     if (path === 'throws') throw new Error('private.mov')
     if (path === 'slow') await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))

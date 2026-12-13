@@ -110,6 +110,8 @@ win:
       arch: [x64]
 nsis:
   oneClick: true
+  include: build/setup.nsh
+  installerHeaderIcon: build/icon.ico
   perMachine: false
   createDesktopShortcut: true
   createStartMenuShortcut: true

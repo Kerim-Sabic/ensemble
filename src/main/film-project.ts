@@ -1,6 +1,7 @@
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { filmBrief, formats, parseIdea, storyboard, type FilmIdea } from '../shared/director'
+import { cameraNotes, cinemaPlan } from '../shared/cinema'
 
 // Fixed scene programs. The only user string in a program is the title, encoded as
 // text nodes, then as a JS string. Never interpolate a brief, path or tool output.
@@ -61,10 +62,11 @@ export async function saveFilmProject(parent: string, input: unknown): Promise<s
   if (!idea?.title.trim() || !idea.brief.trim()) throw new Error('Add a film name and a brief first.')
   const files = {
     'brief.md': filmBrief(idea) + '\n\n## Opening studies\n\nTwo optional four-second silent motion studies. They explore the title treatment. The full film still needs its own footage, proof and final mix.\n\nWith Kinema available, run these from this folder. Use a fresh output name for each revision.\n\n```sh\nkinema render focus.film.ts -o focus-01.mp4 --no-audio --decode-check\nkinema render layers.film.ts -o layers-01.mp4 --no-audio --decode-check\n```\n',
-    'timeline.json': JSON.stringify({ ...idea, size: formats[idea.format], units: 'frames, exclusive end', beats: storyboard(idea) }, null, 2) + '\n',
+    'timeline.json': JSON.stringify({ ...idea, size: formats[idea.format], units: 'frames, exclusive end', beats: storyboard(idea), camera: cinemaPlan(idea) }, null, 2) + '\n',
     'focus.film.ts': opening(idea, true),
     'layers.film.ts': opening(idea, false),
   }
+  files['brief.md'] += '\n## ' + cameraNotes(idea) + '\n'
   const folder = await mkdtemp(join(parent, 'Film-'))
   for (const [name, body] of Object.entries(files)) await writeFile(join(folder, name), body, { flag: 'wx' })
   return folder

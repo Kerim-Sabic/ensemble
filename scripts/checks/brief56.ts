@@ -103,6 +103,13 @@ export default async function (c: Ctx): Promise<void> {
   const models = '- 2 Claude accounts (Ada, Bo): strongest Fable 5.2 (`fable`, effort up to max); fastest Haiku 5.5 (`haiku`)'
   const max = (text?: string, o: { team?: boolean; spawn?: boolean } = {}): string => modeNote('ultra', { lead: true, team: o.team ?? true, spawn: o.spawn ?? true, cap: 16, models, task: text === undefined ? undefined : taskProfile(text) })
   const plain = max()
+  for (const [mode, render] of [['Auto', note], ['Max', max]] as const) {
+    const diagnostic = render('Why is the build failing?')
+    c.check(mode + ' asks for a diagnosis without prescribing a fix', /diagnosis/.test(diagnostic) && !/fix the cause/i.test(diagnostic), diagnostic)
+    const restricted = render('Write a migration plan only. Do not edit or run anything.')
+    c.check(mode + ' keeps both limits in the prompt', /restriction on edits/.test(restricted) && /limits on execution/.test(restricted), restricted)
+    c.check(mode + ' still acts on a mixed request', /fix the cause/i.test(render('Why is the build failing? Fix it.')))
+  }
   c.same('max: for ordinary work the note is exactly the general one', max('Add a dark mode toggle to the settings page'), plain)
   const tries = max('The checkout test fails intermittently on CI, find the root cause and fix it')
   c.check('max: a hard problem a run can judge gets independent first attempts', tries.length > plain.length && /independent first attempts beat one careful one/.test(tries) && /Start two or three attempts at the same time/.test(tries) && /without seeing the others/.test(tries) && /different models where the team has them/.test(tries))

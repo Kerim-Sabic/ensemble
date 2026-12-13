@@ -63,10 +63,34 @@ async function restore() {
   return 'Plan restored'
 }
 
+async function camera(large) {
+  button('Camera')
+  await sl(350)
+  const pane = $('[data-camera]')
+  expect(pane && !pane.querySelector('input').checked, 'Camera notes must be opt-in')
+  $('[aria-label="Next shot"]').click()
+  await sl(260)
+  expect(pane.innerText.includes('Shot 2 of'), 'Next shot')
+  $('[aria-label="Previous shot"]').click()
+  await sl(260)
+  expect(pane.innerText.includes('Shot 1 of'), 'Previous shot')
+  const controls = pane.querySelectorAll('[aria-label^="Select shot"]')
+  controls[large ? controls.length - 2 : 2].click()
+  await sl(250)
+  expect(pane.scrollWidth <= pane.clientWidth, 'Camera overflow')
+  if (large) {
+    expect(pane.innerText.includes('last waveform'), 'Camera lost written shot')
+    pane.querySelector('input').click()
+    await sl(220)
+  }
+  return 'Camera timing and controls passed'
+}
+
 async function draft(clip) {
   button('Draft for team')
   await sl(700)
   const t = $('.composer textarea').value
+  expect(t.includes('Camera notes') && t.includes('–450'), 'Missing camera notes or last frame')
   expect(t.startsWith('Keep the original palette.') && t.includes('15s') && t.includes('Coming together') && t.includes('last waveform'), 'Draft lost')
   expect(!clip || (t.includes('Reference rhythm only') && !t.includes(clip)), 'Reference leak')
   expect(!$('input[aria-label^="Use native video"]'), 'Video attached')
@@ -78,9 +102,14 @@ const shots = [
   { size: [960, 720], theme: 'light', wait: 1650 },
   { js: 'return await (' + setup + ')(' + clip + ')', shot: 'light-small.png' },
   { theme: 'dark', wait: 500, shot: 'dark-small.png' },
+  { js: 'return await (' + camera + ')(false)', shot: 'camera-small-dark.png' },
+  { theme: 'light', wait: 450, shot: 'camera-small-light.png' },
+  { js: "button('Shot plan'); await sl(300); return 'Back to shots'" },
   { size: [1440, 900], theme: 'light', wait: 400 },
   { js: 'return await (' + restore + ')()', shot: 'light-large.png' },
   { theme: 'dark', wait: 500, shot: 'dark-large.png' },
+  { js: 'return await (' + camera + ')(true)', shot: 'camera-large-dark.png' },
+  { theme: 'light', wait: 450, shot: 'camera-large-light.png' },
   { js: 'return await (' + draft + ')(' + clip + ')', shot: 'handoff.png' },
 ]
 writeFileSync(script, JSON.stringify(shots))

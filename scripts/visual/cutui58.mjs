@@ -45,6 +45,9 @@ window.__S = () => window.__ensemble.getState();
 window.__btn = (re) => [...document.querySelectorAll('[data-studio] button')].find(b => (re.test(b.textContent.trim()) || re.test(b.getAttribute('aria-label') || '')) && !b.disabled);
 const created = await window.ensemble.createChat({cwd:null,title:'Northwind launch'})
 window.__reviewId = created.id
+localStorage.setItem('ensemble.director.v1.' + created.id, JSON.stringify({
+  title: 'Northwind trailer', brief: 'A silent, widescreen launch.', seconds: 15, fps: 30, format: '16:9', sound: 'silent', direction: 'focus'
+}))
 await window.__sl(400)
 await window.__S().openChat(created.id, window.__S().accounts[0].id)
 await window.__sl(650)
@@ -76,6 +79,26 @@ function steps(w, h) {
     if (!marks.some(m=>m.includes('Black frames') && m.includes('00:04.000')) || !marks.some(m=>m.includes('Silence') && m.includes('00:06.'))) throw Error('Unexpected measurements ' + marks.join(' / ') + document.querySelector('[aria-label="Analysis"]').innerText)
     return 'cancelled, rescanned ' + marks.join(' / ')
   `)
+  shot('02b-fit', `
+    const fit = document.querySelector('[data-export-fit]')
+    if (!fit || !fit.innerText.includes('3 differences')) throw Error('Wrong export result '+fit?.innerText)
+    fit.querySelector('summary').click()
+    await window.__sl(200)
+    fit.scrollIntoView({block:'nearest'})
+    if (!fit.innerText.includes('1280') || !fit.innerText.includes('1920')) throw Error('Missing export sizes')
+    return 'Plan checked against real scan'
+  `)
+  S.push({ js: `
+    const fit = document.querySelector('[data-export-fit]')
+    fit.querySelector('button').click()
+    await window.__sl(500)
+    const note = document.querySelector('textarea[aria-label="Note at playhead"]')?.value
+    if (!note?.includes('1280') || !note.includes('15 s') || !note.includes('Audio track') || note.includes('Frame rate')) throw Error('Bad correction draft: '+note)
+    window.__btn(/^Cancel$/).click()
+    fit.open = false
+    await window.__sl(400)
+    return 'Draft contained only differences'
+  ` })
   shot('03-issue-note', "const n = [...document.querySelectorAll('[aria-label=\"To look at\"] button')].find(b => /Note/.test(b.textContent)); if (n) n.click(); await window.__sl(700); const ta = document.querySelector('textarea[aria-label=\"Note at playhead\"]'); const v = document.querySelector('[data-studio] video'); return 'note draft: ' + (ta && ta.value) + ' | playhead ' + (v && v.currentTime.toFixed(2))")
   S.push({ js: "const c = window.__btn(/^Cancel$/); if (c) c.click(); await window.__sl(300); const cmp = window.__btn(/Compare/); if (cmp) cmp.click(); await window.__sl(900); const row = [...document.querySelectorAll('[data-studio] button')].find(b => /Blind comparison, names hidden/.test(b.textContent)); if (row) row.click(); await window.__sl(1500); const vids = document.querySelectorAll('[data-studio] video'); return 'judging | videos ' + vids.length + ' | durations ' + [...vids].map(x => x.duration.toFixed(1)).join('/')", wait: 500 })
   shot('04-blind', "const p = window.__btn(/Play both/); if (p) p.click(); await window.__sl(1500); const [a, b] = document.querySelectorAll('[data-studio] video'); return 'playing both: ' + (!a.paused && !b.paused) + ' | A muted ' + a.muted + ' B muted ' + b.muted + ' | drift ' + Math.abs(a.currentTime - b.currentTime).toFixed(2) + ' | names hidden: ' + !/northwind/i.test(document.querySelector('[data-studio]').innerText)")
@@ -156,7 +179,7 @@ for (const [w, h, first] of [[1440, 900, true], [960, 720, false]]) {
     'after key 2: A muted true B muted false', 'judged | reveal enabled true | names hidden: true',
     'kept: revealed true, preferred B, reasons "Clearer opening', 'continued in review: Studio · northwind-launch-a.mp4', 'both planner links passed', 'Revision draft and saved comparison passed']
   if (r.status !== 0 || /\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled/i.test(log) ||
-    expected.some(s => !log.includes(s)) || (log.match(/\[shot\]/g) || []).length !== 16 ||
+    !log.includes('Draft contained only differences') || expected.some(s => !log.includes(s)) || (log.match(/\[shot\]/g) || []).length !== 18 ||
     [...log.matchAll(/drift ([0-9.]+)/g)].some(m => Number(m[1]) > .2)) process.exitCode = 1
   for (const line of `${r.stdout || ''}${r.stderr || ''}`.split(/\r?\n/)) if (/\[script|\[shot|BUILD|error/i.test(line)) console.log(line)
 }

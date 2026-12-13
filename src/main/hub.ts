@@ -57,7 +57,7 @@ import { describeTool } from '@shared/tools'
 import { handoverLine } from '@shared/failover'
 import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
 import { resetsForRoster } from '@shared/resets'
-import { familyOf, kindLabel, kindOf, Learning, type Verdict } from './learning'
+import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
 import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
 import { Guard, shellSandboxed } from './guard'
@@ -92,6 +92,8 @@ import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
 import type { AgentRuntime, RuntimeEvent, TeamTool } from './providers/types'
+import { recoveryPlan } from './recovery-plan'
+import { projectRequest, type ReadProject } from './project-context'
 import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import type { HandsDrivers } from './hands/types'
@@ -113,6 +115,8 @@ import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
+  /** Bounded local marker inspection. Off for scripted and terminal runs by default. */
+  projectSignals?: ReadProject
   dataDir: string
   version: string
   demo: boolean
@@ -154,7 +158,9 @@ interface Waiting {
 /** Past this much conversation, a smaller model would have to cut the conversation down to fit it. */
 const LIGHT_LIMIT = 110_000
 /** Words that mean "pick up where you were", said to a team that was cut short. */
-const CONTINUE = /^\W*(continue|carry on|go on|keep going|resume|proceed|pick (it )?up|go ahead|nastavi)\b/i
+// Only unqualified consent can restart the whole queue. "Continue, but
+// don't deploy" must reach the lead with its restriction before any work.
+const CONTINUE = /^\s*(?:please[ ,]+)?(?:continue|carry on|go on|keep going|resume|proceed|pick (?:it )?up|go ahead|nastavi)(?:\s+(?:where (?:you|we|they) left off|the (?:work|tasks)))?(?:[ ,]+please)?[.!\s]*$/i
 /** Signs that an agent's process died, as opposed to the agent failing at its work. */
 const DIED = /stopped unexpectedly|process exited|exited with code|terminated|ECONNRESET|EPIPE|spawn /i
 /** How far down the team goes: the lead, the agents it works with, and their sub-agents. */
@@ -2002,7 +2008,12 @@ export class Hub implements SessionHost {
     let why = advice?.why
     let effort = advice?.effort
     // In Ultra nobody is stepped down to save allowance: an agent whose model was not named runs the best its account can afford.
-    const cap = this.ultraOf(chat) ? null : this.capFor(depth)
+    const usualCap = this.ultraOf(chat) ? null : this.capFor(depth)
+    // Depth alone is insufficient evidence for a lightweight model on a
+    // consequential task. The user's Saver choice and actual limits still win.
+    const protect = usualCap === 'light' && task && this.settings.economy === 'auto'
+      ? stakesOf(task.title, task.brief, task.kind) : null
+    const cap = protect ? 'mid' : usualCap
     if (cap) {
       const rank = (t: Tier): number => TIER_ORDER.indexOf(t)
       const below = this.settings.economy === 'saver' ? 'run the mid-sized model' : 'run a step below the strongest model'
@@ -2013,7 +2024,7 @@ export class Hub implements SessionHost {
       if ((tier && rank(tier) < rank(cap)) || (!tier && rank(cap) >= rank('mid'))) {
         tier = cap
         effort = undefined
-        why = step
+        why = protect ? `This task ${stakesPlain(protect)}, so its place in the team alone cannot lower it to a lightweight model` : step
       }
       if (task && this.settings.economy === 'auto') {
         const base = tierOfModel(this.modelAt(a, tier || cap)?.value)
@@ -2024,6 +2035,8 @@ export class Hub implements SessionHost {
             tier = choice.tier
             effort = undefined
             why = choice.why
+          } else if (choice.stakes && !protect && !advice) {
+            why = `This task ${stakesPlain(choice.stakes)}. Automatic routing kept the usual model for this tier`
           }
         }
       }
@@ -2695,7 +2708,7 @@ ${task.brief}`.slice(0, 3000)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
     // The team was cut short and you say "continue": everything that was under way is picked up.
-    if (mode !== 'direct' && cut && toLead && text.length < 160 && CONTINUE.test(text)) {
+    if (mode !== 'direct' && cut && toLead && !attachments.length && !goalIn && !control && text.length < 160 && CONTINUE.test(text)) {
       void this.resumeChat(chat.id, { said: { text: body, images, item } })
       this.touch(chat, text)
       return
@@ -2781,8 +2794,13 @@ ${task.brief}`.slice(0, 3000)
       this.settings.smartModels && this.settings.economy !== 'saver'
     const model = tune ? this.choices(account).find(m => account.model ? m.value === account.model : m.isDefault) : undefined
     const plan = standalone ? jsonPlan(text, model) : undefined
+    const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut &&
+      !attachments.length && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
+      account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
+      path.resolve(chat.cwd) !== path.resolve(os.homedir()) && projectRequest(fit, text) ? chat.cwd : undefined
     session.enqueue({
       kind: 'user',
+      project: projectRoot ? { root: projectRoot, read: this.host.projectSignals! } : undefined,
       text: (plan?.hint || '') + leadIn + body,
       nativeVideoFor: reviewModel ? account.id : undefined,
       run: reviewModel ? { model: reviewModel.value, why: 'Native video review on the selected model' } : plan?.run,
@@ -3159,7 +3177,9 @@ ${task.brief}`.slice(0, 3000)
     for (const id of ids) {
       const chat = this.chats.get(id)
       if (!chat) continue
-      this.tasksOf(id)
+      // Keep the on-disk running markers until the replacement recovery
+      // record is durable, even for task-only chats without a lead turn.
+      this.loadTasks(id, true)
       const sessions = this.openChat(id) && this.sessionsOf(id)
       const agents = sessions.filter((x) => x.unfinished).map((x) => x.account.id)
       const tasks = cut.get(id) || []
@@ -3170,14 +3190,15 @@ ${task.brief}`.slice(0, 3000)
       const newAgents = agents.filter((a) => !chat.recovery?.agents.includes(a))
       if (newTasks.length || newAgents.length) this.cutNow.set(id, { tasks: newTasks, agents: newAgents, at: chat.updatedAt })
       // A chat that was already waiting to be picked up keeps its one offer.
-      const fresh = !chat.recovery
       chat.recovery = { at: chat.recovery?.at || chat.updatedAt, tasks: [...new Set([...(chat.recovery?.tasks || []), ...tasks])], agents: [...new Set([...(chat.recovery?.agents || []), ...agents])] }
       const lead = this.lead(chat)
-      if (fresh && lead) {
+      if (lead) {
+        const owner = this.session(chat, lead)
+        // The offer may already have reached disk just before an earlier exit.
+        if (owner.items.some(i => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done)) continue
         const n = chat.recovery.tasks.length
         const mid = sessions.filter((x) => x.unfinished?.worked).map((x) => x.account.name)
         const what = [n ? `${n} ${n === 1 ? 'task was' : 'tasks were'} cut short` : '', mid.length ? `${mid.join(' and ')} ${mid.length === 1 ? 'was' : 'were'} in the middle of working` : ''].filter(Boolean).join(', and ')
-        const owner = this.session(chat, lead)
         owner.add({
           id: uid('n'),
           kind: 'notice',
@@ -3193,17 +3214,25 @@ ${task.brief}`.slice(0, 3000)
     // index have reached disk. A second crash at startup must keep Continue.
     this.saveChats()
     if (ids.size) this.saveChats.flush()
+    if (cut.size) {
+      const saved = new Map(readJson<Chat[]>(this.file('chats.json'), []).map(c => [c.id, new Set(c.recovery?.tasks)]))
+      for (const [id, tasks] of cut) {
+        if (tasks.every(t => saved.get(id)?.has(t))) {
+          writeJson(path.join(this.dataDir, 'chats', id, 'tasks.json'), this.tasksOf(id))
+        }
+      }
+    }
     writeJson(this.file('running.json'), {})
   }
 
   /** What the lead is told about an interruption. `restarted` is whether the work has been started again. */
   private recoveryNote(chat: Chat, restarted: boolean, extra: string[] = []): string {
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
-    const cut = this.tasksOf(chat.id).filter((t) => t.status === 'interrupted')
+    const cut = this.tasksOf(chat.id).filter((t) => t.status === 'interrupted' && chat.recovery?.tasks.includes(t.id))
     // The last chat edit is neither the shutdown time nor evidence of a crash.
     const lines = ['Ensemble reopened with unfinished work in this chat. Check the saved conversation, files and running jobs before repeating any steps.']
     if (!restarted && cut.length) {
-      lines.push(`Cut short and not started again: ${cut.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}. If the user wants that work carried on, call resume_work; otherwise leave it.`)
+      lines.push(`Cut short and not started again: ${cut.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}. resume_work restarts the entire queue with the original briefs. Only use it if the user wants all that work carried on unchanged. Respect new restrictions first.`)
     }
     return `<recovery>\n${[...lines, ...extra].join('\n')}\n</recovery>`
   }
@@ -3215,38 +3244,60 @@ ${task.brief}`.slice(0, 3000)
    */
   async resumeChat(chatId: string, opts: { said?: { text: string; images: string[]; item: Item }; skip?: string; only?: string[]; agents?: string[] } = {}): Promise<string> {
     const chat = this.need(chatId)
+    if (!chat.recovery && !opts.said) return 'There is no pending recovery for this chat.'
     this.openChat(chatId)
     const lead = this.lead(chat)
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
     const sessions = this.sessionsOf(chatId)
     const was = new Map(sessions.map((x) => [x.account.id, x.unfinished]))
     // Cut earlier and never picked up: left as they are, with their offer, when only this start's cut goes again.
-    const older = opts.only ? this.tasksOf(chatId).filter((t) => t.status === 'interrupted' && !opts.only!.includes(t.id)).map((t) => t.id) : []
+    const { restart: restarted, paused, stopped, older } = recoveryPlan(this.tasksOf(chatId), opts.only, t => {
+      const to = this.accounts.get(t.to)
+      if (!to || to.spawned?.gone || !this.accounts.get(t.from)) return 'removed'
+      return !to.enabled || this.accounts.statuses.get(to.id)?.state === 'signed-out' ? 'offline' : 'ready'
+    }, chat.recovery?.tasks)
+    const details = (rows: Map<Task, string>): string => [...rows].map(([t, reason]) => t.id + ' (' + reason + ')').join(', ')
+    const blockers = [
+      paused.size ? 'Still paused: ' + details(paused) + '. Restore access or resume the prerequisites, then continue.' : '',
+      stopped.size ? 'Stopped: ' + details(stopped) + '. Reassign the missing work before starting a replacement.' : '',
+    ].filter(Boolean).join(' ')
+    const notice = [
+      paused.size ? `${paused.size} ${paused.size === 1 ? 'task is' : 'tasks are'} still paused. Check the team’s accounts and unfinished tasks, then try Continue again.` : '',
+      stopped.size ? `${stopped.size} ${stopped.size === 1 ? 'task stopped' : 'tasks stopped'} because an account or required result was missing. See Work for details.` : '',
+    ].filter(Boolean).join(' ')
+    const remaining = [...older, ...[...paused.keys()].map(t => t.id)]
     const olderAgents = opts.agents ? (chat.recovery?.agents || []).filter((a) => !opts.agents!.includes(a)) : []
-    const kept = older.length > 0 || olderAgents.length > 0
+    const kept = remaining.length > 0 || olderAgents.length > 0
+    let offered = false
     for (const x of sessions) {
-      if (!kept) for (const it of x.items) if (it.kind === 'notice' && it.action?.kind === 'resume' && !it.action.done) x.patch(it.id, { action: { ...it.action, done: true } })
+      for (const it of x.items) if (it.kind === 'notice' && it.action?.kind === 'resume' && !it.action.done) {
+        if (!kept || offered) x.patch(it.id, { action: { ...it.action, done: true } })
+        else {
+          offered = true
+          if (notice) x.patch(it.id, { text: notice })
+        }
+      }
       if (x.account.id !== opts.skip && !olderAgents.includes(x.account.id)) x.closeTail()
     }
-    chat.recovery = kept && chat.recovery ? { ...chat.recovery, tasks: older, agents: olderAgents } : null
+    if (lead && !offered && (kept || blockers)) this.session(chat, lead).add({
+      id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn',
+      text: notice || 'This chat still has unfinished work.',
+      action: kept ? { kind: 'resume' } : undefined,
+    })
+    chat.recovery = kept ? { at: chat.recovery?.at ?? Date.now(), tasks: remaining, agents: olderAgents } : null
     this.saveChats()
     this.emit({ type: 'chat', chat })
 
     // The tasks that were under way go back to the teammates who had them.
-    const cut = this.tasksOf(chatId).filter((t) => t.status === 'interrupted' && !older.includes(t.id))
-    const restarted: Task[] = []
-    const stuck: Task[] = []
-    for (const t of cut) {
-      const to = this.accounts.get(t.to)
-      if (!to || !to.enabled || this.accounts.statuses.get(to.id)?.state === 'signed-out' || !this.accounts.get(t.from)) {
-        stuck.push(t)
-        continue
-      }
+    for (const [t, reason] of stopped) {
+      t.waitingOn = t.waitingFor = undefined
+      this.setTask(t, 'cancelled', 'Could not resume: ' + reason + '.')
+    }
+    for (const t of restarted) {
       t.status = 'queued'
       t.result = undefined
       t.startedAt = undefined
       t.finishedAt = undefined
-      restarted.push(t)
     }
     for (const t of restarted) {
       const waits = (t.after || []).filter((id) => this.findTask(chatId, id)?.status !== 'done')
@@ -3286,7 +3337,7 @@ ${task.brief}`.slice(0, 3000)
       const extra: string[] = []
       if (u?.worked) extra.push('You were in the middle of your work when it closed. Look at what is already done before redoing anything, then carry on from where you stopped.')
       if (isLead && restarted.length) extra.push(`The tasks that were out have been started again with the same teammates and will report as usual: ${restarted.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}.`)
-      if (isLead && stuck.length) extra.push(`These could not be started again because the teammate is not available: ${stuck.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}. Hand them to someone else or do them yourself.`)
+      if (isLead && blockers) extra.push(blockers)
       if (parts.length) extra.push('What follows reached you just before it closed and you had not read it yet.')
       const said = isLead ? opts.said : undefined
       if (said) x.add(said.item)
@@ -3310,26 +3361,41 @@ ${task.brief}`.slice(0, 3000)
       const extra = restarted.length ? [`The tasks that were out have been started again with the same teammates and will report as usual: ${restarted.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}.`] : []
       x.enqueue({ kind: 'user', text: `${this.recoveryNote(chat, true, extra)}\n\n${opts.said.text}`, images: opts.said.images, origin: { kind: 'human' }, itemIds: [opts.said.item.id] })
     }
-    const summary = restarted.length ? `Started again: ${restarted.map((t) => `${t.id} with ${name(t.to)}`).join(', ')}.` : 'There were no interrupted tasks to start again.'
-    return stuck.length ? `${summary} Could not restart: ${stuck.map((t) => t.id).join(', ')} (teammate unavailable).` : summary
+    const summary = restarted.length ? `Started again: ${restarted.map((t) => `${t.id} with ${name(t.to)}`).join(', ')}.` : 'No tasks restarted.'
+    this.taskWrites.flush(path.join(this.dataDir, 'chats', chatId, 'tasks.json'))
+    for (const x of sessions) x.flush()
+    this.saveChats.flush()
+    return blockers ? summary + ' ' + blockers : summary
   }
 
   /** Leaves what was cut short as it is. */
   dismissRecovery(chatId: string): void {
     const chat = this.need(chatId)
     this.openChat(chatId)
+    for (const task of this.tasksOf(chatId)) {
+      if (task.status !== 'interrupted' || !chat.recovery?.tasks.includes(task.id)) continue
+      task.recoveryDismissed = true
+      this.commitTask(task)
+    }
+    this.taskWrites.flush(path.join(this.dataDir, 'chats', chatId, 'tasks.json'))
     for (const x of this.sessionsOf(chatId)) {
       for (const it of x.items) if (it.kind === 'notice' && it.action?.kind === 'resume' && !it.action.done) x.patch(it.id, { action: { ...it.action, done: true } })
       x.closeTail()
     }
     chat.recovery = null
     this.saveChats()
+    for (const x of this.sessionsOf(chatId)) x.flush()
+    this.saveChats.flush()
     this.emit({ type: 'chat', chat })
   }
 
   // ----- tasks -----
 
   tasksOf(chatId: string): Task[] {
+    return this.loadTasks(chatId, false)
+  }
+
+  private loadTasks(chatId: string, recovering: boolean): Task[] {
     let list = this.tasks.get(chatId)
     if (!list) {
       const file = path.join(this.dataDir, 'chats', chatId, 'tasks.json')
@@ -3345,7 +3411,7 @@ ${task.brief}`.slice(0, 3000)
       }
       this.tasks.set(chatId, list)
       // Written down at once: left as running on disk, the next start would take them for work cut at that start.
-      if (cut) writeJson(file, list)
+      if (cut && !recovering) writeJson(file, list)
     }
     return list
   }
@@ -4274,6 +4340,7 @@ ${task.brief}`.slice(0, 3000)
     for (const id of after) {
       const dep = list.find((t) => t.id === id)
       if (!dep) return `There is no task ${id} in this chat to wait for. task_status lists the tasks.`
+      if (dep.status === 'interrupted') return `Task ${id} was interrupted. Resume it before lining up work behind it.`
       if (dep.status === 'failed' || dep.status === 'cancelled') return `Task ${id} did not finish (${dep.status}), so nothing can be lined up behind it. Hand it out again first, or give this task without waiting for it.`
     }
     const waitingOn = after.filter((id) => list.find((t) => t.id === id)?.status !== 'done')
@@ -6206,6 +6273,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   private async closeHub(): Promise<void> {
+    for (const s of this.sessions.values()) s.abandonPreparation()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.operator.dispose()

@@ -18,7 +18,8 @@ import { operatorLine } from './operator/OperatorParts'
 import { useOperatorView } from './operator/state'
 
 import mark from '../ensemble.svg'
-import { openReleases, useUpdateControls } from './updateControls'
+import { openReleases, useUpdate } from './updateControls'
+import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
 
 export function Logo({ size = 20 }: { size?: number }) {
   if (size <= 16) {
@@ -511,47 +512,28 @@ function ChatList() {
 
 function VersionMenu() {
   const env = useStore(s => s.env)
-  const state = useStore(s => s.update?.state)
   const { working } = useWorkSummary()
-  const { action, label } = useUpdateControls()
+  const { view, run, labelOf } = useUpdate()
   return (
     <Menu trigger={
-      <button className="no-drag rounded-lg hover:bg-hover" aria-label="Ensemble version and updates" title="Version and updates">
-        <span className={cn('block', working > 1 && 'ensemble-working')}><Logo size={30} /></span>
+      <button className="no-drag rounded-lg hover:bg-hover" aria-label={markLabel(view, env?.version)} title={view.mark === 'none' ? 'Version and updates' : view.title + (typeof view.percent === 'number' ? ` · ${view.percent}%` : '')}>
+        <span className={cn('block', working > 1 && view.mark === 'none' && 'ensemble-working')}>
+          <UpdateMark view={view} size={30}><Logo size={30} /></UpdateMark>
+        </span>
       </button>
     }>
       <MenuLabel>Ensemble {env?.version}</MenuLabel>
-      {!env?.demo && state !== 'unavailable' && (
-        <MenuItem disabled={!action} onSelect={action}>{label}</MenuItem>
+      {view.tone !== 'quiet' && (
+        <MenuLabel>
+          <span className="block text-[12px] font-normal tracking-normal text-ink-2">{view.title}{typeof view.percent === 'number' ? ` · ${view.percent}%` : ''}</span>
+        </MenuLabel>
       )}
-      {!env?.demo && state === 'ready' && <MenuItem onSelect={() => void api.checkUpdates()}>Check for updates</MenuItem>}
+      {view.actions.filter((a) => a !== 'releases').map((a) => (
+        <MenuItem key={a} onSelect={() => run(a)}>{a === 'restart' ? 'Restart to update' : a === 'later' ? 'Install when I quit' : labelOf(a)}</MenuItem>
+      ))}
+      {view.tone === 'ready' && <MenuItem onSelect={() => run('check')}>Check for updates</MenuItem>}
       <MenuItem onSelect={openReleases}>Release notes and downloads</MenuItem>
     </Menu>
-  )
-}
-
-function UpdatePill() {
-  const update = useStore(s => s.update)
-  const demo = useStore(s => s.env?.demo)
-  const { action, label, hint } = useUpdateControls()
-  if (demo || !update || update.state === 'current' || update.state === 'unavailable') return null
-  if (update.state === 'checking' && !update.manual) return null
-  if ((update.state === 'retry' || update.state === 'failed') && update.background) return null
-  if (!action) {
-    return (
-      <div role="status" className="mt-1.5 px-3 py-1.5 text-[12px] text-ink-2">
-        <span className="flex items-center gap-2"><Download className="size-3.5" />{label}</span>
-        {update.state === 'downloading' && update.percent !== undefined && (
-          <progress className="update-progress mt-2 block h-1 w-full" aria-label="Download progress" value={update.percent} max={100} />
-        )}
-      </div>
-    )
-  }
-  return (
-    <button onClick={action} className="mt-1.5 w-full rounded-lg px-3 py-2 text-left text-[12px] leading-relaxed text-ink-2 hover:bg-hover">
-      <span role="status">{hint}</span>
-      <span className="block font-medium text-link">{label}</span>
-    </button>
   )
 }
 
@@ -793,7 +775,7 @@ export function Sidebar() {
           </button>
           <NowButton />
           <InboxButton />
-          <UpdatePill />
+          <UpdateCard />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2">

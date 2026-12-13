@@ -673,6 +673,8 @@ export interface Task {
   afterFor?: string
   /** Started again after the agent's process died under it. This happens once. */
   retried?: boolean
+  /** The user chose Leave it. Later update restarts must not offer this work again. */
+  recoveryDismissed?: boolean
   /** The model the task actually ran on. */
   ranOn?: string
   /** What the turns of this task used, added up (src/shared/usage.ts). */

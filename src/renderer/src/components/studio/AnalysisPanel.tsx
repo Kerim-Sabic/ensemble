@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, NotebookPen, ScanLine, X } from 'lucide-react'
 import type { FilmScan } from '@shared/film-scan'
+import { ideaKey, parseIdea } from '@shared/director'
+import { exportFit } from '@shared/export-fit'
 import { api, cn } from '@/lib/util'
 import { Button, Spinner } from '../ui'
 import { countsLine, issueNote, issuesOf, scanId, summary, timeline, type Mark } from './analysis'
@@ -11,7 +13,7 @@ const TONE: Record<Mark['kind'], string> = { cut: 'bg-ink-3', black: 'bg-ink', f
  * Analyze, on the person's say: measured cuts, black and frozen stretches and silences on a timeline
  * that jumps the player, the facts in a few rows, and each issue one click from a note.
  */
-export function AnalysisPanel({ path, ready, onJump, onNote, canNote }: { path: string; ready: boolean; onJump(at: number): void; onNote(at: number, text: string): void; canNote: boolean }) {
+export function AnalysisPanel({ chatId, path, ready, onJump, onNote, canNote }: { chatId: string; path: string; ready: boolean; onJump(at: number): void; onNote(at: number, text: string): void; canNote: boolean }) {
   // Re-exporting to the same path can replace every frame. Never reuse by path alone.
   const [scan, setScan] = useState<FilmScan | null>(null)
   const [running, setRunning] = useState<string | null>(null)
@@ -19,6 +21,13 @@ export function AnalysisPanel({ path, ready, onJump, onNote, canNote }: { path: 
   const [showCuts, setShowCuts] = useState(false)
   const live = useRef<string | null>(null)
   const marks = useMemo(() => (scan ? timeline(scan) : []), [scan])
+  const fit = useMemo(() => {
+    if (!scan) return null
+    try {
+      const plan = parseIdea(JSON.parse(localStorage.getItem(ideaKey(chatId)) || 'null'))
+      return plan?.title.trim() && plan.brief.trim() ? { title: plan.title, ...exportFit(plan, scan) } : null
+    } catch { return null }
+  }, [scan, chatId])
   const issues = issuesOf(marks)
   const cuts = marks.filter((m) => m.kind === 'cut')
 
@@ -96,6 +105,21 @@ export function AnalysisPanel({ path, ready, onJump, onNote, canNote }: { path: 
               </div>
             ))}
           </dl>
+          {fit && <details className="mb-3 rounded-lg border border-line px-3 text-[12px]" data-export-fit>
+            <summary className="cursor-pointer py-2 text-ink-2">
+              <span className="inline-block max-w-[55%] truncate align-bottom" title={fit.title}>Plan · {fit.title}</span>
+              <span className={cn('ml-2 font-medium', fit.incomplete || fit.note ? 'text-[#905406] dark:text-warn' : 'text-ink')}>{fit.status}</span>
+            </summary>
+            <table className="mb-2 w-full text-left tabular-nums">
+              <thead className="text-ink-3"><tr><th>Specification</th><th>Plan</th><th>File</th></tr></thead>
+              <tbody>{fit.rows.map(r => <tr key={r.label}>
+                <th className="py-0.5 font-normal">{r.label}</th><td>{r.target}</td>
+                <td className={r.state === 'match' ? 'text-ink-2' : 'text-[#905406] dark:text-warn'}>{r.state === 'different' && <span aria-label="Different">≠ </span>}{r.actual}</td>
+              </tr>)}</tbody>
+            </table>
+            <p className="mb-2 text-ink-2">Length matches within one frame. Audio checks only whether a track exists.</p>
+            {fit.note && <Button size="sm" className="mb-2" disabled={!canNote} onClick={() => onNote(0, fit.note)}>Draft a note about these differences</Button>}
+          </details>}
           {/* The measured timeline: each mark jumps the player to where it starts. */}
           <div role="group" aria-label="Measured timeline" className="relative h-10 rounded-md bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]">
             {marks.map((m, i) => (

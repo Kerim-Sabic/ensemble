@@ -1,0 +1,76 @@
+// What the update UI says and offers in each state, without React: the logo's ring, the sidebar card and
+// the Settings row all read from here, so they never disagree. Pure: scripts/checks/updateui60.ts.
+
+import type { UpdateFailure, UpdateStatus } from '@shared/types'
+
+export type UpdateTone = 'quiet' | 'busy' | 'ready' | 'problem'
+export type UpdateAction = 'check' | 'restart' | 'later' | 'releases'
+
+export interface UpdateView {
+  tone: UpdateTone
+  /** One short line: "Downloading Ensemble 6.1", "Ensemble 6.1 is ready". */
+  title: string
+  /** What it means for the person, or what to do. */
+  detail: string
+  /** 0 to 100 while downloading with a known size; null when unknown (the ring spins); undefined otherwise. */
+  percent?: number | null
+  /** The main choice first. */
+  actions: UpdateAction[]
+  /** Whether the sidebar card shows at all (quiet states and background retries stay out of the way). */
+  card: boolean
+  /** The logo's own mark: a ring while busy, a dot when ready or when a manual attempt failed. */
+  mark: 'none' | 'ring' | 'ready' | 'problem'
+}
+
+export const FAILURE: Record<UpdateFailure, { title: string; detail: string }> = {
+  check: { title: 'Couldn’t check for updates', detail: 'The update server didn’t answer. Check the connection and try again.' },
+  download: { title: 'The download stopped', detail: 'Nothing was installed. Try again, or get the installer from the release page.' },
+  verification: { title: 'The update didn’t pass its check', detail: 'The download couldn’t be verified. Nothing was installed.' },
+  install: { title: 'The installer couldn’t start', detail: 'Ensemble is unchanged. Try again, or install from the release page.' },
+}
+
+const clamp = (n: number): number => Math.max(0, Math.min(100, Math.round(n)))
+
+export function updateView(u: UpdateStatus | null | undefined, opts: { later?: string | null } = {}): UpdateView {
+  const quiet: UpdateView = { tone: 'quiet', title: 'Ensemble is up to date', detail: '', actions: ['check'], card: false, mark: 'none' }
+  if (!u || u.state === 'current') return quiet
+  switch (u.state) {
+    case 'unavailable':
+      return { ...quiet, title: 'Automatic updates are off in this build', detail: 'New versions are on the release page.', actions: ['releases'] }
+    case 'checking':
+      return { tone: 'busy', title: 'Checking for updates…', detail: '', actions: [], card: u.manual, mark: u.manual ? 'ring' : 'none', percent: u.manual ? null : undefined }
+    case 'downloading': {
+      const percent = u.percent === undefined || !Number.isFinite(u.percent) ? null : clamp(u.percent)
+      return { tone: 'busy', title: `Downloading Ensemble ${u.version}`, detail: 'Keep working. It installs on restart or when you quit.', actions: [], card: true, mark: 'ring', percent }
+    }
+    case 'verifying':
+      return { tone: 'busy', title: `Checking Ensemble ${u.version}`, detail: 'Verifying the downloaded file.', actions: [], card: true, mark: 'ring', percent: null }
+    case 'installing':
+      return { tone: 'busy', title: `Installing Ensemble ${u.version}`, detail: 'Ensemble restarts by itself in a moment.', actions: [], card: true, mark: 'ring', percent: null }
+    case 'ready': {
+      // "Later" puts the card away for this version; the logo keeps its dot and the menu keeps the restart.
+      const deferred = opts.later === u.version
+      return { tone: 'ready', title: `Ensemble ${u.version} is ready`, detail: deferred ? 'It installs when you quit.' : 'Restart now, or it installs when you quit.', actions: ['restart', 'later', 'releases'], card: !deferred, mark: 'ready' }
+    }
+    case 'retry': {
+      const f = FAILURE[u.reason]
+      const when = `Trying again in ${u.minutes} ${u.minutes === 1 ? 'minute' : 'minutes'}.`
+      return { tone: 'problem', title: f.title, detail: `${f.detail} ${when}`, actions: ['check', 'releases'], card: !u.background, mark: u.background ? 'none' : 'problem' }
+    }
+    case 'failed': {
+      const f = FAILURE[u.reason]
+      return { tone: 'problem', title: f.title, detail: f.detail, actions: ['check', 'releases'], card: !u.background, mark: u.background ? 'none' : 'problem' }
+    }
+  }
+}
+
+/** What a screen reader hears on the logo button. */
+export function markLabel(v: UpdateView, version?: string): string {
+  const base = `Ensemble${version ? ' ' + version : ''}, version and updates`
+  if (v.mark === 'ring') return `${base}. ${v.title}${typeof v.percent === 'number' ? `, ${v.percent}%` : ''}`
+  if (v.mark === 'ready' || v.mark === 'problem') return `${base}. ${v.title}`
+  return base
+}
+
+/** The words on each action. */
+export const ACTION_LABEL: Record<UpdateAction, string> = { check: 'Try again', restart: 'Restart now', later: 'Later', releases: 'Release notes' }

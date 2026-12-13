@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { CancellationToken } from 'builder-util-runtime'
 import type { UpdateStatus } from '../../src/shared/types'
 import { startUpdateChecks } from '../../src/main/updates'
 import type { Verdict } from '../../src/main/updatesig'
@@ -9,7 +10,8 @@ class FakeUpdater extends EventEmitter {
   autoInstallOnAppQuit = false
   downloads = 0
   download: () => Promise<unknown> = async () => []
-  downloadUpdate() { this.downloads++; return this.download() }
+  token?: CancellationToken
+  downloadUpdate(token?: CancellationToken) { this.token = token; this.downloads++; return this.download() }
   checks = 0
   installs = 0
   checkForUpdates() {
@@ -26,6 +28,7 @@ function scenario(verify?: () => Promise<Verdict>, prepareInstall?: () => Promis
   let current = 0
   let pending: { run(): void; ms: number } | undefined
   const actions = startUpdateChecks(driver, {
+    createToken: () => new CancellationToken(),
     verify, prepareInstall,
     show: state => events.push(state),
     log: () => {},
@@ -40,6 +43,7 @@ function scenario(verify?: () => Promise<Verdict>, prepareInstall?: () => Promis
     current: () => current,
     state: () => events.at(-1),
     delay: () => pending?.ms,
+    timer: () => pending?.run,
     fire: () => pending?.run(),
   }
 }
@@ -182,6 +186,16 @@ export default async function updates(c: Ctx): Promise<void> {
     [corrupt.driver.downloads, corrupt.driver.autoInstallOnAppQuit, corrupt.state()], [1, false, { state: 'failed', reason: 'verification' }])
 
   const stalled = scenario()
+  const replaced = scenario()
+  replaced.fire()
+  replaced.driver.emit('update-available', { ...info, files: [{ sha512: 'old' }] })
+  replaced.driver.emit('update-downloaded', info)
+  replaced.fire()
+  replaced.driver.emit('update-available', { ...info, files: [{ sha512: 'new' }] })
+  c.same('updater: new per-file checksum disarms the old installer even for the same version',
+    [replaced.driver.downloads, replaced.driver.autoInstallOnAppQuit], [2, false])
+  replaced.driver.emit('error', Object.assign(new Error('Wrong publisher'), { code: 'ERR_UPDATER_INVALID_SIGNATURE' }))
+  c.same('updater: a failed Windows signature check stops retries', replaced.state(), { state: 'failed', reason: 'verification' })
   stalled.driver.run = () => new Promise(() => {})
   stalled.fire()
   c.same('updater: stalled feed has a deadline', stalled.delay(), 120000)
@@ -190,4 +204,31 @@ export default async function updates(c: Ctx): Promise<void> {
   stalled.actions.check()
   stalled.driver.emit('error', new Error('Offline'))
   c.same('updater: manual network failures stay visible', stalled.state(), { state: 'retry', reason: 'check', minutes: 1 })
+
+  const idle = scenario()
+  idle.driver.download = () => new Promise(() => {})
+  idle.fire()
+  idle.driver.emit('update-available', info)
+  const first = idle.driver.token
+  c.same('updater: a download with no progress has a five-minute deadline', idle.delay(), 300000)
+  idle.driver.emit('download-progress', { percent: 1.1, transferred: 100 })
+  const before = idle.events.length
+  const timer = idle.timer()
+  idle.driver.emit('download-progress', { percent: 1.1, transferred: 101 })
+  c.check('updater: even one new byte extends the deadline', timer !== idle.timer())
+  const refreshed = idle.timer()
+  idle.driver.emit('download-progress', { percent: 1.1, transferred: 101 })
+  c.check('updater: a repeated progress event does not extend the deadline', refreshed === idle.timer())
+  c.same('updater: a slow transfer does not spam the renderer', idle.events.length, before)
+  idle.fire()
+  idle.driver.emit('update-downloaded', info)
+  c.same('updater: a stalled transfer is cancelled, a late completion ignored, and a retry scheduled',
+    [first?.cancelled, idle.state(), idle.driver.autoInstallOnAppQuit, idle.delay()],
+    [true, { state: 'retry', reason: 'download', minutes: 1 }, false, 60000])
+  idle.fire()
+  idle.driver.emit('update-available', info)
+  const next = idle.driver.token
+  c.check('updater: retry has an independent cancellation token', next !== first && !next?.cancelled)
+  idle.actions.stop()
+  c.check('updater: stopping cancels outstanding work and timers', next?.cancelled === true && !idle.delay())
 }
