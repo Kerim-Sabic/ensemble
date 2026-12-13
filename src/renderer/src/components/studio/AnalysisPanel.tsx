@@ -6,6 +6,7 @@ import { exportFit } from '@shared/export-fit'
 import { api, cn } from '@/lib/util'
 import { Button, Spinner } from '../ui'
 import { countsLine, issueNote, issuesOf, scanId, summary, timeline, type Mark } from './analysis'
+import { ShotTiming, savedPlan } from './ShotTiming'
 
 const TONE: Record<Mark['kind'], string> = { cut: 'bg-ink-3', black: 'bg-ink', freeze: 'bg-[var(--link)]', silence: 'bg-warn' }
 
@@ -29,6 +30,8 @@ export function AnalysisPanel({ chatId, path, ready, onJump, onNote, canNote }: 
     } catch { return null }
   }, [scan, chatId])
   const issues = issuesOf(marks)
+  // Said before the scan, so the comparison with the plan is found, not stumbled on.
+  const planned = useMemo(() => savedPlan(chatId), [chatId])
   const cuts = marks.filter((m) => m.kind === 'cut')
 
   // Leaving the clip stops a scan still under way.
@@ -74,7 +77,7 @@ export function AnalysisPanel({ chatId, path, ready, onJump, onNote, canNote }: 
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <ScanLine className="size-4 text-ink-2" />
         <h3 className="text-[13px] font-semibold">Analysis</h3>
-        <span className="min-w-0 flex-1 truncate text-xs text-ink-3">{scan ? scan.partial ? 'Partial results' : countsLine(marks, scan.cuts) : running ? 'Measuring cuts, black frames, freezes and sound…' : 'Measures the cut on this computer. Nothing is uploaded.'}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-ink-3">{scan ? scan.partial ? 'Partial results' : countsLine(marks, scan.cuts) : running ? 'Measuring cuts, black frames, freezes and sound…' : planned ? 'Measures the cut on this computer and checks it against your shot plan. Nothing is uploaded.' : 'Measures the cut on this computer. Nothing is uploaded.'}</span>
         {running ? (
           <Button size="sm" variant="ghost" onClick={cancel}>
             <Spinner className="size-3" /> Cancel
@@ -120,6 +123,7 @@ export function AnalysisPanel({ chatId, path, ready, onJump, onNote, canNote }: 
             <p className="mb-2 text-ink-2">Length matches within one frame. Audio checks only whether a track exists.</p>
             {fit.note && <Button size="sm" className="mb-2" disabled={!canNote} onClick={() => onNote(0, fit.note)}>Draft a note about these differences</Button>}
           </details>}
+          <ShotTiming chatId={chatId} scan={scan} ready={ready} onJump={onJump} onNote={onNote} canNote={canNote} />
           {/* The measured timeline: each mark jumps the player to where it starts. */}
           <div role="group" aria-label="Measured timeline" className="relative h-10 rounded-md bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]">
             {marks.map((m, i) => (
