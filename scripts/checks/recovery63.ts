@@ -198,6 +198,8 @@ export default async function checks(c: Ctx): Promise<void> {
       const transcript = (x: Commit): boolean => x.file.includes(chat.id) && x.file.includes(lead.id)
       const from = d.commits.length
       A.send({ chatId: chat.id, to: lead.id, text: 'Add a pricing page', goal: { doneWhen: 'the tests pass' } })
+      const saved = JSON.parse(fs.readFileSync(chats, 'utf8')).find((x: { id: string }) => x.id === chat.id)
+      check('the active goal is on disk before send returns', saved?.goal?.status === 'active' && saved.goal.id === chat.goal?.id)
       await c.until("the lead's transcript to be written", () => d.commits.slice(from).some(transcript), 5000)
       const first = rowsIn(d.commits.slice(from).find(transcript)!.text)
       check("through the app: the first write of the lead's transcript after a goal is sent holds the goal's row", first.some((r) => r.kind === 'user' && r.text === 'Add a pricing page') && first.some((r) => r.kind === 'auto' && r.of === 'goal'), JSON.stringify(first.map((r) => `${r.kind}${r.of ? ':' + r.of : ''}`)))
@@ -214,6 +216,8 @@ export default async function checks(c: Ctx): Promise<void> {
       }
       d.restore()
       B = await open(copy)
+      const recovered = B.chats.get(chat.id)?.goal
+      check('a reopened chat retains the goal and its completion criteria', recovered?.id === chat.goal?.id && recovered?.doneWhen === 'the tests pass')
       const rows: Item[] = B.openChat(chat.id).items[lead.id] || []
       check("and a close at that instant keeps the person's message and the goal's first row", rows.some((i) => i.kind === 'user') && rows.some((i) => i.kind === 'auto' && (i as { of?: string }).of === 'goal'))
     } finally {

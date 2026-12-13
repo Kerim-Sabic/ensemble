@@ -288,7 +288,8 @@ export class Autopilot {
     chat.goal = goal
     const limits = [`up to ${rounds} ${rounds === 1 ? 'round' : 'rounds'}`, minutes ? `${span(minutes * MIN)} at most` : '', goal.check === 'fresh' ? 'checked by a fresh pair of eyes' : "the lead's own word"].filter(Boolean).join(' · ')
     this.row(chat, lead, { of: 'goal', event: 'set', ref: goal.id, title: `Goal set · ${limits}`, text: goal.doneWhen ? `Done when: ${goal.doneWhen}` : undefined, round: 1, max: rounds })
-    this.host.changed(chat)
+    // Persist the active goal before returning, even if the app closes before the next chat save.
+    this.host.changed(chat, true)
     return { goal, intro: this.goalIntro(goal) }
   }
 

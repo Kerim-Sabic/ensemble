@@ -2,6 +2,15 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.3.0 (2026-12-13)
+
+- **Study a YouTube channel.** Type `/learn https://www.youtube.com/@HANDLE` with the channel link. Ensemble asks the team to compare popular and ordinary uploads, then map the hook, story, colors, editing, motion and sound to timestamps. For a report without a saved skill, ask to analyze the channel.
+- **See what stands out.** The new channel study tool separates Shorts, regular videos and streams. It compares views against similar-age uploads and pairs observed techniques with a typical example. It works from supplied observations. Access to playback, audio and exact counts depends on the sources available. Attached clips require separate permission for native review.
+- **Choose how hard Astra works.** Max reasoning selects the highest ordinary effort available on the featured Astra model. Persistent is a separate opt-in when available. Your account choice carries across chats, and the reply shows the requested effort. Higher effort can use more allowance.
+- **Check a cut against your plan.** Analyze a local video in Studio with a saved shot plan. Jump to a timing difference or draft review notes from the measurements. Check any undetected cuts by eye. Analysis uses local FFmpeg and FFprobe.
+- **Recover goals sooner.** The first transcript save includes the message and goal together. Ensemble also saves the active goal and completion criteria as soon as you set them.
+- **Read setup more easily on Windows.** Larger text, clearer progress, high-DPI scaling and a screen reader label with the product, version and status.
+
 ## 6.2.0 (2026-12-13)
 
 - **Edit beside the result.** Open Deliverables from the chat menu. Edit HTML, Markdown or text beside a live preview, switch a page to phone width and save a separate copy. Existing files are never overwritten by Save a copy.

@@ -26,7 +26,7 @@ const TONE: Record<CutStatus | 'extra', string> = {
   soft: 'bg-ink-4',
   unmeasured: 'bg-ink-4',
 }
-const CHIP: Record<'early' | 'late' | 'missed' | 'extra', string> = { early: 'Early', late: 'Late', missed: 'Missed', extra: 'Extra' }
+const CHIP: Record<'early' | 'late' | 'missed' | 'extra', string> = { early: 'Early', late: 'Late', missed: 'Undetected', extra: 'Extra' }
 
 /**
  * The cut against the shot plan, from the scan alone: where each planned cut landed, how far off it is,
@@ -109,7 +109,7 @@ export function ShotTiming({ chatId, scan, ready, onJump, onNote, canNote }: { c
         </div>
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-ink-3">
-        {([['on', 'On time'], ['late', 'Early or late'], ['missed', 'Missed'], ['extra', 'Extra']] as const).map(([k, label]) => (
+        {([['on', 'On time'], ['late', 'Early or late'], ['missed', 'Undetected'], ['extra', 'Extra']] as const).map(([k, label]) => (
           <span key={k} className="flex items-center gap-1">
             <span className={cn('inline-block h-2 w-[3px] rounded-[1px]', TONE[k])} />
             {label}

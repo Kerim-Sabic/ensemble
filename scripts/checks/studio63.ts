@@ -34,6 +34,7 @@ export default async function studio63Checks(c: Ctx): Promise<void> {
   check('timing: a partial scan says so in the draft', timingDraft(shotTiming(shots, 30, scan([2, 4.9], { partial: true }))).includes('Only the first 00:04.9 was measured'))
   same('timing: a scan that kept fewer cuts than it counted is partial too', shotTiming(shots, 30, scan([2], { cuts: 9 })).partial, true)
 
+  same('the clock carries rounded seconds into the next minute', clock(59.98), '01:00.0')
   const d = timingDraft(off)
   check('timing: the draft asks for a copy and lists measured findings only', d.startsWith('Align the cuts with the shot plan, in a copy.') && d.split('\n').length === 4 && !/\.(mp4|mov|webm)|[A-Z]:\\/.test(d))
   check('timing: the draft is capped', timingDraft(shotTiming(shots, 30, scan([0.3, 1.1, 3.3, 5.6, 6.1, 8.2, 10.6, 11.4])), 3).split('\n').length === 5)

@@ -80,8 +80,20 @@ export function channelReport(raw: unknown) {
     patterns.set(key, examples)
   }
   const repeats = [...patterns].filter(([,examples]) => examples.size >= 2).sort((a,b) => b[1].size - a[1].size)
+  // Pair techniques on a breakout with an age-matched comparison. Count observed
+  // examples only. An unannotated technique is never evidence that it was absent.
+  const comparisons = groups.flatMap(g => g.breakouts.flatMap(({ id, compare }) => {
+    const tags = (video: string) => [...patterns].filter(([,examples]) => examples.has(video)).map(([key]) => key).sort()
+    const hit = tags(id), peer = tags(compare)
+    if (!hit.length || !peer.length) return []
+    const shared = hit.filter(k => peer.includes(k))
+    const hitOnly = hit.filter(k => !peer.includes(k))
+    const peerOnly = peer.filter(k => !hit.includes(k))
+    return [{ id, compare, shared: shared.slice(0, 8), taggedOnlyOnHit: hitOnly.slice(0, 8),
+      taggedOnlyOnPeer: peerOnly.slice(0, 8), truncated: [shared, hitOnly, peerOnly].some(a => a.length > 8) }]
+  }))
   return {
-    observed, groups,
+    observed, groups, comparisons,
     method: 'Within the supplied sample only. Breakout means at least 2× the median views of 4+ other same-format uploads aged within a factor of 1.5, all at least 3 days old. Compare is a middle peer. Missing peers or zero median means unscored. No causal or retention claim.',
     annotatedUploads: new Set(cues.map(c => c.id)).size,
     recurring: repeats.slice(0, 20).map(([key, examples]) => ({

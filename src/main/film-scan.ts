@@ -315,7 +315,7 @@ export async function scanFilm(filePath: string, signal: AbortSignal, opts: Scan
     const timeoutMs = opts.timeoutMs ?? Math.min(15 * 60_000, Math.max(30_000, p.duration * 2000 + 30_000))
     const f = newFindings()
     const summary = { on: false }
-    const args = ['-hide_banner', '-nostdin', '-nostats', ...local, '-i', input, '-map', '0:v:0', '-vf', "blackdetect=d=0.01:pix_th=0.10,freezedetect=n=-60dB:d=0.5,select='gt(scene,0.3)',showinfo"]
+    const args = ['-hide_banner', '-nostdin', '-nostats', ...local, '-i', input, '-map', '0:v:0', '-vf', "blackdetect=d=0.01:pix_th=0.10,freezedetect=n=-60dB:d=0.5,select='gt(scene,0.25)',showinfo"]
     if (p.hasAudio) args.push('-map', '0:a:0', '-af', 'silencedetect=n=-50dB:d=0.5,volumedetect,ebur128=peak=true:framelog=quiet')
     args.push('-f', 'null', '-')
     const analysed = await run(ffmpeg, args, { signal, timeoutMs, onLine: (l) => readLine(l, f, summary) })

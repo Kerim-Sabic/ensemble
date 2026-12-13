@@ -30,6 +30,15 @@ export default async function channel63(c: Ctx) {
   const second = channelReport({observed,uploads,cues:[cue,{...cue,at:2.7},{...cue,id:uploads[1].id},{...cue,id:uploads[6].id}]})
   same('different formats and repeated cues cannot inflate recurrence',second.recurring.map(r=>r.distinctVideos),[2])
   same('earliest cue gives a timed link',second.recurring[0].sources[0],{url:'https://youtu.be/video000000?t=2',at:2.7,evidence:'audio'})
+  same('no claim about typical uploads when they lack annotations', second.comparisons, [])
+  const hit = { ...cue, id: uploads[2].id }, peer = { ...cue, id: uploads[3].id }
+  const paired = channelReport({observed, uploads, cues: [hit, peer,
+    { ...hit, evidence:'playback', aspect:'animation', pattern:'spring' },
+    { ...peer, evidence:'frame', aspect:'palette', pattern:'warm' }] })
+  same('paired observations distinguish shared techniques and tags seen on one side', paired.comparisons, [{
+    id: hit.id, compare: peer.id, shared:['video/sound/cut-to-silence'],
+    taggedOnlyOnHit:['video/animation/spring'], taggedOnlyOnPeer:['video/palette/warm'], truncated:false,
+  }])
   for (const [name,patch] of Object.entries({
     invalidDate:{observed:'2025-02-30'}, future:{observed:'2022-08-01'}, duplicate:{uploads:[uploads[0],uploads[0]]},
     badId:{uploads:[{...uploads[0],id:'private/path'}]}, fakeSound:{cues:[{...cue,evidence:'transcript'}]},
@@ -62,6 +71,17 @@ export default async function channel63(c: Ctx) {
     check('reports do not request storage', [2,5].every(i=>inputs[i].text.includes('Analysis only')&&!inputs[i].text.includes('skill_propose')))
     check('generated controls cannot start channel study', !inputs[3].text.includes('<channel-study>'))
     check('generic learning preserved',inputs[4].text.includes('mode="learn"')&&!inputs[4].text.includes('<channel-study>'))
+    let received = ''
+    const original = session.steer
+    try {
+      Object.defineProperty(session, 'busy', { configurable: true, value: true })
+      session.steer = text => { received = text; return true }
+      const action = hub.steer({ chatId:chat.id, to:a.id, text:'And please learn from this YT channel' })
+      check('a direct follow-up during work carries the channel workflow', action === 'steered' && received.includes('<channel-study>'))
+    } finally {
+      Reflect.deleteProperty(session, 'busy')
+      session.steer = original
+    }
     const tool = hub['toolsFor'](session).find(t=>t.name==='channel_study')
     const output=await tool?.run({observed,uploads})
     same('actual hub tool returns computed results',typeof output==='string'?JSON.parse(output):null,first)

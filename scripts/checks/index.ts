@@ -18,6 +18,9 @@ import history57 from './history57'
 import project57 from './project57'
 import deliver57 from './deliver57'
 import workspace62 from './workspace62'
+import recovery63 from './recovery63'
+import studio63 from './studio63'
+import setup63 from './setup63'
 import channel63 from './channel63'
 import astra63 from './astra63'
 import astra57 from './astra57'
@@ -96,6 +99,9 @@ export const CHECKS: [string, Checks][] = [
   ['project memory freshness and recall', project57],
   ['deliverables and offline previews', deliver57],
   ['project workspace copies, feedback and resume', workspace62],
+  ['First goal save on a slow disk', recovery63],
+  ['Studio shot timing', studio63],
+  ['Windows setup readability', setup63],
   ['YouTube channel study and evidence', channel63],
   ['Astra 6.3 model selection and SDK settings', astra63],
   ['Astra native effort and video attachments', astra57],

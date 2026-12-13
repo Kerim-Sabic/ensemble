@@ -98,7 +98,7 @@ export function shotTiming(shots: PlanShot[], fps: number, scan: Pick<FilmScan, 
 
 /** mm:ss.s, the way an editor reads a timeline. */
 export function clock(t: number): string {
-  const s = Math.max(0, t)
+  const s = Math.round(Math.max(0, t) * 10) / 10
   const m = Math.floor(s / 60)
   return `${String(m).padStart(2, '0')}:${(s - m * 60).toFixed(1).padStart(4, '0')}`
 }
@@ -128,7 +128,7 @@ export function timingLine(t: ShotTiming): string {
   const parts = [judged ? `${n('on')} of ${judged} cuts on time` : 'No planned cuts to compare']
   if (n('early')) parts.push(`${n('early')} early`)
   if (n('late')) parts.push(`${n('late')} late`)
-  if (n('missed')) parts.push(`${n('missed')} missed`)
+  if (n('missed')) parts.push(`${n('missed')} undetected`)
   if (t.extra.length) parts.push(`${t.extra.length} extra`)
   if (n('unmeasured')) parts.push(`${n('unmeasured')} not measured`)
   return parts.join(' · ')
@@ -149,5 +149,5 @@ export function timingDraft(t: ShotTiming, max = 8): string {
   const lines = f.slice(0, max).map((x) => '- ' + x.line)
   if (f.length > max) lines.push(`- And ${f.length - max} more timing findings.`)
   const tail = t.partial ? [`Only the first ${clock(t.measuredUntil)} was measured; check the rest by eye.`] : []
-  return ['Align the cuts with the shot plan, in a copy. Keep everything else as it is.', ...lines, ...tail].join('\n')
+  return ['Align the cuts with the shot plan, in a copy. Verify each finding against playback first. Leave intentional transitions and everything else as they are.', ...lines, ...tail].join('\n')
 }

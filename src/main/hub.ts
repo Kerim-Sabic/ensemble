@@ -2571,7 +2571,8 @@ ${task.brief}`.slice(0, 3000)
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = account?.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
-    const review = videoContext(attachments, text, recipient)
+    const channel = !chat.watchId ? channelIntent(text) : undefined
+    const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel)
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
     if (!session.steer(extra + review + text + files, images, item.id, approval)) {
       this.send(req)

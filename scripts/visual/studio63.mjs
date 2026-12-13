@@ -78,5 +78,11 @@ for (const [w, h, first] of [[1440, 900, true], [960, 720, false]]) {
   const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'Studio63', '-Script', file, '-Fresh', '-TimeoutSec', '300', ...(first ? [] : ['-NoBuild'])]
   const r = spawnSync('powershell.exe', args, { cwd: root, encoding: 'utf8' })
   for (const line of `${r.stdout || ''}${r.stderr || ''}`.split(/\r?\n/)) if (/\[script|BUILD|error/i.test(line)) console.log(line)
+  const log = r.stdout || ''
+  if (r.status !== 0 || !log.includes('4 of 6 cuts on time') || !log.includes('1 undetected') ||
+      !log.includes('1 extra') || !log.includes('0.40 s late') || !log.includes('jumped to 3.13') ||
+      !log.includes('draft note: Align the cuts') || !log.includes('these 3 findings') || log.includes('00:06.2: no cut')) {
+    throw new Error('Unexpected scan, seek or draft at ' + w + ' px')
+  }
 }
 console.log(`Screenshots: ${out}`)
