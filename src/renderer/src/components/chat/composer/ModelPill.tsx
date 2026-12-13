@@ -1,8 +1,8 @@
 import { ChevronDown, ChevronRight, Gauge, Infinity as Endless } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import type { Account } from '@shared/types'
-import { selectedModel } from '@shared/astra'
-import { modelForTier } from '@shared/budget'
+import { peakEffort, selectedModel } from '@shared/astra'
+import { modelForTier, newestAstra } from '@shared/budget'
 import { agentKey, useStore } from '@/store'
 import { EFFORT_HINT, PERSISTENT, api, effortChoices, effortLabel, prettyModel } from '@/lib/util'
 import { Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../../ui'
@@ -36,21 +36,30 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
   }
   const models = (status?.models || []).filter((m) => m.value)
   const chosen = models.find((m) => m.value === account.model)
-  const offered = selectedModel(models, account.model)?.efforts || (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
+  const active = models.filter(m => !/^(older|previous)\b/i.test(m.description || ''))
+  const available = active.length ? active : models
+  const top = strongest && !account.model && account.effort !== PERSISTENT ? modelForTier(available, 'top') || modelForTier(available, 'strong') : undefined
+  const current = top || selectedModel(models, account.model)
+  const astra = account.provider === 'chatgpt' && status?.state === 'ready'
+    ? newestAstra(active.filter(m => m.efforts?.includes('max') && /^gpt-\d+\.\d+-astra$/i.test(m.value))) : undefined
+  const astraVersion = astra?.value.split('-')[1]
+  const automatic = strongest && /astra/i.test(current?.value || '') && !account.effort ? peakEffort(current) : undefined
+  const offered = current?.efforts || (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
   // Persistent only when the model lists it; an effort set by hand that this model lacks is kept, and said so.
   const { plain, persistent, missing } = effortChoices(offered, account.effort)
-  const modelName = chosen?.label.replace(/\s*\(.*\)$/, '') || 'this model'
-  const effortNow = missing ? `${effortLabel(missing)} (not offered)` : account.effort ? effortLabel(account.effort) : 'Default'
-  const top = strongest && !chosen && account.effort !== PERSISTENT ? modelForTier(models, 'top') || modelForTier(models, 'strong') : undefined
+  const modelName = current?.label.replace(/\s*\(.*\)$/, '') || 'this model'
+  const effortNow = missing ? `${effortLabel(missing)} (not offered)` : account.effort ? effortLabel(account.effort) : automatic ? effortLabel(automatic) + ' (auto)' : 'Default'
   const name = chosen?.label.replace(/\s*\(.*\)$/, '') || top?.label.replace(/\s*\(.*\)$/, '') || prettyModel(account.model === 'default' ? live : account.model || live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : 'Default model')
   const set = (patch: { model?: string | null; effort?: string | null }): void => void run(api.updateAccount(account.id, patch))
 
+  const effortPatch = (effort: string) => set({ effort, ...(top && effort === PERSISTENT ? { model: top.value } : {}) })
   return (
     <Menu
       side="top"
-      width={288}
+      width={astra ? 304 : 288}
       trigger={
         <button
+          aria-label={['Model for ' + account.name, name, effortNow].join(', ')}
           title={missing ? `${effortLabel(missing)} is kept as you set it, but ${modelName} does not offer it` : undefined}
           className="flex h-7 min-w-[68px] shrink-[20] items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
         >
@@ -58,7 +67,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
           <span className="truncate">
             {name}
             {/* An effort this model does not offer is kept, but what runs is the default: the pill says what runs. */}
-            {account.effort ? <span className="text-ink-4"> · {missing ? 'default effort' : effortLabel(account.effort)}</span> : top && <span className="text-ink-4"> · strongest</span>}
+            {account.effort ? <span className="text-ink-4"> · {missing ? 'default effort' : effortLabel(account.effort)}</span> : automatic ? <span className="text-ink-3"> · {effortLabel(automatic)}</span> : top && <span className="text-ink-4"> · strongest</span>}
           </span>
           <ChevronDown className="size-3 shrink-0 text-ink-4" />
         </button>
@@ -66,10 +75,34 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
     >
       {models.length > 0 && (
         <>
+          {astra && (
+            <>
+              <MenuLabel>Astra {astraVersion} · {account.name} across chats</MenuLabel>
+              <MenuItem
+                icon={<Gauge className="size-4 text-[var(--a2)]" />}
+                checked={account.model === astra.value && account.effort === 'max'}
+                hint="Deepest reasoning per step. Uses more allowance."
+                onSelect={() => set({ model: astra.value, effort: 'max' })}
+              >
+                Max reasoning
+              </MenuItem>
+              {astra.efforts?.includes(PERSISTENT) && (
+                <MenuItem
+                  icon={<Endless className="size-4 text-[var(--a2)]" />}
+                  checked={account.model === astra.value && account.effort === PERSISTENT}
+                  hint="For longer work and verification. Uses more allowance."
+                  onSelect={() => set({ model: astra.value, effort: PERSISTENT })}
+                >
+                  Persistent reasoning
+                </MenuItem>
+              )}
+              <MenuSeparator />
+            </>
+          )}
           <MenuLabel>Model for {account.name}</MenuLabel>
           <MenuItem
             checked={!account.model}
-            hint={smart && account.provider === 'claude' ? why || 'The strongest model the allowance can afford, chosen each time it starts' : why || 'Whatever this account is set to use'}
+            hint={strongest ? 'Max mode picks the strongest available lead model.' : smart && account.provider === 'claude' ? why || 'The strongest model the allowance can afford, chosen each time it starts' : why || 'Whatever this account is set to use'}
             onSelect={() => set({ model: null })}
           >
             {smart && account.provider === 'claude' ? 'Best for the allowance' : 'Account default'}
@@ -77,7 +110,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
           {models
             .filter((m) => m.value !== 'default')
             .map((m) => (
-              <MenuItem key={m.value} checked={m.value === account.model} hint={m.description} onSelect={() => set({ model: m.value })}>
+              <MenuItem key={m.value} checked={m.value === account.model} hint={astra ? undefined : m.description} onSelect={() => set({ model: m.value })}>
                 {m.label}
               </MenuItem>
             ))}
@@ -119,12 +152,12 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
           </DropdownMenu.SubContent>
         </DropdownMenu.Portal>
       </DropdownMenu.Sub>
-      {persistent && (
+      {persistent && !astra?.efforts?.includes(PERSISTENT) && (
         <MenuItem
           icon={<Endless className="size-[15px] text-[var(--a2)]" strokeWidth={1.9} />}
           checked={account.effort === PERSISTENT}
           hint={<Hint>{`More time to try and verify solutions. Uses more allowance. Applies to ${account.name} across chats.`}</Hint>}
-          onSelect={() => set({ effort: account.effort === PERSISTENT ? null : PERSISTENT })}
+          onSelect={() => account.effort === PERSISTENT ? set({ effort: null }) : effortPatch(PERSISTENT)}
         >
           Persistent reasoning
         </MenuItem>

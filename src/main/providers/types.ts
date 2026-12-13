@@ -50,6 +50,7 @@ export type RuntimeEvent =
   | { type: 'suggestion'; text: string }
   | {
       type: 'turn-end'
+      requestedEffort?: string
       status: 'done' | 'interrupted' | 'error'
       resultText: string
       durationMs: number

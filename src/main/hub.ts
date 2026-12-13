@@ -42,6 +42,8 @@ import {
   type SetupStatus,
   type VaultNote,
   type WorktreeReview, baseOf } from '@shared/types'
+import { channelTool } from './channel-study'
+import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { taskProfile } from '@shared/taskfit'
@@ -55,7 +57,7 @@ const AHEAD_MIN = 8
 import { Failover } from './failover'
 import { describeTool } from '@shared/tools'
 import { handoverLine } from '@shared/failover'
-import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
+import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, newestAstra, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
 import { resetsForRoster } from '@shared/resets'
 import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
 import { picturePathsIn } from '@shared/links'
@@ -100,7 +102,7 @@ import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
-import { approvedVideos, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
+import { approvedVideos, effortAvailable, peakEffort, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { NEW_USER, installClaude, setupStatus } from './setup'
 import { ToolServer } from './toolserver'
@@ -1476,8 +1478,8 @@ export class Hub implements SessionHost {
 
   /**
    * What the lead runs while its chat is in Ultra: the strongest model its account has, at the
-   * highest effort that model offers (one notch below the very top in plain Ultra, where the
-   * lead mostly directs; the very top when going crazy). A model or effort set by hand stands.
+   * maximum ordinary Astra effort. Other leads normally direct at xhigh.
+   * Explicit account choices take precedence, including opt-in Persistent.
    */
   private ultraLead(chat: Chat, a: Account): RunSpec | null {
     const mode = this.ultraOf(chat)
@@ -1485,9 +1487,11 @@ export class Hub implements SessionHost {
     const list = this.choices(a)
     const top = a.model ? list.find((m) => m.value === a.model) : (!this.topOut(a) && modelForTier(list, 'top')) || modelForTier(list, 'strong')
     if (!top) return null
-    const efforts = (top.efforts || []).filter((e) => e !== 'ultra')
-    const effort = a.effort && efforts.includes(a.effort) ? a.effort : (mode === 'gocrazy' ? ['max', 'xhigh', 'high'] : ['xhigh', 'max', 'high']).find((e) => efforts.includes(e))
-    return { model: top.value, effort, why: `${top.label}${effort ? `, ${effort} effort` : ''}. ${mode === 'gocrazy' ? 'Go crazy' : 'Max'} uses the strongest available model` }
+    const automatic = mode === 'gocrazy' || /astra/i.test(top.value) || !top.efforts?.includes('xhigh')
+      ? peakEffort(top) : 'xhigh'
+    const effort = a.effort ? (effortAvailable(top, a.effort) ? a.effort : undefined) : automatic
+    const reason = a.model ? 'uses your model choice' : 'uses the strongest available model'
+    return { model: top.value, effort, why: top.label + (effort ? ', ' + effort + ' effort' : '') + '. ' + (mode === 'gocrazy' ? 'Go crazy' : 'Max') + ' ' + reason }
   }
 
   /** Notes how the chat's lead is working, and gives it a fresh start when that changes what it should run. */
@@ -1666,8 +1670,7 @@ export class Hub implements SessionHost {
       const list = this.choices(accs[0])
       const top = modelForTier(list, 'top') || modelForTier(list, 'strong')
       const fast = modelForTier(list, 'light')
-      const efforts = (top?.efforts || []).filter((e) => e !== 'ultra')
-      const maxEffort = efforts.includes('max') ? 'max' : efforts[efforts.length - 1]
+      const maxEffort = peakEffort(top)
       const kind = provider === 'claude' ? 'Claude' : 'ChatGPT'
       const parts = [top ? `strongest ${top.label} (\`${top.value}\`${maxEffort ? `, effort up to ${maxEffort}` : ''})` : '', fast ? `fastest ${fast.label} (\`${fast.value}\`)` : '']
       lines.push(`- ${accs.length} ${kind} ${accs.length === 1 ? 'account' : 'accounts'} (${accs.map((a) => a.name).join(', ')}): ${parts.filter(Boolean).join('; ') || 'models not known yet, see roster'}`)
@@ -1806,9 +1809,13 @@ export class Hub implements SessionHost {
     // In Ultra the lead is not held back either: its strongest model, thinking as hard as it can.
     const boost = isLead && !run?.model && !pinned ? this.ultraLead(chat, account) : null
     const model = run?.model ?? account.model ?? pinned?.value ?? boost?.model ?? smart?.model
-    const requested = run?.effort ?? account.effort ?? boost?.effort ?? smart?.effort
-    const unsupported = requested === 'persistent' && !supportsPersistent(selectedModel(this.choices(account), model))
-    if (unsupported) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'Persistent is unavailable on the chosen model. Using its default effort for this reply.' })
+    const effective = selectedModel(this.choices(account), model)
+    // An explicitly selected review model bypasses automatic model selection, but a Max
+    // review should still get the same reasoning budget as a Max text turn.
+    const reviewEffort = isLead && this.ultraOf(chat) && run?.review ? peakEffort(effective) : undefined
+    const requested = run?.effort ?? account.effort ?? reviewEffort ?? boost?.effort ?? smart?.effort
+    const unsupported = !!requested && !effortAvailable(effective, requested)
+    if (unsupported) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: (requested === 'persistent' ? 'Persistent' : 'The selected effort') + ' is unavailable on the chosen model. Using its default effort for this reply.' })
     session.inform({ modelWhy: run?.why ?? boost?.why ?? smart?.why })
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
@@ -2185,7 +2192,9 @@ export class Hub implements SessionHost {
     if (m && !/^(default|usual|same)$/i.test(m)) {
       const k = m.toLowerCase()
       const squash = (v: string): string => v.toLowerCase().replace(/[\s._-]+/g, '')
-      chosen = list.find((x) => x.value.toLowerCase() === k || x.label.toLowerCase() === k) || list.find((x) => squash(x.label) === squash(k) || squash(x.value) === squash(k)) || list.find((x) => squash(x.value).includes(squash(k)) || squash(x.label).includes(squash(k)))
+      const version = /^astra[ ._-]*(\d+)(?:\.(\d+))?$/i.exec(k)
+      const explicit = version ? 'gpt-' + version[1] + (version[2] ? '.' + version[2] : '') + '-astra' : undefined
+      chosen = explicit ? list.find(x => x.value === explicit) : (k === 'astra' ? newestAstra(list) : undefined) || list.find((x) => x.value.toLowerCase() === k || x.label.toLowerCase() === k) || list.find((x) => squash(x.label) === squash(k) || squash(x.value) === squash(k)) || list.find((x) => squash(x.value).includes(squash(k)) || squash(x.label).includes(squash(k)))
       if (!chosen && list.length) return `${a.name} cannot run "${m}". Their models are: ${list.map((x) => x.value).join(', ')}. Leave model out to use the one they are set to.`
       // The strongest model has an allowance of its own, and this account's is gone.
       if (chosen && this.isTop(`${chosen.value} ${chosen.label}`) && this.topOut(a)) {
@@ -2198,6 +2207,7 @@ export class Hub implements SessionHost {
     if (e && !/^(default|usual|same)$/.test(e)) {
       const current = chosen || selectedModel(list, a.model) || (e === 'persistent' ? undefined : list.find((x) => x.efforts?.length))
       const allowed = current?.efforts || []
+      if (e === 'ultra') return 'Choose max for maximum reasoning or use the team tools for delegation.'
       if (e === 'persistent') {
         if (!supportsPersistent(current) || !current) return 'Persistent is unavailable on this model. Choose a supporting model from the roster.'
         run.model = current.value
@@ -2643,7 +2653,7 @@ ${task.brief}`.slice(0, 3000)
       this.emit({ type: 'toast', level: 'info', text: chat.ultra ? 'Type /gocrazy and what you want, for example: /gocrazy design the landing page' : GOCRAZY_NEEDS_ULTRA })
       return
     } else if (!words && /^\/learn\s*$/i.test(text) && !attachments.length) {
-      this.emit({ type: 'toast', level: 'info', text: 'Type /learn and what the team should learn, for example: /learn how to make viral thumbnails' })
+      this.emit({ type: 'toast', level: 'info', text: 'Type /learn followed by a topic or the full YouTube channel link.' })
       return
     } else if (!words && /^\/(goal|loop)\s*$/i.test(text) && !attachments.length) {
       // The bare command: say where things stand, or how it is used.
@@ -2659,6 +2669,9 @@ ${task.brief}`.slice(0, 3000)
       this.emit({ type: 'toast', level: 'info', text: say })
       return
     }
+    const channel = !control && !chat.watchId && !goalIn && !loopIn && (!cmd || cmd.kind === 'learn' || cmd.kind === 'mode')
+      ? channelIntent(text) : undefined
+    if (channel) studying = null
     // Go crazy is Ultra at full scale: it goes only while Ultra is on, or with a message sent in Ultra.
     // In the demo team, Go crazy turns Ultra on by itself: the point is to see it.
     if (mode === 'gocrazy' && !chat.ultra && this.host.trial) {
@@ -2703,7 +2716,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const reviewModel = !control && !goalIn && !chat.recovery && !this.accounts.limitedUntil(account.id) && status?.state === 'ready'
       ? reviewTarget(attachments, text, account, this.choices(account)) : undefined
-    let body = videoContext(attachments, text, reviewModel ? account.id : undefined) + text + files
+    let body = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -2729,7 +2742,7 @@ ${task.brief}`.slice(0, 3000)
       this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
-    const fit = toLead && !words && !goalIn && !studying && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const fit = toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
@@ -2758,6 +2771,7 @@ ${task.brief}`.slice(0, 3000)
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = auto.note + body
     }
+    if (channel && mode !== 'plan') body = channelNote(mode === 'quick' ? 'analyze' : channel, text) + body
     if (studying) body = studyNote({ topic: topicLine(studying), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, lead: toLead }) + body
     // A goal set in Ultra or Go crazy keeps that way of working for every round (Goal.mode).
     if (goalIn && toLead) body = this.auto.setGoal(chat, { ...goalIn, text: goalIn.text?.trim() || text + files, mode: mode === 'ultra' || mode === 'gocrazy' ? mode : undefined }).intro + body
@@ -2803,7 +2817,7 @@ ${task.brief}`.slice(0, 3000)
       project: projectRoot ? { root: projectRoot, read: this.host.projectSignals! } : undefined,
       text: (plan?.hint || '') + leadIn + body,
       nativeVideoFor: reviewModel ? account.id : undefined,
-      run: reviewModel ? { model: reviewModel.value, why: 'Native video review on the selected model' } : plan?.run,
+      run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' } : plan?.run,
       jsonOnly: standalone,
       coding: coding && !jsonOnly && !leadIn,
       images,
@@ -5354,7 +5368,7 @@ ${task.brief}`.slice(0, 3000)
                 'Its first task. Everything it needs, since it starts knowing nothing: the goal and what it is for, what finished looks like, the files or paths involved and which it may change, constraints and what is already known, how to check the result, and what to report back (for research, also which sources count and how recent, and a link and a date with every claim). Leave out to start it without work',
               ),
             model: z.string().optional().describe('Which model does the first task (for example fable, opus, sonnet, haiku). Leave out and the app picks the strongest one the account can afford'),
-            effort: z.string().optional().describe('How hard the model should think on the first task: low, medium, high, xhigh or max. Leave out for the usual setting'),
+            effort: z.string().optional().describe('How hard the model should think on the first task: low, medium, high, xhigh or max. Use persistent only on request when listed for the chosen model. Leave out for the usual setting'),
             after: z.array(z.string()).optional().describe('Ids of tasks that must finish before its first task starts, for example ["t1"]'),
           },
           run: async (a) => this.usefulWork(chat, me, a as SpawnArgs) || this.spawn(chat, me, a as SpawnArgs),
@@ -5383,7 +5397,7 @@ ${task.brief}`.slice(0, 3000)
             title: z.string().describe('A few words naming the task. The user sees it.'),
             brief: z.string().describe('Everything the agent needs, since it cannot see your conversation: the goal, what finished looks like, the files involved and which it may change, constraints, how to check the result, and what to report back (for research, also which sources count and how recent, and a link and a date with every claim)'),
             model: z.string().optional().describe('Which model does this task. Leave out and the app picks the strongest one the account can afford'),
-            effort: z.string().optional().describe('How hard the model should think: low, medium, high, xhigh or max. Leave out for the usual setting'),
+            effort: z.string().optional().describe('How hard the model should think: low, medium, high, xhigh or max. Use persistent only on request when listed for the chosen model. Leave out for the usual setting'),
             after: z.array(z.string()).optional().describe('Ids of your tasks that must finish first, for example ["t3"]. This one then starts by itself and is handed their reports'),
             worktree: z.boolean().optional().describe('Coding tasks in a git repository get a worktree and branch of their own, which the user reviews and merges. Leave out for that; false to have this task work in the project folder itself; true to give it a worktree even if it does not look like code'),
           },
@@ -5437,7 +5451,7 @@ ${task.brief}`.slice(0, 3000)
                   ? "Which of the teammate's models does this task, by its short name in the roster (for example fable, opus, sonnet, haiku). Leave out and the app picks the strongest one their account can afford right now"
                   : "Which of the teammate's models does this task, by its short name in the roster (for example opus, sonnet, haiku). Leave out to use the model they are set to",
               ),
-            effort: z.string().optional().describe('How hard the model should think on this task: low, medium, high, xhigh or max. Leave out for their usual setting'),
+            effort: z.string().optional().describe('How hard the model should think on this task: low, medium, high, xhigh or max. Use persistent only on request when listed for the chosen model. Leave out for their usual setting'),
             after: z
               .array(z.string())
               .optional()
@@ -5652,6 +5666,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // The skills library: what the team studied and a model that did none of the work checked.
     tools.push(
+      channelTool,
       {
         name: 'skill_list',
         description: 'List the skills the team has learned and checked, one line each, ranked for a task when you give one. Look here before doing a kind of work the team may have studied.',

@@ -471,7 +471,21 @@ export class DemoRuntime implements AgentRuntime {
     }
     try {
       try {
-        if (this.isLead) last = await this.leadTurn(input)
+        if (input.origin.kind === 'human' && input.text.includes('<channel-study>') && this.o.tools.some(t => t.name === 'channel_study')) {
+          // Only the demo team uses these invented measurements. Exercise the real calculator.
+          const uploads = [880, 940, 1000, 1060, 1120, 4600].map((views, i) => ({
+            id: 'demoVideo0' + i, format: 'video', published: '2025-06-02', views,
+          }))
+          const result = await this.call('channel_study', { observed: '2025-07-02', uploads })
+          const hit = JSON.parse(result).groups[0].breakouts[0]
+          last = await this.said(
+            '**Channel study · Demo data**\n\n' +
+            'With six sample uploads of the same age, the standout has **' + hit.views + ' views**, or **' + hit.multiple +
+            '×** the median of the other ' + hit.peers + ' (' + hit.median + ').\n\n' +
+            'Next, compare the first reveal, camera moves and sound cues against a typical upload. ' +
+            'This demo used invented counts. No channel was opened, no footage was watched and no skill was saved.'
+          )
+        } else if (this.isLead) last = await this.leadTurn(input)
         else {
           last = await this.memberTurn(input)
           edited = this.wrote
@@ -508,6 +522,7 @@ export class DemoRuntime implements AgentRuntime {
     }
     this.emit({
       type: 'turn-end',
+      requestedEffort: this.o.effort || undefined,
       status: this.stopped ? 'interrupted' : 'done',
       resultText: last,
       durationMs: Date.now() - started,

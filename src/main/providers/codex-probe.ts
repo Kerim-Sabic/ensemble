@@ -48,6 +48,35 @@ interface ModelRow {
   supportedReasoningEfforts?: { reasoningEffort: string }[]
 }
 
+type ModelPage = { data: ModelRow[]; nextCursor?: string | null }
+
+/** Some accounts have several pages. Keep valid rows even if a later page fails. */
+export async function discoverModels(read: (cursor?: string) => Promise<ModelPage>): Promise<ModelOption[]> {
+  const models = new Map<string, ModelOption>()
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  for (let page = 0; page < 12; page++) {
+    const result = await read(cursor).catch(() => null)
+    if (!Array.isArray(result?.data)) break
+    for (const m of result.data) {
+      if (!m?.model || m.hidden || models.has(m.model)) continue
+      models.set(m.model, {
+        value: m.model,
+        inputModalities: m.inputModalities,
+        label: m.displayName || m.model,
+        description: m.description,
+        efforts: (m.supportedReasoningEfforts || []).map(e => e.reasoningEffort),
+        defaultEffort: m.defaultReasoningEffort || undefined,
+        isDefault: m.isDefault || undefined,
+      })
+    }
+    if (!result.nextCursor || seen.has(result.nextCursor)) break
+    cursor = result.nextCursor
+    seen.add(cursor)
+  }
+  return [...models.values()]
+}
+
 /**
  * Asks the ChatGPT runtime's own app server who is signed in, which models the
  * plan offers and how much allowance is left. Nothing is sent to a model, so it
@@ -160,22 +189,8 @@ export function probeCodex(executable: string, configDir: string | null, what: '
               },
               () => undefined,
             ),
-            call<{ data?: ModelRow[] }>('model/list', { includeHidden: false }).then(
-              (r) => {
-                out.models = (r.data || [])
-                  .filter((m) => !m.hidden)
-                  .map((m) => ({
-                    value: m.model,
-                    inputModalities: m.inputModalities,
-                    label: m.displayName,
-                    description: m.description,
-                    efforts: (m.supportedReasoningEfforts || []).map((e) => e.reasoningEffort),
-                    defaultEffort: m.defaultReasoningEffort || undefined,
-                    isDefault: m.isDefault || undefined,
-                  }))
-              },
-              () => undefined,
-            ),
+            discoverModels(cursor => call<ModelPage>('model/list', { includeHidden: false, cursor }))
+              .then(models => { if (!settled) out.models = models }),
           )
         }
         await Promise.all(jobs)

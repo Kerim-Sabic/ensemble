@@ -156,7 +156,7 @@ export const APP_COMMANDS: { name: string; description: string; hint?: string }[
   { name: 'github', description: 'Start from a GitHub issue, pull request or failed run, as verified work', hint: '<address>' },
   // Opened by the window too (the make-a-watch screen); the engine never passes it to an agent.
   { name: 'watch', description: 'Keep an eye on something by itself and tell you only when it finds something', hint: '<what to keep an eye on>' },
-  { name: 'learn', description: 'Study it properly and keep a checked skill the whole team uses from now on', hint: '<what to learn>' },
+  { name: 'learn', description: 'Study it properly and keep a checked skill the whole team uses from now on', hint: '<topic or YouTube channel URL>' },
 ]
 
 export type AppCommand =

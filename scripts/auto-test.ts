@@ -504,7 +504,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     check('ultra: the lead itself runs its strongest model, thinking hard', boost?.model === 'fable' && boost.effort === 'xhigh', JSON.stringify(boost))
     const gptAccount = hub.accounts.accounts.find((a) => a.provider === 'chatgpt')!
     const gptBoost = hub['ultraLead'](chat, gptAccount) as { model?: string; effort?: string } | null
-    check('ultra: a ChatGPT lead gets its strongest model too', /astra/i.test(gptBoost?.model || '') && gptBoost?.effort === 'xhigh', JSON.stringify(gptBoost))
+    check('ultra: the ChatGPT lead gets the newest Astra at maximum ordinary effort', gptBoost?.model === 'gpt-6.3-astra' && gptBoost?.effort === 'max', JSON.stringify(gptBoost))
     const plain = hub.createChat({ cwd: work })
     same('outside Ultra the lead is left to the usual choice', hub['ultraLead'](plain, leadAccount), null)
     const team = hub['ultraTeam'](chat) as string

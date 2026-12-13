@@ -86,6 +86,24 @@ const FAMILY: { tier: Tier; match: RegExp }[] = [
   { tier: 'light', match: /haiku|luna/i },
 ]
 
+/** Prefer the newest numbered Astra offered by this account, independent of catalog order.
+ * Preserve provider ordering for aliases, other families and equivalent releases. */
+export function newestAstra<M extends { value: string }>(models: M[]): M | undefined {
+  let best: M | undefined
+  let major = -1, minor = -1
+  for (const m of models) {
+    const match = /^gpt-(\d+)(?:\.(\d+))?-astra$/i.exec(m.value)
+    if (!match) continue
+    const a = Number(match[1]), b = Number(match[2] || 0)
+    if (a > major || (a === major && b > minor)) {
+      best = m
+      major = a
+      minor = b
+    }
+  }
+  return best
+}
+
 /** Which tier a model belongs to, by its id or name. */
 export const tierOfModel = (model: string | null | undefined): Tier | null => (model ? FAMILY.find((f) => f.match.test(model))?.tier || null : null)
 
@@ -104,7 +122,7 @@ export function modelForTier<M extends { value: string; label: string }>(models:
   const pool = current.length ? current : list
   for (let i = FAMILY.findIndex((f) => f.tier === tier); i >= 0 && i < FAMILY.length; i++) {
     const m = pool.find((x) => FAMILY[i].match.test(x.value) || FAMILY[i].match.test(x.label))
-    if (m) return m
+    if (m) return tier === 'top' && /astra/i.test(m.value) ? newestAstra(pool) || m : m
     if (tier === 'top') return undefined
   }
   return undefined

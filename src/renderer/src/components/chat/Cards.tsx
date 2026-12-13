@@ -6,7 +6,7 @@ import { describeTool, mediaPathsIn } from '@shared/tools'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
 import { agentKey, useStore } from '@/store'
-import { accentVars, api, baseName, cn, duration, runLabel } from '@/lib/util'
+import { accentVars, api, baseName, cn, duration, effortLabel, runLabel } from '@/lib/util'
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
 import { CopyButton, EditButton } from './MessageActions'
@@ -1162,14 +1162,18 @@ export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: 
   const parts: string[] = []
   if (item.status === 'interrupted') parts.push('Stopped')
   else if (item.durationMs >= 1500) parts.push(`Worked for ${duration(item.durationMs)}`)
+  // Use the request recorded with this reply, never today's account preferences.
+  const astra = /^gpt-(\d+(?:\.\d+)?)-astra$/i.exec(item.model || '')
+  const receipt = astra && item.requestedEffort ? 'Astra ' + astra[1] + ' · ' + effortLabel(item.requestedEffort) : ''
+  if (receipt) parts.push(receipt)
   const usage = item.tokens ? compactNumber(item.tokens) + ' tokens' : ''
   if (item.undone) parts.push('file changes undone')
   const canUndo = !!item.checkpoint && !item.undone
   if (!parts.length && !canUndo && !canCheck) return <div className="h-3" />
   return (
-    <div className="group/turn tabular mt-1 mb-3 flex min-h-[20px] items-center gap-2 text-[11.5px] text-ink-4">
-      {usage && parts.length ? (
-        <Tip label={usage} side="top"><span tabIndex={0} className="cursor-help hover:text-ink-2">{parts.join(' · ')}</span></Tip>
+    <div className="group/turn tabular mt-1 mb-3 flex min-h-[20px] flex-wrap items-center gap-2 text-[11.5px] text-ink-4">
+      {(usage || receipt) && parts.length ? (
+        <Tip label={[receipt && 'Requested for this reply: ' + receipt, usage].filter(Boolean).join(' · ')} side="top"><span tabIndex={0} className="cursor-help hover:text-ink-2">{parts.join(' · ')}</span></Tip>
       ) : <span>{parts.join(' · ')}</span>}
       {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} />}
       {canCheck && <CheckButton chatId={chatId} accountId={accountId} />}

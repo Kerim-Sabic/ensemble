@@ -141,6 +141,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'memory', doing: 'Forgetting', done: 'Forgot', target: '' }
       case 'chat_history_search':
         return { icon: 'memory', doing: 'Searching past chats', done: 'Searched past chats', target: oneLine(str(i.query), 60) }
+      case 'channel_study':
+        return { icon: 'note', doing: 'Comparing channel videos', done: 'Compared channel videos', target: Array.isArray(i.uploads) ? i.uploads.length + ' uploads' : '' }
       case 'skill_list':
         return { icon: 'note', doing: 'Looking through the skills', done: 'Looked through the skills', target: oneLine(str(i.query), 60) }
       case 'skill_read':

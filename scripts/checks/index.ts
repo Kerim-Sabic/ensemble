@@ -18,6 +18,8 @@ import history57 from './history57'
 import project57 from './project57'
 import deliver57 from './deliver57'
 import workspace62 from './workspace62'
+import channel63 from './channel63'
+import astra63 from './astra63'
 import astra57 from './astra57'
 import videoAccounts from './video-accounts'
 import connectorScope from './connector-scope'
@@ -94,6 +96,8 @@ export const CHECKS: [string, Checks][] = [
   ['project memory freshness and recall', project57],
   ['deliverables and offline previews', deliver57],
   ['project workspace copies, feedback and resume', workspace62],
+  ['YouTube channel study and evidence', channel63],
+  ['Astra 6.3 model selection and SDK settings', astra63],
   ['Astra native effort and video attachments', astra57],
   ['Video attachments across multiple accounts', videoAccounts],
   ['Connector changes across multiple accounts', connectorScope],

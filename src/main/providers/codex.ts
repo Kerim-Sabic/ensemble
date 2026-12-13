@@ -356,6 +356,7 @@ export class CodexRuntime implements AgentRuntime {
     const auth = !!error && /not logged in|login|unauthorized|401/i.test(error)
     this.emit({
       type: 'turn-end',
+      requestedEffort: this.o.effort || undefined,
       status: this.interrupted ? 'interrupted' : error || !ended ? 'error' : 'done',
       resultText: last,
       durationMs: Date.now() - started,

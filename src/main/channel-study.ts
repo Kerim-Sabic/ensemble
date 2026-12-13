@@ -1,0 +1,104 @@
+import { z } from 'zod'
+import type { TeamTool } from './providers/types'
+
+const day = 86400000
+function date(value: string): number {
+  const n = Date.parse(value + 'T00:00:00Z')
+  return Number.isFinite(n) && new Date(n).toISOString().slice(0, 10) === value ? n : NaN
+}
+const iso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => Number.isFinite(date(v)), 'Use an actual calendar date.')
+const upload = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{11}$/).describe('YouTube video ID only'),
+  format: z.enum(['short', 'video', 'live']),
+  published: iso,
+  views: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  seconds: z.number().positive().max(604800).optional(),
+})
+type Upload = z.infer<typeof upload>
+const cue = z.object({
+  id: upload.shape.id,
+  at: z.number().nonnegative().max(604800).describe('Observed time in seconds'),
+  evidence: z.enum(['playback', 'frame', 'audio', 'transcript']),
+  aspect: z.enum(['hook', 'story', 'palette', 'framing', 'type', 'animation', 'effects', 'editing', 'voice', 'music', 'sound', 'ending']),
+  pattern: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64).describe('Reuse a short descriptive tag for the same technique, e.g. cut-to-silence'),
+})
+const input = z.object({
+  observed: iso.describe('UTC date of counts, YYYY-MM-DD'),
+  uploads: z.array(upload).min(1).max(500).describe('One channel and observation date. Include ordinary uploads alongside hits.'),
+  cues: z.array(cue).max(240).optional().describe('Optional second pass with timestamped evidence. Include duration seconds on every referenced upload.'),
+})
+type Cue = z.infer<typeof cue>
+function supported(c: Cue) {
+  if (['voice', 'music', 'sound'].includes(c.aspect)) return c.evidence === 'audio'
+  if (['animation', 'effects', 'editing'].includes(c.aspect)) return c.evidence === 'playback'
+  if (['framing', 'palette', 'type'].includes(c.aspect)) return ['playback', 'frame'].includes(c.evidence)
+  return true
+}
+
+function rank(uploads: Upload[], when: number) {
+  const sorted = [...uploads].sort((a,b) => b.views - a.views || a.id.localeCompare(b.id))
+  const age = (u: Upload) => (when - date(u.published)) / day
+  const scores = sorted.flatMap(u => {
+    // Compare totals within an age range. Today's uploads and very early spikes are unstable.
+    const days = age(u)
+    if (days < 3) return []
+    const peers = sorted.filter(p => p.id !== u.id && age(p) >= 3 && age(p) >= days / 1.5 && age(p) <= days * 1.5)
+    if (peers.length < 4) return []
+    const i = Math.floor(peers.length / 2)
+    const median = (peers[i].views + peers[Math.floor((peers.length - 1) / 2)].views) / 2
+    if (!median) return []
+    return [{ id: u.id, views: u.views, days, peers: peers.length, median, multiple: u.views / median, compare: peers[i].id }]
+  }).sort((a,b) => b.multiple - a.multiple || b.views - a.views)
+  return {
+    format: sorted[0].format, count: sorted.length,
+    mostViewed: sorted.slice(0, 5).map(({id,views,published}) => ({id,views,published})),
+    breakouts: scores.filter(s => s.multiple >= 2).slice(0, 5).map(s => ({ ...s, multiple: +s.multiple.toFixed(2) })),
+    unscored: sorted.length - scores.length,
+  }
+}
+
+export function channelReport(raw: unknown) {
+  const parsed = input.safeParse(raw)
+  if (!parsed.success) throw new Error('Check ' + parsed.error.issues[0].path.join('.') + '. Supply valid video IDs, counts, formats, dates and timed evidence.')
+  const { observed, uploads, cues = [] } = parsed.data
+  const when = date(observed)
+  if (when > Date.now() || uploads.some(u => date(u.published) > when)) throw new Error('Check observation and publication dates. A count cannot precede publication or come from the future.')
+  const index = new Map(uploads.map(u => [u.id, u]))
+  if (index.size !== uploads.length) throw new Error('Duplicate video IDs. Include each upload once.')
+  const groups = (['short','video','live'] as const).flatMap(format => {
+    const rows = uploads.filter(u => u.format === format)
+    return rows.length ? [rank(rows, when)] : []
+  })
+  const patterns = new Map<string, Map<string, Cue>>()
+  for (const c of cues) {
+    const video = index.get(c.id)
+    if (!video?.seconds || c.at >= video.seconds) throw new Error('Each cue needs a listed upload with a duration and a timestamp inside it.')
+    if (!supported(c)) throw new Error('Sound needs audio evidence, motion needs playback, and visual traits require frames or playback.')
+    const key = [video.format, c.aspect, c.pattern].join('/')
+    const examples = patterns.get(key) || new Map<string,Cue>()
+    if (!examples.has(c.id) || examples.get(c.id)!.at > c.at) examples.set(c.id, c)
+    patterns.set(key, examples)
+  }
+  const repeats = [...patterns].filter(([,examples]) => examples.size >= 2).sort((a,b) => b[1].size - a[1].size)
+  return {
+    observed, groups,
+    method: 'Within the supplied sample only. Breakout means at least 2× the median views of 4+ other same-format uploads aged within a factor of 1.5, all at least 3 days old. Compare is a middle peer. Missing peers or zero median means unscored. No causal or retention claim.',
+    annotatedUploads: new Set(cues.map(c => c.id)).size,
+    recurring: repeats.slice(0, 20).map(([key, examples]) => ({
+      key, distinctVideos: examples.size,
+      sources: [...examples.values()].slice(0, 4).map(({id,at,evidence}) => ({url:'https://youtu.be/' + id + '?t=' + Math.floor(at), at,evidence})),
+    })),
+    otherRecurring: Math.max(0, repeats.length - 20),
+    evidence: 'Tags reflect supplied observations. A missing tag is unknown. Recurrence requires two distinct uploads in one format. Inspect counterexamples before treating a technique as a rule.',
+  }
+}
+
+export const channelTool: TeamTool = {
+  name: 'channel_study',
+  description: 'Analyze observed YouTube upload counts from one channel. Returns most viewed, same-format age-matched breakouts and typical comparisons. Repeat with timed cues to group techniques across distinct videos. Offline calculation only. Does not fetch or watch videos.',
+  schema: input.shape,
+  run: async args => {
+    try { return JSON.stringify(channelReport(args)) }
+    catch (error) { return { text: (error as Error).message, isError: true } }
+  },
+}

@@ -875,8 +875,9 @@ export function Composer() {
             }}
           />
 
-          {/* Max runs the lead on its strongest model, so a model picked here would not apply; Direct keeps it, even with Max pinned. */}
-          {target && !signedOut && showsModelPicker({ mode: extras.mode, pinned: ultra }) && <ModelPill account={target} strongest={ultra && extras.mode === 'direct' && target.id === leadId} />}
+          {/* A ChatGPT lead's explicit model and effort also apply in Max mode. */}
+          {target && !signedOut && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) &&
+            <ModelPill account={target} strongest={(highEffort || (ultra && extras.mode === 'direct')) && target.id === leadId} />}
 
           {/* The model pill gives way first (down to its icon and a few letters), then this. */}
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>

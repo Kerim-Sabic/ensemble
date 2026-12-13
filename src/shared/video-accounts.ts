@@ -1,4 +1,5 @@
 import type { Account, AccountStatus, Attachment, ModelOption, UsageWindow } from './types'
+import { newestAstra } from './budget'
 import { approvedVideos, selectedModel, videoModel } from './astra'
 
 export type VideoAccess = 'ready' | 'unavailable' | 'unknown'
@@ -18,7 +19,7 @@ export function reviewers(accounts: Account[], statuses: Record<string, AccountS
     const status = statuses[account.id]
     const options = videoOptions(status)
     const selected = selectedModel(status?.models, account.model)
-    const model = options.find(m => m.value === selected?.value) || options.find(m => m.isDefault) || options[0]
+    const model = options.find(m => m.value === selected?.value) || newestAstra(options) || options.find(m => m.isDefault) || options[0]
     const reason = status?.state === 'signed-out' ? 'Sign in first'
       : status?.state === 'error' ? 'Account needs attention'
       : status?.state !== 'ready' ? 'Checking account'

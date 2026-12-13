@@ -34,11 +34,8 @@ export function pillLabel(s: ModeState): string {
 /** Whether the next message runs at Max: picked for it, pinned for the chat, or Go crazy. */
 export const runsMax = (s: ModeState): boolean => activeMode(s) === 'ultra' || (s.mode === 'gocrazy' && s.pinned)
 
-/**
- * Direct runs one model without handoffs, so its model picker stays even with Max pinned (a model set by
- * hand stands in Max too). At Max otherwise the strongest model is chosen, so the picker would not apply.
- */
-export const showsModelPicker = (s: ModeState): boolean => s.mode === 'direct' || !runsMax(s)
+/** Max also honors a ChatGPT lead's explicit model and effort. */
+export const showsModelPicker = (s: ModeState, chatGPTLead = false): boolean => chatGPTLead || s.mode === 'direct' || !runsMax(s)
 
 /** The state after a row of the picker is chosen. */
 export function pickMode(choice: ModeChoice, s: ModeState): ModeState {

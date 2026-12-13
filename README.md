@@ -181,6 +181,10 @@ Any mix is a full team: one account or six, all Claude, all ChatGPT, or both. Ev
 
 **Design work with real images.** When the team has a ChatGPT account, design requests get an image agent of their own. It makes a moodboard of clearly different directions first, then the pictures and assets the builders need. The builders put them in place, and the judges see the screens with the real images.
 
+### Using Astra
+
+With a ChatGPT lead, open the model menu beside the message box. **Max reasoning** chooses the featured Astra model and its maximum ordinary effort. **Persistent reasoning** is a separate choice for longer attempts when the account offers it. These presets apply to that account across chats and can use more allowance. Choose Direct to work with that model alone. Max mode lets the lead use the team. It respects a manual choice. The footer records the requested effort on Astra replies. A model request cannot establish the quality of the answer.
+
 ## What it costs
 
 Ensemble is free and open source, with no Ensemble account and nothing to buy. It runs on the Claude and ChatGPT plans you already have, so there is nothing extra to pay and no API bill. It never shares, sells or pools accounts: everyone signs in with their own. It is careful with those plans: the lead gets the strongest model the allowance allows and the rest run a step below, every task's model is rated afterwards so cheaper models are trusted with the work they do well, and work moves to an account with allowance left rather than failing. Ultra is the exception: it spends fast, on purpose.
@@ -249,6 +253,14 @@ Everything the team keeps between chats says where it came from, so you can chec
 - **Undo and Forget.** Undo any change; Forget removes a note everywhere.
 - **A small memory for each chat.** Each chat starts with at most 300 words chosen for it. Everything else, including the real messages of earlier chats, is searched when needed.
 - **A look back after a chat goes quiet.** The fastest model keeps only what a quote in the chat backs, up to 12 times a day, with a switch in Settings.
+
+### Studying a YouTube channel
+
+Type `/learn https://www.youtube.com/@HANDLE` with the actual channel link. For a one-off report, use **Analyze this YouTube channel** followed by the link. Give the team a dated export if exact dates or counts are unavailable. Add authorized clips for close review. Native video review requires separate approval for the selected attachments.
+
+Ensemble asks the model to compare popular and typical uploads within each format. The local `channel_study` tool calculates from supplied observations. A breakout has at least twice the median views of four or more other same-format uploads within a factor of 1.5 in age. All must be at least three days old. This is a comparison within the sample. It cannot establish what caused a video to perform well.
+
+The team should say which videos it could watch and hear. It can group timed observations of storytelling, color, movement and sound across distinct videos. Ask for an original concept using the learned method. A guide becomes a team skill only after review. Access to playback, exact counts, sound and private analytics depends on the available sources.
 
 ## Faster, lighter, and goals that finish
 

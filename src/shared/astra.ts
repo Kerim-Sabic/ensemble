@@ -7,6 +7,18 @@ export function selectedModel(models: ModelOption[] | undefined, value?: string 
 }
 
 export const supportsPersistent = (model?: ModelOption): boolean => !!model?.efforts?.includes('persistent')
+/** Only ordinary effort levels can be chosen automatically. Persistent is always explicit.
+ * Codex Ultra delegates outside Ensemble and isn't an Ensemble effort setting. */
+export function peakEffort(model?: ModelOption): string | undefined {
+  return ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'].find(e => model?.efforts?.includes(e))
+}
+
+export function effortAvailable(model: ModelOption | undefined, effort: string): boolean {
+  if (effort === 'ultra') return false
+  if (effort === 'persistent') return supportsPersistent(model)
+  return !model?.efforts?.length || model.efforts.includes(effort)
+}
+
 export const videoFile = (path: string): boolean => /\.(mp4|webm|mov|m4v|mkv|avi|wmv|mpeg|mpg)$/i.test(path)
 export const nativeClip = (path: string): boolean => /\.(mp4|webm)$/i.test(path)
 
@@ -15,7 +27,7 @@ export function videoModel(model?: ModelOption): boolean {
 }
 
 export function localVideoOnly(text: string): boolean {
-  return /\b(offline|private|confidential|local(?:ly)? only|only local(?:ly)?|no (?:cloud|uploads?|network)|(?:do not|don'?t|never|without) (?:send|upload|share|uploading|sending|sharing)|bez (?:slanja|uploada|interneta)|ne (?:šalji|salji|uploaduj)|lokalno|privatn\w*)\b/i.test(text.replaceAll('’', "'"))
+  return /\b(offline|private|confidential|local(?:ly)? only|only local(?:ly)?|no (?:cloud|uploads?|network|internet|online|web)|without (?:internet|network)|(?:do not|don't) go online|(?:do not|don'?t|never|without) (?:send|upload|share|uploading|sending|sharing)|bez (?:slanja|uploada|interneta)|ne (?:šalji|salji|uploaduj)|lokalno|privatn\w*)\b/i.test(text.replaceAll('’', "'"))
 }
 
 /** Approval is for this message, account and selected clips only. A restored draft
@@ -25,9 +37,9 @@ export function approvedVideos(files: Attachment[], text: string, accountId?: st
   return files.filter(f => f.nativeVideoFor === accountId && nativeClip(f.path))
 }
 
-export function videoContext(files: Attachment[], text: string, accountId?: string): string {
+export function videoContext(files: Attachment[], text: string, accountId?: string, channelStudy = false): string {
   const videos = files.filter(f => videoFile(f.path))
-  const guidance = filmDirection(text, !!videos.length)
+  const guidance = channelStudy ? '' : filmDirection(text, !!videos.length)
   const production = guidance ? '<film-direction>\n' + guidance + '\n</film-direction>\n\n' : ''
   if (!videos.length) return production
   const selected = approvedVideos(videos, text, accountId)

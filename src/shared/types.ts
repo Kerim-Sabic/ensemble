@@ -633,6 +633,8 @@ export type Item =
       checkpoint?: string
       /** Queued messages can appear before a preceding turn's closing row. */
       inputIds?: string[]
+      /** Effort sent to the provider, when explicit. */
+      requestedEffort?: string
       /** The model the reply ran on. */
       model?: string
       undone?: boolean
