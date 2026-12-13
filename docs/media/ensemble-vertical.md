@@ -19,4 +19,4 @@ The scripted launch demo is reframed for phones. The 14-second loop is silent. [
 - **00:10** A click changes the monthly equivalent from $12 to $10.
 - **00:12** “Try the demo without signing in.”
 
-[Next film · Astra 6.3, Max or Persistent?](astra-max-persistent.md) · [Production credits](README.md#production-credits)
+[Next film · Let Astra 6.3 lead](lead-setup.md) · [Production credits](README.md#production-credits)

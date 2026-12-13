@@ -23,6 +23,6 @@ A scripted team demo, sped up. Watch the yearly price change inside the reply. T
 
 These prices belong to the fictional Northwind calendar. The team and its replies are scripted. You can interact with the page in the real app. The sequence illustrates how a team works and makes no claim about live model speed or quality.
 
-[Still cover](hero-still.png) · [Explore the demo page source](../../src/main/providers/northwind.ts)
+[Set up Astra 6.3 · 18s](lead-setup.md) · [Try the prompt](../../README.md#try-the-films-demo) · [Still cover](hero-still.png) · [Explore the demo page source](../../src/main/providers/northwind.ts)
 
 [Next film · The switch, vertical cut](ensemble-vertical.md) · [Production credits](README.md#production-credits)

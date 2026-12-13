@@ -13,27 +13,44 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Kerim-Sabic/ensemble/releases/latest"><strong>Windows download</strong></a> ·
+  <a href="https://github.com/Kerim-Sabic/ensemble/releases/latest"><strong>Windows app</strong></a> ·
   <a href="docs/GUIDE.md#on-a-mac-new-lightly-tested">macOS</a> ·
   <a href="docs/GUIDE.md">Guide</a><br/>
-  <a href="docs/media/the-switch.md">Launch film · 30s</a> &nbsp; · &nbsp;
-  <a href="docs/media/ensemble-vertical.md">Vertical · 14s</a>
+  <a href="docs/media/the-switch.md">Launch · 30s</a> ·
+  <a href="https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/the-switch.mp4">With sound</a> ·
+  <a href="docs/media/ensemble-vertical.md">14s cut</a>
 </p>
 
 Ensemble is a free, open-source desktop app. Start with one supported Claude or ChatGPT account, or connect several. One agent can trace a bug while another writes a test. A third can check whether the fix actually works. You can open any teammate’s conversation as it happens.
 
 ## Try the film’s demo
 
-1. Install Ensemble and choose **Try the demo team** on the welcome screen. No sign-in or model allowance needed.
-2. In a new chat, press **Alt+U** on Windows to pin **Max**. Send this request.
+[Setup · 18s](docs/media/lead-setup.md) · [MP4 with sound](https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/lead-setup.mp4)
 
-   > `/gocrazy` Design a landing page for Northwind with a yearly price switch.
+<a href="docs/media/lead-setup.md">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/lead-banner.png" />
+    <img width="100%" src="docs/media/lead-banner.webp" alt="Let Astra 6.3 lead. Make lead changes to Leading on the ChatGPT account. Open the Windows setup walkthrough." />
+  </picture>
+</a>
 
-3. Open **Team → Network** to follow the work. Back in chat, switch **Monthly** to **Yearly** in the winning page. Try **Preview a week** and pick Friday.
+1. [Download the Windows installer](https://github.com/Kerim-Sabic/ensemble/releases/latest) and [check it](docs/GUIDE.md#check-a-download) before you run it. It has no verified Windows publisher yet.
+2. Choose **Try the demo team** on the welcome screen. Ensemble restarts with scripted agents. No sign-in or model allowance needed.
+3. Open **Team** at the **bottom left**. Choose **ChatGPT**, scroll to **Team lead** and select **Make lead**. When you see **Leading**, press <kbd>Esc</kbd>.
+4. Start a **New chat**. Click the model name beside the message box. It may still say **GPT-6.1-Sol**. Under **Astra 6.3**, choose **Persistent reasoning**.
+5. If you don’t see **Max · pinned**, press <kbd>Alt</kbd> + <kbd>U</kbd>. Check that **GPT-6.3-Astra · Persistent** is still beside it. Send this prompt.
 
-Northwind is fictional and the demo agents are scripted. You can try the controls yourself. Live results depend on your accounts, tools and brief.
+```text
+/gocrazy Design a landing
+page for Northwind with
+a yearly price switch.
+```
 
-[Explore the page’s source](src/main/providers/northwind.ts) · [Download the launch film with sound](https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/the-switch.mp4)
+Follow the handoffs in **Team → Network** at the top. In a narrow window, open the **Chat** menu first to find **Team**.
+
+Back in **Chat**, find **Version B, the winner**. Switch to **Yearly** to see the price drop from $12 to $10 a month. Try **Preview a week → Fri** to see what’s on the calendar.
+
+Northwind and its prices are fictional. The controls work in the demo. Live model choices and results depend on your accounts, tools and brief. [Explore the page’s source](src/main/providers/northwind.ts)
 
 ## Two quick walkthroughs
 
@@ -57,7 +74,7 @@ Northwind is fictional and the demo agents are scripted. You can try the control
 
 [Download the launch film](https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/the-switch.mp4), open it in **Studio** and choose **Analyze**. Select a measured cut to jump there, then draft a time-stamped note. Local analysis needs FFmpeg and FFprobe. Review the results by eye, especially fades and intentional pauses.
 
-[Studio walkthrough · 16s](docs/media/studio-review.md) · [All films and transcripts](docs/media/README.md)
+[Studio walkthrough · 16s](docs/media/studio-review.md) · [All six films and transcripts](docs/media/README.md)
 
 ## Bring a real project
 
@@ -71,7 +88,7 @@ For a reusable channel study, type `/learn` followed by the channel URL. Supply 
 
 ## Before you connect an account
 
-- **Windows 10 or 11, 64-bit.** The installer has no verified Windows publisher yet. [Check the download](docs/GUIDE.md#check-a-download). The macOS build has less testing and updates manually.
+- **Windows 10 or 11, 64-bit.** The [macOS build](docs/GUIDE.md#on-a-mac-new-lightly-tested) has less testing and updates manually.
 - **Live work uses your plan.** Messages and relevant files can go to your providers. Higher effort and bigger teams can use more allowance. [Costs](docs/GUIDE.md#what-it-costs) · [Data and permissions](docs/GUIDE.md#where-your-data-goes)
 - **Start in a folder you trust.** Review the permissions for file changes and connected services. Use **Direct** when you want one account to handle the turn.
 

@@ -48,7 +48,7 @@ Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent
 
 1. **[Download the installer](https://github.com/Kerim-Sabic/ensemble/releases/latest)** for Windows. It has no verified Windows publisher yet. [Check your download](#check-a-download) before you run it.
 2. **Try the demo team** for a scripted walkthrough with no account. For live work, sign in with a supported Claude or ChatGPT account. You can select accounts already on the computer. If Claude Code is missing, setup can install it.
-3. **Start a chat** in a project folder you trust. Open **Team** to follow the handoffs. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
+3. **Start a chat** in a project folder you trust. Open **Team → Network** at the top to follow the handoffs. In a narrow window, find **Team** in the **Chat** menu. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
 
 Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** or **Later**. Later hides the card for that version and leaves installation for when you quit.
 
@@ -140,15 +140,15 @@ For anything else (a small game, a simulation, a one-off tool) an agent writes a
 
 ## Claude, ChatGPT or both
 
-One account can lead and delegate. You can also mix Claude and ChatGPT accounts. Select **Make lead** for a ChatGPT account in **Accounts** to use Astra as the lead in new chats. In an existing chat, check which account is leading beside the message box. The model menu reflects what the chosen account offers.
+One account can lead and delegate. You can also mix Claude and ChatGPT accounts. To put ChatGPT in charge, open **Team** at the bottom left, select your ChatGPT account and scroll to **Team lead**. Choose **Make lead**, close the card and start a **New chat**. In an existing chat, check which account is leading beside the message box. The model menu reflects what the chosen account offers.
 
 **Design work with real images.** When the team has a ChatGPT account, design requests get an image agent of their own. It makes a moodboard of clearly different directions first, then the pictures and assets the builders need. The builders put them in place, and the judges see the screens with the real images.
 
 ### Using Astra
 
-[Watch the 16-second model menu walkthrough](media/astra-max-persistent.md)
+[Let Astra 6.3 lead · 18s](media/lead-setup.md) · [Max or Persistent? · 16s](media/astra-max-persistent.md)
 
-In a chat with a ChatGPT lead, open the model menu beside the message box. The **Max reasoning** and **Persistent reasoning** shortcuts target the featured Astra model. Check the model name shown on your account.
+In a chat with a ChatGPT lead, open the model menu beside the message box. The **Max reasoning** and **Persistent reasoning** shortcuts target the featured Astra model. In the Windows demo, open this menu even if it says Sol. Under **Astra 6.3**, select **Persistent reasoning** to match the [launch film](media/the-switch.md). Check the name beside your message again. It should read **GPT-6.3-Astra · Persistent**.
 
 | Your task | What to choose |
 |---|---|
@@ -310,7 +310,7 @@ No. You sign in with your Claude or ChatGPT plan, the same way you would in Clau
 <details>
 <summary><b>Can I try it without signing in to anything?</b></summary>
 
-Yes. On the first screen, choose **Try the demo team**: the app restarts with a scripted demo team, uses no account and no allowance, sends nothing anywhere, and says so in a bar at the top. **Sign in and use it for real** brings you back. It is also in the command palette and in Settings. The pictures marked "demo team" above were made with it.
+Yes. Choose **Try the demo team** on the first screen, in the command palette or in Settings. Ensemble restarts with scripted agents in a fresh temporary workspace. It uses no account or model allowance. Each demo starts clean, so save anything you want to keep before leaving. **Sign in and use it for real** brings you back. [Try the landing page from the film](../README.md#try-the-films-demo).
 </details>
 
 <details>

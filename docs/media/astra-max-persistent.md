@@ -9,7 +9,7 @@
   </picture>
 </p>
 
-A demo account shows both reasoning choices. Live options vary by account. The 16-second loop is silent. [Open the animation directly](astra-max-persistent.webp) if you see the still cover.
+If you see Main or a Claude model, [make ChatGPT the lead](lead-setup.md) and start a new chat. A demo account shows both reasoning choices. Live options vary by account. The 16-second loop is silent. [Open the animation directly](astra-max-persistent.webp) if you see the still cover.
 
 ## On screen
 
@@ -19,6 +19,6 @@ A demo account shows both reasoning choices. Live options vary by account. The 1
 - **00:11** Max mode controls teamwork separately. Press **Alt+U** on Windows to pin it.
 - **00:14** “Choose effort in the model menu.”
 
-[Choosing an effort](../GUIDE.md#using-astra)
+Both reasoning choices apply to that account across chats. [Choosing an effort](../GUIDE.md#using-astra)
 
 [Next film · Is it stuck?](run-details.md) · [Production credits](README.md#production-credits)
