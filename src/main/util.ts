@@ -30,6 +30,8 @@ export const saveIo = {
   renameAsync: async (from: string, to: string, current: () => boolean): Promise<void> => {
     if (current()) fs.renameSync(from, to)
   },
+  /** Brings a transcript's temp copy to the disk before its checksum is committed (a slow disk can be imitated here). */
+  syncData: (fh: fs.promises.FileHandle): Promise<void> => fh.sync(),
 }
 
 /** What the reader had to do to give back a whole state, newest last (at most 50). Shown loudly in the log as well. */
@@ -352,6 +354,8 @@ export class Saver {
   private urgent = false
   /** A save within a short time was asked for while another was on its way to disk. */
   private soonMs = 0
+  /** A save asked for now, to start once the code that asked for it has run to its end (see now()). */
+  private queued = false
 
   constructor(
     private file: string,
@@ -362,7 +366,7 @@ export class Saver {
   /** Something changed; save it soon. */
   touch(): void {
     this.dirty = true
-    if (this.writing || this.timer) return
+    if (this.writing || this.timer || this.queued) return
     const wait = Math.max(0, this.last + this.gapMs - Date.now())
     this.dueAt = Date.now() + wait
     this.timer = setTimeout(() => {
@@ -377,6 +381,7 @@ export class Saver {
    */
   soon(ms: number): void {
     this.dirty = true
+    if (this.queued) return
     if (this.writing) {
       this.soonMs = this.soonMs ? Math.min(this.soonMs, ms) : ms
       return
@@ -396,14 +401,31 @@ export class Saver {
 
   private dueAt = 0
 
-  /** A good moment to be up to date on disk (a reply just ended): save now. */
+  /**
+   * A good moment to be up to date on disk (a reply just ended, the person's message, a goal set): save now.
+   *
+   * The write starts once the code that asked for it has run to its end (a microtask, before any timer
+   * or disk event), so every change made in the same step goes to disk in one write. A message that sets
+   * a goal adds the person's row and the goal's row in one call: starting at the first would put the
+   * goal's row behind a whole second write (two syncs, a checksum and a swap later), past the moment
+   * the step was over. Nothing waits on a timer and nothing is written per change.
+   */
   now(): void {
     this.dirty = true
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     // A save already on its way holds the older state: this one follows it straight away, not after the gap.
-    if (this.writing) this.urgent = true
-    else void this.write()
+    if (this.writing) {
+      this.urgent = true
+      return
+    }
+    if (this.queued) return
+    this.queued = true
+    queueMicrotask(() => {
+      this.queued = false
+      if (this.writing) this.urgent = true
+      else void this.write()
+    })
   }
 
   private async write(): Promise<void> {
@@ -419,7 +441,7 @@ export class Saver {
       const fh = await fs.promises.open(tmp, 'w')
       try {
         await fh.writeFile(json)
-        await fh.sync()
+        await saveIo.syncData(fh)
       } finally {
         await fh.close()
       }
@@ -470,6 +492,7 @@ export class Saver {
   flushSync(): void {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    // A save queued by now() finds nothing left to write once this one is done.
     if (!this.dirty && !this.writing) return
     this.dirty = false
     this.epoch++
