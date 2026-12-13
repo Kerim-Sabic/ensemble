@@ -1283,6 +1283,7 @@ export interface EnsembleApi extends OperatorBridge {
   makeFirstFolder(): Promise<string>
   fileDiff(id: string, path: string): Promise<string>
   previewDeliverable(id: string, path: string): Promise<FilePreview>
+  saveDeliverableCopy(id: string, folder: string, name: string, text: string): Promise<string | null>
   videoCapability(accountId: string): Promise<'ready' | 'unavailable' | 'unknown'>
   /** Puts files back to how they were before a reply. `apply: false` only previews. */
   rewind(chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string): Promise<RewindPreview>

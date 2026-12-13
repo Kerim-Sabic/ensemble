@@ -17,6 +17,7 @@ import load from './load'
 import history57 from './history57'
 import project57 from './project57'
 import deliver57 from './deliver57'
+import workspace62 from './workspace62'
 import astra57 from './astra57'
 import videoAccounts from './video-accounts'
 import connectorScope from './connector-scope'
@@ -92,6 +93,7 @@ export const CHECKS: [string, Checks][] = [
   ['time machine and restore confirmation', history57],
   ['project memory freshness and recall', project57],
   ['deliverables and offline previews', deliver57],
+  ['project workspace copies, feedback and resume', workspace62],
   ['Astra native effort and video attachments', astra57],
   ['Video attachments across multiple accounts', videoAccounts],
   ['Connector changes across multiple accounts', connectorScope],

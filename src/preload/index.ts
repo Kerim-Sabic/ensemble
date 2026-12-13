@@ -81,6 +81,7 @@ const METHODS = [
   'makeFirstFolder',
   'fileDiff',
   'previewDeliverable',
+  'saveDeliverableCopy',
   'videoCapability',
   'rewind',
   'listImages',

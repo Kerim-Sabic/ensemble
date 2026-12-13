@@ -11,6 +11,7 @@ import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
 import { projectSignals } from './project-signals'
 import { saveFilmProject } from './film-project'
+import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
 import { scanFilm } from './film-scan'
 import { spendOptions } from './spend'
@@ -585,6 +586,17 @@ function registerIpc(): void {
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
     previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),
+    saveDeliverableCopy: (id: string, folder: string, name: string, text: string) => savePreviewCopy(name, text, async (filename, ext) => {
+      if (!win) return null
+      const cwd = hub.chats.get(id)?.cwd
+      const r = await dialog.showSaveDialog(win, {
+        title: 'Save a new copy',
+        defaultPath: path.join(cwd && cwd === folder ? cwd : app.getPath('documents'), filename),
+        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+        buttonLabel: 'Save copy',
+      })
+      return r.canceled ? null : r.filePath ?? null
+    }),
     videoCapability: (id: string) => hub.videoCapability(id),
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
@@ -734,8 +746,8 @@ function registerIpc(): void {
   }
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
-    if (['scanFilm', 'cancelFilmScan', 'saveFilmProject'].includes(method) &&
-        (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Open Studio in the main window.')
+    if (['scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
+        (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
     if (!fn) throw new Error(`Unknown method ${method}`)
     return await fn(...(args as never[]))

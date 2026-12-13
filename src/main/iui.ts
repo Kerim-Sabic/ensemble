@@ -51,6 +51,15 @@ const PRELUDE = `(() => {
     get dark() { return document.documentElement.dataset.theme === 'dark' },
   };
   Object.defineProperty(window, 'ensemble', { value: Object.freeze(api), writable: false, configurable: false });
+  // Only a file preview asks for scroll coordinates. No page text crosses the boundary.
+  let tracking = false;
+  const offset = () => post({ kind: 'offset', left: Math.round(scrollX), top: Math.round(scrollY) });
+  addEventListener('message', e => {
+    if (e.source !== parent || e.data?.__iui !== 1 || e.data.kind !== 'previewScroll') return;
+    if (!tracking) { tracking = true; addEventListener('scroll', offset, { passive: true }) }
+    if (Number.isFinite(e.data.dy)) scrollBy(0, e.data.dy);
+    offset();
+  });
   // The app's colours live in the first style of the page, so a page's own variables of the same
   // name (--bg, --ink are common) still win. A change of theme rewrites that style, nothing else.
   window.addEventListener('message', (e) => {

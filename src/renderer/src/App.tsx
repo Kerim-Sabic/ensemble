@@ -100,6 +100,8 @@ export function App() {
       if (!mod || e.altKey) return
       const s = useStore.getState()
       const k = e.key.toLowerCase()
+      // The preview may have unsaved edits. Don't replace it via global navigation.
+      if (s.modal?.kind === 'preview') return
       if (k === 'k') {
         e.preventDefault()
         s.setModal(s.modal?.kind === 'palette' ? null : { kind: 'palette' })

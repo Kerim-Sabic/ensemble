@@ -3,6 +3,22 @@ import path from 'node:path'
 import { APP_LIMITS } from '@shared/iui'
 import type { FilePreview } from '@shared/types'
 
+/** The renderer only suggests a filename. Only the native picker supplies the destination. */
+export async function savePreviewCopy(name: string, text: string, choose: (suggestion: string, ext: string) => Promise<string | null>) {
+  const ext = typeof name === 'string' && name.match(/\.(html?|md|markdown|txt)$/i)?.[1]?.toLowerCase()
+  if (!ext || typeof text !== 'string' || !text.trim() || text.includes('\0') || Buffer.byteLength(text) > APP_LIMITS.html)
+    throw new Error('Choose a supported document with up to 300 KB of text.')
+  const stem = path.win32.basename(name).slice(0, -ext.length - 1).replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 90)
+  const target = await choose((stem || 'Document') + ' - copy.' + ext, ext)
+  if (!target) return null
+  if (!path.isAbsolute(target) || path.extname(target).toLowerCase() !== '.' + ext ||
+    /[:\0]/.test(target.slice(path.parse(target).root.length)) || /^\\\\/.test(target))
+    throw new Error('Choose a local file with the same extension.')
+  // Refuse even a confirmed overwrite, including links. The original may have changed since opening.
+  await fs.writeFile(target, text, { flag: 'wx', mode: 0o600 })
+  return target
+}
+
 /** Read a bounded local text file. Only the app frame may run HTML. */
 export async function previewFile(folder: string, relative: string): Promise<FilePreview> {
   const denied = { error: 'Choose a page or text document inside this project.' }
