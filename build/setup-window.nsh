@@ -111,11 +111,14 @@ Function EnsembleWindow
   !insertmacro place $5 186 38 68 68
   !insertmacro label "Ensemble" 119 41 21 600 1E2027 F2F3F5
   # Leave room for two lines in longer translations.
-  !insertmacro label "$(installing)" 162 40 10 400 555762 B9BDC9
-  !insertmacro label "Version ${VERSION}" 232 27 9 400 636570 9CA3AF
+  !insertmacro label "$(installing)" 160 46 11 400 4A4C57 C9CDD8
+  !insertmacro label "Version ${VERSION}" 231 28 10 400 5A5C67 A9AFBC
+  # The labels above belong to the installer's working thread, which cannot answer a screen reader while it extracts.
+  # The stock status label (behind them, on the window's own thread) can: it names the product, version and status.
+  SendMessage $9 ${WM_SETTEXT} 0 "STR:Ensemble ${VERSION}: $(installing)"
   # The stock plugin owns the progress position. Do not simulate a percentage.
-  !insertmacro place $ensPanel 68 207 304 5
-  !insertmacro place $ensTrack -2 -2 308 9
+  !insertmacro place $ensPanel 68 206 304 8
+  !insertmacro place $ensTrack -2 -2 308 12
   System::Call 'uxtheme::SetWindowTheme(p $ensTrack,w "",w "")'
   # Win32 COLORREF is BGR. Use violet on porcelain, mint on obsidian.
   ${If} $ensLight == 1
@@ -123,7 +126,7 @@ Function EnsembleWindow
     SendMessage $ensTrack 0x2001 0 0xEAE6E4
   ${Else}
     SendMessage $ensTrack 0x409 0 0xB9D42A
-    SendMessage $ensTrack 0x2001 0 0x302821
+    SendMessage $ensTrack 0x2001 0 0x453B30
   ${EndIf}
   SendMessage $HWNDPARENT 11 1 0
   System::Call 'user32::RedrawWindow(p $HWNDPARENT,p 0,p 0,i 0x185)'
