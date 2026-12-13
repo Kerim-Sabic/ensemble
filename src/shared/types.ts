@@ -462,6 +462,9 @@ export interface LoopInput {
 
 export type AgentPhase = 'idle' | 'starting' | 'thinking' | 'responding' | 'tool' | 'waiting' | 'error'
 
+/** Timestamps are local receipt times. A tool heartbeat is kept separate from actual output. */
+export type RunSignal = 'connected' | 'accepted' | 'thinking' | 'writing' | 'tool' | 'tool-end' | 'image' | 'status'
+
 export interface AgentState {
   chatId: string
   accountId: string
@@ -472,6 +475,15 @@ export interface AgentState {
   taskId?: string | null
   model?: string
   turnStartedAt?: number
+  /** Transient. Never written to the transcript or sent to a provider. */
+  runId?: string
+  requestedModel?: string
+  requestedEffort?: string
+  lastSignalAt?: number
+  signalKind?: RunSignal
+  toolHeartbeatAt?: number
+  resumedAt?: number
+  pendingItemId?: string
   error?: string
   /** How full the agent's working memory is, in tokens. */
   context?: { used: number; max: number }
@@ -1176,6 +1188,8 @@ export interface EnsembleApi extends OperatorBridge {
 
   createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Promise<Chat>
   openChat(id: string): Promise<ChatSnapshot>
+  /** Read only the current local run. Does not create a session or contact an account. */
+  checkActivity(chatId: string, accountId: string): Promise<AgentState | null>
   updateChat(id: string, patch: Partial<Pick<Chat, 'title' | 'cwd' | 'permission' | 'pinned' | 'folderId'>>): Promise<Chat>
   deleteChat(id: string): Promise<void>
 

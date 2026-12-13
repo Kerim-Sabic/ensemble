@@ -32,6 +32,8 @@ export interface PermissionAsk {
 export type RuntimeEvent =
   | { type: 'session'; sessionId: string; model?: string }
   | { type: 'status'; text: string }
+  | { type: 'progress'; kind: 'accepted' | 'thinking' | 'writing' | 'tool' }
+  | { type: 'tool-heartbeat'; id: string }
   | { type: 'text-start'; id: string }
   | { type: 'text-delta'; id: string; text: string }
   | { type: 'text-end'; id: string; text: string }

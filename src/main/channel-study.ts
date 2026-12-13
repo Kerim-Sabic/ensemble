@@ -101,19 +101,22 @@ function annotatedComparisons(r: Ranked, annotated: Set<string>, patterns: Map<s
     const peer = typical[0]
     const caveats: string[] = []
     if (typical.length === 1) caveats.push('one-annotated-peer')
-    const total = tagList(patterns, s.id).length, other = tagList(patterns, peer.id).length
-    if (!total || !other) return []
+    const hitTags = tagList(patterns, s.id), peerTags = tagList(patterns, peer.id)
+    if (!hitTags.length || !peerTags.length) return []
     return [{
       format: group.format, id: s.id, compare: peer.id, reasons,
       breakoutRank: breakoutRank.get(s.id) ?? null, reachRank: reach.get(s.id) ?? null,
       views: s.views, peerViews: peer.views, medianViews: s.median, multiple: +s.multiple.toFixed(2),
       peerMultiple: +(peer.views / s.median).toFixed(2), days: s.days, windowPeers: s.peers, annotatedTypicalPeers: typical.length,
-      ...contrast(tagList(patterns, s.id), tagList(patterns, peer.id)), caveats,
+      ...contrast(hitTags, peerTags), caveats,
     }]
   })
   const isBreakout = (c: { reasons: string[] }) => c.reasons.includes('breakout')
   const first = found.filter(isBreakout), rest = found.filter(c => !isBreakout(c)).sort((a, b) => b.views - a.views || a.id.localeCompare(b.id))
   const shown = [...first.slice(0, CAP_BREAKOUT), ...rest.slice(0, CAP_REACH)]
+  const peers = new Map<string, number>()
+  for (const pair of shown) peers.set(pair.compare, (peers.get(pair.compare) || 0) + 1)
+  for (const pair of shown) if ((peers.get(pair.compare) || 0) > 1) pair.caveats.push('reused-peer')
   const breakouts = scores.filter(s => s.multiple >= 2)
   const unannotated = breakouts.filter(s => !annotated.has(s.id))
   return {
@@ -122,7 +125,7 @@ function annotatedComparisons(r: Ranked, annotated: Set<string>, patterns: Map<s
       format: group.format, uploads: rows.length, annotated: rows.filter(u => annotated.has(u.id)).length,
       scored: scores.length, breakouts: breakouts.length, annotatedBreakouts: breakouts.length - unannotated.length,
       unannotatedBreakouts: unannotated.length, unannotatedBreakoutIds: unannotated.slice(0, 5).map(s => s.id),
-      annotatedWithoutTypicalAnnotatedPeer: noPeer, compared: shown.length, notShown: found.length - shown.length,
+      annotatedWithoutTypicalAnnotatedPeer: noPeer, compared: shown.length, distinctPeers: peers.size, notShown: found.length - shown.length,
     },
   }
 }
@@ -186,7 +189,7 @@ export function channelReport(raw: unknown) {
     observed, groups, comparisons,
     annotatedComparisons: studies.flatMap(s => s.shown),
     comparisonCoverage: studies.map(s => s.coverage),
-    comparisonMethod: 'Baselines use every upload of the format in the age range, annotated or not. Reasons: breakout (2× or more the range median), top-reach (among the format\'s five most viewed, at least 1.5× the range median) and annotated-reach-leader (among the three most viewed annotated uploads that are at least 1.5× but under 2× the range median); an upload can carry several. Only annotated uploads are compared, each with the annotated same-range peer closest to the range median that has fewer views and between half and one and a half times the median. Up to ' + CAP_BREAKOUT + ' breakouts and ' + CAP_REACH + ' other leaders per format are shown; comparisonCoverage gives the counts, notShown counts the rest, and unannotatedBreakoutIds lists the strongest breakouts that still lack annotations. Tags are observations only; a missing tag is unknown.',
+    comparisonMethod: 'Baselines use every upload of the format in the age range, annotated or not. Reasons: breakout (2× or more the range median), top-reach (among the format\'s five most viewed, at least 1.5× the range median) and annotated-reach-leader (among the three most viewed annotated uploads that are at least 1.5× but under 2× the range median); an upload can carry several. Only annotated uploads are compared, each with the annotated same-range peer closest to the range median that has fewer views and between half and one and a half times the median. Up to ' + CAP_BREAKOUT + ' breakouts and ' + CAP_REACH + ' other leaders per format are shown; comparisonCoverage gives the counts, notShown counts the rest, and unannotatedBreakoutIds lists the strongest breakouts that still lack annotations. A reused-peer flag means several hits share one comparison video. Count distinctPeers before generalizing. Tags are observations only. A missing tag is unknown.',
     method: 'Within the supplied sample only. Breakout means at least 2× the median views of 4+ other same-format uploads aged within a factor of 1.5, all at least 3 days old. Compare is a middle peer. Missing peers or zero median means unscored. No causal or retention claim.',
     annotatedUploads: new Set(cues.map(c => c.id)).size,
     recurring: repeats.slice(0, 20).map(([key, examples]) => ({

@@ -40,10 +40,10 @@ export default async function channel64(c: Ctx) {
   same('both modern breakouts and the leader are compared', shown.map(s => s.id), [hit1.id, hit2.id, lead.id])
   same('ranking reasons are told apart', shown.map(s => s.reasons), [['breakout'], ['breakout'], ['annotated-reach-leader']])
   same('their breakout and reach places are the real ones', shown.map(s => [s.breakoutRank, s.reachRank]), [[6, null], [7, null], [null, null]])
-  // The right peer, worked out here without the code under test: annotated, fewer views, under 2x the median, nearest the median.
+  // The right peer, worked out here without the code under test: annotated, fewer views, within 0.5–1.5x the median, nearest the median.
   const best = (hit: Row) => {
     const median = shown.find(s => s.id === hit.id)!.medianViews
-    return modern.filter(p => p.id !== hit.id && p.views < hit.views && p.views / median < 2)
+    return modern.filter(p => p.id !== hit.id && p.views < hit.views && p.views / median >= 0.5 && p.views / median <= 1.5)
       .sort((a, b) => Math.abs(a.views - median) - Math.abs(b.views - median) || a.id.localeCompare(b.id))[0]
   }
   same('each is set against the typical annotated peer, not the old middle peer or a breakout', shown.map(s => s.compare), [best(hit1).id, best(hit2).id, best(lead).id])
@@ -53,7 +53,7 @@ export default async function channel64(c: Ctx) {
   same('a leader with a different technique is told so', [shown[2].shared, shown[2].taggedOnlyOnHit], [['short/story/cold-open'], ['short/ending/callback']])
   same('the counts say what was and was not compared', report.comparisonCoverage, [{
     format: 'short', uploads: 46, annotated: 33, scored: 46, breakouts: 7, annotatedBreakouts: 2, unannotatedBreakouts: 5,
-    unannotatedBreakoutIds: old.slice(0, 5).map(o => o.id), annotatedWithoutTypicalAnnotatedPeer: 0, compared: 3, notShown: 0,
+    unannotatedBreakoutIds: old.slice(0, 5).map(o => o.id), annotatedWithoutTypicalAnnotatedPeer: 0, compared: 3, distinctPeers: 1, notShown: 0,
   }])
 
   // ───────────── baselines never drop ordinary or unannotated videos ─────────────
@@ -70,6 +70,8 @@ export default async function channel64(c: Ctx) {
   same('a far-below-typical annotated upload is not a typical peer', channelReport({ observed, uploads: [...old, ...faint], cues: notes([faint[3], faint[20]]) }).annotatedComparisons, [])
   const onePeer = channelReport({ observed, uploads, cues: notes([hit1, ordinaryOnly[0]]) })
   same('a single annotated peer is flagged', onePeer.annotatedComparisons.map(s => [s.id, s.annotatedTypicalPeers, s.caveats]), [[hit1.id, 1, ['one-annotated-peer']]])
+  check('the three hits sharing a peer are flagged', shown.every(s => s.caveats.includes('reused-peer')))
+  same('the number of distinct peers is zero when no comparison exists', peerless.comparisonCoverage[0].distinctPeers, 0)
   check('the study works in any upload order', JSON.stringify(channelReport({ observed, uploads: [...uploads].reverse(), cues: full })) === JSON.stringify(report))
 
   // ───────────── a bounded list; the rest is counted ─────────────

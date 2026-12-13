@@ -1175,6 +1175,12 @@ export class Hub implements SessionHost {
     return chat
   }
 
+  checkActivity(chatId: string, accountId: string): AgentState | null {
+    const session = this.sessions.get(`${chatId}:${accountId}`)
+    if (!session?.busy || !session.state.runId || session.state.chatId !== chatId || session.state.accountId !== accountId) return null
+    return { ...session.state }
+  }
+
   openChat(id: string): ChatSnapshot {
     const chat = this.need(id)
     const items: Record<string, Item[]> = {}
@@ -1816,7 +1822,11 @@ export class Hub implements SessionHost {
     const requested = run?.effort ?? account.effort ?? reviewEffort ?? boost?.effort ?? smart?.effort
     const unsupported = !!requested && !effortAvailable(effective, requested)
     if (unsupported) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: (requested === 'persistent' ? 'Persistent' : 'The selected effort') + ' is unavailable on the chosen model. Using its default effort for this reply.' })
-    session.inform({ modelWhy: run?.why ?? boost?.why ?? smart?.why })
+    session.inform({
+      modelWhy: run?.why ?? boost?.why ?? smart?.why,
+      requestedModel: model || effective?.value,
+      requestedEffort: unsupported ? undefined : requested,
+    })
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account

@@ -192,7 +192,10 @@ export class AgentSession implements RuntimeHost {
   private idleTimer: NodeJS.Timeout | null = null
   private readonly restoreGuard = new RestoreGuard()
   private restoring = false
-  private openAsks = new Set<string>()
+  private openAsks = new Map<string, { itemId: string; activity: string }>()
+  private underAsk?: Pick<AgentState, 'phase' | 'activity'>
+  private liveTools = new Map<string, { activity: string; heartbeat?: number }>()
+  private signalTimer?: NodeJS.Timeout
   /** Media already put on show, by path and when it was written, so a file is shown once per version. */
   private shown = new Set<string>()
   /** What those files hold, so one picture saved in two places (the generator's folder and the project) is shown once. */
@@ -367,8 +370,39 @@ export class AgentSession implements RuntimeHost {
   }
 
   private setState(patch: Partial<AgentState>): void {
+    clearTimeout(this.signalTimer)
+    this.signalTimer = undefined
+    // A stream or a second request must never cover up an unanswered prompt.
+    if (this.underAsk) Object.assign(this.state, this.underAsk)
     Object.assign(this.state, patch, { queued: this.queue.length, taskId: this.current?.taskId ?? null })
+    const first = this.openAsks.values().next().value
+    this.underAsk = first ? { phase: this.state.phase, activity: this.state.activity } : undefined
+    this.state.pendingItemId = first?.itemId
+    if (first) Object.assign(this.state, { phase: 'waiting', activity: first.activity })
     this.host.emit({ type: 'agent', state: { ...this.state } })
+  }
+
+  /** Record actual provider activity as it arrives. Coalesce only the IPC, never the clock.
+   * The timer publishes pending samples once. An idle stream cannot keep it ticking. */
+  private signal(kind: AgentState['signalKind'], heartbeat?: number): void {
+    if (!this.current || this.ended) return
+    if (kind) {
+      this.state.lastSignalAt = Date.now()
+      this.state.signalKind = kind
+    } else {
+      this.state.toolHeartbeatAt = heartbeat
+    }
+    this.signalTimer ??= setTimeout(() => this.setState({}), 900)
+  }
+
+  private toolDone(id: string): void {
+    this.liveTools.delete(id)
+    const remaining = [...this.liveTools.values()]
+    const latest = remaining.at(-1)
+    const toolHeartbeatAt = Math.max(0, ...remaining.map(t => t.heartbeat || 0)) || undefined
+    this.setState(latest
+      ? { phase: 'tool', activity: latest.activity, toolHeartbeatAt }
+      : { phase: 'thinking', activity: 'Thinking', toolHeartbeatAt: undefined })
   }
 
   // ----- turns -----
@@ -448,7 +482,8 @@ export class AgentSession implements RuntimeHost {
     this.loops.reset(this.host.taskLimits?.())
     this.haltWhy = null
     if (this.idleTimer) clearTimeout(this.idleTimer)
-    this.setState({ phase: 'thinking', activity: 'Thinking', turnStartedAt: Date.now(), error: undefined, suggestion: undefined, steps: 0 })
+    this.setState({ phase: 'starting', activity: 'Starting', turnStartedAt: Date.now(), runId: uid('run'),
+      error: undefined, suggestion: undefined, steps: 0 })
     this.host.onTurnStart(this, next)
     const project = next.project
     if (project && next.kind === 'user' && !this.jsonOnly && !this.direct) {
@@ -492,7 +527,7 @@ export class AgentSession implements RuntimeHost {
         this.runtime = null
       }
       if (!this.runtime) {
-        this.setState({ phase: 'starting', activity: 'Waking up' })
+        this.setState({ phase: 'starting', activity: 'Waking up', model: undefined, requestedModel: undefined, requestedEffort: undefined })
         this.runtime = this.host.buildRuntime(this, next.run)
         this.spec = spec
         this.builtAt = this.chat.permission
@@ -533,8 +568,8 @@ export class AgentSession implements RuntimeHost {
   }
 
   /** Something about this agent that the hub worked out, such as why it runs the model it runs. */
-  inform(patch: Pick<AgentState, 'modelWhy'>): void {
-    if (this.state.modelWhy !== patch.modelWhy) this.setState(patch)
+  inform(patch: Pick<AgentState, 'modelWhy' | 'requestedModel' | 'requestedEffort'>): void {
+    this.setState(patch)
   }
 
   /**
@@ -571,7 +606,7 @@ export class AgentSession implements RuntimeHost {
       p.onDone?.({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
     }
     this.setState({})
-    for (const id of [...this.openAsks]) this.host.dropAsk(id)
+    for (const id of [...this.openAsks.keys()]) this.host.dropAsk(id)
     if (this.preparing) this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
     else if (this.current && this.runtime) await this.runtime.interrupt()
   }
@@ -652,6 +687,8 @@ export class AgentSession implements RuntimeHost {
   }
 
   dispose(): void {
+    clearTimeout(this.signalTimer)
+    this.signalTimer = undefined
     this.abandonPreparation()
     this.flush()
     if (this.idleTimer) clearTimeout(this.idleTimer)
@@ -670,7 +707,7 @@ export class AgentSession implements RuntimeHost {
     this.ended = true
     const queue = this.queue
     this.queue = []
-    for (const id of [...this.openAsks]) this.host.dropAsk(id)
+    for (const id of [...this.openAsks.keys()]) this.host.dropAsk(id)
     // The process goes first, so nothing it says afterwards lands on a settled turn.
     this.runtime?.dispose()
     this.runtime = null
@@ -687,40 +724,67 @@ export class AgentSession implements RuntimeHost {
 
   emit(ev: RuntimeEvent): void {
     switch (ev.type) {
+      case 'tool-heartbeat': {
+        const tool = this.liveTools.get(ev.id)
+        if (tool && this.current) {
+          tool.heartbeat = Date.now()
+          this.signal(undefined, tool.heartbeat)
+        }
+        return
+      }
+      case 'progress': {
+        if (!this.current || this.ended) return
+        const first = !this.state.lastSignalAt
+        this.signal(ev.kind)
+        if (ev.kind === 'tool' || (this.liveTools.size && ev.kind === 'accepted')) return
+        const phase = ev.kind === 'writing' ? 'responding' : 'thinking'
+        const activity = ev.kind === 'writing' ? 'Writing' : ev.kind === 'accepted' ? 'Working' : 'Thinking'
+        const previous = this.underAsk || this.state
+        if (first || previous.phase !== phase || previous.activity !== activity) this.setState({ phase, activity })
+        return
+      }
       case 'session':
+        this.signal('connected')
         this.host.onSessionId(this, ev.sessionId)
         if (ev.model) this.setState({ model: ev.model })
         return
 
       case 'status':
+        this.signal('status')
         this.setState({ activity: ev.text })
         return
 
       case 'text-start':
+        this.signal('writing')
         this.add({ id: ev.id, kind: 'assistant', ts: Date.now(), text: '', streaming: true })
         this.setState({ phase: 'responding', activity: 'Writing' })
         return
 
       case 'text-delta':
+        if (ev.text) this.signal('writing')
         this.delta(ev.id, ev.text)
         return
 
       case 'text-end':
+        this.signal('writing')
         this.flushDeltas()
         this.patch(ev.id, { text: ev.text, streaming: false })
         return
 
       case 'thinking-start':
+        this.signal('thinking')
         this.started.set(ev.id, Date.now())
         this.add({ id: ev.id, kind: 'thinking', ts: Date.now(), text: '', streaming: true })
         this.setState({ phase: 'thinking', activity: 'Thinking' })
         return
 
       case 'thinking-delta':
+        if (ev.text) this.signal('thinking')
         this.delta(ev.id, ev.text)
         return
 
       case 'thinking-end': {
+        this.signal('thinking')
         this.flushDeltas()
         const t0 = this.started.get(ev.id)
         const patch: Record<string, unknown> = { streaming: false }
@@ -731,6 +795,9 @@ export class AgentSession implements RuntimeHost {
       }
 
       case 'tool-start': {
+        this.signal('tool')
+        if (!ev.parentId || HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name))
+          this.liveTools.set(ev.id, { activity: toolLine(ev.name, ev.input) })
         // These show up as their own cards (a handoff, a step on a screen), not as a tool row.
         if (HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name)) {
           this.hidden.add(ev.id)
@@ -744,17 +811,24 @@ export class AgentSession implements RuntimeHost {
       }
 
       case 'tool-input': {
+        this.signal('tool')
         if (this.hidden.has(ev.id)) return
         const it = this.byId.get(ev.id)
         if (it?.kind !== 'tool') return
         this.patch(ev.id, { input: trimInput(ev.input) })
-        if (!it.parentId && it.status === 'running') this.setState({ activity: toolLine(it.name, ev.input) })
+        if (!it.parentId && it.status === 'running') {
+          const activity = toolLine(it.name, ev.input)
+          const tool = this.liveTools.get(ev.id)
+          if (tool) tool.activity = activity
+          if ((this.underAsk || this.state).activity !== activity) this.setState({ phase: 'tool', activity })
+        }
         return
       }
 
       case 'tool-end': {
+        this.signal('tool-end')
         if (this.hidden.delete(ev.id)) {
-          this.setState({ phase: 'thinking', activity: 'Thinking' })
+          this.toolDone(ev.id)
           return
         }
         const t0 = this.started.get(ev.id)
@@ -762,7 +836,7 @@ export class AgentSession implements RuntimeHost {
         const it = this.byId.get(ev.id)
         this.patch(ev.id, { status: ev.isError ? 'error' : 'done', output: ev.output, durationMs: t0 ? Date.now() - t0 : undefined })
         if (!ev.isError && it?.kind === 'tool') this.showMade(it.name, it.input, ev.output)
-        if (it?.kind === 'tool' && !it.parentId) this.setState({ phase: 'thinking', activity: 'Thinking' })
+        if (it?.kind === 'tool' && !it.parentId) this.toolDone(ev.id)
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
         if (it?.kind === 'tool' && this.current && !this.haltWhy) {
           const why = this.loops.record(it.name, it.input, ev.isError) || this.host.overLimit?.(this, this.current) || null
@@ -772,6 +846,7 @@ export class AgentSession implements RuntimeHost {
       }
 
       case 'image':
+        this.signal('image')
         if (this.fresh(ev.path)) this.add({ id: uid('i'), kind: 'image', ts: Date.now(), path: ev.path })
         return
 
@@ -808,8 +883,9 @@ export class AgentSession implements RuntimeHost {
             return !blank
           })
         }
-        for (const id of [...this.openAsks]) this.host.dropAsk(id)
+        for (const id of [...this.openAsks.keys()]) this.host.dropAsk(id)
         this.hidden.clear()
+        this.liveTools.clear()
         this.started.clear()
         // A failure the app is about to put right by itself is told as what it is doing about it.
         const retry = ev.status === 'error' && pending ? this.host.retryNote(this, pending, ev) : null
@@ -839,6 +915,11 @@ export class AgentSession implements RuntimeHost {
           phase: failed ? 'error' : 'idle',
           activity: undefined,
           turnStartedAt: undefined,
+          runId: undefined,
+          lastSignalAt: undefined,
+          signalKind: undefined,
+          toolHeartbeatAt: undefined,
+          resumedAt: undefined,
           steps: undefined,
           error: failed ? this.explain(ev) : undefined,
         })
@@ -951,15 +1032,14 @@ export class AgentSession implements RuntimeHost {
       canRemember: ask.canRemember,
       status: 'pending',
     })
-    const before = { phase: this.state.phase, activity: this.state.activity }
-    this.setState({ phase: 'waiting', activity: 'Waiting for your OK' })
+    this.openAsks.set(requestId, { itemId, activity: 'Waiting for your OK' })
+    this.setState({})
     this.host.onAttention(this, `${this.account.name} needs your OK`)
-    this.openAsks.add(requestId)
     return new Promise((resolve) => {
       const done = (r: { decision: PermissionDecision; note?: string }, status: string): void => {
         if (!this.openAsks.delete(requestId)) return
         this.patch(itemId, { status })
-        if (this.current) this.setState(before)
+        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
         resolve(r)
       }
       this.host.registerAsk(requestId, {
@@ -981,15 +1061,14 @@ export class AgentSession implements RuntimeHost {
     const requestId = uid('p')
     const itemId = uid('q')
     this.add({ id: itemId, kind: 'signin', ts: Date.now(), requestId, site, url, why: why || undefined, status: 'pending' })
-    const before = { phase: this.state.phase, activity: this.state.activity }
-    this.setState({ phase: 'waiting', activity: `Waiting for you to sign in to ${site}` })
+    this.openAsks.set(requestId, { itemId, activity: `Waiting for you to sign in to ${site}` })
+    this.setState({})
     this.host.onAttention(this, `${this.account.name} needs you to sign in to ${site}`)
-    this.openAsks.add(requestId)
     return new Promise((resolve) => {
       const done = (ok: boolean, status: 'done' | 'skipped' | 'expired'): void => {
         if (!this.openAsks.delete(requestId)) return
         this.patch(itemId, { status })
-        if (this.current) this.setState(before)
+        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
         resolve(ok)
       }
       this.host.registerAsk(requestId, {
@@ -1006,15 +1085,14 @@ export class AgentSession implements RuntimeHost {
     const requestId = uid('p')
     const itemId = uid('q')
     this.add({ id: itemId, kind: 'question', ts: Date.now(), requestId, questions, status: 'pending' })
-    const before = { phase: this.state.phase, activity: this.state.activity }
-    this.setState({ phase: 'waiting', activity: 'Waiting for your answer' })
+    this.openAsks.set(requestId, { itemId, activity: 'Waiting for your answer' })
+    this.setState({})
     this.host.onAttention(this, `${this.account.name} has a question`)
-    this.openAsks.add(requestId)
     return new Promise((resolve) => {
       const done = (answers: Record<string, string> | null, status: string): void => {
         if (!this.openAsks.delete(requestId)) return
         this.patch(itemId, answers ? { status, answers } : { status })
-        if (this.current) this.setState(before)
+        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
         resolve(answers)
       }
       this.host.registerAsk(requestId, {

@@ -266,7 +266,7 @@ export function keepSameParts(was: Chat | undefined, next: Chat): Chat {
 }
 
 /** Lines that say nothing about what an agent is doing, and so are left out of its trail. */
-const DULL = new Set(['Thinking', 'Writing', 'Waking up', 'Working'])
+const DULL = new Set(['Starting', 'Thinking', 'Writing', 'Waking up', 'Working'])
 /** Which reply each trail belongs to, so a new reply starts a new trail. */
 const trailTurn = new Map<string, number>()
 

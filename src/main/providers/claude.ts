@@ -336,10 +336,14 @@ export class ClaudeRuntime implements AgentRuntime {
       }
     }
     switch (m.type) {
+      case 'tool_progress':
+        if (this.inTurn) this.emit({ type: 'tool-heartbeat', id: m.parent_tool_use_id || m.tool_use_id })
+        return
       case 'stream_event': {
         if (m.parent_tool_use_id) return
         const e = m.event
         if (e.type === 'message_start') {
+          if (this.inTurn) this.emit({ type: 'progress', kind: 'accepted' })
           this.blocks.clear()
         } else if (e.type === 'content_block_start') {
           const b = e.content_block as { type: string; id?: string; name?: string }
@@ -359,6 +363,7 @@ export class ClaudeRuntime implements AgentRuntime {
             this.emit({ type: 'tool-start', id: b.id, name: b.name })
           }
         } else if (e.type === 'content_block_delta') {
+          if (this.inTurn && e.delta.type === 'input_json_delta' && e.delta.partial_json) this.emit({ type: 'progress', kind: 'tool' })
           const blk = this.blocks.get(e.index)
           if (!blk) return
           const d = e.delta as { type: string; text?: string; thinking?: string }
@@ -492,6 +497,11 @@ export class ClaudeRuntime implements AgentRuntime {
       }
 
       case 'system': {
+        if (this.inTurn && m.subtype === 'thinking_tokens' && m.estimated_tokens_delta > 0) {
+          this.emit({ type: 'progress', kind: 'thinking' })
+        } else if (this.inTurn && m.subtype === 'task_progress' && m.tool_use_id) {
+          this.emit({ type: 'tool-heartbeat', id: m.tool_use_id })
+        }
         if (m.subtype === 'init') {
           // Once the copy exists it is ours: later restarts carry on in it rather than copying again.
           if (this.o.forkSession && this.o.resumeId && m.session_id !== this.o.resumeId) this.o.forkSession = false

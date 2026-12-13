@@ -42,6 +42,7 @@ const METHODS = [
   'browserForget',
   'resetLearning',
   'openChat',
+  'checkActivity',
   'updateChat',
   'deleteChat',
   'searchChats',

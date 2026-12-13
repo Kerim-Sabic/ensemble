@@ -123,7 +123,10 @@ export default async function (c: Ctx): Promise<void> {
     // Damage changes the bytes without the file being written again: its time stays that of the save.
     const saved = fs.statSync(f)
     fs.writeFileSync(f, JSON.stringify({ v: 2, list: ['a', 'b', 'X'] }))
-    fs.utimesSync(f, saved.atime, saved.mtime)
+    // Node rounds Stats.mtime to the nearest millisecond. On NTFS that can put the
+    // simulated damage *after* the checksum, which intentionally means a user edit.
+    fs.utimesSync(f, saved.atime, new Date(Math.floor(saved.mtimeMs)))
+    check('the simulated damage is no newer than the saved checksum', fs.statSync(f).mtimeMs <= fs.statSync(`${f}.sum`).mtimeMs)
     same('a main file that parses but fails its checksum: the checked last-good state is read instead', await quiet(() => readJson(f, null)), v1)
     // Edited on purpose after the app's last save (by hand, or by another tool): the edit is the state.
     const e = fresh()

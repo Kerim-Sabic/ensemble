@@ -6,6 +6,7 @@ import { DONE_WHEN } from '@shared/github'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
+import { WINNER_PAGE } from './northwind'
 
 // A scripted stand-in for a real agent. It drives the real hub (tasks, messages,
 // approvals) so the interface can be exercised without using anyone's allowance.
@@ -94,61 +95,6 @@ const listNames = (names: string[]): string => (names.length <= 1 ? names.join('
 function uiFence(block: Record<string, unknown>): string {
   return '```ui\n' + JSON.stringify(block) + '\n```'
 }
-
-/**
- * The winning landing page of the demo's Ultra run, as the lead shows it running in an `app` block:
- * self-contained, no network, coloured by the frame's variables so it fits light and dark.
- */
-const WINNER_PAGE = `<!doctype html>
-<html><head><meta charset="utf-8"><style>
-*{box-sizing:border-box;margin:0}
-body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);padding:28px 32px}
-.nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:34px}
-.logo{display:flex;align-items:center;gap:8px;font-weight:650;letter-spacing:-.01em}
-.mark{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 45%,var(--ink)))}
-.links{display:flex;gap:18px;color:var(--ink-2);font-size:13px}
-.hero{display:grid;grid-template-columns:1.15fr .85fr;gap:28px;align-items:center;margin-bottom:28px}
-h1{font-size:34px;line-height:1.08;letter-spacing:-.025em;font-weight:700;margin-bottom:12px}
-.lede{color:var(--ink-2);max-width:40ch;margin-bottom:18px}
-.cta{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:10px;padding:10px 16px;font:600 13px system-ui,sans-serif;background:var(--accent);color:#fff;cursor:pointer}
-.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);margin-left:6px}
-.art{height:150px;border-radius:16px;background:var(--surface);border:1px solid var(--line);position:relative;overflow:hidden}
-.art i{position:absolute;border-radius:50%;filter:blur(2px);opacity:.85}
-.art i:nth-child(1){width:120px;height:120px;left:18px;top:14px;background:color-mix(in srgb,var(--accent) 70%,transparent)}
-.art i:nth-child(2){width:90px;height:90px;right:26px;bottom:-18px;background:color-mix(in srgb,var(--accent) 35%,transparent)}
-.art b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:600 12px system-ui;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
-.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:22px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px}
-.card h3{font-size:13px;margin-bottom:4px}
-.card p{color:var(--ink-2);font-size:12.5px}
-.price{display:flex;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:12px;padding:12px 16px}
-.toggle{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px}
-.toggle button{border:0;background:transparent;color:var(--ink-2);font:600 12px system-ui;padding:5px 12px;border-radius:999px;cursor:pointer}
-.toggle button.on{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
-.amount{font-size:22px;font-weight:700;letter-spacing:-.02em}
-.amount small{font-size:12px;color:var(--ink-2);font-weight:500}
-.save{color:var(--accent);font-size:12px;font-weight:600;margin-left:8px}
-@media (max-width:640px){.hero{grid-template-columns:1fr}.art{display:none}.cards{grid-template-columns:1fr}}
-</style></head><body>
-<div class="nav"><div class="logo"><span class="mark"></span>Northwind</div><div class="links"><span>Product</span><span>Pricing</span><span>Docs</span></div></div>
-<div class="hero"><div>
-<h1>Plan the week in five minutes.</h1>
-<p class="lede">Northwind turns scattered tasks into one calm plan, and keeps it current as the week moves.</p>
-<button class="cta" onclick="ensemble.propose('Use version B')">Start free</button><button class="cta ghost">See how it works</button>
-</div><div class="art"><i></i><i></i><b>12 tasks, 1 plan</b></div></div>
-<div class="cards">
-<div class="card"><h3>One inbox</h3><p>Mail, chat and notes land in one list you can sort in seconds.</p></div>
-<div class="card"><h3>A plan that adapts</h3><p>Move one thing and the rest of the week rearranges itself.</p></div>
-<div class="card"><h3>Calm by default</h3><p>No badges, no noise: one summary each morning.</p></div>
-</div>
-<div class="price"><div><span class="amount" id="amt">$12<small> / month</small></span><span class="save" id="save"></span></div>
-<div class="toggle"><button class="on" id="m">Monthly</button><button id="y">Yearly</button></div></div>
-<script>
-const m=document.getElementById('m'),y=document.getElementById('y'),amt=document.getElementById('amt'),save=document.getElementById('save');
-function set(yearly){m.classList.toggle('on',!yearly);y.classList.toggle('on',yearly);amt.innerHTML=(yearly?'$10':'$12')+'<small> / month'+(yearly?', paid yearly':'')+'</small>';save.textContent=yearly?'Two months free':'';}
-m.onclick=()=>set(false);y.onclick=()=>set(true);
-</script>
-</body></html>`
 
 function demoPage(): string {
   const file = path.join(os.tmpdir(), 'ensemble-demo-site', 'pricing.html')
@@ -352,7 +298,11 @@ export class DemoRuntime implements AgentRuntime {
     if (this.stopped) throw new Stopped()
     const id = uid('a')
     this.emit({ type: 'text-start', id })
-    const words = text.split(/(\s+)/)
+    // Stream prose as usual. An unfinished demo app would just stream markup
+    // for several seconds before there was anything to interact with.
+    const words = text
+      .split(/(\x60{3}app\b[^\n]*\n[\s\S]*?\n\x60{3})/g)
+      .flatMap((part, i) => (i % 2 ? [part] : part.split(/(\s+)/)))
     for (let i = 0; i < words.length && !this.stopped; i += 3) {
       this.emit({ type: 'text-delta', id, text: words.slice(i, i + 3).join('') })
       await this.pause(28)

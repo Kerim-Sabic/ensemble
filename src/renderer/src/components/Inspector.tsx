@@ -1,3 +1,4 @@
+import { ActivityLabel } from './ActivityLabel'
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowRight, Ban, Check, ChevronRight, CircleAlert, CircleDashed, Coins, ExternalLink, FilePen, FileText, FolderOpen, Gauge, GitBranch, GitMerge, Globe, Pause, RefreshCw, Search, ShieldQuestion } from 'lucide-react'
 import type { Account, AgentState, ChangedFile, Item, Task } from '@shared/types'
@@ -136,7 +137,7 @@ const TeamRow = memo(function TeamRow({ chatId, account, lead, focused, nested }
               <ShieldQuestion className="mt-0.5 size-3 shrink-0" /> <span className="min-w-0">{st?.activity || 'Needs your OK'}</span>
             </span>
           ) : busy ? (
-            <span className="shimmer-text">{st?.activity || 'Working'}</span>
+            <ActivityLabel state={st} />
           ) : dry ? (
             <span className="text-warn">Out of allowance · back in {until(dry)}</span>
           ) : st?.phase === 'error' ? (

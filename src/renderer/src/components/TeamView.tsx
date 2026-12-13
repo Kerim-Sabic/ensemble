@@ -1,3 +1,4 @@
+import { ActivityLabel } from './ActivityLabel'
 import { useState } from 'react'
 import { ArrowUp, Maximize2, Square } from 'lucide-react'
 import type { Account } from '@shared/types'
@@ -43,7 +44,7 @@ function Pane({ chatId, account, isLead }: { chatId: string; account: Account; i
               <span className="text-warn">Signed out</span>
             ) : busy ? (
               <>
-                <span className={cn(state?.phase === 'waiting' ? 'font-medium text-warn' : 'shimmer-text')}>{state?.activity || 'Working'}</span>
+                <ActivityLabel state={state} />
                 {elapsed > 3000 && <span className="tabular ml-1.5 text-ink-4">{duration(elapsed)}</span>}
               </>
             ) : state?.phase === 'error' ? (

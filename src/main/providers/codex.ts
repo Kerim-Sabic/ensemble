@@ -232,13 +232,13 @@ export class CodexRuntime implements AgentRuntime {
         }
         switch (item.type) {
           case 'agent_message':
-            if (phase !== 'completed') return
+            if (phase !== 'completed') return this.emit({ type: 'progress', kind: 'writing' })
             last = item.text
             this.emit({ type: 'text-start', id })
             this.emit({ type: 'text-end', id, text: item.text })
             return
           case 'reasoning':
-            if (phase !== 'completed') return
+            if (phase !== 'completed') return this.emit({ type: 'progress', kind: 'thinking' })
             this.emit({ type: 'thinking-start', id })
             this.emit({ type: 'thinking-end', id, text: item.text })
             return
@@ -299,7 +299,8 @@ export class CodexRuntime implements AgentRuntime {
           if (ev.type === 'thread.started') {
             this.threadId = ev.thread_id
             this.emit({ type: 'session', sessionId: ev.thread_id, model: this.o.model || this.o.defaultModel || undefined })
-          } else if (ev.type === 'item.started') onItem('started', ev.item)
+          } else if (ev.type === 'turn.started') this.emit({ type: 'progress', kind: 'accepted' })
+          else if (ev.type === 'item.started') onItem('started', ev.item)
           else if (ev.type === 'item.updated') onItem('updated', ev.item)
           else if (ev.type === 'item.completed') onItem('completed', ev.item)
           else if (ev.type === 'turn.failed') {

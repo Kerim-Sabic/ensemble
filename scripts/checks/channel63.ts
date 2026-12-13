@@ -5,13 +5,17 @@ import type { Ctx } from './ctx'
 
 export default async function channel63(c: Ctx) {
   const { check, same } = c
-  for (const t of ['Learn everything from this YT chanel', 'Learn about https://www.youtube.com/@sample', 'Study @sample on YouTube', 'please learn this YouTube channel', 'Nauči ovaj YouTube kanal', 'learn from this channel on YouTube'])
+  for (const t of ['Learn everything from this YT chanel', 'Learn from this yt chanell', 'Study this YT channell', 'Study this chanell on YouTube', 'Learn about https://www.youtube.com/@sample', 'Study @sample on YouTube', 'please learn this YouTube channel', 'Nauči ovaj YouTube kanal', 'learn from this channel on YouTube'])
     same('study intent ' + t, channelIntent(t), 'learn')
   for (const t of ['Analyze this YT channel', 'Study the YouTube channel but do not save it', 'Review the YouTube channel, report only'])
     same('report only ' + t, channelIntent(t), 'analyze')
   for (const t of ['How do I study this YouTube channel?', 'Review this YouTube video', 'Fix my YouTube channel link', 'Learn photography', 'Learn how to build a YouTube channel', 'Do not analyze this YT channel', 'learn the Slack channel rules'])
     same('no channel study ' + t, channelIntent(t), undefined)
   check('offline study restricts sources', channelNote('learn','offline').includes('No online service'))
+  for (const rule of ['Don’t go online', 'use only local exports', 'local-only', 'without the internet', 'do not browse']) {
+    check('channel respects ' + rule, channelNote('learn',rule).includes('No online service'))
+  }
+  check('series comparisons preserve typical uploads', channelNote('learn','').includes('series and periods separately'))
   const observed = '2025-06-01'
   const uploads = [100,80,500,90,110,30000,6000,8500].map((views,i) => ({
     id:'video00000'+i, format:i===6?'short':'video', views, seconds:60,

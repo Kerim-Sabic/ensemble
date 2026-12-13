@@ -26,8 +26,14 @@ export function videoModel(model?: ModelOption): boolean {
   return !!model && model.inputModalities?.includes('audio') === true && model.inputModalities.includes('image')
 }
 
+/** Use the same offline rule for channel research and for an attached video. */
+export function localSourcesOnly(text: string): boolean {
+  return /\b(?:offline|local(?:ly)?[- ]only|only local(?:ly)?|(?:files?|exports?|sources?|clips?|data|footage) only|no (?:web|network|internet|online)|without (?:the )?(?:internet|network|web)|(?:do not|don'?t|never) (?:go online|use (?:the )?(?:internet|web|network)|browse)|bez interneta|lokalno)\b/i.test(text.replaceAll('’', "'"))
+}
+
 export function localVideoOnly(text: string): boolean {
-  return /\b(offline|private|confidential|local(?:ly)? only|only local(?:ly)?|no (?:cloud|uploads?|network|internet|online|web)|without (?:internet|network)|(?:do not|don't) go online|(?:do not|don'?t|never|without) (?:send|upload|share|uploading|sending|sharing)|bez (?:slanja|uploada|interneta)|ne (?:šalji|salji|uploaduj)|lokalno|privatn\w*)\b/i.test(text.replaceAll('’', "'"))
+  if (localSourcesOnly(text)) return true
+  return /\b(private|confidential|no (?:cloud|uploads?)|(?:do not|don'?t|never|without) (?:send|upload|share|uploading|sending|sharing)|bez (?:slanja|uploada|interneta)|ne (?:šalji|salji|uploaduj)|lokalno|privatn\w*)\b/i.test(text.replaceAll('’', "'"))
 }
 
 /** Approval is for this message, account and selected clips only. A restored draft

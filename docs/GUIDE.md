@@ -1,0 +1,376 @@
+# The Ensemble guide
+
+[Ensemble](../README.md) · [Films](media/README.md) · [Download](https://github.com/Kerim-Sabic/ensemble/releases/latest)
+
+Some older screenshots show Max mode under its previous name, Ultra.
+
+[Start here](#get-started) · [Ways to work](#ways-to-work) · [Astra](#using-astra) · [Run details](#run-details) · [Studio](#review-a-cut-in-studio) · [Study a channel](#studying-a-youtube-channel) · [Inbox](#watches-and-the-inbox) · [Phone](#your-phone-from-anywhere) · [Memory](#what-i-learned) · [Cost](#what-it-costs) · [Data](#where-your-data-goes) · [Limits](#honest-limits) · [FAQ](#faq) · [Build](#build-from-source)
+
+## What it does
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/ultra-answer-dark.png" /><img width="49%" src="screenshots/ultra-answer.png" alt="The lead's final answer: which version won both judging rounds, the score table, what was merged and what was checked" /></picture>
+  <img width="49%" src="screenshots/mission-control.png" alt="Mission control: every chat the team is working in, who is busy, and each account's allowance" />
+</p>
+
+**An answer you can check.** In the demo, the lead explains which version won and what the team verified.
+
+**Mission control** shows all your active chats, the agents working in each, and the remaining allowance for each account.
+
+<p align="center">
+  <img width="49%" src="screenshots/voices.png" alt="Choosing between voice samples inside a question" />
+  <img width="49%" src="screenshots/connectors.png" alt="Connectors" />
+</p>
+
+**Preview the work.** Play a voice sample or compare images and videos inside the conversation.
+
+**Connectors.** Search by service or tool, test the connection and check which accounts have access. A list of named accounts stays fixed. Choosing all accounts includes future connections.
+
+It also has memory in your Obsidian vault, a browser for every agent, computer control with your OK, undo for any reply's file changes, and approvals as cards that show the exact command. [More below](#everything-else).
+
+## How it works
+
+```mermaid
+flowchart LR
+  you(["You"]) -- "one message" --> lead
+  subgraph pc ["Ensemble, on your computer"]
+    lead["Lead<br/>plans, hands out, checks"] -- "task" --> agents["Agents<br/>research, build, judge"]
+    agents -- "task" --> helpers["Helpers<br/>critic, tester, fact-checker"]
+    helpers -. "report" .-> agents
+    agents -. "report" .-> lead
+  end
+  pc ==> cloud[("Models at Anthropic and OpenAI<br/>via Claude Code and Codex,<br/>signed in with your plans")]
+```
+
+Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) and Claude Code. ChatGPT accounts use Codex. Ensemble routes briefs and reports between accounts and gives the team a shared board. The lead can ask a teammate a question, hand off a task or bring in a reviewer. The providers receive the context needed for their work. See [where your data goes](#where-your-data-goes).
+
+## Get started
+
+1. **[Download the installer](https://github.com/Kerim-Sabic/ensemble/releases/latest)** for Windows. It has no verified Windows publisher yet. [Check your download](#check-a-download) before you run it.
+2. **Try the demo team** for a scripted walkthrough with no account. For live work, sign in with a supported Claude or ChatGPT account. You can select accounts already on the computer. If Claude Code is missing, setup can install it.
+3. **Start a chat** in a project folder you trust. Open **Team** to follow the handoffs. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
+
+Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** or **Later**. Later hides the card for that version and leaves installation for when you quit.
+
+### On a Mac (new, lightly tested)
+
+The macOS build is available for Apple silicon and Intel. It has less testing than the Windows build.
+
+1. From the [latest release](https://github.com/Kerim-Sabic/ensemble/releases/latest), download `Ensemble-<version>-arm64.dmg` for Apple silicon (M1 and later) or `Ensemble-<version>-x64.dmg` for an Intel Mac. [Verify the download](#check-a-download).
+2. Open the disk image and drag Ensemble into Applications. The build is ad-hoc signed and lacks Apple notarization. macOS may ask you to approve it.
+3. Sign in and ask, as above. The shortcut is <kbd>Option</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> and Max is <kbd>Option</kbd>+<kbd>U</kbd>.
+
+Computer control is available only on Windows. On a Mac, download each update manually from the releases page.
+
+## Ways to work
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/goal-dark.png" /><img width="49%" src="screenshots/goal.png" alt="A goal met after two rounds, with the evidence: the tests that ran and the page that was opened" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/loop-dark.png" /><img width="49%" src="screenshots/loop.png" alt="A loop checking whether the deploy is live, with its next run counting down" /></picture>
+</p>
+
+**Goals** keep the team working toward a stated outcome. After each round a fresh checker reviews the evidence and points out anything missing. Try `/goal all tests pass and the build is green`.
+
+**Loops** repeat a request on a schedule or at intervals chosen by the agent. Give the loop a stopping point, for example `/loop 10m check whether the deploy is live`.
+
+<p align="center">
+  <img width="49%" src="screenshots/ways-of-working.png" alt="An older menu showing Auto, Quick, Plan first, Thorough, Council, Deep research, Ultra and Go crazy" />
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/plan-first-dark.png" /><img width="49%" src="screenshots/plan-first.png" alt="Plan first: the lead's plan and a question, Go ahead with this plan?" /></picture>
+</p>
+
+**Choose how to work.** Quick keeps the answer short. Thorough adds team review. Council gathers independent answers for the lead to compare. Deep research divides the question into angles and checks sources.
+
+**Plan first** shows the proposed work and assignments for approval before the team carries them out.
+
+**Steer while it works.** You don't have to wait for a reply to change course. A message you send while an agent is working reaches that work at its next step, and the agent carries on with it in mind. To wait for the reply instead, press <kbd>Alt</kbd>+<kbd>Enter</kbd>.
+
+Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
+
+### Max, Go crazy and deep teams
+
+<img src="media/ensemble-loop.webp" alt="One /gocrazy message: the network of agents forms, four versions are built and judged, and the winning page runs inside the answer. A 14-second loop, sped up" width="100%" />
+
+<sub>One <code>/gocrazy</code> request with the demo team, sped up. <a href="media/README.md">See the newer walkthroughs</a>.</sub>
+
+- **Max** lets the lead organize a team for harder work. Press **Alt+U** to pin it for the chat. The lead can keep tightly connected work together, hand independent pieces to specialists and check what comes back.
+- **Go crazy** is available with Max pinned. Start a message with `/gocrazy` to let the lead organize larger groups of builders, critics and judges. Available accounts, allowance and computer resources limit the size of the team. A goal set with Go crazy keeps that setting for every round.
+- **Deep teams.** A builder can ask for a separate test or review. An empty, partial or blocked report stops dependent tasks and sends the issue back to the assigning agent. A task stays open until its helpers have reported.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/network-done-dark.png" />
+  <img src="screenshots/network-done.png" alt="The network after a Go crazy request: scouts sent home and faded, builders with their critics and testers, a fact-checker three levels deep, a verifier under a judge" width="100%" />
+</picture>
+
+### The brain view
+
+When a chat runs Go crazy with a goal, the chat shows it as a brain. The lead sits in the centre, ringed by the goal's rounds, and the regions cluster around it: research, building, judging and memory, each with its own team. Pulses travel along the handoffs while agents work. Above the view you see the goal, the round, and what the last check said is still missing. When the goal is met, the view says so and points you to the lead's answer.
+
+<img src="screenshots/brain-swarm-dark.png" alt="The brain view during a Go crazy goal with the demo team: the lead in the centre at round 2 of 6, regions for building, research, judging and memory around it, and the last check's verdict above" width="100%" />
+
+<sub>The demo team's own Go crazy run with a goal: 33 agents, four levels deep.</sub>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/brain-48-dark.png" /><img width="49%" src="screenshots/brain-48.png" alt="The brain view at larger scale: 51 agents in research, building, critique, verification and memory regions, 31 of them working, with the overall score over rounds" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/brain-met-dark.png" /><img width="49%" src="screenshots/brain-met.png" alt="The brain view when the goal is met: the lead marked Goal met after 2 rounds, the regions settled" /></picture>
+</p>
+
+**Follow a large team.** Each region shows how many agents are working. When a goal is met, the view points you to the answer.
+
+<sub>These two pictures were filled with made-up agents and tasks to show the view at a larger scale.</sub>
+
+## Live answers
+
+Agents can include charts, tables, comparisons and controls in their replies. Use a calculator to change an assumption, or choose between proposed next steps without retyping the answer.
+
+For anything else (a small game, a simulation, a one-off tool) an agent writes a **mini app**. It runs in a locked box with no network, no files and no access to the app or your computer. It can offer you a message to send, but never sends one itself. Try the [Northwind demo](../README.md#try-the-films-demo) to see how a page works inside the reply.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-landing-dark.png" />
+  <img src="screenshots/live-answers-landing.png" alt="The lead's answer after a Max request: the finished landing page running inside the reply as a mini app, and a What next? choice under it" width="100%" />
+</picture>
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-chart-dark.png" /><img width="49%" src="screenshots/live-answers-chart.png" alt="A reply with a bar chart of sign-ups by plan" /></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-calc-dark.png" /><img width="49%" src="screenshots/live-answers-calc.png" alt="A reply with a mortgage calculator: loan, interest and term inputs, the monthly payment and a chart of payment by rate" /></picture>
+</p>
+
+**Try a live answer.** The chart summarizes the data. The calculator changes as you adjust its inputs.
+
+<sub>Pictures from the demo team and the app's own gallery of examples. The page, its product and the numbers in them are made up for the demonstration.</sub>
+
+## Claude, ChatGPT or both
+
+One account can lead and delegate. You can also mix Claude and ChatGPT accounts. Select **Make lead** for a ChatGPT account in **Accounts** to use Astra as the lead in new chats. In an existing chat, check which account is leading beside the message box. The model menu reflects what the chosen account offers.
+
+**Design work with real images.** When the team has a ChatGPT account, design requests get an image agent of their own. It makes a moodboard of clearly different directions first, then the pictures and assets the builders need. The builders put them in place, and the judges see the screens with the real images.
+
+### Using Astra
+
+[Watch the 16-second model menu walkthrough](media/astra-max-persistent.md)
+
+In a chat with a ChatGPT lead, open the model menu beside the message box. The **Max reasoning** and **Persistent reasoning** shortcuts target the featured Astra model. Check the model name shown on your account.
+
+| Your task | What to choose |
+|---|---|
+| One hard question or a subtle bug | **Max reasoning** requests the highest ordinary effort available per step. |
+| A long job with repeated checks | **Persistent reasoning**, if offered, is an explicit choice for longer attempts. |
+| One model should do the work | **Direct** keeps delegation tools out of this turn. |
+| A team can help | Choose **Max** in the work mode menu. Use **Alt+U** to pin it on Windows. |
+
+The first two choices apply to that account across chats and can consume more allowance. A choice can stay saved when you select another model. If you see *default effort* on the pill, the current model does not offer that choice. The reply footer shows the effort requested. Check the output and evidence before relying on an answer.
+
+### Run details
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/run-details-dark.png" />
+  <img src="screenshots/run-details.png" alt="A quiet demo run showing its elapsed time, last signal and local check in the Run details panel" width="100%" />
+</picture>
+
+[Watch the 14-second demo](media/run-details.md)
+
+During a turn, the bar above the message box follows the work even when you scroll away. Its clock shows how long the turn has been open. The adjacent label shows the last update, a tool check-in or an action that needs you.
+
+After a minute without new output the bar can show **No update for …**. Long reasoning or a command can go quiet. Click the bar to see the account, model, requested effort, last event and any available details. With several runs open, switch between them to find the one that needs attention.
+
+**Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate. If the turn has changed, reopen the details before deciding whether to stop it.
+
+## What it costs
+
+Ensemble is free to use and has no separate account fee. Live work uses each connected account's provider allowance. Check your provider's plan and terms. Larger teams, deeper reasoning and repeated reviews can use it quickly. Start with Auto for routine work. Use Direct to keep a specific request with one account.
+
+## When an account runs out
+
+You don't have to watch your limits. Ensemble keeps an eye on every account's session and weekly allowance, and the team panel shows each one as fine, **running low**, or **out until 19:32**.
+
+- **The lead runs out.** The teammate best placed takes over as lead by itself: the one with the most allowance left and the strongest model, from the same provider where possible. It is caught up on the chat and carries on with what was under way, including a goal. The chat shows one line: *"Hello took over as lead: Main ran out of usage. Main is back at 19:32."* When Main has allowance again, that line offers **Hand back to Main**. It never switches back on its own, because by then the new lead knows the chat.
+- **The lead is about to run out.** It hands over at the end of its reply, never in the middle of one.
+- **A teammate or an agent runs out.** Its task moves to someone with room. An agent the team started moves to another account and takes a summary of its work with it.
+- **Everyone is out.** The work waits, you are told once when it goes on by itself, and the first account to refill picks it up.
+
+Turn it off in Settings (*Hand over when an account runs out*) and you are offered the switch instead.
+
+## Watches and the Inbox
+
+Ensemble can keep an eye on things for you while you do something else: a schedule ("every weekday at 8"), failed CI runs, new issues or pull requests, a web page, a folder. Make one by asking in plain words, from the Inbox, or with `/watch`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/inbox-dark.png" />
+  <img src="screenshots/inbox.png" alt="The Inbox: one approval that needs you, two things the watches found, and a watch that could not look because its sign-in expired" width="100%" />
+</picture>
+
+<sub>The demo team, with made-up projects and issues.</sub>
+
+- **Silent unless something changed.** A look compares what it sees with the last time, without a model. Only a change is read, once, by the cheapest model, and most looks end in nothing and say nothing.
+- **One place for what needs you.** The Inbox shows what waits for you first (an approval, a blocked goal), then what the watches found. Each item says where it came from.
+- **Limits, so it never eats the allowance you need.** By default at most 60 looks a day, 30 per account, none on an account with less than 30% left, and a watch may start a team chat at most three times a day. You can change them from the Watches list.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/watches-dark.png" />
+  <img src="screenshots/watches.png" alt="The list of watches: failed checks, new issues, a competitor's pricing page, and a paused morning summary, each with when it looks next and how many looks used a model" width="100%" />
+</picture>
+
+### Work nobody is watching
+
+A run started by a watch is held to rules the app enforces itself, not rules written in a prompt. The details are in [docs/SECURITY.md](SECURITY.md); in short:
+
+- It may read and change files inside its own folder.
+- It reaches the web only on sites you approve, and each approval lasts for that run.
+- Anything else that goes out or cannot be undone (a push, a post, a message, a delete outside the folder) waits for your approval. The approval covers exactly that one action and lapses after 12 hours.
+- It cannot control your computer, and it gets no shell commands where there is no sandbox for them.
+- Every decision goes into a record that shows if it was altered afterwards.
+
+## Your phone, from anywhere
+
+Turn on **Phone and remote** in Settings and scan the code with your phone's camera. From any phone browser you can follow chats live, message or steer the lead, stop the team, and approve or deny. It is off until you turn it on.
+
+- **On the same Wi-Fi,** or **from anywhere over a private network such as Tailscale.**
+- **From anywhere through a relay on your own Cloudflare account** (free plan). Everything between your phone and your computer is encrypted end to end and the relay cannot read or change it. It does serve the phone's page, which is why it must be your own and why there is no shared one. Steps: [relay/README.md](../relay/README.md).
+- **The phone's Inbox:** what needs you first, then what watches found, with approve and deny, Stop for any chat, and notifications that say only that something needs you, never what a chat is about.
+
+A paired phone cannot touch accounts, settings, permission levels or computer control. **Honest status:** the phone page has not been tried on a real iPhone yet, only in a desktop browser at phone size, and the Cloudflare version of the relay has only been run through a stand-in on a computer, not yet deployed.
+
+## What I learned
+
+Everything the team keeps between chats says where it came from, so you can check it and take it back.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/what-i-learned-dark.png" />
+  <img src="screenshots/what-i-learned.png" alt="What I learned: notes the team keeps, each with the words they rest on, where they came from, and Open chat and Forget; one waiting for a yes" width="100%" />
+</picture>
+
+- **A source for every note:** your own words, a check that passed, or an agent's guess, which waits for your yes before it is used.
+- **Undo and Forget.** Undo any change; Forget removes a note everywhere.
+- **A small memory for each chat.** Each chat starts with at most 300 words chosen for it. Everything else, including the real messages of earlier chats, is searched when needed.
+- **A look back after a chat goes quiet.** The fastest model keeps only what a quote in the chat backs, up to 12 times a day, with a switch in Settings.
+
+### Studying a YouTube channel
+
+Type `/learn https://www.youtube.com/@HANDLE` with the actual channel link. For a one-off report, use **Analyze this YouTube channel** followed by the link. Give the team a dated export if exact dates or counts are unavailable. Add authorized clips for close review. Native video review requires separate approval for the selected attachments.
+
+Ensemble asks the model to compare popular and typical uploads within each format. The local `channel_study` tool calculates from supplied observations. A breakout has at least twice the median views of four or more other same-format uploads within a factor of 1.5 in age. All must be at least three days old. This is a comparison within the sample. It cannot establish what caused a video to perform well.
+
+The team should say which videos it could watch and hear. It can group timed observations of storytelling, color, movement and sound across distinct videos. Ask for an original concept using the learned method. A guide becomes a team skill only after review. Access to playback, exact counts, sound and private analytics depends on the available sources.
+
+An annotated comparison uses observations from **both** the breakout and the peer. Check how many uploads have notes and how many distinct peers were used. Reusing one comparison video does not create independent examples. A title or a transcript alone cannot establish the colors, camera moves, effects or sound mix.
+
+Try asking the lead to compare the opening line, the time to the first payoff, palette, typical shot length, on-screen text, transitions, music and sound cues. Request a source and timestamp for each observation and a short original storyboard that tests one technique.
+
+## Review a cut in Studio
+
+[See Studio analyze the Ensemble launch film](media/studio-review.md)
+
+Plan a film from a brief or a reference, then open the camera view to play the shot timing. The planning preview shows blocking and cue positions. A finished film needs its own rendered footage and audio.
+
+Open a local cut in **Studio** and press **Analyze**. With FFmpeg and FFprobe available locally, Studio can measure cuts, black or static stretches, silence and audio levels. Select a mark to jump there and draft a note. With a saved plan in the same chat, compare the cut times with the planned shots. Compare two exports blind when the creative choice is hard.
+
+Review the flagged moments yourself. A static shot or silence can be intentional, edits can escape detection and incomplete scans can miss issues. Local measurements are separate from model review of an attachment.
+
+## Long chats and goals
+
+- **Long chats.** Ensemble draws visible messages and can collapse tool details. The activity bar stays available when you scroll back.
+- **A goal is checked when the whole team's work is in,** and waiting for the team no longer uses up rounds. A task nobody is working on is closed and reported after two minutes, and changing the lead no longer pauses a goal.
+
+## Where your data goes
+
+- **There is no Ensemble sign-up.** You use your own provider accounts.
+- **It runs on your computer with your own sign-ins.** Your chats, memory and settings are stored there, in `%APPDATA%\Ensemble`, and your notes in the vault you choose. Connector keys are encrypted with your Windows account (on a Mac, with the Keychain). On a Mac the folder is `~/Library/Application Support/Ensemble`.
+- **The models run at Anthropic and OpenAI.** Your messages, and the files and pages your agents read, are sent to them as they are when you use their own apps, under your plan's terms.
+- **Watches, the Inbox and what the team learned** are stored on your computer too. A look at a web page, GitHub or a folder fetches only what you asked it to watch.
+- **The phone relay,** if you set one up, runs on your own Cloudflare account and sees only encrypted traffic and when devices connect ([relay/README.md](../relay/README.md)).
+- **Updates** come from this repository's releases.
+
+### Check a download
+
+Releases that list a `SHA256SUMS.txt` among their files can be checked before you run them:
+
+- **Checksum.** Compare the file's SHA-256 with its line in `SHA256SUMS.txt`. Windows (PowerShell): `Get-FileHash .\Ensemble-Setup-<version>.exe`. macOS: `shasum -a 256 Ensemble-<version>-arm64.dmg`.
+- **Where it was built.** Each file carries a build-provenance attestation from GitHub that says which workflow run, in this repository, made it. With the [GitHub CLI](https://cli.github.com): `gh attestation verify Ensemble-Setup-<version>.exe --repo Kerim-Sabic/ensemble`.
+- **What is inside.** `ensemble-<version>.spdx.json` lists every package the release was built from.
+
+How releases are signed, and what an installed copy checks before it updates: [docs/RELEASING.md](RELEASING.md).
+
+## Honest limits
+
+- **Windows first.** Windows 10 or 11, 64-bit. macOS is new and lightly tested; on a Mac there is no computer control and no self-update yet.
+- **Plans have terms.** Ensemble uses each provider's own agent with your own sign-in, but how many accounts you may run, and how, is between you and each provider.
+- **Max can use more allowance.** Start with Auto for everyday work and choose your model and effort deliberately.
+- **Go crazy starts additional workers.** Expect more memory and processor use when many agents work at the same time.
+- **Watches use allowance.** Looks are cheap and capped, and an unattended run keeps to the rules above, but a watch that hands work to the team uses the same plans as anything else.
+- **Agents act in your folders.** You choose per chat how much they may do: ask first, edit freely, auto or full access.
+- **Installer identity.** The Windows installer has no verified publisher certificate. The macOS builds are ad-hoc signed. See [Check a download](#check-a-download).
+
+## FAQ
+
+<details>
+<summary><b>Do I need an API key?</b></summary>
+
+No. You sign in with your Claude or ChatGPT plan, the same way you would in Claude Code or Codex.
+</details>
+
+<details>
+<summary><b>Can I try it without signing in to anything?</b></summary>
+
+Yes. On the first screen, choose **Try the demo team**: the app restarts with a scripted demo team, uses no account and no allowance, sends nothing anywhere, and says so in a bar at the top. **Sign in and use it for real** brings you back. It is also in the command palette and in Settings. The pictures marked "demo team" above were made with it.
+</details>
+
+<details>
+<summary><b>Does it work with only ChatGPT, or only Claude?</b></summary>
+
+Yes, either one alone is a full team. See [Claude, ChatGPT or both](#claude-chatgpt-or-both).
+</details>
+
+<details>
+<summary><b>How is this different from sub-agents inside Claude Code or Codex?</b></summary>
+
+Those stay inside one account and one product. Ensemble puts several accounts and both providers on one team, lets every agent message any other, shows the whole team live, and adds what a team needs around the work: goals with a fresh checker, loops, judging by agents who did none of the work, and memory across chats.
+</details>
+
+<details>
+<summary><b>Will it burn through my plan?</b></summary>
+
+A larger team or higher effort can use allowance more quickly. Choose Direct to keep a turn with one account. Look in the team view to see who handled the work.
+</details>
+
+<details>
+<summary><b>Is a mini app safe to run?</b></summary>
+
+It runs in a sandboxed frame with scripts only, under a content policy that allows nothing from outside: no network, no files, no popups, no access to the app or your computer. Found a way out? Please report it privately ([security policy](SECURITY.md)).
+</details>
+
+## Roadmap
+
+Tell us about the workflow you want in [Issues](https://github.com/Kerim-Sabic/ensemble/issues).
+
+- Publisher signing for Windows, Apple notarization and Mac updates.
+- Restore more interactive state across restarts.
+
+## Everything else
+
+- **Memory.** Your Obsidian vault is searched before every request and every task, and each substantial chat leaves a note behind, so the next one starts from it. No Obsidian? Ensemble makes a vault for you.
+- **Folder instructions.** File chats in folders and give a folder instructions, like a project's.
+- **Bring your history.** Import your Claude Code conversations, with their sidebar sections as folders.
+- **A browser for every agent**, shown live with every step recorded. When a site needs your sign-in, the agent asks and waits.
+- **Computer control, with your OK**, for things that only exist in an app's window. Esc stops it.
+- **Small things:** undo any reply's file changes · "Have it checked" by a fresh agent · approvals as cards with the exact command · tray and global shortcut (Alt+Shift+Space) · notifications · light and dark · updates itself.
+
+## Contributing
+
+See [CONTRIBUTING.md](../CONTRIBUTING.md) to submit a bug, an idea or a pull request. Please follow [the security policy](SECURITY.md) to report security problems. See [the changelog](../CHANGELOG.md) for shipped changes.
+
+### Build from source
+
+```bash
+git clone https://github.com/Kerim-Sabic/ensemble.git
+cd ensemble
+pnpm install
+pnpm dev        # run with hot reload
+pnpm dist       # build the installer into dist/
+```
+
+Set `ENSEMBLE_DEMO=1` to run the whole app with its scripted demo team, without touching any account. `pnpm auto-test` checks the engine against that team.
+
+## License
+
+[MIT](../LICENSE)
+
+The brain mesh in Cortex’s graph view has its own CC BY-SA 4.0 license. Cortex after "Brain for Blender" by Anderson M. Winkler (brainder.org), CC BY-SA 3.0, as adapted by Z-Anatomy (CC BY-SA 4.0). Deep structures, brainstem and cerebellum from BodyParts3D, © The Database Center for Life Science, CC BY 4.0. See [brain model credits](../src/renderer/src/components/cortex/graph/assets/brain/CREDITS.md).

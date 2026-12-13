@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.4.0 (2026-12-13)
+
+- **See when an agent last responded.** The bar above the message box follows the active turn as you scroll. It shows elapsed time, the last update and any request for your attention. Open Run details to switch between teammates and check this computer without making a model call.
+- **Understand quiet periods.** After a minute without output, Ensemble shows how long it has been quiet. Tool check-ins stay separate from new model output. Only the local session is checked, so a quiet period alone cannot tell you whether the remote model is stuck.
+- **Compare more than the biggest hits.** Channel studies can pair timed observations beyond the five most viewed breakouts, count distinct comparison videos and show where observations are missing. The comparison depends on the supplied evidence.
+- **Try a working result.** In the demo team, pin Max and ask `/gocrazy` to design a landing page. Switch the Northwind example between monthly and yearly pricing, open a sample week and explore it using the keyboard. The fictional demo needs no sign-in.
+- **Follow along.** The [walkthroughs](docs/media/README.md) show the demo team, Astra effort choices, Run details and local Studio analysis. The [guide](docs/GUIDE.md) covers setup, permissions and building from source.
+
 ## 6.3.0 (2026-12-13)
 
 - **Study a YouTube channel.** Type `/learn https://www.youtube.com/@HANDLE` with the channel link. Ensemble asks the team to compare popular and ordinary uploads, then map the hook, story, colors, editing, motion and sound to timestamps. For a report without a saved skill, ask to analyze the channel.

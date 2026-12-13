@@ -381,7 +381,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
             </div>
           ))}
           <div data-end aria-hidden style={span.bottom > 0 ? { height: span.bottom } : undefined} />
-          {busy && state && (!runningRow || state.queued > 0) && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
+          {compact && busy && state && (!runningRow || state.queued > 0) && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
         </div>
       </div>
       {away && (

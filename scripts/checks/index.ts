@@ -23,6 +23,8 @@ import studio63 from './studio63'
 import setup63 from './setup63'
 import channel63 from './channel63'
 import astra63 from './astra63'
+import live64 from './live64'
+import channel64 from './channel64'
 import astra57 from './astra57'
 import videoAccounts from './video-accounts'
 import connectorScope from './connector-scope'
@@ -104,6 +106,8 @@ export const CHECKS: [string, Checks][] = [
   ['Windows setup readability', setup63],
   ['YouTube channel study and evidence', channel63],
   ['Astra 6.3 model selection and SDK settings', astra63],
+  ['Live run activity and local checks', live64],
+  ['Channel comparisons and timing beyond the top five', channel64],
   ['Astra native effort and video attachments', astra57],
   ['Video attachments across multiple accounts', videoAccounts],
   ['Connector changes across multiple accounts', connectorScope],

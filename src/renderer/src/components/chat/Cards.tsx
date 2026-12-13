@@ -1,3 +1,4 @@
+import { ActivityLabel } from '../ActivityLabel'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldCheck, ShieldQuestion, Undo2, UserPlus, X } from 'lucide-react'
 import { compactNumber } from '@/lib/derive'
@@ -1186,7 +1187,7 @@ export function WorkingLine({ account, state }: { account: Account | undefined; 
   return (
     <div className="flex animate-fade-in items-center gap-2.5 py-2 text-[13px]">
       <Orb account={account} size={16} live />
-      <span className="shimmer-text font-medium">{state.activity || 'Working'}</span>
+      <ActivityLabel state={state} className="font-medium" />
       {elapsed > 4000 && <span className="tabular text-[12px] text-ink-4">{duration(elapsed)}</span>}
       {state.queued > 0 && <span className="text-[12px] text-ink-4">· {state.queued} waiting</span>}
       {state.phase === 'starting' && <Spinner className="size-3" />}

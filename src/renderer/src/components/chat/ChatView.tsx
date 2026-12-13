@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight, Clapperboard, History } from 'lucide-react'
 import { recentWork } from './continue'
-import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ShieldQuestion, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
-import type { Account, AgentPhase } from '@shared/types'
-import { agentKey, focusOf, isBusy, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
+import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
+import { RunStatus } from './RunStatus'
+import { agentKey, focusOf, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, folderLabel, relative, tildify } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../ui'
 import { Orb } from '../Orb'
@@ -155,67 +155,6 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
         </IconButton>
       )}
       <Done name="AgentTabs" />
-    </div>
-  )
-}
-
-/** What the rest of the team is doing while you look at one of them. */
-function LiveStrip() {
-  const team = useTeam()
-  const chatId = useStore((s) => s.chatId)
-  const focusId = useStore(focusOf)
-  const setFocus = useStore((s) => s.setFocus)
-  // Who is at work here and on what, as one string: other chats' events do not redraw this.
-  const sig = useStore((s) =>
-    s.chatId
-      ? team
-          .map((a) => {
-            const st = s.agents[agentKey(s.chatId as string, a.id)]
-            return isBusy(st) ? `${a.id}\t${st?.phase}\t${st?.activity || ''}` : ''
-          })
-          .filter(Boolean)
-          .join('\n')
-      : '',
-  )
-  // While the network at the top shows everyone at work, only those waiting for you stay here.
-  const net = useStripShown(chatId)
-  if (!chatId || !sig) return null
-  const byId = new Map(team.map((a) => [a.id, a]))
-  const others = sig
-    .split('\n')
-    .map((line) => {
-      const [id, phase, activity] = line.split('\t')
-      return { a: byId.get(id), st: { phase: phase as AgentPhase, activity: activity || undefined } }
-    })
-    .filter((x): x is { a: Account; st: { phase: AgentPhase; activity: string | undefined } } => !!x.a && x.a.id !== focusId)
-    .filter((x) => !net || x.st.phase === 'waiting')
-  if (!others.length) return null
-  return (
-    <div className="mx-auto flex w-full max-w-[780px] flex-wrap gap-1.5 px-7 pb-2.5">
-      {others.map(({ a, st }) => {
-        const waiting = st?.phase === 'waiting'
-        return (
-          <button
-            key={a.id}
-            onClick={() => setFocus(a.id)}
-            style={accentVars(a.accent)}
-            className={cn(
-              'flex h-7 max-w-full animate-rise items-center gap-2 rounded-full pr-3 pl-1.5 text-[12px] transition-colors',
-              waiting ? 'bg-warn-soft shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_35%,transparent)]' : 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-surface-3',
-            )}
-          >
-            <Orb account={a} size={15} phase={st?.phase} />
-            <span className="font-medium">{a.name}</span>
-            {waiting ? (
-              <span className="flex items-center gap-1 font-medium text-warn">
-                <ShieldQuestion className="size-3" /> needs your OK
-              </span>
-            ) : (
-              <span className="shimmer-text max-w-[260px] truncate">{st?.activity || 'Working'}</span>
-            )}
-          </button>
-        )
-      })}
     </div>
   )
 }
@@ -445,7 +384,6 @@ function Shortcuts() {
 // the transcript, the message box and the side panel with it.
 const Tabs = memo(AgentTabs)
 const Strip = memo(NetworkStrip)
-const Live = memo(LiveStrip)
 const Bar = memo(AutoBar)
 const Box = memo(Composer)
 const Panel = memo(Inspector)
@@ -472,8 +410,8 @@ export function ChatView() {
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
         <div className={chatId ? 'contents' : 'launchpad calm'}>
           {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop={strip || brain.on} /> : <EmptyState />}
-          <Live />
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
+          {chatId && <RunStatus chatId={chatId} />}
           <Box />
           {!chatId && <Shortcuts />}
         </div>

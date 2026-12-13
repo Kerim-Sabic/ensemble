@@ -1,3 +1,4 @@
+import { ActivityLabel } from './ActivityLabel'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, ListChecks, Maximize2, Pause, Play, Repeat, ShieldQuestion, Sparkles, Square, SquarePen, Target } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
@@ -144,7 +145,7 @@ const AgentCard = memo(function AgentCard({ chatId, account, lead, by, onOpen }:
             <ShieldQuestion className="size-3.5" /> {st?.activity || 'Needs your OK'}
           </span>
         ) : busy ? (
-          <span className="shimmer-text block truncate">{st?.activity || 'Working'}</span>
+          <ActivityLabel state={st} className="block truncate" />
         ) : st?.phase === 'error' ? (
           <span className="text-bad">Stopped with a problem</span>
         ) : (
