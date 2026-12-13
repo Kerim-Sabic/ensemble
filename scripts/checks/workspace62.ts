@@ -1,12 +1,36 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { savePreviewCopy, previewFile } from '../../src/main/deliverable-preview'
+import { readHistory, addCopy, fingerprint, pageFindings } from '../../src/renderer/src/components/versions'
 import { feedbackDraft, pinAt, recentFile } from '../../src/renderer/src/components/workspace'
 import type { Ctx } from './ctx'
 
 export default async function workspace62({ work, same, check }: Ctx) {
   const root = await fs.mkdtemp(path.join(work, 'workspace-'))
   const page = 'A chapter · 開始'
+  const hash = await fingerprint(page)
+  check('workspace: changing the copy changes its fingerprint', hash.length === 64 && hash !== await fingerprint(page + '2'))
+  const copy = { source: 'doc/index.html', path: 'site/revised.html', hash, at: 123 }
+  const history = (changes = {}) => JSON.stringify({ folder: root, copies: [{ ...copy, ...changes }] })
+  const read = readHistory(history({ contents: 'never cache this' }), root)
+  check('workspace: only metadata survives', read.length === 1 && read[0].hash === hash && !('contents' in read[0]))
+  same('workspace: history is project specific', readHistory(history(), root + '2'), [])
+  same('workspace: damaged history is ignored', readHistory('{', root), [])
+  for (const path of ['../other.html', 'C:/other.html', 'file.exe', 'doc/index.html', 'other.txt']) {
+    same('workspace: refuses history path ' + path, readHistory(history({ path }), root), [])
+  }
+  same('workspace: bad hashes refused', readHistory(history({ hash: 'changed' }), root), [])
+  let list = read
+  for (let i = 0; i < 45; i++) list = addCopy(list, { ...copy, path: i + '.html' })
+  same('workspace: 30 most recent copies kept, newest first', [list.length, list[0].path, list[29].path], [30, '44.html', '15.html'])
+  same('workspace: deleted and re-saved name appears once', addCopy(list, list[1]).length, 30)
+  same('workspace: one pixel rounding ignored', pageFindings([390, 1, 0, 0, 0]), [])
+  same('workspace: page checks describe all four issues', pageFindings([390, 51, 1, 2, 1]), [
+    'Content extends 51 px beyond this preview width (390 px).', '1 image did not load in the offline preview.',
+    '2 images have no alt attribute.', '1 repeated element ID.',
+  ])
+  check('workspace: unmeasured is different from a clean result', [null, [], [0,0,0,0,0], [500,-1,0,0,0],
+    [400,0,'text',0,0], [400,0,0,0,1e12], [400,0,0,NaN,0]].every(x => pageFindings(x) === undefined))
   const target = path.join(root, 'copy.md')
   const save = (to: string | null, text = page) => savePreviewCopy('folder/report.md', text, async () => to)
   const refused = async (op: Promise<unknown>) => op.then(() => false, () => true)

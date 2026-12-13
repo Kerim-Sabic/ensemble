@@ -51,6 +51,38 @@ const PRELUDE = `(() => {
     get dark() { return document.documentElement.dataset.theme === 'dark' },
   };
   Object.defineProperty(window, 'ensemble', { value: Object.freeze(api), writable: false, configurable: false });
+  // The workspace checks the rendered document, including dynamic content. Keep the
+  // return port private and send only counts. Ordinary chat frames never request this.
+  addEventListener('message', e => {
+    if (e.source !== parent || e.data?.__iui !== 1 || e.data.kind !== 'previewChecks' || !e.ports[0]) return;
+    const port = e.ports[0];
+    const root = document.documentElement;
+    let pending = false;
+    let previous = '';
+    const inspect = () => {
+      pending = false;
+      const ids = new Set();
+      let repeated = 0, missing = 0, alt = 0;
+      for (const el of document.querySelectorAll('[id]')) {
+        if (!el.id) continue;
+        if (ids.has(el.id)) repeated++;
+        ids.add(el.id);
+      }
+      for (const img of document.images) {
+        if (img.dataset.iuiPlaceholder || (img.complete && !img.naturalWidth)) missing++;
+        if (!img.hasAttribute('alt')) alt++;
+      }
+      const counts = [root.clientWidth, Math.max(0, root.scrollWidth - root.clientWidth), missing, alt, repeated];
+      if (counts.join() !== previous) { previous = counts.join(); port.postMessage(counts) }
+    };
+    const queue = () => { if (!pending) { pending = true; setTimeout(inspect, 250) } };
+    const observer = new MutationObserver(queue);
+    observer.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+    addEventListener('resize', queue);
+    addEventListener('load', queue, true);
+    document.fonts?.ready.then(queue);
+    queue();
+  });
   // Only a file preview asks for scroll coordinates. No page text crosses the boundary.
   let tracking = false;
   const offset = () => post({ kind: 'offset', left: Math.round(scrollX), top: Math.round(scrollY) });

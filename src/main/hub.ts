@@ -5825,10 +5825,13 @@ ${task.brief}`.slice(0, 3000)
     return { repo: true, root, branch: branch || undefined, files }
   }
 
-  async previewDeliverable(chatId: string, rel: string) {
+  async previewRoot(chatId: string) {
     const { cwd } = this.need(chatId)
-    const root = this.host.demo ? cwd : (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim() || cwd
-    return previewFile(root, rel)
+    return this.host.demo ? cwd : (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim() || cwd
+  }
+
+  async previewDeliverable(chatId: string, rel: string) {
+    return previewFile(await this.previewRoot(chatId), rel)
   }
 
   // ----- task worktrees (src/main/worktrees.ts) -----

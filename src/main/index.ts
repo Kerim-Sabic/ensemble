@@ -586,17 +586,30 @@ function registerIpc(): void {
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
     previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),
-    saveDeliverableCopy: (id: string, folder: string, name: string, text: string) => savePreviewCopy(name, text, async (filename, ext) => {
-      if (!win) return null
-      const cwd = hub.chats.get(id)?.cwd
-      const r = await dialog.showSaveDialog(win, {
-        title: 'Save a new copy',
-        defaultPath: path.join(cwd && cwd === folder ? cwd : app.getPath('documents'), filename),
-        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
-        buttonLabel: 'Save copy',
+    saveDeliverableCopy: async (id: string, folder: string, name: string, text: string) => {
+      const file = await savePreviewCopy(name, text, async (filename, ext) => {
+        if (!win) return null
+        const cwd = hub.chats.get(id)?.cwd
+        const r = await dialog.showSaveDialog(win, {
+          title: 'Save a new copy',
+          defaultPath: path.join(cwd && cwd === folder ? cwd : app.getPath('documents'), filename),
+          filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+          buttonLabel: 'Save copy',
+        })
+        return r.canceled ? null : r.filePath ?? null
       })
-      return r.canceled ? null : r.filePath ?? null
-    }),
+      if (!file) return null
+      // Saving elsewhere is allowed. Only copies under this project's root can be reopened here.
+      if (hub.chats.get(id)?.cwd === folder) {
+        const root = await hub.previewRoot(id).catch(() => null)
+        if (root && hub.chats.get(id)?.cwd === folder) {
+          const rel = path.relative(root, file)
+          if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep))
+            return { file, relative: rel.split(path.sep).join('/') }
+        }
+      }
+      return { file }
+    },
     videoCapability: (id: string) => hub.videoCapability(id),
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),

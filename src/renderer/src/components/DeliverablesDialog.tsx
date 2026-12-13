@@ -11,6 +11,7 @@ import { ChangesSection } from './Inspector'
 import { PagePreview } from './iui/AppFrame'
 import { composerBus } from './chat/Composer'
 import { feedbackDraft, pinAt, recentFile, type Pin } from './workspace'
+import { addCopy, fingerprint, historyKey, loadCopies, pageFindings, type Copy } from './versions'
 
 const storage = (id: string) => 'ensemble.workspace.recent.' + id
 
@@ -52,10 +53,18 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
   const [version, reload] = useState(0)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [edit, setEdit] = useState(false)
+  const [mode, setMode] = useState<'preview' | 'edit' | 'compare'>('preview')
+  const edit = mode === 'edit'
+  const compare = mode === 'compare'
+  const [history, setHistory] = useState(() => loadCopies(chatId, folder))
+  const copies = history.filter(c => c.source === path)
+  const [base, setBase] = useState<string>('')
+  const [findings, setFindings] = useState<string[]>()
+  const [unmeasured, setUnmeasured] = useState(false)
+  const [details, setDetails] = useState(false)
   const [text, setText] = useState('')
   const [rendered, render] = useState('')
-  const [saved, setSaved] = useState<{ text: string; file: string }>()
+  const [saved, setSaved] = useState<{ text: string; file: string; relative?: string }>()
   const [saving, setSaving] = useState(false)
   const [leave, setLeave] = useState<Leave>()
   const [comment, setComment] = useState(false)
@@ -71,6 +80,12 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
   const dirty = changed && !copy
   const tooLarge = text.length > APP_LIMITS.html || new TextEncoder().encode(text).length > APP_LIMITS.html
   const switched = folder !== sourceFolder
+  useEffect(() => {
+    setUnmeasured(false)
+    if (!page || findings) return
+    const timeout = setTimeout(() => setUnmeasured(true), 6000)
+    return () => clearTimeout(timeout)
+  }, [page, findings, rendered])
   useEffect(() => {
     if (!comment || !page) return
     const frame = viewport.current?.querySelector('iframe')
@@ -117,7 +132,7 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
   }, [chatId, doc, path, folder, switched, size, page])
   useEffect(() => {
     if (text === rendered || tooLarge) return
-    const timer = setTimeout(() => { setNotice(''); render(text) }, 300)
+    const timer = setTimeout(() => { setNotice(''); setFindings(undefined); render(text) }, 300)
     return () => clearTimeout(timer)
   }, [text, rendered, tooLarge])
 
@@ -128,6 +143,9 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
       setLeave(undefined)
       setData(undefined)
       setSaved(undefined)
+      setMode('preview')
+      setFindings(undefined)
+      setDetails(false)
       setNotice('')
       setError('')
       setPin(undefined)
@@ -141,10 +159,17 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
     setSaving(true)
     setError('')
     try {
-      const file = await api.saveDeliverableCopy(chatId, sourceFolder, path, text)
-      if (file) {
-        setSaved({ file, text })
+      const result = await api.saveDeliverableCopy(chatId, sourceFolder, path, text)
+      if (result) {
+        setSaved({ ...result, text })
         useStore.getState().refreshChanges(chatId)
+        if (result.relative) {
+          try {
+            const next = addCopy(history, { source: path, path: result.relative, at: Date.now(), hash: await fingerprint(text) })
+            setHistory(next)
+            localStorage.setItem(historyKey(chatId), JSON.stringify({ folder: sourceFolder, copies: next }))
+          } catch { setError('Copy saved. Its location could not be remembered.') }
+        }
       }
     } catch (e) {
       setError(String(e).includes('EEXIST') ? 'That file already exists. Choose a new name.' : 'Could not save. Choose a new local filename with the same extension.')
@@ -165,8 +190,11 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
         <header className="flex shrink-0 items-center gap-3 px-4 py-3">
           <Button variant="ghost" onClick={() => exit('back')}><ArrowLeft className="size-4" /> Deliverables</Button>
           <span title={path} className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{path}</span>
-          {doc && !comment && <Segmented<'preview' | 'edit'> value={edit ? 'edit' : 'preview'} onChange={v => setEdit(v === 'edit')}
-            options={[{ value: 'preview', label: 'Preview' }, { value: 'edit', label: 'Edit' }]} />}
+          {doc && !comment && <Segmented<typeof mode> value={mode} onChange={v => {
+            if (v === 'compare') setBase(changed ? '' : copies[0]?.path || '')
+            setMode(v)
+          }} options={[{ value: 'preview', label: 'Preview' }, { value: 'edit', label: 'Edit' },
+            { value: 'compare', label: 'Compare', badge: copies.length }]} />}
           {page && !comment && <Segmented<'full' | 'phone'> value={size} onChange={setSize}
             options={[{ value: 'full', label: 'Full width' }, { value: 'phone', label: 'Phone' }]} />}
           <IconButton label="Reload preview" disabled={switched} onClick={() => exit('reload')}><RefreshCw className="size-4" /></IconButton>
@@ -178,15 +206,29 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
           <Button variant="danger" onClick={() => exit(leave, true)}>Discard</Button>
         </div>}
         <div className="flex min-h-0 flex-1 border-y border-line bg-surface">
+          {doc && compare && <Comparison key={JSON.stringify([base, switched])} selected={base} copies={copies}
+            original={doc} chatId={chatId} phone={!!page && size === 'phone'} onSelect={setBase} switched={switched}
+            working={text} disabled={!!(dirty || saving || leave || note.trim())} onUse={value => {
+              setSaved(undefined)
+              setText(value)
+              setMode('edit')
+            }} />}
           {doc && edit && <textarea aria-label="Edit a copy" wrap={page ? 'off' : 'soft'} spellCheck={false} value={text} readOnly={saving || !!leave}
             className="w-[42%] resize-none border-r border-line bg-surface-2 p-5 font-mono text-[13px] leading-relaxed outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--action)]"
             onChange={e => { setError(''); setText(e.target.value) }} />}
-          <div className="flex min-w-0 flex-1 justify-center overflow-hidden bg-surface-2">
+          <div className="flex min-w-0 flex-1 flex-col">
+          {compare && <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-4 text-xs">
+            <span className="size-2 rounded-full bg-[var(--action)]" />
+            <strong className="font-medium">{dirty ? 'Your edit' : copy ? 'Saved copy' : 'Original'}</strong>
+            <span className="truncate text-ink-3">{copy ? copy.split(/[\\/]/).pop() : path}</span>
+          </div>}
+          <div className="flex min-h-0 flex-1 justify-center overflow-hidden bg-surface-2">
             <div ref={viewport} className="relative max-w-full bg-surface shadow-card" style={{ width: page && size === 'phone' ? 390 : '100%' }}>
               <div className="h-full overflow-y-auto">
                 {!data ? <div className="grid h-48 place-items-center"><Spinner /></div>
                   : 'error' in data ? <p role="alert" className="p-10 text-center text-sm text-ink-2">{data.error}</p>
-                  : <Output key={version} format={data.format} text={rendered} onNote={setNotice} />}
+                  : <Output key={version} format={data.format} text={rendered} onNote={setNotice}
+                      onChecks={raw => setFindings(pageFindings(raw))} />}
               </div>
               {comment && page && <button aria-label="Pin feedback on the preview" className="absolute inset-0 cursor-crosshair ring-2 ring-inset ring-[var(--action)]"
                 onWheel={e => {
@@ -204,7 +246,13 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
             </div>
           </div>
         </div>
+        </div>
         {doc && <footer className="flex shrink-0 flex-col gap-2 px-5 py-3">
+          {page && !comment && details && findings && !tooLarge && text === rendered &&
+            <div data-findings className="max-h-28 overflow-auto border-b border-line pb-2 text-xs leading-5 text-ink-2">
+              <p>{compare ? 'Right preview' : 'Current preview'} · {findings.length ? 'Checks for' : 'No issues detected with'} horizontal overflow, unloaded images, missing alt attributes and repeated IDs.</p>
+              {findings.map(f => <p key={f} className="text-warn">{f}</p>)}
+            </div>}
           {(error || switched || tooLarge) && <p role="alert" className="text-xs text-warn">{switched ? 'The project changed. Save your copy before leaving this preview.' : tooLarge ? 'Over 300 KB. Preview paused until the file is smaller.' : error}</p>}
           {comment ? <div className="flex items-center gap-2">
             {pin && <Button size="sm" onClick={() => setPin(undefined)}>Pin 1 <X className="size-3" /></Button>}
@@ -218,9 +266,13 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
               {dirty ? 'Unsaved changes · Save a copy to give feedback' : copy ? 'Copy saved · ' + copy : page ? 'Offline preview · Only embedded content loads' : 'Local document'}
               {notice && <span className="ml-3 text-warn">{notice}</span>}
             </p>
+            {page && !tooLarge && text === rendered && !!text.trim() && <Button size="sm" variant="soft" aria-expanded={details}
+              disabled={!findings} onClick={() => setDetails(!details)} className={findings?.length ? 'text-warn' : ''}>
+              {!findings ? unmeasured ? 'Checks unavailable' : 'Checking…' : findings.length ? findings.length + (findings.length === 1 ? ' issue' : ' issues') : 'Page checks'}
+            </Button>}
             {copy && <Button variant="ghost" onClick={() => void api.showInFolder(copy)}>Show in folder</Button>}
             {!dirty && <Button variant="ghost" disabled={switched || saving || text !== rendered}
-              onClick={() => { setEdit(false); setComment(true) }}><MessageSquarePlus className="size-4" />{note ? 'Resume feedback' : 'Feedback'}</Button>}
+              onClick={() => { setMode('preview'); setComment(true) }}><MessageSquarePlus className="size-4" />{note ? 'Resume feedback' : 'Feedback'}</Button>}
             {(edit || dirty) && <Button variant="primary" disabled={!text.trim() || tooLarge || saving || !!leave}
               onClick={() => void save()}>{saving ? 'Saving…' : 'Save a copy…'}</Button>}
           </div>}
@@ -230,9 +282,59 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
   )
 }
 
-function Output({ format, text, onNote }: { format: Document['format']; text: string; onNote(s: string): void }) {
+function Comparison({ selected, copies, original, chatId, phone, onSelect, switched, working, disabled, onUse }: {
+  selected: string; copies: Copy[]; original: Document; chatId: string; phone: boolean; switched: boolean
+  working: string; disabled: boolean; onSelect(path: string): void; onUse(text: string): void
+}) {
+  const [source, setSource] = useState<FilePreview | undefined>(selected ? undefined : original)
+  const [outdated, setOutdated] = useState(false)
+  const [notice, setNotice] = useState('')
+  const hash = copies.find(c => c.path === selected)?.hash
+  useEffect(() => {
+    if (!selected || switched || !hash) return
+    let live = true
+    void api.previewDeliverable(chatId, selected).then(async result => {
+      if ('error' in result) return result
+      if (await fingerprint(result.text) !== hash) {
+        if (live) setOutdated(true)
+        return { error: 'This file changed on disk. The saved version is no longer available to compare.' }
+      }
+      return result
+    }).then(result => { if (live) setSource(result) }, () => {
+      if (live) setSource({ error: 'Could not open this saved copy.' })
+    })
+    return () => { live = false }
+  }, [selected, chatId, hash, switched])
+  const file = source && 'text' in source ? source : undefined
+  return <section data-comparison className="flex w-1/2 min-w-0 flex-col border-r border-line bg-surface-2" aria-label="Earlier version">
+    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 text-xs">
+      <span className="font-medium text-ink-2">Version</span>
+      <select aria-label="Compare against" className="h-7 min-w-0 flex-1 truncate rounded-lg bg-hover px-2 font-medium text-ink"
+        value={selected} disabled={switched} onChange={e => onSelect(e.target.value)}>
+        <option value="">Original at opening</option>
+        {copies.map(c => <option key={c.path} value={c.path}>{c.path} · {new Date(c.at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</option>)}
+      </select>
+      {file && file.text === working ? <span className="text-ink-3">Same content</span> :
+        selected && file && <Button variant="soft" size="sm" disabled={disabled || switched}
+          title={disabled ? 'Save your changes and finish any feedback first' : 'Start a new draft from this saved copy'}
+          onClick={() => onUse(file.text)}>Edit this version</Button>}
+    </div>
+    {notice && <p className="truncate px-4 py-1 text-xs text-warn">{notice}</p>}
+    <div className="mx-auto min-h-0 max-w-full flex-1 overflow-y-auto bg-surface" style={{ width: phone ? 390 : '100%' }}>
+      {switched ? null : !source ? <div className="grid h-48 place-items-center"><Spinner /></div>
+        : 'error' in source ? <div className="flex flex-col items-center gap-4 p-8 text-center text-sm text-ink-2">
+          <p role="alert">{source.error}</p>
+          {outdated && <Button disabled={disabled} title={disabled ? 'Finish your changes and feedback first' : undefined}
+            onClick={() => useStore.getState().setModal({ kind: 'preview', chatId, path: selected })}>Open current file</Button>}
+        </div>
+        : <Output format={source.format} text={source.text} onNote={setNotice} />}
+    </div>
+  </section>
+}
+
+function Output({ format, text, onNote, onChecks }: { format: Document['format']; text: string; onNote(s: string): void; onChecks?(counts: unknown): void }) {
   if (!text.trim()) return <p className="p-10 text-center text-sm text-ink-2">Start typing to preview your work.</p>
-  if (format === 'html') return <PagePreview html={text} onNote={onNote} />
+  if (format === 'html') return <PagePreview html={text} onNote={onNote} onChecks={onChecks} />
   if (format === 'markdown' && text.length <= 80_000) return (
     <article className="md mx-auto max-w-[760px] px-9 py-8 [overflow-wrap:anywhere]">
       <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{

@@ -42,17 +42,20 @@ function themeVars(dark: boolean): Record<string, string> {
   return out
 }
 
-function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string): void; onError(m: string): void; onNote(m: string): void; fill?: boolean }) {
+function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill, onChecks }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string): void; onError(m: string): void; onNote(m: string): void; fill?: boolean; onChecks?(counts: unknown): void }) {
   const dark = useDark()
   const ref = useRef<HTMLIFrameElement>(null)
   const [url, setUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [height, setHeight] = useState(initial)
   const darkAtStart = useRef(dark)
+  const checks = useRef<MessagePort | undefined>(undefined)
+  useEffect(() => () => checks.current?.close(), [html])
 
   useEffect(() => {
     let live = true
     setUrl(null)
+    setFailed(null)
     api
       .appFrame({ html, theme: themeVars(darkAtStart.current), dark: darkAtStart.current })
       .then((u) => live && setUrl(typeof u === 'string' && u.startsWith('ensemble-app://') ? u : null))
@@ -101,7 +104,15 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
           title={title}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          onLoad={post}
+          onLoad={() => {
+            post()
+            if (!onChecks) return
+            checks.current?.close()
+            const { port1, port2 } = new MessageChannel()
+            checks.current = port1
+            port1.onmessage = e => onChecks(e.data)
+            ref.current?.contentWindow?.postMessage({ __iui: 1, kind: 'previewChecks' }, '*', [port2])
+          }}
           className="block size-full border-0 bg-transparent"
         />
       ) : (
@@ -114,8 +125,8 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
 }
 
 /** A file preview cannot propose a message or change its container. */
-export function PagePreview({ html, onNote }: { html: string; onNote(text: string): void }) {
-  return <Frame html={html} title="Page preview" height={400} fixedHeight fill onPropose={() => {}} onError={onNote} onNote={onNote} />
+export function PagePreview({ html, onNote, onChecks }: { html: string; onNote(text: string): void; onChecks?(counts: unknown): void }) {
+  return <Frame html={html} title="Page preview" height={400} fixedHeight fill onPropose={() => {}} onError={onNote} onNote={onNote} onChecks={onChecks} />
 }
 
 /** How wide a mini app may grow past the text column, when the pane has the room. */

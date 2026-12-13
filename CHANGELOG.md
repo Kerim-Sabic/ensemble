@@ -2,6 +2,13 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.2.0 (2026-12-13)
+
+- **Edit beside the result.** Open Deliverables from the chat menu. Edit HTML, Markdown or text beside a live preview, switch a page to phone width and save a separate copy. Existing files are never overwritten by Save a copy.
+- **Compare versions.** View your edit beside the original or a copy you saved in the project. Choose Edit this version to start a fresh draft. Ensemble keeps a local index of the last 30 project copies per chat and checks the file before showing it. Unsaved edits stay in memory.
+- **Give precise feedback.** Pin a spot on an HTML preview. Add your note, preview dimensions and scroll position to the current chat draft. You decide when to send it.
+- **Catch page problems early.** The offline preview checks for horizontal overflow, images that failed to load, missing image alt attributes and repeated element IDs. Only embedded assets load, so check external content in its intended environment.
+
 ## 6.1.0 (2026-12-13)
 
 - **Resume interrupted work.** After an unexpected close, pick up independent tasks while teammates are offline. Tasks that need them stay paused. Add conditions when you continue, and see which tool results are still unknown.
