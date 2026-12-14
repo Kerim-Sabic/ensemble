@@ -16,6 +16,8 @@ import { AutoRow, AskCard, DelegateCard, DelegateGroup, SpawnGroup, ImageCard, N
 import { rendered, timed, useRenderTime } from '@/lib/perf'
 import { sameRows, windowOf } from '@/lib/windowing'
 import { build, guess, keepSame, NO_KIDS, withCounts, type Block } from './blocks'
+import { WorkRecap } from './WorkRecap'
+import { recapGuess, withRecaps, type RecapBlock, type ViewBlock } from './recap'
 
 const EMPTY: Item[] = []
 
@@ -71,8 +73,9 @@ const Row = memo(function Row({
   active,
   shown,
   onOpen,
+  onJump,
 }: {
-  b: Block
+  b: ViewBlock
   chatId: string
   accountId: string
   compact?: boolean
@@ -81,9 +84,11 @@ const Row = memo(function Row({
   active: boolean
   shown: Set<string>
   onOpen(id: string): void
+  onJump(itemId: string): void
 }) {
   rendered('Row')
   if (b.type === 'label') return compact ? null : <SenderLabel account={account} lead={isLead} />
+  if (b.type === 'recap') return <WorkRecap recap={b.recap} chatId={chatId} compact={compact} onJump={onJump} onOpen={onOpen} />
   if (b.type === 'screen') return <ScreenCard chatId={chatId} accountId={accountId} surface={b.surface} items={b.items} latest={!!b.latest} compact={compact} />
   if (b.type === 'activity') return <ActivityGroup items={b.items} children={b.kids || NO_KIDS} active={active} chatId={chatId} accountId={accountId} />
   if (b.type === 'spawns') {
@@ -167,7 +172,9 @@ export function revealItem(chatId: string, accountId: string, itemId: string): v
 // Reachable from the page's console in a measuring run, for scripts/visual/perf-window.json.
 if ((window as { __ensemblePerf?: unknown }).__ensemblePerf) (window as unknown as { __revealItem: typeof revealItem }).__revealItem = revealItem
 
-const idsOf = (b: Block): string[] => (b.type === 'item' ? [b.item.id] : b.type === 'label' ? [] : (b.items as { id: string }[]).map((i) => i.id))
+const idsOf = (b: ViewBlock): string[] => (b.type === 'item' ? [b.item.id] : b.type === 'label' || b.type === 'recap' ? [] : (b.items as { id: string }[]).map((i) => i.id))
+/** How tall a block probably is before it has been drawn. */
+const guessOf = (b: ViewBlock, compact?: boolean): number => (b.type === 'recap' ? recapGuess(b) : guess(b, compact))
 
 // Drawn again only when its own props or what it listens to change, not whenever the view around it is.
 export const Transcript = memo(function Transcript({ chatId, accountId, compact, fadeTop }: { chatId: string; accountId: string; compact?: boolean; fadeTop?: boolean }) {
@@ -186,13 +193,21 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
 
   // Blocks that did not change are the very same objects as last time, so their rows are not drawn again.
   const last = useRef<{ k: string; blocks: Block[] }>({ k: '', blocks: [] })
-  const blocks = useMemo(() => timed('T.build', () => {
+  const built = useMemo(() => timed('T.build', () => {
     const { blocks: next, children } = build(items)
     withCounts(next, children)
     const kept = keepSame(last.current.k === k ? last.current.blocks : [], next)
     last.current = { k, blocks: kept }
     return kept
   }), [items, k])
+  // A run with some weight in it gets a recap after its latest work. Blocks that did not change stay the same objects.
+  const recaps = useRef<{ k: string; kept: Map<string, RecapBlock> }>({ k: '', kept: new Map() })
+  const busyNow = !!state && state.phase !== 'idle' && state.phase !== 'error'
+  const view: ViewBlock[] = useMemo(() => timed('T.recap', () => {
+    const { blocks: next, kept } = withRecaps(built, busyNow, recaps.current.k === k ? recaps.current.kept : new Map())
+    recaps.current = { k, kept }
+    return next
+  }), [built, busyNow, k])
   // Media that already has a row of its own, so a reply mentioning it does not show it twice.
   const mediaSig = useMemo(() => timed('T.media', () => items.filter((i) => i.kind === 'image').map((i) => (i as { path: string }).path.toLowerCase()).join('\n')), [items])
   const onShow = useMemo(() => new Set(mediaSig ? mediaSig.split('\n') : []), [mediaSig])
@@ -214,19 +229,19 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     return m
   }, [k, compact])
   const spanFor = useCallback(
-    (list: Block[]) => {
+    (list: ViewBlock[]) => {
       const m = heights()
-      const h = list.map((b) => m.get(b.key) ?? guess(b, compact))
+      const h = list.map((b) => m.get(b.key) ?? guessOf(b, compact))
       return windowOf(h, top.current, viewH.current, OVERSCAN, stick.current)
     },
     [heights, compact],
   )
   const [tick, setTick] = useState(0)
-  const span = useMemo(() => timed('T.span', () => spanFor(blocks)), [spanFor, blocks, tick])
+  const span = useMemo(() => timed('T.span', () => spanFor(view)), [spanFor, view, tick])
   const spanRef = useRef(span)
   spanRef.current = span
-  const blocksRef = useRef(blocks)
-  blocksRef.current = blocks
+  const blocksRef = useRef(view)
+  blocksRef.current = view
 
   /** Writes down how tall each drawn block turned out to be: the distance to the next one. */
   const measure = useCallback(() => timed('T.measure', () => {
@@ -316,6 +331,8 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     [setFocus, setView],
   )
 
+  const jump = useCallback((itemId: string) => revealItem(chatId, accountId, itemId), [chatId, accountId])
+
   // Asked to show one row (revealItem): if it is drawn, scroll to it and flash it; if not, scroll to
   // where it should be, which draws it, and look again once it is there and measured.
   const reveal = useCallback(() => {
@@ -342,7 +359,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     }
     const m = heights()
     let y = inner.current ? parseFloat(getComputedStyle(inner.current).paddingTop) || 0 : 0
-    for (let j = 0; j < at; j++) y += m.get(list[j].key) ?? guess(list[j], compact)
+    for (let j = 0; j < at; j++) y += m.get(list[j].key) ?? guessOf(list[j], compact)
     stick.current = false
     top.current = Math.max(0, y - el.clientHeight / 3)
     el.scrollTop = top.current
@@ -354,10 +371,12 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   // After each drawing: a row that was being looked for may now be there.
   useLayoutEffect(() => {
     if (pending) reveal()
-  }, [blocks, span, reveal])
+  }, [view, span, reveal])
 
-  const lastIndex = blocks.length - 1
-  const drawn = blocks.slice(span.start, span.end)
+  // The run that is live is the last block of work, not the recap drawn after it.
+  let lastIndex = view.length - 1
+  while (lastIndex > 0 && view[lastIndex].type === 'recap') lastIndex--
+  const drawn = view.slice(span.start, span.end)
   let before = drawnBefore.get(k)
   if (!before) drawnBefore.set(k, (before = new Set()))
   // Written down after drawing, so a block counts as seen from its second drawing on.
@@ -377,7 +396,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
           {span.top > 0 && <div aria-hidden style={{ height: span.top }} />}
           {drawn.map((b, n) => (
             <div key={b.key} data-b={b.key} data-item={b.key} data-items={idsOf(b).join(' ')} data-seen={seen.has(b.key) ? '' : undefined}>
-              <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} shown={onShow} onOpen={open} />
+              <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} shown={onShow} onOpen={open} onJump={jump} />
             </div>
           ))}
           <div data-end aria-hidden style={span.bottom > 0 ? { height: span.bottom } : undefined} />
