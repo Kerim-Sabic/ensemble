@@ -8,7 +8,9 @@ import type { CortexImportAsk, CortexImportEvent, CortexImportPreview, CortexImp
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from './connectors'
 
 /** 'operator' is the Operator teammate (src/shared/operator-ui.ts): no sign-in, it runs on its own engine. */
-export type Provider = 'claude' | 'chatgpt' | 'operator'
+export type Provider = 'claude' | 'chatgpt' | 'gemini' | 'operator'
+
+export const PROVIDER_NAMES: Record<Provider, string> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', operator: 'Operator' }
 
 export type AccentKey = 'clay' | 'violet' | 'teal' | 'blue' | 'amber' | 'rose' | 'green' | 'slate'
 export const ACCENTS: AccentKey[] = ['clay', 'violet', 'teal', 'blue', 'amber', 'rose', 'green', 'slate']
@@ -20,7 +22,7 @@ export interface Account {
   id: string
   name: string
   provider: Provider
-  /** null means the provider's default folder (~/.claude or ~/.codex). */
+  /** null means the provider's default profile. Gemini uses the active Antigravity CLI sign-in. */
   configDir: string | null
   accent: AccentKey
   /** null means "whatever this account is set to use". */
@@ -826,6 +828,9 @@ export interface SetupStatus {
   claude: boolean
   /** The ChatGPT runtime is bundled, so this is normally true. */
   chatgpt: boolean
+  /** Google Antigravity CLI is installed, or can be downloaded on demand during sign-in. */
+  gemini?: boolean
+  geminiCanDownload?: boolean
   obsidian: boolean
   /** Windows only: Git for Windows, which Claude Code uses for its shell. */
   gitBash: boolean
@@ -834,6 +839,8 @@ export interface SetupStatus {
 export interface LoginProgress {
   accountId: string
   state: 'starting' | 'waiting' | 'success' | 'failed' | 'cancelled'
+  /** Download percentage when Google sign-in first needs the local helper. */
+  pct?: number
   url?: string
   message?: string
 }
