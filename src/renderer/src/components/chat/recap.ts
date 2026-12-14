@@ -25,6 +25,8 @@ export interface Fact {
   status: 'running' | 'done' | 'error'
   /** A file name (never a path or a command), a task title or an agent's name. */
   target?: string
+  /** Which file a read was of, only to count distinct files. Never shown. */
+  of?: string
   /** The account it concerns: who a task went to, who was asked. */
   agent?: string
   task?: string
@@ -114,6 +116,10 @@ function make(it: Item): Fact | null {
       if (kind === 'edit' || kind === 'write') {
         const target = safeName(input.file_path ?? input.path ?? input.notebook_path)
         if (target) f.target = target
+      }
+      if (kind === 'read') {
+        const path = input.file_path ?? input.path ?? input.notebook_path
+        if (typeof path === 'string' && path) f.of = path.split('\\').join('/').toLowerCase()
       }
       return f
     }
@@ -319,6 +325,7 @@ interface Group {
   last: string
   targets: Set<string>
   agents: Set<string>
+  files: Set<string>
   writes: number
 }
 
@@ -326,7 +333,8 @@ interface Group {
 function wording(g: Group, nameOf: (id: string) => string): { text: string; detail?: string } {
   const names = [...g.agents].map(nameOf)
   switch (g.kind) {
-    case 'read': return { text: n1(g.n, 'Read a file', 'Read # files') }
+    // The same file read twice is one file.
+    case 'read': return { text: n1(g.files.size || g.n, 'Read a file', 'Read # files') }
     case 'search': return { text: n1(g.n, 'Searched the project', 'Searched # times') }
     case 'edit':
     case 'write': {
@@ -413,12 +421,13 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
     steps++
     const kind: FactKind = f.kind === 'write' ? 'write' : f.kind
     let g = groups.get(kind)
-    if (!g) groups.set(kind, (g = { kind, n: 0, at, last: f.id, targets: new Set(), agents: new Set(), writes: 0 }))
+    if (!g) groups.set(kind, (g = { kind, n: 0, at, last: f.id, targets: new Set(), agents: new Set(), files: new Set(), writes: 0 }))
     g.n++
     g.at = at
     g.last = f.id
     if (f.target) g.targets.add(f.target)
     if (f.agent) g.agents.add(f.agent)
+    if (f.of) g.files.add(f.of)
     if (f.kind === 'write') g.writes++
   })
 

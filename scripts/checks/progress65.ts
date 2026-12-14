@@ -60,6 +60,10 @@ export default async function progress65(c: Ctx) {
   const five = [user(), ...reads(5), turn()]
   same('the jump goes to the latest of a group', viewOf(five)!.lines[0].jump, { item: five[5].id })
 
+  const bs = String.fromCharCode(92)
+  const rereads = [user(), read('C:/work/n/a.ts'), read('c:' + bs + 'work' + bs + 'n' + bs + 'A.ts'), read('C:/work/n/a.ts'), read('C:/work/n/b.ts'), read('C:/work/n/c.ts'), turn()]
+  same('the same file read again is one file, and every read is still a step', [viewOf(rereads)!.lines[0].text, viewOf(rereads)!.steps], ['Read 3 files', 5])
+
   // ───────────── nothing private reaches it ─────────────
   const secret = viewOf([
     user('My card number is 4111-SECRET'), thinking(),
