@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, FolderOpen, Import, LogIn, Plug, Plus, RefreshCw, Search, ShieldAlert, Trash2, UsersRound, Wrench, X } from 'lucide-react'
-import { CATALOG, appOnly, fillSpec, secretKeys, toSlug, type CatalogEntry, type ConnectorSpec, type ConnectorView, type FoundConnector } from '@shared/connectors'
+import { CATALOG, appOnly, fillSpec, secretKeys, toSlug, type CatalogEntry, type ConnectorSpec, type ConnectorView, type FoundConnector, type SocialService } from '@shared/connectors'
 import { useStore } from '@/store'
 import { api, cn, errorText, relative } from '@/lib/util'
 import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, Modal, Segmented, Spinner, Tip, Toggle, inputClass } from './ui'
 import { OrbStack } from './Orb'
+import { SocialAccessChip, SocialForm, SocialSection } from './SocialSetup'
+import { SOCIAL_NAME, socialFind, socialHealth, socialNeedsSignIn, socialOf } from './socialView'
 import { catalogMatches, connectorArgs, connectorMatches, foundMatches, healthLine, healthOf, reaches, scopeOf, toolHits, toolName, wantsSignIn, widening, wideningLine } from './connectorsView'
 
-type Step = { kind: 'list' } | { kind: 'catalog'; entry: CatalogEntry } | { kind: 'custom'; edit?: ConnectorView }
+type Step = { kind: 'list' } | { kind: 'catalog'; entry: CatalogEntry } | { kind: 'custom'; edit?: ConnectorView } | { kind: 'social'; service: SocialService; edit?: ConnectorView }
 
 const SOURCE: Record<string, string> = { catalog: 'Added here', custom: 'Added by hand', 'claude-code': 'From Claude Code', codex: 'From Codex', desktop: 'From the Claude desktop app' }
 
@@ -26,7 +28,7 @@ const TONE = { ok: 'text-ok', warn: 'text-warn', bad: 'text-bad', quiet: 'text-i
 const DOT = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', quiet: 'bg-ink-4' } as const
 
 function TestBadge({ c }: { c: ConnectorView }) {
-  const h = healthOf(c)
+  const h = socialOf(c) ? socialHealth(c) : healthOf(c)
   const Icon = h.state === 'sign-in' ? LogIn : h.state === 'failing' ? CircleAlert : h.state === 'working' ? Check : null
   return (
     <span className={cn('flex min-w-0 items-center gap-1 text-[11.5px]', TONE[h.tone], h.state === 'sign-in' && 'font-medium')} title={h.state === 'failing' ? h.label : undefined}>
@@ -37,7 +39,7 @@ function TestBadge({ c }: { c: ConnectorView }) {
 }
 
 /** Who gets it, chosen per connector: every account (and new ones), or exactly the ones ticked. */
-function ScopePicker({ value, onChange, before }: { value: 'all' | string[]; onChange(v: 'all' | string[]): void; before?: 'all' | string[] }) {
+function ScopePicker({ value, onChange, before, allowAll = true }: { value: 'all' | string[]; onChange(v: 'all' | string[]): void; before?: 'all' | string[]; allowAll?: boolean }) {
   const accounts = useStore((s) => s.accounts)
   const scope = scopeOf(value, accounts)
   const [filter, setFilter] = useState('')
@@ -61,7 +63,7 @@ function ScopePicker({ value, onChange, before }: { value: 'all' | string[]; onC
         </label>
       )}
       <div ref={scroll} role="group" aria-label="Accounts that get it" className="flex max-h-[84px] flex-wrap gap-1.5 overflow-y-auto p-0.5">
-        {!query && <button
+        {!query && allowAll && <button
           aria-pressed={value === 'all'}
           onClick={() => onChange('all')}
           className={cn('h-7 rounded-full px-3 text-[12px]', value === 'all' ? 'bg-ink text-inverse' : 'shadow-[inset_0_0_0_1px_var(--line-2)] hover:bg-hover')}
@@ -85,7 +87,7 @@ function ScopePicker({ value, onChange, before }: { value: 'all' | string[]; onC
         })}
       </div>
       <div className="mt-1.5 text-[11.5px] leading-snug text-ink-4">
-        {value === 'all' ? 'Every account gets it, including accounts you add later. Pick accounts to limit it to them.' : before === 'all' ? 'Only the accounts picked get it from now on.' : 'Only the accounts picked get it. Accounts added later do not.'}
+        {value === 'all' ? 'Every account gets it, including accounts you add later. Pick accounts to limit it to them.' : !value.length ? 'No account gets it yet. Pick the accounts whose agents should use it.' : before === 'all' ? 'Only the accounts picked get it from now on.' : 'Only the accounts picked get it. Accounts added later do not.'}
         {removed.length > 0 && ` ${removed.length === 1 ? 'One removed account stays' : `${removed.length} removed accounts stay`} on the list as before.`}
       </div>
     </div>
@@ -101,12 +103,12 @@ function ToolList({ c, hits }: { c: ConnectorView; hits: string[] }) {
   return (
     <div className="mt-2 mb-0.5 rounded-[10px] bg-surface-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
       <div className="mb-1.5 text-[11px] text-ink-3">
-        Agents call these as <span className="font-mono text-ink-2">{toolName(c.slug, '…')}</span>
+        {socialOf(c) ? <>Agents use these through <span className="font-mono text-ink-2">social_call</span>, not as separate tools</> : <>Agents call these as <span className="font-mono text-ink-2">{toolName(c.slug, '…')}</span></>}
       </div>
       <ul className="flex flex-wrap gap-1">
         {order.slice(0, limit).map((t) => (
           <li key={t}>
-            <span title={toolName(c.slug, t)} className={cn('selectable inline-block max-w-[260px] break-all rounded-[6px] px-1.5 py-0.5 font-mono text-[11px]', matches.has(t) ? 'bg-[color-mix(in_oklab,var(--action)_16%,transparent)] text-ink' : 'bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
+            <span title={socialOf(c) ? t : toolName(c.slug, t)} className={cn('selectable inline-block max-w-[260px] break-all rounded-[6px] px-1.5 py-0.5 font-mono text-[11px]', matches.has(t) ? 'bg-[color-mix(in_oklab,var(--action)_16%,transparent)] text-ink' : 'bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
               {t}
             </span>
           </li>
@@ -125,7 +127,8 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
   const [signing, setSigning] = useState(false)
   const [expanded, setExpanded] = useState<{ query: string; open: boolean }>()
   const scope = scopeOf(c.accounts, accounts)
-  const health = healthOf(c)
+  const social = socialOf(c)
+  const health = social ? socialHealth(c) : healthOf(c)
   const hits = toolHits(c, query)
   const showTools = health.tools.length > 0 && (expanded?.query === query ? expanded.open : hits.length > 0)
   const test = async (): Promise<void> => {
@@ -159,6 +162,7 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
             <TestBadge c={c} />
+            {social && <SocialAccessChip c={c} />}
             <span className="shrink-0 text-[11.5px] text-ink-4">·</span>
             <Tip label={scope.kind === 'all' ? 'Every account, including accounts added later' : scope.names.length ? scope.names.join(', ') : 'No account gets it'} side="bottom">
               <span className={cn('flex min-w-0 shrink items-center gap-1 text-[11.5px]', scope.kind === 'none' ? 'text-warn' : 'text-ink-3')}>
@@ -193,7 +197,7 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
           <Button size="sm" variant="ghost" onClick={() => void remove()}>
             <Trash2 className="size-3" /> Remove
           </Button>
-        ) : wantsSignIn(c) ? (
+        ) : wantsSignIn(c) || socialNeedsSignIn(c) ? (
           <Button size="sm" variant="primary" onClick={() => void signIn()}>
             <LogIn className="size-3" /> Sign in
           </Button>
@@ -488,8 +492,14 @@ export function ConnectorsDialog() {
   const account = accounts.find((a) => a.id === forAccount)
   const shown = list.filter((c) => connectorMatches(c, query) && (!account || (c.enabled && reaches(c, account.id))))
   const shownFound = fresh.filter((f) => foundMatches(f, query))
-  const shownCatalog = CATALOG.filter((e) => catalogMatches(e, query))
-  const nothing = !!query.trim() && !shown.length && !shownFound.length && !shownCatalog.length
+  // Buffer and Meta Ads have an area of their own (Social & ads), so the plain catalog leaves them out.
+  const shownCatalog = CATALOG.filter((e) => e.group !== 'Social' && catalogMatches(e, query))
+  const socialShown = socialFind(query).services.length > 0
+  const nothing = !!query.trim() && !shown.length && !shownFound.length && !shownCatalog.length && !socialShown
+  const edit = (c: ConnectorView): void => {
+    const service = socialOf(c)
+    setStep(service ? { kind: 'social', service, edit: c } : { kind: 'custom', edit: c })
+  }
   const back = (): void => {
     setStep({ kind: 'list' })
     load()
@@ -510,13 +520,13 @@ export function ConnectorsDialog() {
     toast(t?.ok ? `${f.name} works. Found ${t.partial ? 'at least ' : ''}${t.tools.length} tools for ${scope.phrase}.` : `${f.name} was added but did not connect${t?.error ? `: ${t.error}` : '.'}`, t?.ok ? 'info' : 'warn')
   }
 
-  const title = step.kind === 'catalog' ? `Connect ${step.entry.name}` : step.kind === 'custom' ? (step.edit ? step.edit.name : 'Add a connector by hand') : 'Connectors'
+  const title = step.kind === 'catalog' ? `Connect ${step.entry.name}` : step.kind === 'social' ? (step.edit ? step.edit.name : `Connect ${SOCIAL_NAME[step.service]}`) : step.kind === 'custom' ? (step.edit ? step.edit.name : 'Add a connector by hand') : 'Connectors'
   return (
     <Modal
       open={open}
       onClose={() => setModal(null)}
       title={title}
-      description={step.kind === 'list' ? 'Choose which accounts can use each service and see the tools it offers.' : undefined}
+      description={step.kind === 'list' ? 'Choose which accounts can use each service and see the tools it offers.' : step.kind === 'social' ? 'Sign in with your browser. Agents read by default; any change needs your separate OK.' : undefined}
       width={680}
     >
       {step.kind !== 'list' && (
@@ -527,6 +537,16 @@ export function ConnectorsDialog() {
       <div className="overflow-y-auto">
         {step.kind === 'catalog' && <CatalogForm entry={step.entry} onDone={back} />}
         {step.kind === 'custom' && <CustomForm edit={step.edit} onDone={back} />}
+        {step.kind === 'social' && (
+          <SocialForm
+            key={step.edit?.id ?? step.service}
+            service={step.service}
+            edit={step.edit}
+            list={list}
+            scope={(value, onChange, before, allowAll) => <ScopePicker value={value} onChange={onChange} before={before} allowAll={allowAll} />}
+            onDone={back}
+          />
+        )}
         {step.kind === 'list' && (
           <div className="px-6 pt-2 pb-6">
             {error && <div className="selectable mb-3 rounded-[10px] bg-bad-soft px-3 py-2 text-[12.5px] text-bad">{error}</div>}
@@ -581,6 +601,7 @@ export function ConnectorsDialog() {
                 </Menu>
               )}
             </div>
+            <SocialSection list={list} query={query} onOpen={(service) => setStep({ kind: 'social', service })} />
             {list.length > 0 && (
               <>
                 <div className="mb-0.5 flex items-baseline justify-between gap-3">
@@ -590,7 +611,7 @@ export function ConnectorsDialog() {
                 {shown.length > 0 ? (
                   <div className="divide-y divide-line">
                     {shown.map((c) => (
-                      <ConnectorRow key={c.id} c={c} query={query} onChange={load} onEdit={() => setStep({ kind: 'custom', edit: c })} />
+                      <ConnectorRow key={c.id} c={c} query={query} onChange={load} onEdit={() => edit(c)} />
                     ))}
                   </div>
                 ) : (
