@@ -7,7 +7,7 @@ import { api, cn, tildify } from '@/lib/util'
 import { Button, IconButton, Spinner } from './ui'
 import { Orb } from './Orb'
 import { Logo } from './Sidebar'
-import { SignInPanel } from './Accounts'
+import { GeminiManual, GeminiMark, GoogleProChip, SignInPanel, geminiWay, withDemoSetup } from './Accounts'
 import './onboarding.css'
 
 /**
@@ -23,6 +23,7 @@ const PROVIDERS: Record<Provider, { name: string; blurb: string; accent: 'clay' 
   operator: { name: 'Operator', blurb: 'Runs errands on the web with a computer and browser of its own.', accent: 'blue' },
   claude: { name: 'Claude', blurb: 'Plans, builds and checks the work. Uses your Claude Pro or Max plan.', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Plans, builds and checks the work too, and draws images. Uses your ChatGPT plan.', accent: 'green' },
+  gemini: { name: 'Gemini', blurb: 'Plans, builds and checks the work too. Uses your Google AI Pro plan.', accent: 'blue' },
 }
 
 const keyOf = (c: AccountCandidate): string => `${c.provider}:${c.configDir || ''}`
@@ -30,9 +31,13 @@ const keyOf = (c: AccountCandidate): string => `${c.provider}:${c.configDir || '
 export function Onboarding() {
   const [step, setStep] = useState<Step>('connect')
   const [status, setStatus] = useState<SetupStatus | null>(null)
+  const demo = useStore((s) => s.env.demo)
   useEffect(() => {
-    void api.setupStatus().then(setStatus, () => setStatus({ claude: true, chatgpt: true, obsidian: true, gitBash: true }))
-  }, [step])
+    void api.setupStatus().then(
+      (s) => setStatus(withDemoSetup(s, demo)),
+      () => setStatus({ claude: true, chatgpt: true, obsidian: true, gitBash: true }),
+    )
+  }, [step, demo])
 
   const index = step === 'connect' ? 0 : 1
   return (
@@ -94,7 +99,9 @@ function ConnectStep({ status, onStatus, onNext, step }: { status: SetupStatus |
   }, [])
 
   const ready = accounts.filter((a) => statuses[a.id]?.state === 'ready')
-  const chosen = (found || []).filter((c) => c.signedIn && picked[keyOf(c)])
+  // One Gemini per computer: a Google sign-in found here is not offered once Gemini is on the team.
+  const hasGemini = accounts.some((a) => a.provider === 'gemini')
+  const chosen = (found || []).filter((c) => c.signedIn && picked[keyOf(c)] && (c.provider !== 'gemini' || !hasGemini))
   const count = ready.length + chosen.length
 
   const vaultPath = useStore((s) => s.settings.vaultPath)
@@ -118,16 +125,16 @@ function ConnectStep({ status, onStatus, onNext, step }: { status: SetupStatus |
   return (
     <>
       <Heading title="Connect your AI" step={step}>
-        Choose a Claude or ChatGPT account to get started. You can add more teammates later.
+        Choose a Claude, ChatGPT or Gemini account to get started. You can add more teammates later.
       </Heading>
       <div className="mt-8 space-y-2.5">
-        {(['claude', 'chatgpt'] as Provider[]).map((p) => (
+        {(['claude', 'chatgpt', 'gemini'] as Provider[]).map((p) => (
           <ProviderCard
             key={p}
             provider={p}
             status={status}
             onStatus={onStatus}
-            found={found === null ? null : found.filter((c) => c.provider === p && c.signedIn)}
+            found={found === null ? null : found.filter((c) => c.provider === p && c.signedIn && (p !== 'gemini' || !hasGemini))}
             signedOutFound={(found || []).filter((c) => c.provider === p && !c.signedIn)}
             picked={picked}
             onPick={(k) => setPicked((x) => ({ ...x, [k]: !x[k] }))}
@@ -212,19 +219,25 @@ function ProviderCard({
   const [signing, setSigning] = useState<string | null>(null)
   const [installing, setInstalling] = useState(false)
   const [problem, setProblem] = useState('')
+  const [checking, setChecking] = useState(false)
 
   const mine = accounts.filter((a) => a.provider === provider)
   const connected = mine.filter((a) => statuses[a.id]?.state === 'ready')
-  const signingAccount = signing ? accounts.find((a) => a.id === signing) : undefined
-  const login = signing ? logins[signing] : undefined
+  // A sign-in already under way for this provider (started elsewhere, or before this card was drawn) is shown too.
+  const underway = mine.find((a) => logins[a.id]?.state === 'starting' || logins[a.id]?.state === 'waiting')?.id
+  const signingId = (signing && accounts.some((a) => a.id === signing) ? signing : null) ?? underway ?? null
+  const signingAccount = signingId ? accounts.find((a) => a.id === signingId) : undefined
+  const login = signingId ? logins[signingId] : undefined
+  const gemini = provider === 'gemini'
+  const way = gemini ? geminiWay(status) : 'ready'
   const needsInstall = provider === 'claude' && status !== null && !status.claude
   const pickedHere = !!(found && found.some((c) => picked[keyOf(c)]))
   const on = connected.length > 0 || pickedHere
 
   // A finished sign-in folds back into the connected list.
   useEffect(() => {
-    if (signing && login?.state === 'success') setSigning(null)
-  }, [signing, login?.state])
+    if (signingId && login?.state === 'success') setSigning(null)
+  }, [signingId, login?.state])
 
   const connect = async (): Promise<void> => {
     setProblem('')
@@ -236,13 +249,14 @@ function ProviderCard({
       if (!ok) return
     }
     // Prefer the provider's usual folder (~/.claude, ~/.codex), so the account is the same one its own app uses.
-    let account: Account | null | undefined = mine.find((a) => a.configDir === null && statuses[a.id]?.state !== 'ready')
+    // Gemini has only that one: a Gemini already on the team, signed out, is signed in again and never added twice.
+    let account: Account | null | undefined = mine.find((a) => (gemini || a.configDir === null) && statuses[a.id]?.state !== 'ready')
     if (!account) {
       const usual = signedOutFound.find((c) => c.configDir === null)
       const usualTaken = mine.some((a) => a.configDir === null)
       account = await run(
         api.addAccount(
-          usual || !usualTaken
+          usual || !usualTaken || gemini
             ? { name: meta.name, provider, configDir: null }
             : { name: `${meta.name} ${mine.length + 1}`, provider, create: true },
         ),
@@ -263,7 +277,13 @@ function ProviderCard({
         <Orb account={{ accent: meta.accent }} size={32} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[15px] font-semibold tracking-[-0.01em]">{meta.name}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="flex items-center gap-1.5 text-[15px] font-semibold tracking-[-0.01em]">
+                {meta.name}
+                {gemini && <GeminiMark size={15} />}
+              </span>
+              {gemini && <GoogleProChip />}
+            </span>
             <span className="onb-status" data-on={on}>
               {connected.length ? `${connected.length > 1 ? `${connected.length} accounts` : 'Connected'}` : pickedHere ? 'Ready to add' : 'Not connected'}
             </span>
@@ -336,16 +356,36 @@ function ProviderCard({
                   <span>{problem}</span>
                 </div>
               )}
-              <Button variant="secondary" className="w-full" disabled={status === null || found === null} onClick={() => void connect()}>
-                {status === null || found === null ? <Spinner /> : needsInstall ? <Download className="size-4" /> : null}
-                {needsInstall ? (setup?.stage === 'failed' ? 'Try again' : `Set up ${meta.name} and sign in`) : `Sign in with ${meta.name}`}
-              </Button>
-              {needsInstall && <p className="onb-quiet mt-2 text-center">Ensemble downloads Claude Code from Anthropic (about 350 MB) and installs it for you. It takes a few minutes.</p>}
+              {gemini && way === 'unsupported' ? (
+                <GeminiManual
+                  checking={checking}
+                  onRecheck={() => {
+                    setChecking(true)
+                    void api
+                      .setupStatus()
+                      .then((s) => onStatus(s), () => undefined)
+                      .finally(() => setChecking(false))
+                  }}
+                />
+              ) : (
+                <>
+                  <Button variant="secondary" className="w-full" disabled={status === null || found === null} onClick={() => void connect()}>
+                    {status === null || found === null ? <Spinner /> : needsInstall || (gemini && way === 'download' && !mine.length) ? <Download className="size-4" /> : gemini ? <GeminiMark size={14} /> : null}
+                    {needsInstall ? (setup?.stage === 'failed' ? 'Try again' : `Set up ${meta.name} and sign in`) : gemini ? (way === 'download' && !mine.length ? 'Set up Gemini and sign in with Google' : 'Sign in with Google') : `Sign in with ${meta.name}`}
+                  </Button>
+                  {needsInstall && <p className="onb-quiet mt-2 text-center">Ensemble downloads Claude Code from Anthropic (about 350 MB) and installs it for you. It takes a few minutes.</p>}
+                  {gemini && way === 'download' && !mine.length && <p className="onb-quiet mt-2 text-center">The first time, Ensemble downloads Google’s sign-in helper (about 300 MB), then opens Google in your browser.</p>}
+                </>
+              )}
             </>
           ) : (
-            <button onClick={() => (connected.length ? setModal({ kind: 'add-account' }) : void connect())} className="flex items-center gap-1.5 rounded-[7px] text-[12.5px] font-medium text-ink-3 hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
-              <Plus className="size-3.5" /> Add another {meta.name} account
-            </button>
+            gemini ? (
+              connected.length > 0 ? <p className="onb-quiet">One Gemini works per computer, with the Google account signed in here.</p> : null
+            ) : (
+              <button onClick={() => (connected.length ? setModal({ kind: 'add-account' }) : void connect())} className="flex items-center gap-1.5 rounded-[7px] text-[12.5px] font-medium text-ink-3 hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
+                <Plus className="size-3.5" /> Add another {meta.name} account
+              </button>
+            )
           )}
         </div>
       )}

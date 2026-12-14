@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
-import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider } from '@shared/types'
+import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider, type SetupStatus } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { leadOf, useStore } from '@/store'
 import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, effortLabel, tildify, until } from '@/lib/util'
@@ -13,6 +13,68 @@ const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKe
   operator: { name: 'Operator', blurb: 'Errands on the web, with a computer and browser of its own', accent: 'blue' },
   claude: { name: 'Claude', blurb: 'Claude Code, on your Claude plan', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Codex, on your ChatGPT plan. Can make images.', accent: 'green' },
+  gemini: { name: 'Gemini', blurb: 'Gemini, on your Google AI Pro plan', accent: 'blue' },
+}
+
+// ───────────── Gemini ─────────────
+// One Gemini per computer: it runs through Google's Antigravity CLI, which has one active Google sign-in.
+
+export const GEMINI_DOCS = 'https://antigravity.google/docs/install/?tab=cli'
+
+/** How Gemini can be set up here: Google's helper is there, can be downloaded when needed, or has to be installed by hand. */
+export type GeminiWay = 'ready' | 'download' | 'unsupported'
+export function geminiWay(status: SetupStatus | null | undefined): GeminiWay {
+  if (!status || status.gemini === undefined || status.gemini) return 'ready'
+  return status.geminiCanDownload ? 'download' : 'unsupported'
+}
+
+/** Screenshot runs in the demo hand in how Gemini's helper stands, since the real check is not there. */
+export function withDemoSetup(status: SetupStatus, demo: boolean): SetupStatus {
+  const fake = demo ? (window as unknown as { __demoSetup?: Partial<SetupStatus> }).__demoSetup : undefined
+  return fake ? { ...status, ...fake } : status
+}
+
+/** A four-point star in Google blue: the sign that this is the Gemini choice. */
+export function GeminiMark({ size = 14, className }: { size?: number; className?: string }) {
+  const id = useId()
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" width={size} height={size} className={className}>
+      <defs>
+        <linearGradient id={id} x1="4" y1="20" x2="20" y2="4" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#2f6bff" />
+          <stop offset="0.55" stopColor="#4d8dff" />
+          <stop offset="1" stopColor="#8ab8ff" />
+        </linearGradient>
+      </defs>
+      <path d="M12 1.5c.5 5.9 4.6 10 10.5 10.5C16.6 12.5 12.5 16.6 12 22.5 11.5 16.6 7.4 12.5 1.5 12 7.4 11.5 11.5 7.4 12 1.5Z" fill={`url(#${id})`} />
+    </svg>
+  )
+}
+
+/** The chip that says which plan this runs on. */
+export function GoogleProChip() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_oklab,#3b82f6_12%,transparent)] px-2 py-px text-[11px] font-medium text-[#2457c5] dark:text-[#8ab4ff]">
+      <GeminiMark size={10} /> Google AI Pro
+    </span>
+  )
+}
+
+/** Shown where Gemini cannot be set up from here: the way in is Google's own install steps. */
+export function GeminiManual({ onRecheck, checking }: { onRecheck(): void; checking: boolean }) {
+  return (
+    <div role="note" className="flex flex-col gap-2.5 rounded-[11px] bg-surface-2 px-3.5 py-3 text-left text-[12.5px] leading-snug text-ink-2">
+      <span>Ensemble cannot set up Google’s sign-in helper on this computer. Install the Antigravity CLI from Google, then check again.</span>
+      <span className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" onClick={() => void api.openExternal(GEMINI_DOCS)}>
+          <ExternalLink className="size-3.5" /> Open the install steps
+        </Button>
+        <Button size="sm" variant="ghost" disabled={checking} onClick={onRecheck}>
+          {checking ? <Spinner /> : <RefreshCw className="size-3.5" />} Check again
+        </Button>
+      </span>
+    </div>
+  )
 }
 
 export function Picker<T extends string>({
@@ -54,6 +116,7 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
   const progress = useStore((s) => s.logins[account.id])
   const [code, setCode] = useState('')
   const state = progress?.state || 'starting'
+  const gemini = account.provider === 'gemini'
 
   if (state === 'success') {
     return (
@@ -80,8 +143,46 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
         </span>
         <div className="mt-3.5 text-[15px] font-semibold">{state === 'cancelled' ? 'Sign-in cancelled' : 'Sign-in did not finish'}</div>
         {progress?.message && <p className="selectable mt-1 max-w-[340px] text-[13px] text-ink-2">{progress.message}</p>}
+        {gemini && state === 'failed' && !progress?.message && <p className="mt-1 max-w-[340px] text-[13px] text-ink-2">Google’s sign-in did not finish. Nothing was changed.</p>}
         <Button variant="primary" className="mt-5" onClick={() => void api.login(account.id)}>
           Try again
+        </Button>
+        {gemini && (
+          <button onClick={() => void api.openExternal(GEMINI_DOCS)} className="mt-3 flex items-center gap-1.5 rounded-[7px] text-[12.5px] font-medium text-link hover:underline focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
+            <ExternalLink className="size-3.5" /> Install Google’s helper yourself
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  // Gemini first fetches Google's helper when it is missing (a one-time download), then opens Google in the browser.
+  if (gemini && state === 'starting') {
+    const pct = typeof progress?.pct === 'number' ? Math.max(0, Math.min(100, Math.round(progress.pct))) : undefined
+    return (
+      <div className="flex flex-col items-center px-6 py-7 text-center" style={accentVars(account.accent)} role="status" aria-live="polite">
+        <Orb account={account} size={44} live />
+        <div className="mt-4 text-[15px] font-semibold">{pct === undefined ? 'Getting Gemini ready' : 'Downloading Google’s sign-in helper'}</div>
+        <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-ink-2">
+          {progress?.message || (pct === undefined ? 'A Google sign-in page opens in your browser next.' : 'A one-time download, about 300 MB. Google’s sign-in page opens in your browser when it finishes.')}
+        </p>
+        {pct !== undefined ? (
+          <div className="mt-4 w-full max-w-[300px]">
+            <div className="flex items-center justify-between text-[12px] text-ink-3">
+              <span>Downloading</span>
+              <span className="tabular">{pct}%</span>
+            </div>
+            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+              <div className="h-full rounded-full bg-[#4d8dff] transition-[width] duration-300" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 flex items-center gap-2 text-[12.5px] text-ink-3">
+            <Spinner /> One moment…
+          </div>
+        )}
+        <Button variant="ghost" size="sm" className="mt-5" onClick={() => void api.cancelLogin(account.id)}>
+          Cancel
         </Button>
       </div>
     )
@@ -90,16 +191,22 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
   return (
     <div className="flex flex-col items-center px-6 py-7 text-center" style={accentVars(account.accent)}>
       <Orb account={account} size={44} live />
-      <div className="mt-4 text-[15px] font-semibold">Finish signing in in your browser</div>
+      <div className="mt-4 text-[15px] font-semibold">{gemini ? 'Finish signing in with Google' : 'Finish signing in in your browser'}</div>
       <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-ink-2">
-        A {PROVIDER[account.provider].name} sign-in page just opened. Choose the account you want for <span className="font-medium text-ink">{account.name}</span>, then come back here.
+        {gemini ? (
+          'A Google sign-in page just opened in your browser. Choose the Google account that has your AI Pro plan, then come back here.'
+        ) : (
+          <>
+            A {PROVIDER[account.provider].name} sign-in page just opened. Choose the account you want for <span className="font-medium text-ink">{account.name}</span>, then come back here.
+          </>
+        )}
       </p>
       <div className="mt-4 flex items-center gap-2 text-[12.5px] text-ink-3">
-        <Spinner /> Waiting for you…
+        <Spinner /> <span role={gemini ? 'status' : undefined}>Waiting for you…</span>
       </div>
       {progress?.url && (
         <button onClick={() => void api.openExternal(progress.url as string)} className="mt-4 flex items-center gap-1.5 text-[12.5px] font-medium text-link hover:underline">
-          <ExternalLink className="size-3.5" /> Open the sign-in page again
+          <ExternalLink className="size-3.5" /> {gemini ? 'Open Google’s sign-in page again' : 'Open the sign-in page again'}
         </button>
       )}
       {account.provider === 'claude' && (
@@ -139,7 +246,7 @@ function CandidateRow({ c, onAdd, busy }: { c: AccountCandidate; onAdd(): void; 
             {c.plan ? ` · ${c.plan}` : ''}
           </span>
         </div>
-        <div className="truncate text-[12px] text-ink-3">{c.signedIn ? c.email || tildify(c.configDir || (c.provider === 'claude' ? '~/.claude' : '~/.codex'), home) : 'Signed out'}</div>
+        <div className="truncate text-[12px] text-ink-3">{c.signedIn ? c.email || (c.provider === 'gemini' ? 'Google sign-in on this computer' : tildify(c.configDir || (c.provider === 'claude' ? '~/.claude' : '~/.codex'), home)) : 'Signed out'}</div>
       </div>
       <Button size="sm" variant={c.signedIn ? 'primary' : 'secondary'} disabled={busy} onClick={onAdd}>
         {c.signedIn ? 'Add' : 'Sign in'}
@@ -157,14 +264,28 @@ export function AddAccountDialog() {
   const [step, setStep] = useState<{ kind: 'pick' } | { kind: 'name'; provider: Provider } | { kind: 'signin'; id: string }>({ kind: 'pick' })
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [setup, setSetup] = useState<SetupStatus | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [problem, setProblem] = useState('')
+  const demo = useStore((s) => s.env.demo)
+  const statuses = useStore((s) => s.statuses)
 
+  const loadSetup = async (): Promise<void> => setSetup(withDemoSetup(await api.setupStatus(), demo))
   useEffect(() => {
     if (!open) return
     setStep({ kind: 'pick' })
     setName('')
+    setProblem('')
     setCandidates(null)
     void api.discoverAccounts().then(setCandidates, () => setCandidates([]))
+    void loadSetup().catch(() => setSetup(null))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+  const gemini = accounts.find((a) => a.provider === 'gemini')
+  const geminiOn = !!gemini && statuses[gemini.id]?.state === 'ready'
+  const way = geminiWay(setup)
+  // Only one Gemini lives on a computer, so a Google sign-in found on it is offered only while none is on the team.
+  const shown = (candidates || []).filter((c) => c.provider !== 'gemini' || !gemini)
 
   const close = (): void => setModal(null)
   const signingIn = step.kind === 'signin' ? accounts.find((a) => a.id === step.id) : undefined
@@ -180,6 +301,21 @@ export function AddAccountDialog() {
       await run(api.login(a.id))
       setStep({ kind: 'signin', id: a.id })
     }
+  }
+
+  /** The one Gemini: an account already on the team (signed out) is signed in again, never added twice. */
+  const startGemini = async (): Promise<void> => {
+    setProblem('')
+    setBusy(true)
+    const a = gemini || (await run(api.addAccount({ name: PROVIDER.gemini.name, provider: 'gemini', configDir: null })))
+    if (!a) {
+      setBusy(false)
+      setProblem('Gemini could not be set up for sign-in. Try again in a moment.')
+      return
+    }
+    await run(api.login(a.id))
+    setBusy(false)
+    setStep({ kind: 'signin', id: a.id })
   }
 
   const createNew = async (provider: Provider): Promise<void> => {
@@ -206,11 +342,11 @@ export function AddAccountDialog() {
               <Spinner /> Looking for accounts on this computer…
             </div>
           ) : (
-            candidates.length > 0 && (
+            shown.length > 0 && (
               <section>
                 <div className="mb-2 text-[12px] font-medium text-ink-3">Already on this computer</div>
                 <div className="space-y-1.5">
-                  {candidates.map((c) => (
+                  {shown.map((c) => (
                     <CandidateRow key={`${c.provider}:${c.configDir}`} c={c} busy={busy} onAdd={() => void addExisting(c)} />
                   ))}
                 </div>
@@ -220,7 +356,7 @@ export function AddAccountDialog() {
           <section>
             <div className="mb-2 text-[12px] font-medium text-ink-3">Sign in to another account</div>
             <div className="grid grid-cols-2 gap-2">
-              {(Object.keys(PROVIDER) as Provider[]).filter((p) => p !== 'operator').map((p) => (
+              {(['claude', 'chatgpt'] as Provider[]).map((p) => (
                 <button
                   key={p}
                   onClick={() => setStep({ kind: 'name', provider: p })}
@@ -231,6 +367,45 @@ export function AddAccountDialog() {
                   <span className="mt-0.5 text-[12px] leading-snug text-ink-3">{PROVIDER[p].blurb}</span>
                 </button>
               ))}
+              <div className="col-span-2 rounded-[14px] px-4 py-3.5 shadow-[inset_0_0_0_1px_var(--line)]" data-gemini>
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3">
+                  <Orb account={{ accent: PROVIDER.gemini.accent }} size={28} />
+                  <div className="min-w-0 flex-1 basis-[200px]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-[14px] font-semibold">Gemini</span>
+                      <GoogleProChip />
+                    </div>
+                    <div className="mt-0.5 text-[12px] leading-snug text-ink-3">
+                      {geminiOn ? 'On the team. Signs in with the one Google account on this computer.' : way === 'download' ? 'Plans and builds on your Google AI Pro plan. First time, Ensemble downloads Google’s sign-in helper (about 300 MB).' : 'Plans and builds on your Google AI Pro plan. Sign in with your Google account.'}
+                    </div>
+                  </div>
+                  {geminiOn ? (
+                    <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-2">
+                      <Check className="size-3.5 text-ok" strokeWidth={2.5} /> On the team
+                    </span>
+                  ) : way === 'unsupported' ? null : (
+                    <Button variant="secondary" disabled={busy} onClick={() => void startGemini()}>
+                      {busy ? <Spinner /> : <GeminiMark size={14} />} {way === 'download' && !gemini ? 'Set up Gemini' : 'Sign in with Google'}
+                    </Button>
+                  )}
+                </div>
+                {way === 'unsupported' && !geminiOn && (
+                  <div className="mt-3">
+                    <GeminiManual
+                      checking={checking}
+                      onRecheck={() => {
+                        setChecking(true)
+                        void loadSetup().finally(() => setChecking(false))
+                      }}
+                    />
+                  </div>
+                )}
+                {problem && (
+                  <p role="alert" className="mt-3 flex items-start gap-2 rounded-[10px] bg-bad-soft px-3 py-2 text-[12.5px] text-bad">
+                    <CircleAlert className="mt-px size-4 shrink-0" /> <span>{problem}</span>
+                  </p>
+                )}
+              </div>
             </div>
           </section>
         </div>
@@ -309,9 +484,10 @@ export function AccountSheet() {
     { value: '', label: auto ? 'Best for the allowance' : 'Account default', hint: auto ? 'The strongest model the allowance can afford, chosen each time it starts' : 'Whatever this account is set to use' },
     ...(status?.models || []).filter((m) => m.value).map((m) => ({ value: m.value, label: m.label, hint: m.description })),
   ]
+  // Gemini lists only the efforts its models return: no guessing a set for it.
   const efforts =
     status?.models?.find(m => account.model && account.model !== 'default' ? m.value === account.model : m.isDefault)?.efforts?.filter((e) => e !== 'ultra') ||
-    (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
+    (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : account.provider === 'gemini' ? [] : ['low', 'medium', 'high'])
   // Persistent only when the model lists it; an effort set by hand that this model lacks is kept, and said so.
   const effortsOf = effortChoices(efforts, account.effort)
   const effortOptions = [
@@ -364,7 +540,7 @@ export function AccountSheet() {
                     void run(api.login(account.id))
                   }}
                 >
-                  <LogIn className="size-3.5" /> Sign in
+                  <LogIn className="size-3.5" /> {account.provider === 'gemini' ? 'Sign in with Google' : 'Sign in'}
                 </Button>
               </div>
             )}
@@ -372,7 +548,7 @@ export function AccountSheet() {
               <div className="selectable rounded-[12px] bg-bad-soft px-3.5 py-3 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]">{status.error}</div>
             )}
 
-            {!out && (account.provider === 'claude' || usage?.session || usage?.weekly) && (
+            {!out && account.provider !== 'gemini' && (account.provider === 'claude' || usage?.session || usage?.weekly) && (
               <Section title="Allowance">
                 <div className="space-y-3.5 rounded-[12px] px-3.5 py-3.5 shadow-[inset_0_0_0_1px_var(--line)]">
                   <UsageBar label="Current session" window={usage?.session} sub={usage?.session?.resetsAt ? `refills in ${until(usage.session.resetsAt)}` : undefined} />
@@ -451,14 +627,16 @@ export function AccountSheet() {
                     <Picker value={account.model || ''} options={models} width={280} onChange={(v) => void run(api.updateAccount(account.id, { model: v || null }))} />
                   </Row>
                 )}
-                <Row label="Effort" hint={effortsOf.persistent ? 'Higher thinks longer and uses more allowance. Persistent keeps reasoning through long tasks.' : 'Higher thinks longer and uses more allowance.'}>
-                  <Picker
-                    value={account.effort || ''}
-                    width={300}
-                    options={effortOptions}
-                    onChange={(v) => void run(api.updateAccount(account.id, { effort: v || null }))}
-                  />
-                </Row>
+                {(account.provider !== 'gemini' || efforts.length > 0 || !!account.effort) && (
+                  <Row label="Effort" hint={effortsOf.persistent ? 'Higher thinks longer and uses more allowance. Persistent keeps reasoning through long tasks.' : 'Higher thinks longer and uses more allowance.'}>
+                    <Picker
+                      value={account.effort || ''}
+                      width={300}
+                      options={effortOptions}
+                      onChange={(v) => void run(api.updateAccount(account.id, { effort: v || null }))}
+                    />
+                  </Row>
+                )}
                 <Row label="Team lead" hint="The lead plans the work and hands parts of it to the others.">
                   {isLead ? (
                     <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-2">
@@ -476,6 +654,14 @@ export function AccountSheet() {
               </div>
             </Section>
 
+            {account.provider === 'gemini' && (
+              <Section title="Google plan">
+                <p className="rounded-[12px] px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
+                  Gemini works on your Google AI Pro plan. Ensemble cannot see how much of it is left. Past your plan’s limit, what happens next follows your Google settings.
+                </p>
+              </Section>
+            )}
+
             <Section title="Colour">
               <div className="flex gap-2">
                 {ACCENTS.map((k) => (
@@ -492,8 +678,8 @@ export function AccountSheet() {
             </Section>
 
             <div className="flex items-center gap-2 border-t border-line pt-4">
-              <span className="selectable min-w-0 flex-1 truncate font-mono text-[11px] text-ink-4" title="Where this account's sign-in lives">
-                {tildify(account.configDir || (account.provider === 'claude' ? `${home}\\.claude` : `${home}\\.codex`), home)}
+              <span className="selectable min-w-0 flex-1 truncate font-mono text-[11px] text-ink-4" title={account.provider === 'gemini' ? 'Gemini uses the Google sign-in of the Antigravity CLI on this computer' : "Where this account's sign-in lives"}>
+                {account.provider === 'gemini' ? 'Google sign-in · Antigravity CLI' : tildify(account.configDir || (account.provider === 'claude' ? `${home}\\.claude` : `${home}\\.codex`), home)}
               </span>
               {!out && (
                 <Button
@@ -503,7 +689,12 @@ export function AccountSheet() {
                     setModal({
                       kind: 'confirm',
                       title: `Sign ${account.name} out?`,
-                      body: account.configDir ? 'It stays on the team list, but cannot work until you sign in again.' : 'This is the account your regular Claude Code or Codex app uses, so signing out here signs that out too.',
+                      body:
+                        account.provider === 'gemini'
+                          ? 'Ensemble uses the one Google sign-in of Google’s Antigravity CLI, so this signs the CLI out too. Gemini stays on the team list until you sign in again.'
+                          : account.configDir
+                            ? 'It stays on the team list, but cannot work until you sign in again.'
+                            : 'This is the account your regular Claude Code or Codex app uses, so signing out here signs that out too.',
                       action: 'Sign out',
                       run: () => void run(api.logout(account.id)),
                     })
@@ -520,7 +711,7 @@ export function AccountSheet() {
                   setModal({
                     kind: 'confirm',
                     title: `Remove ${account.name}?`,
-                    body: 'It leaves the team here. The account itself and its sign-in are not touched, so you can add it back any time.',
+                    body: account.provider === 'gemini' ? 'It leaves the team here. Your Google sign-in is left as it is, so you can add Gemini back any time.' : 'It leaves the team here. The account itself and its sign-in are not touched, so you can add it back any time.',
                     action: 'Remove',
                     run: () => void run(api.removeAccount(account.id)),
                   })
