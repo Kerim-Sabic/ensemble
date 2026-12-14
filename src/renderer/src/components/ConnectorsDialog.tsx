@@ -526,7 +526,7 @@ export function ConnectorsDialog() {
       open={open}
       onClose={() => setModal(null)}
       title={title}
-      description={step.kind === 'list' ? 'Choose which accounts can use each service and see the tools it offers.' : step.kind === 'social' ? 'Sign in with your browser. Agents read by default; any change needs your separate OK.' : undefined}
+      description={step.kind === 'list' ? 'Choose which accounts can use each service and see the tools it offers.' : undefined}
       width={680}
     >
       {step.kind !== 'list' && (
@@ -606,7 +606,7 @@ export function ConnectorsDialog() {
               <>
                 <div className="mb-0.5 flex items-baseline justify-between gap-3">
                   <span className="text-[12px] font-medium text-ink-3">{account ? `What ${account.name}'s agents get` : 'Connected'}</span>
-                  <span className="truncate text-[11.5px] text-ink-4">{healthLine(shown)}</span>
+                  <span className="truncate text-[11.5px] text-ink-4">{healthLine(shown.map((c) => (socialNeedsSignIn(c) && !wantsSignIn(c) ? { ...c, test: { ok: false, tools: [], needsSignIn: true, at: 0 } } : c)))}</span>
                 </div>
                 {shown.length > 0 ? (
                   <div className="divide-y divide-line">
@@ -667,7 +667,7 @@ export function ConnectorsDialog() {
                 ))}
               </div>
             ) : (
-              <p className="text-[12.5px] text-ink-3">{nothing ? `Nothing matches “${query.trim()}”. A service that is not listed can be added by hand.` : 'No catalog entry matches.'}</p>
+              !(socialShown && query.trim()) && <p className="text-[12.5px] text-ink-3">{nothing ? `Nothing matches “${query.trim()}”. A service that is not listed can be added by hand.` : 'No catalog entry matches.'}</p>
             )}
             <p className="mt-3 text-[11.5px] leading-relaxed text-ink-4">
               Only connect services you trust. Check which accounts have access and what the service lets them change.

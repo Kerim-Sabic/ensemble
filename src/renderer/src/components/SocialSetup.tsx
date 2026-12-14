@@ -16,6 +16,7 @@ import {
   SOCIAL_LINKS,
   SOCIAL_NAME,
   SOCIAL_NETWORKS,
+  SOCIAL_TILE_LINE,
   socialAccessLine,
   socialAccessOf,
   socialDefaultScope,
@@ -58,7 +59,7 @@ export function SocialSection({ list, query, onOpen }: { list: ConnectorView[]; 
           .filter((s) => find.services.includes(s))
           .map((s) => (
             <div key={s} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-ink-3">
-              <span className="mr-0.5 shrink-0">{s === 'buffer' ? 'Posts through Buffer' : 'Ads through Meta Ads'}:</span>
+              <span className="mr-0.5 shrink-0">{s === 'buffer' ? 'Posts via Buffer' : 'Ads via Meta Ads'}:</span>
               {SOCIAL_NETWORKS.filter((n) => n.via === s).map((n) => (
                 <span
                   key={n.id}
@@ -71,7 +72,7 @@ export function SocialSection({ list, query, onOpen }: { list: ConnectorView[]; 
           ))}
         {searching && find.networks.length > 0 && (
           <div className="text-[11.5px] text-ink-3" aria-live="polite">
-            {find.networks.map((n) => `${n.name} goes through ${SOCIAL_NAME[n.via]}`).join(' · ')}
+            {find.networks.map((n) => `${n.name} via ${SOCIAL_NAME[n.via]}`).join(' · ')}
           </div>
         )}
       </div>
@@ -96,7 +97,7 @@ function SocialTile({ entry, list, onOpen }: { entry: CatalogEntry; list: Connec
           <span className="truncate text-[13px] font-medium">{entry.name}</span>
           <span className="ml-auto shrink-0 text-[11.5px] font-medium text-link">{state.count ? 'Add another' : 'Connect'}</span>
         </span>
-        <span className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-ink-3">{entry.blurb}</span>
+        <span className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-ink-3">{SOCIAL_TILE_LINE[service]}</span>
         <span className={cn('mt-1 flex items-center gap-1.5 text-[11.5px]', TONE[state.tone])}>
           <span className={cn('size-1.5 shrink-0 rounded-full', DOT[state.tone])} />
           <span className="truncate">{state.line}</span>
@@ -149,7 +150,6 @@ export function SocialForm({
   const entry = CATALOG.find((e) => e.id === service) as CatalogEntry
   const team = useStore((s) => s.accounts)
   const leadId = useStore((s) => leadOf(s)?.id)
-  const toast = useStore((s) => s.toast)
   const [conn, setConn] = useState<ConnectorView | undefined>(edit)
   const [name, setName] = useState(edit?.name ?? socialSuggestedName(service, list))
   const [who, setWho] = useState<'all' | string[]>(edit?.accounts ?? socialDefaultScope(leadId, team))
@@ -158,6 +158,7 @@ export function SocialForm({
   const [note, setNote] = useState<Note | null>(null)
   const [confirm, setConfirm] = useState(false)
   const cancelled = useRef(false)
+  const bottom = useRef<HTMLDivElement>(null)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -165,6 +166,11 @@ export function SocialForm({
       alive.current = false
     }
   }, [])
+
+  // What just happened (a note, a question) is brought into view: the form is taller than a small window.
+  useEffect(() => {
+    if (note || confirm) bottom.current?.scrollIntoView({ block: 'nearest' })
+  }, [note, confirm])
 
   const others = list.filter((c) => c.id !== conn?.id)
   const problem = socialProblem({ name, accounts: who, others })
@@ -211,7 +217,10 @@ export function SocialForm({
       })
       if (!alive.current) return
       setConn(saved)
-      setNote({ tone: 'ok', text: saved.signedIn ? 'Saved. Still signed in.' : 'Saved. Now sign in with your browser.' })
+      // The access setting is the point of this screen: say so if it did not come back as chosen, never pretend.
+      setNote(socialAccessOf(saved) !== access
+        ? { tone: 'warn', text: `Saved, but the access setting did not stick: it is still “${SOCIAL_ACCESS_LABEL[socialAccessOf(saved)]}”. Agents are held to that.` }
+        : { tone: 'ok', text: saved.signedIn ? 'Saved. Still signed in.' : 'Saved. Now sign in with your browser.' })
     } catch (e) {
       if (alive.current) setNote({ tone: 'bad', text: errorText(e) })
     } finally {
@@ -230,7 +239,6 @@ export function SocialForm({
       if (!alive.current) return
       if (t.ok) {
         setNote({ tone: 'ok', text: `Signed in to ${conn.name}. Found ${t.partial ? 'at least ' : ''}${t.tools.length} tools.` })
-        toast(`Signed in to ${conn.name}.`, 'info')
       } else setNote({ tone: 'warn', text: `Signed in${fresh?.signedIn === false ? ' failed' : ''}, but it did not connect: ${t.error || 'unknown error'}` })
     } catch (e) {
       if (!alive.current) return
@@ -366,7 +374,7 @@ export function SocialForm({
           </div>
         )}
         <div className="mt-2 text-[11.5px] leading-snug text-ink-4">
-          The page opens in your browser; Ensemble never sees your password. Any change an agent proposes needs a separate OK on this computer. {service === 'meta-ads' ? 'Ads can spend money.' : ''}
+          Opens your browser; Ensemble never sees your password. Agents read by default, and any change needs your separate OK on this computer.{service === 'meta-ads' ? ' Ads can spend money.' : ''}
         </div>
         {tools.length > 0 && (
           <div className="mt-2 rounded-[10px] bg-surface-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
@@ -404,7 +412,7 @@ export function SocialForm({
       )}
       {!confirm && problem && dirty && name.trim().length + (who === 'all' ? 1 : who.length) > 0 && <div className="text-[12px] text-ink-3">{problem}</div>}
 
-      <div className="flex items-center gap-2 pt-1">
+      <div ref={bottom} className="flex items-center gap-2 pt-1">
         {conn && (
           <Button variant="ghost" className="text-bad hover:bg-bad-soft" disabled={busy === 'signing'} onClick={() => void remove()}>
             <Trash2 className="size-3.5" /> Remove

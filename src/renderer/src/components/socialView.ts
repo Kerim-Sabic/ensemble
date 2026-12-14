@@ -16,6 +16,12 @@ export const SOCIAL_LINKS: Record<SocialService, { label: string; url: string }[
   'meta-ads': [{ label: 'Meta Ads MCP guide', url: 'https://www.facebook.com/business/tools/ads-mcp-server' }],
 }
 
+/** The one-line description on a service's tile: what it is for, without repeating the list of networks under it. */
+export const SOCIAL_TILE_LINE: Record<SocialService, string> = {
+  buffer: 'Draft and schedule posts on the channels you link in Buffer.',
+  'meta-ads': 'Review and manage your Facebook and Instagram ads.',
+}
+
 /** What has to be true on the service's side before Ensemble can use it, in one sentence. */
 export const SOCIAL_GUIDE: Record<SocialService, string> = {
   buffer: 'Link each channel you want in Buffer first. Ensemble can only reach channels your Buffer account already has.',
@@ -41,7 +47,6 @@ export const SOCIAL_NETWORKS: SocialNetwork[] = [
   { id: 'x', name: 'X', via: 'buffer', words: ['twitter', 'tweet'] },
   { id: 'threads', name: 'Threads', via: 'buffer' },
   { id: 'pinterest', name: 'Pinterest', via: 'buffer' },
-  { id: 'bluesky', name: 'Bluesky', via: 'buffer' },
   { id: 'facebook-ads', name: 'Facebook ads', via: 'meta-ads', words: ['ad', 'ads', 'campaign', 'budget', 'meta'] },
   { id: 'instagram-ads', name: 'Instagram ads', via: 'meta-ads', words: ['ad', 'ads', 'campaign', 'budget', 'meta'] },
 ]
