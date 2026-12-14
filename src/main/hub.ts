@@ -215,6 +215,7 @@ const DEFAULTS: Settings = {
   launchAtLogin: false,
   browser: true,
   computer: 'ask',
+  yourBrowser: 'ask',
   vaultPath: null,
   vaultNotes: 'auto',
   lightTalk: true,

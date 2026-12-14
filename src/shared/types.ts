@@ -191,6 +191,11 @@ export interface Settings {
   browser: boolean
   /** Agents may use this computer's screen, mouse and keyboard: never, after asking in each chat, or freely. */
   computer: 'off' | 'ask' | 'on'
+  /**
+   * Agents may use the person's own Brave (or another Chromium browser) through the Ensemble extension:
+   * never, after asking in each chat and before acting on each new site, or freely.
+   */
+  yourBrowser: 'off' | 'ask' | 'on'
   /** The folder of notes the team reads before work and writes what it learns into. null means none. */
   vaultPath: string | null
   /** When the team writes to the vault: only when asked, or on its own after substantial work. */
@@ -1072,7 +1077,40 @@ export interface Capacity {
 }
 
 /** Everything the main process pushes to the window. */
+/** The person's own browser, reached through the Ensemble extension (src/main/hands/brave). */
+export interface BraveStatus {
+  /**
+   * off: the bridge is not running (a test, or it could not start). waiting: no extension has ever paired.
+   * paired: paired before, but the extension is not connected now (the browser is closed). connected: ready.
+   */
+  state: 'off' | 'waiting' | 'paired' | 'connected'
+  /** The local port the bridge listens on, 127.0.0.1 only. */
+  port: number
+  /** From the connected extension: the browser's name and version, for example "Brave 158". */
+  browser?: string
+  extensionVersion?: string
+  /** The extension is older or newer than this app expects and should be reloaded. */
+  outdated?: boolean
+  /** Open tabs, and how many of them agents opened or are using. */
+  tabs: number
+  agentTabs: number
+  /** The folder the person loads into the browser as an unpacked extension. */
+  folder: string
+  error?: string
+}
+
+export interface BraveTabInfo {
+  id: number
+  windowId: number
+  url: string
+  title: string
+  active: boolean
+  /** Opened by an agent (it sits in the "Ensemble" tab group). */
+  ours: boolean
+}
+
 export type HubEvent =
+  | { type: 'brave'; status: BraveStatus }
   | OperatorHubEvent
   | { type: 'capacity'; capacity: Capacity }
   /** The watches changed (made, changed, ran, removed). */
@@ -1491,6 +1529,14 @@ export interface EnsembleApi extends OperatorBridge {
   checkUpdates(): Promise<void>
   /** Restarts Ensemble on the downloaded version. */
   installUpdate(): Promise<void>
+  /** The person's own browser through the Ensemble extension (src/main/hands/brave). */
+  braveStatus(): Promise<BraveStatus>
+  /** A one-time code the person types into the extension to pair it. Valid for ten minutes. */
+  bravePair(): Promise<{ code: string; expiresAt: number }>
+  /** Forget the paired extension: it has to be paired again. */
+  braveUnpair(): Promise<BraveStatus>
+  /** Shows the extension folder in Explorer, so it can be loaded into the browser. */
+  braveOpenFolder(): Promise<void>
   pickFolder(): Promise<string | null>
   pickFiles(): Promise<Attachment[]>
   scanFilm(path: string, requestId: string): Promise<import('./film-scan').FilmScanResult>

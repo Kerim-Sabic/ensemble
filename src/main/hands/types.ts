@@ -1,3 +1,4 @@
+import type { BraveStatus, BraveTabInfo } from '@shared/types'
 import type { AccentKey, ScreenInput } from '@shared/types'
 
 // The contracts between the hub and the things that actually touch a browser or
@@ -129,4 +130,24 @@ export interface HandsDrivers {
   browser?: BrowserFactory
   desktop?: DesktopDriver
   control?: ControlUi
+  /** The person's own browser through the Ensemble extension (src/main/hands/brave). */
+  brave?: BraveDriver
+}
+
+/**
+ * The person's own Brave (or Chrome, Edge), reached through the Ensemble extension over a local, authenticated
+ * connection. Every call rejects with a plain message when the extension is not connected.
+ */
+export interface BraveDriver {
+  status(): BraveStatus
+  onStatus(cb: (status: BraveStatus) => void): () => void
+  /** Every open tab, in every window. */
+  tabs(): Promise<BraveTabInfo[]>
+  /** Opens a tab in the "Ensemble" tab group (made when missing), in the window last used by agents. */
+  newTab(url?: string, opts?: { active?: boolean }): Promise<BraveTabInfo>
+  /** Brings the tab to the front of its window, and its window to the front. */
+  activate(tabId: number): Promise<void>
+  close(tabId: number): Promise<void>
+  /** Drives one tab with the same page logic as the built-in browser. The surface's close() lets go of the tab; it does not close it. */
+  surface(tabId: number, hooks: BrowserHooks): BrowserSurface
 }
