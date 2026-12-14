@@ -20,6 +20,7 @@ import { lapseLine } from '../watches/words'
 import { friendlyError } from '@/lib/friendlyError'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { OperatorAsk } from '../operator/OperatorParts'
+import { SocialReviewCard } from './SocialReviewCard'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 
@@ -382,6 +383,14 @@ export const DelegateGroup = memo(function DelegateGroup({ items, chatId, onOpen
     { n: count('done'), text: 'done', tone: 'text-ok' },
     { n: count('failed'), text: 'failed', tone: 'text-bad' },
   ].filter((x) => x.n > 0)
+  // A teammate may hand part of its task on (a sub-agent's task). The run's totals count those too, so say so here.
+  const handedOn = useMemo(() => {
+    const ids = new Set(items.map((d) => d.taskId))
+    const byId = new Map(tasks.map((t) => [t.id, t]))
+    const kids = tasks.filter((t) => t.parentTaskId && ids.has(t.parentTaskId))
+    const by = [...new Set(kids.map((t) => members[byId.get(t.parentTaskId as string)?.to || '']?.name).filter((n): n is string => !!n))]
+    return { n: kids.length, by }
+  }, [items, tasks, members])
   return (
     <div className={cn('my-3 animate-rise overflow-hidden rounded-[14px]', ultra ? 'ux-ultra-frame' : 'bg-surface shadow-card')}>
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-hover">
@@ -402,6 +411,12 @@ export const DelegateGroup = memo(function DelegateGroup({ items, chatId, onOpen
                 {x.n} {x.text}
               </span>
             ))}
+            {handedOn.n > 0 && (
+              <span>
+                <span className="text-ink-4"> · </span>
+                {handedOn.n} more handed on by {handedOn.by.length ? handedOn.by.join(' and ') : 'a teammate'}
+              </span>
+            )}
           </span>
         </span>
         {/* One mark per task: how far the whole batch has got, at a glance. */}
@@ -614,6 +629,7 @@ function ExactCall({ input }: { input: unknown }) {
 }
 
 export const PermissionCard = memo(function PermissionCard({ item }: { item: Of<'permission'> }) {
+  if (item.social) return <SocialReviewCard item={item} data={item.social} />
   if (item.toolName === OPERATOR_TOOL) return <OperatorAsk item={item} className="my-3" />
   return <ToolPermissionCard item={item} />
 })

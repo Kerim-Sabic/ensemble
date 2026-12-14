@@ -131,7 +131,12 @@ export async function renew(url: string, s: OAuthState, save: (s: OAuthState) =>
   if (timeLeft(s) > margin) return false
   if (!s.tokens.refresh_token || !s.redirect) throw new NeedsSignIn()
   const p = new Provider(s, save, s.redirect, null)
-  const r = await auth(p, { serverUrl: url })
+  // The shared rotation has its own deadline, independent of a cancelled turn.
+  const timeout = AbortSignal.timeout(60_000)
+  const r = await auth(p, {
+    serverUrl: url,
+    fetchFn: (endpoint, init) => fetch(endpoint, { ...init, signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout }),
+  })
   if (r !== 'AUTHORIZED') throw new NeedsSignIn()
   return true
 }
@@ -145,66 +150,104 @@ let active: { cancel(): void } | null = null
  * The whole sign-in: opens the service's page with `open`, waits for the answer (five minutes at most),
  * and leaves fresh tokens in the state through `save`.
  */
-export async function signIn(url: string, s: OAuthState, save: (s: OAuthState) => void, open: (url: string) => void): Promise<void> {
+export async function signIn(
+  url: string, s: OAuthState, save: (s: OAuthState) => void, open: (url: string) => void,
+  request: (url: string | URL, init?: RequestInit) => Promise<Response> = fetch,
+): Promise<void> {
   active?.cancel()
+  const ctl = new AbortController()
+  const { signal } = ctl
+  const flow = { cancel: () => ctl.abort(new Error('Sign-in cancelled.')) }
+  active = flow
+  const timer = setTimeout(() => ctl.abort(new Error('The sign-in was not finished within five minutes.')), 5 * 60e3)
   const server = http.createServer()
-  let port = 0
-  for (const p of PORTS) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(p, '127.0.0.1', () => {
-          server.off('error', reject)
-          resolve()
-        })
-      })
-      port = (server.address() as AddressInfo).port
-      break
-    } catch {
-      /* taken: try the next */
-    }
-  }
-  if (!port) throw new Error('Could not open a local page to finish signing in.')
-  const redirect = `http://127.0.0.1:${port}/callback`
-  const keep = (next: OAuthState): void => {
-    state = next
-    save(next)
-  }
-  // A sign-in asked for by the person always starts over, keeping only the registration.
-  let state: OAuthState = { client: s.client, redirect: s.redirect, discovery: s.discovery }
-  const provider = new Provider(state, keep, redirect, (u) => open(u.toString()))
-
-  let settle: { ok(code: string): void; fail(e: Error): void } = { ok: () => undefined, fail: () => undefined }
-  const answer = new Promise<string>((ok, fail) => (settle = { ok, fail }))
-  server.on('request', (req, res) => {
-    const u = new URL(req.url || '/', redirect)
-    if (u.pathname !== '/callback') {
-      res.writeHead(404).end()
-      return
-    }
-    const err = u.searchParams.get('error')
-    const code = u.searchParams.get('code')
-    const okState = u.searchParams.get('state') === provider.expectedState()
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    if (err || !code || !okState) {
-      res.end(PAGE('Sign-in did not finish', 'You can close this tab and try again in Ensemble.'))
-      settle.fail(new Error(err ? `The service said: ${u.searchParams.get('error_description') || err}` : 'The sign-in page sent back an answer Ensemble did not ask for.'))
-    } else {
-      res.end(PAGE('Signed in', 'You can close this tab and go back to Ensemble.'))
-      settle.ok(code)
-    }
-  })
-  const timer = setTimeout(() => settle.fail(new Error('The sign-in was not finished within five minutes.')), 5 * 60e3)
-  active = { cancel: () => settle.fail(new Error('Sign-in cancelled.')) }
   try {
-    const first = await auth(provider, { serverUrl: url })
-    if (first === 'AUTHORIZED') return
-    const code = await answer
-    await auth(new Provider(state, keep, redirect, null), { serverUrl: url, authorizationCode: code })
+    let port = 0
+    for (const p of PORTS) {
+      signal.throwIfAborted()
+      try {
+        await new Promise<void>((resolve, reject) => {
+          server.once('error', reject)
+          server.listen(p, '127.0.0.1', () => {
+            server.off('error', reject)
+            resolve()
+          })
+        })
+        port = (server.address() as AddressInfo).port
+        break
+      } catch {
+        /* taken: try the next */
+      }
+    }
+    signal.throwIfAborted()
+    if (!port) throw new Error('Could not open a local page to finish signing in.')
+    const redirect = `http://127.0.0.1:${port}/callback`
+    // A cancelled or incomplete reconnection must not replace the working login.
+    // Registration, discovery, PKCE and token exchange stay private to this attempt.
+    let state: OAuthState = { client: s.client, redirect: s.redirect, discovery: s.discovery }
+    const keep = (next: OAuthState) => { state = next }
+    const fetchFn = (endpoint: string | URL, init?: RequestInit) => {
+      signal.throwIfAborted()
+      return request(endpoint, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal })
+    }
+    let opened = false
+    const provider = new Provider(state, keep, redirect, (u) => {
+      signal.throwIfAborted()
+      opened = true
+      open(u.toString())
+    })
+    const answer = new Promise<string>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      server.on('request', (req, res) => {
+        let u: URL
+        try { u = new URL(req.url || '/', redirect) } catch { res.writeHead(400).end(); return }
+        if (req.method !== 'GET' || u.pathname !== '/callback') {
+          res.writeHead(404).end()
+          return
+        }
+        const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
+        if (!opened || signal.aborted || u.searchParams.get('state') !== provider.expectedState()) {
+          res.writeHead(400, headers).end(PAGE('Unrecognised sign-in', 'Go back to the sign-in page you opened from Ensemble.'))
+          return
+        }
+        opened = false
+        const code = u.searchParams.get('code')
+        res.writeHead(200, headers)
+        if (u.searchParams.has('error') || !code) {
+          res.end(PAGE('Sign-in did not finish', 'You can close this tab and try again in Ensemble.'))
+          // Only map known error codes. A redirect can contain sensitive or misleading text.
+          const reason = u.searchParams.get('error')
+          reject(new Error(reason === 'access_denied' ? 'Access was declined. Check the account and permissions before trying again.'
+            : reason === 'invalid_scope' ? 'The service did not accept the requested permissions. Check the connection settings.'
+            : reason === 'temporarily_unavailable' || reason === 'server_error' ? 'The sign-in service is temporarily unavailable. Try again later.'
+            : 'The service did not grant access. You can try signing in again.'))
+        } else {
+          res.end(PAGE('Return to Ensemble', 'You can close this tab. Check the connection in Ensemble.'))
+          resolve(code)
+        }
+      })
+    })
+    // A cancel can arrive before discovery returns and before we await the callback.
+    void answer.catch(() => {})
+    const first = await auth(provider, { serverUrl: url, fetchFn })
+    signal.throwIfAborted()
+    if (first !== 'AUTHORIZED') {
+      const code = await answer
+      signal.throwIfAborted()
+      await auth(new Provider(state, keep, redirect, null), { serverUrl: url, authorizationCode: code, fetchFn })
+    }
+    signal.throwIfAborted()
+    if (!state.tokens?.access_token) throw new NeedsSignIn()
+    delete state.verifier
+    save(state)
+  } catch (e) {
+    signal.throwIfAborted()
+    throw e
   } finally {
     clearTimeout(timer)
-    active = null
+    if (active === flow) active = null
     server.close()
+    server.closeAllConnections()
   }
 }
 

@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process'
 import { z } from 'zod'
 import {
   ACCENTS,
+  PROVIDER_NAMES,
   type Account,
   type AgentState,
   type Attachment,
@@ -70,6 +71,8 @@ import type { PermissionAsk } from './providers/types'
 import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
+import { socialService } from '@shared/connectors'
+import { SocialBroker } from './social'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
 import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
 import { AccountManager } from './accounts'
@@ -105,6 +108,8 @@ import { probeCodex } from './providers/codex-probe'
 import { approvedVideos, effortAvailable, peakEffort, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { NEW_USER, installClaude, setupStatus } from './setup'
+import { geminiAlone, GeminiRuntime } from './providers/gemini'
+import { findGemini } from './providers/gemini-cli'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
@@ -326,6 +331,7 @@ export class Hub implements SessionHost {
   /** The caps for unattended runs until guard.ts offers its own (as `guard`). */
   private watchGate!: UnattendedGate
   connectors: ConnectorStore
+  private social: SocialBroker
   chats = new Map<string, Chat>()
   private sessions = new Map<string, AgentSession>()
   private tasks = new Map<string, Task[]>()
@@ -478,6 +484,7 @@ export class Hub implements SessionHost {
     this.accounts = new AccountManager({
       dataDir: this.dataDir,
       demo: host.demo,
+      googleDisconnected: (id) => this.disconnectGoogle(id),
       emit: (ev) => {
         this.emit(ev)
         // Every change in an account's usage is a chance to move work on before it fails.
@@ -608,7 +615,8 @@ export class Hub implements SessionHost {
       github: new Github(host.demo),
       ...(host.demo ? { fetchText: async (url: string) => demoWatchPage(url) } : {}),
     })
-    this.connectors = new ConnectorStore(this.dataDir, host.sealer)
+    this.connectors = new ConnectorStore(this.dataDir, host.sealer, !!host.demo)
+    this.social = new SocialBroker(this.connectors)
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and
     // notifications wait while the window is in front (the person is at the computer).
     this.remote.useHost({ sealer: host.sealer, focused: () => host.isFocused() })
@@ -777,6 +785,8 @@ export class Hub implements SessionHost {
     this.failover.sweep(this.accounts.accounts.map((a) => a.id))
     this.timer = setInterval(() => {
       for (const a of this.accounts.accounts) {
+        // Google exposes its current models in a session, not a background allowance endpoint.
+        if (a.provider === 'gemini') continue
         const u = this.accounts.usage.get(a.id)
         if (!u || Date.now() - u.updatedAt > 4 * 60 * 1000) void this.accounts.refresh(a.id)
       }
@@ -1058,6 +1068,10 @@ export class Hub implements SessionHost {
       if (!supportsPersistent(model)) throw new Error('Choose a model that offers Persistent on this account.')
     }
     const a = this.accounts.update(id, patch)
+    if (a.provider === 'gemini' && !a.spawned) {
+      if (patch.enabled === false) this.disconnectGoogle(id)
+      if (a.enabled && (patch.model !== undefined || patch.enabled)) void this.accounts.refresh(id)
+    }
     if (patch.model !== undefined || patch.effort !== undefined) {
       for (const s of this.sessions.values()) if (s.account.id === id) s.recycle()
     }
@@ -1066,6 +1080,35 @@ export class Hub implements SessionHost {
       for (const s of this.sessions.values()) s.recycle()
     }
     return a
+  }
+
+  /** A new Google login must not resume the previous account's CLI conversations. Keep the local transcript. */
+  private disconnectGoogle(id: string): void {
+    let changed = false
+    for (const chat of this.chats.values()) {
+      const agents = (chat.agents || []).filter(a => a.spawned?.base === id)
+      for (const aid of [id, ...agents.map(a => a.id)]) {
+        const key = `${chat.id}:${aid}`
+        const session = this.sessions.get(key)
+        if (session?.busy) void session.stop()
+        session?.recycle()
+        this.toolServer.unregister(key)
+        this.sessionTools.delete(key)
+        this.briefs.delete(key)
+        this.contextSent.delete(key)
+        this.convModel.delete(key)
+        if (chat.sessions[aid]) {
+          delete chat.sessions[aid]
+          changed = true
+        }
+      }
+    }
+    if (changed) {
+      // flush() alone only drains a pending write. Logout can happen long after
+      // the last edit and must still remove the binding on disk before returning.
+      this.saveChats()
+      this.saveChats.flush()
+    }
   }
 
   async removeAccount(id: string): Promise<void> {
@@ -1280,7 +1323,8 @@ export class Hub implements SessionHost {
 
   /** Everyone who works in a chat: the accounts, then the agents that were started inside it. */
   teamOf(chat: Chat): Account[] {
-    return [...this.accounts.accounts.filter((a) => a.enabled), ...(chat.agents || []).filter((a) => !a.spawned?.gone)]
+    const team = [...this.accounts.accounts.filter((a) => a.enabled), ...(chat.agents || []).filter((a) => !a.spawned?.gone)]
+    return this.guard?.unattended(chat) ? team.filter(a => a.provider !== 'gemini') : team
   }
 
   /** How far from the lead someone is: 0 for the lead, 1 for those it works with, 2 for their sub-agents. */
@@ -1434,9 +1478,9 @@ export class Hub implements SessionHost {
   }
 
   /** How many agents of each provider are at work right now. */
-  private busyByProvider(): Record<'claude' | 'chatgpt', number> {
-    const n = { claude: 0, chatgpt: 0 }
-    for (const x of this.sessions.values()) if (x.busy) n[x.account.provider === 'chatgpt' ? 'chatgpt' : 'claude']++
+  private busyByProvider(): Record<'claude' | 'chatgpt' | 'gemini', number> {
+    const n = { claude: 0, chatgpt: 0, gemini: 0 }
+    for (const x of this.sessions.values()) if (x.busy && x.account.provider !== 'operator') n[x.account.provider]++
     return n
   }
 
@@ -1670,14 +1714,14 @@ export class Hub implements SessionHost {
    */
   private ultraTeam(chat: Chat): string {
     const lines: string[] = []
-    for (const provider of ['claude', 'chatgpt'] as const) {
+    for (const provider of ['claude', 'chatgpt', 'gemini'] as const) {
       const accs = this.teamOf(chat).filter((a) => !a.spawned && a.provider === provider && a.enabled && this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
       if (!accs.length) continue
       const list = this.choices(accs[0])
       const top = modelForTier(list, 'top') || modelForTier(list, 'strong')
       const fast = modelForTier(list, 'light')
       const maxEffort = peakEffort(top)
-      const kind = provider === 'claude' ? 'Claude' : 'ChatGPT'
+      const kind = PROVIDER_NAMES[provider]
       const parts = [top ? `strongest ${top.label} (\`${top.value}\`${maxEffort ? `, effort up to ${maxEffort}` : ''})` : '', fast ? `fastest ${fast.label} (\`${fast.value}\`)` : '']
       lines.push(`- ${accs.length} ${kind} ${accs.length === 1 ? 'account' : 'accounts'} (${accs.map((a) => a.name).join(', ')}): ${parts.filter(Boolean).join('; ') || 'models not known yet, see roster'}`)
     }
@@ -1740,7 +1784,8 @@ export class Hub implements SessionHost {
       maxDepth: this.maxDepth(chat),
       perAgent: this.perAgent(chat, account),
       smart: this.settings.smartModels,
-      connectors: this.connectors.all().filter((c) => c.enabled && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, tools: c.test?.ok ? c.test.tools.length : undefined })),
+      connectors: this.connectors.all().filter((c) => c.enabled && !socialService(c.spec) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, tools: c.test?.ok ? c.test.tools.length : undefined })),
+      social: hasTools && !this.guard.unattended(chat) ? this.connectors.socialLinks(this.accounts.baseId(account.id)) : [],
       economy: this.settings.smartModels ? this.settings.economy : 'quality',
       project: this.projectOf(chat),
       shared: this.rooms.shared(chat.id),
@@ -1754,7 +1799,7 @@ export class Hub implements SessionHost {
       hasTools,
       hands: hasTools ? this.hands.abilities() : { browser: false, computer: false },
       lightTalk: this.settings.lightTalk,
-      menus: { claude: this.menu('claude'), chatgpt: this.menu('chatgpt') },
+      menus: { claude: this.menu('claude'), chatgpt: this.menu('chatgpt'), gemini: this.guard.unattended(chat) ? '' : this.menu('gemini') },
       vault: vault
         ? {
             name: vault.name,
@@ -1800,9 +1845,14 @@ export class Hub implements SessionHost {
     const { chat, account } = session
     // The Operator runs errands on its own engine; a chat nobody is watching never gets it (the runtime refuses).
     if (account.provider === 'operator') return new OperatorRuntime({ service: this.operator, host: session, chatId: chat.id, accountId: account.id, unattended: !!this.guard.gateFor(chat.id, account.id) })
+    if (account.provider === 'gemini') {
+      if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) throw new Error('Gemini is available in attended chats only.')
+      if (!this.accounts.isReady(this.accounts.baseId(account.id))) throw new Error('Connect your Google account under Accounts before using Gemini.')
+    }
     const tools = session.jsonOnly ? [] : this.toolsFor(session)
     const isLead = this.lead(chat)?.id === account.id
-    const toolsUrl = !session.jsonOnly && account.provider === 'chatgpt' ? this.toolServer.register(session.key, tools) : undefined
+    // A Gemini whose CLI said it cannot reach the team tools gets none, and with that the briefing for an agent working alone.
+    const toolsUrl = !session.jsonOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir)) ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = account.provider === 'claude' || !!toolsUrl
     this.sessionTools.set(session.key, hasTools)
     // A conversation that starts here has been told nothing yet.
@@ -1830,7 +1880,9 @@ export class Hub implements SessionHost {
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
-    const connectors = this.host.demo || session.jsonOnly ? {} : account.provider === 'claude' ? this.connectors.forClaude(base, ownConnectors(base)) : this.connectors.forCodex(base)
+    const connectors = this.host.demo || session.jsonOnly ? {}
+      : account.provider === 'chatgpt' ? this.connectors.forCodex(base)
+      : this.connectors.forClaude(base, account.provider === 'claude' ? ownConnectors(base) : undefined)
     const briefing = session.jsonOnly ? jsonBriefing(this.briefingContext(chat, account, false)) : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
@@ -1871,6 +1923,7 @@ export class Hub implements SessionHost {
     // The model this conversation runs on, so a later task on another model can start fresh instead (freshStart).
     this.convModel.set(session.key, options.model || 'default')
     if (this.host.demo) return new DemoRuntime(options, isLead)
+    if (account.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
     return new CodexRuntime({ ...options, executable: findCodex() })
   }
@@ -1975,6 +2028,7 @@ export class Hub implements SessionHost {
   /** Which provider a model named in a task belongs to ("luna", "gpt-6-astra", "haiku"); undefined when it does not say. */
   private providerOfModel(model: string | undefined | null): Account['provider'] | undefined {
     const m = (model || '').trim()
+    if (m && (/gemini/i.test(m) || this.accounts.accounts.some(a => a.provider === 'gemini' && this.choices(a).some(x => x.value === m)))) return 'gemini'
     if (/^gpt|^o\d|codex|luna|astra|(^|[^a-z])sol([^a-z]|$)/i.test(m)) return 'chatgpt'
     if (/fable|mythos|opus|sonnet|haiku|claude/i.test(m)) return 'claude'
     return undefined
@@ -2011,6 +2065,7 @@ export class Hub implements SessionHost {
   }
 
   private smartRun(chat: Chat, a: Account, task?: Task): { model: string; effort?: string; why: string } | null {
+    if (a.provider === 'gemini') return null // The Google session supplies its own defaults and no allowance meter.
     if (!this.settings.smartModels || a.model || a.effort === 'persistent') return null
     const depth = this.depthOf(chat, a)
     const budget = budgetOf(this.accounts.usage.get(a.id))
@@ -2199,7 +2254,7 @@ export class Hub implements SessionHost {
     const list = this.choices(a)
     let chosen: ModelOption | undefined
     const m = (model || '').trim()
-    if (m && !/^(default|usual|same)$/i.test(m)) {
+    if (m && !/^(default|usual|same)$/i.test(m) && !(a.provider === 'gemini' && /^gemini$/i.test(m))) {
       const k = m.toLowerCase()
       const squash = (v: string): string => v.toLowerCase().replace(/[\s._-]+/g, '')
       const version = /^astra[ ._-]*(\d+)(?:\.(\d+))?$/i.exec(k)
@@ -2290,7 +2345,7 @@ export class Hub implements SessionHost {
   private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string }): Account | null {
     const scored = this.accounts.accounts
       // The Operator takes errands named for it, never work handed to "auto".
-      .filter((a) => a.enabled && a.provider !== 'operator' && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
+      .filter((a) => a.enabled && a.provider !== 'operator' && !(a.provider === 'gemini' && this.guard.unattended(chat)) && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
       .filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
       // roomy: only accounts that are not running low.
       .filter((a) => !opts.roomy || this.accounts.supply(a.id).state === 'ok')
@@ -2327,7 +2382,7 @@ export class Hub implements SessionHost {
   private successor(chat: Chat, lead: Account, strict = false): Account | null {
     const open = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
     const scored = this.accounts.accounts
-      .filter((a) => a.enabled && a.id !== lead.id && this.accounts.isReady(a.id))
+      .filter((a) => a.enabled && a.id !== lead.id && this.accounts.isReady(a.id) && !(a.provider === 'gemini' && (this.guard.unattended(chat) || geminiAlone(this.dataDir))))
       .map((a) => ({ a, supply: this.accounts.supply(a.id) }))
       .filter(({ supply }) => supply.state !== 'out' && (!strict || supply.state === 'ok'))
       .map(({ a, supply }) => {
@@ -2548,6 +2603,14 @@ ${task.brief}`.slice(0, 3000)
     if (ask?.kind !== 'permission') return
     this.asks.delete(requestId)
     ask.resolve({ decision, note })
+  }
+
+  respondSocial(requestId: string, approve: boolean): boolean {
+    const ask = this.asks.get(requestId)
+    if (ask?.kind !== 'social') return false
+    this.asks.delete(requestId)
+    ask.resolve(approve === true)
+    return true
   }
 
   respondQuestion(requestId: string, answers: Record<string, string> | null): void {
@@ -2879,7 +2942,7 @@ ${task.brief}`.slice(0, 3000)
    */
   private async askLight(system: string, prompt: string, o: { model?: string; cwd?: string; timeoutMs?: number; signal?: AbortSignal; account?: Account; avoid?: string; picked?: (a: Account, model: string | undefined) => void } = {}): Promise<string> {
     // `avoid`: another account than this one when there is one (a second try).
-    const ok = (a: Account): boolean => this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) && a.id !== o.avoid
+    const ok = (a: Account): boolean => (a.provider === 'claude' || a.provider === 'chatgpt') && this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) && a.id !== o.avoid
     const lead = this.lead()
     // Whoever has the most to spare pays for it, so the lead's allowance goes on the work.
     const spare = (provider: Account['provider']): Account | undefined =>
@@ -2890,7 +2953,7 @@ ${task.brief}`.slice(0, 3000)
     if (!pick && o.avoid) {
       // No other account is free: the one to avoid answers after all.
       const again = this.accounts.get(o.avoid)
-      if (again && this.accounts.isReady(again.id) && !this.accounts.limitedUntil(again.id)) pick = again
+      if (again && (again.provider === 'claude' || again.provider === 'chatgpt') && this.accounts.isReady(again.id) && !this.accounts.limitedUntil(again.id)) pick = again
     }
     if (!pick) throw new Error('No account is free to ask.')
     const cwd = o.cwd && exists(o.cwd) ? o.cwd : this.dataDir
@@ -2911,6 +2974,7 @@ ${task.brief}`.slice(0, 3000)
    * gate picked (Haiku, or the account's light ChatGPT model), with no history. The demo answers by script.
    */
   private async watchAsk(accountId: string, system: string, prompt: string, signal: AbortSignal): Promise<{ text: string; model?: string }> {
+    if (this.accounts.get(accountId)?.provider === 'gemini') throw new Error('Gemini is unavailable for unattended checks.')
     if (this.host.demo) {
       await new Promise((r) => setTimeout(r, demoTime(400, true)))
       if (signal.aborted) throw new Error('Cancelled.')
@@ -2934,7 +2998,7 @@ ${task.brief}`.slice(0, 3000)
 
   private async watchHand(w: Watch, title: string, body: string, accountId: string): Promise<string | undefined> {
     const lead = this.accounts.get(accountId)
-    if (!lead || !this.accounts.isReady(accountId) || this.unavailable(lead)) return
+    if (!lead || lead.provider === 'gemini' || !this.accounts.isReady(accountId) || this.unavailable(lead)) return
     if (this.watchTeamBusy()) return
     const chat = this.createChat({ cwd: w.cwd || null, title: truncate(`${w.name}: ${title}`, 80) })
     chat.watchId = w.id
@@ -2957,7 +3021,7 @@ ${task.brief}`.slice(0, 3000)
   /** The accounts as the guard's gate sees them: whether each may take work, and how much of its allowance is left. */
   private guardAccounts(): PickAccount[] {
     const left = (w?: { utilization?: number } | null): number | undefined => (typeof w?.utilization === 'number' ? Math.max(0, Math.round((1 - w.utilization) * 100)) : undefined)
-    return this.accounts.accounts.filter((a): a is Account & { provider: 'claude' | 'chatgpt' } => a.provider !== 'operator').map((a) => {
+    return this.accounts.accounts.filter((a): a is Account & { provider: 'claude' | 'chatgpt' } => a.provider === 'claude' || a.provider === 'chatgpt').map((a) => {
       const u = this.accounts.usage.get(a.id)
       const state = this.accounts.supply(a.id).state
       const why = !a.enabled ? 'is switched off' : !this.accounts.isReady(a.id) ? 'is not signed in' : this.accounts.limitedUntil(a.id) || state === 'out' ? 'has no allowance left' : state === 'low' ? 'is running low' : undefined
@@ -2968,7 +3032,7 @@ ${task.brief}`.slice(0, 3000)
   private watchAccounts(): GateAccount[] {
     return this.accounts.accounts
       // Unattended watches never get the Operator.
-      .filter((a) => a.enabled && a.provider !== 'operator')
+      .filter((a) => a.enabled && (a.provider === 'claude' || a.provider === 'chatgpt'))
       .map((a) => {
         const u = this.accounts.usage.get(a.id)
         const used = Math.max(u?.session?.utilization ?? 0, u?.weekly?.utilization ?? 0)
@@ -3838,6 +3902,7 @@ ${task.brief}`.slice(0, 3000)
     this.hands.release(session)
     // ChatGPT accounts do not report their allowance as they work, so ask after each turn.
     if (session.account.provider === 'chatgpt') void this.accounts.refreshUsage(session.account.id)
+    if (session.account.provider === 'gemini' && ev.reason === 'auth') this.accounts.googleExpired(session.account.id)
     const set = this.running.get(chat.id)
     set?.delete(session.account.id)
     if (set && !set.size) this.running.delete(chat.id)
@@ -4173,7 +4238,7 @@ ${task.brief}`.slice(0, 3000)
     // Working, holding its task open, queued or cut short: those stay where their conversation is.
     const fixed = (a: Account): boolean =>
       !!this.sessions.get(`${chat.id}:${a.id}`)?.busy || this.tasksOf(chat.id).some((t) => t.to === a.id && (t.status === 'running' || t.status === 'queued' || t.status === 'interrupted'))
-    for (const provider of ['claude', 'chatgpt'] as const) {
+    for (const provider of ['claude', 'chatgpt', 'gemini'] as const) {
       const all = this.accounts.accounts.filter((a) => a.enabled && a.provider === provider)
       const open = all.filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) && this.accounts.supply(a.id).state === 'ok')
       if (!open.length || all.length < 2) continue
@@ -4372,6 +4437,7 @@ ${task.brief}`.slice(0, 3000)
     const task: Task = {
       id: `t${list.length + 1}`,
       chatId: chat.id,
+      parentTaskId: this.session(chat, from).currentTaskId,
       title: truncate(args.title.trim() || brief.split('\n')[0], 90),
       brief,
       from: from.id,
@@ -4471,8 +4537,8 @@ ${task.brief}`.slice(0, 3000)
       if (!base && provider) {
         const has = this.accounts.accounts.some((a) => a.enabled && a.provider === provider)
         return has
-          ? `No ${provider === 'claude' ? 'Claude' : 'ChatGPT'} account can take on another agent right now (signed out or out of allowance). Name a model of another provider, or leave model out.`
-          : `The team has no ${provider === 'claude' ? 'Claude' : 'ChatGPT'} account, so "${m}" cannot run here. Call roster for the models the team has, or leave model out.`
+          ? `No ${PROVIDER_NAMES[provider]} account can take on another agent right now (signed out or out of allowance). Name a model of another provider, or leave model out.`
+          : `The team has no ${PROVIDER_NAMES[provider]} account, so "${m}" cannot run here. Call roster for the models the team has, or leave model out.`
       }
       if (!base) return 'No account can take on another agent right now (signed out or out of allowance). Do this yourself, or tell the user.'
     }
@@ -4734,7 +4800,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   setupStatus(): SetupStatus {
-    return setupStatus(this.host.demo, this.settings.claudePath)
+    return setupStatus(this.host.demo, this.settings.claudePath, this.dataDir)
   }
 
   /** Installs Claude Code, then re-checks every Claude account, which may have been waiting for it. */
@@ -5265,7 +5331,7 @@ ${task.brief}`.slice(0, 3000)
       const model = this.settingLabel(a)
       const smart = this.smartRun(chat, a)
       const runs = model ? `, set to ${model}` : smart ? `, runs ${smart.model} unless a task says otherwise` : ''
-      const kind = a.provider === 'operator' ? OPERATOR_ROSTER_LINE : (a.provider === 'claude' ? 'Claude Code agent' : 'ChatGPT agent, can generate images') + runs
+      const kind = a.provider === 'operator' ? OPERATOR_ROSTER_LINE : (a.provider === 'claude' ? 'Claude Code agent' : a.provider === 'gemini' ? 'Gemini agent via Google Antigravity' + (geminiAlone(this.dataDir) ? ', works alone (its CLI cannot use the team tools: give it self-contained work and expect only its report back)' : '') : 'ChatGPT agent, can generate images') + runs
       const role = (a.id === lead?.id ? ', team lead' : '') + (a.role?.trim() ? `; ${a.spawned ? 'for' : 'best at'}: ${a.role.trim()}` : '')
       const origin = a.spawned ? `; started by ${a.spawned.by === me.id ? 'you' : name(a.spawned.by)}, on ${name(a.spawned.base)}'s account` : ''
       let status: string
@@ -5296,7 +5362,7 @@ ${task.brief}`.slice(0, 3000)
     const spawn = this.maySpawn(chat, me) ? `\n\nYou can start ${room} more ${room === 1 ? 'agent' : 'agents'} in this chat with spawn_agent. ${this.capWhy(chat)}` : ''
     const learnt = this.depthOf(chat, me) < this.maxDepth(chat) ? this.learning.summary() : ''
     const lessons = learnt ? `\n\nWhat the team has learned about its models so far (from finished tasks and from rate_work):\n${learnt}` : ''
-    const menus = this.depthOf(chat, me) < this.maxDepth(chat) ? [this.menu('claude') && `A Claude teammate can run:\n${this.menu('claude')}`, this.menu('chatgpt') && `A ChatGPT teammate can run:\n${this.menu('chatgpt')}`].filter(Boolean).join('\n') : ''
+    const menus = this.depthOf(chat, me) < this.maxDepth(chat) ? [this.menu('claude') && `A Claude teammate can run:\n${this.menu('claude')}`, this.menu('chatgpt') && `A ChatGPT teammate can run:\n${this.menu('chatgpt')}`, !this.guard.unattended(chat) && this.menu('gemini') && 'A Gemini teammate can run:\n' + this.menu('gemini')].filter(Boolean).join('\n') : ''
     return `${self}\n\nTeammates:\n${accounts.join('\n') || '(none)'}${agents.length ? `\n\nAgents started in this chat:\n${agents.join('\n')}` : ''}${spawn}${lessons}${menus ? `\n\n${menus}` : ''}`
   }
 
@@ -5774,6 +5840,18 @@ ${task.brief}`.slice(0, 3000)
       )
     }
     tools.push(...this.hands.toolsFor(session))
+    if (!this.guard.unattended(chat) && this.connectors.socialLinks(this.accounts.baseId(me.id)).length) {
+      tools.push(...this.social.tools({
+        active: () => {
+          const accountId = this.accounts.baseId(me.id)
+          const runId = session.state.runId
+          if (!runId || !session.busy || session.jsonOnly || this.guard.unattended(chat) || this.guard.gateFor(chat.id, me.id)
+            || this.sessions.get(session.key) !== session || !this.accounts.isReady(accountId) || me.spawned?.gone) return
+          return { accountId, runId }
+        },
+        review: (request, signal) => session.reviewSocial(request, signal),
+      }))
+    }
     tools.push(...this.rooms.tools(session.chat, session.account))
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     return this.guard.wrap(session.chat.id, session.account.id, session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools)

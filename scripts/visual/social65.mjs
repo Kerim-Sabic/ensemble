@@ -1,6 +1,5 @@
 // Social & ads in the Connectors window, in the demo team (no real account, no sign-in, no real service).
-// It saves connections (offline, into the demo's own data folder) and looks at them; it never clicks a sign-in
-// button, and never tests a connection, because both would reach the real Buffer or Meta servers.
+// Add --review to exercise the integrated, offline sign-in and review flow; --card for the pending Buffer review card.
 //   node scripts/visual/social65.mjs        screenshots go to .shots/Social<time>/
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -46,7 +45,7 @@ const fillAndSave = `
 const set = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
 set(__dlg().querySelector('input[aria-label="Name of this connection"]'), 'Buffer · Northwind');
 await __sl(250);
-btn(/^Asks before changes$/)?.click();
+btn(/^Ask before changes$/)?.click();
 await __sl(300);
 return 'filled | ' + __text();`
 
@@ -56,7 +55,7 @@ await __sl(300);
 // widening is not asked for a new connection, but letting agents propose changes on a saved one is
 for (let i = 0; i < 30 && !/Not signed in/.test(__full()); i++) await __sl(150);
 ok(/Not signed in/.test(__full()), 'not saved');
-ok(btn(/Sign in with your browser/), 'no sign-in button after saving');
+ok(btn(/Simulate sign-in/), 'no sign-in button after saving');
 fits();
 return 'saved, not signed in | ' + __text();`
 
@@ -65,7 +64,7 @@ btn(/^(Done|Cancel)$/)?.click();
 await __sl(500);
 btn(/All connectors/, document)?.click();
 await __sl(500);
-ok(/Buffer · Northwind/.test(__full()) && /(Read only|Asks before changes)/.test(__full()) && /Not signed in/.test(__full()), 'row missing');
+ok(/Buffer · Northwind/.test(__full()) && /(Read only|Ask before changes)/.test(__full()) && /Not signed in/.test(__full()), 'row missing');
 return 'list | ' + __text();`
 
 const addMeta = `
@@ -109,7 +108,7 @@ btn(/All connectors/, document)?.click();
 await __sl(400);
 __dlg().querySelector('button[aria-label="Edit Buffer · Northwind"]')?.click();
 await __sl(500);
-ok(/(Read only|Asks before changes)/.test(__full()) && /Remove/.test(__full()) && /Buffer · Northwind/.test(__dlg().querySelector('input').value + __full()), 'edit lost its settings');
+ok(/(Read only|Ask before changes)/.test(__full()) && /Remove/.test(__full()) && /Buffer · Northwind/.test(__dlg().querySelector('input').value + __full()), 'edit lost its settings');
 ok(!__dlg().querySelector('input[placeholder^="https://"]'), 'address must not be editable');
 fits();
 return 'edit | ' + __text();`
@@ -141,98 +140,197 @@ const steps = [
 ]
 
 
-// --mock: the sign-in path with answers made up in the window (no real call). It needs a temporary one-line change in
-// src/renderer/src/lib/util.ts that lets window.__override replace api calls; that change is never committed.
-const mockSetup = `
-window.__m = { signedIn: {}, access: {}, pending: null };
-const real = window.ensemble;
-const TOOLS = ['list_channels', 'get_channel', 'create_idea', 'create_post', 'schedule_post', 'list_posts', 'get_analytics'];
-const merge = (c) => ({ ...c, socialAccess: __m.access[c.id] ?? c.socialAccess, ...(__m.signedIn[c.id] ? { signedIn: true, test: { ok: true, tools: TOOLS, at: Date.now() } } : {}) });
-window.__override = {
-  connectors: async () => (await real.connectors()).map(merge),
-  connectorSave: async (input) => { const c = await real.connectorSave(input); if (input.socialAccess) __m.access[c.id] = input.socialAccess; return merge(c); },
-  connectorSignIn: (id) => new Promise((res, rej) => { __m.pending = { res: () => { __m.signedIn[id] = true; res({ ok: true, tools: TOOLS, at: Date.now() }); }, rej }; }),
-  connectorCancelSignIn: async () => { __m.pending?.rej(new Error('Sign-in cancelled.')); __m.pending = null; },
-  connectorSignOut: async (id) => { delete __m.signedIn[id]; },
-  connectorTest: async () => ({ ok: true, tools: TOOLS, at: Date.now() }),
+// --review runs against the actual demo IPC, connector store, tool broker,
+// permission card and scripted agent. No mocked renderer or production tokens.
+const signIn = `
+ok(__S().env.demo, 'only run the isolated demo');
+btn(/^Simulate sign-in$/).click();
+for(let n=0;n<30 && !btn(/^Sign out$/);n++) await sl(100);
+fits();
+ok(/Demo connected/.test(full()) && btn(/Copy prompt/) && btn(/Sign out/), 'connection or prompt unavailable');
+return 'Simulated connector ready';`
+
+const back = `
+btn(/^Done$/).click();
+await sl(400);
+ok(/Social & ads/.test(full()), 'no return to list');
+return 'Back to connectors';`
+
+const read = `
+ok(__S().env.demo, 'demo only');
+window.__until = async (why, test) => {for (let i=0; i<100; i++){ if(test())return; await sl(120) } throw Error(why+' | '+document.body.innerText.slice(-950));};
+__S().setModal(null);
+await sl(350);
+await __S().send('List my Meta ad accounts');
+await __until('read-only list missing',()=>document.body.innerText.includes('Studio example'));
+ok(!document.querySelector('[data-social-review]'),'read required approval');
+return 'The simulated ad account was read without a change';`
+
+const enable = `
+__S().setModal({kind:'connectors'});
+await sl(700);
+__dlg().querySelector('[aria-label="Edit Meta Ads · Harbor Audio"]').click();
+await sl(350);
+btn(/^Ask before changes$/).click();
+await sl(120);
+btn(/^Save changes$/).click();
+await sl(200);
+ok(btn(/^Confirm and save$/),'missing access confirmation');
+fits();
+return 'Access increase requires confirmation';`
+
+const review = `
+btn(/^Confirm and save$/).click();
+await sl(480);
+ok(full().includes('Preview a Meta ad'),'no review prompt');
+__S().setModal(null);
+await sl(450);
+window.card = () => document.querySelector('[data-social-review]');
+window.cardFits=()=>{const rect=card().getBoundingClientRect(); ok(rect.left>=0 && rect.right<=innerWidth+1 && card().scrollWidth<=card().clientWidth+1,'review card spills horizontally');};
+await __S().send('Preview a Meta ad');
+await __until('no ad approval',card);
+await sl(350);
+cardFits();
+ok(/Simulation/.test(card().innerText) && /PAUSED/.test(card().innerText) && /ads-demo/.test(card().innerText),'missing exact ad account or status');
+ok(btn(/^Approve demo$/,card()).disabled,'ad approval starts enabled');
+return 'Campaign preview locked until spend acknowledgement';`
+
+const expanded = `
+card().querySelector('summary').click();
+await sl(250);
+ok(card().querySelector('pre').innerText.includes('OUTCOME_AWARENESS'),'missing exact request');
+card().querySelector('input[type=checkbox]').click();
+await sl(150);
+ok(!btn(/^Approve demo$/,card()).disabled,'could not acknowledge');
+cardFits();
+return 'Exact ad request available';`
+const approve = `
+btn(/^Approve demo$/,card()).click();
+await __until('ad approval missing',()=>document.querySelector('[data-social-result=simulation]'));
+await __until('missing final message',()=>document.body.innerText.includes('No post, campaign or payment was made.'));
+return 'Confirmed, demo receipt only';`
+const buffer = `
+await __S().send('Preview a Buffer post');
+await __until('no Buffer approval',card);
+await sl(350);
+cardFits();
+ok(/photo-demo/.test(card().innerText) && /studio doors/.test(card().innerText),'no channel or post');
+return 'Post and channel visible';`
+const decline = `
+btn(/^Decline$/,card()).click();
+await __until('decline missing',()=>document.querySelector('[data-social-result=denied]'));
+ok(!card(),'still waiting after decline');
+return 'Declined. No post dispatched.';`
+if (process.argv.includes('--review')) {
+  steps.length = 0
+  steps.push(
+    { size: [1440, 900], theme: 'light', wait: 2200 },
+    { js: setup, wait: 400, shot: 'review-connect-light.png' },
+    { js: openBuffer }, { js: fillAndSave }, { js: save },
+    { js: signIn, wait: 400, shot: 'review-ready-light.png' },
+    { js: back }, { js: addMeta },
+    { js: save }, { js: signIn, wait: 450, shot: 'review-readonly-light.png' },
+    { js: read, wait: 500, shot: 'review-read-light.png' },
+    { js: enable, wait: 450, shot: 'review-widen-light.png' },
+    { size: [960,720], theme:'dark', wait: 550 },
+    { js: review, wait:500, shot: 'review-ads-dark.png' },
+    { size: [1440,900], theme:'light', wait: 500 },
+    { js: expanded, wait: 400, shot: 'review-exact-light.png' },
+    { js: approve, wait: 500, shot: 'review-approved-light.png' },
+    { js: buffer, wait: 350, shot: 'review-buffer-light.png' },
+    { size:[960,720], theme:'dark', wait:500, shot:'review-buffer-dark.png' },
+    { js: decline, wait: 700, shot: 'review-declined-dark.png' },
+  )
+}
+
+// --card: the pending Buffer review card in the chat, in the demo team. The scripted agent asks to add a post to the
+// queue (photo-demo, invented). The "share now" and "long post" pictures show that same waiting request with its
+// mode or text changed in the window only, so the card can be looked at; nothing is approved, and it is declined.
+const cardStart = `
+ok(__S().env.demo, 'demo only');
+window.__until = async (why, test) => { for (let i = 0; i < 100; i++) { if (test()) return; await sl(120) } throw Error(why + ' | ' + document.body.innerText.slice(-950)) };
+window.card = () => document.querySelector('[data-social-review]');
+window.cardText = () => (card()?.innerText || '').replace(/\\s+/g, ' ');
+window.inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth + 1 };
+window.cardOk = (label) => {
+  const c = card(); ok(c, 'no review card');
+  const rows = c.querySelector('[data-social-rows]'); const text = c.querySelector('[data-social-text]');
+  ok(rows && text && (rows.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING), label + ': rows are not above the post text');
+  ok(/Channel ID\\s*photo-demo/.test(rows.innerText.replace(/\\s+/g, ' ')) && /Publishing/.test(rows.innerText), label + ': channel or publishing row missing');
+  ok(getComputedStyle(rows).overflowY === 'visible' && rows.scrollHeight <= rows.clientHeight + 1, label + ': the rows can scroll away');
+  const box = c.querySelector('input[type=checkbox]'); const go = btn(/^Approve demo$/, c);
+  ok(box && !box.checked && go && go.disabled, label + ': approve is not locked behind the tick box');
+  const head = c.querySelector('h3');
+  ok(inView(head) && inView(rows) && inView(box) && inView(go), label + ': title, rows, tick box or Approve are out of view without scrolling');
+  const bar = document.elementFromPoint(head.getBoundingClientRect().left + 4, head.getBoundingClientRect().top + 4);
+  ok(bar && c.contains(bar), label + ': the card title is covered by something above it');
+  const r = c.getBoundingClientRect(); ok(r.left >= 0 && r.right <= innerWidth + 1 && c.scrollWidth <= c.clientWidth + 1, label + ': the card spills sideways');
 };
-return 'mock installed';`
-const mockSave = `
-__set(__field(), 'Buffer · Northwind');
-btn(/^Asks before changes$/)?.click();
-await __sl(300);
-btn(/^Save connection$/)?.click();
-for (let i = 0; i < 30 && !/Not signed in/.test(__full()); i++) await __sl(150);
-ok(/Saved\. Now sign in/.test(__full()), 'save note missing (access should have stuck in the mock)');
-ok(!/Save changes/.test(__full()), 'still dirty after save');
-return 'saved | ' + __text();`
-const mockPending = `
-btn(/Sign in with your browser/)?.click();
-await __sl(400);
-ok(/Finish in your browser/.test(__full()) && btn(/^Cancel$/), 'no pending state');
-fits();
-return 'pending | ' + __text();`
-const mockCancel = `
-btn(/^Cancel$/)?.click();
-await __sl(500);
-ok(/Sign-in cancelled/.test(__full()) && btn(/Sign in with your browser/), 'cancel did not return to sign-in');
-return 'cancelled | ' + __text();`
-const mockSignedIn = `
-btn(/Sign in with your browser/)?.click();
-await __sl(300);
-__m.pending.res();
-for (let i = 0; i < 30 && !/Signed in · 7 tools/.test(__full()); i++) await __sl(150);
-ok(/Signed in · 7 tools/.test(__full()) && /social_call/.test(__full()) && /create_post/.test(__full()), 'signed-in state or tool list missing');
-ok(btn(/Sign out/) && btn(/Sign in again/) && btn(/Try it/), 'missing signed-in buttons');
-fits();
-return 'signed in | ' + __text();`
-const mockList = `
-btn(/^(Done|Cancel)$/)?.click();
-await __sl(300);
-btn(/All connectors/, document)?.click();
-await __sl(500);
-ok(/Signed in · 7 tools/.test(__full()) && /Asks before changes/.test(__full()) && /1 connected/.test(__full()), 'connected row wrong');
-return 'list | ' + __text();`
-const mockToggle = `
-const t = __dlg().querySelector('[aria-label="Use Buffer · Northwind"]'); ok(t, 'no toggle'); t.click();
-await __sl(600); t.click(); await __sl(600);
-ok(/Asks before changes/.test(__full()) && /Signed in · 7 tools/.test(__full()), 'a toggle lost the access setting or the sign-in');
-return 'toggle kept | ' + __text();`
-const mockWiden = `
-__dlg().querySelector('button[aria-label="Edit Buffer · Northwind"]')?.click();
-await __sl(500);
-btn(/^Read only$/)?.click();
-await __sl(200);
-btn(/^Save changes$/)?.click();
-await __sl(500);
-ok(!/Agents will be able to propose/.test(__full()), 'lowering access must not ask');
-btn(/^Asks before changes$/)?.click();
-await __sl(200);
-btn(/^Save changes$/)?.click();
-await __sl(400);
-ok(/Agents will be able to propose changes/.test(__full()) && /Confirm and save/.test(__full()), 'raising access must ask once');
-fits();
-return 'confirm | ' + __text();`
-const mockSteps = [
-  { size: [1440, 900], theme: 'light', wait: 2200 },
-  { js: setup, wait: 300 }, { js: mockSetup, wait: 100 },
-  { js: openBuffer, wait: 300 },
-  { js: mockSave, wait: 300, shot: 'mock-saved-1440-light.png' },
-  { js: mockPending, wait: 300, shot: 'mock-pending-1440-light.png' },
-  { js: mockCancel, wait: 300, shot: 'mock-cancelled-1440-light.png' },
-  { js: mockSignedIn, wait: 400, shot: 'mock-signedin-1440-light.png' },
-  { theme: 'dark', wait: 600, shot: 'mock-signedin-1440-dark.png' },
-  { size: [760, 640], wait: 500, shot: 'mock-signedin-760-dark.png' },
-  { size: [1440, 900], theme: 'light', wait: 300 },
-  { js: mockList, wait: 400, shot: 'mock-list-1440-light.png' },
-  { js: mockToggle, wait: 300 },
-  { js: mockWiden, wait: 300, shot: 'mock-confirm-1440-light.png' },
-  { theme: 'dark', wait: 500, shot: 'mock-confirm-1440-dark.png' },
-]
-if (process.argv.includes('--mock')) { steps.length = 0; steps.push(...mockSteps) }
+window.reshape = (title, change) => {
+  let n = 0;
+  const items = Object.fromEntries(Object.entries(__S().items).map(([k, list]) => [k, list.map((it) => {
+    if (it.kind !== 'permission' || !it.social || it.status !== 'pending') return it;
+    n++;
+    return { ...it, title, social: { ...it.social, payload: JSON.stringify(change(JSON.parse(it.social.payload))) } };
+  })]));
+  ok(n === 1, 'expected one waiting review, found ' + n);
+  window.__ensemble.setState({ items });
+};
+__S().setModal(null);
+await sl(400);
+await __S().send('Preview a Buffer post');
+await __until('no Buffer review', card);
+await sl(400);
+window.firstPayload = __S().items[Object.keys(__S().items).find((k) => __S().items[k].some((it) => it.social && it.status === 'pending'))].find((it) => it.social && it.status === 'pending').social.payload;
+cardOk('queue');
+ok(/Add to queue/.test(cardText()) && /joins the channel’s Buffer queue and is published automatically/.test(cardText()) && /Simulation, no live changes/.test(cardText()), 'queue notice missing');
+ok(/understand Buffer will publish this automatically/.test(cardText()), 'queue acknowledgement missing');
+return 'queue card | ' + cardText().slice(0, 500);`
+const cardCheck = (label) => `cardOk(${JSON.stringify(label)}); return ${JSON.stringify(label)} + ' fits: rows first, tick box and Approve in view';`
+const cardNow = `
+reshape('Publish now', (p) => ({ ...p, mode: 'shareNow' }));
+await sl(400);
+cardOk('share now');
+ok(/Share now/.test(cardText()) && /publishes this to the channel right away/.test(cardText()) && /Simulation, no live changes/.test(cardText()), 'share-now notice missing');
+ok(/I checked the channel and want to publish now/.test(cardText()), 'share-now acknowledgement missing');
+return 'share-now card | ' + cardText().slice(0, 500);`
+const cardLong = `
+reshape('Add to the publishing queue', () => ({ ...JSON.parse(firstPayload), text: Array.from({ length: 30 }, (_, i) => 'Line ' + (i + 1) + ': the studio doors are open on Saturday, come and see how we make our prints.').join('\\n') }));
+await sl(400);
+cardOk('long post');
+const t = card().querySelector('[data-social-text]');
+ok(t.scrollHeight > t.clientHeight + 20, 'the long post should scroll inside its own box');
+return 'long-post card | rows stay in view, the text scrolls in its own box (' + t.clientHeight + ' of ' + t.scrollHeight + ' px)';`
+const cardDecline = `
+btn(/^Decline$/, card()).click();
+await __until('decline missing', () => document.querySelector('[data-social-result=denied]'));
+ok(!card(), 'still waiting after decline');
+return 'Declined. Nothing was approved or sent.';`
+if (process.argv.includes('--card')) {
+  steps.length = 0
+  steps.push(
+    { size: [1440, 900], theme: 'light', wait: 2200 },
+    { js: setup, wait: 400 },
+    { js: openBuffer }, { js: fillAndSave }, { js: save }, { js: signIn, wait: 300 },
+    { js: cardStart, wait: 500, shot: 'card-queue-1440-light.png' },
+    { theme: 'dark', wait: 600 }, { js: cardCheck('queue 1440 dark'), shot: 'card-queue-1440-dark.png' },
+    { size: [960, 720], wait: 600 }, { js: cardCheck('queue 960 dark'), shot: 'card-queue-960-dark.png' },
+    { theme: 'light', wait: 600 }, { js: cardCheck('queue 960 light'), shot: 'card-queue-960-light.png' },
+    { size: [1440, 900], wait: 600 },
+    { js: cardNow, wait: 400, shot: 'card-sharenow-1440-light.png' },
+    { theme: 'dark', wait: 600 }, { js: cardCheck('share now 1440 dark'), shot: 'card-sharenow-1440-dark.png' },
+    { size: [960, 720], wait: 600 }, { js: cardCheck('share now 960 dark'), shot: 'card-sharenow-960-dark.png' },
+    { theme: 'light', wait: 600 }, { js: cardCheck('share now 960 light'), shot: 'card-sharenow-960-light.png' },
+    { js: cardLong, wait: 400, shot: 'card-long-960-light.png' },
+    { theme: 'dark', wait: 600 }, { js: cardCheck('long post 960 dark'), shot: 'card-long-960-dark.png' },
+    { size: [1440, 900], theme: 'light', wait: 600 },
+    { js: cardDecline, wait: 600, shot: 'card-declined-1440-light.png' },
+  )
+}
 
 const script = resolve(dir, 'check.json')
 writeFileSync(script, JSON.stringify(steps))
-const out = execFileSync('powershell.exe', ['-NoProfile', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', script, '-TimeoutSec', '150'], { encoding: 'utf8' })
+const out = execFileSync('powershell.exe', ['-NoProfile', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', script, '-TimeoutSec', '240', '-Speed', '6', '-Fresh'], { encoding: 'utf8' })
 console.log(out)
+if (/\[script error|\[unhandled|BUILD FAILED|TIMED OUT/i.test(out) || !out.includes(steps.at(-1).shot)) throw Error('Visual checks did not finish cleanly')
 if (/\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled/i.test(out) || steps.some((s) => s.shot && !out.includes('[shot] ' + s.shot))) process.exitCode = 1

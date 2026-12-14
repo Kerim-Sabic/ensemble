@@ -565,6 +565,8 @@ export type Item =
       detail?: string
       input?: unknown
       canRemember?: boolean
+      /** A one-shot review that can only be answered from the desktop social card. */
+      social?: import('./social').SocialReview
       status: 'pending' | 'allowed' | 'always' | 'denied' | 'expired'
       /** Asked by the guard in a run nobody is watching: it covers this one call only, "always" is not offered, and it lapses at `expiresAt`. */
       unattended?: boolean
@@ -662,6 +664,8 @@ export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' 
 export interface Task {
   id: string
   chatId: string
+  /** Which assignment this work belongs to, if delegated from a running task. */
+  parentTaskId?: string
   title: string
   brief: string
   from: string
@@ -1464,6 +1468,7 @@ export interface EnsembleApi extends OperatorBridge {
   inbox(): Promise<import('./watches').InboxItem[]>
   markInbox(id: string, patch: { read?: boolean; done?: boolean }): Promise<import('./watches').InboxItem[]>
   respondPermission(requestId: string, decision: PermissionDecision, note?: string): Promise<void>
+  respondSocial(requestId: string, approve: boolean): Promise<boolean>
   respondQuestion(requestId: string, answers: Record<string, string> | null): Promise<void>
   cancelTask(chatId: string, taskId: string): Promise<void>
 

@@ -44,12 +44,12 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
     ? newestAstra(active.filter(m => m.efforts?.includes('max') && /^gpt-\d+\.\d+-astra$/i.test(m.value))) : undefined
   const astraVersion = astra?.value.split('-')[1]
   const automatic = strongest && /astra/i.test(current?.value || '') && !account.effort ? peakEffort(current) : undefined
-  const offered = current?.efforts || (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
+  const offered = current?.efforts || (account.provider === 'gemini' ? [] : account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'medium', 'high'])
   // Persistent only when the model lists it; an effort set by hand that this model lacks is kept, and said so.
   const { plain, persistent, missing } = effortChoices(offered, account.effort)
   const modelName = current?.label.replace(/\s*\(.*\)$/, '') || 'this model'
   const effortNow = missing ? `${effortLabel(missing)} (not offered)` : account.effort ? effortLabel(account.effort) : automatic ? effortLabel(automatic) + ' (auto)' : 'Default'
-  const name = chosen?.label.replace(/\s*\(.*\)$/, '') || top?.label.replace(/\s*\(.*\)$/, '') || prettyModel(account.model === 'default' ? live : account.model || live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : 'Default model')
+  const name = chosen?.label.replace(/\s*\(.*\)$/, '') || top?.label.replace(/\s*\(.*\)$/, '') || prettyModel(account.model === 'default' ? live : account.model || live) || models.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : account.provider === 'gemini' ? 'Gemini' : 'Default model')
   const set = (patch: { model?: string | null; effort?: string | null }): void => void run(api.updateAccount(account.id, patch))
 
   const effortPatch = (effort: string) => set({ effort, ...(top && effort === PERSISTENT ? { model: top.value } : {}) })
@@ -118,7 +118,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
         </>
       )}
       {/* The usual efforts one level down, so the menu fits above the box on a short window; Persistent stays one click away. */}
-      <DropdownMenu.Sub>
+      {(plain.length > 0 || missing) && <DropdownMenu.Sub>
         <DropdownMenu.SubTrigger
           aria-label={`Effort: ${effortNow}`}
           className="flex min-h-8 cursor-default items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover"
@@ -151,7 +151,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
             )}
           </DropdownMenu.SubContent>
         </DropdownMenu.Portal>
-      </DropdownMenu.Sub>
+      </DropdownMenu.Sub>}
       {persistent && !astra?.efforts?.includes(PERSISTENT) && (
         <MenuItem
           icon={<Endless className="size-[15px] text-[var(--a2)]" strokeWidth={1.9} />}

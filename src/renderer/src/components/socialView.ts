@@ -83,7 +83,16 @@ export function socialFind(q: string): SocialFind {
 /** How a social connection is limited by Ensemble itself. Omitted means read only. */
 export const socialAccessOf = (c: Pick<ConnectorView, 'socialAccess'> | undefined): SocialAccess => (c?.socialAccess === 'confirm' ? 'confirm' : 'read')
 
-export const SOCIAL_ACCESS_LABEL: Record<SocialAccess, string> = { read: 'Read only', confirm: 'Asks before changes' }
+export const SOCIAL_ACCESS_LABEL: Record<SocialAccess, string> = { read: 'Read only', confirm: 'Ask before changes' }
+
+/** A suggestion only. Never send a message or overwrite someone's draft on connect. */
+export function socialStarter(service: SocialService, access: SocialAccess, slug: string, demo: boolean): string {
+  if (demo && access === 'confirm') return service === 'buffer' ? 'Preview a Buffer post' : 'Preview a Meta ad'
+  if (demo) return service === 'buffer' ? 'List my Buffer channels' : 'List my Meta ad accounts'
+  return service === 'buffer'
+    ? `List my channels using ${slug}. Suggest three posts for the first one here in chat. Don’t send or schedule anything.`
+    : `List my ad accounts using ${slug}. Summarize spend over the last seven days by account and currency. Don’t change anything.`
+}
 
 /** What each setting means for an agent, in one sentence. */
 export function socialAccessLine(access: SocialAccess, service: SocialService): string {
@@ -115,10 +124,12 @@ export function socialTile(service: SocialService, list: ConnectorView[]): { cou
   if (!mine.length) return { count: 0, line: 'Not connected', tone: 'quiet' }
   const waiting = mine.filter((c) => c.enabled && !c.signedIn).length
   const failing = mine.filter((c) => c.enabled && c.signedIn && c.test && !c.test.ok).length
-  const n = `${mine.length} connected`
+  const off = mine.filter((c) => !c.enabled).length
+  const n = `${mine.length} saved`
   if (waiting) return { count: mine.length, line: `${n} · ${waiting} not signed in`, tone: 'warn' }
   if (failing) return { count: mine.length, line: `${n} · ${failing} not working`, tone: 'bad' }
-  return { count: mine.length, line: n, tone: 'ok' }
+  if (off) return { count: mine.length, line: `${n} · ${off} off`, tone: 'quiet' }
+  return { count: mine.length, line: `${mine.length} connected`, tone: 'ok' }
 }
 
 /** Who a new social connection starts with: the current lead when it is on the team, otherwise nobody (the person picks). */

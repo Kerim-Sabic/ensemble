@@ -642,7 +642,7 @@ function TeamDock() {
     else if (supply.state === 'low' && !working) sub = <span className="text-warn">{state}</span>
     else if (working) sub = <span className="shimmer-text">{supply.state === 'low' ? 'Running low · ' : ''}{working.phase === 'waiting' ? 'Needs your OK' : on.length > 1 ? `${on.length} agents working` : working.activity || 'Working'}</span>
     else if (st?.state === 'checking' || !st) sub = 'Checking…'
-    else sub = a.role?.trim() || (a.provider === 'chatgpt' ? st.plan || 'ChatGPT' : `Claude${st.plan ? ` · ${st.plan}` : ''}`)
+    else sub = a.role?.trim() || (a.provider === 'gemini' ? st.models?.find(m => m.isDefault)?.label || 'Gemini' : a.provider === 'chatgpt' ? st.plan || 'ChatGPT' : `Claude${st.plan ? ` · ${st.plan}` : ''}`)
     const line = (label: string, w: WindowBudget | undefined) =>
       w && (
         <span className="flex items-baseline justify-between gap-4">

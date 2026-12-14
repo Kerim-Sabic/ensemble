@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import type { HubEvent, SetupStatus } from '@shared/types'
 import { findClaude, findCodex } from './locate'
+import { canDownloadGemini, findGemini } from './providers/gemini-cli'
 import { exists } from './util'
 import { here, obsidianPlaces } from './platform'
 
@@ -38,9 +39,9 @@ function gitBashFound(): boolean {
   ].some((p) => p && exists(p))
 }
 
-export function setupStatus(demo: boolean, claudePath: string | null): SetupStatus {
-  if (demo) return { claude: NEW_USER ? demoInstalled : true, chatgpt: true, obsidian: !NEW_USER, gitBash: true }
-  return { claude: !!findClaude(claudePath), chatgpt: !!findCodex(), obsidian: obsidianInstalled(), gitBash: gitBashFound() }
+export function setupStatus(demo: boolean, claudePath: string | null, dataDir?: string): SetupStatus {
+  if (demo) return { claude: NEW_USER ? demoInstalled : true, chatgpt: true, gemini: !NEW_USER, geminiCanDownload: true, obsidian: !NEW_USER, gitBash: true }
+  return { claude: !!findClaude(claudePath), chatgpt: !!findCodex(), gemini: !!dataDir && !!findGemini(dataDir), geminiCanDownload: canDownloadGemini(), obsidian: obsidianInstalled(), gitBash: gitBashFound() }
 }
 
 type Emit = (ev: HubEvent) => void

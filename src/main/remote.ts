@@ -987,7 +987,7 @@ export class RemoteServer {
       return out
     }
     for (const [who, items] of Object.entries(snap.items)) {
-      for (const it of items) if ((it.kind === 'permission' || it.kind === 'question') && it.status === 'pending') out.push({ who, item: it })
+      for (const it of items) if (((it.kind === 'permission' && !it.social) || it.kind === 'question') && it.status === 'pending') out.push({ who, item: it })
     }
     return out
   }
@@ -1046,6 +1046,7 @@ export class RemoteServer {
       case 'auto':
         return { ...base, k: 'notice', text: clip(it.text ? `${it.title}. ${it.text}` : it.title, 600), st: 'info' }
       case 'permission':
+        if (it.social) return { ...base, k: 'notice', st: 'info', text: 'Social action · review in the desktop app' }
         return {
           ...base,
           k: 'approval',

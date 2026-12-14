@@ -16,6 +16,7 @@ import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionS
 import type { TurnUsage } from '@shared/usage'
 import { AsyncQueue, cleanEnv, clip, mimeOf, uid } from '../util'
 import { NO_QUESTION_WORDS } from '@shared/fullaccess'
+import { nativeSocial } from '../connectors'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
@@ -79,9 +80,10 @@ function teamServer(tools: TeamTool[]) {
         t.name,
         t.description,
         t.schema,
-        async (args) => {
+        async (args, extra) => {
           try {
-            return toolContent(await t.run(args as Record<string, unknown>))
+            const signal = (extra as { signal?: unknown } | undefined)?.signal
+            return toolContent(await t.run(args as Record<string, unknown>, signal instanceof AbortSignal ? signal : undefined))
           } catch (e) {
             return { content: [{ type: 'text' as const, text: `Failed: ${(e as Error).message}` }], isError: true }
           }
@@ -130,6 +132,17 @@ function resultText(content: unknown): string {
 
 /** Tools that run commands. An unattended run has them only inside the program's own sandbox. */
 export const CLAUDE_SHELL_TOOLS = ['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'KillBash', 'Monitor']
+
+/**
+ * Buffer and Meta Ads servers set up in the account's own Claude Code load by themselves beside
+ * the team's (only a JSON-only run is strict). Their tools would change a social account with no
+ * review card, and with no prompt at all at Full access, so the whole server is taken away by name.
+ * Names are spelled as the program spells them in tool names.
+ */
+export function claudeSocialBlocks(o: Pick<RuntimeOptions, 'configDir' | 'cwd'>): string[] {
+  const names = nativeSocial({ provider: 'claude', configDir: o.configDir }, o.cwd).map((n) => n.replace(/[^a-zA-Z0-9_-]/g, '_'))
+  return [...new Set(names)].filter((n) => n && n !== 'team').map((n) => `mcp__${n}`)
+}
 
 /**
  * The settings of a run nobody is watching (src/main/guard.ts). Nothing here is left to the model:
@@ -276,6 +289,8 @@ export class ClaudeRuntime implements AgentRuntime {
       options.strictMcpConfig = true
     }
     if (o.direct) options.disallowedTools = [...(options.disallowedTools || []), 'Agent', 'Task', 'TeamCreate', 'SendMessage']
+    const social = claudeSocialBlocks(o)
+    if (social.length) options.disallowedTools = [...(options.disallowedTools || []), ...social]
     if (o.executable) options.pathToClaudeCodeExecutable = o.executable
     if (o.resumeId) {
       options.resume = o.resumeId

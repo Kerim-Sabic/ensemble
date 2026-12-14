@@ -23,7 +23,7 @@ const PROVIDERS: Record<Provider, { name: string; blurb: string; accent: 'clay' 
   operator: { name: 'Operator', blurb: 'Runs errands on the web with a computer and browser of its own.', accent: 'blue' },
   claude: { name: 'Claude', blurb: 'Plans, builds and checks the work. Uses your Claude Pro or Max plan.', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Plans, builds and checks the work too, and draws images. Uses your ChatGPT plan.', accent: 'green' },
-  gemini: { name: 'Gemini', blurb: 'Plans, builds and checks the work too. Uses your Google AI Pro plan.', accent: 'blue' },
+  gemini: { name: 'Gemini', blurb: 'Use your Google sign-in with Antigravity CLI. No API key needed.', accent: 'blue' },
 }
 
 const keyOf = (c: AccountCandidate): string => `${c.provider}:${c.configDir || ''}`
@@ -280,7 +280,6 @@ function ProviderCard({
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="flex items-center gap-1.5 text-[15px] font-semibold tracking-[-0.01em]">
                 {meta.name}
-                {gemini && <GeminiMark size={15} />}
               </span>
               {gemini && <GoogleProChip />}
             </span>

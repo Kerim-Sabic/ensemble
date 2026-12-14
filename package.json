@@ -1,7 +1,7 @@
 {
   "name": "ensemble",
   "productName": "Ensemble",
-  "version": "6.4.0",
+  "version": "6.5.0",
   "description": "Every AI account you have, working as one team: a lead that plans, agents that build in parallel, and a live map of all of it.",
   "author": "Kerim Sabic",
   "license": "MIT",
@@ -42,6 +42,7 @@
     "operator:prepare": "node scripts/build-operator-docker.mjs && node scripts/operator/fetch-postgres.mjs && pnpm install --dir vendor/operator --prod --frozen-lockfile"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.15.0",
     "@anthropic-ai/claude-agent-sdk": "0.3.323",
     "@anthropic-ai/sdk": "^1.8.0",
     "@huggingface/transformers": "4.3.2",

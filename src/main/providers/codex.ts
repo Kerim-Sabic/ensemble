@@ -9,6 +9,7 @@ import { videoReceipt } from '@shared/astra'
 import { isLimitText } from '@shared/limits'
 import { IMAGE_EXT } from '@shared/tools'
 import { cleanEnv, clip, uid } from '../util'
+import { nativeSocial } from '../connectors'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 import type { TurnUsage } from '@shared/usage'
 
@@ -68,6 +69,17 @@ export function codexConfig(servers: Record<string, unknown>, nativeVideo = fals
     ...(!nativeVideo ? { apps: { connector_openai_video_tool: { enabled: false } } } : {}),
     features: { sleep_tool: false, multi_agent: false }, agents: { enabled: false },
   }
+}
+
+/**
+ * Buffer and Meta Ads servers in the account's own config.toml start with every run. Codex asks
+ * nobody before a tool runs, so each is switched off for the run with its own `enabled` setting;
+ * the file itself is left as it is.
+ */
+export function codexSocialBlocks(o: Pick<RuntimeOptions, 'configDir'>): Record<string, { enabled: false }> {
+  const out: Record<string, { enabled: false }> = {}
+  for (const name of nativeSocial({ provider: 'chatgpt', configDir: o.configDir })) if (/^[a-zA-Z0-9_-]+$/.test(name) && name !== 'team') out[name] = { enabled: false }
+  return out
 }
 
 export function allowNativeVideo(o: RuntimeOptions, input: TurnInput): boolean {
@@ -163,7 +175,7 @@ export class CodexRuntime implements AgentRuntime {
     // A tool call can wait on the person (the OK to use the computer), so it gets a long leash.
     // In a run nobody is watching, outside services are left out: their calls cannot be checked
     // before they run here (the team's own tools can, where the hub runs them).
-    const servers = codexServers(o)
+    const servers = { ...codexSocialBlocks(o), ...codexServers(o) }
     // Codex gives its models a sleep tool, and they use it to wait for a teammate's report. Reports
     // are only handed over between turns, so that waiting holds back the very thing it waits for.
     const config = codexConfig(servers, nativeVideo) as unknown as CodexOptions['config']

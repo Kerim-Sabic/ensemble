@@ -159,10 +159,14 @@ export default async function checks(c: Ctx): Promise<void> {
     check('a sign-in that ran out is marked for the window', store.all().find((x) => x.id === online.id)!.test?.needsSignIn === true)
     store.testMs = 20
     const hung = later()
-    store.renewer = async () => { await hung.promise; return false }
+    let rotations = 0
+    store.renewer = async () => { rotations++; await hung.promise; return false }
     const timeout = await store.test(online.id)
+    // A timed-out caller leaves the issuer's token rotation in flight. Join
+    // it explicitly before installing a different fake for the next check.
+    const completing = store.renewAll()
     hung.open()
-    await Promise.resolve()
+    same('timed-out tests still share the pending rotation with background renewal', [await completing, rotations], [false, 1])
     check('the time limit covers sign-in renewal too', !timeout.ok && /did not answer/.test(timeout.error || '') && postRefresh === 0)
     store.renewer = async (_url, state, save) => { save({ ...state, redirect: 'https://studio.example/return' }); return true }
     const scopes: unknown[] = []

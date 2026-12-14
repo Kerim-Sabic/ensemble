@@ -86,6 +86,7 @@ async function realSettled() {
   await until(() => {
     const st = __S().agents[keyOf(realLead)]
     return st && st.phase === 'idle' && (__S().items[keyOf(realLead)] || []).some((i) => i.kind === 'turn')
+      && !(__S().tasks[realChat] || []).some(t => t.status === 'running' || t.status === 'queued')
   }, 'The run did not finish', 900)
   await __sl(900)
   await toEnd()
@@ -142,10 +143,10 @@ async function scenario(kind) {
     steps.push(row('assistant', { text: 'I will read how plans are used first, then change the table and the totals.' }))
     for (const f of ['pages/Pricing.tsx', 'components/PlanCard.tsx', 'hooks/usePlan.ts', 'api/checkout.ts', 'data/plans.json', 'pages/Account.tsx']) steps.push(tool('Read', { file_path: file(f) }))
     steps.push(tool('Grep', { pattern: 'usePlan' }), tool('Edit', { file_path: file('pages/Pricing.tsx') }), tool('Edit', { file_path: file('components/PlanCard.tsx') }), tool('Write', { file_path: file('data/tiers.json') }))
-    steps.push(tool('Bash', { command: 'npm test', description: 'Ran the checkout tests' }, kind === 'solo' ? 'done' : 'error', { output: 'FAIL totals.test.ts' }))
+    steps.push(tool('Bash', { command: 'npm test', description: 'Ran the checkout tests' }, kind === 'solo' ? 'done' : 'error', { output: kind === 'solo' ? 'PASS totals.test.ts' : 'FAIL totals.test.ts' }))
     if (kind === 'failures') steps.push(tool('Edit', { file_path: file('api/checkout.ts') }, 'error'), tool('Bash', { command: 'npm test', description: 'Ran the checkout tests again' }))
     if (kind === 'solo') steps.push(tool('Edit', { file_path: file('api/checkout.ts') }, 'running'))
-    if (kind === 'failures') steps.push(row('assistant', { text: 'The totals now match the new tiers. One edit to checkout.ts failed and I left that file as it was.' }))
+    if (kind === 'failures') steps.push(row('assistant', { text: 'The first test run and an edit to checkout.ts failed. I left that file unchanged. The tests passed on the second run.' }))
     if (kind === 'stopped') steps.push(tool('Edit', { file_path: file('api/checkout.ts') }, 'done'))
   }
   const accounts = __S().accounts.filter((a) => a.id !== lead.id).slice(0, 4)

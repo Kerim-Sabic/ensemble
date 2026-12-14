@@ -71,6 +71,7 @@ const Row = memo(function Row({
   account,
   isLead,
   active,
+  recapped,
   shown,
   onOpen,
   onJump,
@@ -82,6 +83,7 @@ const Row = memo(function Row({
   account: Account | undefined
   isLead: boolean
   active: boolean
+  recapped: boolean
   shown: Set<string>
   onOpen(id: string): void
   onJump(itemId: string): void
@@ -90,7 +92,7 @@ const Row = memo(function Row({
   if (b.type === 'label') return compact ? null : <SenderLabel account={account} lead={isLead} />
   if (b.type === 'recap') return <WorkRecap recap={b.recap} chatId={chatId} compact={compact} onJump={onJump} onOpen={onOpen} />
   if (b.type === 'screen') return <ScreenCard chatId={chatId} accountId={accountId} surface={b.surface} items={b.items} latest={!!b.latest} compact={compact} />
-  if (b.type === 'activity') return <ActivityGroup items={b.items} children={b.kids || NO_KIDS} active={active} chatId={chatId} accountId={accountId} />
+  if (b.type === 'activity') return <ActivityGroup items={b.items} children={b.kids || NO_KIDS} recapped={recapped} active={active} chatId={chatId} accountId={accountId} />
   if (b.type === 'spawns') {
     // Agents joining one after another read as one line once there are a few of them.
     if (b.items.length >= 3) return <SpawnGroup items={b.items} onOpen={onOpen} />
@@ -350,11 +352,19 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     if (row) {
       pending = null
       stick.current = false
-      row.scrollIntoView({ block: 'center' })
-      row.classList.remove('row-flash')
-      void row.offsetWidth
-      row.classList.add('row-flash')
-      setTimeout(() => row.classList.remove('row-flash'), 1800)
+      const show = () => {
+        const target = [...row.querySelectorAll<HTMLElement>('[data-activity-item]')].find(r => r.dataset.activityItem === p.id) || row
+        target.scrollIntoView({ block: 'center' })
+        target.classList.remove('row-flash')
+        void target.offsetWidth
+        target.classList.add('row-flash')
+        setTimeout(() => target.classList.remove('row-flash'), 1800)
+      }
+      const details = row.querySelector<HTMLButtonElement>('button[data-step-details][aria-expanded=false]')
+      if (details) {
+        details.click()
+        requestAnimationFrame(show)
+      } else show()
       return
     }
     const m = heights()
@@ -396,7 +406,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
           {span.top > 0 && <div aria-hidden style={{ height: span.top }} />}
           {drawn.map((b, n) => (
             <div key={b.key} data-b={b.key} data-item={b.key} data-items={idsOf(b).join(' ')} data-seen={seen.has(b.key) ? '' : undefined}>
-              <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} shown={onShow} onOpen={open} onJump={jump} />
+              <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} recapped={b.type === 'activity' && view[span.start + n + 1]?.type === 'recap'} shown={onShow} onOpen={open} onJump={jump} />
             </div>
           ))}
           <div data-end aria-hidden style={span.bottom > 0 ? { height: span.bottom } : undefined} />

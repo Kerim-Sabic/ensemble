@@ -196,14 +196,14 @@ export class ToolServer {
       if (!validRpc(body, this.limits.maxBatch)) return refuse(400, -32600, 'Invalid request')
       const mcp = new McpServer({ name: 'team', version: '1.0.0' })
       for (const t of tools) {
-        mcp.registerTool(t.name, { description: t.description, inputSchema: t.schema }, async (args: Record<string, unknown>) => {
+        mcp.registerTool(t.name, { description: t.description, inputSchema: t.schema }, async (args: Record<string, unknown>, extra) => {
           let timer: NodeJS.Timeout | undefined
           try {
             const late = new Promise<never>((_r, reject) => {
               timer = setTimeout(() => reject(new Error(`this took longer than ${Math.round(this.limits.toolMs / 60000)} minutes and was given up on`)), this.limits.toolMs)
               timer.unref?.()
             })
-            return toolContent(await Promise.race([t.run(args || {}), late]))
+            return toolContent(await Promise.race([t.run(args || {}, extra.signal), late]))
           } catch (e) {
             // A tool's own refusal is its answer to the agent that called it.
             return { content: [{ type: 'text' as const, text: `Failed: ${(e as Error).message}` }], isError: true }

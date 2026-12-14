@@ -369,9 +369,10 @@ export class DemoRuntime implements AgentRuntime {
     if (!t) return ''
     const id = uid('t')
     this.emit({ type: 'tool-start', id, name: `mcp__team__${name}`, input: args })
-    const out = toolText(await t.run(args))
+    const answer = await t.run(args)
+    const out = toolText(answer)
     await this.pause(250)
-    this.emit({ type: 'tool-end', id, output: out, isError: false })
+    this.emit({ type: 'tool-end', id, output: out, isError: typeof answer !== 'string' && answer.isError === true })
     return out
   }
 
@@ -401,7 +402,7 @@ export class DemoRuntime implements AgentRuntime {
     let last = ''
     let edited = false
     const MODELS: Record<string, string> = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }
-    this.emit({ type: 'session', sessionId: `demo-${this.o.account.id}`, model: this.o.account.provider === 'claude' ? MODELS[this.o.model || ''] || 'claude-fable-5-2' : this.o.model || this.o.defaultModel || 'gpt-6.1-sol' })
+    this.emit({ type: 'session', sessionId: `demo-${this.o.account.id}`, model: this.o.account.provider === 'claude' ? MODELS[this.o.model || ''] || 'claude-fable-5-2' : this.o.model || this.o.defaultModel || (this.o.account.provider === 'gemini' ? 'gemini-pro-demo' : 'gpt-6.1-sol') })
     // An account with nothing left fails the turn a moment in, as a real one does (with the "simulate a limit" lead below, this is what drives the handover paths).
     if (this.o.outUntil?.()) {
       await this.pause(300)
@@ -421,7 +422,35 @@ export class DemoRuntime implements AgentRuntime {
     }
     try {
       try {
-        if (input.origin.kind === 'human' && input.text.includes('<channel-study>') && this.o.tools.some(t => t.name === 'channel_study')) {
+        const socialDemo = input.origin.kind === 'human' && /\b(?:(?:try|preview|demo) (?:a )?|list my )(Buffer (?:post|channels)|Meta ad(?: accounts)?)\b/i.exec(input.text)
+        if (socialDemo) {
+          const reading = /^list my /i.test(socialDemo[0])
+          const ads = /^meta/i.test(socialDemo[1])
+          const service = ads ? 'Meta Ads' : 'Buffer'
+          const raw = await this.call('social_connections', {})
+          const links = raw.startsWith('[') ? JSON.parse(raw) as { service: string; slug: string; ready: boolean; demo: boolean; access: string }[] : []
+          const link = links.find(l => l.service === service && l.ready && l.demo && (reading || l.access !== 'read only'))
+          if (!link) last = await this.said('To try the simulation, open **Connectors → Social & ads**, connect ' + service + ' for this agent' + (reading ? '' : ' and select **Ask before changes**') + '. Then send the same message again.')
+          else if (reading) {
+            const tool = ads ? 'ads_get_ad_accounts' : 'list_channels'
+            await this.call('social_tools', { connection: link.slug, tool })
+            const found = await this.call('social_call', { connection: link.slug, tool, params: ads ? {} : { organizationId: 'studio-demo' } })
+            last = await this.said(found.includes('Studio example')
+              ? '**Simulation** · Studio example — ' + (ads ? 'Meta ad account (ads-demo)' : 'Instagram channel (photo-demo)') + '. No changes made.'
+              : 'The demo connection is unavailable. Check it in **Connectors → Social & ads**.')
+          }
+          else {
+            const connection = link.slug
+            const tool = ads ? 'ads_create_campaign' : 'create_post'
+            await this.call('social_tools', { connection, tool })
+            await this.call('social_call', { connection, tool: ads ? 'ads_get_ad_accounts' : 'list_channels', params: ads ? {} : { organizationId: 'studio-demo' } })
+            const params = ads
+              ? { ad_account_id: 'ads-demo', campaign_name: 'Studio open day', buying_type: 'AUCTION', objective: 'OUTCOME_AWARENESS', status: 'PAUSED' }
+              : { channelId: 'photo-demo', text: 'The studio doors are open. Stop by on Saturday to see how we make our prints.', schedulingType: 'automatic', mode: 'addToQueue' }
+            const result = await this.call('social_call', { connection, tool, params })
+            last = await this.said((result.includes('Simulation approved') ? '**Demo approved.**' : '**Demo ended without confirmation.**') + ' No post, campaign or payment was made.')
+          }
+        } else if (input.origin.kind === 'human' && input.text.includes('<channel-study>') && this.o.tools.some(t => t.name === 'channel_study')) {
           // Only the demo team uses these invented measurements. Exercise the real calculator.
           const uploads = [880, 940, 1000, 1060, 1120, 4600].map((views, i) => ({
             id: 'demoVideo0' + i, format: 'video', published: '2025-06-02', views,

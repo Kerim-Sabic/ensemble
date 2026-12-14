@@ -1,3 +1,4 @@
+import { PROVIDER_NAMES } from '@shared/types'
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
 import { HoverCard } from 'radix-ui'
@@ -97,7 +98,7 @@ function doing(status: Status, st: AgentState | undefined, task: Task | undefine
 
 function useModel(account: Account, st: AgentState | undefined, task: Task | undefined): string {
   const status = useStore((s) => s.statuses[account.id] || (account.spawned ? s.statuses[account.spawned.base] : undefined))
-  const label = task?.modelLabel || prettyModel(st?.model || task?.ranOn || task?.model || account.model) || status?.models?.find((m) => m.isDefault)?.label || (account.provider === 'chatgpt' ? 'ChatGPT' : 'Claude')
+  const label = task?.modelLabel || prettyModel(st?.model || task?.ranOn || task?.model || account.model) || status?.models?.find((m) => m.isDefault)?.label || PROVIDER_NAMES[account.provider]
   const effort = task?.effort || account.effort
   return effort && effort !== 'ultra' ? `${label} · ${effortLabel(effort)}` : label
 }

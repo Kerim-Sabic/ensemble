@@ -16,7 +16,7 @@ import { present, type FactKind, type Jump, type Line, type Recap, type TaskInfo
 const KIND_ICON: Record<FactKind | 'failed' | 'paused' | 'cancelled', typeof Check> = {
   read: FileText, search: Search, edit: FilePen, write: FilePlus2, run: SquareTerminal, web: Globe, browser: MousePointerClick,
   computer: MousePointerClick, image: ImageIcon, plan: ListChecks, team: Users, note: NotebookText, helper: Bot, tool: Wrench,
-  task: Check, spawn: UserPlus, ask: MessageCircle, message: MessageCircle, failed: CircleAlert, paused: Pause, cancelled: Ban,
+  task: Check, spawn: UserPlus, ask: MessageCircle, message: MessageCircle, failed: CircleAlert, paused: Pause, cancelled: Ban, social: Globe,
 }
 
 /** Runs someone opened or folded by hand, by the run's key: scrolling away and back does not undo it. */
@@ -80,12 +80,13 @@ export const WorkRecap = memo(function WorkRecap({
   const hasTasks = recap.facts.some((f) => f.kind === 'task')
   const taskList = useStore((s) => (hasTasks ? s.tasks[chatId] : undefined))
   const members = useStore((s) => (recap.agents.length ? s.members : undefined))
-  const tasks = useMemo(() => (taskList ? new Map<string, TaskInfo>(taskList.map((t) => [t.id, { status: t.status, title: t.title }])) : undefined), [taskList])
+  const tasks = useMemo(() => (taskList ? new Map<string, TaskInfo>(taskList.map((t) => [t.id, { status: t.status, title: t.title, to: t.to, parentTaskId: t.parentTaskId, holding: t.holding }])) : undefined), [taskList])
   const view = useMemo(() => present(recap, tasks, (id) => members?.[id]?.name || 'a teammate'), [recap, tasks, members])
 
   const [open, setOpenNow] = useState<boolean | null>(() => opened.get(recap.key) ?? null)
   const [all, setAll] = useState(false)
   const setOpen = (v: boolean): void => {
+    if (opened.size >= 500 && !opened.has(recap.key)) opened.delete(opened.keys().next().value!)
     opened.set(recap.key, v)
     setOpenNow(v)
   }
@@ -109,7 +110,7 @@ export const WorkRecap = memo(function WorkRecap({
     <section
       aria-label="What got done"
       data-recap
-      data-state={recap.state}
+      data-state={view.active ? 'active' : recap.state}
       className={cn('my-2.5 animate-rise rounded-[12px] bg-surface-2 ring-1 ring-line', view.needs.length > 0 && view.active && 'ring-warn/35')}
     >
       <button
@@ -125,6 +126,7 @@ export const WorkRecap = memo(function WorkRecap({
         {meta && <span className="tabular shrink-0 text-[11.5px] text-ink-3">{meta}</span>}
         <ChevronRight className={cn('size-3.5 shrink-0 text-ink-3 transition-transform duration-200', expanded && 'rotate-90')} />
       </button>
+      <span aria-live="polite" aria-atomic="true" className="sr-only">{view.active ? [lines.at(-1)?.text, view.needs[0]?.text].filter(Boolean).join('. ') : ''}</span>
       {/* Folding is a change of height, not a jump: the row below slides up. */}
       <div className={cn('grid transition-[grid-template-rows] duration-200 ease-out', expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
         <div className="min-h-0 overflow-hidden" inert={!expanded} aria-hidden={!expanded}>
@@ -139,7 +141,7 @@ export const WorkRecap = memo(function WorkRecap({
                 <ul className="space-y-px">
                   {lines.map((l) => (
                     <li key={l.key} className="animate-rise">
-                      <Go onClick={() => go(l.jump)} label={`${l.text}. Show it`}>
+                      <Go onClick={() => go(l.jump)} label={`${l.text}${l.detail ? '. ' + l.detail : ''}. Show it`}>
                         <LineIcon line={l} />
                         <span className="min-w-0 flex-1">
                           <span className={cn('selectable', l.tone === 'bad' ? 'text-bad' : 'text-ink')}>{l.text}</span>
@@ -186,4 +188,3 @@ export const WorkRecap = memo(function WorkRecap({
     </section>
   )
 })
-

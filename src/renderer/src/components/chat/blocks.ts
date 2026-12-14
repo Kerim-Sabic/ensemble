@@ -2,10 +2,10 @@
 // the sums the windowed transcript needs. Pure, so scripts/checks/speed.ts can check it.
 
 import type { Item, ScreenKind } from '../../../../shared/types'
-import type { ActivityItem } from './ToolRows'
 import { guessHeight } from '../../lib/windowing'
 
 export type Delegate = Extract<Item, { kind: 'delegate' }>
+export type ActivityItem = Extract<Item, { kind: 'thinking' | 'screen' | 'tool' }>
 export type Spawn = Extract<Item, { kind: 'spawn' }>
 export type ScreenStep = Extract<Item, { kind: 'screen' }>
 export type ScreenBlock = { type: 'screen'; key: string; surface: ScreenKind; items: ScreenStep[]; latest?: boolean }

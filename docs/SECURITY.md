@@ -16,7 +16,15 @@ You should hear back within a week. Fixes ship as a new release, which every ins
 - The release and update path (GitHub releases).
 - The rules for work nobody is watching (below), and the phone relay in `relay/`.
 
-Out of scope: Claude Code, the Codex CLI, and the models themselves (please report those to Anthropic or OpenAI), and what an agent does in a folder you gave it full access to.
+Report problems in Claude Code, Codex, Google Antigravity CLI or their models to the respective provider. What an agent does inside a folder you gave it full access to is outside this policy.
+
+## Provider sign-in and social access
+
+Gemini uses the Google sign-in shared with Antigravity CLI. Ensemble uses the CLI's account status and requests models over its local agent protocol. Gemini and the built-in social tools are limited to attended chats.
+
+The built-in Buffer and Meta Ads connections keep credentials in the main process. The desktop app checks the acting account, the current connection and the requested operation. Known reads may run without a prompt. Other operations require both **Ask before changes** and a fresh review of that request on the computer. A general tool approval, a phone response or Full access cannot approve a social change. A Buffer or Meta Ads server found in the account's own Claude Code or Codex settings files is switched off for Ensemble's runs, so it cannot be used around the review. Connectors turned on in the claude.ai or ChatGPT account itself, servers added by a plugin, Gemini's own settings, separate browser sessions and shell commands are outside this control.
+
+The review card remains in the transcript. Keep secrets out of the request. After an interruption, check the service for an existing post or campaign before trying again.
 
 ## Work nobody is watching
 

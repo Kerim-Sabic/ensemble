@@ -116,10 +116,28 @@ export default async function progress65(c: Ctx) {
   const working = new Map<string, TaskInfo>([['x0', { status: 'running', title: 'Wire up the cart' }], ['x1', { status: 'done', title: 'Sort the invoices' }]])
   const lateRun = [user(), ...reads(4), delegate('x0', 'ada', 'a'), delegate('x1', 'ben', 'b'), turn()]
   const late = viewOf(lateRun, false, working)!
+  const nested = new Map<string, TaskInfo>([
+    ['x0', { status: 'running', title: 'Cart', holding: true }],
+    ['x1', { status: 'done', title: 'Invoices' }],
+    ['x2', { status: 'running', to: 'dee', title: 'Test totals', parentTaskId: 'x0' }],
+    ['x3', { status: 'done', to: 'cy', title: 'Data', parentTaskId: 'x2' }],
+    ['old', { status: 'failed', to: 'dee', title: 'Other job', parentTaskId: 'unrelated' }],
+  ])
+  const subtree = viewOf(lateRun, false, nested)!
+  same('Count nested assignments once without absorbing unrelated work or counting a waiting parent as active',
+    [subtree.tasks,subtree.failed,subtree.now?.text], [{done:2,total:4},0,'Dee is working on Test totals · 1 waiting'])
+  nested.set('x0', {status:'done',to:'dee',parentTaskId:'x2'})
+  same('A damaged cycle in saved ancestry terminates and never counts a task twice', viewOf(lateRun,false,nested)?.tasks, {done:3,total:4})
   same('tasks still going keep the run live after the turn of the one who handed them out is over', [late.active, late.title, late.now?.text, late.tasks], [true, 'Done so far', 'Ada is working on Wire up the cart', { done: 1, total: 2 }])
   const lateDone = viewOf(lateRun, false, new Map<string, TaskInfo>([['x0', { status: 'done', title: 'Wire up the cart' }], ['x1', { status: 'done', title: 'Sort the invoices' }]]))!
   same('and it settles when the last one is done', [lateDone.active, lateDone.title, lateDone.now], [false, 'Finished 2 tasks, read 4 files', undefined])
   same('a task the app knows nothing about does not hold a finished run open', viewOf(lateRun, false, undefined)!.active, false)
+  const parentOnly = new Map<string, TaskInfo>([['x0', {status:'running',holding:true}],['x1',{status:'queued'}]])
+  same('A lead which already started is waiting for a teammate, not waiting to start',viewOf(lateRun,false,parentOnly)?.now?.text,'1 task is waiting for a teammate · 1 queued')
+  parentOnly.set('x0',{status:'done'})
+  parentOnly.set('x2',{status:'done',parentTaskId:'x0'})
+  const parentChild = viewOf(lateRun,false,parentOnly)!
+  same('A returned parent and child linking to the same handoff have distinct row keys',new Set(parentChild.lines.map(l=>l.key)).size,parentChild.lines.length)
   same('a task the app does not know yet is handed out and waiting', viewOf([user(), delegate('zz', 'ben', 'Plan the launch')], true)!.now?.text, '1 task is waiting to start')
   same('started agents are named, and many are counted', [viewOf([user(), spawn('Scout'), spawn('Tester'), turn()])!.lines[0].text, viewOf([user(), spawn('A'), spawn('B'), spawn('C'), turn()])!.lines[0].text], ['Started Scout and Tester', 'Started 3 agents'])
   same('an answered question to a teammate is a step, a failed one is a failure', (() => {
@@ -134,6 +152,11 @@ export default async function progress65(c: Ctx) {
   same('a run that is over has no now', viewOf([user(), ...reads(4), edit('s/Pricing.tsx', 'running'), turn()])!.now, undefined)
   same('a private file under way is not named', viewOf([user(), ...reads(4), edit('s/.env', 'running')], true)!.now?.text, 'Editing a private file')
   same('a command under way is never quoted', viewOf([user(), ...reads(4), run('rm -rf /', 'running')], true)!.now?.text, 'Running a command')
+  const purpose = viewOf([user(), ...reads(4), run('pnpm run typecheck'), run('git diff --secret=PRIVATE'),run('npm test --auth PRIVATE'),run('npm run build','running')], true)!
+  same('Distinguishes checks from a build with no arguments, results or claims that checks passed',
+    [purpose.lines.at(-1)?.detail, purpose.now?.text, JSON.stringify(purpose).includes('PRIVATE')], ['Type check, Git inspection, Tests','Running a command · Build',false])
+  same('A command mentioning tests is not proof of running a test command', viewOf([user(), ...reads(4), run('echo npm test')],true)?.lines.at(-1)?.detail,undefined)
+  same('A run of only planning steps still has a real summary',viewOf([user(),...Array.from({length:4},()=>tool('TodoWrite',{})),turn()])?.title,'Updated the plan')
   same('parallel steps are counted, not listed', viewOf([user(), ...reads(4), run('a', 'running'), run('b', 'running')], true)!.now?.text, '2 steps running')
   const needs = viewOf([user(), ...reads(4), { ...at(), kind: 'permission', requestId: 'p', toolName: 'Edit', title: 't', status: 'pending' } as Item, { ...at(), kind: 'permission', requestId: 'p2', toolName: 'Edit', title: 't', status: 'allowed' } as Item, { ...at(), kind: 'signin', requestId: 's', site: 'example.test', url: 'https://example.test', status: 'pending' } as Item], true)!
   same('what waits for the person is its own line, once per kind', needs.needs.map((x) => x.text), ['Waiting for your approval', 'Needs you to sign in'])
@@ -203,4 +226,11 @@ export default async function progress65(c: Ctx) {
   // ───────────── what is offered, and what is not ─────────────
   check('the view has no percentage, estimate or remaining time', !/%|percent|remaining|eta|left/i.test(JSON.stringify(viewOf([user(), ...reads(4), run('x', 'running'), delegate('t', 'ada', 'job')], true, new Map([['t', { status: 'running' }]])))))
   check('the logic reads no clock: the same rows give the same view', JSON.stringify(viewOf(mixed)) === JSON.stringify(viewOf(mixed)))
+
+  // ───────────── a declined social request is the person's choice ─────────────
+  const social = (output: string): Item => tool('mcp__team__social_call', {}, 'error', { output })
+  const declinedView = viewOf([user(), ...reads(3), social('The person declined or the review expired. Nothing was sent. Do not repeat the action.'), reply(), turn()])
+  same('a declined social request is not counted as a failure', [declinedView?.failed, declinedView?.lines.some((l) => l.kind === 'failed')], [0, false])
+  const brokenView = viewOf([user(), ...reads(3), social('The service did not confirm the result. The request may have gone through.'), reply(), turn()])
+  same('a social request that really failed still counts as failed', brokenView?.failed, 1)
 }

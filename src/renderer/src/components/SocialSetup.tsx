@@ -26,6 +26,7 @@ import {
   socialOf,
   socialProblem,
   socialSlug,
+  socialStarter,
   socialSuggestedName,
   socialTile,
 } from './socialView'
@@ -37,6 +38,7 @@ const ICON: Record<SocialService, typeof CalendarClock> = { buffer: CalendarCloc
 /** The Social & ads area at the top of the list: one tile per service, and the networks each one reaches. */
 export function SocialSection({ list, query, onOpen }: { list: ConnectorView[]; query: string; onOpen(service: SocialService): void }) {
   const find = socialFind(query)
+  const demo = useStore(s => s.env.demo)
   if (!find.services.length) return null
   const entries = socialEntries(CATALOG).filter((e) => find.services.some((s) => s === e.id))
   const named = new Set(find.networks.map((n) => n.id))
@@ -47,7 +49,7 @@ export function SocialSection({ list, query, onOpen }: { list: ConnectorView[]; 
         <h3 id="social-title" className="text-[13px] font-semibold">
           Social &amp; ads
         </h3>
-        <span className="truncate text-[11.5px] text-ink-4">Sign in with your browser · agents read by default</span>
+        <span className="truncate text-[11.5px] text-ink-3">{demo ? 'Simulation · no live accounts' : 'Browser sign-in · read only by default'}</span>
       </div>
       <div className="grid grid-cols-1 gap-2 min-[560px]:grid-cols-2">
         {entries.map((e) => (
@@ -150,6 +152,7 @@ export function SocialForm({
   const entry = CATALOG.find((e) => e.id === service) as CatalogEntry
   const team = useStore((s) => s.accounts)
   const leadId = useStore((s) => leadOf(s)?.id)
+  const demo = useStore(s => s.env.demo)
   const [conn, setConn] = useState<ConnectorView | undefined>(edit)
   const [name, setName] = useState(edit?.name ?? socialSuggestedName(service, list))
   const [who, setWho] = useState<'all' | string[]>(edit?.accounts ?? socialDefaultScope(leadId, team))
@@ -220,7 +223,7 @@ export function SocialForm({
       // The access setting is the point of this screen: say so if it did not come back as chosen, never pretend.
       setNote(socialAccessOf(saved) !== access
         ? { tone: 'warn', text: `Saved, but the access setting did not stick: it is still “${SOCIAL_ACCESS_LABEL[socialAccessOf(saved)]}”. Agents are held to that.` }
-        : { tone: 'ok', text: saved.signedIn ? 'Saved. Still signed in.' : 'Saved. Now sign in with your browser.' })
+        : { tone: 'ok', text: saved.signedIn ? 'Saved. Still signed in.' : demo ? 'Saved. Try a simulated sign-in below.' : 'Saved. Now sign in with your browser.' })
     } catch (e) {
       if (alive.current) setNote({ tone: 'bad', text: errorText(e) })
     } finally {
@@ -238,7 +241,7 @@ export function SocialForm({
       const fresh = await refresh(conn.id)
       if (!alive.current) return
       if (t.ok) {
-        setNote({ tone: 'ok', text: `Signed in to ${conn.name}. Found ${t.partial ? 'at least ' : ''}${t.tools.length} tools.` })
+        setNote({ tone: 'ok', text: demo ? 'Demo connected. No live accounts or payments.' : `Signed in to ${conn.name}. Found ${t.partial ? 'at least ' : ''}${t.tools.length} tools.` })
       } else setNote({ tone: 'warn', text: `Signed in${fresh?.signedIn === false ? ' failed' : ''}, but it did not connect: ${t.error || 'unknown error'}` })
     } catch (e) {
       if (!alive.current) return
@@ -274,7 +277,7 @@ export function SocialForm({
     try {
       await api.connectorSignOut(conn.id)
       await refresh(conn.id)
-      if (alive.current) setNote({ tone: 'quiet', text: 'Signed out. The connection stays saved; sign in again when you want it back.' })
+      if (alive.current) setNote({ tone: 'quiet', text: 'Signed out on this computer. You can sign in again with this connection.' })
     } catch (e) {
       if (alive.current) setNote({ tone: 'bad', text: errorText(e) })
     }
@@ -291,6 +294,7 @@ export function SocialForm({
   }
 
   const signedIn = !!conn?.signedIn
+  const starter = conn && health?.state === 'working' && !dirty && signedIn ? socialStarter(service, access, conn.slug, demo) : ''
   const Icon = ICON[service]
   return (
     <div className="space-y-4 px-6 pt-2 pb-5">
@@ -305,17 +309,17 @@ export function SocialForm({
       </div>
 
       <div className="rounded-[12px] bg-surface-2 px-3 py-2.5 text-[12px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
-        <div>{SOCIAL_GUIDE[service]}</div>
-        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+        <div>{demo ? 'Try the review flow with a simulated account. Nothing leaves this demo.' : SOCIAL_GUIDE[service]}</div>
+        {!demo && <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
           {SOCIAL_LINKS[service].map((l) => (
             <button key={l.url} onClick={() => void api.openExternal(l.url)} className="flex items-center gap-1 text-link hover:underline">
               {l.label} <ExternalLink className="size-3" />
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
-      <Field label="Name" hint={service === 'buffer' ? 'Name each Buffer workspace or account so you can tell them apart, for example “Buffer · Northwind”.' : 'Name each ad account you connect, for example “Meta Ads · Harbor Audio”.'}>
+      <Field label="Name" hint="This label helps you tell connections apart. The service decides which channels and accounts the sign-in can reach.">
         <input value={name} onChange={(e) => { setName(e.target.value); setConfirm(false) }} placeholder={service === 'buffer' ? 'Buffer · Northwind' : 'Meta Ads · Harbor Audio'} aria-label="Name of this connection" className={inputClass} />
       </Field>
 
@@ -367,19 +371,29 @@ export function SocialForm({
                   </>
                 )}
                 <Button size="sm" variant={signedIn ? 'secondary' : 'primary'} disabled={!!busy || dirty} onClick={() => void signIn()} title={dirty ? 'Save your changes first' : undefined}>
-                  <LogIn className="size-3" /> {signedIn ? 'Sign in again' : 'Sign in with your browser'}
+                  <LogIn className="size-3" /> {demo ? (signedIn ? 'Reconnect demo' : 'Simulate sign-in') : signedIn ? 'Sign in again' : 'Sign in with your browser'}
                 </Button>
               </>
             )}
           </div>
         )}
         <div className="mt-2 text-[11.5px] leading-snug text-ink-4">
-          Opens your browser; Ensemble never sees your password. Agents read by default, and any change needs your separate OK on this computer.{service === 'meta-ads' ? ' Ads can spend money.' : ''}
+          {demo ? 'No browser or password needed.' : 'Sign in on the service’s page in your browser.'} You approve each change on this computer.{service === 'meta-ads' && !demo ? ' Ads can spend money.' : ''}
         </div>
+        {starter && <div className="mt-3 rounded-[10px] bg-surface-2 px-3 py-2 text-[12px]">
+          <div className="mb-1 flex items-center justify-between font-medium">
+            Try in chat
+            <button className="rounded px-1 text-link hover:underline" onClick={() => {
+              void navigator.clipboard.writeText(starter).then(() => setNote({ tone: 'ok', text: 'Copied. Paste it in a chat with an account you selected.' }),
+                () => setNote({ tone: 'quiet', text: 'Select the text and copy it to your chat.' }))
+            }}>Copy prompt</button>
+          </div>
+          <p className="selectable break-words text-ink-2">{starter}</p>
+        </div>}
         {tools.length > 0 && (
           <div className="mt-2 rounded-[10px] bg-surface-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
             <div className="mb-1.5 text-[11px] text-ink-3">
-              Agents use these through <span className="font-mono text-ink-2">social_call</span>, not as separate tools
+              Available from {SOCIAL_NAME[service]} · access depends on your settings above
             </div>
             <ul className="flex max-h-[84px] flex-wrap gap-1 overflow-y-auto">
               {tools.map((t) => (

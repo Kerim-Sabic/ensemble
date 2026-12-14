@@ -4,7 +4,7 @@
 
 Some older screenshots show Max mode under its previous name, Ultra.
 
-[Start here](#get-started) · [Ways to work](#ways-to-work) · [Astra](#using-astra) · [Run details](#run-details) · [Studio](#review-a-cut-in-studio) · [Study a channel](#studying-a-youtube-channel) · [Inbox](#watches-and-the-inbox) · [Phone](#your-phone-from-anywhere) · [Memory](#what-i-learned) · [Cost](#what-it-costs) · [Data](#where-your-data-goes) · [Limits](#honest-limits) · [FAQ](#faq) · [Build](#build-from-source)
+[Start here](#get-started) · [Ways to work](#ways-to-work) · [Gemini](#using-gemini) · [Astra](#using-astra) · [Run details](#run-details) · [Social & ads](#social-accounts-and-ads) · [Studio](#review-a-cut-in-studio) · [Study a channel](#studying-a-youtube-channel) · [Inbox](#watches-and-the-inbox) · [Phone](#your-phone-from-anywhere) · [Memory](#what-i-learned) · [Cost](#what-it-costs) · [Data](#where-your-data-goes) · [Limits](#honest-limits) · [FAQ](#faq) · [Build](#build-from-source)
 
 ## What it does
 
@@ -39,15 +39,15 @@ flowchart LR
     helpers -. "report" .-> agents
     agents -. "report" .-> lead
   end
-  pc ==> cloud[("Models at Anthropic and OpenAI<br/>via Claude Code and Codex,<br/>signed in with your plans")]
+  pc ==> cloud[("Models at Anthropic, OpenAI and Google<br/>via Claude Code, Codex and Antigravity CLI")]
 ```
 
-Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) and Claude Code. ChatGPT accounts use Codex. Ensemble routes briefs and reports between accounts and gives the team a shared board. The lead can ask a teammate a question, hand off a task or bring in a reviewer. The providers receive the context needed for their work. See [where your data goes](#where-your-data-goes).
+Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) and Claude Code. ChatGPT accounts use Codex. Gemini uses [Google Antigravity CLI](https://antigravity.google/docs/ide/extensions/acp/). Ensemble routes briefs and reports between accounts and gives the team a shared board. The lead can ask a teammate a question, hand off a task or bring in a reviewer. The providers receive the context needed for their work. See [where your data goes](#where-your-data-goes).
 
 ## Get started
 
 1. **[Download the installer](https://github.com/Kerim-Sabic/ensemble/releases/latest)** for Windows. It has no verified Windows publisher yet. [Check your download](#check-a-download) before you run it.
-2. **Try the demo team** for a scripted walkthrough with no account. For live work, sign in with a supported Claude or ChatGPT account. You can select accounts already on the computer. If Claude Code is missing, setup can install it.
+2. **Try the demo team** for a scripted walkthrough with no account. For live work, sign in with Claude, ChatGPT or [Gemini](#using-gemini). You can select supported accounts already on the computer. Windows setup can install the Claude and Gemini helpers when needed.
 3. **Start a chat** in a project folder you trust. Open **Team → Network** at the top to follow the handoffs. In a narrow window, find **Team** in the **Chat** menu. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
 
 Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** or **Later**. Later hides the card for that version and leaves installation for when you quit.
@@ -138,11 +138,31 @@ For anything else (a small game, a simulation, a one-off tool) an agent writes a
 
 <sub>Pictures from the demo team and the app's own gallery of examples. The page, its product and the numbers in them are made up for the demonstration.</sub>
 
-## Claude, ChatGPT or both
+<a id="claude-chatgpt-or-both"></a>
 
-One account can lead and delegate. You can also mix Claude and ChatGPT accounts. To put ChatGPT in charge, open **Team** at the bottom left, select your ChatGPT account and scroll to **Team lead**. Choose **Make lead**, close the card and start a **New chat**. In an existing chat, check which account is leading beside the message box. The model menu reflects what the chosen account offers.
+## Choose a lead
+
+Open **Team** at the bottom left, select an account and scroll to **Team lead**. Choose **Make lead**, close the card and start a **New chat**. In an existing chat, check which account is leading beside the message box. The model menu reflects what the chosen account offers.
 
 **Design work with real images.** When the team has a ChatGPT account, design requests get an image agent of their own. It makes a moodboard of clearly different directions first, then the pictures and assets the builders need. The builders put them in place, and the judges see the screens with the real images.
+
+### Using Gemini
+
+1. Open **Team → Add an account** and choose **Gemini**. On a new installation you can also choose Gemini on the welcome screen.
+2. Use the existing Google sign-in if offered. Otherwise follow the setup button. On supported Windows PCs Ensemble can download Google's Antigravity CLI and verify its checksum. On other platforms, [install the CLI](https://antigravity.google/docs/cli) and check again.
+3. In your browser, sign in with the Google account that has your plan. Return to Ensemble and select **Make lead** on Gemini's account card if you want it to lead new chats. Try asking it to find the tests for one file without making changes.
+
+![Gemini leading a Windows demo chat with the model menu open](screenshots/gemini-menu.png)
+
+*The demo uses simulated models. Live choices and reasoning levels come from your account.*
+
+Ensemble shares **one Google sign-in** with Antigravity CLI on this computer. Signing out here also signs out that CLI. Gemini can lead or help in attended chats. For unattended checks use a supported Claude or ChatGPT account.
+
+[Google AI Pro](https://support.google.com/googleone/answer/14534406?hl=en) includes higher Antigravity limits for eligible accounts. The badge describes compatibility. It does not verify your subscription. Check quota and any extra credit settings with Google. Ensemble does not enable credit purchases.
+
+Ensemble expects a personal Google sign-in (Google AI Pro or free). If the CLI is signed in with a Google Cloud project, usage is billed to that project. Ensemble cannot tell the two apart, so check which sign-in the CLI uses before you start.
+
+Team tools need an Antigravity CLI that can connect to them. With a version that cannot, Gemini still answers and works in the folder, but alone: the chat says so once, other agents are told to give it self-contained work, and it is not made lead automatically. Update the CLI for teamwork.
 
 ### Using Astra
 
@@ -161,6 +181,8 @@ The first two choices apply to that account across chats and can consume more al
 
 ### Run details
 
+**Done so far** appears in chat after four finished steps or when the team starts delegating. It groups file reads and edits, commands and tasks. Failures are recorded separately. Select a line to jump to the original step or open the teammate. When work settles, expand the summary to see the details again. A command being run is not proof that its checks passed.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/run-details-dark.png" />
   <img src="screenshots/run-details.png" alt="A quiet demo run showing its elapsed time, last signal and local check in the Run details panel" width="100%" />
@@ -174,13 +196,28 @@ After a minute without new output the bar can show **No update for …**. Long r
 
 **Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate. If the turn has changed, reopen the details before deciding whether to stop it.
 
+## Social accounts and ads
+
+1. Open **Connectors → Social & ads**. Choose [Buffer](https://developers.buffer.com/guides/integrations/mcp.html) for posts or [Meta Ads](https://www.facebook.com/business/tools/ads-mcp-server) for campaigns. Link your social channels in [Buffer](https://publish.buffer.com/settings/channels) first. Meta requires a Facebook login with access to the ad account.
+2. Name the connection, select the Ensemble accounts that may use it, leave **Read only** selected and sign in through the service. The service controls which channels and ad accounts that login can reach. Separate labels in Ensemble do not restrict access within the service.
+3. In an attended chat with a selected account, ask “List my Buffer channels and their IDs” or “List my Meta ad accounts”. Check the destination before asking for a draft. The operations available depend on the service and the access it granted.
+4. To let an agent request a change, edit the connection and select **Ask before changes**. Try “Save this post as a Buffer draft for the channel I picked. Do not publish or schedule it.” Even saving a service-side draft requires a separate desktop approval.
+
+![A simulated Meta Ads request for a paused campaign, showing the account, status, objective and approval controls](screenshots/social-review.png)
+
+*The demo team uses simulated sign-ins. With changes enabled, try “Preview a Buffer post” or “Preview a Meta ad”. Nothing is sent to either service.*
+
+**Check the exact request.** Review destination IDs, text, media links, timing and the action. Ads can spend money, even under an existing budget. Verify the units, currency, start and end dates in Ads Manager before approving. Decline any request you cannot verify. If the result is uncertain, check the service before retrying.
+
+Each approval covers one request, expires after four minutes and must be given on this computer, even in Full access. These controls apply to the built-in social connections. A separately configured command, browser session or third-party connector has its own permissions.
+
 ## What it costs
 
 Ensemble is free to use and has no separate account fee. Live work uses each connected account's provider allowance. Check your provider's plan and terms. Larger teams, deeper reasoning and repeated reviews can use it quickly. Start with Auto for routine work. Use Direct to keep a specific request with one account.
 
 ## When an account runs out
 
-You don't have to watch your limits. Ensemble keeps an eye on every account's session and weekly allowance, and the team panel shows each one as fine, **running low**, or **out until 19:32**.
+Where a provider reports session and weekly limits, the team panel shows each account as fine, **running low**, or **out until 19:32**. Gemini has no live allowance meter in Ensemble.
 
 - **The lead runs out.** The teammate best placed takes over as lead by itself: the one with the most allowance left and the strongest model, from the same provider where possible. It is caught up on the chat and carries on with what was under way, including a goal. The chat shows one line: *"Hello took over as lead: Main ran out of usage. Main is back at 19:32."* When Main has allowance again, that line offers **Hand back to Main**. It never switches back on its own, because by then the new lead knows the chat.
 - **The lead is about to run out.** It hands over at the end of its reply, never in the middle of one.
@@ -274,7 +311,8 @@ Review the flagged moments yourself. A static shot or silence can be intentional
 
 - **There is no Ensemble sign-up.** You use your own provider accounts.
 - **It runs on your computer with your own sign-ins.** Your chats, memory and settings are stored there, in `%APPDATA%\Ensemble`, and your notes in the vault you choose. Connector keys are encrypted with your Windows account (on a Mac, with the Keychain). On a Mac the folder is `~/Library/Application Support/Ensemble`.
-- **The models run at Anthropic and OpenAI.** Your messages, and the files and pages your agents read, are sent to them as they are when you use their own apps, under your plan's terms.
+- **Models run at Anthropic, OpenAI or Google.** The provider for each agent can receive messages, files, tool results and pages needed for its work. The provider's terms apply.
+- **Connected services receive requests.** Social tools send your queries and approved changes to Buffer or Meta. Tool results can be included in the chat. Review cards retain the request in your transcript. Keep passwords and access tokens out of messages.
 - **Watches, the Inbox and what the team learned** are stored on your computer too. A look at a web page, GitHub or a folder fetches only what you asked it to watch.
 - **The phone relay,** if you set one up, runs on your own Cloudflare account and sees only encrypted traffic and when devices connect ([relay/README.md](../relay/README.md)).
 - **Updates** come from this repository's releases.
@@ -304,7 +342,7 @@ How releases are signed, and what an installed copy checks before it updates: [d
 <details>
 <summary><b>Do I need an API key?</b></summary>
 
-No. You sign in with your Claude or ChatGPT plan, the same way you would in Claude Code or Codex.
+No. Sign in with your supported Claude, ChatGPT or Google account using the provider's own sign-in flow.
 </details>
 
 <details>
@@ -316,13 +354,13 @@ Yes. Choose **Try the demo team** on the first screen, in the command palette or
 <details>
 <summary><b>Does it work with only ChatGPT, or only Claude?</b></summary>
 
-Yes, either one alone is a full team. See [Claude, ChatGPT or both](#claude-chatgpt-or-both).
+Yes. Start with one account and add others when you want to share the work. See [Choose a lead](#choose-a-lead).
 </details>
 
 <details>
 <summary><b>How is this different from sub-agents inside Claude Code or Codex?</b></summary>
 
-Those stay inside one account and one product. Ensemble puts several accounts and both providers on one team, lets every agent message any other, shows the whole team live, and adds what a team needs around the work: goals with a fresh checker, loops, judging by agents who did none of the work, and memory across chats.
+Ensemble can bring several accounts and providers into one chat. Agents can message each other and share work. You can follow their conversations, set goals, request an independent review and keep memory across chats.
 </details>
 
 <details>

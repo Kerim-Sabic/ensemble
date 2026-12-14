@@ -1,3 +1,4 @@
+import { PROVIDER_NAMES } from '@shared/types'
 import { ActivityLabel } from './ActivityLabel'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Activity, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, ListChecks, Maximize2, Pause, Play, Repeat, ShieldQuestion, Sparkles, Square, SquarePen, Target } from 'lucide-react'
@@ -164,7 +165,7 @@ const AgentCard = memo(function AgentCard({ chatId, account, lead, by, onOpen }:
       )}
       {busy && (
         <div className="mt-2 flex items-center gap-2 text-[10.5px] text-ink-4">
-          <span className="min-w-0 flex-1 truncate">{prettyModel(st?.model) || (account.provider === 'chatgpt' ? 'ChatGPT' : '')}</span>
+          <span className="min-w-0 flex-1 truncate">{prettyModel(st?.model) || PROVIDER_NAMES[account.provider]}</span>
           {!!st?.steps && (
             <span className="tabular shrink-0">
               {st.steps} {st.steps === 1 ? 'step' : 'steps'}

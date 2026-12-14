@@ -59,7 +59,7 @@ function windowBudget(w: UsageWindow | { utilization: number; resetsAt: number |
 /** The plans meter the strongest Claude model on its own; its allowance goes by this name. */
 const TOP = /fable|mythos/i
 /** The strongest model of any provider. */
-const TOP_ANY = /fable|mythos|astra/i
+const TOP_ANY = /fable|mythos|astra|gemini.*\bpro\b/i
 
 export function budgetOf(usage: AccountUsage | undefined, now = Date.now()): Budget {
   if (!usage) return {}
@@ -83,7 +83,7 @@ const FAMILY: { tier: Tier; match: RegExp }[] = [
   { tier: 'top', match: TOP_ANY },
   { tier: 'strong', match: /opus|(^|[^a-z])sol([^a-z]|$)/i },
   { tier: 'mid', match: /sonnet/i },
-  { tier: 'light', match: /haiku|luna/i },
+  { tier: 'light', match: /haiku|luna|gemini.*\bflash\b/i },
 ]
 
 /** Prefer the newest numbered Astra offered by this account, independent of catalog order.

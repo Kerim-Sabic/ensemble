@@ -1,0 +1,369 @@
+import fs from 'node:fs'
+import {
+  ClientApp, RequestError, type ClientConnection, type ContentBlock, type McpServer, type RequestPermissionRequest,
+  type RequestPermissionResponse, type SessionConfigOption, type SessionUpdate, type ToolCallUpdate,
+  type NewSessionRequest, type NewSessionResponse, type PromptRequest, type PromptResponse,
+} from '@agentclientprotocol/sdk'
+import type { PermissionLevel } from '@shared/types'
+import { isLimitText } from '@shared/limits'
+import { clip, mimeOf, uid } from '../util'
+import { connectGemini, geminiAuthError, geminiModels, geminiTeamTools, initializeGemini, selectGemini, setting, values } from './gemini-acp'
+import { findGemini } from './gemini-cli'
+import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
+
+const pairs = (obj: unknown): { name: string; value: string }[] =>
+  Object.entries(obj || {}).map(([name, value]) => ({ name, value: String(value) }))
+
+/** Said once in a chat whose Gemini cannot reach the team tools. */
+export const GEMINI_ALONE = 'This version of the Antigravity CLI can\'t use Ensemble\'s team tools, so Gemini works alone in this chat. Update it for teamwork.'
+
+/** True once this computer's Antigravity CLI has said it cannot reach Ensemble's team
+ * tools (they are served over HTTP). The hub reads this before it gives a Gemini agent
+ * team tools, a team to lead, or a place on the roster as a full teammate. Unknown
+ * (the CLI has not answered yet) counts as able: the runtime then finds out itself. */
+export const geminiAlone = (data: string): boolean => geminiTeamTools(findGemini(data)) === false
+
+/** Only connectors granted to this account, passed per session over stdio.
+ * The local team endpoint is reserved and always belongs to the hub.
+ * A server reached over HTTP or SSE is offered only to a CLI that said it can use one. */
+export function geminiServers(o: Pick<RuntimeOptions, 'toolsUrl' | 'connectors' | 'guard' | 'jsonOnly'>, can: { http?: boolean; sse?: boolean } = { http: true }): McpServer[] {
+  if (o.guard || o.jsonOnly) return []
+  const servers: McpServer[] = []
+  if (o.toolsUrl && can.http) servers.push({ name: 'team', type: 'http', url: o.toolsUrl, headers: [] })
+  for (const [name, c] of Object.entries(o.connectors || {})) {
+    if (name === 'team') continue
+    if (c.type === 'stdio' && typeof c.command === 'string') {
+      servers.push({ name, command: c.command, args: Array.isArray(c.args) ? c.args.map(String) : [], env: pairs(c.env) })
+    } else if (typeof c.url === 'string' && ((c.type === 'http' && can.http) || (c.type === 'sse' && can.sse))) {
+      servers.push({ name, type: c.type, url: c.url, headers: pairs(c.headers) })
+    }
+  }
+  return servers
+}
+
+function toolLabel(call: ToolCallUpdate): string {
+  return call.name || call.title || call.kind || 'Gemini'
+}
+
+/** Map ACP's structured activity kinds to the same transcript and recap labels
+ * as the other providers. Permission reviews keep the original provider request. */
+function step(call: ToolCallUpdate): { name: string; input: unknown } {
+  const raw = call.rawInput
+  const original = toolLabel(call)
+  const byKind: Partial<Record<NonNullable<ToolCallUpdate['kind']>, string>> = {
+    read: 'Read', edit: 'Edit', search: 'Grep', execute: 'Shell', fetch: 'WebFetch',
+  }
+  const name = original.startsWith('mcp__') ? original : (call.kind && byKind[call.kind]) || original
+  const fields = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+  if (name === 'Read' || name === 'Edit') {
+    const file = fields.file_path || fields.path || fields.AbsolutePath || fields.TargetFile || call.locations?.[0]?.path
+    if (typeof file === 'string') return { name, input: { ...fields, file_path: file } }
+  }
+  if (name === 'Shell' && typeof fields.CommandLine === 'string' && !fields.command)
+    return { name, input: { ...fields, command: fields.CommandLine } }
+  return { name, input: raw ?? { title: call.title } }
+}
+
+function toolOutput(call: ToolCallUpdate): string {
+  const parts = (call.content || []).map(c =>
+    c.type === 'content' && c.content.type === 'text' ? c.content.text : c.type === 'diff' ? 'Changed ' + c.path : '',
+  ).filter(Boolean)
+  const out = call.rawOutput
+  return clip(parts.join('\n') || (typeof out === 'string' ? out : out == null ? '' : JSON.stringify(out)), 24000)
+}
+
+type End = Extract<RuntimeEvent, { type: 'turn-end' }>
+type OpenTool = { id: string; call: ToolCallUpdate }
+type ActiveTurn = {
+  stop: AbortController
+  connection: ClientConnection
+  prompting: boolean
+  setMode?: () => Promise<void>
+}
+
+function failure(e: unknown): Pick<End, 'error' | 'reason'> {
+  if (geminiAuthError(e)) return { reason: 'auth', error: 'Gemini needs a Google sign-in. Open its account and sign in again.' }
+  if (e instanceof RequestError) {
+    if (isLimitText(e.message) || /quota exceeded|quota reached|resource_exhausted|too many requests/i.test(e.message))
+      return { reason: 'limit', error: 'Gemini reached a Google usage limit. Check your Antigravity quota before retrying.' }
+    return { reason: 'other', error: 'Antigravity CLI could not finish the request. Check the Gemini account and connection, then try again.' }
+  }
+  // Filesystem and wire errors may carry file paths or untrusted output.
+  const safe = e instanceof Error && e.constructor === Error && /^(?:Gemini |Antigravity CLI |Google |Update Google |That Gemini )/.test(e.message)
+  return { reason: 'other', error: safe ? e.message : 'The connection to Gemini stopped. Check Google Antigravity CLI and try again.' }
+}
+
+/** One ACP process per active turn. The conversation lives with Google’s CLI
+ * and is resumed by id. No command line or temporary file contains the prompt. */
+export class GeminiRuntime implements AgentRuntime {
+  private active?: ActiveTurn
+  private sessionId?: string
+  private briefed: boolean
+  private disposed = false
+  private message?: { id: string; text: string; source?: string | null }
+  private last = ''
+  private tools = new Map<string, OpenTool>()
+  private steps = 0
+  /** The chat has been told that this Gemini works alone. */
+  private toldAlone = false
+
+  constructor(private o: RuntimeOptions, private connect = connectGemini) {
+    if (o.guard) throw new Error('Gemini needs an attended chat. Choose a different account for unattended work.')
+    if (!o.executable) throw new Error('Open the Gemini account to set up Google Antigravity CLI.')
+    this.sessionId = o.resumeId
+    this.briefed = !!o.resumeId && o.briefed !== false
+  }
+
+  private emit(ev: RuntimeEvent): void {
+    if (!this.disposed) this.o.host.emit(ev)
+  }
+
+  send(input: TurnInput): void {
+    void this.run(input)
+  }
+
+  private async permission(p: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+    const cancel = { outcome: { outcome: 'cancelled' } } as const
+    if (signal.aborted || !this.active?.prompting || p.sessionId !== this.sessionId) return cancel
+    const call = { ...this.tools.get(p.toolCall.toolCallId)?.call, ...p.toolCall }
+    const allow = p.options.find(x => x.kind === 'allow_once')
+    const deny = p.options.find(x => x.kind === 'reject_once')
+    // Never choose a permanent rule on the person's behalf, even a permanent refusal.
+    if (this.o.jsonOnly || !allow) return deny ? { outcome: { outcome: 'selected', optionId: deny.optionId } } : cancel
+    const { decision } = await this.o.host.askPermission({
+      toolName: toolLabel(call), title: call.title || 'Allow this Gemini action?',
+      input: call.rawInput || { action: call.title, locations: call.locations },
+      detail: call.locations?.map(loc => loc.path).join(', '), canRemember: false, signal,
+    })
+    const choice = decision === 'deny' ? deny : allow
+    return signal.aborted || !choice ? cancel : { outcome: { outcome: 'selected', optionId: choice.optionId } }
+  }
+
+  private finishMessage(): void {
+    if (!this.message) return
+    this.last = this.message.text
+    this.emit({ type: 'text-end', id: this.message.id, text: this.last })
+    this.message = undefined
+  }
+
+  private update(u: SessionUpdate): void {
+    switch (u.sessionUpdate) {
+      case 'agent_thought_chunk':
+        this.emit({ type: 'progress', kind: 'thinking' })
+        break
+      case 'agent_message_chunk': {
+        if (u.content.type !== 'text' || !u.content.text) break
+        if (u.messageId && this.message?.source && u.messageId !== this.message.source) this.finishMessage()
+        if (!this.message) {
+          this.message = { id: uid('g'), text: '', source: u.messageId }
+          this.emit({ type: 'text-start', id: this.message.id })
+        }
+        this.message.text += u.content.text
+        this.emit({ type: 'text-delta', id: this.message.id, text: u.content.text })
+        break
+      }
+      case 'tool_call':
+      case 'tool_call_update': {
+        this.finishMessage()
+        const key = u.toolCallId
+        let open = this.tools.get(key)
+        if (!open) {
+          open = { id: uid('g'), call: u }
+          this.tools.set(key, open)
+          this.steps++
+          this.emit({ type: 'tool-start', id: open.id, ...step(u) })
+        } else {
+          open.call = { ...open.call, ...u }
+          if (u.rawInput != null || u.locations?.length) this.emit({ type: 'tool-input', id: open.id, input: step(open.call).input })
+          else this.emit({ type: 'tool-heartbeat', id: open.id })
+        }
+        if (u.status === 'completed' || u.status === 'failed') {
+          this.emit({ type: 'tool-end', id: open.id, output: toolOutput(open.call), isError: u.status === 'failed' })
+          this.tools.delete(key)
+        }
+        break
+      }
+      case 'usage_update':
+        if (u.size > 0 && u.used >= 0) this.emit({ type: 'context', used: u.used, max: u.size })
+        break
+      case 'notice':
+        this.emit({ type: 'notice', level: u.severity === 'warning' ? 'warn' : u.severity === 'error' ? 'error' : 'info', text: clip(u.title, 500) })
+        break
+      case 'plan':
+      case 'plan_update':
+        this.emit({ type: 'progress', kind: 'accepted' })
+        break
+    }
+  }
+
+  private async configure(turn: ActiveTurn, id: string, config: SessionConfigOption[]): Promise<string> {
+    const agent = turn.connection.agent
+    const options = geminiModels(config)
+    const model = this.o.model || this.o.defaultModel || options.find(m => m.isDefault)?.value
+    if (!model || !options.some(m => m.value === model)) {
+      throw new Error('Gemini no longer offers that model. Refresh the account and choose an available model.')
+    }
+    config = await selectGemini(agent, id, config, 'model', model)
+    const effort = this.o.effort
+    if (effort) {
+      if (values(setting(config, 'thought_level')).some(v => v.value === effort)) {
+        config = await selectGemini(agent, id, config, 'thought_level', effort)
+      } else this.emit({ type: 'notice', level: 'warn', text: 'This Gemini model does not offer that effort. Using its default.' })
+    }
+    // "Ask if risky" corresponds to Google's sandboxed Auto mode when offered.
+    // Full access uses Default so requests still come to the hub's reviewer.
+    // Serialize rapid changes. A stricter selection must never be lost to a late reply.
+    let inFlight: Promise<void> | undefined
+    const apply = async () => {
+      let level: PermissionLevel
+      do {
+        turn.stop.signal.throwIfAborted()
+        level = this.o.permission
+        const wanted = this.o.jsonOnly ? 'default' : level === 'edits' ? 'accept-edits' : level === 'auto' ? 'auto' : 'default'
+        const modes = values(setting(config, 'mode'))
+        const mode = modes.some(m => m.value === wanted) ? wanted : 'default'
+        if (modes.length) config = await selectGemini(agent, id, config, 'mode', mode)
+        else await agent.request('session/set_mode', { sessionId: id, modeId: 'default' })
+      } while (level !== this.o.permission)
+    }
+    turn.setMode = () => inFlight ||= apply().finally(() => { inFlight = undefined })
+    await turn.setMode()
+    return model
+  }
+
+  private async prompt(input: TurnInput, imageSupport: boolean, withoutPromisedTools: boolean): Promise<ContentBlock[]> {
+    let text = input.text
+    // The briefing was written before the CLI said it cannot reach the team tools. Say so, so it does not plan around them.
+    if (withoutPromisedTools) text = '<team-tools>\nThe team tools your briefing describes (roster, assign_task, message, ask, the board, memory and the rest) are not available to you in this session: this version of the Antigravity CLI cannot connect to them. Work alone here. If the request needs a teammate, say so plainly in your answer instead of trying to hand work over.\n</team-tools>\n\n' + text
+    if (!this.briefed && this.o.briefing) text = '<team-briefing>\n' + this.o.briefing + '\n</team-briefing>\n\n' + text
+    const blocks: ContentBlock[] = [{ type: 'text', text }]
+    let bytes = 0
+    for (const file of input.images || []) {
+      if (!imageSupport) throw new Error('Gemini did not offer image input for this chat. Remove the image or choose another model.')
+      const stat = await fs.promises.stat(file)
+      bytes += stat.size
+      if (!stat.isFile() || !mimeOf(file).startsWith('image/') || bytes > 20 * 1024 * 1024) throw new Error('Gemini attachments must be image files totalling at most 20 MB.')
+      blocks.push({ type: 'image', mimeType: mimeOf(file), data: await fs.promises.readFile(file, 'base64') })
+    }
+    return blocks
+  }
+
+  private async run(input: TurnInput): Promise<void> {
+    const start = Date.now()
+    let end: Pick<End, 'status' | 'reason' | 'error'> = { status: 'done' }
+    const stop = new AbortController()
+    this.last = ''
+    this.steps = 0
+    let setupTimer: NodeJS.Timeout | undefined
+    try {
+      const app = new ClientApp()
+        .onNotification('session/update', ({ params }) => {
+          if (!this.disposed && this.active?.stop === stop && this.active.prompting && !stop.signal.aborted && params.sessionId === this.sessionId)
+            this.update(params.update)
+        })
+        .onRequest('session/request_permission', ({ params, signal }) => this.permission(params, AbortSignal.any([signal, stop.signal])))
+      const connection = this.connect(this.o.executable!, this.o.cwd, app)
+      const active = { stop, connection, prompting: false }
+      this.active = active
+      const { agent } = connection
+      setupTimer = setTimeout(() => connection.close(new Error('Gemini took too long to start. Check your Google sign-in and try again.')), 60000)
+      this.emit({ type: 'status', text: 'Connecting to Gemini' })
+      const caps = (await initializeGemini(agent, this.o.executable!)).agentCapabilities
+      // A CLI that cannot reach a tool server over HTTP cannot use the team tools. That is
+      // no reason to fail the turn: it works alone, and the chat is told once (below).
+      const http = !!caps?.mcpCapabilities?.http
+      const alone = !http && !this.o.jsonOnly
+      const cwd = this.o.cwd
+      const settings: NewSessionRequest = {
+        cwd, mcpServers: geminiServers(this.o, { http, sse: !!caps?.mcpCapabilities?.sse }),
+        ...(caps?.sessionCapabilities?.additionalDirectories && !this.o.jsonOnly && this.o.extraDirs?.length ? { additionalDirectories: this.o.extraDirs } : {}),
+      }
+      let id = this.sessionId
+      let config: SessionConfigOption[] | null | undefined
+      if (id) {
+        try {
+          const session = caps?.sessionCapabilities?.resume
+            ? await agent.request('session/resume', { ...settings, sessionId: id })
+            : await agent.request('session/load', { ...settings, sessionId: id })
+          config = session?.configOptions
+        } catch (e) {
+          if (!(e instanceof RequestError && e.code === -32002)) throw e
+          this.briefed = false
+          this.emit({ type: 'notice', level: 'warn', text: 'Google no longer has this conversation. Starting a fresh Gemini session.' })
+          id = undefined
+        }
+      }
+      let fresh = false
+      if (!id) {
+        const session = await agent.request<NewSessionResponse, NewSessionRequest>('session/new', settings)
+        id = session.sessionId
+        config = session.configOptions
+        fresh = true
+      }
+      // Once per conversation: when it starts, or when the hub still expected team tools
+      // (it learns from this same answer, so the next briefing no longer promises them).
+      if (alone && !this.toldAlone && (fresh || this.o.toolsUrl)) {
+        this.toldAlone = true
+        this.emit({ type: 'notice', level: 'warn', text: GEMINI_ALONE })
+      }
+      const prompt = await this.prompt(input, !!caps?.promptCapabilities?.image, alone && !!this.o.toolsUrl)
+      const model = await this.configure(active, id, config || [])
+      stop.signal.throwIfAborted()
+      clearTimeout(setupTimer)
+      this.sessionId = id
+      this.emit({ type: 'session', sessionId: id, model })
+      active.prompting = true
+      this.emit({ type: 'progress', kind: 'accepted' })
+      const { stopReason } = await agent.request<PromptResponse, PromptRequest>('session/prompt', { sessionId: id, prompt })
+      this.briefed = true
+      if (stopReason === 'cancelled') end = { status: 'interrupted' }
+      else if (stopReason === 'refusal') end = { status: 'error', reason: 'other', error: 'Gemini declined the request.' }
+      else if (stopReason !== 'end_turn') end = { status: 'error', reason: 'other', error: 'Gemini reached the end of its turn before finishing.' }
+    } catch (e) {
+      end = { status: 'error', ...failure(e) }
+    } finally {
+      clearTimeout(setupTimer)
+      if (stop.signal.aborted) end = { status: 'interrupted' }
+      stop.abort()
+      const active = this.active
+      this.active = undefined
+      active?.connection.close()
+      this.finishMessage()
+      this.tools.clear()
+      this.emit({ type: 'turn-end', ...end, steps: this.steps, durationMs: Date.now() - start, resultText: this.last })
+    }
+  }
+
+  async interrupt(): Promise<void> {
+    const active = this.active
+    if (!active || active.stop.signal.aborted) return
+    active.stop.abort()
+    if (this.sessionId && active.prompting) {
+      const timer = setTimeout(() => active.connection.close(), 1500)
+      timer.unref()
+      void active.connection.closed.then(() => clearTimeout(timer))
+      await active.connection.agent.notify('session/cancel', { sessionId: this.sessionId }).catch(() => {})
+    } else active.connection.close()
+  }
+
+  async setPermission(level: PermissionLevel): Promise<void> {
+    if (level === this.o.permission) return
+    this.o.permission = level
+    const turn = this.active
+    if (!turn?.setMode) return // configure reads the latest choice before prompting
+    try {
+      await turn.setMode()
+    } catch {
+      if (this.active === turn && !turn.stop.signal.aborted) {
+        this.emit({ type: 'notice', level: 'warn', text: 'Google could not apply the new permission level. Stopping this turn.' })
+        await this.interrupt()
+      }
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.active?.stop.abort()
+    this.active?.connection.close()
+  }
+}

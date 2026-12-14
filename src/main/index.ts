@@ -124,7 +124,13 @@ const send = (ev: HubEvent): void => {
     else working.add(key)
     if ((before === 0) !== (working.size === 0)) showActivity()
   }
-  if (win && !win.isDestroyed()) win.webContents.send('hub', ev)
+  toWindow('hub', ev)
+}
+
+/** Sends to the window only while it and its page still exist: work that ends after the window
+ * has closed (the team, Cortex, an import) must not throw in the main process. */
+function toWindow(channel: string, payload: unknown): void {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload)
 }
 
 function showActivity(): void {
@@ -451,7 +457,7 @@ function registerIpc(): void {
     ...cortexApi({
       vaultPath: () => hub.vaultInfo()?.path ?? null,
       stateDir: path.join(dataDir, 'cortex'),
-      send: (channel, payload) => win?.webContents.send(channel, payload),
+      send: (channel, payload) => toWindow(channel, payload),
       find: (query, opts) => hub.vaultFind(query, opts),
       noted: (rel) => hub.vaultNoted(rel),
       // Diagnose: what the agents read in each chat, the chat index, and one capped model call.
@@ -681,6 +687,7 @@ function registerIpc(): void {
     markInbox: (id: string, patch: { read?: boolean; done?: boolean }) => hub.watches.mark(String(id), { read: patch?.read, done: patch?.done }),
     githubItem: (q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }) => github.item({ repo: String(q?.repo || ''), kind: q?.kind === 'pull' || q?.kind === 'run' ? q.kind : 'issue', number: Number(q?.number) }),
     respondPermission: (id: string, decision: Parameters<typeof hub.respondPermission>[1], note?: string) => hub.respondPermission(id, decision, note),
+    respondSocial: (id: string, approve: boolean) => hub.respondSocial(String(id), approve === true),
     respondQuestion: (id: string, answers: Record<string, string> | null) => hub.respondQuestion(id, answers),
     cancelTask: (chatId: string, id: string) => hub.cancelTask(chatId, id, true).then(() => undefined),
 
@@ -738,7 +745,7 @@ function registerIpc(): void {
     ...cortexImportApi({
       settings: () => hub.settings,
       updateSettings: (patch) => hub.updateSettings(patch),
-      send: (channel, payload) => win?.webContents.send(channel, payload),
+      send: (channel, payload) => toWindow(channel, payload),
       pickFolder: async () => {
         if (!win) return null
         const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a folder for your Cortex library' })
@@ -939,7 +946,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
           return
         }
         unseen.set(f.key, Date.now())
-        win.webContents.send('frame', f)
+        toWindow('frame', f)
       },
     })
     applyTheme(hub.settings.theme)

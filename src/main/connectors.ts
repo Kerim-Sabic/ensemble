@@ -9,6 +9,9 @@ import { LOOKS_SECRET, appOnly, toSlug, type Connector, type ConnectorInput, typ
 import type { Account } from '@shared/types'
 import { readJson, uid, writeJson } from './util'
 import { NeedsSignIn, renew, signIn as oauthSignIn, cancelSignIn, type OAuthState } from './connector-auth'
+import { SOCIAL_ENDPOINTS, socialService, type SocialAccess, type SocialService } from '@shared/connectors'
+import { SOCIAL_DEADLINE } from '@shared/social'
+import { demoSocialClient } from './social-demo'
 
 // The connectors the team uses: kept in Ensemble's data folder with their secrets encrypted,
 // handed to every agent when it starts, and tested on request. Connectors already set up in
@@ -36,8 +39,25 @@ function launch(spec: ConnectorSpec): { command: string; args: string[] } {
 
 /** What a test needs of an MCP client: list a page of tools, and close. Replaceable in checks. */
 export interface ToolLister {
-  listTools(params?: { cursor?: string }): Promise<{ tools: { name: string }[]; nextCursor?: string }>
+  listTools(params?: { cursor?: string }): Promise<{ tools: RemoteTool[]; nextCursor?: string }>
+  callTool?(name: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown>
   close(): Promise<void>
+}
+export interface RemoteTool {
+  name: string
+  description?: string
+  inputSchema?: unknown
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
+}
+export interface SocialLink {
+  id: string
+  slug: string
+  name: string
+  service: SocialService
+  access: SocialAccess
+  revision: number
+  ready: boolean
+  demo: boolean
 }
 export type ConnectFn = (spec: ConnectorSpec, headers: Record<string, string>) => Promise<ToolLister>
 
@@ -60,7 +80,11 @@ const realConnect: ConnectFn = async (s, headers) => {
     await client.close().catch(() => undefined)
     throw e
   }
-  return { listTools: (params) => client.listTools(params), close: () => client.close() }
+  return {
+    listTools: (params) => client.listTools(params),
+    callTool: (name, args, signal) => client.callTool({ name, arguments: args }, undefined, { signal, timeout: 45000 }),
+    close: () => client.close(),
+  }
 }
 
 /** Every tool name, page after page, within the bounds; a cursor seen twice ends it. */
@@ -113,16 +137,19 @@ export class ConnectorStore {
   testMs = 90_000
   /**
    * Each connector's revision: it moves on whenever the connection may have changed (an edit, a
-   * removal, a sign-out, a new sign-in). A test, a renewal or a sign-in started at one revision
-   * never writes its result over a later one.
+   * removal, a sign-out, a new sign-in). Tests, calls and sign-ins bind to this revision.
+   * Token rotation binds separately to the exact sealed credentials and endpoint.
    */
   private revs = new Map<string, number>()
   /** Tests under way, by connector and revision: a second request for the same one shares it. */
   private running = new Map<string, Promise<ConnectorTest>>()
+  private renewing = new Map<string, { sealed: string; task: Promise<boolean> }>()
+  private demoSocial = new Set<string>()
 
   constructor(
     dataDir: string,
     private sealer: Sealer = PLAIN,
+    private demo = false,
   ) {
     this.file = path.join(dataDir, 'connectors.json')
     this.list = readJson<Connector[]>(this.file, [])
@@ -165,12 +192,53 @@ export class ConnectorStore {
     this.persist()
   }
 
+  /** The issuer can invalidate the previous refresh token as soon as it answers.
+   * Even a cancelled call must retain that rotation if the grant still belongs
+   * to this connection. Concurrent tests, scheduled renewals and calls share it. */
+  private refresh(c: Connector, state: OAuthState): Promise<boolean> {
+    const sealed = c.oauth
+    const url = c.spec.url
+    if (!sealed || !url || !state.tokens) return Promise.resolve(false)
+    const previous = this.renewing.get(c.id)
+    if (previous?.sealed === sealed) return previous.task
+    const rotate = async (): Promise<boolean> => {
+      let updated: OAuthState | undefined
+      try {
+        const margin = socialService(c.spec) ? SOCIAL_DEADLINE + 60_000 : 15 * 60_000
+        const ok = await this.renewer(url, state, next => { updated = next }, margin)
+        const live = this.list.find(x => x.id === c.id)
+        if (!ok || !updated?.tokens?.access_token || !live || live.oauth !== sealed || live.spec.url !== url) return false
+        this.saveOauth(c.id, updated)
+        return live.oauth !== sealed
+      } finally {
+        if (this.renewing.get(c.id)?.sealed === sealed) this.renewing.delete(c.id)
+      }
+    }
+    const task = rotate()
+    this.renewing.set(c.id, { sealed, task })
+    return task
+  }
+
   /** The headers an online connector is called with, a sign-in's token included. */
   private bearer(c: Connector, s: ConnectorSpec): Record<string, string> | undefined {
     if (s.kind === 'stdio') return s.headers
     const token = this.oauthOf(c).tokens?.access_token
     if (!token || Object.keys(s.headers || {}).some((k) => k.toLowerCase() === 'authorization')) return s.headers
     return { ...(s.headers || {}), Authorization: `Bearer ${token}` }
+  }
+
+  private signedIn(c: Connector): boolean {
+    if (socialService(c.spec)) {
+      if (this.demo) return this.demoSocial.has(c.id)
+      if (Object.entries(c.spec.headers || {}).some(([key, value]) => /^authorization$/i.test(key) && !!value)) return true
+    }
+    return !!this.oauthOf(c).tokens?.access_token
+  }
+
+  private clearSocialHeader(c: Connector): void {
+    if (!socialService(c.spec) || !c.spec.headers) return
+    for (const k of Object.keys(c.spec.headers)) if (/^authorization$/i.test(k)) delete c.spec.headers[k]
+    c.secrets = c.secrets.filter(k => !/^authorization$/i.test(k))
   }
 
   /** What the window may see: secret values left out. */
@@ -189,7 +257,7 @@ export class ConnectorStore {
         return out
       }
       const { oauth, ...rest } = c
-      return { ...rest, spec: { ...c.spec, env: hide(c.spec.env), headers: hide(c.spec.headers) }, saved, signedIn: !!(oauth && this.oauthOf(c).tokens?.access_token) }
+      return { ...rest, spec: { ...c.spec, env: hide(c.spec.env), headers: hide(c.spec.headers) }, saved, signedIn: this.signedIn(c) }
     })
   }
 
@@ -212,12 +280,19 @@ export class ConnectorStore {
 
   put(input: ConnectorInput): Connector {
     const had = input.id ? this.list.find((c) => c.id === input.id) : undefined
+    const service = socialService(input.spec)
+    const previous = had && socialService(had.spec)
+    if ((previous && service !== previous) || (service && (input.spec.kind !== 'http' || input.spec.url?.trim().replace(/\/$/, '') !== SOCIAL_ENDPOINTS[service]))) {
+      throw new Error('Use the official address in Social & ads. Add a separate connection to change services.')
+    }
+    if (input.catalogId && Object.hasOwn(SOCIAL_ENDPOINTS, input.catalogId) && input.catalogId !== service)
+      throw new Error('This address does not match the social service.')
     const name = input.name.trim() || had?.name || 'Connector'
     let slug = toSlug(input.slug || had?.slug || name)
     // The team's own tools already go by "team".
     if (slug === 'team') slug = 'team_connector'
     for (let n = 2; this.list.some((c) => c.slug === slug && c.id !== had?.id); n++) slug = `${toSlug(input.slug || name)}_${n}`
-    const secrets = [...new Set([...(input.secrets || []), ...Object.keys({ ...input.spec.env, ...input.spec.headers }).filter((k) => LOOKS_SECRET.test(k))])]
+    const secrets = [...new Set([...(input.secrets || []).map(k => k.trim()), ...Object.keys({ ...input.spec.env, ...input.spec.headers }).map(k => k.trim()).filter((k) => LOOKS_SECRET.test(k))])]
     // A secret sent back empty keeps what was saved; one with a value is sealed.
     const seal = (m: Record<string, string> | undefined, old: Record<string, string> | undefined): Record<string, string> | undefined => {
       if (!m) return undefined
@@ -246,7 +321,8 @@ export class ConnectorStore {
       spec,
       secrets,
       enabled: input.enabled ?? had?.enabled ?? true,
-      accounts: input.accounts ?? had?.accounts ?? 'all',
+      accounts: input.accounts ?? had?.accounts ?? (service ? [] : 'all'),
+      ...(service ? { socialAccess: (input.socialAccess ?? (previous ? had?.socialAccess : undefined)) === 'confirm' ? 'confirm' : 'read' } : {}),
       source: input.source,
       catalogId: input.catalogId ?? had?.catalogId,
       // A changed connection has not been tried yet.
@@ -257,12 +333,14 @@ export class ConnectorStore {
     }
     this.list = had ? this.list.map((x) => (x.id === c.id ? c : x)) : [...this.list, c]
     // A changed connection or sign-in: whatever was under way for the old one must not land on it.
-    if (had && (had.enabled !== c.enabled || JSON.stringify(had.spec) !== JSON.stringify(spec) || had.oauth !== c.oauth || JSON.stringify(had.accounts) !== JSON.stringify(c.accounts))) this.bump(c.id)
+    if (had && (had.enabled !== c.enabled || JSON.stringify(had.spec) !== JSON.stringify(spec) || had.oauth !== c.oauth || JSON.stringify(had.accounts) !== JSON.stringify(c.accounts)
+      || (service && (had.socialAccess !== c.socialAccess || had.name !== c.name || had.slug !== c.slug)))) this.bump(c.id)
     this.persist()
     return c
   }
 
   remove(id: string): void {
+    this.demoSocial.delete(id)
     this.list = this.list.filter((c) => c.id !== id)
     this.bump(id)
     this.persist()
@@ -275,10 +353,64 @@ export class ConnectorStore {
     this.persist()
   }
 
+  /** Credentials are resolved again for each call. A prior model's tool list is never authority. */
+  socialLinks(accountId: string): SocialLink[] {
+    const out: SocialLink[] = []
+    for (const c of this.list) {
+      if (!c.enabled || (c.accounts !== 'all' && !c.accounts.includes(accountId))) continue
+      const service = socialService(c.spec)
+      if (!service || c.spec.kind !== 'http' || c.spec.url?.replace(/\/$/, '') !== SOCIAL_ENDPOINTS[service]) continue
+      const ready = !c.test?.needsSignIn && this.signedIn(c)
+      out.push({ id: c.id, name: c.name, slug: c.slug, service, ready, access: c.socialAccess === 'confirm' ? 'confirm' : 'read', revision: this.rev(c.id), demo: this.demo })
+    }
+    return out
+  }
+
+  /** Open a scoped client for discovery or for a single reviewed request. The
+   * caller rechecks the run and connection after every asynchronous boundary. */
+  async openSocial(accountId: string, link: SocialLink, signal: AbortSignal): Promise<{ client: ToolLister; scrub(s: string): string }> {
+    const current = (): Connector => {
+      signal.throwIfAborted()
+      const c = this.current(link.id, link.revision)
+      if (!c || !this.socialLinks(accountId).some(l => l.id === link.id && l.ready && l.access === link.access && l.service === link.service))
+        throw new Error('The social connection changed. Check it in Connectors.')
+      return c
+    }
+    const c = current()
+    if (this.demo) return { client: demoSocialClient(link.service), scrub: s => s }
+    const auth = this.oauthOf(c)
+    if (auth.tokens) {
+      try {
+        await this.refresh(c, auth)
+      } catch (e) {
+        if (e instanceof NeedsSignIn) this.setTest(c.id, { ok: false, needsSignIn: true, tools: [], at: Date.now(), error: 'Sign in again to use this connection.' }, link.revision)
+        throw e
+      }
+    }
+    const live = current()
+    const spec = this.open(live)
+    const headers = this.bearer(live, spec) || {}
+    if (!Object.entries(headers).some(([key, val]) => /^authorization$/i.test(key) && !!val.trim())) throw new NeedsSignIn()
+    const tokens = this.oauthOf(live).tokens
+    const secrets = [tokens?.access_token, tokens?.refresh_token, ...Object.values(headers), ...Object.values(headers).map(s => s.replace(/^Bearer\s+/i, ''))]
+    const client = await this.connect(spec, headers)
+    try {
+      current()
+      return { client, scrub(s) {
+        for (const key of secrets) if (key && key.length >= 4) s = s.split(key).join('[hidden]')
+        return s.replace(/\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [hidden]')
+      } }
+    } catch (e) {
+      void client.close().catch(() => {})
+      throw e
+    }
+  }
+
   /** The connectors one account's agents get, by slug, in the shape Claude Code takes. `skip` are names the account already has. */
   forClaude(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
+      if (socialService(c.spec)) continue // Social credentials stay in Ensemble and never reach a model CLI.
       if (!c.enabled || skip.has(c.slug) || (c.accounts !== 'all' && !c.accounts.includes(account.id))) continue
       const s = this.open(c)
       if (s.kind === 'stdio') {
@@ -296,6 +428,7 @@ export class ConnectorStore {
   forCodex(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
+      if (socialService(c.spec)) continue
       if (!c.enabled || skip.has(c.slug) || (c.accounts !== 'all' && !c.accounts.includes(account.id))) continue
       const s = this.open(c)
       if (s.kind === 'stdio') {
@@ -334,6 +467,12 @@ export class ConnectorStore {
       // The connector changed while it was being tried: say so instead of reporting on the old one.
       return this.rev(id) === rev ? r : { ok: false, tools: [], at: Date.now(), error: this.list.some((x) => x.id === id) ? 'The connector changed while it was being tried. Try it again.' : 'That connector no longer exists.' }
     }
+    const service = socialService(c.spec)
+    if (service && this.demo) {
+      if (!this.demoSocial.has(id)) return done({ ok: false, needsSignIn: true, at: Date.now(), tools: [], error: 'Try the simulated sign-in.' })
+      const { tools } = await allTools(demoSocialClient(service))
+      return done({ ok: true, at: Date.now(), tools })
+    }
     if (appOnly(s)) return done({ ok: false, tools: [], at: Date.now(), error: 'This tool is part of the Codex desktop app and only runs inside it. Remove it here; Codex keeps it.' })
     const secrets = Object.entries({ ...s.env, ...s.headers }).filter(([k]) => c.secrets.includes(k)).map(([, v]) => v)
     let lister: ToolLister | null = null
@@ -347,7 +486,7 @@ export class ConnectorStore {
         if (s.kind !== 'stdio' && auth.tokens) {
           secrets.push(auth.tokens.access_token, auth.tokens.refresh_token || '')
           try {
-            await this.renewer(s.url || '', auth, (st) => { if (!over) this.saveOauth(id, st, rev) })
+            await this.refresh(c, auth)
           } catch (e) {
             if (e instanceof NeedsSignIn) throw e
           }
@@ -376,7 +515,7 @@ export class ConnectorStore {
       if (e instanceof NeedsSignIn) return done({ ok: false, tools: [], at: Date.now(), needsSignIn: true, error: 'The sign-in ran out. Sign in again.' })
       const msg = (e as Error)?.message || String(e)
       const keyed = c.secrets.length > 0 && Object.values({ ...s.env, ...s.headers }).some(Boolean)
-      const wantsSignIn = s.kind !== 'stdio' && !keyed && WANTS_SIGN_IN.test(msg)
+      const wantsSignIn = s.kind !== 'stdio' && (!keyed || !!service) && WANTS_SIGN_IN.test(msg)
       result = {
         ok: false,
         tools: [],
@@ -407,8 +546,20 @@ export class ConnectorStore {
     if (!c || c.spec.kind === 'stdio') throw new Error('Only online connectors have a sign-in.')
     // A new sign-in is a new connection: tests of the old one are left to finish unsaved.
     this.bump(id)
+    if (this.demo && socialService(c.spec)) {
+      this.demoSocial.add(id)
+      return this.test(id)
+    }
     const rev = this.rev(id)
-    await oauthSignIn(c.spec.url || '', this.oauthOf(c), (st) => this.saveOauth(id, st, rev), this.opener)
+    await oauthSignIn(c.spec.url || '', this.oauthOf(c), (st) => {
+      const now = this.current(id, rev)
+      if (!now) return
+      // On successful browser sign-in, discard a previous imported bearer.
+      // The credential the person just chose must be the one actually used.
+      this.clearSocialHeader(now)
+      now.test = undefined
+      this.saveOauth(id, st, rev)
+    }, this.opener)
     if (this.rev(id) !== rev) throw new Error(this.list.some((x) => x.id === id) ? 'The connector changed while you were signing in. Sign in again.' : 'That connector was removed while you were signing in.')
     this.bump(id)
     return this.test(id)
@@ -423,6 +574,8 @@ export class ConnectorStore {
     const c = this.list.find((x) => x.id === id)
     if (!c) return
     delete c.oauth
+    this.clearSocialHeader(c)
+    this.demoSocial.delete(id)
     c.test = undefined
     this.bump(id)
     this.persist()
@@ -435,20 +588,17 @@ export class ConnectorStore {
   async renewAll(onSaved?: (scope: Connector['accounts']) => void): Promise<boolean> {
     let changed = false
     for (const c of this.list) {
+      if (this.demo && socialService(c.spec)) continue
       if (!c.enabled || !c.oauth || c.spec.kind === 'stdio') continue
       const st = this.oauthOf(c)
       if (!st.tokens) continue
       const rev = this.rev(c.id)
       try {
-        let saved = false
-        await this.renewer(c.spec.url || '', st, (next) => {
-          const before = this.current(c.id, rev)?.oauth
-          this.saveOauth(c.id, next, rev)
-          saved = saved || this.current(c.id, rev)?.oauth !== before
-        }, 15 * 60e3)
-        if (saved && this.current(c.id, rev)) {
+        const saved = await this.refresh(c, st)
+        const live = this.list.find(x => x.id === c.id)
+        if (saved && live?.enabled && live.oauth && live.spec.url === c.spec.url) {
           changed = true
-          onSaved?.(c.accounts)
+          onSaved?.(live.accounts)
         }
       } catch (e) {
         if (e instanceof NeedsSignIn) this.setTest(c.id, { ok: false, tools: [], at: Date.now(), needsSignIn: true, error: 'The sign-in ran out. Sign in again.' }, rev)
@@ -547,6 +697,47 @@ export function findConnectors(accounts: Account[]): FoundConnector[] {
     }
   }
   return out
+}
+
+/**
+ * Buffer and Meta Ads servers the account's own program would load by itself, by the name it gives
+ * them: Claude Code's user and project entries in `.claude.json` and any `.mcp.json` from the working
+ * folder upwards, or Codex's `config.toml`. A run must switch these off, or an agent could change a
+ * social account without the review card. A local wrapper (`npx mcp-remote <address>`) counts too.
+ */
+export function nativeSocial(account: Pick<Account, 'provider' | 'configDir'>, cwd?: string): string[] {
+  const names = new Set<string>()
+  const social = (v: unknown): boolean => {
+    if (!v || typeof v !== 'object') return false
+    const o = v as Record<string, unknown>
+    const texts = [o.url, o.command, ...(Array.isArray(o.args) ? o.args : [])].filter((x): x is string => typeof x === 'string')
+    return texts.some((t) => !!socialService({ kind: 'http', url: t.trim() }))
+  }
+  const take = (servers: unknown): void => {
+    if (!servers || typeof servers !== 'object') return
+    for (const [name, v] of Object.entries(servers)) if (social(v)) names.add(name)
+  }
+  if (account.provider === 'claude') {
+    const file = path.join(account.configDir || os.homedir(), '.claude.json')
+    const j = readJson<{ mcpServers?: unknown; projects?: Record<string, { mcpServers?: unknown }> }>(file, {})
+    take(j.mcpServers)
+    if (cwd) {
+      const same = (p: string): string => path.resolve(p).replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
+      const here = same(cwd)
+      for (const [dir, p] of Object.entries(j.projects || {})) if (same(dir) === here) take(p?.mcpServers)
+      for (let dir = path.resolve(cwd), n = 0; n < 40; n++) {
+        take(readJson<{ mcpServers?: unknown }>(path.join(dir, '.mcp.json'), {}).mcpServers)
+        const up = path.dirname(dir)
+        if (up === dir) break
+        dir = up
+      }
+    }
+  } else if (account.provider === 'chatgpt') {
+    try {
+      take(codexServers(fs.readFileSync(path.join(account.configDir || path.join(os.homedir(), '.codex'), 'config.toml'), 'utf8')))
+    } catch { /* No settings file: nothing of its own. */ }
+  }
+  return [...names]
 }
 
 /** The connector names an account already has in its own Claude Code settings, so they are not given twice. */

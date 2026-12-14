@@ -5,6 +5,7 @@ import os from 'node:os'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import {
   ACCENTS,
+  PROVIDER_NAMES,
   type AccentKey,
   type Account,
   type AccountCandidate,
@@ -22,6 +23,8 @@ import { exists, readJson, slugify, writeJson } from './util'
 import { claudeEnv, probeClaude } from './providers/claude'
 import { codexEnv, codexLoginStatus, codexOwnModel } from './providers/codex'
 import { probeCodex } from './providers/codex-probe'
+import { probeGemini } from './providers/gemini-acp'
+import { downloadGemini, findGemini, geminiCheckDir, geminiDir, googleAccount } from './providers/gemini-cli'
 import { findClaude, findCodex } from './locate'
 import { NEW_USER } from './setup'
 
@@ -58,6 +61,8 @@ export interface AccountHost {
   claudePath(): string | null
   /** The team's usual lead as set by the user, if any. Used to give an all-ChatGPT team's lead a lead's role. */
   leadId?(): string | null
+  /** A different Google sign-in must not inherit a previous provider conversation. */
+  googleDisconnected?(id: string): void
 }
 
 /**
@@ -136,8 +141,11 @@ export class AccountManager {
   private file: string
   private usageFile: string
   private probing = new Map<string, Promise<void>>()
+  private googleJob?: { account: Account; action: 'login' | 'check' | 'logout'; model?: string | null; abort: AbortController; done: Promise<void>; prev?: AccountStatus }
+  /** A Google sign-in asked for while a sign-out was still running. It starts when that ends. */
+  private googleQueued?: { account: Account; done: Promise<void> }
 
-  constructor(private host: AccountHost) {
+  constructor(private host: AccountHost, private google = { find: findGemini, probe: probeGemini, account: googleAccount, download: downloadGemini }) {
     this.file = path.join(host.dataDir, 'accounts.json')
     this.usageFile = path.join(host.dataDir, 'usage.json')
     this.accounts = readJson<Account[]>(this.file, [])
@@ -204,6 +212,7 @@ export class AccountManager {
   }
 
   defaultDir(provider: Provider): string {
+    if (provider === 'gemini') return path.join(os.homedir(), '.gemini')
     return path.join(os.homedir(), provider === 'claude' ? '.claude' : '.codex')
   }
 
@@ -302,6 +311,16 @@ export class AccountManager {
         if (exe) jobs.push(codexLoginStatus(exe, dir).then((s) => void (c.signedIn = s.signedIn)))
       }
     }
+    const agy = this.google.find(this.host.dataDir)
+    if (agy && !have('gemini', null)) {
+      // Do not start a session or open a browser just to list the accounts.
+      jobs.push((async () => {
+        try {
+          if (await this.google.account(agy, geminiCheckDir(this.host.dataDir), 'status') && !have('gemini', null))
+            out.push({ provider: 'gemini', configDir: null, suggestedName: 'Gemini', signedIn: true })
+        } catch { /* An old CLI must not block adding another account. */ }
+      })())
+    }
     await Promise.all(jobs)
     // The account Claude Code itself uses comes first, ChatGPT last.
     const rank = (c: AccountCandidate): number => (c.provider === 'claude' ? (c.configDir === null ? 0 : 1) : 2)
@@ -309,10 +328,16 @@ export class AccountManager {
   }
 
   add(input: { name: string; provider: Provider; configDir?: string | null; create?: boolean; accent?: AccentKey }): Account {
-    const name = input.name.trim() || (input.provider === 'claude' ? 'Claude' : 'ChatGPT')
+    if (!['claude', 'chatgpt', 'gemini'].includes(input.provider)) throw new Error('Choose Claude, ChatGPT or Gemini.')
+    const google = input.provider === 'gemini'
+    if (google && (input.configDir || this.accounts.some(a => a.provider === 'gemini')))
+      throw new Error('Ensemble shares one Google sign-in with Antigravity CLI. Open the Gemini account already on your team.')
+    const name = input.name.trim() || PROVIDER_NAMES[input.provider]
     const id = this.uniqueId(name)
     let configDir = input.configDir ?? null
-    if (input.create && this.host.demo) {
+    if (google) {
+      configDir = null
+    } else if (input.create && this.host.demo) {
       configDir = `demo://${id}`
     } else if (input.create) {
       const base = input.provider === 'claude' ? '.claude-' : '.codex-'
@@ -327,7 +352,7 @@ export class AccountManager {
       name,
       provider: input.provider,
       configDir,
-      accent: input.accent || (input.provider === 'chatgpt' && !this.accounts.some((a) => a.accent === 'green') ? 'green' : this.nextAccent()),
+      accent: input.accent || (google && !this.accounts.some(a => a.accent === 'blue') ? 'blue' : input.provider === 'chatgpt' && !this.accounts.some((a) => a.accent === 'green') ? 'green' : this.nextAccent()),
       model: null,
       effort: null,
       // A first guess; balanceRoles sets the one that fits the team.
@@ -360,6 +385,11 @@ export class AccountManager {
   /** Forgets the account here. The sign-in and its folder are left untouched. */
   remove(id: string): void {
     this.cancelLogin(id)
+    if (this.get(id)?.provider === 'gemini') {
+      this.googleJob?.abort.abort()
+      this.googleJob = undefined
+      this.host.googleDisconnected?.(id)
+    }
     this.accounts = this.accounts.filter((a) => a.id !== id)
     this.statuses.delete(id)
     this.usage.delete(id)
@@ -431,6 +461,7 @@ export class AccountManager {
   private refreshOne(a: Account): Promise<void> {
     // The Operator has no sign-in to probe: its status follows its engine (setOperator).
     if (a.provider === 'operator') return Promise.resolve()
+    if (a.provider === 'gemini') return this.googleAction(a, 'check')
     const running = this.probing.get(a.id)
     if (running) return running
     const p = this.doRefresh(a).finally(() => this.probing.delete(a.id))
@@ -568,10 +599,134 @@ export class AccountManager {
     this.host.emit({ type: 'login', progress: p })
   }
 
+  googleExpired(id: string): void {
+    const accountId = this.baseId(id)
+    if (this.get(accountId)?.provider !== 'gemini' || this.googleJob?.action === 'login') return
+    this.googleJob?.abort.abort()
+    this.googleJob = undefined
+    this.setStatus({ accountId, state: 'signed-out', checkedAt: Date.now() })
+    this.host.googleDisconnected?.(accountId)
+  }
+
+  /** A cancelled sign-in or a late probe must never turn a removed account back on. */
+  private googleAction(a: Account, action: 'check' | 'login' | 'logout'): Promise<void> {
+    const running = this.googleJob
+    if (running?.account === a && running.action === 'logout' && action === 'login') {
+      // A sign-in asked for while the sign-out is still running is not dropped: it starts
+      // as soon as the sign-out is over, unless it is cancelled or the account goes first.
+      this.progress({ accountId: a.id, state: 'starting', message: 'Finishing sign-out first…' })
+      if (this.googleQueued?.account === a) return this.googleQueued.done
+      const queued = { account: a, done: Promise.resolve() }
+      this.googleQueued = queued
+      queued.done = running.done.catch(() => {}).then(() => {
+        if (this.googleQueued !== queued) return
+        this.googleQueued = undefined
+        if (this.get(a.id) === a) return this.googleAction(a, 'login')
+      })
+      return queued.done
+    }
+    if (running?.account === a && (running.action === 'logout' || (action === 'check' ? running.action === 'login' || running.model === a.model : action === running.action))) return running.done
+    running?.abort.abort()
+    const abort = new AbortController()
+    // What the account was before this began, so a cancelled sign-in can put it back.
+    const job = { account: a, action, model: a.model, abort, done: Promise.resolve(), prev: this.statuses.get(a.id) }
+    this.googleJob = job
+    job.done = this.runGoogle(a, action, abort.signal).finally(() => {
+      if (this.googleJob === job) this.googleJob = undefined
+    })
+    return job.done
+  }
+
+  private async runGoogle(a: Account, action: 'check' | 'login' | 'logout', stop: AbortSignal): Promise<void> {
+    const accountId = a.id
+    const prev = this.statuses.get(accountId)
+    const login = action === 'login'
+    const current = (): boolean => !stop.aborted && this.get(accountId) === a
+    const progress = (state: LoginProgress['state'], message?: string, pct?: number): void => {
+      if (login && current()) this.progress({ accountId, state, message, pct })
+    }
+    const signedOut = (): void => {
+      if (!current()) return
+      this.setStatus({ accountId, state: 'signed-out', checkedAt: Date.now() })
+      if (prev?.state !== 'signed-out' || action === 'logout') this.host.googleDisconnected?.(accountId)
+    }
+    if (!prev || login || action === 'logout') this.setStatus({ accountId, state: 'checking', checkedAt: Date.now() })
+    progress('starting', 'Checking Google sign-in…')
+    try {
+      let models: ModelOption[] | null = null
+      if (this.host.demo) {
+        if (login) {
+          progress('waiting', 'Simulating Google sign-in. No browser will open.')
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 1400)
+            stop.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+          })
+        }
+        if (login || (action === 'check' && prev?.state === 'ready')) models = [
+          { value: 'gemini-pro-demo', label: 'Gemini Pro (demo)', efforts: ['low', 'medium', 'high'], isDefault: true },
+          { value: 'gemini-flash-demo', label: 'Gemini Flash (demo)', efforts: ['low', 'high'] },
+        ]
+      } else {
+        const data = this.host.dataDir
+        let exe = this.google.find(data)
+        const hadCopy = exe === path.join(geminiDir(data), 'agy.exe')
+        const install = () => this.google.download(data, stop, pct => progress('starting', 'Downloading Google Antigravity CLI…', pct))
+        if (!exe && login) exe = await install()
+        stop.throwIfAborted()
+        if (!exe && (action === 'logout' || login)) throw new Error('Install Google Antigravity CLI before trying again.')
+        if (exe) {
+          const cwd = geminiCheckDir(data)
+          if (action === 'logout') await this.google.account(exe, cwd, 'logout', stop)
+          else {
+            const probe = (file: string) => {
+              stop.throwIfAborted()
+              progress('starting', 'Checking Google sign-in…')
+              const signal = AbortSignal.any([stop, AbortSignal.timeout(login ? 300000 : 35000)])
+              return this.google.probe(file, cwd, signal, login ? () => progress('waiting') : undefined, a.model)
+            }
+            try {
+              models = await probe(exe)
+            } catch (e) {
+              // Only a deliberate login can repair our own incompatible binary.
+              // Never replace a system install or redownload on an OAuth refusal.
+              if (!login || !hadCopy || !current() || !(e instanceof Error) || !/Update Google Antigravity CLI/.test(e.message)) throw e
+              models = await probe(await install())
+            }
+          }
+        }
+      }
+      if (!current()) return
+      if (!models) {
+        signedOut()
+        progress('failed', 'Google sign-in did not finish. Please try again.')
+        return
+      }
+      this.setStatus({ accountId, state: 'ready', models, checkedAt: Date.now() })
+      progress('success')
+    } catch (e) {
+      if (!current()) return
+      // Never relay raw OAuth or JSON-RPC error data to the renderer.
+      const text = e instanceof Error && e.constructor === Error && /^(?:Could not |Update Google |The download |Google |Install Google |Antigravity CLI |Free some |That Gemini )/.test(e.message)
+        ? e.message : 'Could not connect to Gemini. Check Google Antigravity CLI and finish signing in with the Google account on your plan.'
+      if (action === 'logout') {
+        if (prev) this.setStatus(prev)
+        else signedOut()
+        throw new Error(text)
+      }
+      this.setStatus({ accountId, state: 'error', error: text, checkedAt: Date.now() })
+      progress('failed', text)
+    }
+  }
+
   /** Runs the provider's own sign-in. It opens the browser and finishes by itself. */
   login(id: string): void {
     const a = this.get(id)
     if (!a) throw new Error('No such account')
+    if (a.provider === 'gemini') {
+      if (a.spawned) throw new Error('Sign in on the Gemini account.')
+      void this.googleAction(a, 'login')
+      return
+    }
     this.cancelLogin(id)
     if (this.host.demo) {
       this.progress({ accountId: id, state: 'waiting', url: 'https://example.com/sign-in' })
@@ -629,6 +784,24 @@ export class AccountManager {
   }
 
   cancelLogin(id: string): void {
+    if (this.googleQueued?.account.id === id) {
+      // A sign-in still waiting for the sign-out to end: it never starts.
+      this.googleQueued = undefined
+      this.progress({ accountId: id, state: 'cancelled' })
+      return
+    }
+    if (this.googleJob?.account.id === id && this.googleJob.action === 'login') {
+      const { account, prev } = this.googleJob
+      this.googleJob.abort.abort()
+      this.googleJob = undefined
+      // Cancelling a second sign-in does not sign anyone out. An account that was ready
+      // is shown as it was, then looked at again without a browser to be sure.
+      const wasReady = prev?.state === 'ready'
+      this.setStatus(wasReady ? { ...prev, checkedAt: Date.now() } : { accountId: id, state: 'signed-out', checkedAt: Date.now() })
+      this.progress({ accountId: id, state: 'cancelled' })
+      if (wasReady && this.get(id) === account) void this.googleAction(account, 'check')
+      return
+    }
     const child = this.logins.get(id)
     if (!child) return
     this.logins.delete(id)
@@ -639,6 +812,11 @@ export class AccountManager {
   async logout(id: string): Promise<void> {
     const a = this.get(id)
     if (!a) return
+    if (a.provider === 'gemini') {
+      if (a.spawned) throw new Error('Sign out on the Gemini account.')
+      this.cancelLogin(id)
+      return this.googleAction(a, 'logout')
+    }
     const isClaude = a.provider === 'claude'
     const exe = isClaude ? findClaude(this.host.claudePath()) : findCodex()
     if (!exe) return
@@ -650,6 +828,9 @@ export class AccountManager {
   }
 
   dispose(): void {
+    this.googleJob?.abort.abort()
+    this.googleJob = undefined
+    this.googleQueued = undefined
     for (const c of this.logins.values()) c.kill()
     this.logins.clear()
   }

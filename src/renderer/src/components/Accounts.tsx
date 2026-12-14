@@ -13,13 +13,16 @@ const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKe
   operator: { name: 'Operator', blurb: 'Errands on the web, with a computer and browser of its own', accent: 'blue' },
   claude: { name: 'Claude', blurb: 'Claude Code, on your Claude plan', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Codex, on your ChatGPT plan. Can make images.', accent: 'green' },
-  gemini: { name: 'Gemini', blurb: 'Gemini, on your Google AI Pro plan', accent: 'blue' },
+  gemini: { name: 'Gemini', blurb: 'Use the Google account you use with Antigravity CLI', accent: 'blue' },
 }
 
 // ───────────── Gemini ─────────────
 // One Gemini per computer: it runs through Google's Antigravity CLI, which has one active Google sign-in.
 
-export const GEMINI_DOCS = 'https://antigravity.google/docs/install/?tab=cli'
+// Google's "Get started" page for the CLI: the install steps are on it without needing a tab chosen.
+export const GEMINI_DOCS = 'https://antigravity.google/docs/cli'
+/** Which Google sign-in Ensemble expects, and who pays when the CLI uses another. */
+export const GEMINI_BILLING = 'Ensemble expects a personal Google sign-in (Google AI Pro or free). If the CLI is signed in with a Google Cloud project, usage is billed to that project.'
 
 /** How Gemini can be set up here: Google's helper is there, can be downloaded when needed, or has to be installed by hand. */
 export type GeminiWay = 'ready' | 'download' | 'unsupported'
@@ -55,7 +58,7 @@ export function GeminiMark({ size = 14, className }: { size?: number; className?
 export function GoogleProChip() {
   return (
     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_oklab,#3b82f6_12%,transparent)] px-2 py-px text-[11px] font-medium text-[#2457c5] dark:text-[#8ab4ff]">
-      <GeminiMark size={10} /> Google AI Pro
+      <GeminiMark size={10} /> Works with Google AI Pro
     </span>
   )
 }
@@ -114,6 +117,7 @@ export function Picker<T extends string>({
 /** The waiting room while the provider's own sign-in runs in the browser. */
 export function SignInPanel({ account, onDone }: { account: Account; onDone?(): void }) {
   const progress = useStore((s) => s.logins[account.id])
+  const demo = useStore(s => s.env.demo)
   const [code, setCode] = useState('')
   const state = progress?.state || 'starting'
   const gemini = account.provider === 'gemini'
@@ -124,7 +128,7 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
         <span className="flex size-11 animate-pop items-center justify-center rounded-full bg-ok-soft text-ok">
           <Check className="size-5" strokeWidth={2.5} />
         </span>
-        <div className="mt-3.5 text-[15px] font-semibold">{account.name} is signed in</div>
+        <div className="mt-3.5 text-[15px] font-semibold">{gemini && demo ? 'Gemini demo connected' : account.name + ' is signed in'}</div>
         <p className="mt-1 text-[13px] text-ink-2">It is on the team and ready to work.</p>
         {onDone && (
           <Button variant="primary" className="mt-5" onClick={onDone}>
@@ -191,10 +195,10 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
   return (
     <div className="flex flex-col items-center px-6 py-7 text-center" style={accentVars(account.accent)}>
       <Orb account={account} size={44} live />
-      <div className="mt-4 text-[15px] font-semibold">{gemini ? 'Finish signing in with Google' : 'Finish signing in in your browser'}</div>
+      <div className="mt-4 text-[15px] font-semibold">{gemini ? (demo ? 'Connecting the demo account' : 'Finish signing in with Google') : 'Finish signing in in your browser'}</div>
       <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-ink-2">
         {gemini ? (
-          'A Google sign-in page just opened in your browser. Choose the Google account that has your AI Pro plan, then come back here.'
+          demo ? 'Simulating Google sign-in. No browser will open.' : 'Choose your Google account in the browser, then come back here. For Google AI Pro, use the account on your plan.'
         ) : (
           <>
             A {PROVIDER[account.provider].name} sign-in page just opened. Choose the account you want for <span className="font-medium text-ink">{account.name}</span>, then come back here.
@@ -202,7 +206,7 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
         )}
       </p>
       <div className="mt-4 flex items-center gap-2 text-[12.5px] text-ink-3">
-        <Spinner /> <span role={gemini ? 'status' : undefined}>Waiting for you…</span>
+        <Spinner /> <span role={gemini ? 'status' : undefined}>{gemini && demo ? 'One moment…' : 'Waiting for you…'}</span>
       </div>
       {progress?.url && (
         <button onClick={() => void api.openExternal(progress.url as string)} className="mt-4 flex items-center gap-1.5 text-[12.5px] font-medium text-link hover:underline">
@@ -376,8 +380,14 @@ export function AddAccountDialog() {
                       <GoogleProChip />
                     </div>
                     <div className="mt-0.5 text-[12px] leading-snug text-ink-3">
-                      {geminiOn ? 'On the team. Signs in with the one Google account on this computer.' : way === 'download' ? 'Plans and builds on your Google AI Pro plan. First time, Ensemble downloads Google’s sign-in helper (about 300 MB).' : 'Plans and builds on your Google AI Pro plan. Sign in with your Google account.'}
+                      {geminiOn ? 'One active sign-in, shared with Antigravity CLI.' : way === 'download' ? 'First use downloads Google’s Antigravity CLI (about 300 MB), then opens Google sign-in.' : demo ? 'Try a simulated Google account. No browser or subscription needed.' : 'Use the Google sign-in shared with Antigravity CLI. No API key needed.'}
                     </div>
+                    {/* Ensemble cannot tell from the CLI which kind of Google sign-in is active, so the card says what it expects. */}
+                    {!demo && (
+                      <div className="mt-1 text-[11.5px] leading-snug text-ink-3" data-gemini-billing>
+                        {GEMINI_BILLING}
+                      </div>
+                    )}
                   </div>
                   {geminiOn ? (
                     <span className="flex items-center gap-1.5 text-[12.5px] font-medium text-ink-2">
@@ -657,7 +667,7 @@ export function AccountSheet() {
             {account.provider === 'gemini' && (
               <Section title="Google plan">
                 <p className="rounded-[12px] px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
-                  Gemini works on your Google AI Pro plan. Ensemble cannot see how much of it is left. Past your plan’s limit, what happens next follows your Google settings.
+                  Ensemble uses your active Antigravity CLI sign-in. Google manages your limits and any extra usage. Check your plan and credits in Google before starting a long task.
                 </p>
               </Section>
             )}

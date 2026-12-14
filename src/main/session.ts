@@ -1,6 +1,8 @@
 import path from 'node:path'
 import type { Account, AgentState, Chat, HubEvent, Item, PermissionDecision, PermissionLevel, QuestionSpec, RewindPreview } from '@shared/types'
 import type { TurnUsage } from '@shared/usage'
+import { SOCIAL_DEADLINE, SOCIAL_NAMES, socialAction, type SocialReview } from '@shared/social'
+import type { SocialHost } from './social'
 import { LoopWatch, type TaskLimits } from '@shared/runaway'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -124,6 +126,7 @@ export interface SessionHost {
 /** A question to the person that is still on screen. `expire` settles it as dismissed. */
 export type OpenAsk = { session: AgentSession; itemId: string; expire(): void } & (
   | { kind: 'permission'; resolve(r: { decision: PermissionDecision; note?: string }): void }
+  | { kind: 'social'; resolve(approve: boolean): void }
   | { kind: 'question'; resolve(r: Record<string, string> | null): void }
 )
 
@@ -248,6 +251,10 @@ export class AgentSession implements RuntimeHost {
         it.output = [it.output, 'Ensemble closed before the result arrived. The outcome is unknown. Check before retrying.'].filter(Boolean).join('\n')
       }
       if ((it.kind === 'permission' || it.kind === 'question' || it.kind === 'signin') && it.status === 'pending') it.status = 'expired'
+      // A crash between approval and receipt leaves no trustworthy delivery
+      // result. A restored chat cannot be waiting on the old transport.
+      if (it.kind === 'permission' && it.status === 'allowed' && it.social && !it.social.result)
+        it.social = { ...it.social, result: it.social.demo ? 'simulation' : 'unknown' }
       if (it.kind === 'ask' && it.status === 'waiting') {
         it.status = 'failed'
         it.answer = 'The app closed before the answer came.'
@@ -1012,6 +1019,44 @@ export class AgentSession implements RuntimeHost {
       default:
         return `${who} wants to use ${ask.toolName}`
     }
+  }
+
+  /** Never goes through Full access, remembered decisions, phone buttons or model tools. */
+  reviewSocial(request: SocialReview, signal: AbortSignal): ReturnType<SocialHost['review']> {
+    if (signal.aborted || !this.current) return Promise.resolve({ approved: false, mark() {} })
+    const requestId = uid('social')
+    const itemId = uid('q')
+    const expiresAt = Date.now() + SOCIAL_DEADLINE
+    const target = SOCIAL_NAMES[request.service]
+    const action = socialAction(request.service, request.tool, JSON.parse(request.payload))
+    this.add({
+      kind: 'permission', id: itemId, ts: Date.now(), requestId, expiresAt,
+      title: action + ' · ' + target, toolName: 'mcp__team__social_call', social: { ...request },
+      canRemember: false, status: 'pending',
+    })
+    this.openAsks.set(requestId, { itemId, activity: 'Waiting for your review of ' + target })
+    this.setState({})
+    this.host.onAttention(this, 'Review ' + target + ' in the desktop app')
+    return new Promise(resolve => {
+      const cancel = () => this.host.dropAsk(requestId)
+      const timer = setTimeout(cancel, SOCIAL_DEADLINE)
+      const done = (status: 'allowed' | 'denied' | 'expired') => {
+        if (!this.openAsks.delete(requestId)) return
+        clearTimeout(timer)
+        signal.removeEventListener('abort', cancel)
+        if (signal.aborted || Date.now() >= expiresAt) status = 'expired'
+        this.patch(itemId, { status })
+        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
+        resolve({
+          approved: status === 'allowed',
+          mark: result => this.patch(itemId, { social: { ...request, result } }),
+        })
+      }
+      this.host.registerAsk(requestId, {
+        kind: 'social', session: this, itemId, resolve: ok => done(ok ? 'allowed' : 'denied'), expire: () => done('expired'),
+      })
+      signal.addEventListener('abort', cancel, { once: true })
+    })
   }
 
   askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }> {

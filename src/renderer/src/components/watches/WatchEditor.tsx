@@ -245,7 +245,7 @@ export function WatchEditor() {
           <select id="watch-account" value={w.account || 'auto'} onChange={(e) => setW({ ...w, account: e.target.value })} className={select}>
             <option value="auto">Automatic: ChatGPT accounts first, never one running low</option>
             {accounts
-              .filter((a) => a.enabled)
+              .filter((a) => a.enabled && (a.provider === 'claude' || a.provider === 'chatgpt'))
               .map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}

@@ -167,6 +167,7 @@ const METHODS = [
   'inbox',
   'markInbox',
   'respondPermission',
+  'respondSocial',
   'respondQuestion',
   'cancelTask',
   'saveMemory',

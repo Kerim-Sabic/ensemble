@@ -25,7 +25,11 @@ export function socialService(spec: ConnectorSpec): SocialService | undefined {
   try {
     const url = new URL(spec.url)
     if (url.hostname.replace(/\.$/, '') === 'mcp.buffer.com') return 'buffer'
-    if (url.hostname.replace(/\.$/, '') === 'mcp.facebook.com' && /^\/ads(?:\/|$)/i.test(decodeURIComponent(url.pathname))) return 'meta-ads'
+    if (url.hostname.replace(/\.$/, '') !== 'mcp.facebook.com') return
+    // Repeated slashes, case and percent-encoding must not turn the ads endpoint into an ordinary connector.
+    let route = url.pathname
+    try { route = decodeURIComponent(route) } catch { /* Keep the raw path. */ }
+    if (/^\/ads(?:\/|$)/i.test(route.replace(/[\/]+/g, '/'))) return 'meta-ads'
   } catch { /* Not a usable service address. */ }
 }
 

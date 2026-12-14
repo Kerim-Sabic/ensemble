@@ -1,3 +1,4 @@
+import { PROVIDER_NAMES } from '@shared/types'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { LayoutGrid, Maximize2, Minus, Plus, UserRound } from 'lucide-react'
 import type { Account, AgentState, Task } from '@shared/types'
@@ -179,7 +180,7 @@ const AgentNode = memo(function AgentNode({
           )}
         </span>
         <span className="mt-1 flex items-center gap-2 text-[10.5px] text-ink-4">
-          <span className="min-w-0 flex-1 truncate">{task && busy && runLabel(task) ? runLabel(task) : model || (account.provider === 'chatgpt' ? 'ChatGPT' : 'Claude')}</span>
+          <span className="min-w-0 flex-1 truncate">{task && busy && runLabel(task) ? runLabel(task) : model || PROVIDER_NAMES[account.provider]}</span>
           {usage && <UsageMeter window={usage} />}
         </span>
       </span>

@@ -2,8 +2,8 @@
 // transcript). Pure, so scripts/checks/progress65.ts can check it.
 //
 // It reads only what the transcript already holds: which tool was used and whether it finished or failed,
-// the state of the tasks handed out, what is waiting for the person. It never reads what a command was,
-// what a tool returned or what the agent thought, and it adds no network or model call. Nothing here is a
+// the state of the tasks handed out, what is waiting for the person. A command can contribute a fixed
+// category, never the text itself, its output or the agent's thoughts. No network or model call. Nothing here is a
 // guess at how far along the work is: a count is a count of finished steps, and a step that failed is
 // never counted as one that got done.
 
@@ -15,7 +15,7 @@ export type Tone = 'win' | 'info' | 'bad' | 'warn'
 
 export type FactKind =
   | 'read' | 'search' | 'edit' | 'write' | 'run' | 'web' | 'browser' | 'computer' | 'image'
-  | 'plan' | 'team' | 'note' | 'helper' | 'tool' | 'task' | 'spawn' | 'ask' | 'message'
+  | 'plan' | 'team' | 'note' | 'helper' | 'tool' | 'task' | 'spawn' | 'ask' | 'message' | 'social'
 
 /** One thing that happened, with only what is safe to show. */
 export interface Fact {
@@ -27,6 +27,7 @@ export interface Fact {
   target?: string
   /** Which file a read was of, only to count distinct files. Never shown. */
   of?: string
+  purpose?: string
   /** The account it concerns: who a task went to, who was asked. */
   agent?: string
   task?: string
@@ -93,6 +94,18 @@ type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 // Rows are replaced, never changed in place, so a fact is worked out once per row.
 const cache = new WeakMap<object, Fact | null>()
 
+/** Only recognise an executable and the opening words of a familiar command.
+ * No arguments, user-defined labels, results or claims of passing a check. */
+function commandPurpose(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  const prefix = value.slice(0, 128).trimStart()
+  if (/^(?:(?:pnpm|yarn|npm|bun)\s+(?:run\s+)?(?:test|vitest)|npx\s+(?:vitest|jest|playwright\s+test)|(?:cargo|go|dotnet)\s+test|(?:python(?:3)?\s+-m\s+)?pytest|node\s+--test)(?:\s|$)/i.test(prefix)) return 'Tests'
+  if (/^(?:pnpm|yarn|npm|bun)\s+(?:run\s+)?typecheck(?:\s|$)/i.test(prefix)) return 'Type check'
+  if (/^(?:(?:pnpm|yarn|npm|bun)\s+(?:run\s+)?|(?:cargo|go|dotnet)\s+)build(?:\s|$)/i.test(prefix)) return 'Build'
+  if (/^(?:pnpm|yarn|npm|bun)\s+(?:run\s+)?lint(?:\s|$)/i.test(prefix)) return 'Lint'
+  if (/^git\s+(?:status|diff|show|log)(?:\s|$)/i.test(prefix)) return 'Git inspection'
+}
+
 export function factOf(it: Item): Fact | null {
   const hit = cache.get(it)
   if (hit !== undefined) return hit
@@ -108,10 +121,16 @@ function make(it: Item): Fact | null {
       if (it.parentId || HIDDEN_TEAM_TOOLS.has(it.name) || isHandsTool(it.name)) return null
       const input = it.input && typeof it.input === 'object' ? (it.input as Record<string, unknown>) : {}
       const icon = describeTool(it.name, input).icon
-      const kind = it.name === 'FileChange' ? 'edit' : TOOL_KIND[icon]
+      const kind = it.name.startsWith('mcp__team__social_') ? 'social' : it.name === 'FileChange' ? 'edit' : TOOL_KIND[icon]
       // The picture itself is shown as a row of its own; counting the call too would count it twice.
       if (kind === 'image' && it.status !== 'error') return null
-      const f: Fact = { id: it.id, kind, status: it.status }
+      // Declining a social request is the person's decision, not a failure (src/main/social.ts says so in its result).
+      const declined = kind === 'social' && it.status === 'error' && typeof it.output === 'string' && /person declined or the review expired/i.test(it.output)
+      const f: Fact = { id: it.id, kind, status: declined ? 'done' : it.status }
+      if (kind === 'run') {
+        const purpose = commandPurpose(input.command)
+        if (purpose) f.purpose = purpose
+      }
       // Only a file's name. Commands, queries, addresses and notes' names stay out.
       if (kind === 'edit' || kind === 'write') {
         const target = safeName(input.file_path ?? input.path ?? input.notebook_path)
@@ -313,6 +332,9 @@ export interface View {
 export interface TaskInfo {
   status: TaskStatus
   title?: string
+  parentTaskId?: string
+  to?: string
+  holding?: boolean
 }
 
 const n1 = (n: number, one: string, many: string): string => (n === 1 ? one : many.replace('#', String(n)))
@@ -336,6 +358,7 @@ function wording(g: Group, nameOf: (id: string) => string): { text: string; deta
     // The same file read twice is one file.
     case 'read': return { text: n1(g.files.size || g.n, 'Read a file', 'Read # files') }
     case 'search': return { text: n1(g.n, 'Searched the project', 'Searched # times') }
+    case 'social': return { text: n1(g.n, 'Checked a social connection', 'Processed # social requests') }
     case 'edit':
     case 'write': {
       const verb = g.writes === g.n ? 'Wrote' : 'Edited'
@@ -345,7 +368,7 @@ function wording(g: Group, nameOf: (id: string) => string): { text: string; deta
       if (files.length === 2) return { text: `${verb} ${files[0]} and ${files[1]}` }
       return { text: `${verb} ${files.length} files`, detail: files.slice(0, 3).join(', ') + (files.length > 3 ? '…' : '') }
     }
-    case 'run': return { text: n1(g.n, 'Ran a command', 'Ran # commands') }
+    case 'run': return { text: n1(g.n, 'Ran a command', 'Ran # commands'), detail: [...g.targets].join(', ') || undefined }
     case 'web': return { text: n1(g.n, 'Looked something up', 'Looked up # things') }
     case 'browser': return { text: n1(g.n, 'Used the browser', 'Took # steps in the browser') }
     case 'computer': return { text: n1(g.n, 'Used the computer', 'Took # steps on the computer') }
@@ -381,7 +404,7 @@ const DOING: Partial<Record<FactKind, string>> = {
 const LOW: FactKind[] = ['plan', 'team', 'tool', 'message']
 
 /** Which groups the one-line summary names first. */
-const ORDER: FactKind[] = ['task', 'edit', 'write', 'image', 'spawn', 'ask', 'run', 'read', 'search', 'web', 'browser', 'computer', 'note', 'plan', 'helper', 'tool', 'team', 'message']
+const ORDER: FactKind[] = ['task', 'edit', 'write', 'image', 'spawn', 'ask', 'run', 'social', 'read', 'search', 'web', 'browser', 'computer', 'note', 'plan', 'helper', 'tool', 'team', 'message']
 
 const NEED_TEXT: Record<Need['kind'], [one: string, many: string]> = {
   approval: ['Waiting for your approval', '# approvals are waiting for you'],
@@ -399,12 +422,15 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
   const running: Fact[] = []
   const failures: { n: number; first: string; at: number; kinds: Set<FactKind> } = { n: 0, first: '', at: 0, kinds: new Set() }
   const entries: { fact: Fact; at: number; status: TaskStatus; title: string }[] = []
+  const seen = new Set<string>()
   let steps = 0
 
   recap.facts.forEach((f, at) => {
     if (f.kind === 'task') {
+      if (f.task && seen.has(f.task)) return
+      if (f.task) seen.add(f.task)
       const info = f.task ? tasks?.get(f.task) : undefined
-      entries.push({ fact: f, at, status: info?.status ?? 'queued', title: oneLine(info?.title || f.target || 'a task') })
+      entries.push({ fact: info?.to ? { ...f, agent: info.to } : f, at, status: info?.status ?? 'queued', title: oneLine(info?.title || f.target || 'a task') })
       return
     }
     if (f.status === 'running') {
@@ -426,10 +452,32 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
     g.at = at
     g.last = f.id
     if (f.target) g.targets.add(f.target)
+    if (f.purpose) g.targets.add(f.purpose)
     if (f.agent) g.agents.add(f.agent)
     if (f.of) g.files.add(f.of)
     if (f.kind === 'write') g.writes++
   })
+
+  // A helper's assignments appear in its own transcript. Include only descendants
+  // of this run's tasks, never unrelated earlier work by the same teammate.
+  if (tasks && entries.length) {
+    const children = new Map<string, string[]>()
+    for (const [id, t] of tasks) {
+      if (!t.parentTaskId) continue
+      const list = children.get(t.parentTaskId) || []
+      list.push(id)
+      children.set(t.parentTaskId, list)
+    }
+    for (const e of entries) {
+      for (const id of children.get(e.fact.task || '') || []) {
+        if (seen.has(id)) continue
+        seen.add(id)
+        const child = tasks.get(id)!
+        const fact = { ...e.fact, task: id, agent: child.to }
+        entries.push({ fact, at: e.at, status: child.status, title: oneLine(child.title || 'a subtask') })
+      }
+    }
+  }
 
   // Edits and new files read as one thing: what changed.
   const write = groups.get('write')
@@ -446,9 +494,11 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
   // Bookkeeping (the plan, checking on the team, small tools) is counted but not told one by one.
   const lines: Line[] = []
   let other: { n: number; at: number; last: string } | undefined
+  const details: string[] = []
   for (const kind of LOW) {
     const g = groups.get(kind)
     if (!g) continue
+    details.push(wording(g, nameOf).text)
     if (!other) other = { n: g.n, at: g.at, last: g.last }
     else {
       if (g.at > other.at) Object.assign(other, { at: g.at, last: g.last })
@@ -460,7 +510,10 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
     const w = wording(g, nameOf)
     lines.push({ key: g.kind, tone: g.kind === 'edit' || g.kind === 'write' || g.kind === 'image' ? 'win' : 'info', kind: g.kind, text: w.text, detail: w.detail, jump: { item: g.last }, at: g.at })
   }
-  if (other) lines.push({ key: 'other', tone: 'info', kind: 'tool', text: n1(other.n, '1 other step', '# other steps'), jump: { item: other.last }, at: other.at })
+  if (other) lines.push({
+    key: 'other', tone: 'info', kind: 'tool', text: details.length === 1 ? details[0] : `${other.n} other steps`,
+    detail: details.length > 1 ? details.join(' · ') : undefined, jump: { item: other.last }, at: other.at,
+  })
 
   // Tasks handed out: each by how it ended. A few are named; many become one line with the names below it.
   const byStatus = (s: TaskStatus): typeof entries => entries.filter((e) => e.status === s)
@@ -479,7 +532,7 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
     if (!list.length) continue
     const jump = (e: (typeof entries)[number]): Jump | undefined => (e.fact.agent ? { agent: e.fact.agent } : { item: e.fact.id })
     if (list.length <= 2) {
-      for (const e of list) lines.push({ key: `task-${e.fact.id}`, tone, kind, text: one(e.title), detail: e.fact.agent ? nameOf(e.fact.agent) : undefined, jump: jump(e), at: e.at })
+      for (const e of list) lines.push({ key: `task-${e.fact.task || e.fact.id}`, tone, kind, text: one(e.title), detail: e.fact.agent ? nameOf(e.fact.agent) : undefined, jump: jump(e), at: e.at })
     } else {
       lines.push({
         key: `tasks-${status}`, tone, kind, text: many(list.length), at: Math.max(...list.map((e) => e.at)),
@@ -510,18 +563,24 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
   // What is happening this moment (only while it lasts) and what waits for the person.
   let now: View['now']
   {
-    const open = entries.filter((e) => e.status === 'running')
+    const open = entries.filter((e) => e.status === 'running' && !tasks?.get(e.fact.task || '')?.holding)
     const waiting = going.length - open.length
     if (open.length) {
       const e = open[open.length - 1]
-      const text = open.length === 1 ? `${e.fact.agent ? nameOf(e.fact.agent) : 'A teammate'} is working on ${e.title}` : `${open.length} teammates are working`
+      const people = new Set(open.map(x => x.fact.agent)).size
+      const text = open.length === 1 ? `${e.fact.agent ? nameOf(e.fact.agent) : 'A teammate'} is working on ${e.title}` : people === open.length ? `${people} teammates are working` : `${open.length} tasks under way`
       now = { text: waiting ? `${text} · ${waiting} waiting` : text, jump: e.fact.agent ? { agent: e.fact.agent } : { item: e.fact.id } }
     } else if (working && running.length) {
       const f = running[running.length - 1]
       const edit = (f.kind === 'edit' || f.kind === 'write') && f.target ? `${f.kind === 'write' ? 'Writing' : 'Editing'} ${f.target}` : f.kind === 'edit' || f.kind === 'write' ? 'Changing a file' : ''
-      const text = running.length > 1 ? `${running.length} steps running` : edit || DOING[f.kind] || 'Working'
+      const text = running.length > 1 ? `${running.length} steps running` : f.purpose ? `Running a command · ${f.purpose}`
+        : edit || (f.kind === 'social' ? 'Checking a social request' : DOING[f.kind]) || 'Working'
       now = { text, jump: { item: f.id } }
-    } else if (waiting > 0) now = { text: n1(waiting, '1 task is waiting to start', '# tasks are waiting to start') }
+    } else if (waiting > 0) {
+      const held = going.filter(e => tasks?.get(e.fact.task || '')?.holding).length
+      now = { text: held ? n1(held, '1 task is waiting for a teammate', '# tasks are waiting for teammates') + (held < waiting ? ` · ${waiting - held} queued` : '')
+        : n1(waiting, '1 task is waiting to start', '# tasks are waiting to start') }
+    }
   }
 
   const needs: View['needs'] = []
@@ -538,6 +597,7 @@ export function present(recap: Recap, tasks: ReadonlyMap<string, TaskInfo> | und
     const g = groups.get(kind)
     if (g) phrases.push(wording(g, nameOf).text)
   }
+  if (!phrases.length) phrases.push(...details)
   const said = phrases.slice(0, 3).map((p, i) => (i ? lower(p) : p)).join(', ') + (phrases.length > 3 ? ' and more' : '')
   const bad = recap.state === 'error'
   const title = active ? 'Done so far' : bad ? (said ? `Ended with an error · ${lower(said)}` : 'Ended with an error') : recap.state === 'stopped' ? (said ? `Stopped · ${lower(said)}` : 'Stopped') : said || 'Nothing finished'

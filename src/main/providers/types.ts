@@ -105,7 +105,7 @@ export interface TeamTool {
   name: string
   description: string
   schema: z.ZodRawShape
-  run(args: Record<string, unknown>): Promise<string | ToolOutput>
+  run(args: Record<string, unknown>, signal?: AbortSignal): Promise<string | ToolOutput>
 }
 
 export const toolText = (r: string | ToolOutput): string => (typeof r === 'string' ? r : r.text)

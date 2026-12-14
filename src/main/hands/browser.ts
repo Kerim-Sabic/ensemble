@@ -356,7 +356,8 @@ export class ElectronBrowser implements BrowserSurface {
   }
 
   state(): { url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean } {
-    if (this.closed || this.win.isDestroyed()) return { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
+    // While the app quits, the page can be gone before its window: a turn that ends then must still finish cleanly.
+    if (this.closed || this.win.isDestroyed() || this.wc.isDestroyed()) return { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
     const h = this.wc.navigationHistory
     return { url: this.wc.getURL(), title: this.wc.getTitle(), loading: this.wc.isLoading(), canGoBack: h.canGoBack(), canGoForward: h.canGoForward() }
   }

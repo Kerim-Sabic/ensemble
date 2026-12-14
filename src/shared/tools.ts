@@ -113,6 +113,12 @@ export function describeTool(name: string, input: unknown): ToolSummary {
   if (name.startsWith('mcp__team__')) {
     const t = name.slice('mcp__team__'.length)
     switch (t) {
+      case 'social_connections':
+        return { icon: 'team', doing: 'Checking social connections', done: 'Checked social connections', target: '' }
+      case 'social_tools':
+        return { icon: 'tool', doing: 'Checking available actions', done: 'Checked available actions', target: '' }
+      case 'social_call':
+        return { icon: 'web', doing: 'Working with a social account', done: 'Processed a social request', target: '' }
       case 'roster':
         return { icon: 'team', doing: 'Checking on the team', done: 'Checked on the team', target: '' }
       case 'assign_task':

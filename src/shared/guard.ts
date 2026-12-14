@@ -113,8 +113,8 @@ const SECRET_NAMES = /(^|\/)(\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.docker|\.npmrc
 const ENV_FILE = /(^|\/)\.env(\.[^/]+)?$/i
 const ENV_SAMPLE = /\.(example|sample|template|dist|defaults)$/i
 /** Sign-in folders of the agent programs, whatever the account is called: ~/.claude, ~/.claude-account3, ~/.codex-work. */
-const AGENT_HOME = /^\.(claude|codex)/i
-const SECRET_HOME = ['.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.config/gh', '.config/gcloud', '.claude', '.codex', 'AppData/Roaming/Ensemble', 'AppData/Local/Google/Chrome/User Data', 'AppData/Local/Microsoft/Edge/User Data', 'AppData/Local/BraveSoftware', 'AppData/Roaming/Mozilla', 'Library/Keychains', 'Library/Application Support/Ensemble']
+const AGENT_HOME = /^\.(claude|codex|gemini|antigravity)/i
+const SECRET_HOME = ['.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.config/gh', '.config/gcloud', '.claude', '.codex', '.gemini', '.antigravity', 'AppData/Roaming/Ensemble', 'AppData/Local/Google/Chrome/User Data', 'AppData/Local/Microsoft/Edge/User Data', 'AppData/Local/BraveSoftware', 'AppData/Roaming/Mozilla', 'Library/Keychains', 'Library/Application Support/Ensemble']
 
 export function isSecret(p: string, w: Where): boolean {
   const n = normPath(p, w.cwd, w.windows)
@@ -134,7 +134,7 @@ export function isSecret(p: string, w: Where): boolean {
  * (hooks, config), and the settings of tools that start things on their own (agent hooks, commit
  * hooks, editor tasks, CI). Changing one is not an ordinary edit.
  */
-const SELF_RUNNING = /(^|\/)(\.git|\.claude|\.codex|\.husky|\.vscode|\.github\/workflows)(\/|$)/i
+const SELF_RUNNING = /(^|\/)(\.git|\.claude|\.codex|\.gemini|\.antigravity|\.agents|\.husky|\.vscode|\.github\/workflows)(\/|$)/i
 export function runsLater(p: string, w: Where): string | null {
   const n = normPath(p, w.cwd, w.windows)
   const m = SELF_RUNNING.exec(n)

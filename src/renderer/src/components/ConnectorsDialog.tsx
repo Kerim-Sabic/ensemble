@@ -52,7 +52,8 @@ function ScopePicker({ value, onChange, before, allowAll = true }: { value: 'all
     <div>
       <div className="mb-1.5 flex items-baseline justify-between gap-3 text-[12px]">
         <span className="shrink-0 font-medium text-ink-2">Account access</span>
-        <span className="truncate text-ink-3" title={scope.names.join(', ')}>{scope.label}</span>
+        <span className="truncate text-ink-3" title={scope.names.join(', ')}>{!allowAll && value !== 'all' && !removed.length && value.length
+          ? `${value.length} of ${accounts.length} selected` : scope.label}</span>
       </div>
       {(accounts.length > 12 || filter) && (
         <label className="mb-2 flex h-8 items-center gap-2 rounded-[9px] bg-surface px-2.5 text-[12px] text-ink-3 shadow-[inset_0_0_0_1px_var(--line-2)] focus-within:shadow-[inset_0_0_0_1px_var(--a2)]">

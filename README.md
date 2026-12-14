@@ -8,7 +8,7 @@
 <h1 align="center">Ensemble</h1>
 
 <p align="center">
-  <strong>Put Claude and ChatGPT on the same team.</strong><br/>
+  <strong>Put Claude, ChatGPT and Gemini on the same team.</strong><br/>
   Give the lead one task. Follow the handoffs. Try the result right in the reply.
 </p>
 
@@ -21,7 +21,9 @@
   <a href="docs/media/ensemble-vertical.md">14s cut</a>
 </p>
 
-Ensemble is a free, open-source desktop app. Start with one supported Claude or ChatGPT account, or connect several. One agent can trace a bug while another writes a test. A third can check whether the fix actually works. You can open any teammate’s conversation as it happens.
+Ensemble is a free, open-source desktop app. Start with one account or bring several. One agent can trace a bug while another writes a test. A third can check whether the fix actually works. You can open any teammate’s conversation as it happens.
+
+**New in 6.5** · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Follow completed work in chat](#follow-the-work) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
 
 ## Try the film’s demo
 
@@ -76,6 +78,17 @@ Northwind and its prices are fictional. The controls work in the demo. Live mode
 
 [Studio walkthrough · 16s](docs/media/studio-review.md) · [All six films and transcripts](docs/media/README.md)
 
+## Follow the work
+
+Come back to a long task and open **Done so far**. See the files that changed, the checks that ran and the tasks still with teammates. Select a line to see the original step. The clock above the message box tells you when the agent last checked in.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/recap-dark.png" />
+  <img width="100%" src="docs/screenshots/recap.png" alt="Demo of a checkout fix. The agent read six files, changed three and ran a test command. It is now editing checkout.ts." />
+</picture>
+
+*Windows demo with example project activity. [How the recap and Run details work](docs/GUIDE.md#run-details)*
+
 ## Bring a real project
 
 **Fix a bug**<br/>“Reproduce the checkout bug. Fix it in a branch and show me the regression test failing before the fix and passing after it.”
@@ -85,6 +98,10 @@ Northwind and its prices are fictional. The controls work in the demo. Live mode
 **Study a channel**<br/>“Analyze this YouTube channel. Compare breakouts with typical videos of similar age. Show the hook, story, palette and sound with timestamps. Say which clips you could actually watch.”
 
 For a reusable channel study, type `/learn` followed by the channel URL. Supply dated counts and authorized clips when needed. [How comparisons work](docs/GUIDE.md#studying-a-youtube-channel)
+
+**Prepare a social campaign**<br/>“List the channels I connected in Buffer. Draft a post for each in this chat. Compare last week’s campaigns in Meta Ads and point out which creative to test next. Leave everything unpublished.”
+
+[Connect Buffer or Meta Ads](docs/GUIDE.md#social-accounts-and-ads). New connections start read-only. Changes through these connectors need a one-time desktop approval.
 
 ## Before you connect an account
 

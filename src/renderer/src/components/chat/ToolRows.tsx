@@ -35,7 +35,8 @@ import { rendered } from '@/lib/perf'
 type ToolItem = Extract<Item, { kind: 'tool' }>
 type ThinkingItem = Extract<Item, { kind: 'thinking' }>
 type ScreenItem = Extract<Item, { kind: 'screen' }>
-export type ActivityItem = ToolItem | ThinkingItem | ScreenItem
+import type { ActivityItem } from './blocks'
+export type { ActivityItem } from './blocks'
 
 const ICONS: Record<ToolIcon, typeof FileText> = {
   read: FileText,
@@ -207,6 +208,7 @@ function summarize(items: ActivityItem[]): string {
   const counts = new Map<string, number>()
   for (const it of items) {
     if (it.kind === 'thinking') continue
+    if (it.status !== 'done') continue
     if (it.kind === 'screen') {
       counts.set(it.surface, (counts.get(it.surface) || 0) + 1)
       continue
@@ -229,7 +231,7 @@ function summarize(items: ActivityItem[]): string {
   if (n('note')) parts.push(plural(n('note'), 'used the vault', 'used the vault # times'))
   const other = n('todo') + n('team') + n('memory') + n('plug') + n('skill') + n('tool')
   if (other) parts.push(plural(other, 'used a tool', 'used # tools'))
-  if (!parts.length) return 'Thought it through'
+  if (!parts.length) return items.some(i => i.kind !== 'thinking') ? 'Step details' : 'Thought it through'
   const text = parts.slice(0, 3).join(', ') + (parts.length > 3 ? ' and more' : '')
   return text[0].toUpperCase() + text.slice(1)
 }
@@ -242,12 +244,14 @@ export const ActivityGroup = memo(function ActivityGroup({
   items,
   children,
   active,
+  recapped,
   chatId,
   accountId,
 }: {
   items: ActivityItem[]
   children: Map<string, number>
   active: boolean
+  recapped?: boolean
   chatId: string
   accountId: string
 }) {
@@ -265,33 +269,36 @@ export const ActivityGroup = memo(function ActivityGroup({
   const history = foldable ? items.filter(i => !live(i)) : items
   const failed = history.filter(i => i.kind !== 'thinking' && i.status === 'error').length
   const total = history.reduce((ms, i) => ms + (i.durationMs || 0), 0)
-  const visible = expanded ? items : items.filter(live)
+  const visible = expanded ? items : recapped ? [] : items.filter(live)
 
   return (
     <div className="my-1.5">
       {foldable && history.length > 0 && (
         <button
+          data-step-details
           aria-expanded={expanded}
           onClick={() => setOpen(!expanded)}
           className="group/sum -mx-1.5 flex h-7 w-[calc(100%+12px)] items-center gap-2 rounded-[7px] px-1.5 text-left text-[13px] text-ink-2 hover:bg-hover"
         >
           <ChevronRight className={cn('size-[15px] shrink-0 text-ink-3 transition-transform duration-200', expanded && 'rotate-90')} strokeWidth={1.75} />
-          <span className="flex-1 truncate">{active ? history.length + (history.length === 1 ? ' earlier step' : ' earlier steps') : summarize(history)}</span>
-          {failed > 0 && <span className="text-[11.5px] text-bad">{failed} failed</span>}
-          {total > 2000 && <span className="tabular text-[11.5px] text-ink-4">{duration(total)}</span>}
+          <span className="flex-1 truncate">{recapped ? 'Step details' : active ? history.length + (history.length === 1 ? ' earlier step' : ' earlier steps') : summarize(history)}</span>
+          {!recapped && failed > 0 && <span className="text-[11.5px] text-bad">{failed} failed</span>}
+          {!recapped && total > 2000 && <span className="tabular text-[11.5px] text-ink-4">{duration(total)}</span>}
         </button>
       )}
       {visible.length > 0 && (
         <div className={cn(foldable && expanded && 'ml-[7px] border-l border-line pl-[15px]')}>
-          {visible.map((it) =>
-            it.kind === 'tool' ? (
-              <ToolRow key={it.id} item={it} childCount={children.get(it.id)} />
-            ) : it.kind === 'screen' ? (
-              <ScreenRow key={it.id} item={it} chatId={chatId} accountId={accountId} />
-            ) : (
-              <ThinkingRow key={it.id} item={it} />
-            ),
-          )}
+          {visible.map((it) => (
+            <div key={it.id} data-activity-item={it.id}>
+              {it.kind === 'tool' ? (
+                <ToolRow item={it} childCount={children.get(it.id)} />
+              ) : it.kind === 'screen' ? (
+                <ScreenRow item={it} chatId={chatId} accountId={accountId} />
+              ) : (
+                <ThinkingRow item={it} />
+              )}
+            </div>
+          ))}
         </div>
       )}
     </div>

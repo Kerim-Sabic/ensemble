@@ -18,7 +18,7 @@ import { readJson, writeJson } from './util'
  * agents are running.
  */
 
-export type Provider = 'claude' | 'chatgpt'
+export type Provider = 'claude' | 'chatgpt' | 'gemini'
 
 /** One process, as the system lists it. */
 export interface ProcRow {
@@ -91,7 +91,7 @@ interface Record_ {
   updatedAt: number
 }
 
-const empty = (): Record_ => ({ v: 1, mem: { claude: [], chatgpt: [] }, cpu: { claude: [], chatgpt: [] }, tasks: {}, samples: 0, updatedAt: 0 })
+const empty = (): Record_ => ({ v: 1, mem: { claude: [], chatgpt: [], gemini: [] }, cpu: { claude: [], chatgpt: [], gemini: [] }, tasks: {}, samples: 0, updatedAt: 0 })
 
 const clamp = (n: number, [lo, hi]: [number, number]): number => Math.min(hi, Math.max(lo, n))
 
@@ -104,7 +104,7 @@ export function quantile(list: number[], q: number): number {
 
 /**
  * The agents among the app's processes: each direct child of the app that is not one of the app's
- * own windows or helpers, with everything under it. Codex is a ChatGPT agent; anything else is Claude Code.
+ * own windows or helpers, with everything under it. Recognise each CLI by its executable name.
  */
 export function agentsIn(rows: ProcRow[], appPid: number, appName: string): AgentReading[] {
   const kids = new Map<number, ProcRow[]>()
@@ -132,7 +132,7 @@ export function agentsIn(rows: ProcRow[], appPid: number, appName: string): Agen
       procs++
       for (const k of kids.get(p.pid) || []) stack.push(k)
     }
-    out.push({ root: root.pid, provider: /codex/i.test(root.name) ? 'chatgpt' : 'claude', mb, cpu, procs })
+    out.push({ root: root.pid, provider: /codex/i.test(root.name) ? 'chatgpt' : /^(?:agy|antigravity)(?:\.exe)?$/i.test(root.name) ? 'gemini' : 'claude', mb, cpu, procs })
   }
   return out
 }
@@ -177,7 +177,7 @@ export interface ResourcesOptions {
   /** The app's program name, whose other processes are its windows and helpers, not agents. */
   appName?: string
   /** How many agents of each provider are at work right now (for the processor share of an agent at work). */
-  busy?: () => Record<Provider, number>
+  busy?: () => Partial<Record<Provider, number>>
   now?: () => number
   /** Told after each sample, to pass the new figures on. */
   onSample?: () => void
@@ -217,9 +217,9 @@ export class Resources {
   }
 
   /** Adds one sample's readings: memory per agent, and the processor share of each agent at work since the last sample. */
-  add(readings: AgentReading[], busy?: Record<Provider, number>): void {
+  add(readings: AgentReading[], busy?: Partial<Record<Provider, number>>): void {
     const at = this.now()
-    const used: Record<Provider, number> = { claude: 0, chatgpt: 0 }
+    const used: Record<Provider, number> = { claude: 0, chatgpt: 0, gemini: 0 }
     let span = 0
     const next = new Map<number, { cpu: number; at: number }>()
     if (readings.some((r) => r.mb > 0)) this.rec.memSamples = (this.rec.memSamples || 0) + 1
@@ -234,7 +234,10 @@ export class Resources {
     }
     this.prev = next
     if (span > 0 && busy) {
-      for (const p of ['claude', 'chatgpt'] as const) if (busy[p] > 0 && used[p] > 0) this.push(this.rec.cpu[p], used[p] / span / busy[p])
+      for (const p of ['claude', 'chatgpt', 'gemini'] as const) {
+        const n = busy[p] || 0
+        if (n > 0 && used[p] > 0) this.push(this.rec.cpu[p], used[p] / span / n)
+      }
     }
     this.rec.samples++
     this.rec.updatedAt = at
@@ -273,8 +276,8 @@ export class Resources {
    * old fixed figures: AGENT_MB, and a core shared by AGENTS_PER_CORE agents.
    */
   estimate(): Estimate {
-    const all = [...this.rec.mem.claude, ...this.rec.mem.chatgpt]
-    const cpu = [...this.rec.cpu.claude, ...this.rec.cpu.chatgpt]
+    const all = [...this.rec.mem.claude, ...this.rec.mem.chatgpt, ...this.rec.mem.gemini]
+    const cpu = [...this.rec.cpu.claude, ...this.rec.cpu.chatgpt, ...this.rec.cpu.gemini]
     // Enough readings, and from several samples a minute apart: twelve agents read once, while they are
     // still starting up, would put the figure far below what they use at work.
     const measured = all.length >= MIN_READINGS && (this.rec.memSamples || 0) >= MIN_MEM_SAMPLES

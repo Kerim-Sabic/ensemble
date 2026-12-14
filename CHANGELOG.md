@@ -2,6 +2,13 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.5.0 (2026-12-14)
+
+- **Follow the work in chat.** On longer runs, **Done so far** groups completed steps and delegated tasks, separates failures and points to anything that needs your attention. Select a line to find the step or open the teammate. The bar above the composer still shows the last activity.
+- **Bring Gemini to the team.** Use **Add an account → Gemini** to sign in through Google Antigravity CLI. Windows can download the helper and verify its checksum. Use one active Google sign-in, including Google AI Pro, and choose from the Gemini models that account offers. Gemini works in attended chats.
+- **Connect social channels and ads.** In **Connectors → Social & ads**, choose Buffer for posts or Meta Ads for campaigns. Pick which agents have access. Connections start read-only. With **Ask before changes**, review each request on your computer before it goes out, including in Full access. Ads can spend money.
+- **Try approvals without sending anything.** The demo team simulates social sign-in, account lookups and one-time approvals. It also supports a simulated Gemini lead. Live accounts require provider access and browser sign-in.
+
 ## 6.4.0 (2026-12-13)
 
 - **See when an agent last responded.** The bar above the message box follows the active turn as you scroll. It shows elapsed time, the last update and any request for your attention. Open Run details to switch between teammates and check this computer without making a model call.
