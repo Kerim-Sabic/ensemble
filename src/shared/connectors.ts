@@ -12,6 +12,23 @@ export interface ConnectorSpec {
   headers?: Record<string, string>
 }
 
+export const SOCIAL_ENDPOINTS = {
+  buffer: 'https://mcp.buffer.com/mcp',
+  'meta-ads': 'https://mcp.facebook.com/ads',
+} as const
+export type SocialService = keyof typeof SOCIAL_ENDPOINTS
+export type SocialAccess = 'read' | 'confirm'
+
+/** Match the actual address, including a custom/imported connector. Never trust the display name. */
+export function socialService(spec: ConnectorSpec): SocialService | undefined {
+  if (spec.kind === 'stdio' || !spec.url) return
+  try {
+    const url = new URL(spec.url)
+    if (url.hostname.replace(/\.$/, '') === 'mcp.buffer.com') return 'buffer'
+    if (url.hostname.replace(/\.$/, '') === 'mcp.facebook.com' && /^\/ads(?:\/|$)/i.test(decodeURIComponent(url.pathname))) return 'meta-ads'
+  } catch { /* Not a usable service address. */ }
+}
+
 export interface ConnectorTest {
   ok: boolean
   /** Discovery stopped at a page or tool limit, or a repeated cursor. */
@@ -41,6 +58,8 @@ export interface Connector {
   accounts: 'all' | string[]
   source: ConnectorSource
   catalogId?: string
+  /** Ensemble's local policy for supported social services, independent of OAuth grants. */
+  socialAccess?: SocialAccess
   test?: ConnectorTest
   /** The service's own sign-in (OAuth): client registration and tokens, sealed as one JSON string. Never sent to the window. */
   oauth?: string
@@ -85,6 +104,7 @@ export interface ConnectorInput {
   accounts?: 'all' | string[]
   source: ConnectorSource
   catalogId?: string
+  socialAccess?: SocialAccess
 }
 
 // ───────────── the catalog ─────────────
@@ -108,7 +128,7 @@ export interface CatalogEntry {
   slug: string
   blurb: string
   /** A word for the tile. */
-  group: 'Code' | 'Web' | 'Data' | 'Files' | 'Media' | 'Thinking'
+  group: 'Code' | 'Web' | 'Data' | 'Files' | 'Media' | 'Thinking' | 'Social'
   /** What it needs on this computer to run. */
   needs?: 'node' | 'uv'
   fields: CatalogField[]
@@ -123,6 +143,18 @@ export interface CatalogEntry {
  * the app can do that sign-in itself; they can still be added by hand with a token.
  */
 export const CATALOG: CatalogEntry[] = [
+  {
+    id: 'buffer', name: 'Buffer', slug: 'buffer', group: 'Social',
+    blurb: 'Draft and schedule posts for Instagram, Facebook, LinkedIn, X, TikTok, YouTube and other connected channels.',
+    spec: { kind: 'http', url: SOCIAL_ENDPOINTS.buffer },
+    fields: [], docs: 'https://buffer.com/mcp',
+  },
+  {
+    id: 'meta-ads', name: 'Meta Ads', slug: 'meta_ads', group: 'Social',
+    blurb: 'Review performance and manage Facebook and Instagram ads, audiences, campaigns and budgets.',
+    spec: { kind: 'http', url: SOCIAL_ENDPOINTS['meta-ads'] },
+    fields: [], docs: 'https://www.facebook.com/business/tools/ads-mcp-server',
+  },
   {
     id: 'github',
     name: 'GitHub',
