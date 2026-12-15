@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { api } from '@/lib/util'
 import { useStore } from '@/store'
 import { FPS, FRAMES } from './launch'
 
 import { type Remix, drawRemix } from './remix'
-import { type Playlist, type Track, remixes, readTracks, saveTracks, nextTrack, bundled, importTracks } from './soundtrack'
+import { type Track, nextTrack } from './soundtrack'
 
 // One sound per scene and no other: there is no sound here that a scene does not own.
 const music: Record<Remix,string> = {
@@ -12,61 +12,6 @@ const music: Record<Remix,string> = {
   Eclipse: new URL('./eclipse.mp3',import.meta.url).href,
   Relay: new URL('./relay.mp3',import.meta.url).href,
   Gravity: new URL('./gravity.mp3',import.meta.url).href,
-}
-
-export function LaunchTrack() {
-  const [list,setList] = useState(readTracks)
-  const [error,setError] = useState('')
-  const [busy,setBusy] = useState(false)
-  const picker = useRef<HTMLInputElement>(null)
-  const request = useRef(0)
-  useEffect(() => () => { request.current++ }, [])
-  const {tracks, choice}=list
-  const local=!!tracks[0].data
-  const single=tracks.length===1
-  const save = (next: Playlist) => {
-    try {
-      saveTracks(next)
-      setList(next)
-      setError('')
-    } catch { setError('No room to save this selection.') }
-  }
-  const choose = async (files: File[]) => {
-    if (!files.length) return
-    const id=++request.current
-    setBusy(true)
-    setError('')
-    try {
-      const next=await importTracks(files,tracks[choice]?.cut ?? remixes[0])
-      if (id===request.current) save(next)
-    } catch (err) {
-      if (id===request.current) setError(err instanceof Error ? err.message : 'Could not read this file.')
-    } finally { if (id===request.current) setBusy(false) }
-  }
-  return <div className="w-44 text-right text-[12px]">
-    <select className="no-drag h-8 w-full cursor-pointer rounded-lg bg-surface-2 px-2 text-ink"
-      aria-label="Go crazy scene" disabled={busy}
-      value={single ? remixes.indexOf(tracks[0].cut) : choice}
-      onChange={e=>{
-        const index=Number(e.currentTarget.value)
-        save(single ? {tracks:[{...tracks[0],cut:remixes[index]}],choice:0} : {tracks,choice:index})
-      }}>
-      {!single && <option value={-1}>Rotate {tracks.length} scenes</option>}
-      {single ? remixes.map((cut,i)=><option key={cut} value={i}>{cut}</option>)
-        : tracks.map(({cut},i)=><option key={i} value={i}>{local ? (i+1)+' · ' : ''}{cut}</option>)}
-    </select>
-    <input ref={picker} type="file" accept=".mp3,audio/mpeg" hidden multiple onChange={e => {
-      void choose(Array.from(e.target.files ?? []))
-      e.target.value = ''
-    }} />
-    <div className="mt-1.5 flex justify-end gap-3 whitespace-nowrap text-link">
-      <button type="button" className="hover:underline" disabled={busy} onClick={()=>picker.current?.click()}>
-        {busy ? 'Reading…' : local ? 'Change' : 'Choose MP3s'}
-      </button>
-      {local && <button type="button" className="hover:underline" disabled={busy} onClick={()=>save(bundled())}>Use built-in</button>}
-    </div>
-    {error && <div role="alert" className="mt-1 text-ink-2">{error}</div>}
-  </div>
 }
 
 /** The hub has already sent the request. Nothing about rendering gates the run. */
@@ -120,27 +65,8 @@ export function LaunchScene() {
     void api.presentLaunch(true).catch(() => {}) // The viewport overlay also works without native fullscreen.
     const start = performance.now()
     const muted = useStore.getState().settings.launchSound === false
-    const {cut,data}=playing.song
-    const custom = muted ? null : data
-    let track: AudioContext | undefined
-    if (custom) {
-      try {
-        const bytes = Uint8Array.from(atob(custom.split(',')[1]), ch => ch.charCodeAt(0))
-        const ctx = new AudioContext()
-        track = ctx
-        void Promise.all([ctx.decodeAudioData(bytes.buffer), ctx.resume()]).then(([buffer]) => {
-          const offset = (performance.now() - start) / 1000
-          if (track !== ctx || offset >= buffer.duration) return
-          const source = ctx.createBufferSource()
-          source.buffer = buffer
-          const level = ctx.createGain()
-          level.gain.value = .72
-          source.connect(level).connect(ctx.destination)
-          source.start(0, offset)
-        }).catch(() => {})
-      } catch { /* Fall back to the bundled score if the local copy was damaged. */ }
-    }
-    const audio = muted || track ? null : new Audio(music[cut])
+    const {cut}=playing.song
+    const audio = muted ? null : new Audio(music[cut])
     if (audio) {
       audio.volume = .72
       // Keep a slow audio device from delaying the visual or playing a late sting.
@@ -173,10 +99,6 @@ export function LaunchScene() {
         audio.pause()
         audio.removeAttribute('src')
         audio.load()
-      }
-      if (track) {
-        void track.close().catch(() => {})
-        track = undefined
       }
       cancelAnimationFrame(handle)
       unsub()

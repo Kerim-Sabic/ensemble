@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Command } from 'cmdk'
-import { LaunchTrack } from './ultra/LaunchScene'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { Activity, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
@@ -440,11 +439,6 @@ export function SettingsDialog() {
           {launch && (
             <SRow label="Launch sound" hint="Play sound effects during the Go crazy animation.">
               <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Launch sound" />
-            </SRow>
-          )}
-          {launch && (
-            <SRow label="Launch scene" keywords="soundtrack music mp3" hint="Pick a favorite or rotate on each send. Add up to 4 local MP3s, each up to 12 seconds and 512 KB.">
-              <LaunchTrack />
             </SRow>
           )}
           <SRow label="Default folder" hint={settings.defaultCwd ? tildify(settings.defaultCwd, env.home) : 'New chats start in the folder you used last.'}>

@@ -108,95 +108,33 @@ const steps = [
   { js:`await ensemble.updateSettings({launchSound:true})
     S().setModal({kind:'settings'})
     await waitFor(500)
-    const input=document.querySelector('input[accept*="audio/mpeg"]')
-    check(input,'Launch soundtrack input missing')
-    input.parentNode.scrollIntoView({block:'center'})
-    const transfer=new DataTransfer()
-    transfer.items.add(new File([Uint8Array.from(atob('${readFileSync(process.argv[2]||"src/renderer/src/components/ultra/ignition.mp3").toString("base64")}'),x=>x.charCodeAt(0))],'test.mp3',{type:'audio/mpeg'}))
-    window.mp3=transfer.files[0]
-    input.files=transfer.files
-    input.dispatchEvent(new Event('change',{bubbles:true}))
-    await waitFor(900)
-    check(document.body.innerText.includes('Use built-in'),'Local MP3 failed')
-    return "Custom soundtrack loaded"`, shot:'track-light.png' },
-  { js:`S().setModal(null); await waitFor(350); await launch()
-    await waitFor(500)
-    check(sounds[1]?.state === "running" && sounds[1].currentTime>.1,'Local MP3 did not play')
-    scene().click()
-    await waitFor(150)
-    check(!scene() && sounds.length===2 && sounds[1].state==="closed","Click to skip failed")
-    return "Click passed"` },
-  { js:`S().setModal({kind:'settings'})
-    await waitFor(500)
-    const input=document.querySelector('input[accept*="audio/mpeg"]')
-    check(input.multiple,'Multiple file selection missing')
-    input.parentNode.scrollIntoView({block:'center'})
-    window.loadTracks=async names=>{
-      const t=new DataTransfer()
-      for(const name of names) t.items.add(new File([name==='bad.mp3' ? 'bad' : mp3],name,{type:'audio/mpeg'}))
-      input.files=t.files
-      input.dispatchEvent(new Event('change',{bubbles:true}))
-      for (let i=0; i<40; i++){
-        await waitFor(90)
-        if(!document.querySelector('select[aria-label="Go crazy scene"]').disabled) return
-      }
-      throw Error('Import timed out')
-    }
-    const sceneNames=['01-Ignition.mp3','02-Eclipse.mp3','03-Relay.mp3','04-Gravity.mp3']
-    await loadTracks(sceneNames)
-    const menu=document.querySelector('select[aria-label="Go crazy scene"]')
-    check(menu.options.length===5 && menu.value==='-1','Expected rotation')
-    const saved=localStorage.getItem('ensemble.launch.mp3')
-    check(!saved.includes('Ignition.mp3'),'File name leaked')
-    await loadTracks(['good.mp3','bad.mp3'])
-    check(input.parentNode.querySelector('[role=alert]') && localStorage.getItem('ensemble.launch.mp3')===saved,'Bad import replaced tracks')
-    await loadTracks([...sceneNames, 'extra.mp3'])
-    check(localStorage.getItem('ensemble.launch.mp3')===saved,'Excess import replaced tracks')
-    await loadTracks(sceneNames)
-    return "Four tracks loaded. Invalid sets leave all four intact"`, shot:'rotation-light.png' },
-  { theme:'dark',size:[1440,900],wait:430,shot:'rotation-dark.png' },
+    // The four cuts ship with the app (Kerim, 15 Dec 2026): nothing in Settings picks one or loads another sound.
+    check(!document.querySelector('input[accept*="audio/mpeg"]'),'An MP3 import is still offered')
+    check(!document.querySelector('select[aria-label="Go crazy scene"]'),'A scene picker is still offered')
+    check(!document.body.innerText.includes('Launch scene'),'The Launch scene row is still there')
+    return "Settings offers no scene picker or MP3 import"`, shot:'settings-light.png' },
+  { theme:'dark',size:[1440,900],wait:430,shot:'settings-dark.png' },
   { js:`S().setModal(null);await waitFor(250)
+    localStorage.removeItem('ensemble.launch.next')
     for (const name of ['Ignition','Eclipse','Relay','Gravity','Ignition']){
       await launch()
       await waitFor(380)
       check(scene()?.dataset.launchCut===name,'Expected '+name)
-      check(sounds.at(-1)?.state==='running','Track not playing '+name)
+      check(new RegExp(name,'i').test(sounds.at(-1)?.src||'') && !sounds.at(-1).paused,'Its own sound is not playing '+name)
       scene().click()
       await waitFor(180)
-      check(!scene() && sounds.at(-1)?.state==='closed','Track kept playing '+name)
+      check(!scene() && sounds.at(-1).paused,'Sound kept playing '+name)
     }
-    return "Four sends plus wrap passed"` },
-  { js:`S().setModal({kind:'settings'});await waitFor(450)
-    const builtIn=[...document.querySelectorAll('button')].find(b=>b.textContent==='Use built-in')
-    builtIn.click()
-    await waitFor(150)
-    const select=document.querySelector('select[aria-label="Go crazy scene"]')
-    check(select.value==='-1' && [...select.options].map(o=>o.textContent).join()==='Rotate 4 scenes,Ignition,Eclipse,Relay,Gravity' && !localStorage.getItem('ensemble.launch.mp3').includes('base64'),'Restore failed')
-    select.value='3'
-    select.dispatchEvent(new Event('change',{bubbles:true}))
-    await waitFor(150)
-    S().setModal(null)
-    await waitFor(300)
+    return "Every send plays the next cut with its own sound, and wraps"` },
+  { js:`// What 7.0.0 or earlier saved: a pinned scene, or MP3s of the person's own. Neither pins or replaces anything now.
+    localStorage.setItem('ensemble.launch.mp3',JSON.stringify({choice:1,tracks:[{cut:'Gravity',data:'data:audio/mpeg;base64,YWJj'},{cut:'Relay',data:'data:audio/mpeg;base64,YWJj'}]}))
     await launch()
-    check(scene().dataset.launchCut==='Gravity' && /gravity/i.test(sounds.at(-1).src) && !sounds.at(-1).paused,'Bundled track did not play')
+    check(scene().dataset.launchCut==='Eclipse' && /eclipse/i.test(sounds.at(-1).src) && !sounds.at(-1).paused,'An old saved choice changed the rotation')
+    check(localStorage.getItem('ensemble.launch.mp3')===null,'The old saved choice was not removed')
     scene().click()
     await waitFor(160)
-    return 'Reset and pin passed'` },
-  { js:`// A profile of 7.0.0 or earlier that had picked the fifth scene, Original, which is gone with its score.
-    localStorage.setItem('ensemble.launch.mp3','{"choice":4}')
-    localStorage.removeItem('ensemble.launch.next')
-    await launch()
-    check(scene().dataset.launchCut==='Ignition' && /ignition/i.test(sounds.at(-1).src) && !sounds.at(-1).paused,'A saved Original must return to the rotation')
-    scene().click()
-    await waitFor(160)
-    S().setModal({kind:'settings'});await waitFor(450)
-    const select=document.querySelector('select[aria-label="Go crazy scene"]')
-    check(select.value==='-1' && select.options.length===5 && ![...select.options].some(o=>/original/i.test(o.textContent)),'Original is still offered')
-    check(!sounds.some(s=>/go-crazy/i.test(s.src||'')),'The retired score played')
-    S().setModal(null)
-    await waitFor(250)
-    return 'A saved Original takes turns over the four scenes'` },
-  { js:'await ensemble.updateSettings({ launchAnimation:false }); await ask("design the landing page","gocrazy");check(!scene() && events.length===10 && sounds.length===9,"Opt out failed");return "Opt out passed"' },
+    return 'An older saved choice is removed and the rotation goes on'` },
+  { js:'await ensemble.updateSettings({ launchAnimation:false }); await ask("design the landing page","gocrazy");check(!scene() && events.length===8 && sounds.length===7,"Opt out failed");return "Opt out passed"' },
 ]
 const script = resolve(dir,'check.json')
 writeFileSync(script,JSON.stringify(steps))

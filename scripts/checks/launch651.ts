@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { Ctx } from './ctx'
 import { FRAMES } from '../../src/renderer/src/components/ultra/launch'
 import { scores } from '../../src/renderer/src/components/ultra/remix'
-import { nextTrack, readTracks, bundled, saveTracks, remixes } from '../../src/renderer/src/components/ultra/soundtrack'
+import { nextTrack, remixes } from '../../src/renderer/src/components/ultra/soundtrack'
 
 export default async function launch651(c: Ctx) {
   const values = new Map<string,string>()
@@ -14,41 +14,37 @@ export default async function launch651(c: Ctx) {
     removeItem: (key: string) => { values.delete(key) },
   }
   const launches = (n: number) => Array.from({length:n}, () => nextTrack(store).cut)
+  // Kerim, 15 Dec 2026: the four cuts ship with the app, nobody picks one or swaps the sound, and every send plays the next.
   c.same('the scenes are the four cuts and nothing else', remixes, ['Ignition','Eclipse','Relay','Gravity'])
-  c.same('four launches take turns on a new profile', launches(5), [...remixes,'Ignition'])
-  readTracks(store)
-  c.same('opening settings does not advance the rotation', launches(1), ['Eclipse'])
-  saveTracks(bundled(3),store)
-  c.same('a pinned scene repeats', launches(2), ['Gravity','Gravity'])
+  c.same('four launches take turns on a new profile, and wrap', launches(9), [...remixes,...remixes,'Ignition'])
+  const run = launches(40)
+  c.check('two sends in a row never play the same cut', run.every((cut,i) => !i || cut !== run[i-1]), run.join())
+  values.set('ensemble.launch.next','2')
+  c.same('the rotation goes on from where the last send left it', launches(3), ['Relay','Gravity','Ignition'])
+  for (const bad of ['-1','4','99','1.5','x','']) {
+    values.set('ensemble.launch.next',bad)
+    c.same('a damaged rotation mark starts again at the first cut: '+JSON.stringify(bad), launches(2), ['Ignition','Eclipse'])
+  }
+
+  // What 6.5.0 to 7.0.0 saved: a pinned scene (including the retired fifth, Original) or MP3s of the person's own.
   const data='data:audio/mpeg;base64,YWJj'
-
-  // Profiles written by 6.5.0 to 7.0.0, which had a fifth scene, Original, with a score of its own. Neither may come back.
-  const saved = (value: string) => { values.set('ensemble.launch.mp3',value); values.delete('ensemble.launch.next') }
-  saved('{"choice":4}')
-  c.same('a saved pick of the retired Original is read as the rotation', readTracks(store), bundled())
-  c.same('and takes turns over the four scenes', launches(5), [...remixes,'Ignition'])
-  saved(data)
-  c.same('a single MP3 saved by 6.5.0 keeps its sound and plays on the first scene', nextTrack(store), {cut:'Ignition',data})
-  saved(JSON.stringify({choice:0,tracks:[{cut:'Original',data}]}))
-  c.same('an own MP3 saved on the retired scene keeps its sound and plays on the first scene', readTracks(store), {tracks:[{cut:'Ignition',data}],choice:0})
-  saved(JSON.stringify({choice:-1,tracks:[{cut:'Relay',data},{cut:'Original',data}]}))
-  c.same('in a set, the retired scene gives way to the scene of its place', readTracks(store), {tracks:[{cut:'Relay',data},{cut:'Eclipse',data}],choice:-1})
-  const older = ['{"choice":4}', '{"choice":5}', '{"choice":-1}', '{"choice":2}', data, JSON.stringify({choice:0,tracks:[{cut:'Original',data}]}),
-    JSON.stringify({choice:-1,tracks:[{cut:'Original',data},{cut:'Original',data}]}), JSON.stringify({choice:1,tracks:[{cut:'Gravity',data},{cut:'Original',data}]})]
-  const played = older.flatMap(value => { saved(value); return launches(6) })
-  c.check('nothing an older version saved plays anything but the four scenes', played.length===older.length*6 && played.every(cut=>remixes.includes(cut)), played.join())
-
-  saveTracks({choice:-1,tracks:[{cut:'Relay',data},{cut:'Ignition',data}]},store)
-  c.same('rotation follows the imported set and wraps',launches(3),['Relay','Ignition','Relay'])
-  saveTracks(bundled(),store)
-  c.check('returning to the built-in sound removes saved audio',!Array.from(values.values()).some(v=>v.includes(data)))
-  c.same('and the four scenes take turns again',launches(5),[...remixes,'Ignition'])
-  for (const value of ['{','{"choice":99}','{"choice":0,"tracks":[]}', '{"choice":0,"tracks":[{"cut":"Relay","data":"https://example.org"}]}',
-    '{"choice":0,"tracks":[{"cut":"Original","data":"https://example.org"}]}', '{"choice":0,"tracks":[null]}']) {
+  const older = ['{"choice":4}', '{"choice":2}', '{"choice":0}', data, JSON.stringify({choice:0,tracks:[{cut:'Original',data}]}),
+    JSON.stringify({choice:1,tracks:[{cut:'Gravity',data},{cut:'Relay',data}]}), JSON.stringify({choice:-1,tracks:[{cut:'Relay',data},{cut:'Ignition',data}]})]
+  for (const value of older) {
     values.set('ensemble.launch.mp3',value)
-    c.same('invalid playlist falls back to local artwork '+value,readTracks(store),bundled())
+    values.set('ensemble.launch.next','0')
+    const played = Array.from({length:6}, () => nextTrack(store))
+    c.same('an older saved choice no longer pins or replaces anything: '+value.slice(0,40), played, [...remixes,...remixes.slice(0,2)].map(cut=>({cut})))
+    c.check('and it is removed from the profile: '+value.slice(0,40), !values.has('ensemble.launch.mp3'))
   }
   c.same('storage failure still plays a scene', nextTrack({...store,getItem:()=>{throw Error('Unavailable')}}),{cut:'Ignition'})
+
+  // Nothing to change it with: no scene picker or MP3 import in Settings or anywhere in the window.
+  const renderer = path.join(process.cwd(),'src','renderer','src')
+  const settings = fs.readFileSync(path.join(renderer,'components','Dialogs.tsx'),'utf8')
+  c.check('Settings has no launch scene picker', !/LaunchTrack|Launch scene|Choose MP3s/.test(settings))
+  const windowCode = (fs.readdirSync(renderer,{recursive:true}) as string[]).filter(f=>/[.]tsx?$/.test(f)).map(f=>fs.readFileSync(path.join(renderer,f),'utf8')).join('\n')
+  c.check('no code reads a saved soundtrack or imports one', !/importTracks|readTracks|saveTracks|audio\/mpeg;base64/.test(windowCode))
 
   // The app itself: one sound per scene, and the retired score is not in it.
   const source = path.join(process.cwd(),'src')
