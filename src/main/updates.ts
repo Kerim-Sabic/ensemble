@@ -22,10 +22,10 @@ export interface UpdateRoom { drive: string; free: number; needed: number }
 /**
  * Free space the Windows update needs on a drive. The installer's archive is about the installer's size and unpacks
  * in %TEMP% to about 3.6 times that before it is copied into place (7.0.0: 380 MB to 1.38 GB), so five times the
- * installer plus 512 MB stays above the installer's own check (build/setup-room.nsh). On 15 Dec 2026 a silent update
+ * installer plus 300 MB stays just above the installer's own check (build/setup-room.nsh). On 15 Dec 2026 a silent update
  * on a nearly full drive left Ensemble.exe without its V8 startup snapshot, unable to start: never begin one short.
  */
-export const UPDATE_ROOM = { factor: 5, extra: 512 * 1024 * 1024 }
+export const UPDATE_ROOM = { factor: 5, extra: 300 * 1024 * 1024 }
 
 /** The first drive (each counted once) with less free space than the update needs, or null. */
 export function roomShort(installerBytes: number, drives: { drive: string; free: number }[]): UpdateRoom | null {

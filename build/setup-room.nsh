@@ -8,8 +8,8 @@
 # "FATAL:gin\v8_initializer.cc:664 Error loading V8 startup snapshot file" until the installer was run again.
 #
 # Two guards:
-#  1. ensembleRoomCheck, before anything of the installed version is touched (inserted first in
-#     customCheckAppRunning): enough free space for the update, or stop with the installed version as it was,
+#  1. ensembleRoomCheck, before anything of the installed version is touched (inserted in customCheckAppRunning,
+#     right after the old app has exited): enough free space for the update, or stop with the installed version as it was,
 #     say why, and on "Restart now" open it again.
 #  2. customFiles_x64, right after the files are copied: the files Electron cannot start without, and the last
 #     file of the archive, are there and not empty. If not, the temporary copy is deleted (which frees its space)
