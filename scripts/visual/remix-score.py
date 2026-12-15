@@ -1,12 +1,17 @@
-"""Build the four original scores locally with NumPy, SciPy and FFmpeg. No samples.
-Run from the repository root. The edit sheet is also the percussion grid.
+"""Build four stand-in scores locally with NumPy, SciPy and FFmpeg. No samples.
+Run from the repository root with the folder to write into. The edit sheet is also the percussion grid.
+The app does not play these. Its four sounds are the approved cuts next to remix.ts, and this never writes there.
 """
 from pathlib import Path
 import re
+import sys
 import launch_instruments as inst
 from launch_instruments import np, clock, layer, env, wave, air, chime, brass, pitch, drum, rush, slam, write
 
 folder = Path('src/renderer/src/components/ultra')
+dest = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+if not dest or dest.resolve() == folder.resolve():
+    raise SystemExit('Give a folder for the stand-ins that is not the app. The app plays the approved cuts.')
 score = (folder/'remix.ts').read_text(encoding='utf8')
 
 def glide(start, key, duration, level):
@@ -81,7 +86,7 @@ def build(name, key, drop, progression, melody, accents, color):
     slam(drop/60,pitch(key),.52)
     for i, note in enumerate([24,31,38]):
         chime(10.98+.134*i,pitch(key+note),.14,.39*(i-1))
-    write(str(folder/(name.lower()+'.mp3')))
+    write(str(dest/(name.lower()+'.mp3')))
 
 build('Ignition',33,282,[0,-5,-2,0,-5,-2,0,-5,0],
       [1,8,16,8,13,None,11,8,1,13,8,1,6,None,8,11],[0,3,4,7],1.8)
