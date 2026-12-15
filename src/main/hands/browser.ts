@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ScreenInput } from '@shared/types'
 import type { BrowserFactory, BrowserHooks, BrowserSurface, PagePoint, PageSnapshot, Picture } from './types'
+import { withScheme } from './address'
 import { ACCEPT_JS, DIALOGS_JS, FOCUSED_JS, SNAPSHOT_JS, TEXT_JS, findJs, focusJs, locateJs, scriptClickJs, selectJs } from './page-script'
 
 const WIDTH = 1280
@@ -329,7 +330,7 @@ export class ElectronBrowser implements BrowserSurface {
     let url = input.trim()
     if (!url) throw new Error('Give an address to open.')
     if (/^[a-zA-Z]:[\\/]/.test(url)) url = `file:///${url.replace(/\\/g, '/')}`
-    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = /^(localhost|127\.|\[::1\]|\d+\.\d+\.\d+\.\d+)/i.test(url) ? `http://${url}` : `https://${url}`
+    url = withScheme(url)
     if (!/^(https?|file):/i.test(url) && url !== 'about:blank') throw new Error('Only web addresses and local files can be opened.')
     const loading = this.wc.loadURL(url).then(
       () => null,

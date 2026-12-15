@@ -87,6 +87,7 @@ import resetschecks from './resets'
 import cortexresort from './cortexresort'
 import cortexmcp from './cortexmcp'
 import spend from './spend'
+import brave from './brave'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -176,4 +177,5 @@ export const CHECKS: [string, Checks][] = [
 
   ['Cortex in Claude Code: the MCP server over stdio, its search, the lease, connect', cortexmcp],
   ['spend: what everything cost, at list prices (prices, sums, earlier history, CSV)', spend],
+  ['your own browser: the Ensemble extension, its protocol and the bridge door', brave],
 ]
