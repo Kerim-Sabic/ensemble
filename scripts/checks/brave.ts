@@ -250,7 +250,7 @@ export default async function brave(c: Ctx): Promise<void> {
   const back = new FakeExtension(port)
   await back.connect()
   const bh = (await back.next('hello')) as { nonce: string }
-  back.send({ t: 'auth', v: 1, nonce: mine, proof: proof(paired!.secret, 'ext', bh.nonce, mine), ext: '1.0.0', browser: 'Brave 158' })
+  back.send({ t: 'auth', v: 1, nonce: mine, proof: proof(paired!.secret, 'ext', bh.nonce, mine), ext: '0.9.0', browser: 'Brave 158' })
   const ok = (await back.next('ok')) as { proof: string } | null
   check('the paired browser is let back in, and the bridge proves the secret too', !!ok && ok.proof === proof(paired!.secret, 'srv', mine, bh.nonce))
   const impostor = new FakeExtension(port)
@@ -261,10 +261,9 @@ export default async function brave(c: Ctx): Promise<void> {
   impostor.close()
   check('and the real browser stays connected', bridge.status().state === 'connected')
 
-  // The paired browser came back on 1.0.0. A newer package must refresh it before use.
-  check('the previous extension version is marked for reload', !!bridge.status().outdated)
-  const requests = await Promise.all([back.next('req'), back.next('req'), back.next('req')])
-  same('the bridge requests one extension reload', requests.filter((r) => r?.m === 'reload').length, 1)
+  check('a different worker version is marked for manual reload', !!bridge.status().outdated)
+  const requests = await Promise.all([back.next('req'), back.next('req'), back.next('req', 200)])
+  same('reconnecting never forces the browser to reload an unpacked extension', requests.flatMap((r) => r ? [r.m] : []).sort(), ['info', 'tabs.list'])
 
   bridge.unpair()
   same('disconnecting tells the browser, which forgets the secret', ((await back.next('denied')) as { why?: string } | null)?.why, 'unknown')

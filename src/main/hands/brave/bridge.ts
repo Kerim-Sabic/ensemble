@@ -109,7 +109,6 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
   const tabListeners = new Map<number, Set<(ev: TabEvent) => void>>()
   const statusListeners = new Set<(s: BraveStatus) => void>()
   let bundled: string | null = null
-  let reloadAsked = false
 
   const status = (): BraveStatus => ({
     state: !server ? 'off' : ready ? 'connected' : saved.secret ? 'paired' : 'waiting',
@@ -278,11 +277,8 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
           void call<BraveTabInfo[]>('tabs.list', undefined, 8000).then((list) => {
             if (who === peer) onEvent({ t: 'ev', e: 'tabs', tabs: list })
           }, () => undefined)
-          // An older copy of the extension: the files on disk are new already, so it only has to reload them.
-          if (bundled && saved.ext && saved.ext !== bundled && !reloadAsked) {
-            reloadAsked = true
-            void call('reload', undefined, 5000).catch(() => undefined)
-          }
+          // A forced runtime.reload() can disable an unpacked extension. The app refreshes the
+          // files at start. For a different worker version keep the tool off until a manual reload.
           return
         }
         if (peer !== who) return

@@ -5,6 +5,7 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 ## 6.5.1 (2026-12-15)
 
 - **Know what you’re allowing.** Browser approval buttons now distinguish access to a chat from permission to act on a site. The extension and Settings explain what happens when you press Stop. Tabs stay open, temporary approvals clear and Ask first prompts again after Resume. Always and Full access still skip those prompts.
+- **Keep your browser connected through updates.** Opening the toolbar popup picks up the new wording without a forced extension reload. If an update changes the extension worker, Settings tells you when to reload it yourself.
 - **See which tabs agents opened.** Settings counts the tabs agents opened, including ones left open after Stop. The browser tests now track the exact tab through closure and check that declining a site after Resume leaves the page untouched.
 
 ## 6.5.0 (2026-12-15)

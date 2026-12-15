@@ -646,7 +646,7 @@ async function runTarget(t) {
     check('an agent closes a tab it opened, and is told it has no current tab', /Closed the tab/.test(closed.text) && /no current tab/.test(closed.text) && !!(await until(async () => !(await bridge.tabs()).some((x) => x.id === agentTab), 5000)), closed.text)
     check('the browser removed exactly that target and kept the personal tab', !!beforeClose && !!myTab && !!(await until(async () => {
       const { targetInfos } = await cdp('Target.getTargets')
-      return !targetInfos.some((x) => x.targetId === beforeClose.targetId) && targetInfos.some((x) => x.targetId === myTab.targetId)
+      return !targetInfos.some((x) => x.targetId === beforeClose.targetId) && targetInfos.some((x) => x.targetId === myTab.targetId && x.url === `${otherBase}/second`)
     }, 5000)))
     const none = await use(lead, { action: 'read' })
     check('with no current tab, an agent is pointed to new_tab and switch_tab', /no current tab/.test(none.text) && /new_tab/.test(none.text), none.text)

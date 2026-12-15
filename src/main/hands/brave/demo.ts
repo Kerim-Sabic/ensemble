@@ -419,7 +419,7 @@ export function createDemoBrave(opts: DemoBraveOptions = {}): DemoBrave {
   const status = (): BraveStatus => ({
     state,
     port: 47118,
-    ...(state === 'connected' ? { browser: 'Brave 158', extensionVersion: '1.0.1' } : {}),
+    ...(state === 'connected' ? { browser: 'Brave 158', extensionVersion: '1.0.0' } : {}),
     tabs: state === 'connected' ? tabs.size : 0,
     agentTabs: state === 'connected' ? [...tabs.values()].filter((t) => t.ours).length : 0,
     folder,
