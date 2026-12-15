@@ -109,7 +109,7 @@ export default async function updates(c: Ctx): Promise<void> {
   }
   // Restart without room (7.0.0, 15 Dec 2026: a silent update on a nearly full drive left an app that could not start).
   const GB = 1024 ** 3
-  c.same('updater room: five times the installer plus 512 MB', roomShort(380e6, [{ drive: 'C:\\', free: 2 * GB }]),
+  c.same('updater room: five times the installer plus 300 MB', roomShort(380e6, [{ drive: 'C:\\', free: 2 * GB }]),
     { drive: 'C:\\', free: 2 * GB, needed: 380e6 * UPDATE_ROOM.factor + UPDATE_ROOM.extra })
   c.same('updater room: enough room on every drive', roomShort(380e6, [{ drive: 'C:\\', free: 3 * GB }, { drive: 'D:\\', free: 3 * GB }]), null)
   c.same('updater room: one drive is counted once, the short one is named', [roomShort(380e6, [{ drive: 'C:\\', free: 9 * GB }, { drive: 'c:\\', free: 0 }])?.drive, roomShort(380e6, [{ drive: 'C:\\', free: 9 * GB }, { drive: 'E:\\', free: GB }])?.drive], [undefined, 'E:\\'])

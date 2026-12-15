@@ -23,24 +23,32 @@ const plugins = path.join(cache, 'nsis/nsis-resources-3.4.1/plugins/x86-unicode'
 const sevenZip = fs.readdirSync(path.join(cache, '7zip@1.0.0')).map(d => path.join(cache, '7zip@1.0.0', d, 'bin/7za.exe')).find(f => fs.existsSync(f))
 assert(sevenZip, 'the builder caches 7za.exe under electron-builder/Cache/7zip@1.0.0')
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'Ensemble room test '))
+fs.mkdirSync(path.join(temp, 'res-none'))
+const { record } = require(path.join(root, 'scripts', 'after-pack.cjs'))
 let passed = 0
 const ok = (what) => { passed++; console.log('OK  ' + what) }
 
 const flags = new NsisScriptGenerator()
 flags.flags(['updated', 'force-run'])
-const head = (defines) => [
+const head = (defines, resources = path.join(temp, 'res-none')) => [
   'Unicode true', 'RequestExecutionLevel user', 'SilentInstall silent', 'AutoCloseWindow true',
   '!addincludedir "' + templates + '\\include"',
   '!addplugindir /x86-unicode "' + plugins + '"',
   '!include LogicLib.nsh', '!include x64.nsh', '!include StdUtils.nsh', '!include UAC.nsh',
   flags.build(), '!define ONE_CLICK', '!define ENSEMBLE_ROOM_TEST',
-  '!define BUILD_RESOURCES_DIR "' + path.join(root, 'build') + '"',
+  // Never the repository's build folder: a local build may have left an app-files.nsh there.
+  '!define BUILD_RESOURCES_DIR "' + resources + '"', '!define VERSION "harness"',
   ...defines,
 ]
 function compile(name, lines) {
   fs.writeFileSync(path.join(temp, name + '.nsi'), [...lines, 'Name "' + name + '"', 'OutFile "' + name + '.exe"'].join('\n'))
   // -WX as the real build does: an unused variable or a bad jump fails here, not in the release.
-  execFileSync(compiler, ['/V2', '-WX', name + '.nsi'], { cwd: temp, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] })
+  try {
+    execFileSync(compiler, ['/V2', '-WX', name + '.nsi'], { cwd: temp, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  } catch (e) {
+    throw new Error(`makensis failed on ${name}:
+${e.stdout || ''}${e.stderr || ''}`)
+  }
 }
 function run(name, args) {
   for (const f of ['told.txt', 'observed.txt', 'went-on.txt']) fs.rmSync(path.join(temp, f), { force: true })
@@ -115,7 +123,7 @@ try {
 
   // ── 2. Every file in place after copying ──
   const pack = path.join(temp, 'pack')
-  const files = { 'Ensemble.exe': 1100000, 'icudtl.dat': 1100000, 'resources/app.asar': 1100000, 'resources.pak': 1100000, 'snapshot_blob.bin': 120000, 'v8_context_snapshot.bin': 120000, 'vk_swiftshader.dll': 50000, 'vulkan-1.dll': 120000 }
+  const files = { 'Ensemble.exe': 1100000, 'ffmpeg.dll': 300000, 'icudtl.dat': 1100000, 'locales/en-US.pak': 2000, 'locales/empty.pak': 0, 'resources/app.asar': 1100000, 'resources.pak': 1100000, 'snapshot_blob.bin': 120000, 'v8_context_snapshot.bin': 120000, 'vk_swiftshader.dll': 50000, 'vulkan-1.dll': 120000 }
   for (const [f, size] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(pack, f)), { recursive: true })
     fs.writeFileSync(path.join(pack, f), crypto.randomBytes(size))
@@ -126,9 +134,20 @@ try {
   }
   archive('whole.7z')
   archive('broken.7z', ['v8_context_snapshot.bin'])
-  const filesCase = (name, sevenZ) =>
+  // The build hook's record of this "app", as a real Windows build writes it next to setup-room.nsh.
+  const bytes = Object.values(files).reduce((a, b) => a + b, 0)
+  const written = record(pack, 'harness')
+  assert(written.includes('!define ENSEMBLE_APP_FILES 11') && written.includes(`!define ENSEMBLE_APP_KB ${Math.floor(bytes / 1024)}`) && written.includes('!define ENSEMBLE_APP_VERSION "harness"'), written)
+  ok('the build hook records every file and their total size, with the version')
+  const res = path.join(temp, 'res')
+  fs.mkdirSync(res)
+  fs.writeFileSync(path.join(res, 'app-files.nsh'), written)
+  const stale = path.join(temp, 'res-stale')
+  fs.mkdirSync(stale)
+  fs.writeFileSync(path.join(stale, 'app-files.nsh'), '!define ENSEMBLE_APP_VERSION "6.9.9"\r\n!define ENSEMBLE_APP_FILES 999\r\n!define ENSEMBLE_APP_KB 999999\r\n')
+  const filesCase = (name, sevenZ, resources = res) =>
     compile(name, [
-      ...head(['!define APP_EXECUTABLE_FILENAME "Ensemble.exe"']),
+      ...head(['!define APP_EXECUTABLE_FILENAME "Ensemble.exe"'], resources),
       '!include "' + path.join(root, 'build', 'setup-room.nsh') + '"',
       'Var packageArch',
       'Section', ' StrCpy $INSTDIR "$EXEDIR\\app"', ' InitPluginsDir', ' StrCpy $packageArch "64"',
@@ -142,6 +161,8 @@ try {
     ])
   filesCase('files-repair', 'whole.7z')
   filesCase('files-broken', 'broken.7z')
+  filesCase('files-stale', 'whole.7z', stale)
+  filesCase('files-unrecorded', 'whole.7z', path.join(temp, 'res-none'))
   const app = path.join(temp, 'app')
   const lay = (except = {}) => {
     fs.rmSync(app, { recursive: true, force: true })
@@ -150,7 +171,8 @@ try {
       fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true })
       fs.copyFileSync(path.join(pack, f), path.join(app, f))
       if (except[f] === 'empty') fs.truncateSync(path.join(app, f), 0)
-      void size
+      if (except[f] === 'short') fs.truncateSync(path.join(app, f), Math.floor(size * 0.95))
+      if (except[f] === 'blocked') { fs.rmSync(path.join(app, f)); fs.mkdirSync(path.join(app, f)); fs.writeFileSync(path.join(app, f, 'held'), 'x') }
     }
   }
   const same = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(app, f))).digest('hex') === crypto.createHash('sha256').update(fs.readFileSync(path.join(pack, f))).digest('hex')
@@ -173,6 +195,33 @@ try {
   r = run('files-repair', ['--updated', '/S', '--force-run'])
   assert(r.code === 0 && same('v8_context_snapshot.bin'), 'an empty startup snapshot is replaced')
   ok('an empty startup snapshot is replaced')
+
+  // investors' review: Nsis7z skips a file it cannot write and goes on, and a file cut short keeps its name.
+  lay({ 'ffmpeg.dll': 'missing' })
+  r = run('files-repair', ['--updated', '/S', '--force-run'])
+  assert(r.code === 0 && r.told === '' && same('ffmpeg.dll'), `a missing file in the middle (the last file present) is found by the count and restored: ${r.told}`)
+  lay({ 'locales/en-US.pak': 'missing' })
+  r = run('files-repair', ['--updated', '/S', '--force-run'])
+  assert(r.code === 0 && same('locales/en-US.pak'), 'a missing 2 KB file in a subfolder is found and restored')
+  lay({ 'locales/empty.pak': 'missing' })
+  r = run('files-repair', ['--updated', '/S', '--force-run'])
+  assert(r.code === 0 && fs.existsSync(path.join(app, 'locales/empty.pak')), 'a missing empty file (no bytes lost) is found by the count and restored')
+  lay({ 'Ensemble.exe': 'short' })
+  r = run('files-repair', ['--updated', '/S', '--force-run'])
+  assert(r.code === 0 && same('Ensemble.exe'), 'Ensemble.exe cut short, still above its minimum size, is found by the total size and restored')
+  ok('every file counts: a missing file in the middle or in a subfolder, and a file cut short, are found and restored')
+
+  lay({ 'ffmpeg.dll': 'blocked' })
+  r = run('files-repair', ['--updated', '/S', '--force-run'])
+  assert.equal(r.code, 3, `a file the unpacker cannot write even in place stops the install: ${r.told}`)
+  assert(!r.wentOn && /could not finish installing: some of its files are incomplete, usually because the disk is full/.test(r.told), r.told)
+  ok('a file that cannot be written even in place (a folder holds its name, as in the review): stops and says so, does not go on')
+
+  lay()
+  assert(run('files-stale', ['--updated', '/S', '--force-run']).code === 0, 'a record for another version is ignored')
+  lay({ 'ffmpeg.dll': 'missing' })
+  assert(run('files-unrecorded', ['--updated', '/S', '--force-run']).code === 0, 'without a record the named files still decide')
+  ok('a record left from another version is ignored; a build without one falls back to the named files')
 
   lay({ 'v8_context_snapshot.bin': 'missing' })
   r = run('files-broken', ['--updated', '/S', '--force-run'])
