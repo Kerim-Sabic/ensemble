@@ -2,6 +2,12 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.3 (2026-12-15)
+
+- **Speech to text is far more accurate.** On a computer with a capable graphics card, voice now uses a much larger speech model (Whisper large-v3-turbo) on the graphics card. On our test recordings it wrote 98 of 100 product names right (75 before), misheard about half as many words of accented English, and Bosnian went from 81% of words wrong to 19%. It is faster too: about 1.6 seconds for 10 seconds of speech. The first use downloads it once (about 1.6 GB) and asks before it does. You can keep the small model instead (Settings, Voice, Speech model). Computers without such a card keep the small model.
+- **"English or Bosnian (detected)".** A new voice language that tells the two apart from the speech itself.
+- **Fewer words made up from noise.** Silence, typing and breathing around what you say no longer turn into text, and long dictation is read in pieces split at your pauses.
+
 ## 7.0.2 (2026-12-15)
 
 - **Restart now shows the update while it installs, then opens Ensemble again.** Before, Ensemble closed and the update installed silently for a few minutes, so it looked as if it had quit. Now the installer window shows its progress and Ensemble opens again on its own when it's done. This already applies to this update.

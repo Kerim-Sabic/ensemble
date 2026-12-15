@@ -58,7 +58,7 @@
   "wait": 300
  },
  {
-  "js": "window.__voiceDevice('wasm'); return 'now the small model on the processor'",
+  "js": "window.__voiceDevice('auto'); return 'back to the best model this computer can run'",
   "wait": 100
  },
  {
@@ -91,17 +91,17 @@
   "shot": "canvas-voice-dark-arrived.png"
  },
  {
-  "js": "localStorage.removeItem('ensemble.voice.ready'); [...document.querySelectorAll('button')].find(b => /^Speak instead of typing/.test(b.getAttribute('aria-label') || '')).click(); await new Promise(r => setTimeout(r, 300)); return 'asking (dark)'",
+  "js": "window.__readyKey = localStorage.getItem('ensemble.voice.ready'); localStorage.removeItem('ensemble.voice.ready'); [...document.querySelectorAll('button')].find(b => /^Speak instead of typing/.test(b.getAttribute('aria-label') || '')).click(); await new Promise(r => setTimeout(r, 300)); return 'asking (dark)'",
   "wait": 300,
   "shot": "canvas-voice-dark-asking.png"
  },
  {
-  "js": "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await new Promise(r => setTimeout(r, 150)); localStorage.setItem('ensemble.voice.ready', '1');\nconst box = document.querySelector('textarea'); const before = box.value;\nconst real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);\nnavigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotAllowedError'));\n[...document.querySelectorAll('button')].find(b => /^Speak instead of typing/.test(b.getAttribute('aria-label') || '')).click(); await new Promise(r => setTimeout(r, 600));\nnavigator.mediaDevices.getUserMedia = real;\nconst t = window.__ensemble.getState().toasts; const last = t[t.length - 1];\nreturn 'FAIL blocked: said ' + JSON.stringify(last && last.text) + ' | box unchanged: ' + (box.value === before)",
+  "js": "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await new Promise(r => setTimeout(r, 150)); localStorage.setItem('ensemble.voice.ready', window.__readyKey || '1');\nconst box = document.querySelector('textarea'); const before = box.value;\nconst real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);\nnavigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotAllowedError'));\n[...document.querySelectorAll('button')].find(b => /^Speak instead of typing/.test(b.getAttribute('aria-label') || '')).click(); await new Promise(r => setTimeout(r, 600));\nnavigator.mediaDevices.getUserMedia = real;\nconst t = window.__ensemble.getState().toasts; const last = t[t.length - 1];\nreturn 'FAIL blocked: said ' + JSON.stringify(last && last.text) + ' | box unchanged: ' + (box.value === before)",
   "wait": 300,
   "shot": "canvas-voice-dark-fail-blocked.png"
  },
  {
-  "js": "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await new Promise(r => setTimeout(r, 150)); localStorage.setItem('ensemble.voice.ready', '1');\nconst box = document.querySelector('textarea'); const before = box.value;\nconst real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);\nnavigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotFoundError'));\n[...document.querySelectorAll('button')].find(b => /^Speak instead of typing/.test(b.getAttribute('aria-label') || '')).click(); await new Promise(r => setTimeout(r, 600));\nnavigator.mediaDevices.getUserMedia = real;\nconst t = window.__ensemble.getState().toasts; const last = t[t.length - 1];\nreturn 'FAIL missing: said ' + JSON.stringify(last && last.text) + ' | box unchanged: ' + (box.value === before)",
+  "js": "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await new Promise(r => setTimeout(r, 150)); localStorage.setItem('ensemble.voice.ready', window.__readyKey || '1');\nconst box = document.querySelector('textarea'); const before = box.value;\nconst real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);\nnavigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotFoundError'));\n[...document.querySelectorAll('button')].find(b => /^Speak instead of typing/.test(b.getAttribute('aria-label') || '')).click(); await new Promise(r => setTimeout(r, 600));\nnavigator.mediaDevices.getUserMedia = real;\nconst t = window.__ensemble.getState().toasts; const last = t[t.length - 1];\nreturn 'FAIL missing: said ' + JSON.stringify(last && last.text) + ' | box unchanged: ' + (box.value === before)",
   "wait": 300,
   "shot": "canvas-voice-dark-fail-missing.png"
  }
