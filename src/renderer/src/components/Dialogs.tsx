@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Command } from 'cmdk'
+import { LaunchTrack } from './ultra/LaunchScene'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { Activity, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
@@ -432,6 +433,19 @@ export function SettingsDialog() {
               ]}
             />
           </SRow>
+          <SRow label="Go crazy animation" hint="Play the launch when you send a Go crazy message. Respects reduced motion.">
+            <Toggle checked={settings.launchAnimation !== false} onChange={(launchAnimation) => set({ launchAnimation })} label="Go crazy animation" />
+          </SRow>
+          {settings.launchAnimation !== false && (
+            <SRow label="Launch sound" hint="Play sound effects during the Go crazy animation.">
+              <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Launch sound" />
+            </SRow>
+          )}
+          {settings.launchAnimation !== false && settings.launchSound !== false && (
+            <SRow label="Launch soundtrack" hint="Use your own MP3 on this device. Up to 12 seconds and 512 KB.">
+              <LaunchTrack />
+            </SRow>
+          )}
           <SRow label="Default folder" hint={settings.defaultCwd ? tildify(settings.defaultCwd, env.home) : 'New chats start in the folder you used last.'}>
             {settings.defaultCwd && (
               <Button size="sm" variant="ghost" onClick={() => set({ defaultCwd: null })}>
@@ -615,7 +629,7 @@ export function SettingsDialog() {
           </SRow>
           <SRow
             label="Let the team use your browser"
-            hint="Your own Brave, through the Ensemble extension. Ask first: agents ask in each chat, and again before acting on a site they have not used. Always: they go ahead."
+            hint="Use Brave or Chrome through the Ensemble extension. Ask first checks each chat and site. Always and Full access skip those questions."
             keywords="brave chrome extension your browser tabs pair pairing code"
           >
             <Segmented<Settings['yourBrowser']>

@@ -31,6 +31,7 @@ import { Onboarding } from './components/Onboarding'
 import { Viewer } from './components/Viewer'
 import { rendered } from '@/lib/perf'
 import { goNeedsMe, goStep } from '@/lib/goto'
+import { LaunchScene } from './components/ultra/LaunchScene'
 
 export function App() {
   rendered('App')
@@ -154,6 +155,7 @@ export function App() {
               {effectiveView === 'now' && <NowView />}
               {effectiveView === 'inbox' && <InboxView />}
             </div>
+            {effectiveView === 'chat' && <LaunchScene />}
           </main>
         </div>
       </div>

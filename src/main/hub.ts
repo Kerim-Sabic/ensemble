@@ -912,6 +912,7 @@ export class Hub implements SessionHost {
     const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'smartModels', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
     // The person's own browser: only switching it off or back on changes the tools ("ask" and "on" hold the same one).
     const yours = (this.settings.yourBrowser === 'off') !== (before.yourBrowser === 'off')
+    if (yours || (before.yourBrowser === 'on' && this.settings.yourBrowser === 'ask')) this.hands.revokeBrowser()
     if (leadChanged || retool || yours) for (const s of this.sessions.values()) s.recycle()
     return this.settings
   }
@@ -2763,6 +2764,8 @@ ${task.brief}`.slice(0, 3000)
       this.emit({ type: 'toast', level: 'info', text: GOCRAZY_NEEDS_ULTRA })
       return
     }
+    // Only an explicit send gets a launch. Goal follow-ups can inherit the mode.
+    const launch = mode === 'gocrazy' && !control && !chat.watchId
     // While Ultra is on, a message sent with no other way of working goes in Ultra.
     if (!mode && chat.ultra && !loopIn) mode = 'ultra'
     // A goal that runs in Ultra or Go crazy keeps that way of working for what is said while it is open, unless another was chosen.
@@ -2906,6 +2909,7 @@ ${task.brief}`.slice(0, 3000)
       itemIds: [...pre.itemIds, item.id],
       parts: leadIn ? [{ text: leadIn, itemIds: pre.itemIds }, { text: body, itemIds: [item.id], user: true, images }] : undefined,
     })
+    if (launch && toLead && this.settings.launchAnimation !== false) this.emit({ type: 'crazy-launch', chatId: chat.id })
 
     this.nameChat(chat, text)
     this.touch(chat, text)

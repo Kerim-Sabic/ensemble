@@ -94,6 +94,7 @@ Use **Direct** in the message menu or type `/direct` before a request for full-d
 
 - **Max** lets the lead organize a team for harder work. Press **Alt+U** to pin it for the chat. The lead can keep tightly connected work together, hand independent pieces to specialists and check what comes back.
 - **Go crazy** is available with Max pinned. Start a message with `/gocrazy` to let the lead organize larger groups of builders, critics and judges. Available accounts, allowance and computer resources limit the size of the team. A goal set with Go crazy keeps that setting for every round.
+- **The [launch animation](media/go-crazy.mp4)** plays over chat for 12 seconds while the request runs. The pilots are artwork. See **Team** for the actual roster. Click anywhere in the scene or press **Esc** to skip it. Switch off **Settings → General → Go crazy animation** to hide it permanently, or turn off **Launch sound** to keep only the visuals. Under **Launch soundtrack**, choose a local MP3 up to 12 seconds and 512 KB. **Use original** restores the bundled score. Reduced motion skips it automatically.
 - **Deep teams.** A builder can ask for a separate test or review. An empty, partial or blocked report stops dependent tasks and sends the issue back to the assigning agent. A task stays open until its helpers have reported.
 
 <picture>
@@ -211,19 +212,19 @@ After a minute without new output the bar can show **No update for …**. Long r
 
 Each approval covers one request, expires after four minutes and must be given on this computer, even in Full access. These controls apply to the built-in social connections. A separately configured command, browser session or third-party connector has its own permissions.
 
-## Use your own Brave
+## Use your own Brave or Chrome
 
-Agents can work in your own Brave, with the sites you are already signed in to: open tabs, read pages, click and type. It goes through the Ensemble extension, which only talks to the Ensemble app on this computer. Other Chromium browsers (Chrome, Edge) work the same way.
+Agents can open tabs, read pages, click and type using the sites you are already signed in to. Choose one profile at a time. Use a dedicated browser profile if only some of your tabs and accounts should be available. The built-in browser stays separate.
 
 **Set it up once** (Settings → Browser and computer → **Your browser**):
 
 1. Click **Show the folder**. Ensemble keeps the extension there.
-2. In Brave, open `brave://extensions` (Ensemble cannot open it for you; use the Copy button), turn on **Developer mode** at the top right, click **Load unpacked** and pick that folder.
-3. Click **Get a pairing code**, then click the Ensemble icon in Brave's toolbar (or the puzzle piece, then Ensemble) and type the code. A code works once and lasts 10 minutes.
+2. Choose **Brave** or **Chrome**. Copy the address shown and open it in that browser (`brave://extensions` or `chrome://extensions`). Turn on **Developer mode**, click **Load unpacked** and pick the extension folder. Your organization may restrict loading extensions.
+3. Click **Get a pairing code**. Open the Ensemble extension in the browser toolbar, then paste the code. A code works once and lasts 10 minutes.
 
-Brave connects by itself whenever it is open. The card shows the browser, how many tabs are open and how many agents are using.
+The browser reconnects when opened. For a first run, try “Open a new tab in my browser, go to example.com, read the heading and close the tab you just opened.” The extension can see tab titles and addresses. The active model can receive page content and screenshots. Keep sensitive tabs closed.
 
-**Choose how much agents may do** with **Let the team use your browser**: **Off**, **Ask first** (the default: agents ask in each chat, and again before acting on a site they have not used) or **Always**.
+**Let the team use your browser** defaults to **Ask first**. A chat asks before first access and again before acting on a new site. Chat approval allows reading pages across tabs. **Always** and chats with **Full access** skip these questions. **Off** disables the tool in all chats.
 
 **What agents can and cannot do.** They open their own tabs in a tab group called **Ensemble**, read pages, click, type and take pictures of a page. They never type into password boxes. The extension only passes on a short list of page actions; the browser's cookie, storage and network controls are not on it. An agent sees what is on the pages it works in, as you would. While an agent works in a tab, the tab shows a soft glow and a small label with the agent's name, what it is doing and a **Stop** button.
 

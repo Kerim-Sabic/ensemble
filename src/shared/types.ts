@@ -176,6 +176,8 @@ export interface Settings {
   /** Even at Full access, ask before the Operator spends money or sends messages in the person's name. Both off unless turned on. */
   fullAccessAsk?: import('./fullaccess').FullAccessAsk
   sidebarCollapsed: boolean
+  launchAnimation?: boolean
+  launchSound?: boolean
   /** The Team list in the sidebar is folded to one row of lights. */
   teamCollapsed?: boolean
   /** Offer a likely next message after each reply. */
@@ -1134,6 +1136,7 @@ export type HubEvent =
   | { type: 'memory'; notes: MemoryNote[] }
   | { type: 'skills'; skills: import('./skills').SkillInfo[] }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
+  | { type: 'crazy-launch'; chatId: string }
   | { type: 'theme'; dark: boolean }
   | { type: 'focus-chat'; chatId: string; accountId?: string }
   | { type: 'screen'; screen: ScreenState }

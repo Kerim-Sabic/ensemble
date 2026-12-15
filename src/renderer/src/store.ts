@@ -385,6 +385,13 @@ export const useStore = create<State>((set, get) => {
         return { setup: { stage: ev.stage, pct: ev.pct, message: ev.message } }
       case 'connectors':
         return { connectorsTick: s.connectorsTick + 1 }
+      case 'crazy-launch':
+        // Presentation only. Never replay a launch from a transcript.
+        later.push(() => {
+          if (get().chatId === ev.chatId && !document.hidden)
+            window.dispatchEvent(new CustomEvent('ensemble-launch', { detail: ev.chatId }))
+        })
+        return null
       case 'toast':
         later.push(() => get().toast(ev.text, ev.level))
         return null

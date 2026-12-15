@@ -571,6 +571,7 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     const crazyFrom = Date.now()
     hub.send({ chatId: crazy.id, to: leadId, text: '/gocrazy design the landing page' })
     check('go crazy is accepted while Ultra is on', rows(crazy).some((i) => i.kind === 'user' && i.text === 'design the landing page'))
+    same('the explicit Go crazy request emits one launch cue for this chat', events.filter(e => e.type === 'crazy-launch' && e.chatId === crazy.id).length, 1)
     same('going crazy, the cap is what the machine carries (up to a safety stop of 200)', [SPAWN_CAP_GOCRAZY, hub.agentCap(crazy)], [200, Math.max(usual, Math.min(200, hub.machineCap(crazy)))])
     same('the depth rises to 8 while going crazy', [MAX_DEPTH_GOCRAZY, hub.maxDepth(crazy)], [8, 8])
     check('chat.crazy is on while going crazy, and the window hears it', crazy.crazy === true && events.some((e) => e.type === 'chat' && e.chat.id === crazy.id && e.chat.crazy === true))
