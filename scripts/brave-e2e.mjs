@@ -7,6 +7,7 @@
 // Browsers: Brave (installed) and Chrome for Testing (%LOCALAPPDATA%/ms-playwright/chromium-1255). A browser
 // that is missing is a failure, not a skip. The popup and the icons are the real ones in extension/: there are
 // no stand-ins. Output goes to out/test/brave-e2e/ (a log and a JSON file for each browser, and summary.json).
+// Set E2E_POPUP=1 to capture the extension in light and dark in the output folder.
 // Exit code 0 when every check of every browser passed.
 import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -359,6 +360,8 @@ async function runTarget(t) {
     const before = await bridge.tabs()
     check('lists the open tabs', Array.isArray(before) && before.length >= 1, JSON.stringify(before))
     const tab = await bridge.newTab(`${base}/form`)
+    const countIs = (n) => until(() => popup("document.getElementById('agent-tabs').textContent === " + JSON.stringify(String(n))), 3000)
+    check('an open agent tab counts before an agent attaches to it', !!(await countIs(1)), 'displayed ' + await popup("document.getElementById('agent-tabs').textContent"))
     const fresh = bridge.surface(tab.id, { frame() {}, changed() {}, closed() {} })
     check('a new tab with an address is ready to read when it is handed back', /Northwind order form/.test((await fresh.snapshot()).title))
     fresh.close()
@@ -438,6 +441,34 @@ async function runTarget(t) {
     }
     check("will not close the person's own tab", /only the tabs they opened/i.test(closeTheirs), closeTheirs)
 
+    // Test the real popup page against IDs in this disposable profile. Neither a
+    // group name nor the presence of a debugger is proof the agent opened a tab.
+    const activeInWindow = id => until(() => popup('chrome.tabs.get('+id+').then(tab=>tab.active)'), 3500)
+    const clickTab = (list,id) => popup(`document.querySelector('#${list} li[data-tab-id="${id}"] button')?.click();true`)
+    const capturePopup = async (screen) => {
+      if (!process.env.E2E_POPUP) return
+      for (const theme of ['light','dark']) {
+        await cdp('Emulation.setEmulatedMedia', { features:[{name:'prefers-color-scheme',value:theme}] }, popupSession)
+        await sleep(100)
+        const height = await popup('Math.ceil(document.body.getBoundingClientRect().height)')
+        const shot = await cdp('Page.captureScreenshot', {
+          format:'png', captureBeyondViewport:true, clip:{x:0, y:0, width:320, height, scale:2},
+        }, popupSession)
+        fs.writeFileSync(path.join(outDir, t.name+'-'+screen+'-'+theme+'.png'),Buffer.from(shot.data,'base64'))
+      }
+    }
+    const backgroundTab = await bridge.newTab(base+'/second?private=do-not-show')
+    check('the popup counts two tabs, including one with no attachment', !!(await countIs(2)))
+    await popup("document.getElementById('toggle-tabs')?.click();true")
+    check("the user's tabs stay out of the list", !!(await popup(`document.querySelectorAll('#owned-list li').length===2 && !document.querySelector('#owned-list li[data-tab-id="${theirs.id}"]')`)))
+    check('the tab list labels the site without the query string', !!(await popup("document.querySelector('#owned-list')?.innerText.includes('127.0.0.1') && !document.querySelector('#owned-list')?.innerText.includes('private=')")))
+    check('the popup leaves the active tab alone until clicked', !!(await activeInWindow(backgroundTab.id)))
+    await clickTab('owned-list',tab.id)
+    check('clicking a tab in the list selects the requested tab', !!(await activeInWindow(tab.id)))
+    await capturePopup('tabs')
+    await bridge.close(backgroundTab.id)
+    check('the list shrinks when one tab closes', !!(await countIs(1)))
+
     // Stop in the popup: nothing more can be done until Resume.
     await popup(`document.getElementById('stop').click();true`)
     await until(() => /Stop/.test(bridge.status().error || ''), 5000)
@@ -449,6 +480,15 @@ async function runTarget(t) {
     }
     check('Stop in the popup halts the agents at once', /pressed Stop/i.test(stoppedMsg), stoppedMsg)
     check('the popup shows the stopped state', (await until(() => popup('document.body.dataset.state === "stopped" && document.body.dataset.state'), 5000)) === 'stopped')
+    check('Stop leaves the tab open and in the popup count', !!(await countIs(1)), 'displayed ' + await popup("document.getElementById('agent-tabs').textContent"))
+    await capturePopup('stopped-tabs')
+    const personal = await popup(`chrome.tabs.get(${tab.id}).then(t=>chrome.tabs.create({windowId:t.windowId,active:true,url:'about:blank'})).then(t=>t.id)`)
+    check('a personal tab in the same window is not counted', Number.isInteger(personal) && !!(await activeInWindow(personal)) && !!(await countIs(1)))
+    await clickTab('owned-list',tab.id)
+    check('inspecting an agent tab while stopped does not Resume or restore access', !!(await activeInWindow(tab.id)) && /Stop/.test(bridge.status().error || '') && !toolOf(lead))
+    await popup("document.getElementById('toggle-tabs')?.click();true")
+    // Leave only the original personal about:blank for the target-identity check below.
+    await popup(`chrome.tabs.remove(${personal}).then(()=>true)`)
     const stopCopy = await popup('document.querySelector(".pane-stopped").innerText')
     check('the popup explains temporary approvals and the exceptions', /temporary approvals/.test(stopCopy) && /Ask first/.test(stopCopy) && /Always and Full access/.test(stopCopy), stopCopy)
     await popup(`document.getElementById('resume').click();true`)
@@ -482,6 +522,18 @@ async function runTarget(t) {
       })(),
     ])
     check('two agents in two tabs of one window work at the same time without mixing up', results[0] === 'Cy,Dee,Eve' && results[1] === 'Second page,Second page,Second page', JSON.stringify(results))
+    bridge.activity(tab.id,{agent:'Main',doing:'Checking the order details',color:'#eb6943'})
+    bridge.activity(tabB.id,{agent:'Studio',doing:'Reading the delivery options',color:'#7c5cff'})
+    check('each live agent has a tab button', !!(await until(()=>popup("document.querySelectorAll('#activity li button').length===2"),3000)))
+    await capturePopup('live')
+    await clickTab('activity',tabB.id)
+    check('the second agent takes you to the second tab', !!(await activeInWindow(tabB.id)))
+    await clickTab('activity',tab.id)
+    check('the first agent takes you back to its own tab', !!(await activeInWindow(tab.id)))
+    await popup(`window.followButton=document.querySelector('#activity li[data-tab-id="${tab.id}"] button');followButton?.focus();true`)
+    bridge.activity(tab.id,{agent:'Main',doing:'Checking the quantity',color:'#eb6943'})
+    check('a changing activity label keeps keyboard focus on the same tab', !!(await until(()=>popup("window.followButton?.textContent.includes('quantity') && document.activeElement === window.followButton"),3000)))
+    bridge.activity(tabB.id,null)
     other.close()
     await bridge.close(tabB.id)
 
@@ -512,6 +564,7 @@ async function runTarget(t) {
     check('closes its own tab', !!(await until(() => events2.includes('closed'), 5000)), events2.join(','))
     check('the popup stops saying an agent is working', !!(await until(async () => (await popup('document.body.dataset.working')) === 'no', 5000)))
 
+    check('the tab switcher disables when the last owned tab closes', !!(await countIs(0)) && !!(await popup("document.querySelector('#toggle-tabs')?.disabled && !document.querySelector('#owned-list li')")))
     // ═════════════ the agents' real tool: Hands.toolsFor(session) → your_browser ═════════════
     say('  — the agents\' your_browser tool —')
     const name = bridge.status().browser.replace(/\s+[\d.]+$/, '')

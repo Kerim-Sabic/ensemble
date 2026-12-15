@@ -36,7 +36,7 @@ const left = (at: number, now: number): string => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-function CopyButton({ text, label, compact }: { text: string; label: string; compact?: boolean }) {
+function CopyButton({ text, label, compact, caption = 'Copy' }: { text: string; label: string; compact?: boolean; caption?: string }) {
   const [done, setDone] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
@@ -45,7 +45,7 @@ function CopyButton({ text, label, compact }: { text: string; label: string; com
       setDone(true)
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(() => setDone(false), 1600)
-    })
+    }).catch(() => useStore.getState().toast('Could not copy. Select the text and copy it manually.', 'warn'))
   }
   if (compact) {
     // Inside a sentence: an icon only, so the line reads on.
@@ -61,15 +61,9 @@ function CopyButton({ text, label, compact }: { text: string; label: string; com
       size="sm"
       variant="ghost"
       aria-label={label}
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setDone(true)
-          if (timer.current) clearTimeout(timer.current)
-          timer.current = setTimeout(() => setDone(false), 1600)
-        })
-      }}
+      onClick={copy}
     >
-      {done ? <Check className="size-3.5 text-ok" strokeWidth={2.5} /> : <Copy className="size-3.5" />} {done ? 'Copied' : 'Copy'}
+      {done ? <Check className="size-3.5 text-ok" strokeWidth={2.5} /> : <Copy className="size-3.5" />} {done ? 'Copied' : caption}
     </Button>
   )
 }
@@ -173,14 +167,16 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
+    const before = useStore.getState().brave
     void api.braveStatus().then(
-      (s) => live && useStore.setState({ brave: s }),
+      (s) => live && useStore.getState().brave === before && useStore.setState({ brave: s }),
       (e) => live && setIssue(errorText(e)),
     )
     return () => {
       live = false
     }
   }, [])
+  const useMac = useStore((s) => s.env.platform === 'darwin')
   const [choice, choose] = useState<Browser>('Brave')
   const browser = status?.state === 'waiting' ? choice : browserOf(status)
   const chip = braveChip(status, setting)
@@ -206,23 +202,24 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
   } else if (status.state === 'waiting') {
     body = (
       <ol className="mt-1">
-        <Step n={1} title="Show the extension folder">
-          Ensemble keeps the extension in a folder of its own.
-          <div className="mt-1.5 flex min-w-0 items-center gap-2">
-            <Button size="sm" onClick={openFolder}>
-              <FolderOpen className="size-3.5" /> Show the folder
-            </Button>
-            <span className="selectable min-w-0 truncate font-mono text-[11px] text-ink-4" title={status.folder}>{status.folder}</span>
-          </div>
-        </Step>
-        <Step n={2} title="Load the extension">
+        <Step n={1} title="Open your extensions page">
           <div className="mb-2">
             <Segmented<Browser> value={choice} onChange={choose} options={[{ value: 'Brave', label: 'Brave' }, { value: 'Chrome', label: 'Chrome' }]} />
           </div>
-          Open <ExtensionsAddress browser={browser} /> in {browser}, turn on <span className="text-ink-2">Developer mode</span> (top right), click <span className="text-ink-2">Load unpacked</span> and pick that folder.
+          Paste <ExtensionsAddress browser={browser} /> into the {browser} address bar. Turn on <strong className="font-medium text-ink">Developer mode</strong> at the top right.
         </Step>
-        <Step n={3} title="Pair it with Ensemble">
-          A one-time code tells the extension it may talk to this Ensemble, and nothing else.
+        <Step n={2} title="Load the included extension">
+          Click <strong className="font-medium text-ink">Load unpacked</strong>. {useMac ? 'Press ⇧⌘G in the folder picker, paste this path and select the folder.' : 'Paste the path below in the folder box and choose Select Folder.'}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <CopyButton text={status.folder} label="Copy folder path" caption="Copy folder path" />
+            <Button size="sm" variant="ghost" onClick={openFolder}>
+              <FolderOpen className="size-3.5" /> Show the folder
+            </Button>
+          </div>
+          <span className="selectable mt-1 block truncate text-left font-mono text-[11px] text-ink-3" dir="rtl" title={status.folder}><bdi dir="ltr">{status.folder}</bdi></span>
+        </Step>
+        <Step n={3} title="Pair once for your team">
+          All your connected Claude, ChatGPT and Gemini accounts share this browser profile.
           <PairingCode browser={browser} />
         </Step>
       </ol>

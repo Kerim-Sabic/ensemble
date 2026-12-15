@@ -90,6 +90,7 @@ import cortexmcp from './cortexmcp'
 import spend from './spend'
 import brave from './brave'
 import yourbrowser from './yourbrowser'
+import browser652 from './browser652'
 
 export const CHECKS: [string, Checks][] = [
   ['state integrity and the tool server', integrity],
@@ -181,5 +182,6 @@ export const CHECKS: [string, Checks][] = [
   ['Cortex in Claude Code: the MCP server over stdio, its search, the lease, connect', cortexmcp],
   ['spend: what everything cost, at list prices (prices, sums, earlier history, CSV)', spend],
   ['your own browser: the Ensemble extension, its protocol and the bridge door', brave],
+  ['your own browser: one pairing on Claude, ChatGPT and Gemini', browser652],
   ['your own browser: what agents are offered, what the person is asked, tabs and results', yourbrowser],
 ]

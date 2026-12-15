@@ -17,19 +17,25 @@ const pairs = (obj: unknown): { name: string; value: string }[] =>
 /** Said once in a chat whose Gemini cannot reach the team tools. */
 export const GEMINI_ALONE = 'This version of the Antigravity CLI can\'t use Ensemble\'s team tools, so Gemini works alone in this chat. Update it for teamwork.'
 
-/** True once this computer's Antigravity CLI has said it cannot reach Ensemble's team
+/** Without the bundled stdio relay, true once this computer's Antigravity CLI has said it cannot reach Ensemble's team
  * tools (they are served over HTTP). The hub reads this before it gives a Gemini agent
  * team tools, a team to lead, or a place on the roster as a full teammate. Unknown
  * (the CLI has not answered yet) counts as able: the runtime then finds out itself. */
-export const geminiAlone = (data: string): boolean => geminiTeamTools(findGemini(data)) === false
+export const geminiAlone = (data: string, relay?: string): boolean => !relay && geminiTeamTools(findGemini(data)) === false
 
 /** Only connectors granted to this account, passed per session over stdio.
  * The local team endpoint is reserved and always belongs to the hub.
  * A server reached over HTTP or SSE is offered only to a CLI that said it can use one. */
-export function geminiServers(o: Pick<RuntimeOptions, 'toolsUrl' | 'connectors' | 'guard' | 'jsonOnly'>, can: { http?: boolean; sse?: boolean } = { http: true }): McpServer[] {
+export function geminiServers(o: Pick<RuntimeOptions, 'toolsUrl' | 'geminiRelay' | 'connectors' | 'guard' | 'jsonOnly'>, can: { http?: boolean; sse?: boolean } = { http: true }): McpServer[] {
   if (o.guard || o.jsonOnly) return []
   const servers: McpServer[] = []
   if (o.toolsUrl && can.http) servers.push({ name: 'team', type: 'http', url: o.toolsUrl, headers: [] })
+  else if (o.toolsUrl && o.geminiRelay) {
+    // ACP requires stdio even when HTTP isn't advertised. Keep the agent's
+    // private route out of the command line and out of other connectors.
+    servers.push({ name: 'team', command: process.execPath, args: [o.geminiRelay],
+      env: pairs({ ELECTRON_RUN_AS_NODE: '1', ENSEMBLE_TEAM_URL: o.toolsUrl }) })
+  }
   for (const [name, c] of Object.entries(o.connectors || {})) {
     if (name === 'team') continue
     if (c.type === 'stdio' && typeof c.command === 'string') {
@@ -272,7 +278,7 @@ export class GeminiRuntime implements AgentRuntime {
       // A CLI that cannot reach a tool server over HTTP cannot use the team tools. That is
       // no reason to fail the turn: it works alone, and the chat is told once (below).
       const http = !!caps?.mcpCapabilities?.http
-      const alone = !http && !this.o.jsonOnly
+      const alone = !http && !this.o.jsonOnly && !(this.o.geminiRelay && this.o.toolsUrl)
       const cwd = this.o.cwd
       const settings: NewSessionRequest = {
         cwd, mcpServers: geminiServers(this.o, { http, sse: !!caps?.mcpCapabilities?.sse }),

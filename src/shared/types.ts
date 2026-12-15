@@ -1048,6 +1048,8 @@ export interface Bootstrap {
   screens: ScreenState[]
   vault: VaultInfo | null
   env: {
+    /** First run after upgrading an existing installation. */
+    upgraded?: boolean
     platform: string
     mica: boolean
     home: string

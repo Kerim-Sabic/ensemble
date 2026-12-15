@@ -951,6 +951,9 @@ export function Palette() {
           <Command.Item className={itemClass} value="connectors mcp github supabase stripe search integrations services tools" onSelect={() => setModal({ kind: 'connectors' })}>
             <Plug /> Connectors
           </Command.Item>
+          <Command.Item className={itemClass} value="set up browser plugin extension brave chrome connect pairing tabs" onSelect={() => setModal({ kind: 'browser-setup' })}>
+            <Plug /> Browser extension
+          </Command.Item>
           <Command.Item className={itemClass} value="import claude code sections folders conversations bring in" onSelect={() => setModal({ kind: 'import' })}>
             <FolderInput /> Bring chats in from Claude Code
           </Command.Item>

@@ -330,10 +330,16 @@ function createWindow(): void {
     void hub?.dispose().finally(() => app.quit())
   })
 
-  const startHidden = process.argv.includes('--hidden') && !!hub?.settings.keepRunning
-  win.once('ready-to-show', () => {
-    if (!startHidden && !HIDDEN) win?.show()
-  })
+  const afterUpdate = process.argv.includes('--updated')
+  const startHidden = !afterUpdate && process.argv.includes('--hidden') && !!hub?.settings.keepRunning
+  const initialWindow = win
+  const present = (): void => {
+    if (HIDDEN || startHidden || quitting || initialWindow.isDestroyed() || initialWindow.isVisible()) return
+    initialWindow.show()
+  }
+  initialWindow.once('ready-to-show', present)
+  // If Chromium misses the first paint during a restart, still show the loaded window.
+  if (afterUpdate) initialWindow.webContents.once('did-finish-load', present)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
@@ -936,7 +942,9 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       dataDir, log: note, appVersion: app.getVersion(), sealer,
       source: path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'extension'),
     })
+    const relay = path.join(app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'), 'team-stdio.cjs')
     hub = new Hub({
+      geminiRelay: !TESTING && exists(relay) ? relay : undefined,
       projectSignals: DEMO ? undefined : projectSignals,
       dataDir,
       version: app.getVersion(),

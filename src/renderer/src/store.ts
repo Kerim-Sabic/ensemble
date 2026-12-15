@@ -57,6 +57,7 @@ export const screenKey = (chatId: string, accountId: string, kind: ScreenKind): 
 export type Modal =
   | null
   | { kind: 'settings' }
+  | { kind: 'browser-setup' }
   | { kind: 'add-account' }
   | { kind: 'account'; id: string }
   | { kind: 'palette' }

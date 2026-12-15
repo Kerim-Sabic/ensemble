@@ -7,6 +7,7 @@ import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, Modal, Segmented, Spi
 import { OrbStack } from './Orb'
 import { SocialAccessChip, SocialForm, SocialSection } from './SocialSetup'
 import { SOCIAL_NAME, socialFind, socialHealth, socialNeedsSignIn, socialOf } from './socialView'
+import { BrowserConnector } from './BrowserSetup'
 import { catalogMatches, connectorArgs, connectorMatches, foundMatches, healthLine, healthOf, reaches, scopeOf, toolHits, toolName, wantsSignIn, widening, wideningLine } from './connectorsView'
 
 type Step = { kind: 'list' } | { kind: 'catalog'; entry: CatalogEntry } | { kind: 'custom'; edit?: ConnectorView } | { kind: 'social'; service: SocialService; edit?: ConnectorView }
@@ -496,7 +497,8 @@ export function ConnectorsDialog() {
   // Buffer and Meta Ads have an area of their own (Social & ads), so the plain catalog leaves them out.
   const shownCatalog = CATALOG.filter((e) => e.group !== 'Social' && catalogMatches(e, query))
   const socialShown = socialFind(query).services.length > 0
-  const nothing = !!query.trim() && !shown.length && !shownFound.length && !shownCatalog.length && !socialShown
+  const showBrowser = account?.provider !== 'operator' && 'browser extension brave chrome plugin tabs your browser'.includes(query.trim().toLowerCase())
+  const nothing = !!query.trim() && !showBrowser && !shown.length && !shownFound.length && !shownCatalog.length && !socialShown
   const edit = (c: ConnectorView): void => {
     const service = socialOf(c)
     setStep(service ? { kind: 'social', service, edit: c } : { kind: 'custom', edit: c })
@@ -602,6 +604,7 @@ export function ConnectorsDialog() {
                 </Menu>
               )}
             </div>
+            {showBrowser && <BrowserConnector />}
             <SocialSection list={list} query={query} onOpen={(service) => setStep({ kind: 'social', service })} />
             {list.length > 0 && (
               <>

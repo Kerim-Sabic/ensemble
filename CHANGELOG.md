@@ -2,6 +2,13 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.5.2 (2026-12-15)
+
+- **Set up your browser after updating.** Open the sidebar shortcut or find **Browser extension** in **Connectors**. Choose Brave or Chrome and copy the folder path and pairing code right from the setup window.
+- **Pair once for your team.** Claude, ChatGPT and Gemini share one paired browser profile. A local adapter lets Gemini reach Ensemble tools when its CLI only accepts local servers. Your existing access choices still apply.
+- **Jump to an agent’s tab.** Choose **View tab** in the extension. **Tabs agents opened** now lists open tabs even when idle or stopped. Inspecting a tab keeps agents stopped.
+- **Windows restart.** **Restart now** launches the freshly installed program directly, even if a Start menu shortcut points to an older copy. An update installed on ordinary quit stays closed.
+
 ## 6.5.1 (2026-12-15)
 
 - **Know what you’re allowing.** Browser approval buttons now distinguish access to a chat from permission to act on a site. The extension and Settings explain what happens when you press Stop. Tabs stay open, temporary approvals clear and Ask first prompts again after Resume. Always and Full access still skip those prompts.

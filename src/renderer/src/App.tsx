@@ -5,6 +5,7 @@ import { api, cn } from './lib/util'
 import { NowView } from './components/NowView'
 import { ImportDialog } from './components/ImportDialog'
 import { FolderDialog } from './components/FolderDialog'
+import { BrowserSetupDialog } from './components/BrowserSetup'
 import { ConnectorsDialog } from './components/ConnectorsDialog'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
@@ -170,6 +171,7 @@ export function App() {
       <WatchEditor />
       <FolderDialog />
       <ConnectorsDialog />
+      <BrowserSetupDialog />
       <TaskDialog />
       <DiffDialog />
       <ReviewDialog />

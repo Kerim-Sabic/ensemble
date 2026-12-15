@@ -122,6 +122,8 @@ import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
+  /** Bundled stdio adapter for a Gemini CLI without HTTP support. */
+  geminiRelay?: string
   /** Bounded local marker inspection. Off for scripted and terminal runs by default. */
   projectSignals?: ReadProject
   dataDir: string
@@ -438,6 +440,8 @@ export class Hub implements SessionHost {
   readonly spend: Spend
   /** The Operator teammate: its engine, its errands one at a time, what the window shows of it. */
   readonly operator: OperatorService
+
+  private upgraded = false
 
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
@@ -774,6 +778,7 @@ export class Hub implements SessionHost {
     const restarted = !!marker?.at && Date.now() - marker.at < UPDATE_RESUME_MS
     const before = this.settings.version
     const updated = before !== this.host.version
+    this.upgraded = !!before && updated && !this.host.demo
     void this.accounts.refresh().then(
       () => {
         if (!updated && !restarted) return
@@ -880,6 +885,7 @@ export class Hub implements SessionHost {
         mica: this.host.mica,
         home: os.homedir(),
         version: this.host.version,
+        upgraded: this.upgraded,
         demo: this.host.demo,
         trial: !!this.host.trial,
         canBrowse: this.hands.canBrowse,
@@ -1860,7 +1866,7 @@ export class Hub implements SessionHost {
     const tools = session.jsonOnly ? [] : this.toolsFor(session)
     const isLead = this.lead(chat)?.id === account.id
     // A Gemini whose CLI said it cannot reach the team tools gets none, and with that the briefing for an agent working alone.
-    const toolsUrl = !session.jsonOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir)) ? this.toolServer.register(session.key, tools) : undefined
+    const toolsUrl = !session.jsonOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
     const hasTools = account.provider === 'claude' || !!toolsUrl
     this.sessionTools.set(session.key, hasTools)
     // A conversation that starts here has been told nothing yet.
@@ -1920,6 +1926,7 @@ export class Hub implements SessionHost {
       briefed,
       tools,
       toolsUrl,
+      geminiRelay: account.provider === 'gemini' ? this.host.geminiRelay : undefined,
       // Only the lead is the one you normally type to next.
       suggestions: !session.jsonOnly && this.settings.suggestions && isLead,
       // The scripted team fails a turn on an account with nothing left, as a real one does.
@@ -2390,7 +2397,7 @@ export class Hub implements SessionHost {
   private successor(chat: Chat, lead: Account, strict = false): Account | null {
     const open = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued')
     const scored = this.accounts.accounts
-      .filter((a) => a.enabled && a.id !== lead.id && this.accounts.isReady(a.id) && !(a.provider === 'gemini' && (this.guard.unattended(chat) || geminiAlone(this.dataDir))))
+      .filter((a) => a.enabled && a.id !== lead.id && this.accounts.isReady(a.id) && !(a.provider === 'gemini' && (this.guard.unattended(chat) || geminiAlone(this.dataDir, this.host.geminiRelay))))
       .map((a) => ({ a, supply: this.accounts.supply(a.id) }))
       .filter(({ supply }) => supply.state !== 'out' && (!strict || supply.state === 'ok'))
       .map(({ a, supply }) => {
@@ -5342,7 +5349,7 @@ ${task.brief}`.slice(0, 3000)
       const model = this.settingLabel(a)
       const smart = this.smartRun(chat, a)
       const runs = model ? `, set to ${model}` : smart ? `, runs ${smart.model} unless a task says otherwise` : ''
-      const kind = a.provider === 'operator' ? OPERATOR_ROSTER_LINE : (a.provider === 'claude' ? 'Claude Code agent' : a.provider === 'gemini' ? 'Gemini agent via Google Antigravity' + (geminiAlone(this.dataDir) ? ', works alone (its CLI cannot use the team tools: give it self-contained work and expect only its report back)' : '') : 'ChatGPT agent, can generate images') + runs
+      const kind = a.provider === 'operator' ? OPERATOR_ROSTER_LINE : (a.provider === 'claude' ? 'Claude Code agent' : a.provider === 'gemini' ? 'Gemini agent via Google Antigravity' + (geminiAlone(this.dataDir, this.host.geminiRelay) ? ', works alone (its CLI cannot use the team tools: give it self-contained work and expect only its report back)' : '') : 'ChatGPT agent, can generate images') + runs
       const role = (a.id === lead?.id ? ', team lead' : '') + (a.role?.trim() ? `; ${a.spawned ? 'for' : 'best at'}: ${a.role.trim()}` : '')
       const origin = a.spawned ? `; started by ${a.spawned.by === me.id ? 'you' : name(a.spawned.by)}, on ${name(a.spawned.base)}'s account` : ''
       let status: string

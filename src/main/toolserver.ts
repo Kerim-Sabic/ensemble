@@ -212,7 +212,11 @@ export class ToolServer {
           }
         })
       }
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        // One response per line for Ensemble's local ACP stdio adapter.
+        enableJsonResponse: req.headers['x-ensemble-transport'] === 'stdio',
+      })
       res.on('close', () => {
         void transport.close()
         void mcp.close()

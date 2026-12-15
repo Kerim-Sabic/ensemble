@@ -56,9 +56,9 @@ Northwind and its prices are fictional. The controls work in the demo. Live mode
 
 ## Use your own Brave or Chrome
 
-The [desktop app](https://github.com/Kerim-Sabic/ensemble/releases/latest) includes the extension. Open **Settings → Browser and computer → Your browser**. Choose **Show the folder**, load it with **Load unpacked** in your browser’s extensions page, then pair it with the one-time code. [See the three setup steps](docs/GUIDE.md#use-your-own-brave-or-chrome).
+The [desktop app](https://github.com/Kerim-Sabic/ensemble/releases/latest) includes the extension. Click **Set up extension** after an update, or open **Connectors → Browser extension** anytime. Pair once to use your browser with Claude, ChatGPT and Gemini. [See the three setup steps](docs/GUIDE.md#use-your-own-brave-or-chrome).
 
-Try asking, “Open example.com in a new tab in my browser, read the heading, then close just that tab.” The tab shows which agent is working. **Stop** pauses all agents in that browser and leaves your tabs open. Keep **Ask first** on to review access to each chat and actions on each site.
+Try asking, “Open example.com in a new tab in my browser, read the heading, then close just that tab.” The tab shows which agent is working. Click **View tab** in the extension to follow that agent. **Stop** pauses all agents in that browser and leaves your tabs open. Keep **Ask first** on to review access to each chat and actions on each site.
 
 ## Two quick walkthroughs
 

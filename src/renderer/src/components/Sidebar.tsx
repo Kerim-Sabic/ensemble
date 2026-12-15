@@ -19,6 +19,7 @@ import { useOperatorView } from './operator/state'
 
 import mark from '../ensemble.svg'
 import { openReleases, useUpdate } from './updateControls'
+import { BrowserInvite } from './BrowserSetup'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
 
 export function Logo({ size = 20 }: { size?: number }) {
@@ -776,6 +777,7 @@ export function Sidebar() {
           <NowButton />
           <InboxButton />
           <UpdateCard />
+          <BrowserInvite />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2">

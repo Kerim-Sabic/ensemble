@@ -80,6 +80,35 @@ const shots = (tag) => [
 const steps = [
   { size: [1440, 900], theme: 'light', wait: 2200 },
   { js: setup, wait: 500 },
+  // Exercise the first upgraded session with a demo status, never the installed profile.
+  { js: `S().setModal(null); await sl(350);
+    window.__ensemble.setState({env:{...S().env,upgraded:true}, update:null});
+    setBrave({state:'waiting'}); await sl(250);
+    ok(document.querySelector('[data-browser-invite]'), 'upgrade invite missing');
+    return 'upgrade invitation'`, shot: 'invite-1440-light.png' },
+  { js: `document.querySelector('[data-browser-invite] button').click(); await sl(500);
+    ok(document.querySelector('[data-browser-setup]'), 'no direct setup');
+    setBrave({state:'waiting'}); await sl(200);
+    ok(card().querySelector('[aria-label="Copy folder path"]'), 'folder copy missing');
+    fits('direct setup'); return 'direct setup'`, shot: 'setup-1440-light.png' },
+  { size:[960,720], theme:'dark', wait:450, js:`
+    Array.from(card().querySelectorAll('button')).find(b=>b.innerText==='Chrome').click(); await sl(250);
+    ok(card().innerText.includes('chrome://extensions'), 'wrong browser address');
+    fits('setup chrome'); return 'chrome steps'`, shot:'setup-960-dark.png' },
+  { js:code, wait:250, shot:'setup-code-960-dark.png' },
+  { js:`setBrave({state:'connected',browser:'Chrome 145'}); await sl(300);
+    ok(!document.querySelector('[data-browser-invite]') && !document.querySelector('[data-brave-code]'),'setup not retired');
+    ok(document.querySelector('[data-browser-setup]').innerText.includes('ready for the next message'),'no team status');
+    return 'connected team'`, shot:'setup-connected-960-dark.png' },
+  { js:`S().setModal(null); await sl(400); setBrave({state:'waiting'}); await sl(250);
+    document.querySelector('[aria-label="Dismiss browser setup"]').click(); await sl(150);
+    ok(!document.querySelector('[data-browser-invite]'), 'dismiss failed');
+    S().setModal({kind:'connectors'}); await sl(700);
+    ok(document.querySelector('[data-browser-entry]'), 'no permanent entry');
+    return 'connector'`, shot:'connectors-960-dark.png' },
+  { size:[1440,900],theme:'light',js:`document.querySelector('[data-browser-entry]').click();await sl(450);
+    ok(document.querySelector('[data-browser-setup]'),'connector did not open setup');
+    S().setModal({kind:'settings'}); await sl(700); await show();return 'settings'` },
   { js: waiting, wait: 300 }, ...shots('waiting'),
   { js: state('chrome', `[...card().querySelectorAll('button')].find(b => b.textContent.trim() === 'Chrome').click()`, `card().innerText.includes('chrome://extensions') && !card().innerText.includes('brave://extensions')`), wait: 300 }, ...shots('chrome'),
   { js: code, wait: 300 }, ...shots('code'),

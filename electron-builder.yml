@@ -36,6 +36,8 @@ extraResources:
   # The browser extension (Your browser): the bridge copies it to <data>/brave-extension, where the person loads it.
   - from: extension
     to: extension
+  - from: resources/team-stdio.cjs
+    to: team-stdio.cjs
 asar: true
 npmRebuild: false
 

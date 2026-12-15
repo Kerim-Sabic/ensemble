@@ -49,7 +49,6 @@
       <h2 class="activity-title">Working now</h2>
       <ul id="activity" aria-label="Agents working in this browser"></ul>
 
-      <p class="tabs-line"><span class="tabs-label">Tabs agents opened <span class="tabs-where">· in the Ensemble group</span></span><span id="agent-tabs">0</span></p>
       <button id="stop" class="button stop" type="button">
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor"/></svg>
         Stop agents in this browser
@@ -65,6 +64,20 @@
       <p class="lead">Tabs stay open. Stop clears temporary approvals. After you resume, Ask first prompts again. Always and Full access still skip prompts.</p>
       <button id="resume" class="button primary" type="button">Resume</button>
     </section>
+
+    <section class="tab-shelf" aria-label="Tabs agents opened">
+      <button type="button" id="toggle-tabs" aria-expanded="false" aria-controls="owned-list" disabled>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+          <rect x="1.5" y="4.5" width="10" height="9" rx="1.8"/>
+          <path d="M4 2h8.65c1 0 1.85.8 1.85 1.8V11"/>
+        </svg>
+        Tabs agents opened
+        <span id="agent-tabs">0</span>
+        <svg class="chevron" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 5.5 3.5 3.5 3.5-3.5"/></svg>
+      </button>
+      <ul id="owned-list" aria-label="Switch to a tab" hidden></ul>
+    </section>
+    <p role="status" id="tab-feedback"></p>
   </main>
 
   <footer class="foot">

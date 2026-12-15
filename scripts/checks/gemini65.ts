@@ -300,6 +300,14 @@ export default async function gemini65(c: Ctx): Promise<void> {
   const said1: RuntimeEvent[] = []
   const host = (into: RuntimeEvent[]): RuntimeOptions['host'] => ({ emit: e => into.push(e), askQuestion: async () => null, askPermission: async () => ({ decision: 'allow' }) })
   const notices = (into: RuntimeEvent[]) => into.filter(e => e.type === 'notice' && e.text === GEMINI_ALONE).length
+  const relayed = peer({ http: false })
+  const viaRelay: RuntimeEvent[] = []
+  const viaPipe = new GeminiRuntime({ ...o, executable: 'stdio-cli', geminiRelay: path.resolve('resources/team-stdio.cjs'), host: host(viaRelay) }, relayed.connect)
+  const served = await run(viaPipe, viaRelay)
+  same('The bundled stdio relay keeps team tools and local connectors on a CLI without HTTP',
+    [served.status, relayed.log.sessions[0]?.mcpServers.map(s => s.name), notices(viaRelay), relayed.log.messages[0]?.includes('<team-tools>')],
+    ['done', ['team', 'local'], 0, false])
+  viaPipe.dispose()
   const expecting = new GeminiRuntime({ ...o, executable: 'older-cli', host: host(said1) }, olderCli.connect)
   const lone = await run(expecting, said1)
   same('Without HTTP tool servers the turn is not failed: it runs and answers', [lone.status, lone.resultText, lone.error], ['done', 'A reply with detail', undefined])

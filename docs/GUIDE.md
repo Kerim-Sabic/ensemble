@@ -50,7 +50,7 @@ Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent
 2. **Try the demo team** for a scripted walkthrough with no account. For live work, sign in with Claude, ChatGPT or [Gemini](#using-gemini). You can select supported accounts already on the computer. Windows setup can install the Claude and Gemini helpers when needed.
 3. **Start a chat** in a project folder you trust. Open **Team → Network** at the top to follow the handoffs. In a narrow window, find **Team** in the **Chat** menu. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
 
-Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** or **Later**. Later hides the card for that version and leaves installation for when you quit.
+Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** to install and reopen Ensemble, or choose **Later**. Later hides the card for that version and leaves installation for when you quit.
 
 ### On a Mac (new, lightly tested)
 
@@ -215,10 +215,10 @@ Each approval covers one request, expires after four minutes and must be given o
 
 Agents can open tabs, read pages, click and type using the sites you are already signed in to. Choose one profile at a time. Use a dedicated browser profile if only some of your tabs and accounts should be available. The built-in browser stays separate.
 
-**Set it up once** (Settings → Browser and computer → **Your browser**):
+Choose **Set up extension** after updating, or open **Connectors → Browser extension**. You can also search for “Browser extension” in the command palette. The desktop app includes the files. Pair once for your Claude, ChatGPT and Gemini accounts.
 
-1. Click **Show the folder**. Ensemble keeps the extension there.
-2. Choose **Brave** or **Chrome**. Copy the address shown and open it in that browser (`brave://extensions` or `chrome://extensions`). Turn on **Developer mode**, click **Load unpacked** and pick the extension folder. Your organization may restrict loading extensions.
+1. Choose **Brave** or **Chrome**. Paste the address shown into that browser (`brave://extensions` or `chrome://extensions`) and turn on **Developer mode**. Your organization may restrict loading extensions.
+2. Click **Copy folder path** in Ensemble. Choose **Load unpacked** in the browser, paste the path in the folder picker and select the folder. On Mac, press **Shift + Command + G** to paste the path. You can also choose **Show the folder** in Ensemble.
 3. Click **Get a pairing code**. Open the Ensemble extension in the browser toolbar, then paste the code. A code works once and lasts 10 minutes.
 
 The browser reconnects when opened. For a first run, try “Open a new tab in my browser, go to example.com, read the heading and close the tab you just opened.” The extension can see tab titles and addresses. The active model can receive page content and screenshots. Keep sensitive tabs closed.
@@ -226,6 +226,8 @@ The browser reconnects when opened. For a first run, try “Open a new tab in my
 **Let the team use your browser** defaults to **Ask first**. A chat asks before first access and again before acting on a new site. Chat approval allows reading pages across tabs. **Always** and chats with **Full access** skip these questions. **Off** disables the tool in all chats.
 
 **What agents can and cannot do.** They open their own tabs in a tab group called **Ensemble**, read pages, click, type and take pictures of a page. They never type into password boxes. The extension only passes on a short list of page actions; the browser's cookie, storage and network controls are not on it. An agent sees what is on the pages it works in, as you would. While an agent works in a tab, the tab shows a soft glow and a small label with the agent's name, what it is doing and a **Stop** button.
+
+Choose **View tab** next to an agent in the extension to follow its work. Expand **Tabs agents opened** to find a tab even after the agent finishes. You can inspect these tabs while stopped without resuming the agents.
 
 Click **Stop** on the tab or choose **Stop agents in this browser** in the Ensemble extension. This stops all agents in that browser, leaves tabs open and clears temporary approvals. After **Resume**, agents must select a tab again or open a new one. With **Ask first**, approve each chat again and each site before an agent acts there. **Always** and **Full access** still skip those prompts.
 

@@ -179,53 +179,79 @@ body[data-working="no"] .ready { display: flex; }
 /* Someone working: the hero of this state. One card per agent, in the agent's own colour. */
 .activity-title { display: none; margin: 14px 0 8px; font-size: 11.5px; font-weight: 500; color: var(--ink-3); letter-spacing: 0.01em; }
 body[data-working="yes"] .activity-title { display: block; }
-#activity { list-style: none; margin: 0; padding: 0; display: none; }
-body[data-working="yes"] #activity { display: grid; gap: 8px; }
-#activity li {
-  --agent: #7c5cff;
-  position: relative;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-areas: "dot agent" "dot doing" "dot tab";
-  column-gap: 10px;
-  padding: 10px 12px 10px 12px;
-  border-radius: 12px;
-  background:
-    linear-gradient(135deg, color-mix(in oklab, var(--agent) 9%, transparent), transparent 60%),
-    var(--surface);
+#activity, #owned-list {
+  padding: 0; margin: 0; list-style: none;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+#activity { display: none; max-height: 228px; }
+body[data-working="yes"] #activity { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
+#activity li, #owned-list li { min-width: 0; }
+#activity button, #owned-list button, #toggle-tabs {
+  color: inherit; font: inherit; width: 100%; min-width: 0;
+  cursor: pointer; text-align: left; border: 0; padding: 0; background: transparent;
+}
+#activity button:focus-visible, #owned-list button:focus-visible, #toggle-tabs:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: -2px;
+}
+#activity button {
+  position: relative; display: grid;
+  grid-template-columns: 8px minmax(0,1fr) auto;
+  grid-template-areas: "dot agent visit" ". doing doing" ". tab tab";
+  column-gap: 9px; align-items: center;
+  padding: 10px 12px; border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in oklab, var(--agent) 9%, transparent), transparent 64%), var(--surface);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--agent) 26%, var(--line));
-  overflow: hidden;
 }
-#activity li::before {
-  content: ""; grid-area: dot; align-self: start; margin-top: 5px;
-  width: 8px; height: 8px; border-radius: 50%;
-  background: var(--agent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--agent) 20%, transparent);
-  animation: pulse 1.8s ease-in-out infinite;
+#activity button:hover { box-shadow: inset 0 0 0 1px var(--agent); }
+#activity button::before {
+  content: ""; grid-area: dot; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--agent); animation: pulse 2.6s ease-in-out infinite;
 }
-#activity .agent { grid-area: agent; font-weight: 600; font-size: 13px; color: var(--ink); }
-#activity .doing { grid-area: doing; margin-top: 1px; color: var(--ink-2); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
-#activity .tab {
-  grid-area: tab; margin-top: 5px; color: var(--ink-4); font-size: 11.5px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+#activity .agent, #activity .tab, #owned-list .label, #owned-list .site {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-#activity .tab:not(:empty)::before {
-  content: ""; display: inline-block; width: 10px; height: 8px; margin-right: 6px; vertical-align: 0;
-  border-radius: 2px; border: 1.2px solid currentColor; border-top-width: 2.4px; opacity: 0.8;
+#activity .agent { grid-area: agent; font-weight: 600; }
+#activity .doing {
+  grid-area: doing; margin-top: 2px; color: var(--ink-2); font-size: 12.5px; line-height: 1.4;
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-#activity .tab:empty { display: none; }
-
-.tabs-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px; color: var(--ink-3); font-size: 12px; }
-.tabs-label { color: var(--ink-2); font-weight: 500; }
-.tabs-where { color: var(--ink-3); }
-#agent-tabs { color: var(--ink); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+#activity .tab { grid-area: tab; margin-top: 4px; color: var(--ink-3); font-size: 11.5px; }
+#activity .tab:empty, #owned-list .site:empty { display: none; }
+#activity .visit { grid-area: visit; color: var(--focus); font-size: 11.5px; font-weight: 600; }
+#activity .visit::after, #owned-list button::after {
+  content: "↗"; margin-left: 4px; font-size: 13px; font-weight: 600;
+}
+.tab-shelf { display: none; margin-top: 8px; }
+body[data-state="connected"] .tab-shelf, body[data-state="stopped"] .tab-shelf { display: block; }
+#toggle-tabs {
+  display: flex; gap: 7px; align-items: center; min-height: 34px;
+  padding: 6px 8px; border-radius: 9px; color: var(--ink-2); font-size: 12px; font-weight: 500;
+}
+#toggle-tabs:disabled { color: var(--ink-3); cursor: default; }
+#toggle-tabs:disabled .chevron { visibility: hidden; }
+#toggle-tabs[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+#toggle-tabs:enabled:hover, #owned-list button:hover { background: var(--surface-2); }
+#agent-tabs {
+  margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink);
+  padding: 1px 6px; background: var(--surface-2); border-radius: 6px; font-weight: 600;
+}
+#owned-list { max-height: 174px; background: var(--surface); border-radius: 10px; }
+body:has(#toggle-tabs[aria-expanded="true"]) #activity { max-height: 161px; }
+#owned-list button {
+  display: grid; grid-template-columns: minmax(0,1fr) 24px; cursor: pointer; border-radius: 9px;
+  padding: 7px 10px; min-height: 38px; align-items: center;
+}
+#owned-list button::after { grid-column: 2; grid-row: 1 / span 2; text-align: right; color: var(--ink-3); }
+#owned-list .label { font-size: 12.5px; color: var(--ink); font-weight: 500; }
+#owned-list .site { grid-column: 1; font-size: 11.5px; color: var(--ink-3); }
+#tab-feedback:not(:empty) { color: var(--ink-2); margin: 6px 0; font-size: 12px; }
 
 .stop {
   background: transparent; color: var(--bad);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 38%, transparent);
 }
 .stop:hover:not(:disabled) { background: var(--bad-soft); }
-body[data-working="yes"] .stop { background: var(--bad); color: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+body[data-working="yes"] .stop { background: color-mix(in srgb, var(--bad) 80%, #710b00); color: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
 body[data-working="yes"] .stop:hover:not(:disabled) { opacity: 0.9; background: var(--bad); }
 
 /* ── stopped ── */

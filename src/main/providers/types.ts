@@ -151,6 +151,7 @@ export interface RuntimeOptions {
   executable?: string | null
   /** URL of the local team-tools endpoint, for providers that reach tools over HTTP. */
   toolsUrl?: string
+  geminiRelay?: string
   /** Ask the provider to predict the person's next message after each reply. */
   suggestions?: boolean
   /** Demo only: when the account's allowance is used up, so a scripted turn fails as a real one would. */
