@@ -141,6 +141,8 @@ body[data-state="connecting"] #message::before {
   animation: spin 0.8s linear infinite;
 }
 body[data-state="connected"] #message { margin: 0 0 10px; }
+/* Stopped says it in its own pane; the status line would only repeat it above the icon. */
+body[data-state="stopped"] #message { display: none; }
 
 /* ── connected ── */
 .connected-line { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 12.5px; }
@@ -214,7 +216,8 @@ body[data-working="yes"] #activity { display: grid; gap: 8px; }
 #activity .tab:empty { display: none; }
 
 .tabs-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px; color: var(--ink-3); font-size: 12px; }
-.tabs-where { color: var(--ink-4); }
+.tabs-label { color: var(--ink-2); font-weight: 500; }
+.tabs-where { color: var(--ink-3); }
 #agent-tabs { color: var(--ink); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .stop {

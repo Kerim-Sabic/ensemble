@@ -12,7 +12,7 @@ export const MARK_JS = String.raw`(function () {
   var CSS = [
     ':host{all:initial}',
     '.glow{position:fixed;inset:0;pointer-events:none;z-index:2147483646;border-radius:0;',
-    '  box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--c) 75%,transparent),inset 0 0 36px 4px color-mix(in srgb,var(--c) 30%,transparent);',
+    '  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--c) 70%,transparent),inset 0 0 24px 2px color-mix(in srgb,var(--c) 30%,transparent),inset 0 0 90px 10px color-mix(in srgb,var(--c) 12%,transparent);',
     '  animation:breathe 2.8s ease-in-out infinite}',
     '@keyframes breathe{0%,100%{opacity:.75}50%{opacity:1}}',
     '.pill{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;',
@@ -28,8 +28,9 @@ export const MARK_JS = String.raw`(function () {
     '.name{font-weight:650}.sep{opacity:.45;margin:0 6px}.doing{opacity:.86}',
     '.brand{display:flex;align-items:center;gap:6px;opacity:.6;font-weight:600;font-size:11.5px;flex:none}',
     '.brand svg{width:13px;height:13px}',
-    'button{all:unset;cursor:pointer;flex:none;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif}',
-    'button:hover{background:rgba(255,92,92,.9)}button:focus-visible{outline:2px solid #fff;outline-offset:2px}',
+    'button{all:unset;cursor:pointer;flex:none;display:flex;align-items:center;gap:6px;padding:6px 12px 6px 10px;border-radius:999px;background:#e5484d;color:#fff;font:600 12px/1 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 1px 2px rgba(0,0,0,.25)}',
+    'button::before{content:"";width:8px;height:8px;border-radius:2px;background:currentColor}',
+    'button:hover{background:#f05a5f}button:active{transform:scale(.97)}button:focus-visible{outline:2px solid #fff;outline-offset:2px}',
     '@media (prefers-reduced-motion:reduce){.glow,.dot,.pill{animation:none}}'
   ].join('\n');
   function build() {

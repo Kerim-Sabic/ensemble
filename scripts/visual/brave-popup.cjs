@@ -12,7 +12,8 @@ const preload = path.join(out, 'stub-preload.cjs')
 fs.writeFileSync(
   preload,
   `const view = JSON.parse(Buffer.from((process.argv.find(a => a.startsWith('--view=')) || '--view=e30=').slice(7), 'base64').toString());
-window.chrome = { runtime: { sendMessage: async () => ({ view }), onMessage: { addListener() {} } } };`,
+window.__listeners = [];
+window.chrome = { runtime: { sendMessage: async () => ({ view }), onMessage: { addListener(fn) { window.__listeners.push(fn) } } } };`,
 )
 
 const working = [
@@ -27,7 +28,7 @@ const STATES = [
   { name: 'connected-ready', view: { state: 'connected', browser: 'Brave 158', agentTabs: 0, activity: [] } },
   { name: 'connected-working', view: { state: 'connected', browser: 'Brave 158', agentTabs: 2, activity: working } },
   { name: 'connected-one', view: { state: 'connected', browser: 'Brave 158', agentTabs: 1, activity: working.slice(0, 1) } },
-  { name: 'stopped', view: { state: 'stopped', agentTabs: 2 } },
+  { name: 'stopped', view: { state: 'stopped', agentTabs: 2, message: 'Agents cannot use this browser until you press Resume.' } },
 ]
 
 app.commandLine.appendSwitch('force-device-scale-factor', '2')
@@ -46,9 +47,9 @@ app.whenReady().then(async () => {
     nativeTheme.themeSource = theme
     await new Promise((r) => setTimeout(r, 300))
     for (const s of STATES) {
-      // popup.js's own show() draws the view, as it does when the background script answers.
+      // The background script's own message, state-changed, makes popup.js draw the view (as in the extension).
       await win.webContents.executeJavaScript(
-        `(async () => { show(${JSON.stringify(s.view)}); const c = document.getElementById('code'); c.value = ${JSON.stringify(s.code || '')}; c.blur(); await new Promise(r => setTimeout(r, 200)); return true })()`,
+        `(async () => { window.__listeners.forEach((f) => f({ t: 'state-changed', view: ${JSON.stringify(s.view)} })); const c = document.getElementById('code'); c.value = ${JSON.stringify(s.code || '')}; c.blur(); await new Promise(r => setTimeout(r, 200)); return true })()`,
       )
       win.setContentSize(320, 600)
       await new Promise((r) => setTimeout(r, 120))
