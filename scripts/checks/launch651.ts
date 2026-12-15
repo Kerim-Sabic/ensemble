@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Ctx } from './ctx'
@@ -58,6 +59,14 @@ export default async function launch651(c: Ctx) {
   const sounds = (fs.readdirSync(source,{recursive:true}) as string[]).filter(f=>/[.]mp3$/i.test(f)).map(f=>f.split(path.sep).join('/')).sort()
   c.same('the app holds those four sounds and no other', sounds, remixes.map(n=>'renderer/src/components/ultra/'+n.toLowerCase()+'.mp3').sort())
   c.check('each of the four sounds is a real track', remixes.every(n=>fs.statSync(path.join(ultra,n.toLowerCase()+'.mp3')).size>100_000))
+  // The four sounds are the approved cuts, the ones the finished videos of the scenes carry. A rebuilt stand-in must not replace one unnoticed.
+  const approved = {
+    Ignition: '9597a24f796db6a88cbb29f6a1969f54bd2ba804b19ac2a2176238680427c048',
+    Eclipse: '34a447a3156db967b71a182aedd9d146add62170fb8afc1936bde1334c271392',
+    Relay: 'a397537f39b6958a5c03939da219febb9e8fd244d1bb78bc07344ed27ac91f25',
+    Gravity: 'caf413c531cc4805c761944ea29a8e5c314f3b673010141e92d7fce428d4e779',
+  }
+  c.same('each scene plays its approved cut', Object.fromEntries(remixes.map(n=>[n,createHash('sha256').update(fs.readFileSync(path.join(ultra,n.toLowerCase()+'.mp3'))).digest('hex')])), approved)
 
   for(const name of remixes) {
     const {beats,edit}=scores[name]
