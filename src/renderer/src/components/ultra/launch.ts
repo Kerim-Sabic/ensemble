@@ -2,16 +2,16 @@
 // The squadron is a motif, never a count of agents or a report about the job.
 export const FPS = 60
 export const FRAMES = 720
-const ink = '#090e30'
-const paper = '#fffcec'
-const colors = ['#ff532d', '#9166ff', '#16edce', '#ffb62d', '#389eff']
-const clamp = (x: number) => Math.max(0, Math.min(1, x))
-const out = (x: number) => 1 - (1 - clamp(x)) ** 3
-const noise = (i: number) => ((Math.sin(i * 321.1) * 41452.77) % 1 + 1) % 1
-type Pen = CanvasRenderingContext2D
+export const ink = '#090e30'
+export const paper = '#fffcec'
+export const colors = ['#ff532d', '#9166ff', '#16edce', '#ffb62d', '#389eff']
+export const clamp = (x: number) => Math.max(0, Math.min(1, x))
+export const out = (x: number) => 1 - (1 - clamp(x)) ** 3
+export const noise = (i: number) => ((Math.sin(i * 321.1) * 41452.77) % 1 + 1) % 1
+export type Pen = CanvasRenderingContext2D
 type Paint = string | CanvasGradient
 const paths = new Map<string, Path2D>()
-function cel(c: Pen, d: string, fill: Paint, width = 0, stroke = ink) {
+export function cel(c: Pen, d: string, fill: Paint, width = 0, stroke = ink) {
   let shape = paths.get(d)
   if (!shape) {
     shape = new Path2D(d)
@@ -25,20 +25,20 @@ function cel(c: Pen, d: string, fill: Paint, width = 0, stroke = ink) {
     c.stroke(shape)
   }
 }
-function dot(c: Pen, x: number, y: number, r: number, color: Paint) {
+export function dot(c: Pen, x: number, y: number, r: number, color: Paint) {
   c.beginPath()
   c.arc(x, y, r, 0, Math.PI * 2)
   c.fillStyle = color
   c.fill()
 }
-function star(c: Pen, x: number, y: number, size: number, color = paper) {
+export function star(c: Pen, x: number, y: number, size: number, color = paper) {
   c.save()
   c.translate(x, y)
   c.scale(size, size)
   cel(c, 'M0 -1 L.08 -.1 1.5 0 .08 .1 0 1 -.08 .1 -1.5 0 -.08 -.1Z', color)
   c.restore()
 }
-function helmet(c: Pen, color: string, t: number) {
+export function helmet(c: Pen, color: string, t: number) {
   // Swept antennae, ceramic shell, indigo shadow, visor with a reflection of the horizon.
   cel(c, 'M14 -55L-31 -126L45 -62Z', '#8095ea', 5)
   cel(c, 'M-82 22 Q-102 -33 -54 -70 Q-12 -102 47 -73 Q77 -60 87 -15 Q101 54 60 71 L8 83 Q-60 88 -82 22Z', paper, 6)
@@ -76,7 +76,7 @@ function helmet(c: Pen, color: string, t: number) {
   if (shine > 0) star(c, 12 + 2.3 * (t - 11), 2, 29 * shine)
 }
 
-function pilot(c: Pen, x: number, y: number, scale: number, angle: number, t: number, i: number) {
+export function pilot(c: Pen, x: number, y: number, scale: number, angle: number, t: number, i: number) {
   const color = colors[i % colors.length]
   c.save()
   c.translate(x, y)
@@ -139,7 +139,7 @@ const letters: Record<string, string> = {
   Z: 'M0 0H71V15L31 79H75L60 100H-2V83L37 21H0Z',
   Y: 'M-6 0H22L34 35L48 0H75L47 61V100H21V61Z',
 }
-function title(c: Pen, x: number, y: number, size: number, t: number) {
+export function title(c: Pen, x: number, y: number, size: number, t: number) {
   const a = out((t - 76) / 18)
   if (a <= 0) return
   c.save()
@@ -303,9 +303,9 @@ function sortie(c: Pen, frame: number, opening: Opening = 'pilot') {
 
 // The same three light centres and radii as ensemble.svg, relative to its white core.
 // Each light banks into its orbit with a coloured wake before the three beams overlap.
-const tau = Math.PI * 2
-const smooth = (x: number) => { const u = clamp(x); return u*u*(3-2*u) }
-function reactor(c: Pen, w: number, f: number, ending: boolean) {
+export const tau = Math.PI * 2
+export const smooth = (x: number) => { const u = clamp(x); return u*u*(3-2*u) }
+export function reactor(c: Pen, w: number, f: number, ending: boolean) {
   const fit = Math.min(1,w/820)
   const join = smooth((f-12)/68)
   const punch = ending ? 0 : clamp((f-99)/33)**3
@@ -441,7 +441,7 @@ export function drawLaunch(c: Pen, frame: number, opening: Opening = 'pilot') {
 
 // Rear tracking shot. The camera banks through the formation, then overtakes it.
 // Projection uses a shared vanishing point, with separate depth for every gate.
-function tunnel(c:Pen,w:number,t:number) {
+export function tunnel(c:Pen,w:number,t:number) {
   const fade = c.globalAlpha
   const fit = Math.min(1,w/960)
   const a = smooth((t-36)/165)

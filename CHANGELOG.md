@@ -11,7 +11,6 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 ## 6.5.0 (2026-12-15)
 
 - **Use your own Brave or Chrome.** Pair one browser profile from **Settings → Browser and computer**. Agents can open tabs in an Ensemble group, read pages and work with your sign-ins. See who is working on each tab and stop them from the page or toolbar. Keep **Ask first** on for chat and site approvals outside Full access.
-- **Launch Go crazy.** Send a Go crazy message to launch a 12-second animated flight with optional sound. Choosing the mode alone stays quiet. Click or press Escape to skip. Turn it off in General settings or use your system’s reduced-motion preference.
 
 - **Follow the work in chat.** On longer runs, **Done so far** groups completed steps and delegated tasks, separates failures and points to anything that needs your attention. Select a line to find the step or open the teammate. The bar above the composer still shows the last activity.
 - **Bring Gemini to the team.** Use **Add an account → Gemini** to sign in through Google Antigravity CLI. Windows can download the helper and verify its checksum. Use one active Google sign-in, including Google AI Pro, and choose from the Gemini models that account offers. Gemini works in attended chats.

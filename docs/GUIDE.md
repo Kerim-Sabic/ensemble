@@ -94,7 +94,6 @@ Use **Direct** in the message menu or type `/direct` before a request for full-d
 
 - **Max** lets the lead organize a team for harder work. Press **Alt+U** to pin it for the chat. The lead can keep tightly connected work together, hand independent pieces to specialists and check what comes back.
 - **Go crazy** is available with Max pinned. Start a message with `/gocrazy` to let the lead organize larger groups of builders, critics and judges. Available accounts, allowance and computer resources limit the size of the team. A goal set with Go crazy keeps that setting for every round.
-- **The [launch animation](media/go-crazy.mp4)** plays over chat for 12 seconds while the request runs. The pilots are artwork. See **Team** for the actual roster. Click anywhere in the scene or press **Esc** to skip it. Switch off **Settings → General → Go crazy animation** to hide it permanently, or turn off **Launch sound** to keep only the visuals. Under **Launch soundtrack**, choose a local MP3 up to 12 seconds and 512 KB. **Use original** restores the bundled score. Reduced motion skips it automatically.
 - **Deep teams.** A builder can ask for a separate test or review. An empty, partial or blocked report stops dependent tasks and sends the issue back to the assigning agent. A task stays open until its helpers have reported.
 
 <picture>

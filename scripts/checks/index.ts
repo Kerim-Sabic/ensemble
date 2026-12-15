@@ -43,6 +43,7 @@ import review59 from './review59'
 import opening59 from './opening59'
 import export60 from './export60'
 import cinema60 from './cinema60'
+import launch651 from './launch651'
 import animatic60 from './animatic60'
 import intent60 from './intent60'
 import craft60 from './craft60'
@@ -132,6 +133,7 @@ export const CHECKS: [string, Checks][] = [
   ['Studio measured cut comparison and revision notes', review59],
   ['Opening workspace and project selection', opening59],
   ['Studio export specifications and production intent', export60],
+  ['Go crazy launches, local tracks and frame cues', launch651],
   ['Studio camera planning and exact frame coverage', cinema60],
   ['Studio planning preview playback, framing, seeking and sound cues', animatic60],
   ['Auto and Max distinguish advice from requests to act', intent60],

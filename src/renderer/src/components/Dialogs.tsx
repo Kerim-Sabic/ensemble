@@ -441,8 +441,8 @@ export function SettingsDialog() {
               <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Launch sound" />
             </SRow>
           )}
-          {settings.launchAnimation !== false && settings.launchSound !== false && (
-            <SRow label="Launch soundtrack" hint="Use your own MP3 on this device. Up to 12 seconds and 512 KB.">
+          {settings.launchAnimation !== false && (
+            <SRow label="Launch scene" keywords="soundtrack music mp3" hint="Pick a favorite or rotate on each send. Add up to 4 local MP3s, each up to 12 seconds and 512 KB.">
               <LaunchTrack />
             </SRow>
           )}

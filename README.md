@@ -23,7 +23,7 @@
 
 Ensemble is a free, open-source desktop app. Start with one account or bring several. One agent can trace a bug while another writes a test. A third can check whether the fix actually works. You can open any teammate’s conversation as it happens.
 
-**New in 6.5** · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Follow completed work in chat](#follow-the-work) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
+**In 6.5** · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Follow completed work in chat](#follow-the-work) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
 
 ## Try the film’s demo
 
@@ -48,11 +48,17 @@ page for Northwind with
 a yearly price switch.
 ```
 
-The [Go crazy launch](https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/go-crazy.mp4) plays while work begins. Click or press <kbd>Esc</kbd> to skip it. Follow real handoffs in **Team → Network** at the top. In a narrow window, open the **Chat** menu first to find **Team**.
+Follow real handoffs in **Team → Network** at the top. In a narrow window, open the **Chat** menu first to find **Team**.
 
 Back in **Chat**, find **Version B, the winner**. Switch to **Yearly** to see the price drop from $12 to $10 a month. Try **Preview a week → Fri** to see what’s on the calendar.
 
 Northwind and its prices are fictional. The controls work in the demo. Live model choices and results depend on your accounts, tools and brief. [Explore the page’s source](src/main/providers/northwind.ts)
+
+## Use your own Brave or Chrome
+
+The [desktop app](https://github.com/Kerim-Sabic/ensemble/releases/latest) includes the extension. Open **Settings → Browser and computer → Your browser**. Choose **Show the folder**, load it with **Load unpacked** in your browser’s extensions page, then pair it with the one-time code. [See the three setup steps](docs/GUIDE.md#use-your-own-brave-or-chrome).
+
+Try asking, “Open example.com in a new tab in my browser, read the heading, then close just that tab.” The tab shows which agent is working. **Stop** pauses all agents in that browser and leaves your tabs open. Keep **Ask first** on to review access to each chat and actions on each site.
 
 ## Two quick walkthroughs
 

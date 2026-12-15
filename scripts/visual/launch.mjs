@@ -99,6 +99,7 @@ const steps = [
     input.parentNode.scrollIntoView({block:'center'})
     const transfer=new DataTransfer()
     transfer.items.add(new File([Uint8Array.from(atob('${readFileSync(process.argv[2]||"src/renderer/src/go-crazy.mp3").toString("base64")}'),x=>x.charCodeAt(0))],'test.mp3',{type:'audio/mpeg'}))
+    window.mp3=transfer.files[0]
     input.files=transfer.files
     input.dispatchEvent(new Event('change',{bubbles:true}))
     await waitFor(900)
@@ -111,7 +112,63 @@ const steps = [
     await waitFor(150)
     check(!scene() && sounds.length===2 && sounds[1].state==="closed","Click to skip failed")
     return "Click passed"` },
-  { js:'await ensemble.updateSettings({ launchAnimation:false }); await ask("design the landing page","gocrazy");check(!scene() && events.length===3 && sounds.length===2,"Opt out failed");return "Opt out passed"' },
+  { js:`S().setModal({kind:'settings'})
+    await waitFor(500)
+    const input=document.querySelector('input[accept*="audio/mpeg"]')
+    check(input.multiple,'Multiple file selection missing')
+    input.parentNode.scrollIntoView({block:'center'})
+    window.loadTracks=async names=>{
+      const t=new DataTransfer()
+      for(const name of names) t.items.add(new File([name==='bad.mp3' ? 'bad' : mp3],name,{type:'audio/mpeg'}))
+      input.files=t.files
+      input.dispatchEvent(new Event('change',{bubbles:true}))
+      for (let i=0; i<40; i++){
+        await waitFor(90)
+        if(!document.querySelector('select[aria-label="Go crazy scene"]').disabled) return
+      }
+      throw Error('Import timed out')
+    }
+    const sceneNames=['01-Ignition.mp3','02-Eclipse.mp3','03-Relay.mp3','04-Gravity.mp3']
+    await loadTracks(sceneNames)
+    const menu=document.querySelector('select[aria-label="Go crazy scene"]')
+    check(menu.options.length===5 && menu.value==='-1','Expected rotation')
+    const saved=localStorage.getItem('ensemble.launch.mp3')
+    check(!saved.includes('Ignition.mp3'),'File name leaked')
+    await loadTracks(['good.mp3','bad.mp3'])
+    check(input.parentNode.querySelector('[role=alert]') && localStorage.getItem('ensemble.launch.mp3')===saved,'Bad import replaced tracks')
+    await loadTracks([...sceneNames, 'extra.mp3'])
+    check(localStorage.getItem('ensemble.launch.mp3')===saved,'Excess import replaced tracks')
+    await loadTracks(sceneNames)
+    return "Four tracks loaded. Invalid sets leave all four intact"`, shot:'rotation-light.png' },
+  { theme:'dark',size:[1440,900],wait:430,shot:'rotation-dark.png' },
+  { js:`S().setModal(null);await waitFor(250)
+    for (const name of ['Ignition','Eclipse','Relay','Gravity','Ignition']){
+      await launch()
+      await waitFor(380)
+      check(scene()?.dataset.launchCut===name,'Expected '+name)
+      check(sounds.at(-1)?.state==='running','Track not playing '+name)
+      scene().click()
+      await waitFor(180)
+      check(!scene() && sounds.at(-1)?.state==='closed','Track kept playing '+name)
+    }
+    return "Four sends plus wrap passed"` },
+  { js:`S().setModal({kind:'settings'});await waitFor(450)
+    const original=[...document.querySelectorAll('button')].find(b=>b.textContent==='Use original')
+    original.click()
+    await waitFor(150)
+    const select=document.querySelector('select[aria-label="Go crazy scene"]')
+    check(select.selectedOptions[0].textContent==='Original' && !localStorage.getItem('ensemble.launch.mp3').includes('base64'),'Restore failed')
+    select.value='3'
+    select.dispatchEvent(new Event('change',{bubbles:true}))
+    await waitFor(150)
+    S().setModal(null)
+    await waitFor(300)
+    await launch()
+    check(scene().dataset.launchCut==='Gravity' && !sounds.at(-1).paused,'Bundled track did not play')
+    scene().click()
+    await waitFor(160)
+    return 'Reset and pin passed'` },
+  { js:'await ensemble.updateSettings({ launchAnimation:false }); await ask("design the landing page","gocrazy");check(!scene() && events.length===9 && sounds.length===8,"Opt out failed");return "Opt out passed"' },
 ]
 const script = resolve(dir,'check.json')
 writeFileSync(script,JSON.stringify(steps))

@@ -2,68 +2,84 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from '@/store'
 import { drawLaunch, FPS, FRAMES } from './launch'
 
-const SOUND = 'ensemble.launch.mp3'
-function customSound() {
-  try {
-    const stored = localStorage.getItem(SOUND)
-    if (stored?.startsWith('data:audio/mpeg;base64,')) return stored
-  } catch { /* Storage disabled. Use the bundled track. */ }
-  return null
+import { drawRemix } from './remix'
+import { type Playlist, type Track, cuts, readTracks, saveTracks, nextTrack, originals, importTracks } from './soundtrack'
+
+const music = {
+  Original: new URL('../../go-crazy.mp3',import.meta.url).href,
+  Ignition: new URL('./ignition.mp3',import.meta.url).href,
+  Eclipse: new URL('./eclipse.mp3',import.meta.url).href,
+  Relay: new URL('./relay.mp3',import.meta.url).href,
+  Gravity: new URL('./gravity.mp3',import.meta.url).href,
 }
 
 export function LaunchTrack() {
-  const [custom, setCustom] = useState(() => !!customSound())
-  const [error, setError] = useState('')
+  const [list,setList] = useState(readTracks)
+  const [error,setError] = useState('')
+  const [busy,setBusy] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
-  const choose = async (file?: File) => {
-    if (!file) return
-    setError('')
-    if (!/\.mp3$/i.test(file.name) || file.size > 512*1024) {
-      setError('Choose an MP3 up to 512 KB.')
-      return
-    }
-    const context = new OfflineAudioContext(1,1,44100)
+  const request = useRef(0)
+  useEffect(() => () => { request.current++ }, [])
+  const {tracks, choice}=list
+  const local=!!tracks[0].data
+  const single=tracks.length===1
+  const save = (next: Playlist) => {
     try {
-      const buffer = await context.decodeAudioData(await file.arrayBuffer())
-      if (buffer.duration > FRAMES/FPS + .1) {
-        setError('Choose a clip up to 12 seconds.')
-        return
-      }
-      const reader = new FileReader()
-      reader.onerror = () => setError('Could not read this file.')
-      reader.onload = () => {
-        try {
-          localStorage.setItem(SOUND, String(reader.result))
-          setCustom(true)
-        } catch { setError('No room to save this sound.') }
-      }
-      reader.readAsDataURL(new Blob([file], {type:'audio/mpeg'}))
-    } catch { setError('This MP3 could not be played.') }
+      saveTracks(next)
+      setList(next)
+      setError('')
+    } catch { setError('No room to save this selection.') }
   }
-  return <div className="text-right text-[12px]">
-    <input ref={picker} type="file" accept=".mp3,audio/mpeg" hidden onChange={e => {
-      void choose(e.target.files?.[0])
+  const choose = async (files: File[]) => {
+    if (!files.length) return
+    const id=++request.current
+    setBusy(true)
+    setError('')
+    try {
+      const next=await importTracks(files,tracks[choice]?.cut ?? 'Original')
+      if (id===request.current) save(next)
+    } catch (err) {
+      if (id===request.current) setError(err instanceof Error ? err.message : 'Could not read this file.')
+    } finally { if (id===request.current) setBusy(false) }
+  }
+  return <div className="w-44 text-right text-[12px]">
+    <select className="no-drag h-8 w-full cursor-pointer rounded-lg bg-surface-2 px-2 text-ink"
+      aria-label="Go crazy scene" disabled={busy}
+      value={single ? cuts.indexOf(tracks[0].cut) : choice}
+      onChange={e=>{
+        const index=Number(e.currentTarget.value)
+        save(single ? {tracks:[{...tracks[0],cut:cuts[index]}],choice:0} : {tracks,choice:index})
+      }}>
+      {!single && <option value={-1}>Rotate {local ? tracks.length : cuts.length-1} scenes</option>}
+      {single ? cuts.map((cut,i)=><option key={cut} value={i}>{cut}</option>)
+        : tracks.map(({cut},i)=><option key={i} value={i}>{local ? (i+1)+' · ' : ''}{cut}</option>)}
+    </select>
+    <input ref={picker} type="file" accept=".mp3,audio/mpeg" hidden multiple onChange={e => {
+      void choose(Array.from(e.target.files ?? []))
       e.target.value = ''
     }} />
-    <button type="button" className="text-ink-2 hover:underline" onClick={() => picker.current?.click()}>{custom?'Change MP3':'Choose MP3'}</button>
-    {custom && <button type="button" className="ml-3 text-ink-2 hover:underline" onClick={() => {
-      localStorage.removeItem(SOUND); setCustom(false); setError('')
-    }}>Use original</button>}
+    <div className="mt-1.5 flex justify-end gap-3 whitespace-nowrap text-link">
+      <button type="button" className="hover:underline" disabled={busy} onClick={()=>picker.current?.click()}>
+        {busy ? 'Reading…' : local ? 'Change' : 'Choose MP3s'}
+      </button>
+      {local && <button type="button" className="hover:underline" disabled={busy} onClick={()=>save(originals(cuts.indexOf('Original')))}>Use original</button>}
+    </div>
     {error && <div role="alert" className="mt-1 text-ink-2">{error}</div>}
   </div>
 }
 
 /** The hub has already sent the request. Nothing about rendering gates the run. */
 export function LaunchScene() {
-  const [playing, play] = useState<string | null>(null)
+  const [playing, play] = useState<{id: string; song: Track} | null>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
     const start = (event: Event) => {
       const id = (event as CustomEvent<string>).detail
       const state = useStore.getState()
-      if (!motion.matches && !document.hidden && state.chatId === id && !state.modal && state.settings.launchAnimation !== false)
-        play(id)
+      if (!motion.matches && !document.hidden && state.chatId === id && !state.modal && state.settings.launchAnimation !== false &&
+          !Object.values(state.agents).some(a=>a.chatId===id && a.phase==='waiting'))
+        play({id,song:nextTrack()})
     }
     const stop = () => play(null)
     window.addEventListener('ensemble-launch', start)
@@ -91,7 +107,7 @@ export function LaunchScene() {
     }
     const blocked = () => {
       const s = useStore.getState()
-      return s.chatId !== playing || s.modal || Object.values(s.agents).some(a => a.chatId === playing && a.phase === 'waiting')
+      return s.chatId !== playing.id || s.modal || Object.values(s.agents).some(a => a.chatId === playing.id && a.phase === 'waiting')
     }
     if (blocked()) { skip(); return }
     const unsub = useStore.subscribe(() => { if (blocked()) skip() })
@@ -103,7 +119,8 @@ export function LaunchScene() {
     resize()
     const start = performance.now()
     const muted = useStore.getState().settings.launchSound === false
-    const custom = muted ? null : customSound()
+    const {cut,data}=playing.song
+    const custom = muted ? null : data
     let track: AudioContext | undefined
     if (custom) {
       try {
@@ -122,7 +139,7 @@ export function LaunchScene() {
         }).catch(() => {})
       } catch { /* Fall back to the bundled score if the local copy was damaged. */ }
     }
-    const audio = muted || track ? null : new Audio(new URL('../../go-crazy.mp3', import.meta.url).href)
+    const audio = muted || track ? null : new Audio(music[cut])
     if (audio) {
       audio.volume = .72
       // Keep a slow audio device from delaying the visual or playing a late sting.
@@ -138,7 +155,8 @@ export function LaunchScene() {
       const f = Math.max(0, Math.floor((now - start) * FPS / 1000))
       if (f >= FRAMES) { skip(); return }
       if (f !== last) {
-        drawLaunch(c, f)
+        if(cut==='Original') drawLaunch(c,f)
+        else drawRemix(c,f,cut)
         el.parentElement!.style.opacity = String(Math.min(1, (FRAMES-f)/18, (f+1)/6))
         last = f
       }
@@ -166,7 +184,7 @@ export function LaunchScene() {
   }, [playing])
   if (!playing) return null
   return (
-    <button type="button" data-go-launch aria-label="Skip Go crazy animation" onClick={() => play(null)}
+    <button type="button" data-go-launch data-launch-cut={playing.song.cut} aria-label="Skip Go crazy animation" onClick={() => play(null)}
       className="no-drag absolute inset-0 z-30 block size-full cursor-pointer overflow-hidden bg-[#090e30] text-white">
       <canvas className="block size-full" ref={canvas} aria-hidden />
       <span className="absolute right-4 bottom-4 flex items-center gap-2 rounded-full border border-white/25 bg-[#090e30]/85 px-3 py-1.5 text-xs font-medium">

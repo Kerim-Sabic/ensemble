@@ -1,13 +1,5 @@
 # Ensemble on film
 
-### [Go crazy ? 12 seconds](go-crazy.mp4)
-
-The three lights spin together, the visor opens and a squadron climbs past the planet. At 6 seconds the camera turns to follow the pilots through a tunnel. They regroup into the Ensemble mark. This is the animation that plays **on send**. The real task starts underneath it.
-
-The original [soundtrack](../../scripts/visual/launch-score.py) uses synthesized tones and filtered noise. Run `python scripts/visual/launch-score.py` with NumPy, SciPy and FFmpeg to rebuild it. There are no third-party samples.
-
-The [editable scene](../../src/renderer/src/components/ultra/launch.ts) draws every frame in Canvas. To render it, run `node_modules/electron/dist/electron.exe scripts/visual/launch.cjs` from the Windows checkout with FFmpeg on PATH. The renderer writes a 720p60 MP4 under `.shots`. Use `--openings` for two silent opening studies.
-
 [Try the demo](../../README.md#try-the-films-demo) · [Guide](../GUIDE.md) · [Windows download](https://github.com/Kerim-Sabic/ensemble/releases/latest)
 
 Open a cover for the full silent animation and a timed transcript. Choose **MP4** for HD with music and sound effects. With reduced motion enabled, each animation opens on a still cover.
