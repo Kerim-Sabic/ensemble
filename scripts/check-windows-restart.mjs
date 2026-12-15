@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
@@ -71,6 +71,40 @@ try {
   assert.equal(records.length, 1, 'Restart now must launch exactly once')
   assert.match(records[0], /\\new app\.exe"? --updated$/, 'Restart now must open the updated executable even with a stale shortcut')
   console.log('OK  Restart now launches the updated executable exactly once with --updated')
+
+  // Restart now shows the installer's window even when an older version starts it with /S (setup.nsh, customInit).
+  // The fixture records whether it ended up silent and stops in .onInit, before any window could appear.
+  compile('init', [
+    '!addincludedir "' + templates + '\\include"',
+    '!addplugindir /x86-unicode "' + plugins + '"',
+    '!define BUILD_RESOURCES_DIR "' + path.join(root, 'build') + '"',
+    '!include LogicLib.nsh', '!include StdUtils.nsh', '!include UAC.nsh',
+    flags.build(), '!define ONE_CLICK',
+    '!define APP_EXECUTABLE_FILENAME "new app.exe"',
+    '!macro quitSuccess' + macro('quitSuccess') + '!macroend',
+    '!include "' + root + '\\build\\setup.nsh"',
+    'Function .onInit',
+    ' !insertmacro customInit',
+    ' FileOpen $0 "$EXEDIR\\mode.txt" w',
+    ' IfSilent 0 +3',
+    ' FileWrite $0 "silent"',
+    ' Goto +2',
+    ' FileWrite $0 "window"',
+    ' FileClose $0',
+    ' Abort',
+    'FunctionEnd',
+    'Section', 'SectionEnd',
+  ].join('\n'))
+  const mode = (args) => {
+    fs.rmSync(path.join(temp, 'mode.txt'), { force: true })
+    spawnSync(path.join(temp, 'init.exe'), args, { cwd: temp, windowsHide: true })
+    return fs.readFileSync(path.join(temp, 'mode.txt'), 'utf8')
+  }
+  assert.equal(mode(['--updated', '/S', '--force-run']), 'window', 'Restart now from an older version (silent) must show the installer')
+  assert.equal(mode(['--updated', '--force-run']), 'window', 'Restart now from 7.0.2 on shows the installer')
+  assert.equal(mode(['--updated', '/S']), 'silent', 'An update on a plain quit stays silent')
+  assert.equal(mode(['/S']), 'silent', 'A silent manual install stays silent')
+  console.log('OK  Restart now shows the installer window even when started silently; an update on quit stays silent')
 } finally {
   if (path.dirname(temp) === path.resolve(os.tmpdir()) && path.basename(temp).startsWith('Ensemble restart test ')) {
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 3 })

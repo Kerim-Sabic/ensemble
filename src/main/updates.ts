@@ -263,7 +263,10 @@ export function startUpdateChecks(updater: Updater, options: Options) {
         }
         // NSIS starts before Electron's before-quit event. Stop the database first.
         if (options.prepareInstall) await options.prepareInstall()
-        if (mine === generation) updater.quitAndInstall(true, true)
+        // Not silent: the installer's own window shows its progress until it opens Ensemble again. Silent, a restart took
+        // about 3.5 minutes with nothing on screen (7.0.0 to 7.0.1, 15 Dec 2026); Kerim took it for a crash and opened
+        // Ensemble himself while files were still being copied, so the installer's relaunch then found it open.
+        if (mine === generation) updater.quitAndInstall(false, true)
       } catch (error) {
         if (mine === generation) fail(error)
       }

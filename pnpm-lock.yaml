@@ -7,6 +7,11 @@ settings:
 overrides:
   cross-spawn: ^7.1.2
 
+patchedDependencies:
+  app-builder-lib@26.18.0:
+    hash: 3e394d43aec274cb3fed6b027c0bed95a876e9377a3b3066e4f90ce4c2f181f8
+    path: patches/app-builder-lib@26.18.0.patch
+
 importers:
 
   .:
@@ -5689,7 +5694,7 @@ snapshots:
     dependencies:
       color-convert: 2.0.1
 
-  app-builder-lib@26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0):
+  app-builder-lib@26.18.0(patch_hash=3e394d43aec274cb3fed6b027c0bed95a876e9377a3b3066e4f90ce4c2f181f8)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0):
     dependencies:
       '@electron/asar': 3.4.1
       '@electron/fuses': 1.8.0
@@ -6033,7 +6038,7 @@ snapshots:
 
   dmg-builder@26.18.0(electron-builder-squirrel-windows@26.18.0):
     dependencies:
-      app-builder-lib: 26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
+      app-builder-lib: 26.18.0(patch_hash=3e394d43aec274cb3fed6b027c0bed95a876e9377a3b3066e4f90ce4c2f181f8)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
       builder-util: 26.16.0
       fs-extra: 10.1.0
       js-yaml: 4.3.2
@@ -6065,7 +6070,7 @@ snapshots:
 
   electron-builder-squirrel-windows@26.18.0(dmg-builder@26.18.0):
     dependencies:
-      app-builder-lib: 26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
+      app-builder-lib: 26.18.0(patch_hash=3e394d43aec274cb3fed6b027c0bed95a876e9377a3b3066e4f90ce4c2f181f8)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
       builder-util: 26.16.0
       electron-winstaller: 5.4.0
     transitivePeerDependencies:
@@ -6074,7 +6079,7 @@ snapshots:
 
   electron-builder@26.18.0(electron-builder-squirrel-windows@26.18.0):
     dependencies:
-      app-builder-lib: 26.18.0(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
+      app-builder-lib: 26.18.0(patch_hash=3e394d43aec274cb3fed6b027c0bed95a876e9377a3b3066e4f90ce4c2f181f8)(dmg-builder@26.18.0)(electron-builder-squirrel-windows@26.18.0)
       builder-util: 26.16.0
       builder-util-runtime: 9.7.0
       chalk: 4.1.2

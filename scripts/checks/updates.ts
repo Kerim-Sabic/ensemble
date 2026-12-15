@@ -20,7 +20,8 @@ class FakeUpdater extends EventEmitter {
     return this.run()
   }
   run: () => Promise<{ downloadPromise?: Promise<string[]> } | null> = async () => ({})
-  quitAndInstall() { this.installs++ }
+  restarts: [boolean, boolean][] = []
+  quitAndInstall(silent: boolean, reopen: boolean) { this.installs++; this.restarts.push([silent, reopen]) }
 }
 
 function scenario(verify?: () => Promise<Verdict>, prepareInstall?: () => Promise<void>, room?: (file: string | undefined) => Promise<UpdateRoom | null>) {
@@ -88,6 +89,8 @@ export default async function updates(c: Ctx): Promise<void> {
   actions.install()
   actions.install()
   c.same('updater: one restart for the finished download', [driver.installs, test.state()?.state], [1, 'installing'])
+  // 15 Dec 2026: a silent restart showed nothing for 3.5 minutes and looked like a crash.
+  c.same('updater: Restart now runs the installer with its window showing, and asks it to open Ensemble again', driver.restarts, [[false, true]])
   driver.emit('error', new Error('Installer could not start'))
   c.same('updater: failed installation is visible', test.state(), { state: 'retry', reason: 'install', minutes: 1 })
 

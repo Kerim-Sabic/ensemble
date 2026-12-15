@@ -2,6 +2,11 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.2 (2026-12-15)
+
+- **Restart now shows the update while it installs, then opens Ensemble again.** Before, Ensemble closed and the update installed silently for a few minutes, so it looked as if it had quit. Now the installer window shows its progress and Ensemble opens again on its own when it's done. This already applies to this update.
+- **An update can't be cancelled half-way.** If files are briefly locked during an update, the installer keeps trying and then checks every file, instead of offering a Cancel that left an incomplete app.
+
 ## 7.0.1 (2026-12-15)
 
 - **An update can no longer leave Ensemble unable to start.** Before it touches anything, the installer checks for enough free disk space. If there isn't enough, Ensemble stays as it was, says how much space to free, and opens again. After copying, the installer checks that every file Ensemble needs to start is in place and repairs an incomplete copy on the spot. In 7.0.0, an update on a nearly full drive could leave Ensemble unable to open until it was reinstalled.

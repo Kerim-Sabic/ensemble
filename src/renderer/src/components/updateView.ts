@@ -48,7 +48,7 @@ export function updateView(u: UpdateStatus | null | undefined, opts: { later?: s
     case 'verifying':
       return { tone: 'busy', title: `Checking Ensemble ${u.version}`, detail: 'Verifying the downloaded file.', actions: [], card: true, mark: 'ring', percent: null }
     case 'installing':
-      return { tone: 'busy', title: `Installing Ensemble ${u.version}`, detail: 'Ensemble restarts by itself in a moment.', actions: [], card: true, mark: 'ring', percent: null }
+      return { tone: 'busy', title: `Installing Ensemble ${u.version}`, detail: 'Ensemble closes, the installer shows its progress, then Ensemble opens again by itself.', actions: [], card: true, mark: 'ring', percent: null }
     case 'ready': {
       // "Later" puts the card away for this version; the logo keeps its dot and the menu keeps the restart.
       const deferred = opts.later === u.version

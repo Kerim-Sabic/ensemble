@@ -12,6 +12,16 @@
       ManifestDPIAware true
       !include "${BUILD_RESOURCES_DIR}\setup-window.nsh"
     !macroend
+    # "Restart now" shows the installer's window and progress, whichever version asked for it. Started silently (as
+    # every version up to 7.0.1 does), an update took about 3.5 minutes with nothing on screen and looked like a crash
+    # (15 Dec 2026). An update on a plain quit has no --force-run and stays silent. SetSilent works only in .onInit,
+    # which is where the builder inserts customInit.
+    !macro customInit
+      ${if} ${isUpdated}
+      ${andIf} ${isForceRun}
+        SetSilent normal
+      ${endIf}
+    !macroend
     # Only an explicit "Restart now" passes both flags. The stock launcher
     # prefers a .lnk, even when that shortcut still points at an old install.
     # Launch the file we just installed. Never pass elevated rights to the app.
