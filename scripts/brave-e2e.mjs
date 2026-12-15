@@ -73,7 +73,7 @@ check('bridge listens on 127.0.0.1', bridge.status().state === 'waiting' && brid
 check('extension copied to the stable folder', fs.existsSync(path.join(bridge.folder, 'manifest.json')))
 // The look of the popup and the icons come from another part of the work: stand-ins only if they are missing.
 const pf = path.join(bridge.folder, 'popup.html')
-if (!fs.existsSync(pf)) fs.writeFileSync(pf, '<!doctype html><meta charset="utf-8"><body data-state="unpaired"><input id="code"><button id="pair">Pair</button><p id="message"></p><p id="browser"></p><b id="agent-tabs"></b><button id="stop">Stop</button><button id="resume">Resume</button><a id="unpair" href="#">Unpair</a><script type="module" src="popup.js"></script></body>')
+if (!fs.existsSync(pf)) fs.writeFileSync(pf, '<!doctype html><meta charset="utf-8"><body data-state="unpaired"><input id="code"><button id="pair">Pair</button><p id="message"></p><p id="browser"></p><b id="agent-tabs"></b><ul id="activity"></ul><button id="stop">Stop</button><button id="resume">Resume</button><a id="unpair" href="#">Unpair</a><script type="module" src="popup.js"></script></body>')
 fs.mkdirSync(path.join(bridge.folder, 'icons'), { recursive: true })
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 for (const s of [16, 32, 48, 128]) {
@@ -280,8 +280,33 @@ try {
   const again = await surface.snapshot().then(() => true, () => false)
   check('Resume lets them continue', again)
 
+  // The mark on the tab: who works here and what they are doing, with Stop. Checked from the test's own
+  // DevTools connection, which sees the page as the person does (the agent's pictures leave the mark out).
+  const pageTarget = (await cdp('Target.getTargets')).targetInfos.find((t) => t.type === 'page' && t.url.startsWith(base))
+  const pageSession = (await cdp('Target.attachToTarget', { targetId: pageTarget.targetId, flatten: true })).sessionId
+  const onPage = async (js) => (await cdp('Runtime.evaluate', { expression: js, returnByValue: true }, pageSession)).result?.value
+  bridge.activity(tab.id, { agent: 'Main', doing: 'Clicking “Send order”', color: '#ff7a59' })
+  check('the tab shows who is working in it', !!(await until(() => onPage("!!document.querySelector('ensemble-mark')"), 5000)))
+  const listed = await until(() => popup("[...document.querySelectorAll('#activity li')].map((l) => l.textContent).join('|')").then((t) => (/Main/.test(t || '') && /Send order/.test(t || '') ? t : null)), 5000)
+  check('the popup lists the agent and what it is doing', !!listed, String(listed))
+  if (process.env.E2E_MARK) {
+    const shot = await cdp('Page.captureScreenshot', { format: 'png' }, pageSession)
+    fs.writeFileSync(process.env.E2E_MARK, Buffer.from(shot.data, 'base64'))
+  }
+  const agentView = await surface.picture()
+  check("the agent's own picture of the page still works with the mark on", !!agentView && agentView.width > 0)
+  check('the mark is back on the page after the picture', (await onPage("getComputedStyle(document.querySelector('ensemble-mark')).display")) !== 'none')
+  await surface.navigate(`${base}/form`)
+  check('a new page in the tab gets the mark again', !!(await until(() => onPage("!!document.querySelector('ensemble-mark')"), 5000)))
+  await onPage("window.__ensembleStop && window.__ensembleStop('stop'), true")
+  check('Stop on the tab itself stops the agents', !!(await until(() => /Stop/.test(bridge.status().error || ''), 5000)), JSON.stringify(bridge.status()))
+  check('and takes the mark away', !!(await until(async () => (await onPage("!!document.querySelector('ensemble-mark')")) === false, 5000)))
+  await popup(`document.getElementById('resume').click();true`)
+  await until(() => !bridge.status().error, 5000)
+  bridge.activity(tab.id, null)
+
   await bridge.close(tab.id)
-  check('closes its own tab', !!(await until(() => events.includes('closed'), 5000)), events.join(','))
+  check('closes its own tab',!!(await until(() => events.includes('closed'), 5000)), events.join(','))
 
   bridge.unpair()
   check('disconnecting in Ensemble forgets the browser', bridge.status().state === 'waiting')

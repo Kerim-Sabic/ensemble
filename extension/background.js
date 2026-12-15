@@ -4,6 +4,7 @@
 // the secret made when the person paired it, runs only the DevTools commands in allow.js, keeps agents' tabs in
 // their own window and "Ensemble" tab group, and stops everything the moment the person presses Stop.
 import { CDP_ALLOWED, CDP_EVENTS, cleanCode } from './allow.js'
+import { MARK_JS } from './mark.js'
 
 const PORTS = [47118, 47119, 47120, 47121]
 const PROTOCOL = 1
@@ -11,7 +12,7 @@ const GROUP = 'Ensemble'
 const enc = new TextEncoder()
 
 /** What the popup shows. */
-const view = { state: 'unpaired', message: '', browser: '', agentTabs: 0 }
+const view = { state: 'unpaired', message: '', browser: '', agentTabs: 0, activity: [] }
 let secret = null
 let stopped = false
 let agentWindowId = null
@@ -25,12 +26,15 @@ let pinger = null
 let ready = null
 
 const attached = new Set()
+/** Who is working in which tab, and what they are doing now: shown on the tab and in the popup. */
+const activity = new Map()
 
 // ───────────── state the popup sees ─────────────
 
 function setView(patch) {
   Object.assign(view, patch)
   view.agentTabs = attached.size
+  view.activity = [...activity].map(([tabId, a]) => ({ tabId, ...a }))
   chrome.runtime.sendMessage({ t: 'state-changed', view }).catch(() => {})
   const text = stopped ? 'OFF' : connected && attached.size ? 'ON' : ''
   chrome.action.setBadgeText({ text }).catch(() => {})
@@ -48,6 +52,8 @@ async function load() {
   stopped = !!s.stopped
   agentWindowId = typeof s.agentWindowId === 'number' ? s.agentWindowId : null
   for (const t of await chrome.debugger.getTargets()) if (t.attached && t.tabId !== undefined) attached.add(t.tabId)
+  const kept = await chrome.storage.session.get('activity')
+  for (const [tabId, a] of Array.isArray(kept.activity) ? kept.activity : []) activity.set(tabId, a)
   refreshView(secret ? 'Looking for Ensemble on this computer…' : '')
 }
 
@@ -319,7 +325,36 @@ const handlers = {
   async 'cdp.send'({ tabId, method, params }) {
     if (!CDP_ALLOWED.includes(method)) throw new Error(`"${method}" is not allowed through the Ensemble extension.`)
     await attach(tabId)
+    // The agent sees the page, not Ensemble's own mark on it.
+    if (method === 'Page.captureScreenshot' && activity.has(tabId)) {
+      await mark(tabId, 'hide')
+      try {
+        return await chrome.debugger.sendCommand({ tabId }, method, params || {})
+      } finally {
+        await mark(tabId, 'show')
+      }
+    }
     return chrome.debugger.sendCommand({ tabId }, method, params || {})
+  },
+  async 'ui.activity'({ tabId, who }) {
+    if (typeof tabId !== 'number') return false
+    if (who && typeof who === 'object') {
+      const tab = await chrome.tabs.get(tabId).catch(() => null)
+      if (!tab) return false
+      activity.set(tabId, {
+        agent: String(who.agent || '').slice(0, 40),
+        doing: String(who.doing || '').slice(0, 120),
+        color: /^#[0-9a-f]{3,8}$/i.test(who.color || '') ? who.color : '',
+        title: tab.title || tab.url || '',
+      })
+      if (attached.has(tabId)) await mark(tabId, activity.get(tabId))
+    } else {
+      activity.delete(tabId)
+      if (attached.has(tabId)) await mark(tabId, null)
+    }
+    await chrome.storage.session.set({ activity: [...activity] })
+    refreshView()
+    return true
   },
   async reload() {
     setTimeout(() => chrome.runtime.reload(), 150)
@@ -332,13 +367,45 @@ async function attach(tabId) {
   await chrome.debugger.attach({ tabId }, '1.3')
   attached.add(tabId)
   await chrome.debugger.sendCommand({ tabId }, 'Page.enable', {}).catch(() => {})
+  // Stop on the tab's own pill reaches the extension through this binding.
+  await chrome.debugger.sendCommand({ tabId }, 'Runtime.enable', {}).catch(() => {})
+  await chrome.debugger.sendCommand({ tabId }, 'Runtime.addBinding', { name: '__ensembleStop' }).catch(() => {})
+  if (activity.has(tabId)) await mark(tabId, activity.get(tabId))
   refreshView()
+}
+
+/** Shows, updates, hides or removes the mark on a tab (extension/mark.js). Never fails the work it goes with. */
+async function mark(tabId, state) {
+  if (!attached.has(tabId)) return
+  const arg = state === 'hide' || state === 'show' ? JSON.stringify(state) : state ? JSON.stringify({ agent: state.agent, doing: state.doing, color: state.color }) : 'null'
+  await chrome.debugger
+    .sendCommand({ tabId }, 'Runtime.evaluate', { expression: `${MARK_JS};window.__ensembleMark && window.__ensembleMark(${arg})`, returnByValue: true })
+    .catch(() => {})
+}
+
+/** Stops everything: from the popup, or from the Stop on a tab's pill. */
+async function stopAll() {
+  stopped = true
+  await chrome.storage.local.set({ stopped: true })
+  for (const tabId of [...attached]) {
+    await mark(tabId, null)
+    await chrome.debugger.detach({ tabId }).catch(() => {})
+  }
+  attached.clear()
+  activity.clear()
+  await chrome.storage.session.set({ activity: [] })
+  send({ t: 'ev', e: 'stopped', stopped: true })
+  refreshView('Agents cannot use this browser until you press Resume.')
 }
 
 // ───────────── events ─────────────
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
-  if (!connected || source.tabId === undefined || !CDP_EVENTS.includes(method)) return
+  if (source.tabId === undefined) return
+  if (method === 'Runtime.bindingCalled' && params && params.name === '__ensembleStop') return void stopAll()
+  // A new page in a tab an agent is working in gets its mark again.
+  if (method === 'Page.domContentEventFired' && activity.has(source.tabId)) void mark(source.tabId, activity.get(source.tabId))
+  if (!connected || !CDP_EVENTS.includes(method)) return
   send({ t: 'ev', e: 'cdp', tabId: source.tabId, method, params })
 })
 
@@ -366,6 +433,8 @@ function sendTabs() {
 chrome.tabs.onCreated.addListener(sendTabs)
 chrome.tabs.onRemoved.addListener((tabId) => {
   attached.delete(tabId)
+  if (activity.delete(tabId)) chrome.storage.session.set({ activity: [...activity] }).catch(() => {})
+  refreshView()
   sendTabs()
 })
 chrome.tabs.onUpdated.addListener((_id, change) => {
@@ -395,12 +464,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       tryAt = 0
       await connect()
     } else if (msg.t === 'stop') {
-      stopped = true
-      await chrome.storage.local.set({ stopped: true })
-      for (const tabId of [...attached]) await chrome.debugger.detach({ tabId }).catch(() => {})
-      attached.clear()
-      send({ t: 'ev', e: 'stopped', stopped: true })
-      refreshView('Agents cannot use this browser until you press Resume.')
+      await stopAll()
     } else if (msg.t === 'resume') {
       stopped = false
       await chrome.storage.local.set({ stopped: false })

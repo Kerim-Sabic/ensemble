@@ -393,6 +393,10 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
     surface(tabId: number, hooks: BrowserHooks): BrowserSurface {
       return new BraveTabSurface(link, tabId, hooks)
     },
+    activity(tabId, who) {
+      if (!peer || !ready) return
+      void call('ui.activity', { tabId, who }, 5000).catch(() => undefined)
+    },
   }
 }
 

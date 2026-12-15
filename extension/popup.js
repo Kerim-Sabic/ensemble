@@ -12,6 +12,28 @@ function show(view) {
   if (browser) browser.textContent = view.browser ? `Connected to Ensemble · ${view.browser}` : 'Connected to Ensemble'
   const tabs = $('agent-tabs')
   if (tabs) tabs.textContent = String(view.agentTabs || 0)
+  // Who is working in this browser right now, and on what: one row per agent's tab.
+  const working = Array.isArray(view.activity) ? view.activity : []
+  document.body.dataset.working = working.length ? 'yes' : 'no'
+  const list = $('activity')
+  if (list) {
+    list.replaceChildren(
+      ...working.map((a) => {
+        const li = document.createElement('li')
+        li.dataset.agent = a.agent || ''
+        li.dataset.color = a.color || ''
+        li.style.setProperty('--agent', a.color || '#7c5cff')
+        const part = (cls, text) => {
+          const s = document.createElement('span')
+          s.className = cls
+          s.textContent = text || ''
+          return s
+        }
+        li.append(part('agent', a.agent || 'An agent'), part('doing', a.doing || 'Working'), part('tab', a.title || ''))
+        return li
+      }),
+    )
+  }
 }
 
 async function ask(msg) {

@@ -150,4 +150,9 @@ export interface BraveDriver {
   close(tabId: number): Promise<void>
   /** Drives one tab with the same page logic as the built-in browser. The surface's close() lets go of the tab; it does not close it. */
   surface(tabId: number, hooks: BrowserHooks): BrowserSurface
+  /**
+   * Who is working in a tab and what they are doing right now, shown on the tab (a glow and a small pill with
+   * Stop) and in the extension's popup. null when the agent is done with the tab. Fire and forget.
+   */
+  activity(tabId: number, who: { agent: string; doing: string; color?: string } | null): void
 }
