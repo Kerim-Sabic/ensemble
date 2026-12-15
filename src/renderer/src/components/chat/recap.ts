@@ -143,7 +143,7 @@ function make(it: Item): Fact | null {
       return f
     }
     case 'screen':
-      return { id: it.id, kind: it.surface === 'browser' ? 'browser' : 'computer', status: it.status }
+      return { id: it.id, kind: it.surface === 'desktop' ? 'computer' : 'browser', status: it.status }
     case 'image':
       return { id: it.id, kind: 'image', status: 'done' }
     case 'delegate':

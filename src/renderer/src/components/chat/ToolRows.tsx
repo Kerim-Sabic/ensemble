@@ -227,6 +227,7 @@ function summarize(items: ActivityItem[]): string {
   if (n('agent')) parts.push(plural(n('agent'), 'ran a helper', 'ran # helpers'))
   if (n('image')) parts.push(plural(n('image'), 'created an image', 'created # images'))
   if (n('browser')) parts.push(plural(n('browser'), 'used the browser', 'took # steps in the browser'))
+  if (n('brave')) parts.push(plural(n('brave'), 'used your browser', 'took # steps in your browser'))
   if (n('desktop')) parts.push(plural(n('desktop'), 'used the computer', 'took # steps on the computer'))
   if (n('note')) parts.push(plural(n('note'), 'used the vault', 'used the vault # times'))
   const other = n('todo') + n('team') + n('memory') + n('plug') + n('skill') + n('tool')

@@ -5,7 +5,8 @@ import { useStore } from '@/store'
 import { lastFrame, subscribe } from '@/lib/frames'
 import { accentVars, api, cn } from '@/lib/util'
 
-export const SurfaceIcon = ({ kind, className }: { kind: ScreenKind; className?: string }) => (kind === 'browser' ? <Globe className={className} strokeWidth={1.75} /> : <Monitor className={className} strokeWidth={1.75} />)
+// A tab of the person's own browser ('brave') is a page like the agents' own: only the computer's screen differs.
+export const SurfaceIcon = ({ kind, className }: { kind: ScreenKind; className?: string }) => (kind === 'desktop' ? <Monitor className={className} strokeWidth={1.75} /> : <Globe className={className} strokeWidth={1.75} />)
 
 /** Whether the window can be seen at all. Nothing needs to be kept fresh for a window nobody is looking at. */
 function useSeen(): boolean {

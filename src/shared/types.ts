@@ -899,7 +899,8 @@ export interface LibraryImage {
 
 // ───────────── browser and computer ─────────────
 
-export type ScreenKind = 'browser' | 'desktop'
+/** 'brave' is a tab of the person's own browser, driven through the Ensemble extension. */
+export type ScreenKind = 'browser' | 'desktop' | 'brave'
 
 /** A browser an agent is driving, or the computer's own screen while an agent controls it. */
 export interface ScreenState {

@@ -25,7 +25,7 @@ export const ScreenCard = memo(function ScreenCard({ chatId, accountId, surface,
   const live = latest && !!screen
   const working = live && screen.active
   const running = last.status === 'running'
-  const ratio = screen ? screen.width / screen.height : surface === 'browser' ? 1280 / 800 : 16 / 9
+  const ratio = screen ? screen.width / screen.height : surface === 'desktop' ? 16 / 9 : 1280 / 800
 
   return (
     <button
@@ -59,7 +59,7 @@ export const ScreenCard = memo(function ScreenCard({ chatId, accountId, surface,
       </div>
       <div className="flex h-10 items-center gap-2 px-3 text-[12.5px]">
         <SurfaceIcon kind={surface} className="size-[15px] shrink-0 text-ink-3" />
-        <span className="max-w-[40%] shrink-0 truncate font-medium">{surface === 'browser' ? siteOf(url) || 'Browser' : 'This computer'}</span>
+        <span className="max-w-[40%] shrink-0 truncate font-medium">{surface === 'desktop' ? 'This computer' : surface === 'brave' ? ['Your browser', siteOf(url)].filter(Boolean).join(' · ') : siteOf(url) || 'Browser'}</span>
         <span className={cn('min-w-0 flex-1 truncate', running ? 'shimmer-text' : last.status === 'error' ? 'text-bad' : 'text-ink-3')}>{last.label}</span>
         <span className="tabular shrink-0 text-[11.5px] text-ink-4">
           {items.length} {items.length === 1 ? 'step' : 'steps'}

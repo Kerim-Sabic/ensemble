@@ -183,6 +183,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'screen', doing: 'Using the browser', done: 'Used the browser', target: '' }
       case 'computer':
         return { icon: 'screen', doing: 'Using the computer', done: 'Used the computer', target: '' }
+      case 'your_browser':
+        return { icon: 'screen', doing: 'Using your browser', done: 'Used your browser', target: '' }
     }
   }
 
@@ -211,7 +213,7 @@ export function toolLine(name: string, input: unknown, running = true): string {
 export const HIDDEN_TEAM_TOOLS = new Set(['mcp__team__assign_task', 'mcp__team__spawn_agent', 'mcp__team__message', 'mcp__team__ask', 'AskUserQuestion'])
 
 /** The browser and computer tools: each call becomes a step on a screen instead of a tool row. */
-export const isHandsTool = (name: string): boolean => name === 'mcp__team__browser' || name === 'mcp__team__computer'
+export const isHandsTool = (name: string): boolean => name === 'mcp__team__browser' || name === 'mcp__team__computer' || name === 'mcp__team__your_browser'
 
 export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i
 export const AUDIO_EXT = /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i

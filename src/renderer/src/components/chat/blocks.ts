@@ -103,7 +103,7 @@ export function build(items: Item[]): { blocks: Block[]; children: Map<string, n
   }
   // The newest window onto each screen is the one that keeps following it.
   const seen = new Set<ScreenKind>()
-  for (let i = blocks.length - 1; i >= 0 && seen.size < 2; i--) {
+  for (let i = blocks.length - 1; i >= 0 && seen.size < 3; i--) {
     const b = blocks[i]
     if (b.type !== 'screen' || seen.has(b.surface)) continue
     seen.add(b.surface)

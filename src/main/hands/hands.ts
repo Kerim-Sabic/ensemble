@@ -1,15 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
-import type { HubEvent, Item, ScreenFrame, ScreenInput, ScreenKind, ScreenState, Settings } from '@shared/types'
+import type { BraveTabInfo, HubEvent, Item, PermissionDecision, ScreenFrame, ScreenInput, ScreenKind, ScreenState, Settings } from '@shared/types'
 import type { AgentSession } from '../session'
 import type { TeamTool, ToolOutput } from '../providers/types'
 import { truncate, uid } from '../util'
-import type { BrowserSurface, DesktopShot, HandsDrivers, PagePoint, PageSnapshot } from './types'
+import { ACCENT } from '@shared/accents'
+import type { BraveDriver, BrowserSurface, DesktopShot, HandsDrivers, PagePoint, PageSnapshot } from './types'
 
-// Gives agents hands: a web browser of their own, and the computer's real mouse,
-// keyboard and screen. This file decides what they may do and records each step
-// so the person can watch it live and replay it later; the drivers do the touching.
+// Gives agents hands: a web browser of their own, the person's own browser when they
+// allow it, and the computer's real mouse, keyboard and screen. This file decides what
+// they may do and records each step so the person can watch it live and replay it later;
+// the drivers do the touching.
 
 export interface HandsHost {
   dataDir: string
@@ -19,6 +21,8 @@ export interface HandsHost {
   frame(f: ScreenFrame): void
   /** Stops an agent, as if the person had pressed Stop. */
   stop(chatId: string, accountId: string): void
+  /** Which hands agents can be offered has changed: the person's browser connected, or went away. */
+  changed?(): void
 }
 
 type ScreenItem = Extract<Item, { kind: 'screen' }>
@@ -31,6 +35,20 @@ interface Screen {
   watchers: number
   full: number
   idle?: NodeJS.Timeout
+  /** In the person's own browser: which of their tabs this is. */
+  tab?: number
+}
+
+/** How a page tool differs between the agents' own browser and the person's. */
+interface PageUse {
+  kind: ScreenKind
+  /** A line said before everything else, naming whose browser this is. */
+  head?(st: { title: string; url: string }): string
+  /** Asking the person to sign in is for the agents' own browser: in theirs, they already are. */
+  signIn: boolean
+  /** Said first in the answer, for something done just before this step (a tab was opened). */
+  note?: string
+  unknown(action: string): string
 }
 
 const levelOf = (scr: { watchers: number; full: number }): 0 | 1 | 2 => (scr.full > 0 ? 2 : scr.watchers > 0 ? 1 : 0)
@@ -50,6 +68,26 @@ const pair = (v: unknown): [number, number] | undefined => {
   return x === undefined || y === undefined ? undefined : [x, y]
 }
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+/**
+ * An address as it will be opened in the person's own browser, or null when it is not a web address: a script,
+ * a file, one of the browser's own pages. Those are not for an agent to open among the person's sign-ins.
+ */
+function webAddress(input: string): string | null {
+  const typed = input.trim()
+  if (typed === 'about:blank') return typed
+  // "localhost:5173" and "example.com:8080" are hosts with a port, not schemes.
+  const full = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(typed) ? typed : /^(localhost|127\.|\[::1\]|\d+\.\d+\.\d+\.\d+)(?=[:/]|$)/i.test(typed) ? `http://${typed}` : `https://${typed}`
+  try {
+    const u = new URL(full)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.host ? full : null
+  } catch {
+    return null
+  }
+}
+const NOT_WEB = "Only web addresses can be opened in the user's own browser. For a local file or anything else, use the built-in browser."
+
+/** What changes something on a page of the person's, and so is asked about once for each site in a chat. Looking is not. */
+const ACTS = new Set(['open', 'click', 'type', 'select', 'press'])
 
 function siteOf(url: string): string {
   try {
@@ -69,13 +107,37 @@ export class Hands {
   private asks = new Map<string, AbortController>()
   private blocked = new Map<string, number>()
   private scale: { x: number; y: number } | null = null
+  /** Chats where the person has said yes to agents using their own browser, and the sites in each they said yes to acting on. */
+  private yoursChats = new Set<string>()
+  private yoursSites = new Map<string, Set<string>>()
+  /** Each agent's current tab in the person's browser, by session. Kept while the tab is let go of, so the next step finds it again. */
+  private yoursTab = new Map<string, number>()
+  /** A question to the person that is still open, shared by every agent waiting on the same answer. */
+  private yoursAsks = new Map<string, Promise<PermissionDecision | 'gone'>>()
+  private yoursAsking = new Map<string, Set<AbortController>>()
+  /** One step at a time for each agent in the person's browser. */
+  private yoursLine = new Map<string, Promise<unknown>>()
+  private yoursOff?: () => void
 
   constructor(
     private host: HandsHost,
     private drivers: HandsDrivers,
     /** How long an unused browser stays open (a parameter so a check need not wait for it). */
     private idleMs = BROWSER_IDLE_MS,
-  ) {}
+  ) {
+    const brave = drivers.brave
+    if (brave) {
+      let usable = brave.status().state === 'connected'
+      this.yoursOff = brave.onStatus((status) => {
+        this.host.emit({ type: 'brave', status })
+        const now = status.state === 'connected'
+        if (now === usable) return
+        usable = now
+        // Agents are offered the tool only while the browser is there: let the hub build their tools again.
+        this.host.changed?.()
+      })
+    }
+  }
 
   get canBrowse(): boolean {
     return !!this.drivers.browser
@@ -85,10 +147,15 @@ export class Hands {
     return !!this.drivers.desktop?.available()
   }
 
+  /** The person's own browser is connected through the extension right now. */
+  get canUseYours(): boolean {
+    return this.drivers.brave?.status().state === 'connected'
+  }
+
   /** Which hands an agent has right now, for its briefing. */
-  abilities(): { browser: boolean; computer: boolean } {
+  abilities(): { browser: boolean; computer: boolean; yourBrowser: boolean } {
     const s = this.host.settings()
-    return { browser: this.canBrowse && s.browser, computer: this.canControl && s.computer !== 'off' }
+    return { browser: this.canBrowse && s.browser, computer: this.canControl && s.computer !== 'off', yourBrowser: this.canUseYours && s.yourBrowser !== 'off' }
   }
 
   states(): ScreenState[] {
@@ -120,11 +187,13 @@ export class Hands {
     const item: ScreenItem = { id: uid('s'), kind: 'screen', ts: Date.now(), surface, action, label: doing, status: 'running' }
     session.add(item)
     session.emit({ type: 'status', text: doing })
+    if (surface === 'brave') this.yoursMark(session, doing)
     return item
   }
 
   private finish(session: AgentSession, item: ScreenItem, patch: Partial<ScreenItem>): void {
     session.patch(item.id, { status: 'done', durationMs: Date.now() - item.ts, ...patch })
+    if (item.surface === 'brave') this.yoursMark(session, patch.label || item.label)
   }
 
   private fail(session: AgentSession, item: ScreenItem, error: string): void {
@@ -182,14 +251,26 @@ export class Hands {
 
   private async useBrowser(session: AgentSession, a: Record<string, unknown>): Promise<string | ToolOutput> {
     if (!this.host.settings().browser) return 'The browser is switched off in Settings. Tell the user if the task needs it.'
-    const action = str(a.action)
     const { chat, account } = session
-    if (action === 'close') {
+    if (str(a.action) === 'close') {
       const scr = this.screens.get(this.key(chat.id, account.id, 'browser'))
       scr?.surface?.close()
       return 'The browser is closed.'
     }
-    const scr = this.browserFor(chat.id, account.id)
+    return this.onPage(session, a, this.browserFor(chat.id, account.id), {
+      kind: 'browser',
+      signIn: true,
+      unknown: (action) => `"${action}" is not something the browser tool does. Use open, click, type, select, press, scroll, back, forward, reload, find, look, read, wait, sign_in or close.`,
+    })
+  }
+
+  /**
+   * One step on a page: in an agent's own browser, or in a tab of the person's. The page is acted on the
+   * same way in both; `use` holds what differs (whose it is, what the step is filed under, what is offered).
+   */
+  private async onPage(session: AgentSession, a: Record<string, unknown>, scr: Screen, use: PageUse): Promise<string | ToolOutput> {
+    const action = str(a.action)
+    const { chat } = session
     const b = scr.surface as BrowserSurface
     this.touch(scr)
     if (!scr.state.active) {
@@ -200,10 +281,6 @@ export class Hands {
     const xy = pair(a.coordinate)
     const text = str(a.text)
     const target = ref !== undefined ? { ref } : xy ? { x: xy[0], y: xy[1] } : undefined
-    const point = (p: PagePoint | null | undefined, did: string): void => {
-      if (!p) return
-      scr.state.pointer = { x: p.x / b.width, y: p.y / b.height, action, label: did, ts: Date.now() }
-    }
 
     let doing: string
     switch (action) {
@@ -252,6 +329,7 @@ export class Hands {
         doing = 'Waiting for the page'
         break
       case 'sign_in':
+        if (!use.signIn) return use.unknown(action)
         {
           const u = str(a.url)
           // A local file has a name rather than a site.
@@ -260,10 +338,10 @@ export class Hands {
         }
         break
       default:
-        return `"${action}" is not something the browser tool does. Use open, click, type, select, press, scroll, back, forward, reload, find, look, read, wait, sign_in or close.`
+        return use.unknown(action)
     }
 
-    const step = this.begin(session, 'browser', action, doing)
+    const step = this.begin(session, use.kind, action, doing)
     try {
       let lead = ''
       let did = doing
@@ -339,29 +417,326 @@ export class Hands {
           did = 'Read the page'
           break
       }
-      point(at, did)
-      const pic = await b.picture(this.shotFile(chat.id, step.id)).catch(() => null)
-      const st = b.state()
-      this.finish(session, step, { label: did, url: st.url || undefined, shot: pic ? this.shotFile(chat.id, step.id) : undefined, x: at ? at.x / b.width : undefined, y: at ? at.y / b.height : undefined })
-      this.publish(scr)
-      this.touch(scr)
-
-      if (action === 'read') {
-        const body = truncate((await b.text()).trim(), 30000)
-        return `<page title="${st.title.replace(/"/g, "'")}" address="${st.url}">\n${body || '(The page has no text.)'}\n</page>`
-      }
-      const snap = await b.snapshot()
-      const out = this.pageText(snap, lead)
-      if (action === 'look' && pic) {
-        return { text: `${out}\n\nThe picture shows the part of the page in view, ${pic.width} by ${pic.height} pixels. A position in it can be passed as coordinate.`, images: [{ data: pic.data, mime: 'image/jpeg' }] }
-      }
-      return out
+      return await this.shown(session, scr, step, use, { action, did, lead, at, picture: action === 'look', whole: action === 'read' })
     } catch (e) {
       const why = (e as Error).message
       this.fail(session, step, why)
       this.publish(scr)
       return { text: `That did not work: ${why}`, isError: true }
     }
+  }
+
+  /** A step is done: its picture is kept with it, and the agent is told what the page shows now. */
+  private async shown(
+    session: AgentSession,
+    scr: Screen,
+    step: ScreenItem,
+    use: PageUse,
+    done: { action: string; did: string; lead: string; at?: PagePoint | null; picture?: boolean; whole?: boolean },
+  ): Promise<string | ToolOutput> {
+    const b = scr.surface as BrowserSurface
+    const { at, did } = done
+    if (at) scr.state.pointer = { x: at.x / b.width, y: at.y / b.height, action: done.action, label: did, ts: Date.now() }
+    const file = this.shotFile(session.chat.id, step.id)
+    const pic = await b.picture(file).catch(() => null)
+    const st = b.state()
+    this.finish(session, step, { label: did, url: st.url || undefined, shot: pic ? file : undefined, x: at ? at.x / b.width : undefined, y: at ? at.y / b.height : undefined })
+    this.publish(scr)
+    this.touch(scr)
+
+    const head = [use.head?.(st), use.note].filter(Boolean).join('\n')
+    const under = (body: string): string => (head ? `${head}\n${body}` : body)
+    if (done.whole) {
+      const body = truncate((await b.text()).trim(), 30000)
+      return under(`<page title="${st.title.replace(/"/g, "'")}" address="${st.url}">\n${body || '(The page has no text.)'}\n</page>`)
+    }
+    const snap = await b.snapshot()
+    const out = under(this.pageText(snap, done.lead))
+    if (done.picture && pic) {
+      return { text: `${out}\n\nThe picture shows the part of the page in view, ${pic.width} by ${pic.height} pixels. A position in it can be passed as coordinate.`, images: [{ data: pic.data, mime: 'image/jpeg' }] }
+    }
+    return out
+  }
+
+  // ───────────── the person's own browser ─────────────
+
+  /** What the connected browser is called: "Brave", from "Brave 158". */
+  private yoursName(): string {
+    return (this.drivers.brave?.status().browser || 'Brave').replace(/\s+[\d.]+$/, '') || 'Brave'
+  }
+
+  private yoursUse(note?: string): PageUse {
+    const name = this.yoursName()
+    return {
+      kind: 'brave',
+      signIn: false,
+      note,
+      head: (st) => `Your ${name} · ${truncate((st.title || siteOf(st.url) || 'New tab').replace(/\s+/g, ' ').trim(), 80)}`,
+      unknown: (action) => `"${action}" is not something the your_browser tool does. Use tabs, new_tab, switch_tab, close_tab, open, click, type, select, press, scroll, back, forward, reload, find, look, read or wait.`,
+    }
+  }
+
+  /** Asks the person once, however many agents are waiting on the same answer. */
+  private async askYours(share: string, session: AgentSession, ask: { title: string; detail: string; canRemember: boolean }): Promise<PermissionDecision> {
+    for (;;) {
+      const open = this.yoursAsks.get(share)
+      if (open) {
+        const answer = await open
+        if (answer !== 'gone') return answer
+        // Whoever asked left before the person answered. Ask again, unless this agent has stopped too.
+        if (!session.busy) return 'deny'
+        continue
+      }
+      const ac = new AbortController()
+      const mine = this.yoursAsking.get(session.key) || new Set<AbortController>()
+      this.yoursAsking.set(session.key, mine.add(ac))
+      const asked: Promise<PermissionDecision | 'gone'> = session
+        .askPermission({ toolName: 'mcp__team__your_browser', title: ask.title, detail: ask.detail, input: {}, canRemember: ask.canRemember, signal: ac.signal })
+        .then(
+          ({ decision }) => (ac.signal.aborted ? 'gone' : decision),
+          () => 'gone' as const,
+        )
+        .finally(() => {
+          mine.delete(ac)
+          if (this.yoursAsks.get(share) === asked) this.yoursAsks.delete(share)
+        })
+      this.yoursAsks.set(share, asked)
+      const answer = await asked
+      return answer === 'gone' ? 'deny' : answer
+    }
+  }
+
+  /** Nothing is asked where the person switched the questions off, or gave the chat full access. */
+  private yoursAsksOff(session: AgentSession): boolean {
+    return this.host.settings().yourBrowser === 'on' || session.chat.permission === 'full'
+  }
+
+  /** The first use in a chat: the person says whether agents may work in their browser here at all. */
+  private async mayUseYours(session: AgentSession): Promise<string | null> {
+    const chatId = session.chat.id
+    if (this.yoursAsksOff(session) || this.yoursChats.has(chatId)) return null
+    const name = this.yoursName()
+    const decision = await this.askYours(`chat ${chatId}`, session, {
+      title: `${session.account.name} wants to use your ${name}`,
+      detail: `It will see the tabs you have open and can work in them with your sign-ins, for the rest of this chat. Tabs it opens go into a group called Ensemble. It asks again before it acts on each new site, and the extension's Stop button ends it at once.`,
+      canRemember: true,
+    })
+    if (decision === 'deny') return `The user did not allow use of their own browser in this chat. Use the built-in browser, or explain what you need theirs for.`
+    if (decision === 'always') this.host.updateSettings({ yourBrowser: 'on' })
+    this.yoursChats.add(chatId)
+    return null
+  }
+
+  /** The first time an agent is about to change something on a site in this chat, the person is asked about that site. */
+  private async mayActOn(session: AgentSession, site: string): Promise<string | null> {
+    const chatId = session.chat.id
+    if (!site || this.yoursAsksOff(session) || this.yoursSites.get(chatId)?.has(site)) return null
+    const name = this.yoursName()
+    const decision = await this.askYours(`site ${chatId} ${site}`, session, {
+      title: `Let ${session.account.name} act on ${site} in your ${name}?`,
+      detail: `It can open pages, click and type on ${site} with your sign-in there, for the rest of this chat. Looking at a page never needs this.`,
+      canRemember: false,
+    })
+    if (decision === 'deny') return `The user did not allow you to act on ${site} in their browser. You may still look at it and read it. Do the rest another way, or explain what you need it for.`
+    const sites = this.yoursSites.get(chatId) || new Set<string>()
+    this.yoursSites.set(chatId, sites.add(site))
+    return null
+  }
+
+  /** The agent's screen onto one tab of the person's browser. Changing tab lets go of the one before. */
+  private yoursScreen(session: AgentSession, tabId: number): Screen {
+    const brave = this.drivers.brave as BraveDriver
+    const { chat, account } = session
+    const key = this.key(chat.id, account.id, 'brave')
+    const had = this.screens.get(key)
+    if (had?.surface && had.tab === tabId) return had
+    // Letting go of a tab does not close it: it is the person's browser.
+    if (had?.tab !== undefined) this.yoursMark(session, null, had.tab)
+    had?.surface?.close()
+    const scr: Screen = { key, tab: tabId, watchers: had?.watchers || 0, full: had?.full || 0, state: { chatId: chat.id, accountId: account.id, kind: 'brave', active: false, width: 1280, height: 800 } }
+    scr.surface = brave.surface(tabId, {
+      frame: (jpeg, width, height) => this.host.frame({ key, width, height, data: jpeg }),
+      changed: () => this.screens.get(key) === scr && this.publish(scr),
+      closed: () => this.screens.get(key) === scr && this.drop(scr),
+    })
+    scr.state.width = scr.surface.width
+    scr.state.height = scr.surface.height
+    scr.surface.watch(levelOf(scr))
+    this.screens.set(key, scr)
+    this.yoursTab.set(session.key, tabId)
+    return scr
+  }
+
+  private forgetTab(tabId: number): void {
+    for (const [k, id] of this.yoursTab) if (id === tabId) this.yoursTab.delete(k)
+  }
+
+  /**
+   * The person's browser shows on the tab itself who is working in it and what they are doing (the extension
+   * draws it). `doing` null takes the mark off: the agent is done there, unless a teammate is still on that tab.
+   */
+  private yoursMark(session: AgentSession, doing: string | null, tabId = this.yoursTab.get(session.key)): void {
+    if (tabId === undefined) return
+    if (doing === null) {
+      for (const [k, id] of this.yoursTab) if (id === tabId && k !== session.key && this.screens.get(`${k}:brave`)?.state.active) return
+      this.drivers.brave?.activity(tabId, null)
+      return
+    }
+    this.drivers.brave?.activity(tabId, { agent: session.account.name, doing, color: ACCENT[session.account.accent]?.to })
+  }
+
+  private tabLine(t: BraveTabInfo, mine: number | undefined): string {
+    const marks = [t.ours ? 'opened by agents' : "the user's own", t.active ? 'in front' : '', t.id === mine ? 'your current tab' : ''].filter(Boolean).join(', ')
+    return `[tab ${t.id}] ${JSON.stringify(truncate(t.title.replace(/\s+/g, ' ').trim() || 'Untitled', 70))} ${truncate(t.url, 120)} (${marks})`
+  }
+
+  /** One step at a time for each agent: two calls at once would otherwise ask twice and act on a page mid-change. */
+  private useYours(session: AgentSession, a: Record<string, unknown>): Promise<string | ToolOutput> {
+    const before = this.yoursLine.get(session.key) || Promise.resolve()
+    const run = before.then(
+      () => this.yours(session, a),
+      () => this.yours(session, a),
+    )
+    const settled = run.catch(() => undefined)
+    this.yoursLine.set(session.key, settled)
+    void settled.then(() => this.yoursLine.get(session.key) === settled && this.yoursLine.delete(session.key))
+    return run
+  }
+
+  private async yours(session: AgentSession, a: Record<string, unknown>): Promise<string | ToolOutput> {
+    const brave = this.drivers.brave
+    if (!brave || this.host.settings().yourBrowser === 'off') return "Use of the user's own browser is switched off in Settings. Use the built-in browser, or tell the user the task needs theirs."
+    const name = this.yoursName()
+    if (!this.canUseYours) return `The user's ${name} is not connected right now: it is closed, or the Ensemble extension in it is stopped. Use the built-in browser, or tell the user what you need theirs for.`
+    const refusal = await this.mayUseYours(session)
+    if (refusal) return refusal
+    const action = str(a.action)
+    const want = num(a.tab)
+    const skey = session.key
+    const said = (text: string): string => `Your ${name} · ${text}`
+    const failed = (step: ScreenItem, e: unknown): ToolOutput => {
+      const why = (e as Error).message
+      this.fail(session, step, why)
+      return { text: `That did not work: ${why}`, isError: true }
+    }
+    const NO_TAB = `You have no current tab in the user's ${name}. Use new_tab to open one of your own (with a url if you know where to go), or tabs and then switch_tab to work in one that is already open.`
+
+    switch (action) {
+      case 'tabs': {
+        const step = this.begin(session, 'brave', action, 'Looking at the open tabs')
+        try {
+          const tabs = await brave.tabs()
+          const mine = this.yoursTab.get(skey)
+          this.finish(session, step, { label: tabs.length === 1 ? 'Looked at the open tab' : `Looked at ${tabs.length} open tabs` })
+          return [
+            said(tabs.length === 1 ? '1 tab is open' : `${tabs.length} tabs are open`),
+            ...tabs.slice(0, 80).map((t) => this.tabLine(t, mine)),
+            tabs.length > 80 ? `(and ${tabs.length - 80} more)` : '',
+            'Work in a tab with switch_tab and its number, or open one of your own with new_tab. Only tabs opened by agents can be closed with close_tab.',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        } catch (e) {
+          return failed(step, e)
+        }
+      }
+      case 'new_tab': {
+        const typed = str(a.url).trim()
+        const url = typed ? webAddress(typed) : ''
+        if (url === null) return NOT_WEB
+        if (url) {
+          const no = await this.mayActOn(session, siteOf(url))
+          if (no) return no
+        }
+        const step = this.begin(session, 'brave', action, 'Opening a new tab')
+        let scr: Screen
+        try {
+          const tab = await brave.newTab(undefined, { active: true })
+          scr = this.yoursScreen(session, tab.id)
+          const note = `Opened a new tab, number ${tab.id}. It is your current tab.`
+          // The page itself is opened as its own step, which waits for it to load like any other open.
+          if (url) {
+            this.finish(session, step, { label: 'Opened a new tab' })
+            return await this.onPage(session, { action: 'open', url }, scr, this.yoursUse(note))
+          }
+          if (!scr.state.active) scr.state.active = true
+          return await this.shown(session, scr, step, this.yoursUse(), { action, did: 'Opened a new tab', lead: `${note} Use open to go somewhere.` })
+        } catch (e) {
+          return failed(step, e)
+        }
+      }
+      case 'switch_tab': {
+        if (want === undefined) return "Give the tab's number in tab. The tabs action lists them."
+        const step = this.begin(session, 'brave', action, 'Switching tab')
+        try {
+          const tab = (await brave.tabs()).find((t) => t.id === want)
+          if (!tab) throw new Error(`No open tab has the number ${want}. Use the tabs action to list them.`)
+          await brave.activate(tab.id)
+          const scr = this.yoursScreen(session, tab.id)
+          if (!scr.state.active) scr.state.active = true
+          const title = quote(tab.title || siteOf(tab.url) || 'Untitled', 40)
+          return await this.shown(session, scr, step, this.yoursUse(), { action, did: `Switched to ${title}`, lead: `Switched to tab ${tab.id}. It is your current tab${tab.ours ? '' : ", and it is one of the user's own: act in it with care"}.` })
+        } catch (e) {
+          return failed(step, e)
+        }
+      }
+      case 'close_tab': {
+        const id = want ?? this.yoursTab.get(skey)
+        if (id === undefined) return 'Say which tab to close in tab, or switch to it first.'
+        const tab = (await brave.tabs().catch(() => [] as BraveTabInfo[])).find((t) => t.id === id)
+        if (!tab) {
+          this.forgetTab(id)
+          return `No open tab has the number ${id}. It may have been closed already.`
+        }
+        if (!tab.ours) return "That tab is the user's own, not one an agent opened, so it stays open. Ask the user to close it if it should go."
+        const title = quote(tab.title || siteOf(tab.url) || 'Untitled', 40)
+        const step = this.begin(session, 'brave', action, `Closing ${title}`)
+        try {
+          const mine = this.yoursTab.get(skey) === id
+          await brave.close(id)
+          this.forgetTab(id)
+          this.finish(session, step, { label: `Closed ${title}` })
+          return said(`Closed the tab ${title}.${mine ? ' You have no current tab now: use new_tab or switch_tab before the next step.' : ''}`)
+        } catch (e) {
+          return failed(step, e)
+        }
+      }
+    }
+
+    // Everything else happens on the agent's current tab.
+    if (action === 'open' && str(a.url).trim()) {
+      const url = webAddress(str(a.url))
+      if (url === null) return NOT_WEB
+      a = { ...a, url }
+    }
+    let id = this.yoursTab.get(skey)
+    if (id !== undefined && !this.screens.get(this.key(session.chat.id, session.account.id, 'brave'))?.surface) {
+      // The tab was let go of a while ago, or the person closed it. See that it is still there before taking it up again.
+      const open = await brave.tabs().catch(() => null)
+      if (open && !open.some((t) => t.id === id)) {
+        this.forgetTab(id)
+        id = undefined
+        if (action !== 'open') return `Your current tab was closed. ${NO_TAB}`
+      }
+    }
+    if (id === undefined) {
+      // Opening an address with no tab yet means a tab of the agent's own, never one of the person's.
+      if (action === 'open' && str(a.url).trim()) return this.yours(session, { ...a, action: 'new_tab' })
+      return NO_TAB
+    }
+    let scr: Screen
+    try {
+      scr = this.yoursScreen(session, id)
+    } catch (e) {
+      this.forgetTab(id)
+      return { text: `That did not work: ${(e as Error).message}`, isError: true }
+    }
+    if (ACTS.has(action)) {
+      const site = siteOf(action === 'open' ? str(a.url) : (scr.surface as BrowserSurface).state().url || '')
+      const no = await this.mayActOn(session, site)
+      if (no) return no
+    }
+    return this.onPage(session, a, scr, this.yoursUse())
   }
 
   // ───────────── the computer ─────────────
@@ -693,6 +1068,32 @@ export class Hands {
         run: (a) => this.useBrowser(session, a),
       })
     }
+    if (can.yourBrowser) {
+      const name = this.yoursName()
+      tools.push({
+        name: 'your_browser',
+        description: `Work in the user's own ${name}, through the Ensemble extension: it has their sign-ins and the tabs they have open. Prefer${can.browser ? ' your built-in `browser`' : ' your other tools'} for anything that does not need the user's own sessions. Act carefully here: every step happens in their real browser and their real accounts, and they see it as it happens. List what is open with tabs, open a tab of your own with new_tab (it goes into a tab group called Ensemble), or work in one of theirs with switch_tab; the page actions then act on your current tab and return the same numbered outline as the browser tool. You can close only tabs that agents opened. The user may be asked before your first use in a chat and before you first act on each site. Passwords are for the user to type.`,
+        schema: {
+          action: z
+            .enum(['tabs', 'new_tab', 'switch_tab', 'close_tab', 'open', 'click', 'type', 'select', 'press', 'scroll', 'back', 'forward', 'reload', 'find', 'look', 'read', 'wait'])
+            .describe(
+              'tabs (list every open tab with its number) · new_tab (optional url; it becomes your current tab) · switch_tab (tab: the number; it becomes your current tab) · close_tab (tab, or your current tab; only tabs agents opened) · then, on your current tab: open (needs url) · click (ref or coordinate) · type (text, optional ref; replaces what the box held unless append is true) · select (ref and text) · press (key) · scroll (direction, amount in screens) · back · forward · reload · find (text) · look (outline plus a picture) · read (the whole page as text) · wait (amount in seconds)',
+            ),
+          tab: z.number().optional().describe('For switch_tab and close_tab: the number of the tab, from the tabs action'),
+          url: z.string().optional().describe('For open and new_tab: the address'),
+          ref: z.number().optional().describe('The number in brackets of the element to act on, from the latest outline'),
+          coordinate: z.array(z.number()).optional().describe('[x, y] in the picture from look, for something that has no number'),
+          text: z.string().optional().describe('For type: the text. For select: the option. For find: the words to look for'),
+          key: z.string().optional().describe('For press: a key or combination, such as Enter, Escape, Tab, ArrowDown, PageDown, Control+A'),
+          direction: z.enum(['up', 'down', 'left', 'right']).optional().describe('For scroll'),
+          amount: z.number().optional().describe('For scroll: screens to move (default 1). For wait: seconds (default 2)'),
+          submit: z.boolean().optional().describe('For type: press Enter afterwards'),
+          append: z.boolean().optional().describe('For type: add to what the box holds instead of replacing it'),
+          accept: z.boolean().optional().describe('Answer OK if the page asks "are you sure?" during this action. Without it, such a question is answered Cancel'),
+        },
+        run: (a) => this.useYours(session, a),
+      })
+    }
     if (can.computer) {
       tools.push({
         name: 'computer',
@@ -781,18 +1182,30 @@ export class Hands {
   /** A turn ended: the agent's screens go quiet and the computer is handed back. */
   release(session: AgentSession): void {
     this.asks.get(session.key)?.abort()
+    for (const ask of this.yoursAsking.get(session.key) || []) ask.abort()
+    this.yoursMark(session, null)
     if (this.driving?.session === session) this.letGo()
     const desk = this.screens.get(this.key(session.chat.id, session.account.id, 'desktop'))
     if (desk) this.drop(desk)
-    const scr = this.screens.get(this.key(session.chat.id, session.account.id, 'browser'))
-    if (scr?.state.active) {
-      scr.state.active = false
-      this.publish(scr)
+    for (const kind of ['browser', 'brave'] as const) {
+      const scr = this.screens.get(this.key(session.chat.id, session.account.id, kind))
+      if (scr?.state.active) {
+        scr.state.active = false
+        this.publish(scr)
+      }
     }
   }
 
   closeChat(chatId: string): void {
     this.granted.delete(chatId)
+    // The person's tabs stay as they are; only what the chat was allowed, and which tab each agent was on, goes.
+    this.yoursChats.delete(chatId)
+    this.yoursSites.delete(chatId)
+    for (const [k, id] of [...this.yoursTab]) {
+      if (!k.startsWith(`${chatId}:`)) continue
+      this.drivers.brave?.activity(id, null)
+      this.yoursTab.delete(k)
+    }
     if (this.driving?.session.chat.id === chatId) this.letGo()
     for (const scr of [...this.screens.values()]) {
       if (scr.state.chatId !== chatId) continue
@@ -802,6 +1215,7 @@ export class Hands {
   }
 
   dispose(): void {
+    this.yoursOff?.()
     this.letGo()
     for (const scr of [...this.screens.values()]) scr.surface?.close()
     this.screens.clear()

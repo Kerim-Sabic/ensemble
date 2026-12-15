@@ -196,6 +196,8 @@ const TEAM: Record<string, ToolClass> = {
   shared_memory_save: 'outward',
   shared_project_message: 'outward',
   computer: 'never',
+  // The person's own browser, with their sign-ins: not for a run nobody is watching.
+  your_browser: 'never',
 }
 /** What the browser tool does with a page: looking is reading untrusted text, the rest acts on it. */
 const BROWSER_LOOKS = new Set(['open', 'read', 'find', 'look', 'scroll', 'back', 'forward', 'reload', 'wait', 'close'])
@@ -286,6 +288,8 @@ function sortTeam(name: string, i: Record<string, unknown>): Sorted {
       return { cls, summary: `Start a loop that sends itself again: "${short(i.prompt ?? i.text, 70)}"` }
     case 'computer':
       return { cls, summary: 'Control the mouse and keyboard of this computer' }
+    case 'your_browser':
+      return { cls, summary: 'Work in your own browser, with your sign-ins' }
     case 'chat_history_search':
     case 'memory_search':
     case 'vault_search':

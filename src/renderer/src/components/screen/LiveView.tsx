@@ -42,7 +42,7 @@ export function StepIcon({ action, surface, className }: { action: string; surfa
   const p = { className, strokeWidth: 1.75 }
   switch (action) {
     case 'open':
-      return surface === 'browser' ? <Globe {...p} /> : <AppWindow {...p} />
+      return surface === 'desktop' ? <AppWindow {...p} /> : <Globe {...p} />
     case 'click':
     case 'left_click':
     case 'right_click':
@@ -120,7 +120,7 @@ export function useScreens(chatId: string): ScreenEntry[] {
     const out: ScreenEntry[] = []
     for (const a of team) {
       const items = st.items[agentKey(chatId, a.id)] || []
-      for (const kind of ['browser', 'desktop'] as const) {
+      for (const kind of ['browser', 'brave', 'desktop'] as const) {
         const key = screenKey(chatId, a.id, kind)
         const steps = items.length ? screenSteps(items, kind) : EMPTY
         const screen = screens[key]
@@ -139,7 +139,7 @@ function Stage({ entry, chatId, step, control }: { entry: ScreenEntry; chatId: s
   const box = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
-  const ratio = entry.screen ? entry.screen.width / entry.screen.height : entry.kind === 'browser' ? 1280 / 800 : 16 / 9
+  const ratio = entry.screen ? entry.screen.width / entry.screen.height : entry.kind === 'desktop' ? 16 / 9 : 1280 / 800
   const lastShot = [...entry.steps].reverse().find((s) => s.shot)?.shot
   const moved = useRef(0)
 
@@ -240,7 +240,7 @@ function Stage({ entry, chatId, step, control }: { entry: ScreenEntry; chatId: s
         {!step && entry.screen?.pointer && !hands && <Pointer pointer={entry.screen.pointer} account={entry.account} />}
         {!step && !entry.screen && showing && (
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent px-4 pt-10 pb-3 text-[12.5px] text-white">
-            {entry.kind === 'browser' ? 'This browser has been closed. This is the last thing it showed.' : 'This is the last picture of the screen from when it was in use.'}
+            {entry.kind === 'browser' ? 'This browser has been closed. This is the last thing it showed.' : entry.kind === 'brave' ? 'Nobody is working in this tab of your browser now. This is the last thing it showed.' : 'This is the last picture of the screen from when it was in use.'}
           </div>
         )}
       </div>
@@ -263,6 +263,25 @@ function Toolbar({ entry, chatId, control, setControl, replaying }: { entry: Scr
         <span className="font-medium">This computer</span>
         <span className="min-w-0 flex-1 truncate text-ink-3">
           {sc?.active ? `${entry.account.name} has the mouse and keyboard. Press Esc anywhere to stop it.` : 'A recording of what was done on your screen.'}
+        </span>
+        {sc?.active && busy && (
+          <Button size="sm" onClick={() => void api.stop(chatId, entry.account.id)}>
+            <Square className="size-2.5 fill-current" strokeWidth={0} /> Stop {entry.account.name}
+          </Button>
+        )}
+      </div>
+    )
+  }
+
+  // A tab of the person's own browser: they work in it there, so there is nothing to steer from here.
+  if (entry.kind === 'brave') {
+    const site = siteOf(sc?.url || lastUrl || '')
+    return (
+      <div className="flex h-11 shrink-0 items-center gap-2.5 px-1 text-[13px]">
+        <Globe className="size-4 text-ink-3" strokeWidth={1.75} />
+        <span className="shrink-0 font-medium">Your browser{site ? ` · ${site}` : ''}</span>
+        <span className="min-w-0 flex-1 truncate text-ink-3">
+          {sc?.active ? `${entry.account.name} is working in this tab. The Stop button of the Ensemble extension ends it there.` : sc ? `${entry.account.name} last worked in this tab.` : 'A recording of what was done in your browser.'}
         </span>
         {sc?.active && busy && (
           <Button size="sm" onClick={() => void api.stop(chatId, entry.account.id)}>
@@ -372,7 +391,7 @@ function Steps({ entry, stepId, onPick }: { entry: ScreenEntry; stepId: string |
             <span className="min-w-0 flex-1">
               <span className={cn('line-clamp-2 block text-[12.5px] leading-snug', s.status === 'running' ? 'shimmer-text' : s.status === 'error' ? 'text-ink-2' : 'text-ink')}>{s.label}</span>
               {s.status === 'error' && s.error && <span className="mt-0.5 line-clamp-2 block text-[11.5px] leading-snug text-bad">{s.error}</span>}
-              {s.surface === 'browser' && s.url && s.action === 'open' && <span className="block truncate text-[11px] text-ink-4">{siteOf(s.url)}</span>}
+              {s.surface !== 'desktop' && s.url && s.action === 'open' && <span className="block truncate text-[11px] text-ink-4">{siteOf(s.url)}</span>}
             </span>
             <span className="tabular mt-[2px] shrink-0 text-[10.5px] text-ink-4">{steps.length - i}</span>
           </button>
@@ -665,7 +684,7 @@ export function LiveView() {
               <span className={cn('min-w-0 flex-1 truncate', busy && entry.screen?.active ? 'shimmer-text' : 'text-ink-3')}>
                 {control ? 'You have the mouse. Click in the page and type as you would in any browser.' : busy && entry.screen?.active ? state?.activity || 'Working' : latest ? latest.label : entry.screen?.title || 'Ready'}
               </span>
-              {entry.kind === 'browser' && entry.screen?.title && !control && <span className="max-w-[34%] shrink-0 truncate text-ink-4">{entry.screen.title}</span>}
+              {entry.kind !== 'desktop' && entry.screen?.title && !control && <span className="max-w-[34%] shrink-0 truncate text-ink-4">{entry.screen.title}</span>}
             </>
           )}
         </div>

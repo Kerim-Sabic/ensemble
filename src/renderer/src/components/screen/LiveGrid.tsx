@@ -40,7 +40,8 @@ function Caption({ entry, chatId, big }: { entry: ScreenEntry; chatId: string; b
   const status = statusOf(st)
   const latest = entry.steps[entry.steps.length - 1]
   const what = status === 'needs' ? st?.activity || 'Needs your OK' : status === 'working' ? st?.activity || 'Working' : latest?.label || entry.screen?.title || 'Ready'
-  const where = entry.kind === 'browser' ? siteOf(entry.screen?.url || '') || entry.screen?.title : 'This computer'
+  const page = siteOf(entry.screen?.url || '') || entry.screen?.title
+  const where = entry.kind === 'desktop' ? 'This computer' : entry.kind === 'brave' ? ['Your browser', page].filter(Boolean).join(' · ') : page
   return (
     <div className={cn('flex shrink-0 items-center gap-2 px-3', big ? 'h-11 text-[13px]' : 'h-10 text-[12.5px]')}>
       <Orb account={entry.account} size={big ? 20 : 18} phase={st?.phase} />

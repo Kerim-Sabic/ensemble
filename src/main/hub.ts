@@ -479,6 +479,10 @@ export class Hub implements SessionHost {
         emit: (ev) => this.emit(ev),
         frame: (f) => host.frame?.(f),
         stop: (chatId, accountId) => void this.stop(chatId, accountId),
+        // The person's browser connected or went away: each agent's tools and briefing are made again before its next turn.
+        changed: () => {
+          for (const s of this.sessions.values()) s.recycle()
+        },
       },
       host.hands || {},
     )
@@ -906,7 +910,9 @@ export class Hub implements SessionHost {
     }
     // Anything that changes what agents are told or which tools they hold means a fresh start for them.
     const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'smartModels', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
-    if (leadChanged || retool) for (const s of this.sessions.values()) s.recycle()
+    // The person's own browser: only switching it off or back on changes the tools ("ask" and "on" hold the same one).
+    const yours = (this.settings.yourBrowser === 'off') !== (before.yourBrowser === 'off')
+    if (leadChanged || retool || yours) for (const s of this.sessions.values()) s.recycle()
     return this.settings
   }
 

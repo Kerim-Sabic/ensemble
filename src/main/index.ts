@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { Attachment, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
+import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
@@ -24,6 +24,8 @@ import { openLocal } from './links'
 import { electronBrowsers } from './hands/browser'
 import { findHands, WindowsDesktop } from './hands/desktop'
 import { DemoDesktop } from './hands/demo-desktop'
+import { createBraveBridge, type BraveBridge } from './hands/brave/bridge'
+import { createDemoBrave } from './hands/brave/demo'
 import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { Github } from './github'
@@ -452,6 +454,10 @@ function switchDemo(on: boolean): void {
 }
 
 const filmJobs = new FilmJobs(scanFilm)
+// The person's own browser, through the Ensemble extension. Made once the app is ready: the real bridge, a pretend
+// one for the demo team, and none at all for a test run on real accounts (which must not open a port or pair).
+let brave: BraveBridge | null = null
+const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, folder: '' }
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...cortexApi({
@@ -688,6 +694,20 @@ function registerIpc(): void {
     githubItem: (q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }) => github.item({ repo: String(q?.repo || ''), kind: q?.kind === 'pull' || q?.kind === 'run' ? q.kind : 'issue', number: Number(q?.number) }),
     respondPermission: (id: string, decision: Parameters<typeof hub.respondPermission>[1], note?: string) => hub.respondPermission(id, decision, note),
     respondSocial: (id: string, approve: boolean) => hub.respondSocial(String(id), approve === true),
+    // Your browser (the Ensemble extension). Changes of status reach the window as the hub's 'brave' event.
+    braveStatus: () => brave?.status() ?? BRAVE_OFF,
+    bravePair: () => {
+      if (!brave) throw new Error('Your browser cannot be connected in a test run.')
+      return brave.pair()
+    },
+    braveUnpair: () => {
+      brave?.unpair()
+      return brave?.status() ?? BRAVE_OFF
+    },
+    // The folder is what the person picks in the browser ("Load unpacked"), so it is shown selected, not opened.
+    braveOpenFolder: () => {
+      if (brave && exists(brave.folder)) shell.showItemInFolder(brave.folder)
+    },
     respondQuestion: (id: string, answers: Record<string, string> | null) => hub.respondQuestion(id, answers),
     cancelTask: (chatId: string, id: string) => hub.cancelTask(chatId, id, true).then(() => undefined),
 
@@ -852,6 +872,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       try { hub?.markUpdateRestart() } catch (error) { note('update', error) }
     }
     quitting = true
+    // The extension is told the app has gone, and the local port is given back.
+    void brave?.stop().catch(() => undefined)
     // The Operator's database is stopped cleanly before the app goes: no PostgreSQL is left behind.
     if (operatorRunning()) {
       event.preventDefault()
@@ -907,6 +929,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       }
     })
 
+    brave = DEMO ? createDemoBrave({ browser: electronBrowsers, dataDir }) : TESTING ? null : createBraveBridge({ dataDir, log: note, appVersion: app.getVersion() })
     hub = new Hub({
       projectSignals: DEMO ? undefined : projectSignals,
       dataDir,
@@ -935,6 +958,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
         // A scripted demo never touches the real mouse, keyboard or screen: it gets a drawn one.
         desktop: DEMO ? new DemoDesktop() : desktop,
         control: DEMO ? undefined : new ScreenHud(() => win),
+        brave: brave || undefined,
       },
       frame: (f) => {
         if (!win || win.isDestroyed()) return
@@ -956,6 +980,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     hub.connectors.opener = (url) => void shell.openExternal(url)
     startUpdates()
     await hub.start()
+    // Listening starts once the app is up. A port that cannot be had is said in the status, not here.
+    void brave?.start().catch((error) => note('brave', error))
 
     nativeTheme.on('updated', () => {
       if (!win || win.isDestroyed()) return

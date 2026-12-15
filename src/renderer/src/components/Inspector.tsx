@@ -181,7 +181,7 @@ function MiniScreen({ entry }: { entry: ScreenEntry }) {
         <Orb account={entry.account} size={13} live={sc.active} />
         <span className="shrink-0 font-medium">{entry.account.name}</span>
         <span className={cn('min-w-0 flex-1 truncate', sc.active && last?.status === 'running' ? 'shimmer-text' : 'text-ink-3')}>
-          {sc.active && last ? last.label : entry.kind === 'browser' ? siteOf(sc.url) || 'Browser' : 'This computer'}
+          {sc.active && last ? last.label : entry.kind === 'desktop' ? 'This computer' : entry.kind === 'brave' ? ['Your browser', siteOf(sc.url)].filter(Boolean).join(' · ') : siteOf(sc.url) || 'Browser'}
         </span>
         <SurfaceIcon kind={entry.kind} className="size-3 shrink-0 text-ink-4" />
       </div>
@@ -206,7 +206,7 @@ function ScreensSection({ chatId }: { chatId: string }) {
           <button key={e.key} onClick={() => watch(e.key, e.steps[e.steps.length - 1]?.id)} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-hover">
             <SurfaceIcon kind={e.kind} className="size-3.5 shrink-0 text-ink-3" />
             <span className="min-w-0 flex-1 truncate text-[12.5px]">
-              {e.account.name}'s {e.kind === 'browser' ? 'browser' : 'time on the computer'}
+              {e.account.name}'s {e.kind === 'browser' ? 'browser' : e.kind === 'brave' ? 'time in your browser' : 'time on the computer'}
             </span>
             <span className="tabular shrink-0 text-[11px] text-ink-4">{e.steps.length} steps</span>
           </button>
@@ -348,7 +348,7 @@ function WebSection({ chatId }: { chatId: string }) {
           const inp = (it.input && typeof it.input === 'object' ? it.input : {}) as Record<string, unknown>
           if (it.name === 'WebSearch' && typeof inp.query === 'string') out.push({ id: it.id, kind: 'search', text: inp.query, ts: it.ts, who: a, running: it.status === 'running' })
           else if (typeof inp.url === 'string') out.push({ id: it.id, kind: 'page', text: siteOf(inp.url) || inp.url, url: inp.url, ts: it.ts, who: a, running: it.status === 'running' })
-        } else if (it.kind === 'screen' && it.surface === 'browser' && it.url && it.action === 'open') {
+        } else if (it.kind === 'screen' && it.surface !== 'desktop' && it.url && it.action === 'open') {
           out.push({ id: it.id, kind: 'page', text: siteOf(it.url) || it.url, url: it.url, ts: it.ts, who: a, running: it.status === 'running' })
         }
       }
