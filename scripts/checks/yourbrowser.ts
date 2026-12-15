@@ -195,7 +195,9 @@ export default async function yourbrowser(c: Ctx): Promise<void> {
     await c.pause(50)
     same('a new chat asks again, and two agents asking at once make one question', asks().length, 1)
     check('the question says what "Always allow" covers: every chat, and the question for each site too',
-      /"Always allow" goes further: it stops this question and the question for each new site, in every chat, until you set Your browser back to Ask in Settings\.$/.test(asks()[0]?.detail || ''))
+      /Always allow.*both prompts for all chats and sites until you choose Ask first in Settings/.test(asks()[0]?.detail || ''))
+    check('the first question explains Stop clears temporary approvals',
+      /Stop in the extension clears these temporary approvals/.test(asks()[0]?.detail || ''))
     if (asks().length) hub.respondPermission(asks()[0].requestId, 'always')
     check('both are answered by it', (await both).every((t) => t.startsWith('Your Brave · ')))
     same('"always" switches the questions off in Settings', hub.settings.yourBrowser, 'on')

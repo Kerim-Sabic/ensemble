@@ -549,7 +549,7 @@ export class Hands {
     const name = this.yoursName()
     const decision = await this.askYours(`chat ${chatId}`, session, {
       title: `${session.account.name} wants to use your ${name}`,
-      detail: `It will see the tabs you have open and can work in them with your sign-ins, for the rest of this chat. Tabs it opens go into a group called Ensemble. It asks again before it acts on each new site, and the extension's Stop button ends it at once. "Always allow" goes further: it stops this question and the question for each new site, in every chat, until you set Your browser back to Ask in Settings.`,
+      detail: `Agents in this chat can read open tabs with your sign-ins. They ask before acting on each new site. Stop in the extension clears these temporary approvals. “Always allow” skips both prompts for all chats and sites until you choose Ask first in Settings.`,
       canRemember: true,
     })
     if (epoch !== this.browserEpoch || decision === 'deny') return `The user did not allow use of their own browser in this chat. Use the built-in browser, or explain what you need theirs for.`
@@ -566,7 +566,7 @@ export class Hands {
     const name = this.yoursName()
     const decision = await this.askYours(`site ${chatId} ${site}`, session, {
       title: `Let ${session.account.name} act on ${site} in your ${name}?`,
-      detail: `It can open pages, click and type on ${site} with your sign-in there, for the rest of this chat. Looking at a page never needs this.`,
+      detail: `Agents in this chat can open pages, click and type on ${site} with your sign-in until the chat ends or you press Stop in the extension. They can already read open tabs.`,
       canRemember: false,
     })
     if (epoch !== this.browserEpoch || decision === 'deny') return `The user did not allow you to act on ${site} in their browser. You may still look at it and read it. Do the rest another way, or explain what you need it for.`

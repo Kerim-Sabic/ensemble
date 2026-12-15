@@ -184,6 +184,7 @@ async function runTarget(t) {
     const st0 = bridge.status()
     check('bridge listens on 127.0.0.1', st0.state === 'waiting' && st0.port >= 47118, JSON.stringify(st0))
     check('extension copied to the stable folder', fs.existsSync(path.join(bridge.folder, 'manifest.json')))
+    const bundledVersion = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manifest.json'), 'utf8')).version
     const needed = ['popup.html', 'popup.css', 'popup.js', 'background.js', 'mark.js', 'icons/mark.svg']
     check('the real popup, its style and the mark are in the extension (no stand-ins)', needed.every((f) => fs.existsSync(path.join(bridge.folder, f))), needed.filter((f) => !fs.existsSync(path.join(bridge.folder, f))).join(', '))
     const popupHtml = fs.existsSync(path.join(bridge.folder, 'popup.html')) ? fs.readFileSync(path.join(bridge.folder, 'popup.html'), 'utf8') : ''
@@ -351,7 +352,7 @@ async function runTarget(t) {
     check('pairing with the code connects the browser', !!paired, JSON.stringify(bridge.status()) + ' ' + logs.join(' | '))
     check('the popup shows it is connected', (await until(() => popup('document.body.dataset.state === "connected" && document.body.dataset.state'), 8000)) === 'connected')
     const st = bridge.status()
-    check('status names the browser and extension version', t.nameRe.test(st.browser || '') && st.extensionVersion === '1.0.0', JSON.stringify(st))
+    check('status names the browser and bundled extension version', t.nameRe.test(st.browser || '') && !!bundledVersion && st.extensionVersion === bundledVersion && !st.outdated, JSON.stringify(st))
     check('the app is told the browser came and the agents are offered the tool', events.some((e) => e.type === 'brave' && e.status.state === 'connected') && changed >= 1 && hands.abilities().yourBrowser && !!toolOf(lead), `changed ${changed}`)
 
     // ───────────── tabs, straight through the bridge ─────────────
@@ -448,6 +449,8 @@ async function runTarget(t) {
     }
     check('Stop in the popup halts the agents at once', /pressed Stop/i.test(stoppedMsg), stoppedMsg)
     check('the popup shows the stopped state', (await until(() => popup('document.body.dataset.state === "stopped" && document.body.dataset.state'), 5000)) === 'stopped')
+    const stopCopy = await popup('document.querySelector(".pane-stopped").innerText')
+    check('the popup explains temporary approvals and the exceptions', /temporary approvals/.test(stopCopy) && /Ask first/.test(stopCopy) && /Always and Full access/.test(stopCopy), stopCopy)
     await popup(`document.getElementById('resume').click();true`)
     await until(() => !bridge.status().error, 5000)
     check('Resume lets them continue', await surface.snapshot().then(() => true, () => false))
@@ -636,9 +639,15 @@ async function runTarget(t) {
 
     // Closing the agent's own tab, and what the agent is told after.
     await use(lead, { action: 'switch_tab', tab: agentTab })
+    // The lead is back on /form. A URL search for /second would succeed even if close did nothing.
+    const beforeClose = (await cdp('Target.getTargets')).targetInfos.find((x) => x.targetId === cdpTab?.targetId)
+    check('the original agent tab is still open before close', !!beforeClose && beforeClose.url === `${base}/form`, JSON.stringify(beforeClose))
     const closed = await use(lead, { action: 'close_tab' })
     check('an agent closes a tab it opened, and is told it has no current tab', /Closed the tab/.test(closed.text) && /no current tab/.test(closed.text) && !!(await until(async () => !(await bridge.tabs()).some((x) => x.id === agentTab), 5000)), closed.text)
-    check('the browser itself no longer has it', !(await pageTarget(new RegExp(`^${base.replace(/\./g, '\\.')}/second`))) || (await pageTarget(new RegExp(`^${base.replace(/\./g, '\\.')}/second`)))?.url !== undefined)
+    check('the browser removed exactly that target and kept the personal tab', !!beforeClose && !!myTab && !!(await until(async () => {
+      const { targetInfos } = await cdp('Target.getTargets')
+      return !targetInfos.some((x) => x.targetId === beforeClose.targetId) && targetInfos.some((x) => x.targetId === myTab.targetId)
+    }, 5000)))
     const none = await use(lead, { action: 'read' })
     check('with no current tab, an agent is pointed to new_tab and switch_tab', /no current tab/.test(none.text) && /new_tab/.test(none.text), none.text)
     const ghost = await use(lead, { action: 'close_tab', tab: 999999 })
@@ -656,10 +665,17 @@ async function runTarget(t) {
     await popup(`document.getElementById('resume').click();true`)
     await until(() => !bridge.status().error, 5000)
     const resumedTab = Number(/Opened a new tab, number (\d+)/.exec(stopTab.text)?.[1])
-    const reselect = await use(lead, {action: 'switch_tab', tab: resumedTab}, 'allow')
-    check('Resume requires fresh consent and explicit tab selection', reselect.asks.length === 1 && !reselect.isError, JSON.stringify(reselect.asks))
+    const afterStop = await use(lead, { action: 'read' }, 'allow')
+    check('Resume requires fresh chat consent and leaves no selected tab', afterStop.asks.length === 1 && afterStop.asks[0] === `Tester wants to use your ${name}` && /no current tab/.test(afterStop.text), JSON.stringify(afterStop.asks))
+    const reselect = await use(lead, { action: 'switch_tab', tab: resumedTab })
+    check('after Resume the same tab can be selected again', !reselect.isError && !reselect.asks.length && /Northwind order form/.test(reselect.text), reselect.text.slice(0, 200))
     const resumed = await use(lead, { action: 'read' })
     check('after Resume the agent carries on', !resumed.isError && /Northwind order form/.test(resumed.text) && stopTab.text.length > 0, resumed.text.slice(0, 200))
+    const siteNo = await use(lead, { action: 'open', url: `${base}/second` }, 'deny')
+    const keptPage = await pageTarget(new RegExp(`^${base.replace(/\./g, '\\.')}/form$`))
+    check('Resume also clears site consent and a no leaves the real page untouched', siteNo.asks.length === 1 && siteNo.asks[0] === `Let Tester act on 127.0.0.1:${pagePort} in your ${name}?` && /did not allow you to act/.test(siteNo.text) && !!keptPage && (await onTarget(keptPage, 'document.title')) === 'Northwind order form', JSON.stringify(siteNo.asks))
+    const siteYes = await use(lead, { action: 'open', url: `${base}/second` }, 'allow')
+    check('fresh site consent allows navigation in the same tab', siteYes.asks.length === 1 && !siteYes.isError && !!keptPage && (await onTarget(keptPage, 'location.href')) === `${base}/second`, siteYes.text.slice(0, 200))
 
     // What is written in the chat for each step.
     const steps = lead.items.filter((i) => i.kind === 'screen')

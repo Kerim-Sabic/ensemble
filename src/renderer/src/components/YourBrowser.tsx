@@ -252,7 +252,12 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
             <Pause className="mt-0.5 size-4 shrink-0 text-warn" />
             <span className="min-w-0">
               <span className="block font-medium text-ink">Agents are stopped in {browser}</span>
-              Open the Ensemble extension in {browser} and click <span className="text-ink">Resume</span> to allow agents back in.
+              Stop cleared temporary approvals. Click <span className="text-ink">Resume</span> in the Ensemble extension.{' '}
+              {setting === 'off'
+                ? 'Agents still need you to turn on browser access here.'
+                : setting === 'on'
+                  ? 'With Always selected, agents can use any site in any chat without asking.'
+                  : 'Ask first will prompt again for each chat and site. Full access skips these prompts.'}
             </span>
           </div>
         ) : status.error && (
@@ -282,11 +287,13 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
         </div>
         <div className="flex gap-2">
           <Stat value={status.tabs} label={status.tabs === 1 ? 'tab open' : 'tabs open'} />
-          <Stat value={status.agentTabs} label={status.agentTabs === 1 ? 'tab agents are using' : 'tabs agents are using'} />
+          <Stat value={status.agentTabs} label={status.agentTabs === 1 ? 'tab opened by agents' : 'tabs opened by agents'} />
         </div>
-        <p className="text-[12px] leading-relaxed text-ink-4">
-          Agents open their own tabs in a group called Ensemble and never type into password boxes. Stop them at any time from the extension&apos;s button in {browser}, or from the tab itself.
-        </p>
+        {!stoppedInBrave(status) && setting !== 'off' && (
+          <p className="text-[12px] leading-relaxed text-ink-3">
+            Agents open tabs in the Ensemble group. You enter passwords yourself. To stop agents, use the extension in {browser} or the Stop button on the tab.
+          </p>
+        )}
       </div>
     )
   }

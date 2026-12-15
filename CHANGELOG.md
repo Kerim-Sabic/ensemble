@@ -2,6 +2,11 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.5.1 (2026-12-15)
+
+- **Know what you’re allowing.** Browser approval buttons now distinguish access to a chat from permission to act on a site. The extension and Settings explain what happens when you press Stop. Tabs stay open, temporary approvals clear and Ask first prompts again after Resume. Always and Full access still skip those prompts.
+- **See which tabs agents opened.** Settings counts the tabs agents opened, including ones left open after Stop. The browser tests now track the exact tab through closure and check that declining a site after Resume leaves the page untouched.
+
 ## 6.5.0 (2026-12-15)
 
 - **Use your own Brave or Chrome.** Pair one browser profile from **Settings → Browser and computer**. Agents can open tabs in an Ensemble group, read pages and work with your sign-ins. See who is working on each tab and stop them from the page or toolbar. Keep **Ask first** on for chat and site approvals outside Full access.

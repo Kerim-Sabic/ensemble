@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Ensemble",
   "short_name": "Ensemble",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Lets your Ensemble team use this browser when you allow it: open tabs, read pages, click and type. Only the Ensemble app on this computer can connect.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuoAWMv0ASSdnxr+YVxRfi90gg0tye3yMlG00evjovn3NsN/QNsfxPVP5NkzmHQ3PV5rmG/+xoYZi0hbwdLqPLIWeBiQEPfzRaiWTDO1Fn074SeJQpFtq9udLWYEkZw6pOCxJk0wR2MjXdCns4w7iHcGz5V7VYC0qWgl7ZkXdoxgUbk++9Tm8bDNMGDrFqdw9I2VirAlwoDC7JZ8oOVYYyXlygZSSLSt3Z69CWcXfrEKY9VrNuAr3abwUAV8HtGWoeMtQA6ed9/qPQ/HwYZbv3hR10j0iVuDLNuK77JBDniSma04u2yk790BgxtdrZ0mDT7m6sUebDf74luLWnZ2TTQIDAQAB",

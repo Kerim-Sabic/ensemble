@@ -643,6 +643,8 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
   const plan = typeof input.plan === 'string' ? input.plan : ''
   // Letting a teammate take the mouse is a bigger yes than one command, and is worded that way.
   const hands = item.toolName === 'mcp__team__computer'
+  const personalBrowser = item.toolName === 'mcp__team__your_browser'
+  const browserChat = personalBrowser && item.canRemember
   const answer = (d: 'allow' | 'always' | 'deny'): void => {
     setBusy(true)
     void api.respondPermission(item.requestId, d)
@@ -652,7 +654,10 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
   const away = !!item.unattended
   const now = useMinuteNow(away && item.status === 'pending' && !!item.expiresAt)
   // The guard's title is already the call in plain words ("Use github: create_issue {…}").
-  const what = hands ? 'control of this computer' : away && item.title ? item.title : `${s.doing}${s.target ? ` ${s.target}` : ''}`
+  const what = hands ? 'control of this computer'
+    : browserChat ? (item.status === 'always' ? 'browser access for all chats and sites' : 'browser access in this chat')
+    : (away || personalBrowser) && item.title ? item.title
+    : `${s.doing}${s.target ? ` ${s.target}` : ''}`
 
   if (item.status !== 'pending') {
     // Once allowed, the action's own row tells the story. Only a "no" needs a trace, and so does an
@@ -674,7 +679,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
       <div className="my-1.5 flex items-center gap-2 text-[13px] text-ink-2">
         {always ? <Check className="size-[15px] shrink-0 text-ok" strokeWidth={2.25} /> : <X className="size-[15px] shrink-0 text-ink-3" strokeWidth={2.25} />}
         <span className="min-w-0 truncate">
-          {always ? 'You chose to always allow this' : 'You declined'}
+          {always ? (browserChat ? 'You always allow' : 'You chose to always allow this') : 'You declined'}
           <span className="ml-1.5 text-ink-3">{what}</span>
         </span>
       </div>
@@ -721,11 +726,11 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" size="sm" disabled={busy} onClick={() => answer('allow')}>
-              {hands ? 'Allow in this chat' : 'Allow'}
+              {hands || browserChat ? 'Allow in this chat' : personalBrowser ? 'Allow this site' : 'Allow'}
             </Button>
             {item.canRemember && (
               <Button size="sm" disabled={busy} onClick={() => answer('always')}>
-                {hands ? 'Always allow' : 'Always allow this'}
+                {hands || browserChat ? 'Always allow' : 'Always allow this'}
               </Button>
             )}
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => answer('deny')}>

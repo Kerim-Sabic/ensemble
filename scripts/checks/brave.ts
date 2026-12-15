@@ -113,6 +113,7 @@ export default async function brave(c: Ctx): Promise<void> {
   // ───────────── the extension's manifest ─────────────
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manifest.json'), 'utf8')) as {
     key: string
+    version: string
     permissions: string[]
     host_permissions?: string[]
     background: { service_worker: string; type?: string }
@@ -206,10 +207,11 @@ export default async function brave(c: Ctx): Promise<void> {
   await real.connect()
   const rh = (await real.next('hello')) as { nonce: string }
   check('server challenge is bound to the listening port', rh.nonce.startsWith(bridge.status().port + ':'))
-  real.send({ t: 'pair', v: 1, nonce: mine, proof: proof(fresh.code, 'ext', rh.nonce, mine), ext: '1.0.0', browser: 'Brave 158' })
+  real.send({ t: 'pair', v: 1, nonce: mine, proof: proof(fresh.code, 'ext', rh.nonce, mine), ext: manifest.version, browser: 'Brave 158' })
   const paired = (await real.next('paired')) as { secret: string; proof: string } | null
   check('the right code pairs, and the bridge proves it knew the code', !!paired && paired.secret.length >= 32 && paired.proof === proof(fresh.code, 'srv', mine, rh.nonce))
   same('the browser is connected', bridge.status().state, 'connected')
+  check('the bundled version is ready without a reload', !bridge.status().outdated && bridge.status().extensionVersion === manifest.version)
   const stored = fs.readFileSync(path.join(dir, 'brave.json'), 'utf8')
   check('the sealed secret is kept for next time, the code is not', sealer.open(JSON.parse(stored).secret) === paired?.secret && !stored.includes(fresh.code))
   check('no plain secret on disk with protected storage', !!paired && !stored.includes(paired.secret))
@@ -219,7 +221,7 @@ export default async function brave(c: Ctx): Promise<void> {
     const req = (await real.next('req')) as { id: number; m: string } | null
     if (!req) return
     if (req.m === 'tabs.list') real.send({ t: 'res', id: req.id, ok: true, r: [{ id: 7, windowId: 1, url: 'https://northwind.example/', title: 'Northwind', active: true, ours: false }] })
-    else real.send({ t: 'res', id: req.id, ok: true, r: { browser: 'Brave 158', ext: '1.0.0', stopped: false } })
+    else real.send({ t: 'res', id: req.id, ok: true, r: { browser: 'Brave 158', ext: manifest.version, stopped: false } })
   }
   void answer()
   void answer()
@@ -258,6 +260,11 @@ export default async function brave(c: Ctx): Promise<void> {
   same('a program without the secret is denied', ((await impostor.next('denied')) as { why?: string } | null)?.why, 'unknown')
   impostor.close()
   check('and the real browser stays connected', bridge.status().state === 'connected')
+
+  // The paired browser came back on 1.0.0. A newer package must refresh it before use.
+  check('the previous extension version is marked for reload', !!bridge.status().outdated)
+  const requests = await Promise.all([back.next('req'), back.next('req'), back.next('req')])
+  same('the bridge requests one extension reload', requests.filter((r) => r?.m === 'reload').length, 1)
 
   bridge.unpair()
   same('disconnecting tells the browser, which forgets the secret', ((await back.next('denied')) as { why?: string } | null)?.why, 'unknown')

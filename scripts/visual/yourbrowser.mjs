@@ -3,7 +3,7 @@
 // closed, out of date) are shown by setting the window's own copy of the status. Invented names only.
 //   node scripts/visual/yourbrowser.mjs        pictures go to .shots/YourBrowser<time>/
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const name = 'YourBrowser' + Date.now()
@@ -19,7 +19,7 @@ window.S = () => window.__ensemble.getState();
 window.ok = (t, m) => { if (!t) throw Error(m + ' | ' + (card()?.innerText || document.body.innerText.slice(-600)).replace(/\\s+/g, ' ')) };
 window.card = () => document.querySelector('[data-brave-state]');
 window.base = { port: 47118, tabs: 0, agentTabs: 0, folder: 'C:\\\\Users\\\\ada\\\\AppData\\\\Roaming\\\\Ensemble\\\\data\\\\brave-extension' };
-window.setBrave = (s) => window.__ensemble.setState({ brave: { ...base, ...s } });
+window.setBrave = (s) => window.__ensemble.setState({ brave: { ...base, extensionVersion: ${JSON.stringify(JSON.parse(readFileSync('extension/manifest.json', 'utf8')).version)}, ...s } });
 window.show = async () => {
   const el = document.getElementById('settings-your-browser') || card();
   const row = [...document.querySelectorAll('.srow')].find(r => /Let the team use your browser/.test(r.innerText));
@@ -58,11 +58,15 @@ fits('code');
 ok(/K7M2 QX4D/.test(card().innerText) && /Expires in \\d+:\\d\\d/.test(card().innerText), 'code: no code or countdown');
 return 'code | ' + card().querySelector('[data-brave-code]').innerText.replace(/\\s+/g, ' ');`
 const paired = state('paired', `setBrave({ state: 'paired' })`, `/Open Brave to connect/.test(card().innerText) && /Forget this browser/.test(card().innerText)`)
-const connected = state('connected', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 7, agentTabs: 2 })`, `/Brave 158/.test(card().innerText) && /Disconnect/.test(card().innerText) && /tabs agents are using/.test(card().innerText)`)
-const stopped = state('stopped', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 5, agentTabs: 1, error: 'The person pressed Stop in the Ensemble extension.' })`, `card().dataset.braveState === 'stopped' && /Agents are stopped in Brave/.test(card().innerText) && /Stopped in Brave/.test(card().innerText)`)
+const connected = state('connected', `setBrave({ state: 'connected', browser: 'Brave 158', tabs: 7, agentTabs: 2 })`, `/Brave 158/.test(card().innerText) && /Disconnect/.test(card().innerText) && /tabs opened by agents/.test(card().innerText)`)
+const stopped = state('stopped', `setBrave({ state: 'connected', browser: 'Brave 158', tabs: 5, agentTabs: 1, error: 'The person pressed Stop in the Ensemble extension.' })`, `card().dataset.braveState === 'stopped' && /Agents are stopped in Brave/.test(card().innerText) && /Stopped in Brave/.test(card().innerText) && /Ask first will prompt again/.test(card().innerText) && /Full access skips/.test(card().innerText)`)
+const stoppedSetting = (value, expected) => state('stopped ' + value, `
+await window.ensemble.updateSettings({ yourBrowser: '${value}' }); await sl(250);
+setBrave({ state: 'connected', browser: 'Chrome 145', tabs: 5, agentTabs: 1, error: 'The person pressed Stop in the Ensemble extension.' })`,
+  `card().dataset.braveState === 'stopped' && /Stopped in Chrome/.test(card().innerText) && /tab opened by agents/.test(card().innerText) && card().innerText.includes(${JSON.stringify(expected)}) && !/Ask first will prompt again/.test(card().innerText)`)
 const testRun = state('test run', `setBrave({ state: 'off', port: 0, folder: '' })`, `/cannot be connected in this run/.test(card().innerText)`)
 const outdated = state('outdated', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '0.9.0', outdated: true, tabs: 4, agentTabs: 0 })`, `card().dataset.braveState === 'outdated' && /needs a reload/.test(card().innerText)`)
-const off = state('setting off', `await window.ensemble.updateSettings({ yourBrowser: 'off' }); await sl(250); setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 3, agentTabs: 0 })`, `/will not use your browser while this is off/.test(card().innerText)`)
+const off = state('setting off', `await window.ensemble.updateSettings({ yourBrowser: 'off' }); await sl(250); setBrave({ state: 'connected', browser: 'Brave 158', tabs: 3, agentTabs: 0 })`, `/will not use your browser while this is off/.test(card().innerText)`)
 const unavailable = state('unavailable', `await window.ensemble.updateSettings({ yourBrowser: 'ask' }); await sl(250); setBrave({ state: 'off', error: 'Another program is using the ports Ensemble needs (47118 to 47121). Close it, or restart this computer, then restart Ensemble.' })`, `/Not available/.test(card().innerText)`)
 
 const shots = (tag) => [
@@ -83,6 +87,9 @@ const steps = [
   { js: paired, wait: 300 }, ...shots('paired'),
   { js: connected, wait: 300 }, ...shots('connected'),
   { js: stopped, wait: 300 }, ...shots('stopped'),
+  { js: stoppedSetting('on', 'With Always selected'), wait: 300 }, ...shots('stopped-always'),
+  { js: stoppedSetting('off', 'turn on browser access'), wait: 300 }, ...shots('stopped-off'),
+  { js: "await window.ensemble.updateSettings({ yourBrowser: 'ask' }); return 'Ask first restored'" },
   { js: outdated, wait: 300 }, ...shots('outdated'),
   { js: off, wait: 300 }, ...shots('off'),
   { js: unavailable, wait: 300 }, ...shots('unavailable'),

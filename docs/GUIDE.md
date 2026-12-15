@@ -228,9 +228,11 @@ The browser reconnects when opened. For a first run, try “Open a new tab in my
 
 **What agents can and cannot do.** They open their own tabs in a tab group called **Ensemble**, read pages, click, type and take pictures of a page. They never type into password boxes. The extension only passes on a short list of page actions; the browser's cookie, storage and network controls are not on it. An agent sees what is on the pages it works in, as you would. While an agent works in a tab, the tab shows a soft glow and a small label with the agent's name, what it is doing and a **Stop** button.
 
-**Stop them** at any time: click **Stop** on the tab, or click the Ensemble icon in Brave and **Stop agents in this browser**. Nothing runs again until you click **Resume**. To end the connection, click **Disconnect** in Settings or **Unpair this browser** in the extension.
+Click **Stop** on the tab or choose **Stop agents in this browser** in the Ensemble extension. This stops all agents in that browser, leaves tabs open and clears temporary approvals. After **Resume**, agents must select a tab again or open a new one. With **Ask first**, approve each chat again and each site before an agent acts there. **Always** and **Full access** still skip those prompts.
 
-*After an Ensemble update the card may say the extension needs a reload: open `brave://extensions` and press the reload button on Ensemble.*
+To end the connection, click **Disconnect** in Settings or **Unpair this browser** in the extension.
+
+If Settings asks you to reload the extension after an update, open `brave://extensions` or `chrome://extensions` and click the reload button on Ensemble.
 
 ## What it costs
 
