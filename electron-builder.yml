@@ -40,6 +40,8 @@ extraResources:
     to: team-stdio.cjs
 asar: true
 npmRebuild: false
+# Records what a complete Windows install holds, for the installer's after-copy check (build/setup-room.nsh).
+afterPack: scripts/after-pack.cjs
 
 # Windows: unchanged from before macOS support. The installer is signed only when the release
 # workflow finds signing secrets (Azure Trusted Signing or a certificate); it passes the signing

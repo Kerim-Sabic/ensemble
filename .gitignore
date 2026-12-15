@@ -17,3 +17,6 @@ build/.preview/
 
 # Operator engine runtime (downloaded by scripts/operator/fetch-postgres.mjs)
 .operator-runtime/
+
+# Written by scripts/after-pack.cjs during a Windows build (what a complete install holds).
+build/app-files.nsh

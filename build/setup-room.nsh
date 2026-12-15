@@ -11,8 +11,8 @@
 #  1. ensembleRoomCheck, before anything of the installed version is touched (inserted in customCheckAppRunning,
 #     right after the old app has exited): enough free space for the update, or stop with the installed version as it was,
 #     say why, and on "Restart now" open it again.
-#  2. customFiles_x64, right after the files are copied: the files Electron cannot start without, and the last
-#     file of the archive, are there and not empty. If not, the temporary copy is deleted (which frees its space)
+#  2. customFiles_x64, right after the files are copied: the files Electron cannot start without are there and not
+#     cut short, and the folder holds every file of the app at its full total size (recorded at build time). If not, the temporary copy is deleted (which frees its space)
 #     and the archive is unpacked again straight into the folder. If that fails too, say so plainly instead of
 #     leaving a program that cannot start.
 #
@@ -21,6 +21,22 @@
 # runs every case in a scratch folder (ENSEMBLE_ROOM_TEST writes the messages to a file instead of showing them).
 
 !include FileFunc.nsh
+
+# What a complete install holds, recorded while the app was packed (scripts/after-pack.cjs): its number of files and
+# their total size. Skipped when this build has none, and ignored when it was recorded for another version (a later
+# build with --prepackaged does not run the hook).
+!ifndef ENSEMBLE_APP_FILES
+  # Not !include /NONFATAL: a missing file is warning 7000, and the builder's -WX makes that an error.
+  !if /FileExists "${BUILD_RESOURCES_DIR}\app-files.nsh"
+    !include "${BUILD_RESOURCES_DIR}\app-files.nsh"
+  !endif
+!endif
+!ifdef ENSEMBLE_APP_VERSION & VERSION
+  !if "${ENSEMBLE_APP_VERSION}" != "${VERSION}"
+    !undef ENSEMBLE_APP_FILES
+    !undef ENSEMBLE_APP_KB
+  !endif
+!endif
 
 !ifdef ENSEMBLE_ROOM_TEST
   Var ensLog
@@ -127,12 +143,12 @@
     ClearErrors
     FileOpen $ensHandle "$INSTDIR\${FILE}" r
     ${if} ${Errors}
-      StrCpy $ensMissing "${FILE}"
+      StrCpy $ensMissing "${FILE} is missing"
     ${else}
       FileSeek $ensHandle 0 END $ensSize
       FileClose $ensHandle
       ${if} $ensSize < ${MIN}
-        StrCpy $ensMissing "${FILE}"
+        StrCpy $ensMissing "${FILE} is incomplete"
       ${endIf}
     ${endIf}
   ${endIf}
@@ -146,24 +162,44 @@
   !insertmacro ensembleHas "resources.pak" 1000000
   !insertmacro ensembleHas "snapshot_blob.bin" 100000
   !insertmacro ensembleHas "v8_context_snapshot.bin" 100000
-  # The last file of the archive: present only if unpacking and copying reached the end.
+  # The last file of the archive.
   !insertmacro ensembleHas "vulkan-1.dll" 100000
+  # Every file, by count and total size: Nsis7z skips a file it cannot write and carries on, so a present last file
+  # proves nothing about the ones before it, and a file cut short keeps its name.
+  !ifdef ENSEMBLE_APP_FILES
+    ${if} $ensMissing == ""
+      ${GetSize} "$INSTDIR" "/S=0K /G=1" $ensKB $ensFiles $ensDirs
+      IntOp $ensMinKB ${ENSEMBLE_APP_KB} - 1
+      ${if} $ensFiles < ${ENSEMBLE_APP_FILES}
+        IntOp $ensFiles ${ENSEMBLE_APP_FILES} - $ensFiles
+        StrCpy $ensMissing "$ensFiles of its ${ENSEMBLE_APP_FILES} files are missing"
+      ${elseif} $ensKB < $ensMinKB
+        StrCpy $ensMissing "some of its files are incomplete"
+      ${endIf}
+    ${endIf}
+  !endif
 !macroend
 
 !macro customFiles_x64
   Var /GLOBAL ensMissing
   Var /GLOBAL ensHandle
   Var /GLOBAL ensSize
+  !ifdef ENSEMBLE_APP_FILES
+    Var /GLOBAL ensKB
+    Var /GLOBAL ensMinKB
+    Var /GLOBAL ensFiles
+    Var /GLOBAL ensDirs
+  !endif
   !insertmacro ensembleComplete
   ${if} $ensMissing != ""
-    DetailPrint `"$ensMissing" is missing or empty after copying. Unpacking again in place.`
+    DetailPrint `After copying, $ensMissing. Unpacking again in place.`
     # The temporary copy is what usually used up the disk: delete it first.
     RMDir /r "$PLUGINSDIR\7z-out"
     SetOutPath $INSTDIR
     Nsis7z::Extract "$PLUGINSDIR\app-$packageArch.7z"
     !insertmacro ensembleComplete
     ${if} $ensMissing != ""
-      !insertmacro ensembleTell "Ensemble could not finish installing: $ensMissing is missing, usually because the disk is full.$\r$\n$\r$\nFree up a few GB, then run the installer again:$\r$\n$EXEPATH"
+      !insertmacro ensembleTell "Ensemble could not finish installing: $ensMissing, usually because the disk is full.$\r$\n$\r$\nFree up a few GB, then run the installer again:$\r$\n$EXEPATH"
       SetErrorLevel 3
       Quit
     ${endIf}
