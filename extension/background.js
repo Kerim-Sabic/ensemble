@@ -259,6 +259,26 @@ function info(t, ours) {
   return { id: t.id, windowId: t.windowId, url: t.url || t.pendingUrl || '', title: t.title || '', active: !!t.active, ours: ours.has(t.id) }
 }
 
+/** Waits until a tab has finished loading, or for `ms`, whichever comes first. */
+function loaded(tabId, ms) {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      chrome.tabs.onUpdated.removeListener(watch)
+      clearTimeout(timer)
+      resolve()
+    }
+    const watch = (id, change) => {
+      if (id === tabId && change.status === 'complete') finish()
+    }
+    const timer = setTimeout(finish, ms)
+    chrome.tabs.onUpdated.addListener(watch)
+    chrome.tabs.get(tabId).then((t) => t.status === 'complete' && t.url && t.url !== 'about:blank' && finish(), finish)
+  })
+}
+
 async function agentWindow() {
   if (agentWindowId !== null) {
     try {
@@ -298,6 +318,8 @@ const handlers = {
     const existing = (await chrome.tabGroups.query({ title: GROUP, windowId }))[0]
     const groupId = await chrome.tabs.group(existing ? { tabIds: [tab.id], groupId: existing.id } : { tabIds: [tab.id], createProperties: { windowId } })
     if (!existing) await chrome.tabGroups.update(groupId, { title: GROUP, color: 'purple' })
+    // Answered once the page has loaded (or after 15 seconds), so the agent can read it straight away.
+    if (target !== 'about:blank') await loaded(tab.id, 15000)
     const fresh = await chrome.tabs.get(tab.id)
     return info(fresh, await oursSet())
   },
