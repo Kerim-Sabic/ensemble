@@ -1,5 +1,6 @@
 // Run with the development Electron binary. --openings exports both first seconds.
-// Otherwise render the full in-app artwork at 1280x720. No app data or network.
+// Otherwise render the full first flight at 1280x720, silent unless an MP3 is given. No app data or network.
+// The app no longer plays this scene or its score: it plays the four cuts in remix.ts.
 const { app, BrowserWindow } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -8,7 +9,7 @@ const { execFileSync } = require('node:child_process')
 const source = path.resolve(__dirname, '../../src/renderer/src/components/ultra/launch.ts')
 const dest = path.resolve('.shots', 'launch-' + Date.now())
 const openings = process.argv.includes('--openings')
-const sound = path.resolve(__dirname, '../../src/renderer/src/go-crazy.mp3')
+const sound = process.argv.slice(2).find(a => a.toLowerCase().endsWith('.mp3'))
 fs.mkdirSync(dest,{recursive:true})
 app.setPath('userData', path.join(dest,'profile'))
 app.whenReady().then(async () => {
@@ -27,7 +28,7 @@ app.whenReady().then(async () => {
       const png = await run('window.draw(c.getContext("2d"),'+i+',"'+ (shot === 'fleet' ? shot : 'pilot') +'");c.toDataURL().split(",")[1]')
       fs.writeFileSync(path.join(folder, String(i).padStart(3,'0')+'.png'),Buffer.from(png,'base64'))
     }
-    execFileSync('ffmpeg',['-v','error','-framerate',String(fps),'-i',path.join(folder,'%03d.png'),...(openings?[]:['-i',sound,'-af','apad','-t',String(total/fps),'-c:a','aac','-b:a','192k']),'-c:v','libx264','-pix_fmt','yuv420p','-crf','15','-movflags','+faststart',path.join(dest,shot+'.mp4')])
+    execFileSync('ffmpeg',['-v','error','-framerate',String(fps),'-i',path.join(folder,'%03d.png'),...(openings||!sound?[]:['-i',path.resolve(sound),'-af','apad','-t',String(total/fps),'-c:a','aac','-b:a','192k']),'-c:v','libx264','-pix_fmt','yuv420p','-crf','15','-movflags','+faststart',path.join(dest,shot+'.mp4')])
     // Check normal-speed playback in the runtime that ships with the app as well as the encoder.
     const clip = fs.readFileSync(path.join(dest,shot+'.mp4')).toString('base64')
     const report = await run(`new Promise((resolve,reject)=>{

@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from '@/lib/util'
 import { useStore } from '@/store'
-import { drawLaunch, FPS, FRAMES } from './launch'
+import { FPS, FRAMES } from './launch'
 
-import { drawRemix } from './remix'
-import { type Playlist, type Track, cuts, readTracks, saveTracks, nextTrack, originals, importTracks } from './soundtrack'
+import { type Remix, drawRemix } from './remix'
+import { type Playlist, type Track, remixes, readTracks, saveTracks, nextTrack, bundled, importTracks } from './soundtrack'
 
-const music = {
-  Original: new URL('../../go-crazy.mp3',import.meta.url).href,
+// One sound per scene and no other: there is no sound here that a scene does not own.
+const music: Record<Remix,string> = {
   Ignition: new URL('./ignition.mp3',import.meta.url).href,
   Eclipse: new URL('./eclipse.mp3',import.meta.url).href,
   Relay: new URL('./relay.mp3',import.meta.url).href,
@@ -37,7 +37,7 @@ export function LaunchTrack() {
     setBusy(true)
     setError('')
     try {
-      const next=await importTracks(files,tracks[choice]?.cut ?? 'Original')
+      const next=await importTracks(files,tracks[choice]?.cut ?? remixes[0])
       if (id===request.current) save(next)
     } catch (err) {
       if (id===request.current) setError(err instanceof Error ? err.message : 'Could not read this file.')
@@ -46,13 +46,13 @@ export function LaunchTrack() {
   return <div className="w-44 text-right text-[12px]">
     <select className="no-drag h-8 w-full cursor-pointer rounded-lg bg-surface-2 px-2 text-ink"
       aria-label="Go crazy scene" disabled={busy}
-      value={single ? cuts.indexOf(tracks[0].cut) : choice}
+      value={single ? remixes.indexOf(tracks[0].cut) : choice}
       onChange={e=>{
         const index=Number(e.currentTarget.value)
-        save(single ? {tracks:[{...tracks[0],cut:cuts[index]}],choice:0} : {tracks,choice:index})
+        save(single ? {tracks:[{...tracks[0],cut:remixes[index]}],choice:0} : {tracks,choice:index})
       }}>
-      {!single && <option value={-1}>Rotate {local ? tracks.length : cuts.length-1} scenes</option>}
-      {single ? cuts.map((cut,i)=><option key={cut} value={i}>{cut}</option>)
+      {!single && <option value={-1}>Rotate {tracks.length} scenes</option>}
+      {single ? remixes.map((cut,i)=><option key={cut} value={i}>{cut}</option>)
         : tracks.map(({cut},i)=><option key={i} value={i}>{local ? (i+1)+' · ' : ''}{cut}</option>)}
     </select>
     <input ref={picker} type="file" accept=".mp3,audio/mpeg" hidden multiple onChange={e => {
@@ -63,7 +63,7 @@ export function LaunchTrack() {
       <button type="button" className="hover:underline" disabled={busy} onClick={()=>picker.current?.click()}>
         {busy ? 'Reading…' : local ? 'Change' : 'Choose MP3s'}
       </button>
-      {local && <button type="button" className="hover:underline" disabled={busy} onClick={()=>save(originals(cuts.indexOf('Original')))}>Use original</button>}
+      {local && <button type="button" className="hover:underline" disabled={busy} onClick={()=>save(bundled())}>Use built-in</button>}
     </div>
     {error && <div role="alert" className="mt-1 text-ink-2">{error}</div>}
   </div>
@@ -156,8 +156,7 @@ export function LaunchScene() {
       const f = Math.max(0, Math.floor((now - start) * FPS / 1000))
       if (f >= FRAMES) { skip(); return }
       if (f !== last) {
-        if(cut==='Original') drawLaunch(c,f)
-        else drawRemix(c,f,cut)
+        drawRemix(c,f,cut)
         el.parentElement!.style.opacity = String(Math.min(1, (FRAMES-f)/18))
         last = f
       }

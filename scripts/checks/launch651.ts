@@ -1,7 +1,9 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { Ctx } from './ctx'
 import { FRAMES } from '../../src/renderer/src/components/ultra/launch'
 import { scores } from '../../src/renderer/src/components/ultra/remix'
-import { nextTrack, readTracks, originals, saveTracks, remixes } from '../../src/renderer/src/components/ultra/soundtrack'
+import { nextTrack, readTracks, bundled, saveTracks, remixes } from '../../src/renderer/src/components/ultra/soundtrack'
 
 export default async function launch651(c: Ctx) {
   const values = new Map<string,string>()
@@ -11,24 +13,52 @@ export default async function launch651(c: Ctx) {
     removeItem: (key: string) => { values.delete(key) },
   }
   const launches = (n: number) => Array.from({length:n}, () => nextTrack(store).cut)
+  c.same('the scenes are the four cuts and nothing else', remixes, ['Ignition','Eclipse','Relay','Gravity'])
   c.same('four launches take turns on a new profile', launches(5), [...remixes,'Ignition'])
   readTracks(store)
   c.same('opening settings does not advance the rotation', launches(1), ['Eclipse'])
-  saveTracks(originals(3),store)
+  saveTracks(bundled(3),store)
   c.same('a pinned scene repeats', launches(2), ['Gravity','Gravity'])
   const data='data:audio/mpeg;base64,YWJj'
-  values.set('ensemble.launch.mp3',data)
-  c.same('single MP3s saved by the previous version retain their scene', nextTrack(store), {cut:'Original',data})
+
+  // Profiles written by 6.5.0 to 7.0.0, which had a fifth scene, Original, with a score of its own. Neither may come back.
+  const saved = (value: string) => { values.set('ensemble.launch.mp3',value); values.delete('ensemble.launch.next') }
+  saved('{"choice":4}')
+  c.same('a saved pick of the retired Original is read as the rotation', readTracks(store), bundled())
+  c.same('and takes turns over the four scenes', launches(5), [...remixes,'Ignition'])
+  saved(data)
+  c.same('a single MP3 saved by 6.5.0 keeps its sound and plays on the first scene', nextTrack(store), {cut:'Ignition',data})
+  saved(JSON.stringify({choice:0,tracks:[{cut:'Original',data}]}))
+  c.same('an own MP3 saved on the retired scene keeps its sound and plays on the first scene', readTracks(store), {tracks:[{cut:'Ignition',data}],choice:0})
+  saved(JSON.stringify({choice:-1,tracks:[{cut:'Relay',data},{cut:'Original',data}]}))
+  c.same('in a set, the retired scene gives way to the scene of its place', readTracks(store), {tracks:[{cut:'Relay',data},{cut:'Eclipse',data}],choice:-1})
+  const older = ['{"choice":4}', '{"choice":5}', '{"choice":-1}', '{"choice":2}', data, JSON.stringify({choice:0,tracks:[{cut:'Original',data}]}),
+    JSON.stringify({choice:-1,tracks:[{cut:'Original',data},{cut:'Original',data}]}), JSON.stringify({choice:1,tracks:[{cut:'Gravity',data},{cut:'Original',data}]})]
+  const played = older.flatMap(value => { saved(value); return launches(6) })
+  c.check('nothing an older version saved plays anything but the four scenes', played.length===older.length*6 && played.every(cut=>remixes.includes(cut)), played.join())
+
   saveTracks({choice:-1,tracks:[{cut:'Relay',data},{cut:'Ignition',data}]},store)
   c.same('rotation follows the imported set and wraps',launches(3),['Relay','Ignition','Relay'])
-  saveTracks(originals(4),store)
-  c.check('restoring the original removes saved audio',!Array.from(values.values()).some(v=>v.includes(data)))
-  c.same('the original is still available',launches(1),['Original'])
-  for (const value of ['{','{"choice":99}','{"choice":0,"tracks":[]}', '{"choice":0,"tracks":[{"cut":"Relay","data":"https://example.org"}]}']) {
+  saveTracks(bundled(),store)
+  c.check('returning to the built-in sound removes saved audio',!Array.from(values.values()).some(v=>v.includes(data)))
+  c.same('and the four scenes take turns again',launches(5),[...remixes,'Ignition'])
+  for (const value of ['{','{"choice":99}','{"choice":0,"tracks":[]}', '{"choice":0,"tracks":[{"cut":"Relay","data":"https://example.org"}]}',
+    '{"choice":0,"tracks":[{"cut":"Original","data":"https://example.org"}]}', '{"choice":0,"tracks":[null]}']) {
     values.set('ensemble.launch.mp3',value)
-    c.same('invalid playlist falls back to local artwork '+value,readTracks(store),originals())
+    c.same('invalid playlist falls back to local artwork '+value,readTracks(store),bundled())
   }
   c.same('storage failure still plays a scene', nextTrack({...store,getItem:()=>{throw Error('Unavailable')}}),{cut:'Ignition'})
+
+  // The app itself: one sound per scene, and the retired score is not in it.
+  const source = path.join(process.cwd(),'src')
+  const ultra = path.join(source,'renderer','src','components','ultra')
+  const player = fs.readFileSync(path.join(ultra,'LaunchScene.tsx'),'utf8')
+  c.same('the player knows one sound per scene and no other', [...player.matchAll(/new URL\('([^']+[.]mp3)'/g)].map(m=>m[1]), remixes.map(n=>'./'+n.toLowerCase()+'.mp3'))
+  c.check('the player does not name the retired scene or its score', !/go-crazy[.]mp3|['"]Original['"]|drawLaunch/.test(player))
+  const sounds = (fs.readdirSync(source,{recursive:true}) as string[]).filter(f=>/[.]mp3$/i.test(f)).map(f=>f.split(path.sep).join('/')).sort()
+  c.same('the app holds those four sounds and no other', sounds, remixes.map(n=>'renderer/src/components/ultra/'+n.toLowerCase()+'.mp3').sort())
+  c.check('each of the four sounds is a real track', remixes.every(n=>fs.statSync(path.join(ultra,n.toLowerCase()+'.mp3')).size>100_000))
+
   for(const name of remixes) {
     const {beats,edit}=scores[name]
     c.check(name+' begins on the first frame with ordered shots and no gaps', edit[0][0]===0 &&

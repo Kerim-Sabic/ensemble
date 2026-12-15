@@ -27,8 +27,18 @@ async function setup() {
   const AudioElement = window.Audio
   window.Audio = function(src) {
     const audio = new AudioElement(src)
+    audio.muted = true
     sounds.push(audio)
     return audio
+  }
+  // The run is silent. A muted element and a context behind a closed gain still play, so every check below holds.
+  const connect = AudioNode.prototype.connect
+  AudioNode.prototype.connect = function(to,...rest) {
+    if (!(to instanceof AudioDestinationNode)) return connect.call(this,to,...rest)
+    const quiet = this.context.createGain()
+    quiet.gain.value = 0
+    connect.call(this,quiet)
+    return connect.call(quiet,to,...rest)
   }
   window.addEventListener('ensemble-launch', e => events.push(e.detail))
   window.check = (test, label) => { if (!test) throw Error(label+' '+JSON.stringify([document.hidden, events, S().view, S().chatId, S().modal,matchMedia('(prefers-reduced-motion: reduce)').matches])) }
@@ -102,12 +112,12 @@ const steps = [
     check(input,'Launch soundtrack input missing')
     input.parentNode.scrollIntoView({block:'center'})
     const transfer=new DataTransfer()
-    transfer.items.add(new File([Uint8Array.from(atob('${readFileSync(process.argv[2]||"src/renderer/src/go-crazy.mp3").toString("base64")}'),x=>x.charCodeAt(0))],'test.mp3',{type:'audio/mpeg'}))
+    transfer.items.add(new File([Uint8Array.from(atob('${readFileSync(process.argv[2]||"src/renderer/src/components/ultra/ignition.mp3").toString("base64")}'),x=>x.charCodeAt(0))],'test.mp3',{type:'audio/mpeg'}))
     window.mp3=transfer.files[0]
     input.files=transfer.files
     input.dispatchEvent(new Event('change',{bubbles:true}))
     await waitFor(900)
-    check(document.body.innerText.includes('Use original'),'Local MP3 failed')
+    check(document.body.innerText.includes('Use built-in'),'Local MP3 failed')
     return "Custom soundtrack loaded"`, shot:'track-light.png' },
   { js:`S().setModal(null); await waitFor(350); await launch()
     await waitFor(500)
@@ -157,22 +167,36 @@ const steps = [
     }
     return "Four sends plus wrap passed"` },
   { js:`S().setModal({kind:'settings'});await waitFor(450)
-    const original=[...document.querySelectorAll('button')].find(b=>b.textContent==='Use original')
-    original.click()
+    const builtIn=[...document.querySelectorAll('button')].find(b=>b.textContent==='Use built-in')
+    builtIn.click()
     await waitFor(150)
     const select=document.querySelector('select[aria-label="Go crazy scene"]')
-    check(select.selectedOptions[0].textContent==='Original' && !localStorage.getItem('ensemble.launch.mp3').includes('base64'),'Restore failed')
+    check(select.value==='-1' && [...select.options].map(o=>o.textContent).join()==='Rotate 4 scenes,Ignition,Eclipse,Relay,Gravity' && !localStorage.getItem('ensemble.launch.mp3').includes('base64'),'Restore failed')
     select.value='3'
     select.dispatchEvent(new Event('change',{bubbles:true}))
     await waitFor(150)
     S().setModal(null)
     await waitFor(300)
     await launch()
-    check(scene().dataset.launchCut==='Gravity' && !sounds.at(-1).paused,'Bundled track did not play')
+    check(scene().dataset.launchCut==='Gravity' && /gravity/i.test(sounds.at(-1).src) && !sounds.at(-1).paused,'Bundled track did not play')
     scene().click()
     await waitFor(160)
     return 'Reset and pin passed'` },
-  { js:'await ensemble.updateSettings({ launchAnimation:false }); await ask("design the landing page","gocrazy");check(!scene() && events.length===9 && sounds.length===8,"Opt out failed");return "Opt out passed"' },
+  { js:`// A profile of 7.0.0 or earlier that had picked the fifth scene, Original, which is gone with its score.
+    localStorage.setItem('ensemble.launch.mp3','{"choice":4}')
+    localStorage.removeItem('ensemble.launch.next')
+    await launch()
+    check(scene().dataset.launchCut==='Ignition' && /ignition/i.test(sounds.at(-1).src) && !sounds.at(-1).paused,'A saved Original must return to the rotation')
+    scene().click()
+    await waitFor(160)
+    S().setModal({kind:'settings'});await waitFor(450)
+    const select=document.querySelector('select[aria-label="Go crazy scene"]')
+    check(select.value==='-1' && select.options.length===5 && ![...select.options].some(o=>/original/i.test(o.textContent)),'Original is still offered')
+    check(!sounds.some(s=>/go-crazy/i.test(s.src||'')),'The retired score played')
+    S().setModal(null)
+    await waitFor(250)
+    return 'A saved Original takes turns over the four scenes'` },
+  { js:'await ensemble.updateSettings({ launchAnimation:false }); await ask("design the landing page","gocrazy");check(!scene() && events.length===10 && sounds.length===9,"Opt out failed");return "Opt out passed"' },
 ]
 const script = resolve(dir,'check.json')
 writeFileSync(script,JSON.stringify(steps))

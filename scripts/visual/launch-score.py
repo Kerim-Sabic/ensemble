@@ -1,4 +1,5 @@
-"""Original Go crazy score. Run from the repository root."""
+"""The first Go crazy score. The app no longer plays it. Run from the repository root with the MP3 to write."""
+import sys
 from launch_instruments import np, wave, layer, clock, slam, chime, rush, air, brass, bass, drum, pitch, write
 
 # Three opposing orbital paths lock into an open fifth.
@@ -61,4 +62,4 @@ for start,key,length in [(2.89,69,.29),(3.27,76,.32),(3.94,83,.49),(4.51,81,.46)
                          (7.49,73,.34),(7.87,76,.31),(8.25,81,.52),(9,83,.82)]:
     brass(start,key,length,.14)
     brass(start,key-12,length,.125)
-write('src/renderer/src/go-crazy.mp3')
+write(sys.argv[1])

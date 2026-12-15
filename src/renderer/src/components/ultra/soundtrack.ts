@@ -1,32 +1,38 @@
 import { type Remix, scores } from './remix'
 
 export const remixes = Object.keys(scores) as Remix[]
-export type Cut = Remix | 'Original'
-export const cuts: Cut[] = [...remixes, 'Original']
 const tracksKey = 'ensemble.launch.mp3'
 const cursorKey = 'ensemble.launch.next'
 const prefix = 'data:audio/mpeg;base64,'
 const limit = 512*1024
-export type Track = { cut: Cut; data?: string }
+export type Track = { cut: Remix; data?: string }
 export type Playlist = { tracks: Track[]; choice: number }
-export const originals = (choice = -1): Playlist => ({ tracks: cuts.map(cut => ({cut})), choice })
+/** The four scenes with the sound that ships with them. A choice of -1 takes turns. */
+export const bundled = (choice = -1): Playlist => ({ tracks: remixes.map(cut => ({cut})), choice })
+// Up to 7.0.0 there was a fifth scene, Original, with a score of its own. Both are gone and must not come back from an
+// older profile: a saved pick of it returns to the rotation, and a person's own MP3 saved with it keeps playing on a scene that is left.
+const retired = 'Original'
+const own = (data: unknown): data is string => typeof data === 'string' && data.startsWith(prefix) && data.length > prefix.length &&
+  data.length <= prefix.length+Math.ceil(limit/3)*4
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 export function readTracks(store?: Store): Playlist {
   try {
     const raw = (store ?? localStorage).getItem(tracksKey)
-    if (!raw) return originals()
-    // Preserve single-file soundtracks from 6.5.0 and the artwork they were synced to.
-    if (raw.startsWith(prefix) && raw.length>prefix.length && raw.length<=prefix.length+Math.ceil(limit/3)*4) return { tracks: [{cut:'Original',data:raw}], choice:0 }
+    if (!raw) return bundled()
+    // Preserve the single file a person saved in 6.5.0. Its scene was the retired one.
+    if (own(raw)) return { tracks: [{cut:remixes[0],data:raw}], choice:0 }
     const {tracks, choice} = JSON.parse(raw)
-    if (!Number.isInteger(choice) || choice < -1) return originals()
-    if (!tracks && choice < cuts.length) return originals(choice)
-    if (Array.isArray(tracks) && tracks.length >= 1 && tracks.length <= remixes.length && choice < tracks.length &&
-        tracks.every(t => cuts.includes(t.cut) && typeof t.data === 'string' && t.data.length > prefix.length && t.data.startsWith(prefix) &&
-          t.data.length <= prefix.length+Math.ceil(limit/3)*4)) return {tracks, choice}
+    if (!Number.isInteger(choice) || choice < -1) return bundled()
+    // A pick past the four scenes is the retired fifth one: it falls through to the rotation.
+    if (!tracks && choice < remixes.length) return bundled(choice)
+    if (Array.isArray(tracks) && tracks.length >= 1 && tracks.length <= remixes.length && choice < tracks.length) {
+      const list: Track[] = tracks.map((t,i) => ({cut: t?.cut === retired ? remixes[i] : t?.cut, data: t?.data}))
+      if (list.every(t => remixes.includes(t.cut) && own(t.data))) return {tracks:list, choice}
+    }
   } catch { /* The player also works with disabled storage. */ }
-  return originals()
+  return bundled()
 }
 
 export function saveTracks(list: Playlist, store: Store = localStorage) {
@@ -40,7 +46,7 @@ export function saveTracks(list: Playlist, store: Store = localStorage) {
 export function nextTrack(store?: Store): Track {
   const {tracks,choice} = readTracks(store)
   if (choice >= 0) return tracks[choice]
-  const count = tracks[0].data ? tracks.length : remixes.length
+  const count = tracks.length
   let i=0
   try {
     const memory=store ?? localStorage
@@ -51,7 +57,7 @@ export function nextTrack(store?: Store): Track {
   return tracks[i]
 }
 
-export async function importTracks(files: File[], fallback: Cut): Promise<Playlist> {
+export async function importTracks(files: File[], fallback: Remix): Promise<Playlist> {
   if (files.length > remixes.length) throw Error('Choose up to four tracks.')
   if (!files.length || files.some(f => !/\.mp3$/i.test(f.name) || !f.size || f.size>limit))
     throw Error('Each MP3 must be 512 KB or smaller.')
