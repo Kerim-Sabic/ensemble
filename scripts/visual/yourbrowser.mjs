@@ -1,0 +1,90 @@
+// Settings › Your browser in the demo team, in each state of the connection, light and dark, 1440 and 960 wide.
+// The demo's Brave driver answers the window calls; states it does not reach by itself (never paired, paired but
+// closed, out of date) are shown by setting the window's own copy of the status. Invented names only.
+//   node scripts/visual/yourbrowser.mjs        pictures go to .shots/YourBrowser<time>/
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+const name = 'YourBrowser' + Date.now()
+const dir = resolve('.shots', name)
+mkdirSync(dir, { recursive: true })
+console.log(dir)
+
+const setup = `
+for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); }
+{ const e = [...document.querySelectorAll('button')].find(b => /^Start with an empty chat$/.test(b.textContent.trim())); if (e) { e.click(); await new Promise(r=>setTimeout(r,1200)); } }
+window.sl = (ms) => new Promise(r => setTimeout(r, ms));
+window.S = () => window.__ensemble.getState();
+window.ok = (t, m) => { if (!t) throw Error(m + ' | ' + (card()?.innerText || document.body.innerText.slice(-600)).replace(/\\s+/g, ' ')) };
+window.card = () => document.querySelector('[data-brave-state]');
+window.base = { port: 47118, tabs: 0, agentTabs: 0, folder: 'C:\\\\Users\\\\ada\\\\AppData\\\\Roaming\\\\Ensemble\\\\data\\\\brave-extension' };
+window.setBrave = (s) => window.__ensemble.setState({ brave: { ...base, ...s } });
+window.show = async () => {
+  const el = document.getElementById('settings-your-browser') || card();
+  const row = [...document.querySelectorAll('.srow')].find(r => /Let the team use your browser/.test(r.innerText));
+  (row || el).scrollIntoView({ block: 'start' });
+  // The section tabs stay pinned at the top of Settings: leave room so the row shows under them.
+  let sc = (row || el).parentElement; while (sc && !(sc.scrollHeight > sc.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+  if (sc) sc.scrollTop -= 96;
+  await sl(350);
+};
+window.fits = (label) => {
+  const c = card(); ok(c, label + ': no card');
+  const r = c.getBoundingClientRect(); ok(r.width > 300 && c.scrollWidth <= c.clientWidth + 1, label + ': the card spills sideways');
+  for (const el of c.querySelectorAll('*')) if (el.children.length === 0 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow === 'visible' && getComputedStyle(el).textOverflow !== 'ellipsis' && !el.closest('.truncate')) throw Error(label + ': text spills: ' + el.innerText.slice(0, 60));
+};
+S().setModal({ kind: 'settings' });
+await sl(900);
+await window.ensemble.updateSettings({ yourBrowser: 'ask' }); await sl(250);
+await show();
+ok(card(), 'no Your browser card in Settings');
+return 'ready | ' + card().getAttribute('data-brave-state') + ' | ' + card().innerText.replace(/\\s+/g, ' ').slice(0, 300);`
+
+const state = (label, js, test) => `
+${js}
+await sl(400);
+await show();
+fits(${JSON.stringify(label)});
+ok(${test}, ${JSON.stringify(label + ': wrong state')});
+return ${JSON.stringify(label)} + ' | ' + card().innerText.replace(/\\s+/g, ' ').slice(0, 260);`
+
+const waiting = state('waiting', `setBrave({ state: 'waiting' })`, `card().dataset.braveState === 'waiting' && /Show the folder/.test(card().innerText) && /brave:\\/\\/extensions/.test(card().innerText) && /Get a pairing code/.test(card().innerText)`)
+const code = `
+[...card().querySelectorAll('button')].find(b => /Get a pairing code/.test(b.innerText)).click();
+for (let i = 0; i < 30 && !card().querySelector('[data-brave-code]'); i++) await sl(100);
+await show();
+fits('code');
+ok(/K7M2 QX4D/.test(card().innerText) && /Expires in \\d+:\\d\\d/.test(card().innerText), 'code: no code or countdown');
+return 'code | ' + card().querySelector('[data-brave-code]').innerText.replace(/\\s+/g, ' ');`
+const paired = state('paired', `setBrave({ state: 'paired' })`, `/Open Brave to connect/.test(card().innerText) && /Forget this browser/.test(card().innerText)`)
+const connected = state('connected', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 7, agentTabs: 2 })`, `/Brave 158/.test(card().innerText) && /Disconnect/.test(card().innerText) && /tabs agents are using/.test(card().innerText)`)
+const outdated = state('outdated', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '0.9.0', outdated: true, tabs: 4, agentTabs: 0 })`, `card().dataset.braveState === 'outdated' && /needs a reload/.test(card().innerText)`)
+const off = state('setting off', `await window.ensemble.updateSettings({ yourBrowser: 'off' }); await sl(250); setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 3, agentTabs: 0 })`, `/will not use your browser while this is off/.test(card().innerText)`)
+const unavailable = state('unavailable', `await window.ensemble.updateSettings({ yourBrowser: 'ask' }); await sl(250); setBrave({ state: 'off', error: 'Another program is using the ports Ensemble needs (47118 to 47121). Close it, or restart this computer, then restart Ensemble.' })`, `/Not available/.test(card().innerText)`)
+
+const shots = (tag) => [
+  { theme: 'light', wait: 400, shot: `${tag}-1440-light.png` },
+  { theme: 'dark', wait: 500, shot: `${tag}-1440-dark.png` },
+  { size: [960, 720], wait: 500, js: 'await show(); fits("960"); return "960 fits"', shot: `${tag}-960-dark.png` },
+  { theme: 'light', wait: 500, shot: `${tag}-960-light.png` },
+  { size: [1440, 900], wait: 400, js: 'await show(); return "1440"' },
+]
+
+const steps = [
+  { size: [1440, 900], theme: 'light', wait: 2200 },
+  { js: setup, wait: 500 },
+  { js: waiting, wait: 300 }, ...shots('waiting'),
+  { js: code, wait: 300 }, ...shots('code'),
+  { js: paired, wait: 300 }, ...shots('paired'),
+  { js: connected, wait: 300 }, ...shots('connected'),
+  { js: outdated, wait: 300 }, ...shots('outdated'),
+  { js: off, wait: 300 }, ...shots('off'),
+  { js: unavailable, wait: 300 }, ...shots('unavailable'),
+]
+
+const script = resolve(dir, 'check.json')
+writeFileSync(script, JSON.stringify(steps))
+const out = execFileSync('powershell.exe', ['-NoProfile', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', script, '-TimeoutSec', '240', '-Fresh'], { encoding: 'utf8' })
+console.log(out)
+if (/\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled/i.test(out) || steps.some((s) => s.shot && !out.includes('[shot] ' + s.shot))) process.exitCode = 1

@@ -31,10 +31,26 @@ const left = (at: number, now: number): string => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+function CopyButton({ text, label, compact }: { text: string; label: string; compact?: boolean }) {
   const [done, setDone] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
+  const copy = (): void => {
+    void navigator.clipboard.writeText(text).then(() => {
+      setDone(true)
+      if (timer.current) clearTimeout(timer.current)
+      timer.current = setTimeout(() => setDone(false), 1600)
+    })
+  }
+  if (compact) {
+    // Inside a sentence: an icon only, so the line reads on.
+    return (
+      <button type="button" aria-label={done ? 'Copied' : label} title={done ? 'Copied' : 'Copy'} onClick={copy}
+        className="no-drag inline-grid size-6 shrink-0 place-items-center rounded-[7px] align-middle text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+        {done ? <Check className="size-3.5 text-ok" strokeWidth={2.5} /> : <Copy className="size-3.5" />}
+      </button>
+    )
+  }
   return (
     <Button
       size="sm"
@@ -56,9 +72,9 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 /** brave://extensions as text with a Copy button: the app cannot open browser pages itself. */
 function ExtensionsAddress() {
   return (
-    <span className="inline-flex items-center gap-1 align-middle">
+    <span className="inline-flex items-center gap-0.5 align-middle">
       <code className="selectable rounded-[6px] bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink shadow-[inset_0_0_0_1px_var(--line)]">{EXTENSIONS}</code>
-      <CopyButton text={EXTENSIONS} label="Copy brave://extensions" />
+      <CopyButton compact text={EXTENSIONS} label="Copy brave://extensions" />
     </span>
   )
 }

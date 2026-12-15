@@ -211,6 +211,26 @@ After a minute without new output the bar can show **No update for …**. Long r
 
 Each approval covers one request, expires after four minutes and must be given on this computer, even in Full access. These controls apply to the built-in social connections. A separately configured command, browser session or third-party connector has its own permissions.
 
+## Use your own Brave
+
+Agents can work in your own Brave, with the sites you are already signed in to: open tabs, read pages, click and type. It goes through the Ensemble extension, which only talks to the Ensemble app on this computer. Other Chromium browsers (Chrome, Edge) work the same way.
+
+**Set it up once** (Settings → Browser and computer → **Your browser**):
+
+1. Click **Show the folder**. Ensemble keeps the extension there.
+2. In Brave, open `brave://extensions` (Ensemble cannot open it for you; use the Copy button), turn on **Developer mode** at the top right, click **Load unpacked** and pick that folder.
+3. Click **Get a pairing code**, then click the Ensemble icon in Brave's toolbar (or the puzzle piece, then Ensemble) and type the code. A code works once and lasts 10 minutes.
+
+Brave connects by itself whenever it is open. The card shows the browser, how many tabs are open and how many agents are using.
+
+**Choose how much agents may do** with **Let the team use your browser**: **Off**, **Ask first** (the default: agents ask in each chat, and again before acting on a site they have not used) or **Always**.
+
+**What agents can and cannot do.** They open their own tabs in a tab group called **Ensemble**, read pages, click, type and take pictures of a page. They never type into password boxes. The extension only passes on a short list of page actions; the browser's cookie, storage and network controls are not on it. An agent sees what is on the pages it works in, as you would. While an agent works in a tab, the tab shows a soft glow and a small label with the agent's name, what it is doing and a **Stop** button.
+
+**Stop them** at any time: click **Stop** on the tab, or click the Ensemble icon in Brave and **Stop agents in this browser**. Nothing runs again until you click **Resume**. To end the connection, click **Disconnect** in Settings or **Unpair this browser** in the extension.
+
+*After an Ensemble update the card may say the extension needs a reload: open `brave://extensions` and press the reload button on Ensemble.*
+
 ## What it costs
 
 Ensemble is free to use and has no separate account fee. Live work uses each connected account's provider allowance. Check your provider's plan and terms. Larger teams, deeper reasoning and repeated reviews can use it quickly. Start with Auto for routine work. Use Direct to keep a specific request with one account.
