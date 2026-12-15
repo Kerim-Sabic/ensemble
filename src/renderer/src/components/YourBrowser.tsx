@@ -4,7 +4,7 @@
 // (browser, tabs, agents), connected but outdated (reload the extension), off (the bridge is not running).
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AppWindow, Check, Copy, FolderOpen, KeyRound, Link2Off, RefreshCw, TriangleAlert } from 'lucide-react'
+import { AppWindow, Check, Copy, FolderOpen, KeyRound, Link2Off, Pause, RefreshCw, TriangleAlert } from 'lucide-react'
 import type { BraveStatus, Settings } from '@shared/types'
 import { useStore } from '@/store'
 import { api, cn, errorText } from '@/lib/util'
@@ -15,10 +15,14 @@ const EXTENSIONS = 'brave://extensions'
 type Tone = 'ok' | 'warn' | 'quiet' | 'bad'
 const DOT: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', quiet: 'bg-ink-4', bad: 'bg-bad' }
 
+/** The person pressed Stop in the extension (or on a tab): the bridge says so in `error` and stays connected. */
+export const stoppedInBrave = (s: BraveStatus | null): boolean => !!s && s.state === 'connected' && /pressed stop/i.test(s.error || '')
+
 /** What the card says about the connection, in one chip. */
 export function braveChip(s: BraveStatus | null, setting: Settings['yourBrowser']): { label: string; tone: Tone } {
   if (!s) return { label: 'Checking…', tone: 'quiet' }
   if (s.state === 'off') return { label: 'Not available', tone: 'quiet' }
+  if (stoppedInBrave(s)) return { label: 'Stopped in Brave', tone: 'warn' }
   if (s.state === 'connected' && s.outdated) return { label: 'Needs a reload', tone: 'warn' }
   if (s.state === 'connected') return { label: setting === 'off' ? 'Connected · not in use' : 'Connected', tone: setting === 'off' ? 'quiet' : 'ok' }
   if (s.state === 'paired') return { label: 'Not connected', tone: 'quiet' }
@@ -193,7 +197,8 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
   if (!status) {
     body = <div className="flex items-center gap-2 text-[12.5px] text-ink-3"><Spinner className="size-3" /> Looking for the extension…</div>
   } else if (status.state === 'off') {
-    body = <p className="text-[12.5px] leading-relaxed text-ink-3">{status.error || 'The connection to your browser could not start on this computer. Restart Ensemble to try again.'}</p>
+    // No bridge at all: a test run, or it could not start (then it says why).
+    body = <p className="text-[12.5px] leading-relaxed text-ink-3">{status.error || 'Your browser cannot be connected in this run of Ensemble.'}</p>
   } else if (status.state === 'waiting') {
     body = (
       <ol className="mt-1">
@@ -235,6 +240,20 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
   } else {
     body = (
       <div className="space-y-3">
+        {stoppedInBrave(status) ? (
+          <div role="status" className="flex items-start gap-2.5 rounded-[12px] bg-warn-soft px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
+            <Pause className="mt-0.5 size-4 shrink-0 text-warn" />
+            <span className="min-w-0">
+              <span className="block font-medium text-ink">Agents are stopped in Brave</span>
+              Stop was pressed in the Ensemble extension. Agents cannot use Brave until you click <span className="text-ink">Resume</span> there: click the Ensemble icon in Brave&apos;s toolbar.
+            </span>
+          </div>
+        ) : status.error && (
+          <div role="status" className="flex items-start gap-2 text-[12.5px] leading-relaxed text-warn">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+            <span className="selectable min-w-0">{status.error}</span>
+          </div>
+        )}
         {status.outdated && (
           <div role="status" className="flex items-start gap-2.5 rounded-[12px] bg-warn-soft px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
@@ -266,7 +285,7 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
   }
 
   return (
-    <div className="mt-3 rounded-[16px] bg-surface-2 p-4 shadow-[inset_0_0_0_1px_var(--line)]" data-brave-state={status?.outdated ? 'outdated' : status?.state || 'loading'}>
+    <div className="mt-3 rounded-[16px] bg-surface-2 p-4 shadow-[inset_0_0_0_1px_var(--line)]" data-brave-state={stoppedInBrave(status) ? 'stopped' : status?.outdated ? 'outdated' : status?.state || 'loading'}>
       <div className="mb-3 flex items-center gap-2.5">
         <span className="grid size-8 shrink-0 place-items-center rounded-[10px] bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
           <AppWindow className="size-4" strokeWidth={1.8} />

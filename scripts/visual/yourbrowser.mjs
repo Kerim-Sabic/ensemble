@@ -59,6 +59,8 @@ ok(/K7M2 QX4D/.test(card().innerText) && /Expires in \\d+:\\d\\d/.test(card().in
 return 'code | ' + card().querySelector('[data-brave-code]').innerText.replace(/\\s+/g, ' ');`
 const paired = state('paired', `setBrave({ state: 'paired' })`, `/Open Brave to connect/.test(card().innerText) && /Forget this browser/.test(card().innerText)`)
 const connected = state('connected', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 7, agentTabs: 2 })`, `/Brave 158/.test(card().innerText) && /Disconnect/.test(card().innerText) && /tabs agents are using/.test(card().innerText)`)
+const stopped = state('stopped', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 5, agentTabs: 1, error: 'The person pressed Stop in the Ensemble extension.' })`, `card().dataset.braveState === 'stopped' && /Agents are stopped in Brave/.test(card().innerText) && /Stopped in Brave/.test(card().innerText)`)
+const testRun = state('test run', `setBrave({ state: 'off', port: 0, folder: '' })`, `/cannot be connected in this run/.test(card().innerText)`)
 const outdated = state('outdated', `setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '0.9.0', outdated: true, tabs: 4, agentTabs: 0 })`, `card().dataset.braveState === 'outdated' && /needs a reload/.test(card().innerText)`)
 const off = state('setting off', `await window.ensemble.updateSettings({ yourBrowser: 'off' }); await sl(250); setBrave({ state: 'connected', browser: 'Brave 158', extensionVersion: '1.0.0', tabs: 3, agentTabs: 0 })`, `/will not use your browser while this is off/.test(card().innerText)`)
 const unavailable = state('unavailable', `await window.ensemble.updateSettings({ yourBrowser: 'ask' }); await sl(250); setBrave({ state: 'off', error: 'Another program is using the ports Ensemble needs (47118 to 47121). Close it, or restart this computer, then restart Ensemble.' })`, `/Not available/.test(card().innerText)`)
@@ -78,9 +80,11 @@ const steps = [
   { js: code, wait: 300 }, ...shots('code'),
   { js: paired, wait: 300 }, ...shots('paired'),
   { js: connected, wait: 300 }, ...shots('connected'),
+  { js: stopped, wait: 300 }, ...shots('stopped'),
   { js: outdated, wait: 300 }, ...shots('outdated'),
   { js: off, wait: 300 }, ...shots('off'),
   { js: unavailable, wait: 300 }, ...shots('unavailable'),
+  { js: testRun, wait: 300 }, ...shots('testrun'),
 ]
 
 const script = resolve(dir, 'check.json')
