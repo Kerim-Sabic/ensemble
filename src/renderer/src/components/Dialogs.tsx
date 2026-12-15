@@ -560,7 +560,7 @@ export function SettingsDialog() {
         <Section title="Models and allowance">
           <SRow
             label="Choose models by allowance"
-            hint="Each account runs the strongest model it can afford: the top model while there is allowance to spare before it refills, a step down when it is running short or the top model's own allowance is used up. An account with a model picked by hand keeps it."
+            hint="Each account runs the strongest model it can afford: the top model while there is allowance to spare before it refills, a step down when it is running short or the top model's own allowance is used up. A model picked by hand for an account is the most it uses: as lead it always runs that model, and work handed to it runs a step below unless what the team has learned shows it needs more (Best quality: always the picked model)."
           >
             <Toggle checked={settings.smartModels} onChange={(smartModels) => set({ smartModels })} label="Choose models by allowance" />
           </SRow>

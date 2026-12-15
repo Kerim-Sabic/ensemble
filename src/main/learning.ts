@@ -25,9 +25,12 @@ const FAMILIES: { name: string; match: RegExp; tier: Tier }[] = [
   { name: 'Astra', match: /astra/i, tier: 'top' },
   { name: 'Opus', match: /opus/i, tier: 'strong' },
   { name: 'Sol', match: /(^|[^a-z])sol([^a-z]|$)/i, tier: 'strong' },
+  { name: 'Gemini Pro', match: /gemini.*\bpro\b/i, tier: 'top' },
   { name: 'Sonnet', match: /sonnet/i, tier: 'mid' },
+  { name: 'Terra', match: /terra/i, tier: 'mid' },
   { name: 'Haiku', match: /haiku/i, tier: 'light' },
   { name: 'Luna', match: /luna/i, tier: 'light' },
+  { name: 'Gemini Flash', match: /gemini.*\bflash\b/i, tier: 'light' },
 ]
 
 export const familyOf = (model: string | undefined | null): { name: string; tier: Tier } | null => (model ? FAMILIES.find((f) => f.match.test(model)) || null : null)

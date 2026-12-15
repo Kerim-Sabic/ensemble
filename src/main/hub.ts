@@ -238,6 +238,10 @@ const DEFAULTS: Settings = {
 
 /** How many times one task may move on because its owner ran out of usage. */
 const MAX_MOVES = 3
+/** An agent that worked in another chat this recently still counts as a load on its sign-in. */
+const ACTIVE_ELSEWHERE_MS = 30 * 60_000
+/** Allowance read longer ago than this no longer says an account has room. */
+const STALE_USAGE_MS = 30 * 60_000
 /** How long after a lead's last hand-out its first reply is looked at, when the reply is still under way. */
 const FLOOR_LOOK_MS = 90 * 1000
 /** A chat cut short this recently before the first start on a new version was cut by the update's own restart, and is picked up again without asking. */
@@ -2081,8 +2085,9 @@ export class Hub implements SessionHost {
 
   private smartRun(chat: Chat, a: Account, task?: Task): { model: string; effort?: string; why: string } | null {
     if (a.provider === 'gemini') return null // The Google session supplies its own defaults and no allowance meter.
-    if (!this.settings.smartModels || a.model || a.effort === 'persistent') return null
+    if (!this.settings.smartModels || a.effort === 'persistent') return null
     const depth = this.depthOf(chat, a)
+    if (a.model) return this.belowPin(chat, a, depth, task)
     const budget = budgetOf(this.accounts.usage.get(a.id))
     // Claude plans meter their strongest model on its own, so there the allowance says which model
     // an account can afford. A ChatGPT plan has no such meter: going by the week alone would put a
@@ -2113,7 +2118,8 @@ export class Hub implements SessionHost {
         effort = undefined
         why = protect ? `This task ${stakesPlain(protect)}, so its place in the team alone cannot lower it to a lightweight model` : step
       }
-      if (task && this.settings.economy === 'auto') {
+      // Learning moves the step under Save most too: there it is the cheaper start that evidence corrects.
+      if (task && this.settings.economy !== 'quality') {
         const base = tierOfModel(this.modelAt(a, tier || cap)?.value)
         const available = TIER_ORDER.filter(t => t !== 'top' && rank(t) >= rank(advice?.tier || 'top') && tierOfModel(this.modelAt(a, t)?.value) === t)
         if (base && available.includes(base)) {
@@ -2133,6 +2139,36 @@ export class Hub implements SessionHost {
     if (!m) return null
     const eff = effort && !a.effort && m.efforts?.includes(effort) ? effort : undefined
     return { model: m.value, effort: eff, why: `${m.label}${eff ? `, ${eff} effort` : ''}. ${why}.` }
+  }
+
+  /**
+   * Work handed to an account whose model was picked by hand. The pick is the most it uses: the lead
+   * always runs it, and so does everything in Ultra or with Best quality. Below the lead the usual
+   * step for that place in the team is the start (a step below the strongest, as "Ensemble decides"
+   * sets it, even under Save most, because a hand-picked model says quality matters on that account),
+   * and what the team has learned moves it within the models at or below the pick. Null: run the pick.
+   */
+  private belowPin(chat: Chat, a: Account, depth: number, task?: Task): { model: string; effort?: string; why: string } | null {
+    const pin = tierOfModel(a.model)
+    if (!pin || !task || depth <= 0 || this.ultraOf(chat) || this.settings.economy === 'quality') return null
+    const rank = (t: Tier): number => TIER_ORDER.indexOf(t)
+    const usual = TIER_ORDER[Math.min(TIER_ORDER.length - 1, depth)]
+    let tier: Tier = rank(usual) > rank(pin) ? usual : pin
+    const pinned = this.choices(a).find((m) => m.value === a.model)?.label || a.model
+    let why = tier === pin ? '' : `${pinned} is picked for this account; work handed to it runs a step below unless the team has learned it needs more`
+    const base = tierOfModel(this.modelAt(a, tier)?.value)
+    const available = TIER_ORDER.filter((t) => t !== 'top' && rank(t) >= rank(pin) && tierOfModel(this.modelAt(a, t)?.value) === t)
+    if (base && available.includes(base)) {
+      const choice = this.learning.decide(base, task, available)
+      if (choice.tier !== base) {
+        tier = choice.tier
+        why = choice.why
+      }
+    }
+    if (tier === pin) return null
+    const m = this.modelAt(a, tier)
+    if (!m || rank(tierOfModel(m.value) || pin) < rank(pin)) return null
+    return { model: m.value, why: `${m.label}. ${why}.` }
   }
 
   /** The account's next model up from the one given, or undefined when it is already at the top it can use. */
@@ -2201,13 +2237,14 @@ export class Hub implements SessionHost {
     const independent = t.from !== me.id && t.to !== me.id
     if (t.rated && (!independent || this.learning.reviewed(t.ranOn, t))) return `Task ${t.id} was already rated.`
     const family = this.learning.vote(t.ranOn, verdict as Verdict, t.kind, t, independent)
+    if (!family) return `${t.ranOn} is not a model the team keeps a record of, so nothing was learned from this rating.`
     t.rated = verdict
     this.commitTask(t)
     const what = verdict === 'enough' ? 'was right for' : verdict === 'too_weak' ? 'fell short on' : 'was more than needed for'
     const to = this.accounts.get(t.to)
     const up = verdict === 'too_weak' && to ? this.stronger(to, t.ranOn) : undefined
     const next = up ? ` To have it redone, hand it out again with model "${up.value}" (${up.label}).` : ''
-    return family ? `Noted: ${family} ${what} "${t.title}" (${kindLabel(t.kind)}). The team uses this when it picks models from now on.${next}` : 'Noted.'
+    return `Noted: ${family} ${what} "${t.title}" (${kindLabel(t.kind)}). The team uses this when it picks models from now on.${next}`
   }
 
   /**
@@ -2342,6 +2379,21 @@ export class Hub implements SessionHost {
     return (chat.agents || []).filter((a) => !a.spawned?.gone && a.spawned?.base === accountId).length
   }
 
+  /**
+   * Agents on an account's sign-in that worked in other chats in the last half hour, whether busy now or
+   * between turns: a team of agents in one chat must not look like an idle account to the next chat.
+   */
+  private activeElsewhere(chat: Chat, accountId: string, now = Date.now()): number {
+    let n = 0
+    for (const s of this.sessions.values()) {
+      if (s.chat.id === chat.id || !s.account.spawned || s.account.spawned.gone || s.account.spawned.base !== accountId) continue
+      // Only a conversation that has run counts: opening a chat makes sessions that have done nothing.
+      if (!s.chat.sessions?.[s.account.id]?.providerSessionId) continue
+      if (s.busy || now - s.idleSince < ACTIVE_ELSEWHERE_MS) n++
+    }
+    return n
+  }
+
   /** How much is already running on an account's sign-in: its own work and that of agents started on it. */
   private loadOf(chat: Chat, accountId: string): number {
     let load = 0
@@ -2357,13 +2409,22 @@ export class Hub implements SessionHost {
    * busy, and then whichever has the most allowance that would otherwise go unused (a lot
    * left, and a refill coming soon).
    */
-  private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string }): Account | null {
+  /**
+   * Allowance last read more than half an hour ago, when the account reports it at all: the reading
+   * can no longer be trusted to say there is room (a failed probe leaves the last good one in place).
+   */
+  private staleUsage(a: Account, now = Date.now()): boolean {
+    const u = this.accounts.usage.get(a.id)
+    return !!u?.updatedAt && now - u.updatedAt > STALE_USAGE_MS
+  }
+
+  private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string; spareLead?: boolean }): Account | null {
     const scored = this.accounts.accounts
       // The Operator takes errands named for it, never work handed to "auto".
       .filter((a) => a.enabled && a.provider !== 'operator' && !(a.provider === 'gemini' && this.guard.unattended(chat)) && !opts.exclude.includes(a.id) && (!opts.provider || a.provider === opts.provider))
       .filter((a) => this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
       // roomy: only accounts that are not running low.
-      .filter((a) => !opts.roomy || this.accounts.supply(a.id).state === 'ok')
+      .filter((a) => !opts.roomy || (this.accounts.supply(a.id).state === 'ok' && !this.staleUsage(a)))
       .map((a) => {
         const noTop = opts.wantsTop && a.provider === 'claude' && this.topOut(a) ? 0.6 : 0
         // An account close to the end of its window takes new work only when nobody fine can.
@@ -2372,7 +2433,11 @@ export class Hub implements SessionHost {
         // the whole team. Then what is running there right now, then whose allowance is best spent.
         // A teammate's branch stays on that teammate's account until it carries clearly more than the others.
         const home = opts.home === a.id ? -12 : 0
-        return { a, score: this.agentsOn(chat, a.id) * 10 + this.loadOf(chat, a.id) * 4 + spendScore(budgetOf(this.accounts.usage.get(a.id))) + noTop + low + home }
+        // The lead's own sign-in comes last: it carries the lead, whose allowance is the one the chat cannot do without.
+        const lead = opts.spareLead && a.id === this.accounts.baseId(this.lead(chat)?.id || '') ? 30 : 0
+        // A teammate's branch keeps to its home account by the rule above; other work also weighs agents busy in other chats.
+        const elsewhere = opts.home ? 0 : this.activeElsewhere(chat, a.id) * 3
+        return { a, score: this.agentsOn(chat, a.id) * 10 + elsewhere + this.loadOf(chat, a.id) * 4 + spendScore(budgetOf(this.accounts.usage.get(a.id))) + noTop + low + home + lead }
       })
       .sort((x, y) => x.score - y.score)
     return scored[0]?.a || null
@@ -2402,7 +2467,8 @@ export class Hub implements SessionHost {
       .filter(({ supply }) => supply.state !== 'out' && (!strict || supply.state === 'ok'))
       .map(({ a, supply }) => {
         const b = budgetOf(this.accounts.usage.get(a.id))
-        const left = Math.min(b.session?.left ?? 1, b.weekly?.left ?? 1)
+        // Unknown allowance counts as half left: an account that reports nothing is not the safest place to hand over to.
+        const left = Math.min(b.session?.left ?? 0.5, b.weekly?.left ?? 0.5)
         const top = this.modelAt(a, 'top')
         const strongest = !top || (a.provider === 'claude' && this.topOut(a)) ? 0.4 : 0
         const score =
@@ -3593,7 +3659,7 @@ ${task.brief}`.slice(0, 3000)
     task.kind ||= kindOf(task.title, task.brief)
     // Nobody named a model: the app picks one for this task, by how far down the team it is,
     // what the account can afford, and what has worked before on this kind of work.
-    if (!task.model && !to.model && task.effort !== 'persistent' && this.settings.smartModels) {
+    if (!task.model && task.effort !== 'persistent' && this.settings.smartModels) {
       const smart = this.smartRun(chat, to, task)
       if (smart) {
         task.model = smart.model
@@ -4050,8 +4116,8 @@ ${task.brief}`.slice(0, 3000)
           if (!by && !this.quiet.has(chat.id)) this.reportBack(task)
         } else if (ev.reason === 'limit' && this.moveTask(task, session.account, pending)) {
           // Someone with allowance left has picked it up; the assigner need not be woken.
-        } else if (ev.reason === 'other' && task.modelWhy && !task.escalated && this.escalate(task, session)) {
-          // The cheaper model the app picked could not finish it: one more go, a step up.
+        } else if (ev.reason === 'other' && (task.modelWhy || task.model) && !task.escalated && this.escalate(task, session)) {
+          // The cheaper model the app or the lead picked could not finish it: one more go, a step up.
         } else if (ev.reason === 'limit' && this.park(task, session.account)) {
           // It waits for the allowance to refill and starts by itself.
         } else {
@@ -4159,6 +4225,10 @@ ${task.brief}`.slice(0, 3000)
   private escalate(task: Task, session: AgentSession): boolean {
     const up = this.stronger(session.account, task.ranOn || task.model)
     if (!up) return false
+    // An account's hand-picked model is the most it uses.
+    const pin = tierOfModel(session.account.model)
+    const upTier = tierOfModel(up.value)
+    if (pin && upTier && TIER_ORDER.indexOf(upTier) < TIER_ORDER.indexOf(pin)) return false
     const was = this.choices(session.account).find((m) => m.value === task.model)?.label || familyOf(task.ranOn)?.name || 'The cheaper model'
     task.escalated = true
     task.model = up.value
@@ -4423,7 +4493,7 @@ ${task.brief}`.slice(0, 3000)
       const provider = this.providerOfModel(args.model)
       const wantsTop = this.isTop(args.model)
       // An account with room comes first, of either provider, before one that is running low.
-      const options = { exclude: [from.id], provider: provider || undefined, wantsTop }
+      const options = { exclude: [from.id], provider: provider || undefined, wantsTop, spareLead: true }
       to = this.pick(chat, { ...options, roomy: true }) || this.pick(chat, options)
       if (!to) return this.spawnRoom(chat, from) > 0 ? 'No other account can take work right now. Start an agent for it with spawn_agent (it works on your account), or do it yourself.' : 'Nobody on the team can take work right now (signed out or out of allowance). Do this yourself, or tell the user.'
     } else {
@@ -4549,8 +4619,8 @@ ${task.brief}`.slice(0, 3000)
       const home = root && root.id !== this.lead(chat)?.id ? root.id : undefined
       // Claude accounts do the building; with none to spare (a ChatGPT-only team), any account will do.
       base =
-        this.pick(chat, { exclude: [], provider: provider || 'claude', wantsTop: this.isTop(m), roomy: true, home }) ||
-        (provider ? null : this.pick(chat, { exclude: [], roomy: true, home })) ||
+        this.pick(chat, { exclude: [], provider: provider || 'claude', wantsTop: this.isTop(m), roomy: true, home, spareLead: true }) ||
+        (provider ? null : this.pick(chat, { exclude: [], roomy: true, home, spareLead: true })) ||
         this.pick(chat, { exclude: [], provider: provider || 'claude', wantsTop: this.isTop(m), home }) ||
         (provider ? null : this.pick(chat, { exclude: [], home }))
       if (!base && provider) {
@@ -5523,7 +5593,7 @@ ${task.brief}`.slice(0, 3000)
       tools.push({
         name: 'rate_work',
         description:
-          "Once you have checked a task's report, say in one call whether the model that did it was right for the job. This is how the team learns where a cheaper model is good enough and where a stronger one is needed, and it saves allowance on every task after. Skip it for trivial tasks.",
+          "Once you have checked a task's report, say in one call whether the model that did it was right for the job. This is how the team learns where a cheaper model is good enough and where a stronger one is needed, and it saves allowance on every task after. Say more_than_needed whenever a cheaper model would plainly have done the same (a lookup, a rename, a short summary done on a strong model): without it the team never learns to save. Skip it for trivial tasks.",
         schema: {
           id: z.string().describe('The task id, for example t3'),
           verdict: z.enum(['enough', 'too_weak', 'more_than_needed']).describe('enough: the right model. too_weak: it fell short and a stronger model would have done better. more_than_needed: a cheaper model would have done as well'),

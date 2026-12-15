@@ -296,9 +296,9 @@ export class AccountManager {
         out.push(c)
         jobs.push(
           this.claudeAuth(dir).then((s) => {
-            c.signedIn = !!s.loggedIn
-            c.email = s.email || undefined
-            c.plan = planLabel(s.subscriptionType)
+            c.signedIn = !!s?.loggedIn
+            c.email = s?.email || undefined
+            c.plan = planLabel(s?.subscriptionType)
           }),
         )
       } else if (codex && exists(path.join(full, 'auth.json'))) {
@@ -439,15 +439,20 @@ export class AccountManager {
     writeJson(this.usageFile, [...this.usage.values()])
   }
 
-  private claudeAuth(configDir: string | null): Promise<ClaudeAuthStatus> {
+  /**
+   * What Claude Code says about the sign-in, or null when it gave no answer that can be read (it
+   * timed out while busy, or printed something else). No answer is not the same as signed out.
+   */
+  private claudeAuth(configDir: string | null): Promise<ClaudeAuthStatus | null> {
     const exe = findClaude(this.host.claudePath())
     if (!exe) return Promise.resolve({})
     return new Promise((resolve) => {
       execFile(exe, ['auth', 'status', '--json'], { env: claudeEnv(configDir), windowsHide: true, timeout: 20000 }, (_err, stdout) => {
         try {
-          resolve(JSON.parse(stdout) as ClaudeAuthStatus)
+          const auth = JSON.parse(stdout) as ClaudeAuthStatus
+          resolve(auth && typeof auth === 'object' ? auth : null)
         } catch {
-          resolve({})
+          resolve(null)
         }
       })
     })
@@ -509,6 +514,12 @@ export class AccountManager {
           return
         }
         const auth = await this.claudeAuth(a.configDir)
+        // A check that gave no answer leaves a working account as it was; the next one, or the next turn, tells.
+        if (!auth) {
+          if (prev?.state === 'ready') this.setStatus({ ...prev, checkedAt: Date.now() })
+          else this.setStatus({ accountId: a.id, state: 'error', error: 'Claude Code did not answer the sign-in check in time. It is tried again shortly.', checkedAt: Date.now() })
+          return
+        }
         if (!auth.loggedIn) {
           this.setStatus({ accountId: a.id, state: 'signed-out', checkedAt: Date.now() })
           return

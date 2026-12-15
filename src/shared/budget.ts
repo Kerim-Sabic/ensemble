@@ -82,7 +82,8 @@ export const TIER_ORDER: Tier[] = ['top', 'strong', 'mid', 'light']
 const FAMILY: { tier: Tier; match: RegExp }[] = [
   { tier: 'top', match: TOP_ANY },
   { tier: 'strong', match: /opus|(^|[^a-z])sol([^a-z]|$)/i },
-  { tier: 'mid', match: /sonnet/i },
+  // ChatGPT's mid-sized model is Terra: without it a mid step fell through to the lightest model.
+  { tier: 'mid', match: /sonnet|terra/i },
   { tier: 'light', match: /haiku|luna|gemini.*\bflash\b/i },
 ]
 

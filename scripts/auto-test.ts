@@ -1128,7 +1128,8 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     // Three levels down in Ultra, running out in the middle of its task: it moves and starts the task again.
     const deep = hub.createChat({ cwd: work })
     hub.setUltra(deep.id, true)
-    H.spawn(deep, lead, { name: 'Builder', role: 'builds a version' })
+    // On Hello's account: helpers keep off the lead's own sign-in now, and Claude 3 must stay free for the checker below.
+    H.spawn(deep, lead, { name: 'Builder', role: 'builds a version', account: hello.name })
     const builder = (deep.agents || []).find((a) => a.name === 'Builder')!
     H.spawn(deep, builder, { name: 'Critic B', role: 'critiques it' })
     const cb = (deep.agents || []).find((a) => a.name === 'Critic B')!
@@ -1455,10 +1456,13 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
     await until('the ChatGPT-only Go crazy run', () => gIdle(gc) && gRows(gc).some((i) => i.kind === 'assistant' && /both judging rounds/.test(i.text)), 120_000)
     const live = (gc.agents || []).filter((a) => a.spawned && a.spawned.at >= gFrom)
     console.log(`  (ChatGPT-only go crazy: ${((Date.now() - gFrom) / 1000).toFixed(1)} s, ${live.length} agents)`)
-    // The whole team works, not just the lead's account: the agents are spread over all four accounts.
+    // The whole team works, not just the lead's account: the agents are spread over all four accounts,
+    // the lead's own sign-in carrying the fewest (it is spared for the lead).
     const perAccount = gpt.accounts.accounts.map((a) => live.filter((x) => x.spawned?.base === a.id).length)
     console.log(`  (agents per account, ${gpt.accounts.accounts.map((a) => a.name).join('/')}: ${perAccount.join('/')})`)
-    check('ChatGPT only: the agents are spread over all four accounts', perAccount.every((n) => n >= 1 && n >= Math.floor(live.length / 4) - 2) && Math.max(...perAccount) - Math.min(...perAccount) <= 3, perAccount.join('/'))
+    const gLeadAt = gpt.accounts.accounts.findIndex((a) => a.id === gLead.id)
+    const others = perAccount.filter((_, i) => i !== gLeadAt)
+    check('ChatGPT only: the agents are spread over all four accounts', perAccount.every((n) => n >= 1 && n >= Math.floor(live.length / 4) - 4) && Math.max(...others) - Math.min(...others) <= 3 && perAccount[gLeadAt] <= Math.min(...others), perAccount.join('/'))
     {
       const gOwners = ['research', 'building', 'judging', 'memory'].map((r) => ownerOf(gpt, gc, r)).filter((o): o is Account => !!o)
       const gMates = gpt['branchMates'](gc) as Account[]
@@ -1523,7 +1527,11 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
       gpt['spawn'](home, gLead, { name: 'Lead own', role: 'x' })
       const leadOwn = (home.agents || []).find((x) => x.name === 'Lead own')
       const at = gpt.accounts.accounts.findIndex((acc) => acc.id === leadOwn?.spawned?.base)
-      check("home: the lead's own agents have no home: one goes where the fewest are", at >= 0 && before[at] === Math.min(...before), `${before.join('/')} -> ${gpt.accounts.accounts[at]?.name}`)
+      // The lead's own sign-in is spared, but only so far: it may still be the place when the others carry
+      // agents busy in other chats. Either way it is one of the least loaded, never the one carrying most.
+      const leadAt = gpt.accounts.accounts.findIndex((acc) => acc.id === gLead.id)
+      const rest = before.filter((_, i) => i !== leadAt)
+      check("home: the lead's own agents have no home: one goes where the fewest are", at >= 0 && before[at] <= Math.min(...rest), `${before.join('/')} -> ${gpt.accounts.accounts[at]?.name}`)
     }
 
     // Sharing out agents an older version piled on one account.
