@@ -36,7 +36,10 @@ const checks: Checks = async (c) => {
   let available = 2
   const drive = mock.method(fs, 'statfsSync', (dir: string, options?: {bigint?: false}) => {
     const result = stat(dir, options)
-    if (typeof dir === 'string' && path.resolve(dir) === root) result.bavail = Math.ceil(available * 1024 ** 3 / result.bsize)
+    // Git canonicalizes the temp prefix (drive casing on Windows, /private on macOS).
+    if (typeof dir === 'string' && path.basename(dir) === path.basename(root)) {
+      return { ...result, bavail: Math.ceil(available * 1024 ** 3 / result.bsize) }
+    }
     return result
   })
   try {
