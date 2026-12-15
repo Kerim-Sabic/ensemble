@@ -863,7 +863,8 @@ function startUpdates(): void {
     verify: policy.verify ? info => checkDownloaded(UPDATE_PUBLIC_KEY, info) : undefined,
     // Windows: the installer unpacks in %TEMP% and copies next to Ensemble.exe; both drives need room (updates.ts).
     room: process.platform === 'win32' ? async file => {
-      const size = file ? (await fs.promises.stat(file)).size : 0
+      // An installer that cannot be found is judged at about 7.0.0's size (380 MB), not as nothing.
+      const size = (file ? await fs.promises.stat(file).then(s => s.size, () => 0) : 0) || 400e6
       const drives = await Promise.all([path.dirname(process.execPath), os.tmpdir()].map(async place => {
         const s = await fs.promises.statfs(place)
         return { drive: path.parse(place).root, free: s.bavail * s.bsize }

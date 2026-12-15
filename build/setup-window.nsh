@@ -1,8 +1,11 @@
 # electron-builder 26 oneClick. SpiderBanner creates the second dialog just
 # before CHECK_APP_RUNNING. Preserve both stock checks in their original order.
 !macro customCheckAppRunning
-  # Before the running app is closed or the installed version touched (setup-room.nsh).
-  !insertmacro ensembleRoomCheck
+  # Before the running app is closed or the installed version touched (setup-room.nsh). The window preview
+  # (scripts/visual/setup60.nsi) stands in for the process checks and has no update flags, so it skips this one.
+  !ifndef ENSEMBLE_PREVIEW_SCALE
+    !insertmacro ensembleRoomCheck
+  !endif
   IfSilent +2
     Call EnsembleWindow
   !insertmacro IS_POWERSHELL_AVAILABLE
