@@ -1,8 +1,9 @@
 import { EventEmitter } from 'node:events'
 import { CancellationToken } from 'builder-util-runtime'
 import type { UpdateStatus } from '../../src/shared/types'
-import { startUpdateChecks } from '../../src/main/updates'
+import { roomShort, startUpdateChecks, UPDATE_ROOM, type UpdateRoom } from '../../src/main/updates'
 import type { Verdict } from '../../src/main/updatesig'
+import { updateView } from '../../src/renderer/src/components/updateView'
 import type { Ctx } from './ctx'
 
 class FakeUpdater extends EventEmitter {
@@ -22,14 +23,14 @@ class FakeUpdater extends EventEmitter {
   quitAndInstall() { this.installs++ }
 }
 
-function scenario(verify?: () => Promise<Verdict>, prepareInstall?: () => Promise<void>) {
+function scenario(verify?: () => Promise<Verdict>, prepareInstall?: () => Promise<void>, room?: (file: string | undefined) => Promise<UpdateRoom | null>) {
   const driver = new FakeUpdater()
   const events: UpdateStatus[] = []
   let current = 0
   let pending: { run(): void; ms: number } | undefined
   const actions = startUpdateChecks(driver, {
     createToken: () => new CancellationToken(),
-    verify, prepareInstall,
+    verify, prepareInstall, room,
     show: state => events.push(state),
     log: () => {},
     current: () => current++,
@@ -106,6 +107,42 @@ export default async function updates(c: Ctx): Promise<void> {
     await tick()
     c.same('updater: manual retry after freeing space reaches ready', disk.state()?.state, 'ready')
   }
+  // Restart without room (7.0.0, 15 Dec 2026: a silent update on a nearly full drive left an app that could not start).
+  const GB = 1024 ** 3
+  c.same('updater room: five times the installer plus 512 MB', roomShort(380e6, [{ drive: 'C:\\', free: 2 * GB }]),
+    { drive: 'C:\\', free: 2 * GB, needed: 380e6 * UPDATE_ROOM.factor + UPDATE_ROOM.extra })
+  c.same('updater room: enough room on every drive', roomShort(380e6, [{ drive: 'C:\\', free: 3 * GB }, { drive: 'D:\\', free: 3 * GB }]), null)
+  c.same('updater room: one drive is counted once, the short one is named', [roomShort(380e6, [{ drive: 'C:\\', free: 9 * GB }, { drive: 'c:\\', free: 0 }])?.drive, roomShort(380e6, [{ drive: 'C:\\', free: 9 * GB }, { drive: 'E:\\', free: GB }])?.drive], [undefined, 'E:\\'])
+  c.same('updater room: an unreadable size or free space does not block', [roomShort(NaN, [{ drive: 'C:\\', free: GB }]), roomShort(380e6, [{ drive: 'C:\\', free: NaN }])], [null, null])
+  const short: UpdateRoom = { drive: 'C:\\', free: 0.8 * GB, needed: 2.4 * GB }
+  let room: UpdateRoom | null = short
+  const asked: (string | undefined)[] = []
+  const full = scenario(undefined, undefined, async file => { asked.push(file); return room })
+  full.actions.check()
+  full.driver.emit('update-available', info)
+  full.driver.emit('update-downloaded', info)
+  await tick()
+  c.same('updater room: ready, and installs on quit while there is no restart', [full.state()?.state, full.driver.autoInstallOnAppQuit], ['ready', true])
+  await full.actions.install()
+  c.same('updater room: a restart without room stays open and says where and how much', [full.driver.installs, full.state(), full.driver.autoInstallOnAppQuit, asked],
+    [0, { state: 'failed', reason: 'space', ...short }, false, [info.downloadedFile]])
+  c.same('updater room: the words name the drive and both sizes',
+    updateView(full.state()).detail, 'The update needs about 2.4 GB free on C: and 0.8 GB is free. Nothing was changed. Free up some space, then choose Try again.')
+  c.same('updater room: the generic full-drive words stay for a failed download', updateView({ state: 'failed', reason: 'space' }).detail.startsWith('Free up space on your system drive'), true)
+  room = null
+  full.actions.check()
+  full.driver.emit('update-available', info)
+  c.same('updater room: Try again after freeing space is ready at once, without a new download', [full.state()?.state, full.driver.downloads], ['ready', 1])
+  await full.actions.install()
+  c.same('updater room: then the restart installs, once', [full.driver.installs, full.state()?.state], [1, 'installing'])
+  const blind = scenario(undefined, undefined, async () => { throw new Error('statfs failed') })
+  blind.actions.check()
+  blind.driver.emit('update-available', info)
+  blind.driver.emit('update-downloaded', info)
+  await tick()
+  await blind.actions.install()
+  c.same('updater room: space that cannot be read does not block (the installer checks again)', blind.driver.installs, 1)
+
   const broken = scenario()
   broken.driver.download = async () => { throw new Error('Connection lost') }
   broken.driver.run = async () => {

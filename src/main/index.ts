@@ -31,7 +31,7 @@ import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { Github } from './github'
 import { firstFolders, folderProbe, makeAppFolder } from './firstrun'
 import { guiPath, here, iconFile, loginShellPath, windowChrome } from './platform'
-import { startUpdateChecks } from './updates'
+import { roomShort, startUpdateChecks } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
 import { operatorComputer, operatorEngine, operatorRunning, stopOperator } from './operator/runtime'
@@ -861,6 +861,15 @@ function startUpdates(): void {
       hub.flushBeforeUpdate()
     },
     verify: policy.verify ? info => checkDownloaded(UPDATE_PUBLIC_KEY, info) : undefined,
+    // Windows: the installer unpacks in %TEMP% and copies next to Ensemble.exe; both drives need room (updates.ts).
+    room: process.platform === 'win32' ? async file => {
+      const size = file ? (await fs.promises.stat(file)).size : 0
+      const drives = await Promise.all([path.dirname(process.execPath), os.tmpdir()].map(async place => {
+        const s = await fs.promises.statfs(place)
+        return { drive: path.parse(place).root, free: s.bavail * s.bsize }
+      }))
+      return roomShort(size, drives)
+    } : undefined,
     log: error => note('update', error),
     current: () => send({ type: 'toast', level: 'info', text: 'Ensemble ' + app.getVersion() + ' is up to date.' }),
     show: status => {

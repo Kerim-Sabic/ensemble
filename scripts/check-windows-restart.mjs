@@ -41,6 +41,8 @@ try {
   compile('update', [
     '!addincludedir "' + templates + '\\include"',
     '!addplugindir /x86-unicode "' + plugins + '"',
+    // setup.nsh includes setup-room.nsh from here, as the builder's own -DBUILD_RESOURCES_DIR does.
+    '!define BUILD_RESOURCES_DIR "' + path.join(root, 'build') + '"',
     '!include LogicLib.nsh', '!include StdUtils.nsh', '!include UAC.nsh',
     flags.build(), '!define ONE_CLICK', '!define RUN_AFTER_FINISH',
     '!define APP_EXECUTABLE_FILENAME "new app.exe"',

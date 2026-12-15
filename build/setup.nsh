@@ -2,6 +2,8 @@
 # uninstaller and install-on-quit keep their standard behavior.
 !ifndef BUILD_UNINSTALLER
   !ifdef ONE_CLICK
+    # Free space before anything is removed, and every file in place after copying (setup-room.nsh).
+    !include "${BUILD_RESOURCES_DIR}\setup-room.nsh"
     !macro customHeader
       # The stock installer does not declare DPI awareness, so on a 125%+ display
       # Windows draws it small and stretches the picture: soft text and logo. Declared

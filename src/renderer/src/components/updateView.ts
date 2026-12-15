@@ -31,6 +31,7 @@ export const FAILURE: Record<UpdateFailure, { title: string; detail: string }> =
 }
 
 const clamp = (n: number): number => Math.max(0, Math.min(100, Math.round(n)))
+const gb = (bytes: number): string => `${(bytes / 1024 ** 3).toFixed(1)} GB`
 
 export function updateView(u: UpdateStatus | null | undefined, opts: { later?: string | null } = {}): UpdateView {
   const quiet: UpdateView = { tone: 'quiet', title: 'Ensemble is up to date', detail: '', actions: ['check'], card: false, mark: 'none' }
@@ -60,7 +61,11 @@ export function updateView(u: UpdateStatus | null | undefined, opts: { later?: s
     }
     case 'failed': {
       const f = FAILURE[u.reason]
-      return { tone: 'problem', title: f.title, detail: f.detail, actions: ['check', 'releases'], card: !u.background, mark: u.background ? 'none' : 'problem' }
+      // Checked before a restart: the exact room it needs, and where, so the person knows how much to free.
+      const detail = u.reason === 'space' && u.drive && Number.isFinite(u.free) && Number.isFinite(u.needed)
+        ? `The update needs about ${gb(u.needed!)} free on ${u.drive.replace(/[\\/]+$/, '')} and ${gb(u.free!)} is free. Nothing was changed. Free up some space, then choose Try again.`
+        : f.detail
+      return { tone: 'problem', title: f.title, detail, actions: ['check', 'releases'], card: !u.background, mark: u.background ? 'none' : 'problem' }
     }
   }
 }

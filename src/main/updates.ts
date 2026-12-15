@@ -16,12 +16,38 @@ interface Updater {
   on(event: 'error', fn: (error: Error) => void): void
 }
 
+/** A drive without enough free space for the Windows installer, in bytes. */
+export interface UpdateRoom { drive: string; free: number; needed: number }
+
+/**
+ * Free space the Windows update needs on a drive. The installer's archive is about the installer's size and unpacks
+ * in %TEMP% to about 3.6 times that before it is copied into place (7.0.0: 380 MB to 1.38 GB), so five times the
+ * installer plus 512 MB stays above the installer's own check (build/setup-room.nsh). On 15 Dec 2026 a silent update
+ * on a nearly full drive left Ensemble.exe without its V8 startup snapshot, unable to start: never begin one short.
+ */
+export const UPDATE_ROOM = { factor: 5, extra: 512 * 1024 * 1024 }
+
+/** The first drive (each counted once) with less free space than the update needs, or null. */
+export function roomShort(installerBytes: number, drives: { drive: string; free: number }[]): UpdateRoom | null {
+  const needed = Math.max(0, Number.isFinite(installerBytes) ? installerBytes : 0) * UPDATE_ROOM.factor + UPDATE_ROOM.extra
+  const seen = new Set<string>()
+  for (const { drive, free } of drives) {
+    const key = drive.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (Number.isFinite(free) && free < needed) return { drive, free, needed }
+  }
+  return null
+}
+
 interface Options {
   createToken(): CancellationToken
   show(status: UpdateStatus): void
   log(error: unknown): void
   current(): void
   prepareInstall?(): Promise<void>
+  /** Before a restart to install: a drive without room for it, or null. Given the downloaded installer's path. */
+  room?(downloadedFile: string | undefined): Promise<UpdateRoom | null>
   verify?(info: Download): Promise<Verdict>
   schedule?(fn: () => void, ms: number): () => void
 }
@@ -48,6 +74,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
   let transfer: CancellationToken | undefined
   let bytes = 0
   let fraction = 0
+  let downloaded: string | undefined
   // Time without progress, independent of the overall transfer duration.
   function watchDownload(): void {
     cancel?.()
@@ -181,6 +208,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
     if (stopped || status?.state !== 'downloading' || status.version !== info.version) return
     cancel?.()
     transfer = undefined
+    downloaded = info.downloadedFile
     const mine = ++generation
     show({ state: 'verifying', version: info.version })
     async function finish(): Promise<void> {
@@ -222,6 +250,17 @@ export function startUpdateChecks(updater: Updater, options: Options) {
       updater.autoInstallOnAppQuit = false
       show({ state: 'installing', version: status.version })
       try {
+        // Without room the installer cannot finish, and a half-copied app cannot start: stay open and say how much
+        // to free. Space that cannot be read does not block: the installer checks again (build/setup-room.nsh).
+        if (options.room) {
+          const short = await options.room(downloaded).catch(() => null)
+          if (mine !== generation) return
+          if (short) {
+            show({ state: 'failed', reason: 'space', ...short })
+            poll(interval)
+            return
+          }
+        }
         // NSIS starts before Electron's before-quit event. Stop the database first.
         if (options.prepareInstall) await options.prepareInstall()
         if (mine === generation) updater.quitAndInstall(true, true)

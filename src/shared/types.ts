@@ -1027,7 +1027,7 @@ export type UpdateStatus =
   | { state: 'checking'; manual: boolean }
   | { state: 'current' | 'unavailable' }
   | { state: 'retry'; reason: UpdateFailure; minutes: number; background?: boolean }
-  | { state: 'failed'; reason: UpdateFailure; background?: boolean }
+  | { state: 'failed'; reason: UpdateFailure; background?: boolean; /** reason 'space' before a restart: the drive, its free bytes and the bytes the update needs. */ drive?: string; free?: number; needed?: number }
   | { state: 'downloading'; version: string; percent?: number }
   | { state: 'verifying' | 'ready' | 'installing'; version: string }
 
