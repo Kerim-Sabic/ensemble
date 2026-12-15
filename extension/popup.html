@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Ensemble</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<!-- popup.js sets data-state (unpaired | connecting | connected | stopped | error) and data-working (yes | no),
+     and fills #message, #browser, #agent-tabs and #activity. What each state shows is decided in popup.css. -->
+<body data-state="unpaired" data-working="no">
+  <header class="top">
+    <img class="logo" src="icons/mark.svg#lights" width="22" height="22" alt="">
+    <span class="brand">Ensemble</span>
+    <span class="chip" aria-hidden="true">
+      <span class="chip-dot"></span>
+      <span class="when-unpaired">Not paired</span>
+      <span class="when-connecting">Connecting</span>
+      <span class="when-connected">Connected</span>
+      <span class="when-stopped">Stopped</span>
+      <span class="when-error">Not connected</span>
+    </span>
+  </header>
+
+  <main>
+    <!-- Pairing: shown while unpaired, connecting, or after an error. -->
+    <section class="pane pane-pair">
+      <h1>Connect this browser</h1>
+      <p class="lead">In Ensemble, open <b>Settings</b> › <b>Your browser</b> and get a pairing code. Then type it here.</p>
+      <label class="label" for="code">Pairing code</label>
+      <input id="code" type="text" inputmode="text" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="8 letters and numbers" aria-describedby="message">
+      <button id="pair" class="button primary" type="button">Pair with Ensemble</button>
+    </section>
+
+    <p id="message" role="status" aria-live="polite"></p>
+
+    <!-- Connected: who is working here, or a calm ready state. -->
+    <section class="pane pane-live">
+      <p class="connected-line"><span class="live-dot" aria-hidden="true"></span><span id="browser">Connected to Ensemble</span></p>
+
+      <div class="ready">
+        <span class="ready-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div>
+          <p class="ready-title">Ready</p>
+          <p class="ready-text">No agent is using this browser right now. When one is, you will see who and what it is doing, here and on the tab.</p>
+        </div>
+      </div>
+
+      <h2 class="activity-title">Working now</h2>
+      <ul id="activity" aria-label="Agents working in this browser"></ul>
+
+      <p class="tabs-line"><span class="tabs-label">Tabs agents opened <span class="tabs-where">· in the Ensemble group</span></span><span id="agent-tabs">0</span></p>
+      <button id="stop" class="button stop" type="button">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor"/></svg>
+        Stop agents in this browser
+      </button>
+    </section>
+
+    <!-- Stopped by the person: nothing runs until they resume. -->
+    <section class="pane pane-stopped">
+      <span class="stopped-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22"><rect x="7" y="6" width="3.5" height="12" rx="1.2" fill="currentColor"/><rect x="13.5" y="6" width="3.5" height="12" rx="1.2" fill="currentColor"/></svg>
+      </span>
+      <h1>Agents are stopped</h1>
+      <p class="lead">They cannot use this browser until you resume. Their tabs stay open, and nothing else changes.</p>
+      <button id="resume" class="button primary" type="button">Resume</button>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span class="foot-note">Only the Ensemble app on this computer can connect.</span>
+    <a id="unpair" href="#">Unpair this browser</a>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

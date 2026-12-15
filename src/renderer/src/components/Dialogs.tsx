@@ -11,6 +11,7 @@ import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
+import { YourBrowserCard } from './YourBrowser'
 import { Orb } from './Orb'
 import { CortexConnectRows } from './CortexConnect'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
@@ -612,7 +613,26 @@ export function SettingsDialog() {
               ]}
             />
           </SRow>
+          <SRow
+            label="Let the team use your browser"
+            hint="Your own Brave, through the Ensemble extension. Ask first: agents ask in each chat, and again before acting on a site they have not used. Always: they go ahead."
+            keywords="brave chrome extension your browser tabs pair pairing code"
+          >
+            <Segmented<Settings['yourBrowser']>
+              value={settings.yourBrowser}
+              onChange={(yourBrowser) => set({ yourBrowser })}
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'ask', label: 'Ask first' },
+                { value: 'on', label: 'Always' },
+              ]}
+            />
+          </SRow>
         </Section>
+
+        <Found id="your-browser" words="your browser brave chrome extension pair pairing code tabs disconnect reload">
+          <YourBrowserCard setting={settings.yourBrowser} />
+        </Found>
 
         {env.canBrowse && settings.browser && (
           <Found words="sites signed in browser cookies sign-ins forget">

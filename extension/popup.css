@@ -1,0 +1,260 @@
+/* The Ensemble extension's popup. Calm and precise: one thing per state, the app's own colours and type, light and
+   dark. popup.js only sets body[data-state] and body[data-working] and fills the elements; everything shown or
+   hidden is decided here. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --surface: #f8f7f4;
+  --surface-2: #f1f0ec;
+  --line: rgba(24, 20, 12, 0.09);
+  --line-2: rgba(24, 20, 12, 0.16);
+  --ink: #202127;
+  --ink-2: #4d5059;
+  --ink-3: #686b75;
+  --ink-4: #898b91;
+  --inverse: #ffffff;
+  --ok: #1c9a55;
+  --warn: #b97509;
+  --bad: #d0382d;
+  --bad-soft: #fceeec;
+  --focus: #3156cc;
+  --red: #ff5929;
+  --violet: #6438ff;
+  --teal: #00bbaa;
+  --shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(24, 20, 12, 0.04);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d0f15;
+    --surface: #171a22;
+    --surface-2: #20242e;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-2: rgba(255, 255, 255, 0.16);
+    --ink: #f2f3f5;
+    --ink-2: #c3c7d0;
+    --ink-3: #9ca3af;
+    --ink-4: #7a818f;
+    --inverse: #0c1322;
+    --ok: #45c985;
+    --warn: #e3a743;
+    --bad: #f0695e;
+    --bad-soft: rgba(240, 105, 94, 0.12);
+    --focus: #86a9ff;
+    --shadow: 0 0 0 1px var(--line);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  width: 320px;
+  padding: 14px 16px 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.45 "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, p { margin: 0; }
+b { font-weight: 600; color: var(--ink); }
+
+/* ── the top line ── */
+.top { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.logo { display: block; flex: none; }
+.brand { font-weight: 600; font-size: 13.5px; letter-spacing: -0.005em; }
+.chip {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2); font-size: 11.5px; font-weight: 500;
+}
+.chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-4); }
+.chip > [class^="when-"] { display: none; }
+body[data-state="unpaired"] .when-unpaired,
+body[data-state="connecting"] .when-connecting,
+body[data-state="connected"] .when-connected,
+body[data-state="stopped"] .when-stopped,
+body[data-state="error"] .when-error { display: inline; }
+body[data-state="connected"] .chip-dot { background: var(--ok); }
+body[data-state="connecting"] .chip-dot { background: var(--focus); animation: blink 1.1s ease-in-out infinite; }
+body[data-state="stopped"] .chip-dot { background: var(--warn); }
+body[data-state="error"] .chip-dot { background: var(--bad); }
+
+/* ── panes: one per state ── */
+.pane { display: none; }
+body[data-state="unpaired"] .pane-pair,
+body[data-state="connecting"] .pane-pair,
+body[data-state="error"] .pane-pair,
+body[data-state="connected"] .pane-live,
+body[data-state="stopped"] .pane-stopped { display: block; }
+
+h1 { font-size: 16px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; }
+.lead { margin-top: 6px; color: var(--ink-3); font-size: 12.5px; line-height: 1.5; }
+
+/* ── pairing ── */
+.label { display: block; margin: 14px 0 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+#code {
+  display: block; width: 100%; height: 46px;
+  padding: 0 12px;
+  border: 0; border-radius: 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--ink);
+  font: 600 20px/1 "JetBrains Mono Variable", "Cascadia Code", Consolas, ui-monospace, monospace;
+  letter-spacing: 0.22em; text-transform: uppercase; text-align: center;
+  outline: none;
+  transition: box-shadow 0.15s ease;
+}
+#code::placeholder { font: 400 12.5px/1 "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: var(--ink-4); }
+#code:focus { box-shadow: inset 0 0 0 1px var(--focus), 0 0 0 3px color-mix(in oklab, var(--focus) 18%, transparent); }
+body[data-state="error"] #code { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 60%, transparent); }
+body[data-state="connecting"] #code { opacity: 0.6; pointer-events: none; }
+
+.button {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  width: 100%; height: 36px; margin-top: 10px;
+  border: 0; border-radius: 10px;
+  font: 500 13px/1 inherit; font-family: inherit;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+.button:active { transform: scale(0.985); }
+.button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.button:disabled { opacity: 0.5; cursor: default; }
+.primary { background: var(--ink); color: var(--inverse); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+.primary:hover:not(:disabled) { opacity: 0.88; }
+
+/* ── one line of status ── */
+#message { margin-top: 10px; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+#message:empty { display: none; }
+body[data-state="error"] #message { padding: 8px 10px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); }
+body[data-state="connecting"] #message::before {
+  content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 7px; vertical-align: -1px;
+  border-radius: 50%; border: 1.5px solid var(--line-2); border-top-color: var(--focus);
+  animation: spin 0.8s linear infinite;
+}
+body[data-state="connected"] #message { margin: 0 0 10px; }
+
+/* ── connected ── */
+.connected-line { display: flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 12.5px; }
+.live-dot {
+  position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none;
+}
+.live-dot::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%;
+  border: 1.5px solid var(--ok); opacity: 0; animation: ring 2.4s ease-out infinite;
+}
+#browser { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Nobody working: a calm, reassuring card with the three lights breathing. */
+.ready {
+  display: none; align-items: center; gap: 14px;
+  margin-top: 12px; padding: 14px;
+  border-radius: 14px; background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+body[data-working="no"] .ready { display: flex; }
+.ready-title { font-weight: 600; font-size: 13.5px; }
+.ready-text { margin-top: 2px; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+.ready-mark { position: relative; flex: none; width: 40px; height: 40px; }
+.ready-mark i {
+  position: absolute; width: 22px; height: 22px; border-radius: 50%;
+  mix-blend-mode: multiply; opacity: 0.78;
+  animation: breathe 4.8s ease-in-out infinite;
+}
+.ready-mark i:nth-child(1) { left: 9px; top: 2px; background: var(--red); }
+.ready-mark i:nth-child(2) { left: 2px; top: 14px; background: var(--violet); animation-delay: -1.6s; }
+.ready-mark i:nth-child(3) { left: 16px; top: 14px; background: var(--teal); animation-delay: -3.2s; }
+@media (prefers-color-scheme: dark) { .ready-mark i { mix-blend-mode: screen; opacity: 0.85; } }
+
+/* Someone working: the hero of this state. One card per agent, in the agent's own colour. */
+.activity-title { display: none; margin: 14px 0 8px; font-size: 11.5px; font-weight: 500; color: var(--ink-3); letter-spacing: 0.01em; }
+body[data-working="yes"] .activity-title { display: block; }
+#activity { list-style: none; margin: 0; padding: 0; display: none; }
+body[data-working="yes"] #activity { display: grid; gap: 8px; }
+#activity li {
+  --agent: #7c5cff;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: "dot agent" "dot doing" "dot tab";
+  column-gap: 10px;
+  padding: 10px 12px 10px 12px;
+  border-radius: 12px;
+  background:
+    linear-gradient(135deg, color-mix(in oklab, var(--agent) 9%, transparent), transparent 60%),
+    var(--surface);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--agent) 26%, var(--line));
+  overflow: hidden;
+}
+#activity li::before {
+  content: ""; grid-area: dot; align-self: start; margin-top: 5px;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--agent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--agent) 20%, transparent);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+#activity .agent { grid-area: agent; font-weight: 600; font-size: 13px; color: var(--ink); }
+#activity .doing { grid-area: doing; margin-top: 1px; color: var(--ink-2); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+#activity .tab {
+  grid-area: tab; margin-top: 5px; color: var(--ink-4); font-size: 11.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#activity .tab:not(:empty)::before {
+  content: ""; display: inline-block; width: 10px; height: 8px; margin-right: 6px; vertical-align: 0;
+  border-radius: 2px; border: 1.2px solid currentColor; border-top-width: 2.4px; opacity: 0.8;
+}
+#activity .tab:empty { display: none; }
+
+.tabs-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 12px; color: var(--ink-3); font-size: 12px; }
+.tabs-where { color: var(--ink-4); }
+#agent-tabs { color: var(--ink); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+
+.stop {
+  background: transparent; color: var(--bad);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 38%, transparent);
+}
+.stop:hover:not(:disabled) { background: var(--bad-soft); }
+body[data-working="yes"] .stop { background: var(--bad); color: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); }
+body[data-working="yes"] .stop:hover:not(:disabled) { opacity: 0.9; background: var(--bad); }
+
+/* ── stopped ── */
+.stopped-mark {
+  display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 10px;
+  border-radius: 12px; color: var(--warn);
+  background: color-mix(in oklab, var(--warn) 13%, transparent);
+}
+
+/* ── footer ── */
+.foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 14px; padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px; color: var(--ink-4);
+}
+.foot-note { display: none; }
+body[data-state="unpaired"] .foot-note,
+body[data-state="connecting"] .foot-note,
+body[data-state="error"] .foot-note { display: inline; }
+#unpair { display: none; margin-left: auto; color: var(--ink-3); text-decoration: none; }
+#unpair:hover { color: var(--ink); text-decoration: underline; }
+#unpair:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+body[data-state="connected"] #unpair,
+body[data-state="stopped"] #unpair { display: inline; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes blink { 50% { opacity: 0.35; } }
+@keyframes ring { 0% { transform: scale(0.6); opacity: 0.55; } 80%, 100% { transform: scale(1.5); opacity: 0; } }
+@keyframes pulse { 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--agent) 10%, transparent); } }
+@keyframes breathe { 50% { transform: scale(1.08); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

@@ -8,6 +8,7 @@ import type {
   Account,
   AccountStatus,
   AccountUsage,
+  BraveStatus,
   Capacity,
   AgentPhase,
   AgentState,
@@ -88,6 +89,8 @@ interface State {
   usage: Record<string, AccountUsage>
   /** How many more agents this computer can carry now, as measured by the engine. Null until the first measurement. */
   capacity: Capacity | null
+  /** The person's own browser through the Ensemble extension. Null until the window has asked once (or heard an event). */
+  brave: BraveStatus | null
   chats: Chat[]
   folders: Folder[]
   /** Everyone who can appear in a chat, by id: the accounts, and the agents that were started inside chats. */
@@ -300,6 +303,8 @@ export const useStore = create<State>((set, get) => {
         return { usage: withAgents({ ...s.usage, [ev.usage.accountId]: ev.usage }, s.chats) }
       case 'capacity':
         return { capacity: ev.capacity }
+      case 'brave':
+        return { brave: ev.status }
       case 'login':
         return { logins: { ...s.logins, [ev.progress.accountId]: ev.progress } }
       case 'chat': {
@@ -510,6 +515,7 @@ export const useStore = create<State>((set, get) => {
     statuses: {},
     usage: {},
     capacity: null,
+    brave: null,
     chats: [],
     folders: [],
     members: {},
