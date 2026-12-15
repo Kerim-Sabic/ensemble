@@ -19,8 +19,9 @@ export default async function (c: Ctx): Promise<void> {
 
   // ───────────── the stock checks and silent updates ─────────────
   const m = /!macro customCheckAppRunning\n([\s\S]*?)!macroend/.exec(win)?.[1] ?? ''
-  const lines = m.split('\n').map((l) => l.trim()).filter(Boolean)
-  same('setup: the window is skipped when silent, then both stock checks run in their original order', lines, ['IfSilent +2', 'Call EnsembleWindow', '!insertmacro IS_POWERSHELL_AVAILABLE', '!insertmacro _CHECK_APP_RUNNING'])
+  const lines = m.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  // 7.0.1: then the room check (build/setup-room.nsh), after the old app has exited and before anything is touched.
+  same('setup: the window is skipped when silent, then both stock checks run in their original order, then the room check', lines, ['IfSilent +2', 'Call EnsembleWindow', '!insertmacro IS_POWERSHELL_AVAILABLE', '!insertmacro _CHECK_APP_RUNNING', '!ifndef ENSEMBLE_PREVIEW_SCALE', '!insertmacro ensembleRoomCheck', '!endif'])
 
   // ───────────── no pretend progress, no extra steps ─────────────
   check('setup: the progress position is the stock installer\'s own: nothing sets, steps or animates it, and there is no timer', !/0x40[2-5A]|0x40a|SetTimer|nsDialogs::CreateTimer|Sleep /i.test(win.replace(/#.*$/gm, '')), 'a progress message or timer in setup-window.nsh')
