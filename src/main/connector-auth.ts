@@ -1,3 +1,4 @@
+import { googleConsent, googleGrant, type googleClient } from './google-youtube'
 import http from 'node:http'
 import crypto from 'node:crypto'
 import type { AddressInfo } from 'node:net'
@@ -153,6 +154,7 @@ let active: { cancel(): void } | null = null
 export async function signIn(
   url: string, s: OAuthState, save: (s: OAuthState) => void, open: (url: string) => void,
   request: (url: string | URL, init?: RequestInit) => Promise<Response> = fetch,
+  google?: ReturnType<typeof googleClient>,
 ): Promise<void> {
   active?.cancel()
   const ctl = new AbortController()
@@ -229,6 +231,19 @@ export async function signIn(
     })
     // A cancel can arrive before discovery returns and before we await the callback.
     void answer.catch(() => {})
+    if (google) {
+      const consent = googleConsent(google, redirect, provider.expectedState())
+      opened = true
+      open(consent.url.toString())
+      const code = await answer
+      signal.throwIfAborted()
+      const next = await googleGrant(google, {
+        grant_type: 'authorization_code', code, redirect_uri: redirect, code_verifier: consent.verifier,
+      }, (endpoint, init) => fetchFn(String(endpoint), init))
+      signal.throwIfAborted()
+      save(next)
+      return
+    }
     const first = await auth(provider, { serverUrl: url, fetchFn })
     signal.throwIfAborted()
     if (first !== 'AUTHORIZED') {

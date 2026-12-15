@@ -2,6 +2,15 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.0 (2026-12-15)
+
+- Explore connections by task, category or service. Paste an HTTPS MCP address into search to review a custom connection.
+- Inspect Vercel projects and deployments with a scoped token. Read YouTube channel and upload statistics with a public API key or sign in with Google using a Desktop OAuth client. These tools are read-only.
+- Start browser authorization for Notion, Linear, Figma, Sentry and Atlassian from the catalog. Workspace policies and provider approval still apply.
+
+- Keep progress details inside the conversation and make it easier to jump back to the latest message.
+- When a drive fills up, the updater explains what to do and stops repeating the download every few minutes.
+
 ## 6.5.3 (2026-12-15)
 
 - In Brave and Chrome, a violet border shows which tab Ensemble is using. Each agent keeps its own coloured dot next to its name and the Stop button.

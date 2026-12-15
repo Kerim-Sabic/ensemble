@@ -1,4 +1,10 @@
 import fs from 'node:fs'
+import { BUILT_INS, builtIn, CATALOG, secretKeys, type BuiltIn } from '@shared/connectors'
+import { googleClient, googleGrant, GoogleGrantExpired } from './google-youtube'
+import { timeLeft } from './connector-auth'
+import { youtubeTools, testYoutube } from './youtube70'
+import { vercelTools, testVercel } from './vercel70'
+import type { TeamTool } from './providers/types'
 import os from 'node:os'
 import path from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -205,11 +211,21 @@ export class ConnectorStore {
       let updated: OAuthState | undefined
       try {
         const margin = socialService(c.spec) ? SOCIAL_DEADLINE + 60_000 : 15 * 60_000
-        const ok = await this.renewer(url, state, next => { updated = next }, margin)
+        let ok = false
+        if (c.catalogId === 'youtube') {
+          if (timeLeft(state) > margin) return false
+          if (!state.tokens?.refresh_token) throw new NeedsSignIn()
+          const client = googleClient(this.open(c).env?.YOUTUBE_CLIENT_SECRET)
+          updated = await googleGrant(client, { grant_type: 'refresh_token', refresh_token: state.tokens.refresh_token })
+          ok = true
+        } else ok = await this.renewer(url, state, next => { updated = next }, margin)
         const live = this.list.find(x => x.id === c.id)
         if (!ok || !updated?.tokens?.access_token || !live || live.oauth !== sealed || live.spec.url !== url) return false
         this.saveOauth(c.id, updated)
         return live.oauth !== sealed
+      } catch (error) {
+        if (error instanceof GoogleGrantExpired) throw new NeedsSignIn()
+        throw error
       } finally {
         if (this.renewing.get(c.id)?.sealed === sealed) this.renewing.delete(c.id)
       }
@@ -280,6 +296,17 @@ export class ConnectorStore {
 
   put(input: ConnectorInput): Connector {
     const had = input.id ? this.list.find((c) => c.id === input.id) : undefined
+    const id = input.catalogId ?? had?.catalogId
+    // A saved key cannot be transplanted into a custom endpoint or process.
+    if (had && (builtIn(had.catalogId) || builtIn(id)) && id !== had.catalogId) throw new Error('Create a new connection to change service.')
+    if (builtIn(id)) {
+      const template = CATALOG.find(entry => entry.id === id)!
+      if (input.spec.kind !== 'http' || input.spec.url !== BUILT_INS[id] || Object.keys(input.spec.headers ?? {}).length ||
+          Object.keys(input.spec.env ?? {}).some(k => !Object.hasOwn(template.spec.env!, k))) {
+        throw new Error('Use the built-in setup for this service.')
+      }
+      input = { ...input, secrets: secretKeys(template), source: 'catalog' }
+    }
     const service = socialService(input.spec)
     const previous = had && socialService(had.spec)
     if ((previous && service !== previous) || (service && (input.spec.kind !== 'http' || input.spec.url?.trim().replace(/\/$/, '') !== SOCIAL_ENDPOINTS[service]))) {
@@ -313,6 +340,10 @@ export class ConnectorStore {
       url: input.spec.kind !== 'stdio' ? input.spec.url?.trim() : undefined,
       headers: input.spec.kind !== 'stdio' ? seal(input.spec.headers, had?.spec.headers) : undefined,
     }
+    if (id === 'youtube') {
+      const client = googleClient(spec.env?.YOUTUBE_CLIENT_SECRET ? this.sealer.open(spec.env.YOUTUBE_CLIENT_SECRET) : '')
+      if (input.spec.env?.YOUTUBE_CLIENT_SECRET) spec.env!.YOUTUBE_CLIENT_SECRET = this.sealer.seal(JSON.stringify({ installed: client }))
+    }
     const c: Connector = {
       id: had?.id || uid('k'),
       name,
@@ -321,19 +352,20 @@ export class ConnectorStore {
       spec,
       secrets,
       enabled: input.enabled ?? had?.enabled ?? true,
-      accounts: input.accounts ?? had?.accounts ?? (service ? [] : 'all'),
+      accounts: input.accounts ?? had?.accounts ?? (service || builtIn(id) ? [] : 'all'),
       ...(service ? { socialAccess: (input.socialAccess ?? (previous ? had?.socialAccess : undefined)) === 'confirm' ? 'confirm' : 'read' } : {}),
       source: input.source,
       catalogId: input.catalogId ?? had?.catalogId,
       // A changed connection has not been tried yet.
       test: had && JSON.stringify(had.spec) === JSON.stringify(spec) ? had.test : undefined,
       // A sign-in belongs to the address it was made for.
-      oauth: had && had.spec.url === spec.url ? had.oauth : undefined,
+      oauth: had && had.spec.url === spec.url && (id !== 'youtube' || had.spec.env?.YOUTUBE_CLIENT_SECRET === spec.env?.YOUTUBE_CLIENT_SECRET) ? had.oauth : undefined,
       createdAt: had?.createdAt || Date.now(),
     }
     this.list = had ? this.list.map((x) => (x.id === c.id ? c : x)) : [...this.list, c]
     // A changed connection or sign-in: whatever was under way for the old one must not land on it.
     if (had && (had.enabled !== c.enabled || JSON.stringify(had.spec) !== JSON.stringify(spec) || had.oauth !== c.oauth || JSON.stringify(had.accounts) !== JSON.stringify(c.accounts)
+      || (builtIn(id) && had.slug !== c.slug)
       || (service && (had.socialAccess !== c.socialAccess || had.name !== c.name || had.slug !== c.slug)))) this.bump(c.id)
     this.persist()
     return c
@@ -410,7 +442,7 @@ export class ConnectorStore {
   forClaude(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
-      if (socialService(c.spec)) continue // Social credentials stay in Ensemble and never reach a model CLI.
+      if (builtIn(c.catalogId) || socialService(c.spec)) continue // Social credentials stay in Ensemble and never reach a model CLI.
       if (!c.enabled || skip.has(c.slug) || (c.accounts !== 'all' && !c.accounts.includes(account.id))) continue
       const s = this.open(c)
       if (s.kind === 'stdio') {
@@ -428,7 +460,7 @@ export class ConnectorStore {
   forCodex(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
-      if (socialService(c.spec)) continue
+      if (builtIn(c.catalogId) || socialService(c.spec)) continue
       if (!c.enabled || skip.has(c.slug) || (c.accounts !== 'all' && !c.accounts.includes(account.id))) continue
       const s = this.open(c)
       if (s.kind === 'stdio') {
@@ -458,6 +490,58 @@ export class ConnectorStore {
     return p
   }
 
+  private builtInTools(c: Connector, service: BuiltIn, get: () => Promise<Record<string,string>>): TeamTool[] {
+    return service === 'vercel' ? vercelTools(c.slug, get) : youtubeTools(c.slug, get)
+  }
+
+  private async credentials(c: Connector, service: BuiltIn): Promise<Record<string,string>> {
+    if (c.spec.kind !== 'http' || c.spec.url !== BUILT_INS[service]) throw new Error('Reconnect this service.')
+    if (service !== 'youtube') return this.open(c).env ?? {}
+    const state = this.oauthOf(c)
+    if (!state.tokens?.access_token) throw new NeedsSignIn()
+    try {
+      await this.refresh(c, state)
+    } catch (error) {
+      if (error instanceof NeedsSignIn || timeLeft(state) <= 10000) throw error
+    }
+    const current = this.oauthOf(c)
+    if (!current.tokens?.access_token || timeLeft(current) < 10000) throw new NeedsSignIn()
+    return { GOOGLE_ACCESS_TOKEN: current.tokens.access_token }
+  }
+
+  /** Only Ensemble sees the secret. Recheck access both before a call and after waiting for a refresh. */
+  serviceTools(accountId: string): TeamTool[] {
+    if (this.demo) return []
+    return this.list.flatMap(c => {
+      const service = c.catalogId
+      if (!builtIn(service)) return []
+      const rev = this.rev(c.id)
+      const allowed = () => {
+        const link = this.current(c.id, rev)
+        return link?.enabled && link.test?.ok && (link.accounts === 'all' || link.accounts.includes(accountId))
+      }
+      if (!allowed()) return []
+      return this.builtInTools(c, service, async () => {
+        if (!allowed()) throw new Error('The connection changed. Ask the user to check Connectors.')
+        const credentials = await this.credentials(this.current(c.id, rev)!, service)
+        if (!allowed()) throw new Error('Access changed while the connection was refreshing.')
+        return credentials
+      }).map(tool => ({
+        ...tool,
+        async run(args: Record<string, unknown>, signal?: AbortSignal) {
+          // Access may also change after the HTTP request has left this computer.
+          try {
+            const result = await tool.run(args, signal)
+            if (allowed()) return result
+          } catch (error) {
+            if (allowed()) throw error
+          }
+          return { isError: true, text: 'The connection changed. Results withheld. Check Connectors.' }
+        },
+      }))
+    })
+  }
+
   private async runTest(id: string, rev: number): Promise<ConnectorTest> {
     const c = this.list.find((x) => x.id === id)
     if (!c) return { ok: false, tools: [], error: 'That connector no longer exists.', at: Date.now() }
@@ -466,6 +550,20 @@ export class ConnectorStore {
       this.setTest(id, r, rev)
       // The connector changed while it was being tried: say so instead of reporting on the old one.
       return this.rev(id) === rev ? r : { ok: false, tools: [], at: Date.now(), error: this.list.some((x) => x.id === id) ? 'The connector changed while it was being tried. Try it again.' : 'That connector no longer exists.' }
+    }
+    if (builtIn(c.catalogId)) {
+      const tools = this.builtInTools(c, c.catalogId, async () => ({})).map(t => t.name)
+      try {
+        if (this.demo) throw new Error('Connect this service outside the demo team.')
+        const credentials = await this.credentials(c, c.catalogId)
+        let channel: string | undefined
+        if (c.catalogId === 'vercel') await testVercel(credentials)
+        else channel = await testYoutube(credentials)
+        return done({ ok: true, tools, channel, at: Date.now() })
+      } catch (error) {
+        const needsSignIn = error instanceof NeedsSignIn
+        return done({ ok: false, needsSignIn, tools: [], at: Date.now(), error: needsSignIn ? 'Sign in with Google to read your YouTube channel.' : safeError(error instanceof Error ? error.message : String(error), Object.values(s.env ?? {})) })
+      }
     }
     const service = socialService(c.spec)
     if (service && this.demo) {
@@ -544,6 +642,7 @@ export class ConnectorStore {
   async signIn(id: string): Promise<ConnectorTest> {
     const c = this.list.find((x) => x.id === id)
     if (!c || c.spec.kind === 'stdio') throw new Error('Only online connectors have a sign-in.')
+    if (builtIn(c.catalogId) && (c.catalogId !== 'youtube' || this.demo)) throw new Error('Use the connector setup outside the demo.')
     // A new sign-in is a new connection: tests of the old one are left to finish unsaved.
     this.bump(id)
     if (this.demo && socialService(c.spec)) {
@@ -559,7 +658,7 @@ export class ConnectorStore {
       this.clearSocialHeader(now)
       now.test = undefined
       this.saveOauth(id, st, rev)
-    }, this.opener)
+    }, this.opener, fetch, c.catalogId === 'youtube' ? googleClient(this.open(c).env?.YOUTUBE_CLIENT_SECRET) : undefined)
     if (this.rev(id) !== rev) throw new Error(this.list.some((x) => x.id === id) ? 'The connector changed while you were signing in. Sign in again.' : 'That connector was removed while you were signing in.')
     this.bump(id)
     return this.test(id)
@@ -588,7 +687,7 @@ export class ConnectorStore {
   async renewAll(onSaved?: (scope: Connector['accounts']) => void): Promise<boolean> {
     let changed = false
     for (const c of this.list) {
-      if (this.demo && socialService(c.spec)) continue
+      if (this.demo && (builtIn(c.catalogId) || socialService(c.spec))) continue
       if (!c.enabled || !c.oauth || c.spec.kind === 'stdio') continue
       const st = this.oauthOf(c)
       if (!st.tokens) continue

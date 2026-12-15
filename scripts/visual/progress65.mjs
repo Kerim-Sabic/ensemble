@@ -134,7 +134,7 @@ async function scenario(kind) {
   const k = chat.id + ':' + lead.id
   let i = 0
   const base = Date.now() - 900000
-  const row = (kind, o) => ({ id: 'p65-' + kind + '-' + ++i, ts: base + i * 5000, kind, ...o })
+  const row = (kind, o) => ({ id: 'p65-' + chat.id + '-' + kind + '-' + ++i, ts: base + i * 5000, kind, ...o })
   const tool = (name, input, status = 'done', o = {}) => row('tool', { name, input, status, output: 'ok', durationMs: 900, ...o })
   const file = (f) => 'C:/work/northwind/src/' + f
   const items = [row('user', { text: 'Replace the old plan table with the new Northwind tiers and fix the checkout totals.' })]
@@ -212,6 +212,36 @@ async function settleSolo() {
   ok(r.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'false', 'Did not fold on finish')
   return 'Settled and folded: ' + r.innerText.split(String.fromCharCode(10)).join(' | ')
 }
+async function verifyProgress() {
+  const scroller = document.querySelector('[data-view-scope]').parentElement
+  const bounds = () => [document.querySelector('main'),document.querySelector('textarea')].map(el=>Math.round(el.getBoundingClientRect().bottom))
+  const initial = bounds()
+  const check = () => {
+    fits('after progress click')
+    ok(!scrollY && !document.querySelector('main').scrollTop && bounds().every((b,i)=>Math.abs(b-initial[i])<2), 'Progress moved the app or composer')
+  }
+  const header = recaps().at(-1).querySelector('button[aria-expanded]')
+  for (let i=0;i<4;i++) {
+    header.focus()
+    header.click()
+    await __sl(260)
+    check()
+  }
+  const card = recaps().at(-1)
+  ok(card.querySelector('[data-progress-lines]').clientHeight <= innerHeight * .36 + 1, 'Progress too tall')
+  card.querySelector('li button').click()
+  await __sl(600)
+  check()
+  const latest = document.querySelector('button[aria-label="Jump to latest"]')
+  if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop >= 90) {
+    ok(latest?.textContent.includes('Jump to latest'), 'Missing visible return')
+    latest.click()
+    await __sl(1000)
+    ok(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 6, 'Return did not reach the bottom')
+  }
+  check()
+  return 'Progress fold, expand, detail and return passed'
+}
 async function longChat() {
   const lead = window.lead()
   const chat = await window.ensemble.createChat({ cwd: 'scripts/visual/northwind57', title: 'A long chat' })
@@ -276,8 +306,12 @@ else if (!real) {
   steps.push(
     { js: 'window.scenario = ' + scenario + '; window.settleSolo = ' + settleSolo + '; window.openRecap = ' + openRecap + '; window.closeRecap = ' + closeRecap + '; window.longChat = ' + longChat + '; return "helpers"' },
     { js: 'return await scenario("solo")', wait: 300, shot: 'solo-active-960-light.png' },
+    { js: 'return await (' + verifyProgress + ')()', shot: 'progress-return-light.png' },
     { theme: 'dark', wait: 450, shot: 'solo-active-960-dark.png' },
     { size: [1440, 900], wait: 500, shot: 'solo-active-1440-dark.png' },
+    { js: 'return await (' + verifyProgress + ')()', shot: 'progress-return-dark.png' },
+    // Settle a fresh run. The earlier one was explicitly pinned open.
+    { js: 'return await scenario("solo")', wait: 300 },
     { theme: 'light', wait: 450, shot: 'solo-active-1440-light.png' },
     { size: [640, 600], wait: 600, shot: 'solo-active-640-light.png' },
     { js: 'fits("640"); return await settleSolo()', wait: 300, shot: 'solo-settled-640-light.png' },

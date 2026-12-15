@@ -24,6 +24,7 @@ export interface UpdateView {
 
 export const FAILURE: Record<UpdateFailure, { title: string; detail: string }> = {
   check: { title: 'Couldn’t check for updates', detail: 'The update server didn’t answer. Check the connection and try again.' },
+  space: { title: 'Not enough disk space', detail: 'Free up space on your system drive for the download and installation, then choose Try again.' },
   download: { title: 'The download stopped', detail: 'Nothing was installed. Try again, or get the installer from the release page.' },
   verification: { title: 'The update didn’t pass its check', detail: 'The download couldn’t be verified. Nothing was installed.' },
   install: { title: 'The installer couldn’t start', detail: 'Ensemble is unchanged. Try again, or install from the release page.' },

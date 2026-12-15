@@ -90,6 +90,22 @@ export default async function updates(c: Ctx): Promise<void> {
   driver.emit('error', new Error('Installer could not start'))
   c.same('updater: failed installation is visible', test.state(), { state: 'retry', reason: 'install', minutes: 1 })
 
+  for (const failure of [Object.assign(new Error('write'), { code: 'ENOSPC' }), new Error('ENOSPC: no space left on device, write')]) {
+    const disk = scenario()
+    disk.driver.run = async () => {
+      disk.driver.emit('update-available', info)
+      return {}
+    }
+    disk.fire()
+    disk.driver.emit('error', failure)
+    disk.driver.emit('error', new Error('cancelled'))
+    c.same('updater: a full drive explains the remedy and stops fast retries', [disk.state(), disk.delay(), disk.driver.token?.cancelled, disk.driver.autoInstallOnAppQuit],
+      [{state:'failed', reason:'space'}, 14400000, true, false])
+    disk.actions.check()
+    disk.driver.emit('update-downloaded', info)
+    await tick()
+    c.same('updater: manual retry after freeing space reaches ready', disk.state()?.state, 'ready')
+  }
   const broken = scenario()
   broken.driver.download = async () => { throw new Error('Connection lost') }
   broken.driver.run = async () => {

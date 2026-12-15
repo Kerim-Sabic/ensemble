@@ -3,6 +3,7 @@
 // whose task "work" is written into the worktree by demoWorktreeWork.
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import { mock } from 'node:test'
 import os from 'node:os'
 import path from 'node:path'
 import type { Account, Chat, Task } from '../../src/shared/types'
@@ -30,6 +31,14 @@ function repo(root: string, name: string): string {
 const checks: Checks = async (c) => {
   const { check, same } = c
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-wt-check-'))
+  // Exercise both sides of the 3 GB guard regardless of the host drive. All Git operations stay real.
+  const stat = fs.statfsSync
+  let available = 2
+  const drive = mock.method(fs, 'statfsSync', (dir: string, options?: {bigint?: false}) => {
+    const result = stat(dir, options)
+    if (typeof dir === 'string' && path.resolve(dir) === root) result.bavail = Math.ceil(available * 1024 ** 3 / result.bsize)
+    return result
+  })
   try {
     // ───── the git side ─────
     same('a slug is short, lowercase and plain', slug('Fix the Čekout bug: totals & VAT!'), 'fix-the-cekout-bug-totals-vat')
@@ -41,6 +50,9 @@ const checks: Checks = async (c) => {
     check('no worktree is made outside a repository, with a plain reason', /not a git repository/.test(threw), threw)
 
     const shop = repo(root, 'shop')
+    const low = await createWorktree({ cwd: shop, taskId: 'low', title: 'Not enough space' }).then(() => '', (e: Error) => e.message)
+    check('a drive with 2 GB free refuses the checkout before writing', /Only 2 GB/.test(low) && !fs.existsSync(path.join(root, 'shop-wt-low')), low)
+    available = 5
     const wt = await createWorktree({ cwd: shop, taskId: 't1', title: 'Raise the price' })
     same('the worktree goes next to the project, named <project>-wt-<task>', path.basename(wt.path), 'shop-wt-t1')
     check('and exists, checked out on a branch of its own', fs.existsSync(path.join(wt.path, 'app.js')) && sh(wt.path, 'branch', '--show-current') === 'task/t1-raise-the-price', sh(wt.path, 'branch', '--show-current'))
@@ -193,6 +205,7 @@ const checks: Checks = async (c) => {
     check('Settings can count what waits and what is stale', typeof sum.waiting === 'number' && typeof sum.stale === 'number')
     await c.until('the chat to be quiet', () => c.idle(chat), 60_000)
   } finally {
+    drive.mock.restore()
     try {
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 })
     } catch {

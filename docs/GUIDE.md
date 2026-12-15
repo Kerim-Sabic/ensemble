@@ -196,6 +196,18 @@ After a minute without new output the bar can show **No update for …**. Long r
 
 **Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate. If the turn has changed, reopen the details before deciding whether to stop it.
 
+## Connect your projects and channels
+
+Open **Connectors → Explore services**. Search by task or pick a category. For a new Vercel or YouTube connection, select the accounts you want to share it with. **All, and new ones** includes future accounts. You can change access later through **My connections**. Use these connections outside the demo team.
+
+- **Vercel** reads projects, deployments and selected build errors. Create a [token](https://vercel.com/account/tokens) for the smallest team you need. If a project is missing, verify the token’s scope and enter the team ID from Vercel. Try “Compare our last failed production deployment with the last successful one. Quote the first useful error and suggest a fix.”
+- **YouTube Public** reads public channels and videos. [Enable YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) and [create a key](https://console.cloud.google.com/apis/credentials) restricted to that API. Give your team a channel handle or URL.
+- **YouTube** also reads your own channel. In the same Google Cloud project, configure consent and create an OAuth client of type **Desktop app**. If the consent screen is in testing, add your Google account as a test user. Download the client JSON, choose it in Ensemble and click **Sign in with Google**. Check that the selected channel is the one you intended to share. Authorized agents can see private upload metadata. Keep the JSON out of chat. The connection row shows the channel name. Signing out or removing a connection forgets it locally. To revoke the project’s grant at Google, use [Google account connections](https://myaccount.google.com/connections).
+
+Both YouTube options consume project quota. Counts and dates can help identify strong performers. They cannot tell you audience retention or what a video sounds like. For a deeper comparison, see [Studying a YouTube channel](#studying-a-youtube-channel).
+
+To add an MCP service, paste its HTTPS address in the search box. Check the domain, select accounts and review the provider’s consent page. Tools differ by service and workspace. If sign-in fails, check your workspace policy and try **Sign in** again.
+
 ## Social accounts and ads
 
 1. Open **Connectors → Social & ads**. Choose [Buffer](https://developers.buffer.com/guides/integrations/mcp.html) for posts or [Meta Ads](https://www.facebook.com/business/tools/ads-mcp-server) for campaigns. Link your social channels in [Buffer](https://publish.buffer.com/settings/channels) first. Meta requires a Facebook login with access to the ad account.

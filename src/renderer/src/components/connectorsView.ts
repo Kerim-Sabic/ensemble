@@ -2,7 +2,7 @@
 // what a search finds, and whether an edit would hand it to more accounts than before. Pure, so
 // scripts/checks/connect57.ts can hold them. Nothing here changes a connector.
 
-import { appOnly, type CatalogEntry, type ConnectorView, type FoundConnector } from '@shared/connectors'
+import { builtIn, appOnly, type CatalogEntry, type ConnectorView, type FoundConnector } from '@shared/connectors'
 
 export interface Who {
   id: string
@@ -41,7 +41,7 @@ export const reaches = (c: Pick<ConnectorView, 'accounts'>, accountId: string): 
 
 /** Wants the service's own sign-in: marked so by a test, or an older test that failed the way unsigned-in services do. */
 export function wantsSignIn(c: ConnectorView): boolean {
-  if (c.spec.kind === 'stdio' || c.test?.ok) return false
+  if (c.spec.kind === 'stdio' || c.test?.ok || (builtIn(c.catalogId) && c.catalogId !== 'youtube')) return false
   return !!c.test?.needsSignIn || (!!c.test && !c.signedIn && /POSTing to endpoint|authori[sz]ation required|401|unauthori[sz]ed/i.test(c.test.error || ''))
 }
 
@@ -91,7 +91,7 @@ const hit = (hay: (string | undefined)[], q: string[]): boolean => {
 export function toolHits(c: ConnectorView, q: string): string[] {
   const ws = words(q)
   if (!ws.length) return []
-  return healthOf(c).tools.filter((t) => ws.some((w) => t.toLowerCase().includes(w) || toolName(c.slug, t).toLowerCase().includes(w)))
+  return healthOf(c).tools.filter((t) => ws.some((w) => t.toLowerCase().includes(w) || toolName(builtIn(c.catalogId) ? 'team' : c.slug, t).toLowerCase().includes(w)))
 }
 
 /** A connected service matches by its name, short name, description, where it came from, or any of its tools. */
@@ -100,7 +100,23 @@ export function connectorArgs(text: string, saved?: string[]): string[] {
   if (saved && saved.join('\n') === text) return saved
   return text.split(/\r?\n/).filter(line => line.trim())
 }
-export const catalogMatches = (e: CatalogEntry, q: string): boolean => !words(q).length || hit([e.name, e.slug, e.blurb, e.group], words(q))
+const jobs: Record<string, string> = {
+  vercel: 'hosting deploy preview production site builds errors logs frontend',
+  youtube: 'google channel videos shorts content creator views subscribers',
+  'youtube-public': 'google channel videos shorts viral views competitors handle',
+  atlassian: 'jira confluence tickets wiki', figma: 'ui design mockups screens',
+  linear: 'tasks backlog bugs tracker sprint', sentry: 'bugs crashes traces',
+  notion: 'docs documents notes wiki database',
+}
+export const catalogMatches = (e: CatalogEntry, q: string): boolean => !words(q).length || hit([e.name, e.slug, e.blurb, e.group, jobs[e.id] || '', e.access === 'browser' ? 'browser sign in oauth' : ''], words(q))
+
+export function endpointSuggestion(text: string): { url: string; name: string } | undefined {
+  try {
+    const url = new URL(text.trim())
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return
+    return { url: url.href, name: url.hostname }
+  } catch { return }
+}
 export const foundMatches = (f: FoundConnector, q: string): boolean => !words(q).length || hit([f.name, f.slug, f.where], words(q))
 
 /**

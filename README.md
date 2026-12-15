@@ -23,7 +23,7 @@
 
 Ensemble is a free, open-source desktop app. Start with one account or bring several. One agent can trace a bug while another writes a test. A third can check whether the fix actually works. You can open any teammate’s conversation as it happens.
 
-**In 6.5** · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Follow completed work in chat](#follow-the-work) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
+**Ensemble 7** · [Connect Vercel, YouTube and more](#connect-a-service-in-ensemble-7) · [Use Brave or Chrome](docs/GUIDE.md#use-your-own-brave-or-chrome) · [Connect Google AI Pro](docs/GUIDE.md#using-gemini) · [Follow completed work in chat](#follow-the-work) · [Review posts and ads](docs/GUIDE.md#social-accounts-and-ads)
 
 ## Try the film’s demo
 
@@ -108,6 +108,22 @@ For a reusable channel study, type `/learn` followed by the channel URL. Supply 
 **Prepare a social campaign**<br/>“List the channels I connected in Buffer. Draft a post for each in this chat. Compare last week’s campaigns in Meta Ads and point out which creative to test next. Leave everything unpublished.”
 
 [Connect Buffer or Meta Ads](docs/GUIDE.md#social-accounts-and-ads). New connections start read-only. Changes through these connectors need a one-time desktop approval.
+
+## Connect a service in Ensemble 7
+
+<img width="100%" src="docs/screenshots/connectors-7.png" alt="Explore services in the demo team, with setup options for Vercel, YouTube, Linear, Notion, Figma and more." />
+
+Open **Connectors → Explore services**. Search for what you want to do, such as “hosting” or “subscribers”. Choose which accounts can use the connection, then test it. Keep credentials in setup fields and out of chat.
+
+| Service | What to bring | Try asking |
+| --- | --- | --- |
+| Vercel | A [token](https://vercel.com/account/tokens) scoped to your team and an optional team ID | Which production deployment failed most recently? |
+| YouTube Public | A [YouTube Data API key](https://developers.google.com/youtube/v3/getting-started) | Compare the latest uploads on this public channel by views and age. |
+| YouTube | Enable YouTube Data API v3, choose your [Desktop OAuth client JSON](https://developers.google.com/youtube/v3/guides/auth/installed-apps), then sign in with Google | Show my channel’s latest uploads and flag unusually strong performers. |
+
+These three connections only read data. They cannot deploy or publish. YouTube statistics use your Google project’s API quota. A Google subscription alone won’t set up the API.
+
+For **Linear, Notion, Figma, Sentry or Atlassian**, select the service and review its permissions in your browser. Your workspace may require administrator approval. For another compatible MCP server, paste its HTTPS address into search and review the destination before connecting. Only connect servers you trust.
 
 ## Before you connect an account
 

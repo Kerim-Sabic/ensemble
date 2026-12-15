@@ -1031,7 +1031,7 @@ export type UpdateStatus =
   | { state: 'downloading'; version: string; percent?: number }
   | { state: 'verifying' | 'ready' | 'installing'; version: string }
 
-export type UpdateFailure = 'check' | 'download' | 'verification' | 'install'
+export type UpdateFailure = 'space' | 'check' | 'download' | 'verification' | 'install'
 
 export interface Bootstrap {
   update?: UpdateStatus

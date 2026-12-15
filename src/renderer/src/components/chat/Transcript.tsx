@@ -354,7 +354,13 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
       stick.current = false
       const show = () => {
         const target = [...row.querySelectorAll<HTMLElement>('[data-activity-item]')].find(r => r.dataset.activityItem === p.id) || row
-        target.scrollIntoView({ block: 'center' })
+        // Only move this transcript. scrollIntoView can scroll the app shell
+        // and neighbouring panes when a collapsed group has just opened.
+        if (!el.contains(target)) return
+        const bounds = el.getBoundingClientRect()
+        const rect = target.getBoundingClientRect()
+        const inset = Math.max(16, (el.clientHeight - rect.height) / 2)
+        el.scrollTo({ top: el.scrollTop + rect.top - bounds.top - inset, behavior: 'instant' })
         target.classList.remove('row-flash')
         void target.offsetWidth
         target.classList.add('row-flash')
@@ -396,7 +402,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   })
   return (
     <div
-      className="relative min-h-0 flex-1"
+      className="relative min-h-0 min-w-0 flex-1 overflow-clip"
       // Under the network strip, lines that scroll up fade out before its edge instead of being cut by it.
       // The fade sits on this box, not on the scrolling one, so scrolling never has to redraw it.
       style={fadeTop ? { maskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)' } : undefined}
@@ -422,9 +428,10 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
             toBottom(!!el && el.scrollHeight - el.scrollTop < 4 * el.clientHeight)
           }}
           aria-label="Jump to latest"
-          className="absolute bottom-3 left-1/2 flex size-8 -translate-x-1/2 animate-pop items-center justify-center rounded-full bg-raised text-ink-2 shadow-float hover:text-ink"
+          className={cn('absolute bottom-3 left-1/2 flex h-9 -translate-x-1/2 animate-pop items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-raised text-xs font-medium text-ink-2 shadow-float hover:text-ink', compact ? 'w-9' : 'px-3')}
         >
           <ArrowDown className="size-4" />
+          {!compact && 'Jump to latest'}
         </button>
       )}
     </div>

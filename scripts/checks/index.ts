@@ -51,6 +51,9 @@ import recovery61 from './recovery61'
 import context61 from './context61'
 import signals61 from './signals61'
 import learning61 from './learning61'
+import vercel70 from './vercel70'
+import services70 from './services70'
+import youtube70 from './youtube70'
 import updateui60 from './updateui60'
 import scan58 from './scan58'
 import cutui58 from './cutui58'
@@ -143,6 +146,9 @@ export const CHECKS: [string, Checks][] = [
   ['Project hints at the provider boundary', context61],
   ['Local project signals and script names', signals61],
   ['Learned routing for consequential work', learning61],
+  ['Vercel projects and deployments', vercel70],
+  ['Ensemble 7 permissions and sign-in', services70],
+  ['YouTube channel and video data', youtube70],
   ['Windows update progress and restart choices', updateui60],
   ['Studio local film analysis', scan58],
   ['Studio analysis timeline and blind playback', cutui58],

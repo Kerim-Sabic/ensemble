@@ -53,10 +53,11 @@ function Go({ onClick, children, className, label }: { onClick(): void; children
     <button
       onClick={onClick}
       aria-label={label}
+      title={label}
       className={cn('group/l flex min-h-[26px] w-full items-center gap-2 rounded-[7px] px-1.5 py-[3px] text-left text-[12.5px] transition-colors hover:bg-hover', className)}
     >
       {children}
-      <ArrowUpRight className="size-3 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover/l:opacity-100 group-focus-visible/l:opacity-100" />
+      <ArrowUpRight className="size-3 shrink-0 text-ink-3 transition-colors group-hover/l:text-link group-focus-visible/l:text-link" />
     </button>
   )
 }
@@ -111,10 +112,11 @@ export const WorkRecap = memo(function WorkRecap({
       aria-label="What got done"
       data-recap
       data-state={view.active ? 'active' : recap.state}
-      className={cn('my-2.5 animate-rise rounded-[12px] bg-surface-2 ring-1 ring-line', view.needs.length > 0 && view.active && 'ring-warn/35')}
+      className={cn('my-2.5 min-w-0 animate-rise rounded-[12px] [overflow-wrap:anywhere] bg-surface-2 ring-1 ring-line', view.needs.length > 0 && view.active && 'ring-warn/35')}
     >
       <button
         aria-expanded={expanded}
+        title={expanded ? 'Collapse progress' : 'Expand progress'}
         onClick={() => setOpen(!expanded)}
         className={cn('flex w-full items-center gap-2 rounded-[12px] px-3 text-left text-[12.5px] transition-colors hover:bg-hover', compact ? 'min-h-8 py-1' : 'min-h-9 py-1.5')}
       >
@@ -128,13 +130,13 @@ export const WorkRecap = memo(function WorkRecap({
       </button>
       <span aria-live="polite" aria-atomic="true" className="sr-only">{view.active ? [lines.at(-1)?.text, view.needs[0]?.text].filter(Boolean).join('. ') : ''}</span>
       {/* Folding is a change of height, not a jump: the row below slides up. */}
-      <div className={cn('grid transition-[grid-template-rows] duration-200 ease-out', expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
+      <div className={cn('grid transition-[grid-template-rows] duration-150 ease-out motion-reduce:transition-none', expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
         <div className="min-h-0 overflow-hidden" inert={!expanded} aria-hidden={!expanded}>
           {!empty && (
-            <div className="border-t border-line px-1.5 pt-1 pb-1.5">
+            <div data-progress-lines className={cn('overflow-y-auto border-t border-line px-1.5 pt-1 pb-1.5', compact ? 'max-h-40' : 'max-h-[min(320px,36vh)]')}>
               {hidden > 0 && (
                 <button onClick={() => setAll(true)} className="mb-0.5 flex h-6 w-full items-center rounded-[7px] px-1.5 text-left text-[11.5px] text-ink-3 hover:bg-hover hover:text-ink-2">
-                  {hidden} earlier
+                  Show {hidden} earlier
                 </button>
               )}
               {lines.length > 0 && (

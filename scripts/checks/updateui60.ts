@@ -6,6 +6,8 @@ import { FAILURE, markLabel, updateView } from '../../src/renderer/src/component
 export default async function updateUiChecks(c: Ctx): Promise<void> {
   const { check, same } = c
   const v = updateView
+  const full = v({ state: 'failed', reason: 'space' })
+  check('update: a full disk gets an actionable message without a retry countdown', full.card && full.title.includes('disk space') && full.detail?.includes('Try again') === true && !full.detail.includes('minute') && full.actions.includes('check'))
 
   check('update: up to date is quiet, no card, no mark', !v({ state: 'current' }).card && v({ state: 'current' }).mark === 'none' && !v(null).card)
   check('update: a background check stays out of the way; a manual one shows', !v({ state: 'checking', manual: false }).card && v({ state: 'checking', manual: true }).card && v({ state: 'checking', manual: true }).mark === 'ring')
@@ -17,7 +19,7 @@ export default async function updateUiChecks(c: Ctx): Promise<void> {
   same('update: ready offers restart now, later, and what is new', [ready.title, ready.actions, ready.mark], ['Ensemble 6.1.0 is ready', ['restart', 'later', 'releases'], 'ready'])
   const later = v({ state: 'ready', version: '6.1.0' }, { later: '6.1.0' })
   check('update: later puts the card away for that version only; the dot stays', !later.card && later.mark === 'ready' && later.detail === 'It installs when you quit.' && v({ state: 'ready', version: '6.2.0' }, { later: '6.1.0' }).card)
-  same('update: each failure says what happened and what to do', Object.keys(FAILURE).map((r) => v({ state: 'failed', reason: r as 'check' }).title), ['Couldn’t check for updates', 'The download stopped', 'The update didn’t pass its check', 'The installer couldn’t start'])
+  same('update: each failure says what happened and what to do', Object.keys(FAILURE).map((r) => v({ state: 'failed', reason: r as 'check' }).title), ['Couldn’t check for updates', 'Not enough disk space', 'The download stopped', 'The update didn’t pass its check', 'The installer couldn’t start'])
   same('update: a retry says when it tries again', v({ state: 'retry', reason: 'download', minutes: 1 }).detail, 'Nothing was installed. Try again, or get the installer from the release page. Trying again in 1 minute.')
   const failure = v({ state: 'failed', reason: 'check' })
   const retry = v({ state: 'retry', reason: 'check', minutes: 5 })

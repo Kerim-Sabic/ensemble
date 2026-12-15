@@ -34,6 +34,7 @@ export function socialService(spec: ConnectorSpec): SocialService | undefined {
 }
 
 export interface ConnectorTest {
+  channel?: string
   ok: boolean
   /** Discovery stopped at a page or tool limit, or a repeated cursor. */
   partial?: boolean
@@ -132,6 +133,8 @@ export interface CatalogEntry {
   slug: string
   blurb: string
   /** A word for the tile. */
+  /** Native read-only integrations keep credentials inside Ensemble. */
+  access?: 'google' | 'browser' | 'read'
   group: 'Code' | 'Web' | 'Data' | 'Files' | 'Media' | 'Thinking' | 'Social'
   /** What it needs on this computer to run. */
   needs?: 'node' | 'uv'
@@ -141,11 +144,16 @@ export interface CatalogEntry {
   docs?: string
 }
 
-/**
- * A short list of well-known connectors that need only a key, a folder, or nothing. Services
- * that can only be reached with a browser sign-in (Notion, Slack, Linear) are left out until
- * the app can do that sign-in itself; they can still be added by hand with a token.
- */
+export const BUILT_INS = {
+  vercel: 'https://api.vercel.com',
+  youtube: 'https://www.googleapis.com/youtube/v3',
+  'youtube-public': 'https://www.googleapis.com/youtube/v3/',
+} as const
+export type BuiltIn = keyof typeof BUILT_INS
+export function builtIn(id?: string): id is BuiltIn {
+  return !!id && Object.hasOwn(BUILT_INS, id)
+}
+
 export const CATALOG: CatalogEntry[] = [
   {
     id: 'buffer', name: 'Buffer', slug: 'buffer', group: 'Social',
@@ -158,6 +166,55 @@ export const CATALOG: CatalogEntry[] = [
     blurb: 'Review performance and manage Facebook and Instagram ads, audiences, campaigns and budgets.',
     spec: { kind: 'http', url: SOCIAL_ENDPOINTS['meta-ads'] },
     fields: [], docs: 'https://www.facebook.com/business/tools/ads-mcp-server',
+  },
+  {
+    id: 'vercel', name: 'Vercel', slug: 'vercel', group: 'Code', access: 'read',
+    blurb: 'Check projects, deployment status and failed builds.',
+    fields: [
+      { key: 'token', label: 'Vercel token', secret: true, link: 'https://vercel.com/account/tokens', help: 'Limit the token to the team you want to share. Ensemble only makes read requests.' },
+      { key: 'team', label: 'Team ID', optional: true, placeholder: 'team_…' },
+    ],
+    spec: { kind: 'http', url: BUILT_INS.vercel, env: { VERCEL_TOKEN: '{{token}}', VERCEL_TEAM_ID: '{{team}}' } },
+    docs: 'https://vercel.com/docs/rest-api',
+  },
+  {
+    id: 'youtube', name: 'YouTube', slug: 'youtube', group: 'Media', access: 'google',
+    blurb: 'Sign in with Google to inspect your channel, uploads and video statistics.',
+    fields: [{ key: 'client', label: 'Google Desktop app credentials', secret: true, link: 'https://console.cloud.google.com/apis/credentials', placeholder: 'Choose a JSON file or paste its contents', help: 'Create an OAuth client of type Desktop app. Download its JSON file. Only read access to YouTube is requested.' }],
+    spec: { kind: 'http', url: BUILT_INS.youtube, env: { YOUTUBE_CLIENT_SECRET: '{{client}}' } },
+    docs: 'https://developers.google.com/youtube/v3/guides/auth/installed-apps',
+  },
+  {
+    id: 'youtube-public', name: 'YouTube Public', slug: 'youtube_public', group: 'Media', access: 'read',
+    blurb: 'Research public channels by handle, compare uploads and find popular videos.',
+    fields: [{ key: 'key', label: 'YouTube Data API key', secret: true, link: 'https://console.cloud.google.com/apis/credentials', help: 'Restrict the key to YouTube Data API v3. Public data only.' }],
+    spec: { kind: 'http', url: BUILT_INS['youtube-public'], env: { YOUTUBE_API_KEY: '{{key}}' } },
+    docs: 'https://developers.google.com/youtube/v3/getting-started',
+  },
+  {
+    id: 'linear', name: 'Linear', slug: 'linear', group: 'Code', access: 'browser',
+    blurb: 'Review issues, projects and milestones in read-only mode.', fields: [],
+    spec: { kind: 'http', url: 'https://mcp.linear.app/mcp/readonly' }, docs: 'https://linear.app/docs/mcp',
+  },
+  {
+    id: 'notion', name: 'Notion', slug: 'notion', group: 'Files', access: 'browser',
+    blurb: 'Search pages and work with your workspace documents.', fields: [],
+    spec: { kind: 'http', url: 'https://mcp.notion.com/mcp' }, docs: 'https://developers.notion.com/docs/get-started-with-mcp',
+  },
+  {
+    id: 'figma', name: 'Figma', slug: 'figma', group: 'Media', access: 'browser',
+    blurb: 'Bring design context, components and layouts into code.', fields: [],
+    spec: { kind: 'http', url: 'https://mcp.figma.com/mcp' }, docs: 'https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/',
+  },
+  {
+    id: 'sentry', name: 'Sentry', slug: 'sentry', group: 'Code', access: 'browser',
+    blurb: 'Investigate production errors, issues and stack traces.', fields: [],
+    spec: { kind: 'http', url: 'https://mcp.sentry.dev/mcp' }, docs: 'https://docs.sentry.io/product/sentry-mcp/',
+  },
+  {
+    id: 'atlassian', name: 'Atlassian', slug: 'atlassian', group: 'Code', access: 'browser',
+    blurb: 'Work with Jira issues and Confluence pages.', fields: [],
+    spec: { kind: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }, docs: 'https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/',
   },
   {
     id: 'github',

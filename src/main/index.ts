@@ -554,7 +554,7 @@ function registerIpc(): void {
     connectorsFound: () => hub.connectorsFound(),
     connectorSave: (input: Parameters<typeof hub.connectorSave>[0]) => hub.connectorSave(input),
     connectorRemove: (id: string) => hub.connectorRemove(String(id)),
-    connectorTest: (id: string) => hub.connectors.test(String(id)),
+    connectorTest: (id: string) => hub.connectorTest(String(id)),
     connectorSignIn: (id: string) => hub.connectorSignIn(String(id)),
     connectorCancelSignIn: () => hub.connectors.cancelSignIn(),
     connectorSignOut: (id: string) => hub.connectorSignOut(String(id)),

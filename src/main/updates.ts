@@ -75,6 +75,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
   function fail(error: unknown): void {
     if (stopped || status?.state === 'retry' || status?.state === 'failed') return
     const phase = status?.state
+    const token = transfer
     transfer = undefined
     if (phase === 'installing') readyKey = undefined
     options.log(error)
@@ -82,6 +83,13 @@ export function startUpdateChecks(updater: Updater, options: Options) {
     updater.autoInstallOnAppQuit = false
     const reason = phase === 'verifying' ? 'verification' : phase === 'downloading' ? 'download' : phase === 'installing' ? 'install' : 'check'
     const code = (error as { code?: string } | null)?.code
+    // Repeating a large write on a full volume starves other app data.
+    if (code === 'ENOSPC' || /\bENOSPC\b/.test(String(error))) {
+      show({ state: 'failed', reason: 'space' })
+      poll(interval)
+      token?.cancel()
+      return
+    }
     if (phase === 'downloading' && (code === 'ERR_CHECKSUM_MISMATCH' || code === 'ERR_UPDATER_INVALID_SIGNATURE')) {
       rejectedKey = downloadKey
       show({ state: 'failed', reason: 'verification' })

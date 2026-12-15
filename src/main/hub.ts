@@ -71,7 +71,7 @@ import type { PermissionAsk } from './providers/types'
 import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
-import { socialService } from '@shared/connectors'
+import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
 import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
@@ -1798,7 +1798,7 @@ export class Hub implements SessionHost {
       maxDepth: this.maxDepth(chat),
       perAgent: this.perAgent(chat, account),
       smart: this.settings.smartModels,
-      connectors: this.connectors.all().filter((c) => c.enabled && !socialService(c.spec) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, tools: c.test?.ok ? c.test.tools.length : undefined })),
+      connectors: this.connectors.all().filter((c) => c.enabled && !socialService(c.spec) && (!builtIn(c.catalogId) || (c.test?.ok && hasTools && !this.guard.unattended(chat))) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, native: builtIn(c.catalogId), tools: c.test?.ok ? c.test.tools.length : undefined })),
       social: hasTools && !this.guard.unattended(chat) ? this.connectors.socialLinks(this.accounts.baseId(account.id)) : [],
       economy: this.settings.smartModels ? this.settings.economy : 'quality',
       project: this.projectOf(chat),
@@ -4888,6 +4888,12 @@ ${task.brief}`.slice(0, 3000)
     return this.connectors.views().find((v) => v.id === c.id) as ConnectorView
   }
 
+  async connectorTest(id: string): Promise<ConnectorTest> {
+    const result = await this.connectors.test(id)
+    if (this.connectors.all().some(c => c.id === id && builtIn(c.catalogId))) this.retool(this.connectorScope(id))
+    return result
+  }
+
   connectorRemove(id: string): void {
     const before = this.connectorScope(id)
     this.connectors.remove(id)
@@ -5859,6 +5865,7 @@ ${task.brief}`.slice(0, 3000)
       )
     }
     tools.push(...this.hands.toolsFor(session))
+    if (!this.guard.unattended(chat)) tools.push(...this.connectors.serviceTools(this.accounts.baseId(me.id)))
     if (!this.guard.unattended(chat) && this.connectors.socialLinks(this.accounts.baseId(me.id)).length) {
       tools.push(...this.social.tools({
         active: () => {
