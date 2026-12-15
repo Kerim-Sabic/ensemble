@@ -5,9 +5,9 @@
 // Differences from the built-in browser, on purpose:
 // - The page is not changed: pop-up boxes (alert, confirm, prompt) are answered through DevTools, not by
 //   replacing the page's functions.
-// - The tab is brought to the front of its window before anything is done in it, because a browser does not
-//   draw, and so cannot be pictured reliably, a tab that is behind another.
+// - Only tabs in the agent group may be activated. A covered personal tab may not draw a picture.
 // - Only web addresses open; local files belong to the built-in browser.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { ScreenInput } from '@shared/types'
 import type { BrowserHooks, BrowserSurface, PagePoint, PageSnapshot, Picture } from '../types'
 import { withScheme } from '../address'
@@ -29,7 +29,18 @@ export interface TabLink {
   exclusive<T>(tabId: number, fn: () => Promise<T>): Promise<T>
 }
 
+/** A box raised this soon after an agent's step is still that step's doing (a click whose confirm opens a moment later). */
+const STEP_GRACE_MS = 1000
+const CLOSED = 'That tab is closed. Open a new one, or switch to another tab.'
+const PASSWORD = 'That is a password box. Passwords are for the person to type: ask them to type it in their own browser.'
+
 /** The steps that are taken one at a time per window. */
+// Each request keeps its own check, even while queued behind another tab in the same window.
+const stepCheck = new AsyncLocalStorage<() => Promise<void>>()
+export function withTabCheck<T>(check: () => Promise<void>, run: () => Promise<T>): Promise<T> {
+  return stepCheck.run(check, run)
+}
+
 const STEPS = ['navigate', 'history', 'snapshot', 'click', 'type', 'select', 'press', 'scroll', 'find', 'text', 'picture'] as const
 
 export type TabEvent =
@@ -149,6 +160,13 @@ export class BraveTabSurface implements BrowserSurface {
   private stopListening: () => void
   private level: 0 | 1 | 2 = 0
   private frameTimer: NodeJS.Timeout | null = null
+  /** Steps under way, and when the last one ended: only then are the page's boxes the agent's to answer. */
+  private stepping = 0
+  private steppedAt = 0
+  /** A box the page raised while no agent was at work: it is the person's, and stays open for them. */
+  private theirs: string | null = null
+  /** Set once the person took this tab back (Cancel on the browser's bar). Nothing re-attaches after that. */
+  refused: string | null = null
 
   constructor(
     private link: TabLink,
@@ -159,7 +177,22 @@ export class BraveTabSurface implements BrowserSurface {
     const self = this as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
     for (const name of STEPS) {
       const step = self[name].bind(this)
-      self[name] = (...a: unknown[]) => link.exclusive(tabId, () => step(...a))
+      self[name] = (...a: unknown[]) =>
+        link.exclusive(tabId, async () => {
+          this.alive()
+          await this.theirBox()
+          if (name === 'click' || name === 'press' || name === 'select' || name === 'type') {
+            await stepCheck.getStore()?.()
+            this.alive()
+          }
+          this.stepping++
+          try {
+            return await step(...a)
+          } finally {
+            this.stepping--
+            this.steppedAt = Date.now()
+          }
+        })
     }
   }
 
@@ -181,11 +214,19 @@ export class BraveTabSurface implements BrowserSurface {
       this.current = { ...this.current, url: ev.url, title: ev.title, loading: ev.loading }
       this.hooks.changed()
     } else if (ev.kind === 'cdp') {
-      if (ev.method === 'Page.javascriptDialogOpening') void this.dialog(ev.params)
+      if (ev.method === 'Page.javascriptDialogOpening') {
+        // Between steps the tab is the person's again: a box they raise is theirs to read and answer.
+        if (this.stepping > 0 || Date.now() - this.steppedAt < STEP_GRACE_MS) void this.dialog(ev.params)
+        else this.theirs = JSON.stringify(String(ev.params.message || '').slice(0, 120))
+      } else if (ev.method === 'Page.javascriptDialogClosed') this.theirs = null
       else if (ev.method === 'Page.frameNavigated' || ev.method === 'Page.loadEventFired') this.hooks.changed()
     } else if (ev.kind === 'detached') {
       this.ready = null
-      if (ev.reason === 'canceled_by_user') this.note('The person stopped agents from controlling this tab (Cancel on the browser\'s bar).')
+      this.theirs = null
+      if (ev.reason === 'canceled_by_user') {
+        this.refused = "The user stopped agents from controlling this tab (Cancel on the browser's bar). Leave it to them: open the page in a tab of your own with new_tab, or ask them."
+        this.note(this.refused)
+      }
     } else if (ev.kind === 'stopped') {
       this.ready = null
       this.note('The person pressed Stop in the Ensemble extension.')
@@ -210,16 +251,30 @@ export class BraveTabSurface implements BrowserSurface {
   }
 
   private alive(): void {
-    if (this.closed) throw new Error('That tab is closed. Open a new one, or switch to another tab.')
+    if (this.closed) throw new Error(CLOSED)
   }
 
+  /**
+   * A box the person raised while no agent was at work is still theirs when the next step comes. While it is
+   * open the page answers nothing, so the step waits for them instead of answering it or timing out on it.
+   */
+  private async theirBox(): Promise<void> {
+    if (!this.theirs) return
+    const open = this.ready ? await this.cdp('Runtime.evaluate', { expression: '1', returnByValue: true }, 1500).then(() => false, () => !this.closed) : false
+    if (open) throw new Error(`The page is showing the user a box (${this.theirs}) that is theirs to answer. Ask them to answer it, or work in another tab.`)
+    this.theirs = null
+  }
+
+  /** Nothing is sent to a tab that was let go of: a step that was under way when it closed stops there. */
   private cdp<T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, ms = 20000): Promise<T> {
+    if (this.closed) return Promise.reject(new Error(CLOSED))
     return this.link.call<T>('cdp.send', { tabId: this.tabId, method, params }, ms)
   }
 
   /** Takes hold of the tab (once), brings it to the front of its window, and measures it. */
   private async prepare(): Promise<void> {
     this.alive()
+    if (this.refused) throw new Error(this.refused)
     if (!this.ready) {
       this.ready = (async () => {
         await this.link.call('cdp.attach', { tabId: this.tabId })
@@ -229,6 +284,11 @@ export class BraveTabSurface implements BrowserSurface {
       })
     }
     await this.ready
+    // Closed while it was being taken hold of: let go again, whichever of the two reached the browser last.
+    if (this.closed) {
+      void this.link.call('cdp.detach', { tabId: this.tabId }).catch(() => undefined)
+      throw new Error(CLOSED)
+    }
     await this.link.call('tabs.activate', { tabId: this.tabId, focus: false })
     await this.measure()
   }
@@ -376,7 +436,7 @@ export class BraveTabSurface implements BrowserSurface {
   async type(text: string, opts: { ref?: number; append?: boolean; submit?: boolean }): Promise<PagePoint | null> {
     await this.prepare()
     let point: PagePoint | null = null
-    const refuse = 'That is a password box. Passwords are for the person to type: ask them to type it in their own browser.'
+    const refuse = PASSWORD
     if (opts.ref !== undefined) {
       const loc = await this.locate(opts.ref)
       if (loc.type === 'password') throw new Error(refuse)
@@ -425,6 +485,16 @@ export class BraveTabSurface implements BrowserSurface {
     const list = parseKeys(keys)
     await this.prepare()
     for (const k of list) {
+      // A key that types a character is typing: never into a password box, wherever the keys before it moved the focus.
+      const types = !!k.def.text && k.def.key !== 'Enter' && k.def.key !== 'Tab' && !k.mods.some((m) => m === 'control' || m === 'meta' || m === 'alt')
+      // A page that cannot say what is focused is treated as a password box: the key is not typed.
+      if (types) {
+        const focused = await this.evaluate<{ password: boolean }>(FOCUSED_JS).catch((e: Error) => {
+          if (this.closed) throw e
+          return { password: true }
+        })
+        if (focused.password) throw new Error(PASSWORD)
+      }
       await this.key(k.def, k.mods)
       await sleep(60)
     }
@@ -442,6 +512,18 @@ export class BraveTabSurface implements BrowserSurface {
     } else if (typeof at?.x === 'number' && typeof at?.y === 'number') ({ x, y } = this.toPage(at.x, at.y))
     const n = Math.max(0.1, Math.min(10, screens || 1))
     const amount = Math.round((dir === 'up' || dir === 'down' ? this.view.h : this.view.w) * 0.85 * n)
+    // A covered window can drop compositor wheel events. For a whole-page move,
+    // scroll the viewport directly. Leave targeted and nested panes to the wheel.
+    if (at?.ref === undefined && at?.x === undefined) {
+      const dx = dir === 'left' ? -amount : dir === 'right' ? amount : 0
+      const dy = dir === 'up' ? -amount : dir === 'down' ? amount : 0
+      const moved = await this.evaluate<boolean>(`(() => {
+        const {scrollX:x, scrollY:y} = window
+        window.scrollBy({left:${dx}, top:${dy}, behavior:"instant"})
+        return window.scrollX !== x || window.scrollY !== y
+      })()`)
+      if (moved) { await sleep(180); return }
+    }
     const steps = Math.max(1, Math.round(n * 3))
     const d = Math.round(amount / steps)
     for (let i = 0; i < steps; i++) {
@@ -533,6 +615,8 @@ export class BraveTabSurface implements BrowserSurface {
   private end(): void {
     if (this.closed) return
     this.closed = true
+    this.ready = null
+    this.theirs = null
     if (this.frameTimer) clearInterval(this.frameTimer)
     this.frameTimer = null
     this.stopListening()

@@ -8,9 +8,10 @@ import { AppWindow, Check, Copy, FolderOpen, KeyRound, Link2Off, Pause, RefreshC
 import type { BraveStatus, Settings } from '@shared/types'
 import { useStore } from '@/store'
 import { api, cn, errorText } from '@/lib/util'
-import { Button, Spinner } from './ui'
+import { Button, Segmented, Spinner } from './ui'
 
-const EXTENSIONS = 'brave://extensions'
+type Browser = 'Brave' | 'Chrome'
+const browserOf = (status: BraveStatus | null): Browser => /chrom/i.test(status?.browser || '') ? 'Chrome' : 'Brave'
 
 type Tone = 'ok' | 'warn' | 'quiet' | 'bad'
 const DOT: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', quiet: 'bg-ink-4', bad: 'bg-bad' }
@@ -22,7 +23,7 @@ export const stoppedInBrave = (s: BraveStatus | null): boolean => !!s && s.state
 export function braveChip(s: BraveStatus | null, setting: Settings['yourBrowser']): { label: string; tone: Tone } {
   if (!s) return { label: 'Checking…', tone: 'quiet' }
   if (s.state === 'off') return { label: 'Not available', tone: 'quiet' }
-  if (stoppedInBrave(s)) return { label: 'Stopped in Brave', tone: 'warn' }
+  if (stoppedInBrave(s)) return { label: 'Stopped in ' + browserOf(s), tone: 'warn' }
   if (s.state === 'connected' && s.outdated) return { label: 'Needs a reload', tone: 'warn' }
   if (s.state === 'connected') return { label: setting === 'off' ? 'Connected · not in use' : 'Connected', tone: setting === 'off' ? 'quiet' : 'ok' }
   if (s.state === 'paired') return { label: 'Not connected', tone: 'quiet' }
@@ -74,11 +75,12 @@ function CopyButton({ text, label, compact }: { text: string; label: string; com
 }
 
 /** brave://extensions as text with a Copy button: the app cannot open browser pages itself. */
-function ExtensionsAddress() {
+function ExtensionsAddress({ browser }: { browser: Browser }) {
+  const address = browser === 'Chrome' ? 'chrome://extensions' : 'brave://extensions'
   return (
     <span className="inline-flex items-center gap-0.5 align-middle">
-      <code className="selectable rounded-[6px] bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink shadow-[inset_0_0_0_1px_var(--line)]">{EXTENSIONS}</code>
-      <CopyButton compact text={EXTENSIONS} label="Copy brave://extensions" />
+      <code className="selectable rounded-[6px] bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink shadow-[inset_0_0_0_1px_var(--line)]">{address}</code>
+      <CopyButton compact text={address} label={`Copy ${address}`} />
     </span>
   )
 }
@@ -100,7 +102,7 @@ function Step({ n, title, done, children }: { n: number; title: string; done?: b
 }
 
 /** The pairing code: large, spaced in two halves for reading aloud, with Copy and how long it lasts. */
-function PairingCode({ onDone }: { onDone?(): void }) {
+function PairingCode({ onDone, browser }: { browser: Browser; onDone?(): void }) {
   const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null)
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
@@ -135,11 +137,11 @@ function PairingCode({ onDone }: { onDone?(): void }) {
       </div>
     )
   }
-  const shown = `${code.code.slice(0, 4)} ${code.code.slice(4)}`
+  const shown = code.code.match(/.{1,4}/g)?.join(' ')
   return (
     <div className="mt-2 rounded-[12px] bg-surface px-3.5 py-3 shadow-card" data-brave-code>
       <div className="flex items-center gap-3">
-        <span aria-label={`Pairing code ${code.code.split('').join(' ')}`} className="selectable font-mono text-[26px] leading-none font-semibold tracking-[0.14em] text-ink tabular-nums">
+        <span aria-label={`Pairing code ${code.code.split('').join(' ')}`} className="selectable font-mono text-[15px] leading-snug font-semibold tracking-[0.03em] text-ink tabular-nums">
           {shown}
         </span>
         <span className="flex-1" />
@@ -147,7 +149,7 @@ function PairingCode({ onDone }: { onDone?(): void }) {
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
         <span>
-          In Brave, click the Ensemble icon in the toolbar (or the puzzle piece, then Ensemble) and type this code.
+          In {browser}, click the Ensemble icon in the toolbar (or the puzzle piece, then Ensemble) and paste this code.
         </span>
         <span className="tabular-nums" aria-live="off">Expires in {left(code.expiresAt, now)}</span>
       </div>
@@ -179,6 +181,8 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
       live = false
     }
   }, [])
+  const [choice, choose] = useState<Browser>('Brave')
+  const browser = status?.state === 'waiting' ? choice : browserOf(status)
   const chip = braveChip(status, setting)
   const unpair = async (): Promise<void> => {
     setBusy(true)
@@ -211,12 +215,15 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
             <span className="selectable min-w-0 truncate font-mono text-[11px] text-ink-4" title={status.folder}>{status.folder}</span>
           </div>
         </Step>
-        <Step n={2} title="Load it in Brave">
-          Open <ExtensionsAddress /> in Brave, turn on <span className="text-ink-2">Developer mode</span> (top right), click <span className="text-ink-2">Load unpacked</span> and pick that folder.
+        <Step n={2} title="Load the extension">
+          <div className="mb-2">
+            <Segmented<Browser> value={choice} onChange={choose} options={[{ value: 'Brave', label: 'Brave' }, { value: 'Chrome', label: 'Chrome' }]} />
+          </div>
+          Open <ExtensionsAddress browser={browser} /> in {browser}, turn on <span className="text-ink-2">Developer mode</span> (top right), click <span className="text-ink-2">Load unpacked</span> and pick that folder.
         </Step>
         <Step n={3} title="Pair it with Ensemble">
           A one-time code tells the extension it may talk to this Ensemble, and nothing else.
-          <PairingCode />
+          <PairingCode browser={browser} />
         </Step>
       </ol>
     )
@@ -226,8 +233,8 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
         <div className="flex items-start gap-3 rounded-[12px] bg-surface px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
           <AppWindow className="mt-0.5 size-4 shrink-0 text-ink-3" />
           <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-medium text-ink">Open Brave to connect</div>
-            <div className="mt-0.5 text-[12.5px] leading-relaxed text-ink-3">Brave is paired. It connects by itself whenever it is open; if it is open, check that the Ensemble extension is on and not stopped.</div>
+            <div className="text-[13px] font-medium text-ink">Open {browser} to connect</div>
+            <div className="mt-0.5 text-[12.5px] leading-relaxed text-ink-3">{browser} is paired. If it is already open, check that the extension is enabled and press Resume if needed.</div>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -244,8 +251,8 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
           <div role="status" className="flex items-start gap-2.5 rounded-[12px] bg-warn-soft px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
             <Pause className="mt-0.5 size-4 shrink-0 text-warn" />
             <span className="min-w-0">
-              <span className="block font-medium text-ink">Agents are stopped in Brave</span>
-              Stop was pressed in the Ensemble extension. Agents cannot use Brave until you click <span className="text-ink">Resume</span> there: click the Ensemble icon in Brave&apos;s toolbar.
+              <span className="block font-medium text-ink">Agents are stopped in {browser}</span>
+              Open the Ensemble extension in {browser} and click <span className="text-ink">Resume</span> to allow agents back in.
             </span>
           </div>
         ) : status.error && (
@@ -258,8 +265,8 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
           <div role="status" className="flex items-start gap-2.5 rounded-[12px] bg-warn-soft px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" />
             <span className="min-w-0">
-              <span className="block font-medium text-ink">The extension in Brave needs a reload</span>
-              Ensemble was updated. Open <ExtensionsAddress /> and press the <RefreshCw className="inline size-3 align-[-1px]" /> reload button on Ensemble. Until then agents cannot use Brave.
+              <span className="block font-medium text-ink">The extension in {browser} needs a reload</span>
+              Ensemble was updated. Open <ExtensionsAddress browser={browser} /> and press the <RefreshCw className="inline size-3 align-[-1px]" /> reload button on Ensemble. Until then agents cannot use {browser}.
             </span>
           </div>
         )}
@@ -278,7 +285,7 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
           <Stat value={status.agentTabs} label={status.agentTabs === 1 ? 'tab agents are using' : 'tabs agents are using'} />
         </div>
         <p className="text-[12px] leading-relaxed text-ink-4">
-          Agents open their own tabs in a group called Ensemble and never type into password boxes. Stop them at any time from the extension&apos;s button in Brave, or from the tab itself.
+          Agents open their own tabs in a group called Ensemble and never type into password boxes. Stop them at any time from the extension&apos;s button in {browser}, or from the tab itself.
         </p>
       </div>
     )
@@ -292,7 +299,7 @@ export function YourBrowserCard({ setting }: { setting: Settings['yourBrowser'] 
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-[13.5px] font-semibold text-ink">Your browser</div>
-          <div className="truncate text-[12px] text-ink-3">Brave, through the Ensemble extension</div>
+          <div className="truncate text-[12px] text-ink-3">Brave or Chrome · one paired profile at a time</div>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-[11.5px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
           <span className={cn('size-1.5 rounded-full', DOT[chip.tone])} />

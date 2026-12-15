@@ -2,6 +2,12 @@
 
 Ensemble runs AI agents on your computer with your own sign-ins, so a security problem in it can matter. Thank you for reporting one.
 
+## Your browser
+
+Pair only a profile you intend to share. Agents can see tab titles and addresses and use signed-in websites. A separate browser profile limits what is exposed. **Ask first** requests access for the chat and asks again before actions on each new site. **Always allow** and **Full access** skip those questions. A redirect can load a different site. Inspect the address and account before approving a change.
+
+Use the extension toolbar to stop agents even if a page covers the on-page control. Stop clears the current chat and site approvals. It cannot undo actions already taken. Disconnect in Settings to forget the pairing. These controls apply to the extension. Other browser sessions and shell commands have separate permissions.
+
 ## Reporting a problem
 
 Please report it privately, not in a public issue: on this repository's **Security** tab, choose **Report a vulnerability** ([direct link](https://github.com/Kerim-Sabic/ensemble/security/advisories/new)). Describe what an attacker could do, and the steps to show it if you have them.

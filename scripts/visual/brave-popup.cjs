@@ -22,9 +22,9 @@ const working = [
 ]
 const STATES = [
   { name: 'unpaired', view: { state: 'unpaired' } },
-  { name: 'typed', view: { state: 'unpaired' }, code: 'K7M2QX4D' },
-  { name: 'connecting', view: { state: 'connecting', message: 'Connecting to Ensemble…' }, code: 'K7M2QX4D' },
-  { name: 'error', view: { state: 'error', message: 'That code did not work, or it ran out. Get a new one in Ensemble and try again.' }, code: 'K7M2QX4B' },
+  { name: 'typed', view: { state: 'unpaired' }, code: 'K7M2QX4DBJ5MVEZ6A2PV7CR4EF63' },
+  { name: 'connecting', view: { state: 'connecting', message: 'Connecting to Ensemble…' }, code: 'K7M2QX4DBJ5MVEZ6A2PV7CR4EF63' },
+  { name: 'error', view: { state: 'error', message: 'That code did not work, or it ran out. Get a new one in Ensemble and try again.' }, code: 'K7M2QX4DBJ5MVEZ6A2PV7CR4EF69' },
   { name: 'connected-ready', view: { state: 'connected', browser: 'Brave 158', agentTabs: 0, activity: [] } },
   { name: 'connected-working', view: { state: 'connected', browser: 'Brave 158', agentTabs: 2, activity: working } },
   { name: 'connected-one', view: { state: 'connected', browser: 'Brave 158', agentTabs: 1, activity: working.slice(0, 1) } },

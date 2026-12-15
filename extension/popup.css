@@ -107,8 +107,8 @@ h1 { font-size: 16px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01e
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-2);
   color: var(--ink);
-  font: 600 20px/1 "JetBrains Mono Variable", "Cascadia Code", Consolas, ui-monospace, monospace;
-  letter-spacing: 0.22em; text-transform: uppercase; text-align: center;
+  font: 600 14px/1 "JetBrains Mono Variable", "Cascadia Code", Consolas, ui-monospace, monospace;
+  letter-spacing: 0.015em; text-transform: uppercase; text-align: center;
   outline: none;
   transition: box-shadow 0.15s ease;
 }

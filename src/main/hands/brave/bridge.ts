@@ -16,6 +16,7 @@ export interface BraveBridgeOptions {
   dataDir: string
   /** The bundled extension folder (the repo's extension/, or resources/extension in an installed copy). */
   source?: string
+  sealer?: { seal(s: string): string; open(s: string): string }
   log(kind: string, detail: unknown): void
   /** The ports to try, in order. Tests may pass their own. */
   ports?: number[]
@@ -31,6 +32,7 @@ export interface BraveBridge extends BraveDriver {
 }
 
 interface Saved {
+  sealed?: boolean
   secret?: string
   browser?: string
   ext?: string
@@ -45,19 +47,22 @@ interface Pending {
 
 const HANDSHAKE_MS = 10_000
 
-function readSaved(file: string): Saved {
+function readSaved(file: string, sealer?: BraveBridgeOptions['sealer']): Saved {
   try {
     const v = JSON.parse(fs.readFileSync(file, 'utf8')) as Saved
-    return v && typeof v === 'object' ? v : {}
+    if (typeof v?.secret !== 'string') return {}
+    if (v.sealed && !sealer) return {}
+    return { ...v, secret: v.sealed ? sealer!.open(v.secret) : v.secret }
   } catch {
     return {}
   }
 }
 
-function writeSaved(file: string, v: Saved): void {
+function writeSaved(file: string, v: Saved, sealer?: BraveBridgeOptions['sealer']): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(v, null, 2))
+  const stored = sealer && v.secret ? { ...v, sealed: true, secret: sealer.seal(v.secret) } : v
+  fs.writeFileSync(tmp, JSON.stringify(stored, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, file)
 }
 
@@ -71,6 +76,8 @@ function manifestVersion(dir: string): string | null {
 
 /** The bundled extension folder: the first of the usual places that holds a manifest. */
 function findSource(given?: string): string | null {
+  // Never fall through to a project's extension/ when the packaged copy is missing.
+  if (given) return fs.existsSync(path.join(given, 'manifest.json')) ? given : null
   const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   const here = (() => {
     try {
@@ -88,7 +95,7 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
   const file = path.join(opts.dataDir, 'brave.json')
   const folder = path.join(opts.dataDir, 'brave-extension')
   const ports = opts.ports?.length ? opts.ports : PORTS
-  let saved = readSaved(file)
+  let saved = readSaved(file, opts.sealer)
   let server: http.Server | null = null
   let port = 0
   let error: string | undefined
@@ -205,7 +212,7 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
 
   /** One connection from a browser: hello, proof both ways, then requests and events. */
   const attach = (who: WsPeer) => {
-    const mine = nonce()
+    const mine = `${port}:${nonce()}`
     let authed = false
     const timer = setTimeout(() => {
       if (!authed) who.close(1008, 'Too slow')
@@ -216,6 +223,7 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
       who.close(1008, why)
     }
     return {
+      authenticated: () => authed,
       message: (text: string) => {
         let msg: Record<string, unknown>
         try {
@@ -240,16 +248,22 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
             }
             code = null
             const secret = randomBytes(32).toString('base64url')
-            saved = { secret, browser: String(a.browser || '').slice(0, 60), ext: String(a.ext || '').slice(0, 20), pairedAt: Date.now() }
-            writeSaved(file, saved)
+            const next = { secret, browser: String(a.browser || '').slice(0, 60), ext: String(a.ext || '').slice(0, 20), pairedAt: Date.now() }
+            try { writeSaved(file, next, opts.sealer) } catch {
+              return deny('code', 'Ensemble could not save this pairing. Check the app data folder and get a new code.')
+            }
+            saved = next
             who.send(JSON.stringify({ t: 'paired', secret, proof: proof(c.code, 'srv', a.nonce, mine) }))
           }
           authed = true
           clearTimeout(timer)
           saved = { ...saved, browser: String(a.browser || saved.browser || '').slice(0, 60), ext: String(a.ext || saved.ext || '').slice(0, 20) }
-          writeSaved(file, saved)
+          if (a.t === 'auth') {
+            try { writeSaved(file, saved, opts.sealer) } catch { opts.log('brave', 'Could not update the paired browser version.') }
+          }
           // One browser at a time: a newer connection replaces an older one.
           const old = peer
+          if (old && old !== who) drop(old)
           peer = who
           ready = true
           stoppedInBrowser = false
@@ -257,10 +271,13 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
           if (old && old !== who) old.close(1000, 'Replaced')
           changed()
           void call<{ stopped?: boolean }>('info', undefined, 5000).then((r) => {
+            if (who !== peer) return
             stoppedInBrowser = !!r?.stopped
             changed()
           }, () => undefined)
-          void call<BraveTabInfo[]>('tabs.list', undefined, 8000).then((list) => onEvent({ t: 'ev', e: 'tabs', tabs: list }), () => undefined)
+          void call<BraveTabInfo[]>('tabs.list', undefined, 8000).then((list) => {
+            if (who === peer) onEvent({ t: 'ev', e: 'tabs', tabs: list })
+          }, () => undefined)
           // An older copy of the extension: the files on disk are new already, so it only has to reload them.
           if (bundled && saved.ext && saved.ext !== bundled && !reloadAsked) {
             reloadAsked = true
@@ -304,6 +321,7 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
         acceptUpgrade(req, socket, head, attach)
       })
       srv.once('error', () => resolve(null))
+      srv.maxConnections = 16
       srv.listen(p, '127.0.0.1', () => resolve(srv))
     })
 
@@ -355,6 +373,7 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
       changed()
     },
     async stop() {
+      code = null
       fail('Ensemble is closing.')
       peer?.close(1001, 'Closing')
       peer = null
@@ -365,6 +384,7 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
       changed()
     },
     pair() {
+      if (!server?.listening || !port) throw new Error('The browser connection is offline. Start it before pairing.')
       code = { code: newCode(), expiresAt: Date.now() + CODE_MS, tries: 0 }
       return { code: code.code, expiresAt: code.expiresAt }
     },

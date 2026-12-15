@@ -6,6 +6,8 @@ import { Hands } from '../../src/main/hands/hands'
 import type { AgentSession } from '../../src/main/session'
 import type { TeamTool, ToolOutput } from '../../src/main/providers/types'
 import type { BrowserFactory } from '../../src/main/hands/types'
+import { BraveTabSurface, withTabCheck, type TabEvent, type TabLink } from '../../src/main/hands/brave/surface'
+import { FOCUSED_JS } from '../../src/main/hands/page-script'
 import type { Account, Chat, HubEvent, Item } from '../../src/shared/types'
 import { sortTool, type Where } from '../../src/shared/guard'
 import { ACCENT } from '../../src/shared/accents'
@@ -156,10 +158,19 @@ export default async function yourbrowser(c: Ctx): Promise<void> {
     check('each agent\'s tab is a screen of its own kind, so it never takes the place of its built-in browser in the window', shown.some((e) => e.screen.accountId === lead.id) && shown.some((e) => e.screen.accountId === mate.id) && hub.hands.states().filter((s) => s.kind === 'brave').length === 2)
     check('the steps are in the chat like browser steps, under the person\'s browser', steps(one.a).length > 8 && steps(one.a).every((s) => s.surface === 'brave') && steps(one.a).some((s) => s.label === 'Clicked "Track order HA-2041"' && s.status === 'done') && steps(one.a).some((s) => s.label === 'Looked at 3 open tabs'))
 
-    await use(one.b, { action: 'switch_tab', tab: 102 })
+    // One agent to a tab: the numbers to click by live in the page, so a second agent's look would renumber it under the first.
+    same('a tab a teammate is at work in is not shared', await use(one.b, { action: 'switch_tab', tab: 102 }),
+      `That did not work: ${lead.name} is working in tab 102 right now, and a tab takes one agent at a time. Use another tab, or open the same page in a tab of your own with new_tab.`)
+    check('the one turned away keeps its own tab, and the mark on the other is untouched', /\[tab 202\][^\n]*your current tab/.test(await use(one.b, { action: 'tabs' })) && demo.marks()[102]?.agent === lead.name)
+    hub.hands.release(one.a)
+    check('a tab of the person\'s own is let go of when the turn ends: no screen and no mark stay on it', !hub.hands.states().some((x) => x.kind === 'brave' && x.accountId === lead.id) && !demo.marks()[102])
+    check('a tab an agent opened stays held between turns', hub.hands.states().some((x) => x.kind === 'brave' && x.accountId === mate.id))
+    check('a teammate that is away from its tab hands it over', (await use(one.b, { action: 'switch_tab', tab: 102 })).includes('Switched to tab 102'))
+    check('and is told so at its next step, instead of clicking in a page it no longer knows',
+      (await use(one.a, { action: 'click', ref: 1 })).startsWith(`${mate.name} took over tab 102 while you were away from it. You have no current tab`))
     hub.hands.release(one.b)
-    check('two agents in one tab: when one finishes its turn, the mark stays for the one still at work there', !!demo.marks()[102])
     await use(one.b, { action: 'switch_tab', tab: 202 })
+    check('the first takes its tab up again once the other has left it', (await use(one.a, { action: 'switch_tab', tab: 102 })).includes('Switched to tab 102'))
     await use(one.a, { action: 'find', text: 'Ada' })
     hub.hands.release(one.b)
     check('when an agent has finished its turn its mark comes off, and a teammate still at work keeps theirs', !demo.marks()[202] && demo.marks()[102]?.agent === lead.name)
@@ -183,6 +194,8 @@ export default async function yourbrowser(c: Ctx): Promise<void> {
     await c.until('the question for the new chat', () => asks().length > 0, 3000).catch(() => undefined)
     await c.pause(50)
     same('a new chat asks again, and two agents asking at once make one question', asks().length, 1)
+    check('the question says what "Always allow" covers: every chat, and the question for each site too',
+      /"Always allow" goes further: it stops this question and the question for each new site, in every chat, until you set Your browser back to Ask in Settings\.$/.test(asks()[0]?.detail || ''))
     if (asks().length) hub.respondPermission(asks()[0].requestId, 'always')
     check('both are answered by it', (await both).every((t) => t.startsWith('Your Brave · ')))
     same('"always" switches the questions off in Settings', hub.settings.yourBrowser, 'on')
@@ -210,6 +223,18 @@ export default async function yourbrowser(c: Ctx): Promise<void> {
     demo.setConnected(false)
     check('the browser is closed mid-chat: a call says so and points to the built-in browser', /^The user's Brave is not connected right now: it is closed, or the Ensemble extension in it is stopped\. Use the built-in browser/.test(said(await held.run({ action: 'tabs' }))))
     demo.setConnected(true)
+    const afterReconnect = use(one.a, { action: 'tabs' })
+    const renewed = await answer('allow')
+    check('reconnecting cannot reuse a profile’s chat permissions', renewed.titles.length === 1 && (await afterReconnect).startsWith('Your Brave · '))
+    const inflight = use(one.a, { action: 'new_tab', url: NORTHWIND + '/pricing' })
+    await c.until('the site request after reconnecting', () => asks().length > 0, 3000)
+    const queued = use(one.a, { action: 'new_tab' })
+    const beforeOff = (await demo.tabs()).length
+    await hub.updateSettings({ yourBrowser: 'off' })
+    await hub.updateSettings({ yourBrowser: 'ask' })
+    const cancelled = await Promise.all([inflight, queued])
+    check('switching off cancels pending and queued actions, even if switched straight back on',
+      asks().length === 0 && cancelled.every(t => /cancelled/i.test(t)) && (await demo.tabs()).length === beforeOff, cancelled.join(', '))
     hub.hands.closeChat(one.chat.id)
     const afresh = use(one.a, { action: 'tabs' })
     const q4 = await answer('allow')
@@ -224,4 +249,88 @@ export default async function yourbrowser(c: Ctx): Promise<void> {
     await hub.dispose()
     await demo.stop()
   }
+
+  // ───────────── one real tab surface on a pretend link: boxes, password boxes, and tabs that were let go of ─────────────
+  const sent: { method: string; params: Record<string, unknown> }[] = []
+  const page = { password: false, box: false, onTab: false, boxDuringStep: false }
+  let tell: (ev: TabEvent) => void = () => undefined
+  const link: TabLink = {
+    async call<R>(method: string, params?: unknown): Promise<R> {
+      const q = (params || {}) as { method?: string; params?: Record<string, unknown> }
+      sent.push({ method: method === 'cdp.send' ? String(q.method) : method, params: q.params || {} })
+      if (method !== 'cdp.send') return {} as R
+      const code = String(q.params?.expression || '')
+      if (q.method === 'Runtime.evaluate') {
+        if (page.box) throw new Error('The page did not answer in time.')
+        if (code === 'document.readyState' && page.boxDuringStep) {
+          page.boxDuringStep = false
+          tell({ kind: 'cdp', method: 'Page.javascriptDialogOpening', params: { type: 'confirm', message: 'Leave the cart?' } })
+        }
+        const value = code === FOCUSED_JS ? { editable: true, password: page.password } : code === 'document.readyState' ? 'complete' : code.includes('innerWidth') ? { w: 1000, h: 700 } : 'Example text'
+        return { result: { value } } as R
+      }
+      if (q.method === 'Input.dispatchKeyEvent' && q.params?.key === 'Tab' && page.onTab) page.password = true
+      if (q.method === 'Page.getNavigationHistory') return { currentIndex: 0, entries: [{ id: 1, url: `https://${NORTHWIND}/`, title: 'Docs' }] } as R
+      return {} as R
+    },
+    listen: (_tab, fn) => {
+      tell = fn
+      return () => undefined
+    },
+    exclusive: (_tab, fn) => fn(),
+  }
+  const keys = (): string[] => sent.filter((x) => x.method === 'Input.dispatchKeyEvent' && x.params.type !== 'keyUp').map((x) => String(x.params.key))
+  const answered = (): unknown[] => sent.filter((x) => x.method === 'Page.handleJavaScriptDialog').map((x) => x.params.accept)
+  const why = (run: Promise<unknown>): Promise<string> => run.then(() => 'done', (e: Error) => e.message)
+  let ended = 0
+  const tab = new BraveTabSurface(link, 7, { frame: () => undefined, changed: () => undefined, closed: () => void ended++ })
+  const PASSWORD = 'That is a password box. Passwords are for the person to type: ask them to type it in their own browser.'
+  same('pressing keys types into an ordinary box', [await why(tab.press('a')), keys()], ['done', ['a']])
+  page.password = true
+  sent.length = 0
+  same('a key that types a character is refused in a password box, as typing is', [await why(tab.press('a')), await why(tab.press('Shift+B')), keys()], [PASSWORD, PASSWORD, []])
+  same('keys that type nothing still work there: Enter sends the form the person filled in', [await why(tab.press('Enter')), keys()], ['done', ['Enter']])
+  page.password = false
+  page.onTab = true
+  sent.length = 0
+  same('keys that move into a password box first do not get around it', [await why(tab.press('Tab x')), keys()], [PASSWORD, ['Tab']])
+  page.password = false
+  page.onTab = false
+
+  sent.length = 0
+  page.boxDuringStep = true
+  await tab.press('Escape')
+  same('a box the page raises during an agent\'s step is answered, so the step is not left hanging', answered(), [false])
+  await c.pause(1100)
+  sent.length = 0
+  tell({ kind: 'cdp', method: 'Page.javascriptDialogOpening', params: { type: 'confirm', message: 'Discard draft?' } })
+  await c.pause(30)
+  same('a box the person raises between steps is left for them: nothing answers it', answered(), [])
+  page.box = true
+  same('while it is open the next step waits for them, and says whose box it is', await why(tab.text()),
+    'The page is showing the user a box ("Discard draft?") that is theirs to answer. Ask them to answer it, or work in another tab.')
+  check('and still nothing answered it', answered().length === 0)
+  page.box = false
+  same('once they have answered it, work carries on', await why(tab.text()), 'done')
+
+  sent.length = 0
+  tell({ kind: 'detached', reason: 'canceled_by_user' })
+  const taken = await why(tab.text())
+  check('Cancel on the browser\'s bar takes the tab back for good: the next step is refused and nothing attaches again',
+    /^The user stopped agents from controlling this tab/.test(taken) && !!tab.refused && !sent.some((x) => x.method === 'cdp.attach' || x.method === 'tabs.activate'), taken)
+
+  const other = new BraveTabSurface(link, 8, { frame: () => undefined, changed: () => undefined, closed: () => void ended++ })
+  await other.text()
+  other.close()
+  sent.length = 0
+  same('a tab that was let go of is not reached again', [await why(other.text()), await why(other.press('a')), sent.length, ended], ['That tab is closed. Open a new one, or switch to another tab.', 'That tab is closed. Open a new one, or switch to another tab.', 0, 1])
+  const slow = new BraveTabSurface(link, 9, { frame: () => undefined, changed: () => undefined, closed: () => undefined })
+  sent.length = 0
+  const refused = await why(withTabCheck(async () => { throw new Error('Location changed in queue') }, () => slow.press('a')))
+  same('the live site check runs inside a queued step before any key goes out', [refused, keys()], ['Location changed in queue', []])
+  const under = why(slow.press('a b c'))
+  await c.pause(60)
+  slow.close()
+  sent.length = 0
+  check('a step that was under way when its tab was let go of stops there', (await under) === 'That tab is closed. Open a new one, or switch to another tab.' && keys().length === 0, keys().join(' '))
 }

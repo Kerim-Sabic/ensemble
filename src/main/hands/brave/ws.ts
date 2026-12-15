@@ -16,6 +16,7 @@ export interface WsPeer {
 }
 
 export interface WsHandlers {
+  authenticated?(): boolean
   message(text: string): void
   closed(): void
 }
@@ -78,6 +79,7 @@ export function acceptUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer
     },
   }
 
+  const limit = () => handlers?.authenticated?.() ? MAX_MESSAGE : 4096
   const read = (): void => {
     while (open) {
       if (buffer.length < 2) return
@@ -95,13 +97,13 @@ export function acceptUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer
       } else if (len === 127) {
         if (buffer.length < 10) return
         const big = buffer.readBigUInt64BE(2)
-        if (big > BigInt(MAX_MESSAGE)) return end(1009, 'Too big')
+        if (big > BigInt(limit())) return end(1009, 'Too big')
         len = Number(big)
         at = 10
       }
       // A client must mask everything it sends (RFC 6455 5.1).
       if (!masked) return end(1002, 'Unmasked')
-      if (len > MAX_MESSAGE) return end(1009, 'Too big')
+      if (len > limit()) return end(1009, 'Too big')
       if (buffer.length < at + 4 + len) return
       const mask = buffer.subarray(at, at + 4)
       const payload = Buffer.from(buffer.subarray(at + 4, at + 4 + len))
@@ -115,9 +117,10 @@ export function acceptUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer
       if (opcode === 0xa) continue
       if (opcode === 0x1 || opcode === 0x0) {
         if (opcode === 0x1 && parts.length) return end(1002, 'Interleaved')
+        if (parts.length >= 1024) return end(1009, 'Too many fragments')
         parts.push(payload)
         partsLength += payload.length
-        if (partsLength > MAX_MESSAGE) return end(1009, 'Too big')
+        if (partsLength > limit()) return end(1009, 'Too big')
         if (!fin) continue
         const text = Buffer.concat(parts).toString('utf8')
         parts = []

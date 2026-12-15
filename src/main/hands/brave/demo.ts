@@ -491,7 +491,7 @@ export function createDemoBrave(opts: DemoBraveOptions = {}): DemoBrave {
       for (const tab of tabs.values()) for (const h of [...tab.held]) h.gone()
     },
     // The demo pairs with nothing: the code is only there for the Settings card to show.
-    pair: () => ({ code: 'K7M2QX4D', expiresAt: Date.now() + 10 * 60_000 }),
+    pair: () => ({ code: 'K7M2QX4DBJ5MVEZ6A2PV7CR4EF63', expiresAt: Date.now() + 10 * 60_000 }),
     unpair() {
       state = 'waiting'
       for (const tab of tabs.values()) for (const h of [...tab.held]) h.gone()

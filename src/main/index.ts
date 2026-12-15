@@ -929,7 +929,13 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       }
     })
 
-    brave = DEMO ? createDemoBrave({ browser: electronBrowsers, dataDir }) : TESTING ? null : createBraveBridge({ dataDir, log: note, appVersion: app.getVersion() })
+    const sealer = safeStorage.isEncryptionAvailable()
+      ? { seal: (s: string) => `dpapi:${safeStorage.encryptString(s).toString('base64')}`, open: (s: string) => (s.startsWith('dpapi:') ? safeStorage.decryptString(Buffer.from(s.slice(6), 'base64')) : s.startsWith('plain:') ? s.slice(6) : s) }
+      : undefined
+    brave = DEMO ? createDemoBrave({ browser: electronBrowsers, dataDir }) : TESTING ? null : createBraveBridge({
+      dataDir, log: note, appVersion: app.getVersion(), sealer,
+      source: path.join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'extension'),
+    })
     hub = new Hub({
       projectSignals: DEMO ? undefined : projectSignals,
       dataDir,
@@ -949,9 +955,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
             roots: [app.getAppPath(), process.resourcesPath],
             openExternal: (url: string) => void shell.openExternal(url),
           },
-      sealer: safeStorage.isEncryptionAvailable()
-        ? { seal: (s: string) => `dpapi:${safeStorage.encryptString(s).toString('base64')}`, open: (s: string) => (s.startsWith('dpapi:') ? safeStorage.decryptString(Buffer.from(s.slice(6), 'base64')) : s.startsWith('plain:') ? s.slice(6) : s) }
-        : undefined,
+      sealer,
       isFocused: () => !!win && !win.isDestroyed() && win.isFocused(),
       hands: {
         browser: electronBrowsers,

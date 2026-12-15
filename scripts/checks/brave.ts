@@ -104,7 +104,7 @@ export default async function brave(c: Ctx): Promise<void> {
 
   // ───────────── the protocol ─────────────
   const code = newCode()
-  check('a pairing code has 8 characters a person cannot misread', code.length === 8 && [...code].every((ch) => CODE_ALPHABET.includes(ch)) && !/[01OIL]/.test(code))
+  check('a pairing code has 28 characters a person cannot misread', code.length === 28 && [...code].every((ch) => CODE_ALPHABET.includes(ch)) && !/[01OIL]/.test(code))
   same('what a person types is cleaned (spaces, dashes, case)', cleanCode(' ab cd-ef 23 '), 'ABCDEF23')
   const p = proof('secret', 'ext', 'a', 'b')
   check('a proof depends on its key, its direction and both nonces', p !== proof('secret', 'srv', 'a', 'b') && p !== proof('other', 'ext', 'a', 'b') && p !== proof('secret', 'ext', 'b', 'a'))
@@ -163,7 +163,9 @@ export default async function brave(c: Ctx): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-brave-check-'))
   const port = 47390 + Math.floor(Math.random() * 40)
   const log: string[] = []
-  const make = () => createBraveBridge({ dataDir: dir, source: path.join(root, 'extension'), log: (k, d) => log.push(`${k} ${d}`), ports: [port] })
+  // Exercise the same storage boundary as the app without requiring a Windows keyring.
+  const sealer = { seal: (s: string) => Buffer.from(s).toString('hex'), open: (s: string) => Buffer.from(s, 'hex').toString() }
+  const make = () => createBraveBridge({ dataDir: dir, source: path.join(root, 'extension'), sealer, log: (k, d) => log.push(`${k} ${d}`), ports: [port] })
   let bridge = make()
   await bridge.start()
   same('a fresh bridge waits for a browser to pair', [bridge.status().state, bridge.status().port], ['waiting', port])
@@ -203,11 +205,14 @@ export default async function brave(c: Ctx): Promise<void> {
   const real = new FakeExtension(port)
   await real.connect()
   const rh = (await real.next('hello')) as { nonce: string }
+  check('server challenge is bound to the listening port', rh.nonce.startsWith(bridge.status().port + ':'))
   real.send({ t: 'pair', v: 1, nonce: mine, proof: proof(fresh.code, 'ext', rh.nonce, mine), ext: '1.0.0', browser: 'Brave 158' })
   const paired = (await real.next('paired')) as { secret: string; proof: string } | null
   check('the right code pairs, and the bridge proves it knew the code', !!paired && paired.secret.length >= 32 && paired.proof === proof(fresh.code, 'srv', mine, rh.nonce))
   same('the browser is connected', bridge.status().state, 'connected')
-  check('the secret is kept for next time, the code is not', JSON.parse(fs.readFileSync(path.join(dir, 'brave.json'), 'utf8')).secret === paired?.secret && !fs.readFileSync(path.join(dir, 'brave.json'), 'utf8').includes(fresh.code))
+  const stored = fs.readFileSync(path.join(dir, 'brave.json'), 'utf8')
+  check('the sealed secret is kept for next time, the code is not', sealer.open(JSON.parse(stored).secret) === paired?.secret && !stored.includes(fresh.code))
+  check('no plain secret on disk with protected storage', !!paired && !stored.includes(paired.secret))
 
   // Requests go to the browser and come back.
   const answer = async (): Promise<void> => {
@@ -260,6 +265,9 @@ export default async function brave(c: Ctx): Promise<void> {
   check('nothing of the pairing is left on disk', !fs.existsSync(path.join(dir, 'brave.json')))
   back.close()
   await bridge.stop()
+  let refused = false
+  try { bridge.pair() } catch { refused = true }
+  check('pairing requires a listening bridge', refused)
   fs.rmSync(dir, { recursive: true, force: true })
   void log
 }

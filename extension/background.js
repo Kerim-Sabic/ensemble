@@ -19,8 +19,7 @@ let agentWindowId = null
 let pendingCode = null
 let ws = null
 let connected = false
-let serverNonce = ''
-let extNonce = ''
+let generation = 0
 let tryAt = 0
 let pinger = null
 let ready = null
@@ -51,7 +50,7 @@ async function load() {
   secret = typeof s.secret === 'string' ? s.secret : null
   stopped = !!s.stopped
   agentWindowId = typeof s.agentWindowId === 'number' ? s.agentWindowId : null
-  for (const t of await chrome.debugger.getTargets()) if (t.attached && t.tabId !== undefined) attached.add(t.tabId)
+  // Never adopt a target owned by DevTools or another extension.
   const kept = await chrome.storage.session.get('activity')
   for (const [tabId, a] of Array.isArray(kept.activity) ? kept.activity : []) activity.set(tabId, a)
   refreshView(secret ? 'Looking for Ensemble on this computer…' : '')
@@ -86,6 +85,7 @@ function send(msg) {
 }
 
 function drop(message) {
+  generation++
   connected = false
   if (pinger) clearInterval(pinger)
   pinger = null
@@ -100,17 +100,24 @@ async function connect() {
   if (ws || stopped || (!secret && !pendingCode)) return
   if (Date.now() < tryAt) return
   tryAt = Date.now() + 2000
+  const run = ++generation
   for (const port of PORTS) {
-    if (connected || stopped) return
+    if (connected || stopped || run !== generation) return
     const ok = await attempt(port)
     if (ok) return
   }
-  refreshView(secret ? 'Ensemble is not running. It connects by itself when Ensemble starts.' : 'Ensemble was not found. Start Ensemble, then type the code again.')
+  if (run !== generation) return
+  // A pasted code lives for one sweep of the loopback ports, never for alarm retries.
+  pendingCode = null
+  if (secret) setView({ state: 'error', message: 'Open Ensemble to reconnect. If you disconnected this profile in Settings, paste a new pairing code.' })
+  else refreshView('Check that Ensemble is open, then paste a fresh code.')
 }
 
 function attempt(port) {
   return new Promise((resolve) => {
     let settled = false
+    let authenticated = false
+    let serverNonce = '', extNonce = ''
     const done = (ok) => {
       if (settled) return
       settled = true
@@ -151,13 +158,19 @@ function attempt(port) {
       done(false)
     }
     sock.onmessage = async (ev) => {
+      if (ws !== sock || (settled && !authenticated)) return
       let msg
       try {
         msg = JSON.parse(ev.data)
       } catch {
         return
       }
+      if (!msg || typeof msg !== 'object') return
       if (msg.t === 'hello') {
+        if (serverNonce || typeof msg.nonce !== 'string' || !msg.nonce.startsWith(port + ':')) {
+          sock.close()
+          return done(false)
+        }
         if (msg.v !== PROTOCOL || typeof msg.nonce !== 'string') {
           setView({ message: 'This Ensemble is a different version. Update Ensemble or this extension.' })
           sock.close()
@@ -168,12 +181,15 @@ function attempt(port) {
         const key = secret || pendingCode
         const mode = secret ? 'auth' : 'pair'
         const proof = await hmac(key, 'ext', serverNonce, extNonce)
+        if (ws !== sock || settled) return
         sock.send(JSON.stringify({ t: mode, v: PROTOCOL, nonce: extNonce, proof, ext: chrome.runtime.getManifest().version, browser: browserName() }))
         return
       }
       if (msg.t === 'ok' || msg.t === 'paired') {
+        if (!extNonce || settled) return
         const key = msg.t === 'ok' ? secret : pendingCode
         const want = key ? await hmac(key, 'srv', extNonce, serverNonce) : ''
+        if (ws !== sock || settled) return
         if (!key || msg.proof !== want) {
           // Whatever answered on this port does not know the secret: it is not this browser's Ensemble.
           sock.close()
@@ -188,6 +204,8 @@ function attempt(port) {
           pendingCode = null
           await chrome.storage.local.set({ secret })
         }
+        if (ws !== sock || settled) return
+        authenticated = true
         connected = true
         pinger = setInterval(() => send({ t: 'ping' }), 20000)
         refreshView('')
@@ -195,6 +213,10 @@ function attempt(port) {
         return done(true)
       }
       if (msg.t === 'denied') {
+        if (!authenticated) {
+          sock.close()
+          return done(false)
+        }
         if (msg.why === 'unknown') {
           // Ensemble no longer knows this browser (it was disconnected there): pair again.
           secret = null
@@ -207,16 +229,16 @@ function attempt(port) {
         sock.close()
         return done(true)
       }
-      if (!connected) return
-      if (msg.t === 'req') return answer(msg)
+      if (!authenticated || !connected) return
+      if (msg.t === 'req') return answer(msg, sock)
     }
   })
 }
 
 // ───────────── requests ─────────────
 
-async function answer(msg) {
-  const reply = (ok, r, e) => send({ t: 'res', id: msg.id, ok, r, e })
+async function answer(msg, sock) {
+  const reply = (ok, r, e) => ws === sock && connected && send({ t: 'res', id: msg.id, ok, r, e })
   try {
     const fn = handlers[msg.m]
     if (!fn) throw new Error(`This extension does not do "${msg.m}".`)
@@ -235,24 +257,15 @@ function friendly(e) {
   return text
 }
 
-async function groupIds() {
-  const groups = await chrome.tabGroups.query({ title: GROUP })
-  return new Set(groups.map((g) => g.id))
-}
-
+// A group name is cosmetic. Only tabs this extension created in this session
+// are eligible for activation or closing. Separate keys avoid lost concurrent writes.
 async function oursSet() {
-  const s = await chrome.storage.session.get('ours')
-  const ids = new Set(Array.isArray(s.ours) ? s.ours : [])
-  const groups = await groupIds()
-  for (const t of await chrome.tabs.query({})) if (groups.has(t.groupId)) ids.add(t.id)
-  return ids
+  const state = await chrome.storage.session.get(null)
+  return new Set(Object.keys(state).filter(k => /^owned:\d+$/.test(k)).map(k => Number(k.slice(6))))
 }
 
-async function remember(tabId) {
-  const s = await chrome.storage.session.get('ours')
-  const ids = new Set(Array.isArray(s.ours) ? s.ours : [])
-  ids.add(tabId)
-  await chrome.storage.session.set({ ours: [...ids] })
+function remember(tabId) {
+  return chrome.storage.session.set({ ['owned:' + tabId]: true })
 }
 
 function info(t, ours) {
@@ -299,20 +312,19 @@ const handlers = {
     const ours = await oursSet()
     return (await chrome.tabs.query({})).filter((t) => t.id !== undefined).map((t) => info(t, ours))
   },
-  async 'tabs.create'({ url, active }) {
+  async 'tabs.create'({ url }) {
     const target = typeof url === 'string' && url ? url : 'about:blank'
     let windowId = await agentWindow()
     let tab
     if (windowId === null) {
       // Agents get a window of their own, so the person's own tabs are left as they are.
-      const w = await chrome.windows.create({ url: target, focused: !!active, type: 'normal' })
+      const w = await chrome.windows.create({ url: target, focused: false, type: 'normal' })
       windowId = w.id
       agentWindowId = windowId
       await chrome.storage.local.set({ agentWindowId })
       tab = w.tabs && w.tabs[0]
     } else {
       tab = await chrome.tabs.create({ windowId, url: target, active: true })
-      if (active) await chrome.windows.update(windowId, { focused: true }).catch(() => {})
     }
     await remember(tab.id)
     const existing = (await chrome.tabGroups.query({ title: GROUP, windowId }))[0]
@@ -323,10 +335,10 @@ const handlers = {
     const fresh = await chrome.tabs.get(tab.id)
     return info(fresh, await oursSet())
   },
-  async 'tabs.activate'({ tabId, focus }) {
-    const t = await chrome.tabs.update(tabId, { active: true })
-    if (focus) await chrome.windows.update(t.windowId, { focused: true }).catch(() => {})
-    return info(t, await oursSet())
+  async 'tabs.activate'({ tabId }) {
+    const ours = await oursSet()
+    const t = ours.has(tabId) ? await chrome.tabs.update(tabId, { active: true }) : await chrome.tabs.get(tabId)
+    return info(t, ours)
   },
   async 'tabs.close'({ tabId }) {
     const ours = await oursSet()
@@ -346,6 +358,7 @@ const handlers = {
   },
   async 'cdp.send'({ tabId, method, params }) {
     if (!CDP_ALLOWED.includes(method)) throw new Error(`"${method}" is not allowed through the Ensemble extension.`)
+    if (method === 'Page.navigate' && !/^https?:\/\//i.test(params?.url)) throw new Error('Only web addresses can be opened.')
     await attach(tabId)
     // The agent sees the page, not Ensemble's own mark on it.
     if (method === 'Page.captureScreenshot' && activity.has(tabId)) {
@@ -388,6 +401,10 @@ async function attach(tabId) {
   if (attached.has(tabId)) return
   await chrome.debugger.attach({ tabId }, '1.3')
   attached.add(tabId)
+  // Keep the renderer responsive to input without focusing the person's desktop window.
+  if ((await oursSet()).has(tabId)) {
+    await chrome.debugger.sendCommand({ tabId }, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
+  }
   await chrome.debugger.sendCommand({ tabId }, 'Page.enable', {}).catch(() => {})
   // Stop on the tab's own pill reaches the extension through this binding.
   await chrome.debugger.sendCommand({ tabId }, 'Runtime.enable', {}).catch(() => {})
@@ -454,6 +471,7 @@ function sendTabs() {
 }
 chrome.tabs.onCreated.addListener(sendTabs)
 chrome.tabs.onRemoved.addListener((tabId) => {
+  void chrome.storage.session.remove('owned:' + tabId)
   attached.delete(tabId)
   if (activity.delete(tabId)) chrome.storage.session.set({ activity: [...activity] }).catch(() => {})
   refreshView()
@@ -478,7 +496,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     await ready
     if (msg.t === 'pair') {
       const code = cleanCode(msg.code)
-      if (!/^[A-Z0-9]{8}$/.test(code)) return respond({ ok: false, view: { ...view, message: 'The code has 8 letters and digits. Copy it from Ensemble.' } })
+      if (!/^[A-Z0-9]{28}$/.test(code)) return respond({ ok: false, view: { ...view, message: 'The code has 28 letters and digits. Copy it from Ensemble.' } })
       pendingCode = code
       secret = null
       await chrome.storage.local.remove('secret')

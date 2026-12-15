@@ -10,7 +10,7 @@
 //    nothing before that proof checks out, so a program that took the port first gets nowhere.
 // 4. Then requests go one way ({t:"req"} -> {t:"res"}) and events the other ({t:"ev"}). The extension pings
 //    every 20 seconds, which also keeps its service worker alive.
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
 export const PROTOCOL = 1
 /** The extension tries these in order. */
@@ -18,15 +18,14 @@ export const PORTS = [47118, 47119, 47120, 47121]
 /** Fixed by the public key in extension/manifest.json. */
 export const EXTENSION_ID = 'djihclokmkgapikibgidbpaolllnpdic'
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`
-/** A pairing code: 8 characters a person cannot misread (no 0/O, 1/I/L). */
+/** A pairing code: 28 characters a person cannot misread (no 0/O, 1/I/L). */
 export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 export const CODE_MS = 10 * 60_000
 /** Wrong codes before the code is thrown away. */
 export const CODE_TRIES = 5
 
 export function newCode(): string {
-  const bytes = randomBytes(8)
-  return [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('')
+  return Array.from({ length: 28 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('')
 }
 
 export function nonce(): string {

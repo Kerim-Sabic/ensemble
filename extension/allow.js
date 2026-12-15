@@ -19,9 +19,9 @@ export const CDP_ALLOWED = [
 ]
 
 /** The DevTools events passed on to the app. */
-export const CDP_EVENTS = ['Page.javascriptDialogOpening', 'Page.frameNavigated', 'Page.loadEventFired', 'Page.domContentEventFired']
+export const CDP_EVENTS = ['Page.javascriptDialogOpening', 'Page.javascriptDialogClosed', 'Page.frameNavigated', 'Page.loadEventFired', 'Page.domContentEventFired']
 
-/** What a person can type as a pairing code: 8 characters, spaces and dashes ignored. */
+/** What a person can type as a pairing code: 28 characters, spaces and dashes ignored. */
 export function cleanCode(typed) {
   return String(typed || '').replace(/[\s-]+/g, '').toUpperCase()
 }
