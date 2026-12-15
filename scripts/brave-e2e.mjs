@@ -280,6 +280,36 @@ try {
   const again = await surface.snapshot().then(() => true, () => false)
   check('Resume lets them continue', again)
 
+  // Two agents at once, in two tabs of the same window: each gets exactly its own results.
+  const tabB = await bridge.newTab(`${base}/second`)
+  const other = bridge.surface(tabB.id, { frame() {}, changed() {}, closed() {} })
+  await surface.navigate(`${base}/form`)
+  snap = await surface.snapshot()
+  const nameA = refOf(/Your name/)
+  const sendA = refOf(/Send order/)
+  const results = await Promise.all([
+    (async () => {
+      const seen = []
+      for (const who of ['Cy', 'Dee', 'Eve']) {
+        await surface.type(who, { ref: nameA })
+        await surface.click({ ref: sendA })
+        seen.push(/Hello, (\w+)/.exec(await surface.text())?.[1])
+      }
+      return seen.join(',')
+    })(),
+    (async () => {
+      const seen = []
+      for (let i = 0; i < 3; i++) {
+        await other.navigate(`${base}/second?n=${i}`)
+        seen.push((await other.snapshot()).title)
+      }
+      return seen.join(',')
+    })(),
+  ])
+  check('two agents in two tabs of one window work at the same time without mixing up', results[0] === 'Cy,Dee,Eve' && results[1] === 'Second page,Second page,Second page', JSON.stringify(results))
+  other.close()
+  await bridge.close(tabB.id)
+
   // The mark on the tab: who works here and what they are doing, with Stop. Checked from the test's own
   // DevTools connection, which sees the page as the person does (the agent's pictures leave the mark out).
   const pageTarget = (await cdp('Target.getTargets')).targetInfos.find((t) => t.type === 'page' && t.url.startsWith(base))

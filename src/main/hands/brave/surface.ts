@@ -22,7 +22,15 @@ export interface TabLink {
   call<T = unknown>(method: string, params?: unknown, ms?: number): Promise<T>
   /** DevTools events, tab updates and the end of control for one tab. Returns a function that stops listening. */
   listen(tabId: number, fn: (ev: TabEvent) => void): () => void
+  /**
+   * Runs one step on its own in the tab's window. Each step brings its tab to the front first, so two agents
+   * working in tabs of the same window take turns step by step instead of pulling the window from each other.
+   */
+  exclusive<T>(tabId: number, fn: () => Promise<T>): Promise<T>
 }
+
+/** The steps that are taken one at a time per window. */
+const STEPS = ['navigate', 'history', 'snapshot', 'click', 'type', 'select', 'press', 'scroll', 'find', 'text', 'picture'] as const
 
 export type TabEvent =
   | { kind: 'cdp'; method: string; params: Record<string, unknown> }
@@ -148,6 +156,11 @@ export class BraveTabSurface implements BrowserSurface {
     private hooks: BrowserHooks,
   ) {
     this.stopListening = link.listen(tabId, (ev) => this.on(ev))
+    const self = this as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+    for (const name of STEPS) {
+      const step = self[name].bind(this)
+      self[name] = (...a: unknown[]) => link.exclusive(tabId, () => step(...a))
+    }
   }
 
   get width(): number {
@@ -468,7 +481,7 @@ export class BraveTabSurface implements BrowserSurface {
   }
 
   /** The visible part of the page, scaled so it is at most MAX_WIDTH wide and its pixels match page positions. */
-  private async capture(): Promise<Picture | null> {
+  private async capture(retry = true): Promise<Picture | null> {
     const m = await this.cdp<{ cssVisualViewport?: { pageX: number; pageY: number; clientWidth: number; clientHeight: number } }>('Page.getLayoutMetrics').catch(() => null)
     const vv = m?.cssVisualViewport
     const w = vv?.clientWidth || this.view.w
@@ -479,7 +492,13 @@ export class BraveTabSurface implements BrowserSurface {
       { format: 'jpeg', quality: 72, fromSurface: true, clip: { x: vv?.pageX || 0, y: vv?.pageY || 0, width: w, height: h, scale: k } },
       15000,
     ).catch(() => null)
-    if (!r?.data) return null
+    if (!r?.data) {
+      // A window hidden behind others is not drawn, so it cannot be pictured: bring it forward once and try again.
+      if (!retry) return null
+      await this.link.call('tabs.activate', { tabId: this.tabId, focus: true }).catch(() => undefined)
+      await sleep(350)
+      return this.capture(false)
+    }
     this.view = { w, h, k }
     return { data: r.data, width: Math.round(w * k), height: Math.round(h * k) }
   }

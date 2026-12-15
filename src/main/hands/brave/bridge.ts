@@ -307,8 +307,25 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
       srv.listen(p, '127.0.0.1', () => resolve(srv))
     })
 
+  /** One step at a time per window (see TabLink.exclusive). */
+  const queues = new Map<string, Promise<unknown>>()
   const link: TabLink = {
     call: (m, p, ms) => call(m, p, ms),
+    exclusive<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
+      const win = tabs.find((t) => t.id === tabId)?.windowId
+      const key = win === undefined ? `tab:${tabId}` : `window:${win}`
+      const before = queues.get(key) || Promise.resolve()
+      const run = before.then(fn, fn)
+      const tail = run.then(
+        () => undefined,
+        () => undefined,
+      )
+      queues.set(key, tail)
+      void tail.then(() => {
+        if (queues.get(key) === tail) queues.delete(key)
+      })
+      return run
+    },
     listen(tabId, fn) {
       let set = tabListeners.get(tabId)
       if (!set) tabListeners.set(tabId, (set = new Set()))

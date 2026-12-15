@@ -33,6 +33,9 @@ extraResources:
   # The skills that ship with the app (the library reads them from resources/skills, next to the program).
   - from: resources/skills
     to: skills
+  # The browser extension (Your browser): the bridge copies it to <data>/brave-extension, where the person loads it.
+  - from: extension
+    to: extension
 asar: true
 npmRebuild: false
 
