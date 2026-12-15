@@ -2,6 +2,11 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.1 (2026-12-15)
+
+- **An update can no longer leave Ensemble unable to start.** Before it touches anything, the installer checks for enough free disk space. If there isn't enough, Ensemble stays as it was, says how much space to free, and opens again. After copying, the installer checks that every file Ensemble needs to start is in place and repairs an incomplete copy on the spot. In 7.0.0, an update on a nearly full drive could leave Ensemble unable to open until it was reinstalled.
+- **Restart now checks the disk first.** If there isn't room for the update, Ensemble stays open and names the drive, the space the update needs and the space that's free.
+
 ## 7.0.0 (2026-12-15)
 
 - Explore connections by task, category or service. Paste an HTTPS MCP address into search to review a custom connection.
