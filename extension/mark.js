@@ -12,7 +12,7 @@ export const MARK_JS = String.raw`(function () {
   var CSS = [
     ':host{all:initial}',
     '.glow{position:fixed;inset:0;pointer-events:none;z-index:2147483646;border-radius:0;',
-    '  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--c) 70%,transparent),inset 0 0 24px 2px color-mix(in srgb,var(--c) 30%,transparent),inset 0 0 90px 10px color-mix(in srgb,var(--c) 12%,transparent);',
+    '  box-shadow:inset 0 0 0 2px #916aff,inset 0 0 9px 1px #8757ff80,inset 0 0 30px 3px #743cff47,inset 0 0 80px 6px #8652ff18;',
     '  animation:breathe 2.8s ease-in-out infinite}',
     '@keyframes breathe{0%,100%{opacity:.75}50%{opacity:1}}',
     '.pill{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;',

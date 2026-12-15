@@ -394,6 +394,7 @@ function SettingsFinder({ find, setFind, none, scroller }: { find: string; setFi
 }
 
 export function SettingsDialog() {
+  const launch = useStore(s => s.settings.launchAnimation) ?? !matchMedia('(prefers-reduced-motion: reduce)').matches
   const updateHint = useUpdateHint(useStore((s) => s.env.version))
   const open = useStore((s) => s.modal?.kind === 'settings')
   const vault = useStore((s) => s.vault)
@@ -433,15 +434,15 @@ export function SettingsDialog() {
               ]}
             />
           </SRow>
-          <SRow label="Go crazy animation" hint="Play the launch when you send a Go crazy message. Respects reduced motion.">
-            <Toggle checked={settings.launchAnimation !== false} onChange={(launchAnimation) => set({ launchAnimation })} label="Go crazy animation" />
+          <SRow label="Go crazy animation" hint="Play full screen when you send. Defaults to off with reduced motion.">
+            <Toggle checked={launch} onChange={(launchAnimation) => set({ launchAnimation })} label="Go crazy animation" />
           </SRow>
-          {settings.launchAnimation !== false && (
+          {launch && (
             <SRow label="Launch sound" hint="Play sound effects during the Go crazy animation.">
               <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Launch sound" />
             </SRow>
           )}
-          {settings.launchAnimation !== false && (
+          {launch && (
             <SRow label="Launch scene" keywords="soundtrack music mp3" hint="Pick a favorite or rotate on each send. Add up to 4 local MP3s, each up to 12 seconds and 512 KB.">
               <LaunchTrack />
             </SRow>

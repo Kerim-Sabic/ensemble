@@ -156,7 +156,6 @@ export function App() {
               {effectiveView === 'now' && <NowView />}
               {effectiveView === 'inbox' && <InboxView />}
             </div>
-            {effectiveView === 'chat' && <LaunchScene />}
           </main>
         </div>
       </div>
@@ -183,6 +182,7 @@ export function App() {
       <Palette />
       <Viewer />
       <Toasts />
+      <LaunchScene />
     </Tooltip.Provider>
   )
 }

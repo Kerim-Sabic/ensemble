@@ -232,6 +232,9 @@ interface Bounds {
   maximized?: boolean
 }
 
+// Only undo fullscreen if this presentation entered it. A renderer reload or
+// a stalled animation must never strand the user in fullscreen.
+let presentScene = (_active: boolean): void => {}
 function createWindow(): void {
   const boundsFile = path.join(dataDir, 'window.json')
   const saved = readJson<Bounds>(boundsFile, { width: 1380, height: 880 })
@@ -263,8 +266,33 @@ function createWindow(): void {
   if (saved.maximized && !HIDDEN) win.maximize()
   guardFrames(win.webContents)
 
+  const owner = win
+  let presenting = false
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  const leave = () => {
+    clearTimeout(deadline)
+    if (!presenting) return
+    presenting = false
+    if (!owner.isDestroyed()) owner.setFullScreen(false)
+  }
+  presentScene = (active) => {
+    if (!active) return leave()
+    if (owner.isDestroyed() || !owner.isVisible() || !owner.isFocused() || owner.isMinimized()) return
+    if (!presenting && owner.isFullScreen()) return
+    clearTimeout(deadline)
+    deadline = setTimeout(leave, 15000)
+    if (!presenting) {
+      presenting = true
+      owner.setFullScreen(true)
+    }
+  }
+  owner.on('leave-full-screen', () => { presenting = false })
+  owner.on('hide', leave)
+  owner.on('minimize', leave)
+  owner.webContents.on('render-process-gone', leave)
+
   const remember = debounce(() => {
-    if (!win || win.isDestroyed() || win.isMinimized()) return
+    if (!win || win.isDestroyed() || win.isMinimized() || presenting || win.isFullScreen()) return
     const maximized = win.isMaximized()
     const b = maximized ? readJson<Bounds>(boundsFile, saved) : win.getBounds()
     writeJson(boundsFile, { ...b, maximized })
@@ -300,6 +328,7 @@ function createWindow(): void {
   // agents' browsers were never taken off: without this, those browsers are never closed when unused.
   win.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
+      leave()
       filmJobs.stopAll()
       hub?.screenViewersGone()
     }
@@ -762,6 +791,7 @@ function registerIpc(): void {
       if (!img || img.isEmpty()) throw new Error('That picture cannot be copied.')
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })])
     },
+    presentLaunch: (active: boolean) => presentScene(active === true),
     installUpdate: () => updates?.install(),
     openExternal: async (url: string) => {
       if (/^https?:\/\//.test(url)) await shell.openExternal(url)

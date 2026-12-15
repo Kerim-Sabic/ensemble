@@ -74,6 +74,10 @@ async function setup() {
     const n = events.length
     const id = await ask((mode ? '' : '/gocrazy ')+'design the landing page', mode)
     check(scene() && events.length === n+1 && events[n] === id,'Expected one launch')
+    window.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter', repeat:true}))
+    await waitFor(60)
+    const box=scene()?.getBoundingClientRect()
+    check(box && box.x===0 && box.y===0 && Math.abs(box.width-innerWidth)<1 && Math.abs(box.height-innerHeight)<1,'Launch must survive held Enter and fill the viewport')
     check(Object.values(S().agents).some(a=>a.chatId===id && a.phase!=='idle'), 'Agent should be running during launch')
     return 'Animation and dispatch in '+id
   }

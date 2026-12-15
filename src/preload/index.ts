@@ -198,6 +198,7 @@ const METHODS = [
   'copyImage',
   'openExternal',
   'checkUpdates',
+  'presentLaunch',
   'installUpdate',
 ] as const
 

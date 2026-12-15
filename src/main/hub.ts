@@ -2811,6 +2811,8 @@ ${task.brief}`.slice(0, 3000)
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
+    // Signal the accepted explicit send before recovery or provider startup.
+    if (launch && this.settings.launchAnimation !== false) this.emit({ type: 'crazy-launch', chatId: chat.id })
     // The team was cut short and you say "continue": everything that was under way is picked up.
     if (mode !== 'direct' && cut && toLead && !attachments.length && !goalIn && !control && text.length < 160 && CONTINUE.test(text)) {
       void this.resumeChat(chat.id, { said: { text: body, images, item } })
@@ -2916,7 +2918,6 @@ ${task.brief}`.slice(0, 3000)
       itemIds: [...pre.itemIds, item.id],
       parts: leadIn ? [{ text: leadIn, itemIds: pre.itemIds }, { text: body, itemIds: [item.id], user: true, images }] : undefined,
     })
-    if (launch && toLead && this.settings.launchAnimation !== false) this.emit({ type: 'crazy-launch', chatId: chat.id })
 
     this.nameChat(chat, text)
     this.touch(chat, text)

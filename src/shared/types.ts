@@ -1534,6 +1534,7 @@ export interface EnsembleApi extends OperatorBridge {
 
   checkUpdates(): Promise<void>
   /** Restarts Ensemble on the downloaded version. */
+  presentLaunch(active: boolean): Promise<void>
   installUpdate(): Promise<void>
   /** The person's own browser through the Ensemble extension (src/main/hands/brave). */
   braveStatus(): Promise<BraveStatus>

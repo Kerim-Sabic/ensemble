@@ -2,6 +2,11 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 6.5.3 (2026-12-15)
+
+- In Brave and Chrome, a violet border shows which tab Ensemble is using. Each agent keeps its own coloured dot next to its name and the Stop button.
+- Fixed a display issue when holding Enter to send a message.
+
 ## 6.5.2 (2026-12-15)
 
 - **Set up your browser after updating.** Open the sidebar shortcut or find **Browser extension** in **Connectors**. Choose Brave or Chrome and copy the folder path and pairing code right from the setup window.
