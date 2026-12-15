@@ -58,7 +58,7 @@
   "wait": 300
  },
  {
-  "js": "window.__voiceDevice('wasm'); return 'back to the default'",
+  "js": "window.__voiceDevice('wasm'); return 'now the small model on the processor'",
   "wait": 100
  },
  {

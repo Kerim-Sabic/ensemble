@@ -8,7 +8,7 @@ import trace from './trace'
 import remote from './remote'
 import rooms from './rooms'
 import platform from './platform'
-import voice from './voice'
+import voice, { voiceModels } from './voice'
 import modes from './modes'
 import github from './github'
 import goals from './goals'
@@ -104,6 +104,7 @@ export const CHECKS: [string, Checks][] = [
   ['shared projects', rooms],
   ['platforms and distribution', platform],
   ['voice', voice],
+  ['voice models and recordings', voiceModels],
   ['ways of working and first run', modes],
   ['GitHub workflows', github],
   ['goals that finish', goals],

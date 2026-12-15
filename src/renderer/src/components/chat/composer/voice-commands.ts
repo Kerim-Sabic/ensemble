@@ -57,10 +57,12 @@ const commandOf = (clause: string): VoiceCommand | null => LOOKUP.get(norm(claus
  * ("[BLANK_AUDIO]", "(music)") are dropped, and spacing is made single.
  */
 export function tidySpeech(raw: string): string {
-  return raw
+  const t = raw
     .replace(/\[[^\]]*\]|\((?:music|silence|noise|applause|laughs?|inaudible|blank_audio)[^)]*\)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+  // What the model writes for a breath or a keyboard ("." or "..."): no letter or digit, nothing said.
+  return /[\p{L}\p{N}]/u.test(t) ? t : ''
 }
 
 /** Words after which a closing "send it" belongs to the sentence ("…and send it"), not to the app. */
@@ -162,8 +164,15 @@ export const COMMAND_WORDS: Record<VoiceCommand, string> = {
 /** The languages the speech model is offered in, by the name the model takes. */
 export const VOICE_LANGUAGES: { id: string; label: string }[] = [
   { id: 'english', label: 'English' },
+  { id: 'auto', label: 'English or Bosnian (detected)' },
   { id: 'bosnian', label: 'Bosnian' },
   { id: 'croatian', label: 'Croatian' },
   { id: 'serbian', label: 'Serbian' },
   { id: 'german', label: 'German' },
 ]
+
+/** Whisper's code for each language offered. */
+export const WHISPER_CODES: Record<string, string> = { english: 'en', bosnian: 'bs', croatian: 'hr', serbian: 'sr', german: 'de' }
+
+/** "auto": the speech itself decides between these, from its first 30 seconds. */
+export const AUTO_LANGUAGES = ['english', 'bosnian']

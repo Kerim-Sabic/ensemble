@@ -1,9 +1,49 @@
 // The message box's ears: the microphone, a simple ear for when speaking has stopped, and the
 // worker that turns speech into text on this computer. Nothing here sends audio anywhere.
-import { RUNTIME_MISMATCH, type VoiceIn, type VoiceOut } from './voice-protocol'
+import { RUNTIME_MISMATCH, VOICE_MODELS, type VoiceIn, type VoiceOut, type VoiceTier } from './voice-protocol'
 
-/** Set once the speech model has been downloaded on this computer: later uses ask nothing. */
+/**
+ * Which speech model has been downloaded on this computer (its name and revision): later uses of
+ * that model ask nothing. 7.0.2 wrote '1' here, for the small model, the only one it had.
+ */
 export const VOICE_READY_KEY = 'ensemble.voice.ready'
+/** 'small' when the person chose the small model; otherwise the best this computer can run. */
+export const VOICE_MODEL_KEY = 'ensemble.voice.model'
+
+/** How a downloaded model is remembered. */
+export const modelKey = (t: VoiceTier): string => `${VOICE_MODELS[t].model}@${VOICE_MODELS[t].revision}`
+
+/** The model whose files are on this computer, from what was remembered (7.0.2's '1' is the small one). */
+export function readyTier(stored: string | null): VoiceTier | null {
+  if (stored === '1' || stored === modelKey('small')) return 'small'
+  if (stored === modelKey('large')) return 'large'
+  return null
+}
+
+/**
+ * The model to use: the large one when the graphics card can run it and the person has not chosen
+ * the small one. The worker still falls back to the small one if the card fails when it is tried.
+ */
+export async function wantedTier(): Promise<VoiceTier> {
+  if (prefer === 'wasm' || localStorage.getItem(VOICE_MODEL_KEY) === 'small') return 'small'
+  return (await capableGpu()) ? 'large' : 'small'
+}
+
+type Adapter = { isFallbackAdapter?: boolean; features?: { has(f: string): boolean }; info?: { isFallbackAdapter?: boolean } }
+let gpuChecked: Promise<boolean> | null = null
+/** A real graphics card with half precision (WebGPU shader-f16): what the large model needs. Asked once. */
+function capableGpu(): Promise<boolean> {
+  gpuChecked ??= (async () => {
+    try {
+      const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<Adapter | null> } }).gpu
+      const a = gpu ? await gpu.requestAdapter() : null
+      return !!a && !a.isFallbackAdapter && !a.info?.isFallbackAdapter && !!a.features?.has('shader-f16')
+    } catch {
+      return false
+    }
+  })()
+  return gpuChecked
+}
 
 /** One plain line for each way voice can fail. The box is left as it was. */
 export const VOICE_ERRORS = {
@@ -23,8 +63,9 @@ export class VoiceError extends Error {}
 
 let worker: Worker | null = null
 let seq = 0
-const waiting = new Map<number, { resolve(r: { text: string; ms: number; device: string }): void; reject(e: Error): void }>()
-let ready: Promise<string> | null = null
+type Heard = { text: string; ms: number; device: string; language: string }
+const waiting = new Map<number, { resolve(r: Heard): void; reject(e: Error): void }>()
+let ready: Promise<{ device: string; tier: VoiceTier }> | null = null
 let onProgress: ((loaded: number, total: number) => void) | null = null
 
 function theWorker(): Worker {
@@ -34,7 +75,7 @@ function theWorker(): Worker {
     const m = e.data
     if (m.type === 'progress') onProgress?.(m.loaded, m.total)
     else if (m.type === 'result') {
-      waiting.get(m.id)?.resolve({ text: m.text, ms: m.ms, device: m.device })
+      waiting.get(m.id)?.resolve({ text: m.text, ms: m.ms, device: m.device, language: m.language })
       waiting.delete(m.id)
     } else if (m.type === 'failed' && m.id != null) {
       waiting.get(m.id)?.reject(new VoiceError(m.message))
@@ -59,7 +100,7 @@ function dropWorker(): void {
 
 /** How long a download may go without any progress before it counts as failed. */
 const LOAD_STALL_MS = 120_000
-/** The model takes a few hundred MB while loaded: it is let go after this long unused, and loads again from the cache when needed. */
+/** The model takes from a few hundred MB to about 2 GB while loaded: it is let go after this long unused, and loads again from the cache when needed. */
 const IDLE_UNLOAD_MS = 10 * 60_000
 let idle: ReturnType<typeof setTimeout> | null = null
 function restIdle(): void {
@@ -74,22 +115,31 @@ function restIdle(): void {
   }, IDLE_UNLOAD_MS)
 }
 
-/** For checks: start again with a fresh worker, on the processor only ('wasm') or the best there is ('auto'). */
+/** The person's choice of model (Settings, or the first-use card): 'best' or 'small'. The next use loads it. */
+export function chooseModel(choice: 'best' | 'small'): void {
+  if (choice === 'small') localStorage.setItem(VOICE_MODEL_KEY, 'small')
+  else localStorage.removeItem(VOICE_MODEL_KEY)
+  dropWorker()
+}
+
+/** For checks: start again with a fresh worker, with the small model on the processor only ('wasm') or the best there is ('auto'). */
 export function resetVoice(to: 'auto' | 'wasm'): void {
   dropWorker()
   prefer = to
 }
-// The processor by default: with this 8-bit model it measured faster than the graphics card
-// (3.9 s against 6.1 s for 5 s of speech, on an NVIDIA card). 'auto' tries the card first.
-let prefer: 'auto' | 'wasm' = 'wasm'
+// The best there is: the large model on a capable graphics card, the small one on the processor otherwise.
+let prefer: 'auto' | 'wasm' = 'auto'
 
-/** Loads the model (downloading it the first time). Resolves with where it runs: 'webgpu' or 'wasm'. */
-export function loadVoice(progress?: (loaded: number, total: number) => void): Promise<string> {
+/**
+ * Loads the model (downloading it the first time). Resolves with where it runs ('webgpu' or 'wasm')
+ * and which model it is: the small one when the large one was wanted but the card could not run it.
+ */
+export function loadVoice(progress?: (loaded: number, total: number) => void): Promise<{ device: string; tier: VoiceTier }> {
   if (progress) onProgress = progress
   if (ready) return ready
   const w = theWorker()
   restIdle()
-  ready = new Promise<string>((resolve, reject) => {
+  ready = new Promise<{ device: string; tier: VoiceTier }>((resolve, reject) => {
     // A download that stops moving fails after a while, instead of spinning for ever.
     let stall: ReturnType<typeof setTimeout> | null = null
     const arm = (): void => {
@@ -106,8 +156,8 @@ export function loadVoice(progress?: (loaded: number, total: number) => void): P
       else if (m.type === 'ready') {
         if (stall) clearTimeout(stall)
         w.removeEventListener('message', on)
-        localStorage.setItem(VOICE_READY_KEY, '1')
-        resolve(m.device)
+        localStorage.setItem(VOICE_READY_KEY, modelKey(m.tier))
+        resolve({ device: m.device, tier: m.tier })
       } else if (m.type === 'failed' && m.stage === 'load') {
         if (stall) clearTimeout(stall)
         w.removeEventListener('message', on)
@@ -117,7 +167,7 @@ export function loadVoice(progress?: (loaded: number, total: number) => void): P
     }
     w.addEventListener('message', on)
     arm()
-    w.postMessage({ type: 'load', prefer } satisfies VoiceIn)
+    void wantedTier().then((tier) => w.postMessage({ type: 'load', tier } satisfies VoiceIn))
   })
   return ready
 }
@@ -126,7 +176,7 @@ export function loadVoice(progress?: (loaded: number, total: number) => void): P
  * Turns 16 kHz mono audio into text. Gives up (and throws the worker away) when it takes far
  * longer than the audio itself, which is what a machine too slow for this looks like.
  */
-export async function transcribe(audio: Float32Array, language: string): Promise<{ text: string; ms: number; device: string }> {
+export async function transcribe(audio: Float32Array, language: string): Promise<Heard> {
   await loadVoice()
   const w = theWorker()
   const id = ++seq

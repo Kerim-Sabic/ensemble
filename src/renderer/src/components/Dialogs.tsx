@@ -15,6 +15,7 @@ import { YourBrowserCard } from './YourBrowser'
 import { Orb } from './Orb'
 import { CortexConnectRows } from './CortexConnect'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
+import { chooseModel, VOICE_MODEL_KEY } from './chat/composer/voice'
 import { Logo } from './Sidebar'
 import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
@@ -468,7 +469,7 @@ export function SettingsDialog() {
           </SRow>
           <SRow
             label="Voice"
-            hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer. Spoken commands, said on their own: "send it", "stop", "new chat", "pin max", "unpin max", "make this a goal".`}
+            hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer: "Most accurate" runs a large model on the graphics card when it can (a one-time 1.6 GB download), "Small" a 105 MB one on the processor. Spoken commands, said on their own: "send it", "stop", "new chat", "pin max", "unpin max", "make this a goal".`}
           >
             <select
               aria-label="Language you speak"
@@ -481,6 +482,15 @@ export function SettingsDialog() {
                   {l.label}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="Speech model"
+              defaultValue={localStorage.getItem(VOICE_MODEL_KEY) === 'small' ? 'small' : 'best'}
+              onChange={(e) => chooseModel(e.target.value === 'small' ? 'small' : 'best')}
+              className={cn(inputClass, 'ml-1 h-7 w-auto py-0 pr-7 text-[12.5px]')}
+            >
+              <option value="best">Most accurate</option>
+              <option value="small">Small</option>
             </select>
             <span className="ml-1 text-[12px] text-ink-3">Commands</span>
             <Toggle checked={settings.voice?.commands !== false} onChange={(commands) => set({ voice: { language: settings.voice?.language || 'english', commands } })} label="Spoken commands" />
