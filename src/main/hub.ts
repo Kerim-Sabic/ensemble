@@ -47,7 +47,7 @@ import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
-import { taskProfile } from '@shared/taskfit'
+import { taskProfile, taskRoute } from '@shared/taskfit'
 import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
 import { Resources, capacityLine } from './resources'
@@ -99,7 +99,7 @@ import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@sha
 import type { AgentRuntime, RuntimeEvent, TeamTool } from './providers/types'
 import { recoveryPlan } from './recovery-plan'
 import { projectRequest, type ReadProject } from './project-context'
-import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
+import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
 import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
@@ -242,6 +242,8 @@ const MAX_MOVES = 3
 const ACTIVE_ELSEWHERE_MS = 30 * 60_000
 /** Allowance read longer ago than this no longer says an account has room. */
 const STALE_USAGE_MS = 30 * 60_000
+/** A teammate with this much more allowance left than the lead (as a share of its tighter window) takes the lead's substantial work. */
+const SPARE_MARGIN = 0.1
 /** How long after a lead's last hand-out its first reply is looked at, when the reply is still under way. */
 const FLOOR_LOOK_MS = 90 * 1000
 /** A chat cut short this recently before the first start on a new version was cut by the update's own restart, and is picked up again without asking. */
@@ -2410,6 +2412,29 @@ export class Hub implements SessionHost {
    * left, and a refill coming soon).
    */
   /**
+   * The teammate the lead should hand substantial work to so that the accounts drain evenly: one whose
+   * allowance left (the tighter of its session and its week) is clearly more than the lead's own, or any
+   * fine one when the lead is running low. Null when the lead has as much as anyone, or works alone.
+   */
+  spareFor(chat: Chat, lead: Account): { lead: string; leadLeft: number; mate: string; mateLeft: number; low?: boolean } | null {
+    if (lead.spawned || !this.settings.smartModels) return null
+    const leftOf = (a: Account): number => {
+      const b = budgetOf(this.accounts.usage.get(this.accounts.baseId(a.id)))
+      return Math.min(b.session?.left ?? 0.5, b.weekly?.left ?? 0.5)
+    }
+    const low = this.accounts.supply(lead.id).state !== 'ok'
+    const mine = leftOf(lead)
+    const mates = this.teamOf(chat)
+      .filter((a) => a.id !== lead.id && !a.spawned && a.enabled && a.provider !== 'operator' && a.provider !== 'gemini')
+      .filter((a) => this.accounts.isReady(a.id) && !this.accounts.limitedUntil(a.id) && this.accounts.supply(a.id).state === 'ok' && !this.staleUsage(a))
+      .map((a) => ({ a, left: leftOf(a) }))
+      .sort((x, y) => y.left - x.left)
+    const best = mates[0]
+    if (!best || (!low && best.left < mine + SPARE_MARGIN)) return null
+    return { lead: lead.name, leadLeft: mine, mate: best.a.name, mateLeft: best.left, low: low || undefined }
+  }
+
+  /**
    * Allowance last read more than half an hour ago, when the account reports it at all: the reading
    * can no longer be trusted to say there is room (a failed probe leaves the last good one in place).
    */
@@ -2929,6 +2954,12 @@ ${task.brief}`.slice(0, 3000)
       const auto = autoNote(fit, { team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, vault: this.vault?.exists ? this.settings.vaultNotes : null, browser: this.hands.abilities().browser, told })
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = auto.note + body
+    }
+    // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
+    if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
+      const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
+      const spare = big ? this.spareFor(chat, account) : null
+      if (spare) body = spareNote(spare) + body
     }
     if (channel && mode !== 'plan') body = channelNote(mode === 'quick' ? 'analyze' : channel, text) + body
     if (studying) body = studyNote({ topic: topicLine(studying), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, lead: toLead }) + body

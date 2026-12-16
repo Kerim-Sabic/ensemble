@@ -158,6 +158,54 @@ export default async function orchestration703(c: Ctx): Promise<void> {
       same('and it is still used when no other account can take the work', placer.pick(two, { exclude: [...only, other.id], spareLead: true })?.id, leadBase.id)
     } else check('the demo lead has a teammate of its own provider', false)
 
+    // ----- the lead's own account is spared: substantial work goes to the teammate with the most left -----
+    {
+      const leadAcc = h.accounts.get(lead.id) as Account
+      const mates = h.teamOf(chat).filter((a) => a.id !== lead.id && !a.spawned && a.enabled && (a.provider === 'claude' || a.provider === 'chatgpt'))
+      const soon = Date.now() + 3 * 3600e3
+      const week = Date.now() + 4 * 24 * 3600e3
+      const use = (id: string, session: number, weekly = 0.2): void => h.accounts.setUsage(id, { session: { utilization: session, resetsAt: soon }, weekly: { utilization: weekly, resetsAt: week } })
+      const saved = new Map(mates.concat(leadAcc).map((a) => [a.id, h.accounts.usage.get(a.id)]))
+      for (const m of mates) use(m.id, 0.6)
+      const roomy = mates[0]
+      use(roomy.id, 0.1)
+      use(leadAcc.id, 0.7)
+      const spare = h.spareFor(chat, leadAcc)
+      check('a lead with clearly less allowance left than a teammate is told to hand its work to the one with the most left', spare?.mate === roomy.name && Math.round((spare?.leadLeft || 0) * 100) === 30 && Math.round((spare?.mateLeft || 0) * 100) === 80, JSON.stringify(spare))
+      use(leadAcc.id, 0.15)
+      same('a lead with as much left as anyone does the work as usual', h.spareFor(chat, leadAcc), null)
+      use(leadAcc.id, 0.12, 0.97)
+      check('a lead that is running low hands work on whatever its own numbers say', h.spareFor(chat, leadAcc)?.low === true)
+      use(leadAcc.id, 0.7)
+      // What the lead is really handed, with the turn stopped before it runs.
+      const hh = h as unknown as { session(chat: Chat, a: Account): { enqueue(x: { text: string }): void } }
+      const handed = (text: string, mode?: 'thorough' | 'quick' | 'direct'): string => {
+        const ch = h.createChat({ cwd: c.work, title: 'Northwind checkout' })
+        const session = hh.session(ch, leadAcc)
+        const sent: string[] = []
+        const real = session.enqueue
+        session.enqueue = (x) => void sent.push(x.text)
+        h.contextInDemo = true
+        try {
+          h.send({ chatId: ch.id, to: leadAcc.id, text, mode })
+        } finally {
+          h.contextInDemo = false
+          session.enqueue = real
+        }
+        return sent.join('\n')
+      }
+      const big = 'Build a dashboard app for Harbor Audio with:\n- a sales chart\n- a returns table\n- CSV export\n- sign-in'
+      const note = handed(big)
+      check('substantial work for a drained lead comes with the note naming the teammate, ahead of the user\'s words', new RegExp(`<team-balance>[\\s\\S]*assign_task \\(to: "${roomy.name}"\\)[\\s\\S]*</team-balance>`).test(note) && note.indexOf('<team-balance>') < note.indexOf('Build a dashboard app'), note.slice(0, 300))
+      check('and with Verified as well', /<team-balance>/.test(handed('Review the release notes', 'thorough')))
+      check('a thank-you, a Quick and a Direct message carry no such note', !/team-balance/.test(handed('Thanks!')) && !/team-balance/.test(handed(big, 'quick')) && !/team-balance/.test(handed(big, 'direct')))
+      use(leadAcc.id, 0.15)
+      check('with the accounts even, the lead is not told to hand it off', !/team-balance/.test(handed(big)))
+      for (const [id, u] of saved) if (u) h.accounts.usage.set(id, u)
+      const prompts = fs.readFileSync(path.join(process.cwd(), 'src/main/prompts.ts'), 'utf8')
+      check("the lead's standing rules say its account is the one to spare", /Your account carries the lead, so spare it/.test(prompts))
+    }
+
     // Allowance read long ago no longer says there is room.
     const stale = ready.find((a) => a.id !== leadBase.id) as Account
     const keep = h.accounts.usage.get(stale.id)

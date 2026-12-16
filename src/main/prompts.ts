@@ -571,6 +571,23 @@ export interface FitContext {
   told?: ReadonlySet<string>
 }
 
+/**
+ * Ahead of substantial work for the lead when its own account has clearly less allowance left than a
+ * teammate's: the work goes to that teammate, so the accounts drain evenly and the lead keeps enough to
+ * lead. It comes before the way of working and overrides its "yourself" for the doing, not the checking.
+ */
+export function spareNote(o: { lead: string; leadLeft: number; mate: string; mateLeft: number; low?: boolean }): string {
+  const pct = (v: number): string => `${Math.round(v * 100)}%`
+  const why = o.low
+    ? `Your account (${o.lead}) is running low on allowance; ${o.mate} has ${pct(o.mateLeft)} left.`
+    : `Your account (${o.lead}) has ${pct(o.leadLeft)} of its allowance left, ${o.mate} has ${pct(o.mateLeft)}.`
+  return `<team-balance>
+${why} Spare yours: hand this work to ${o.mate} with assign_task (to: "${o.mate}") and a full brief, the critical path included, as one whole task when its steps depend on each other. Where the way of working below says to do something yourself, ${o.mate} does it, and you keep the plan, the check of what comes back and the answer to the user. Do it yourself only when it is smaller than its brief would be.
+</team-balance>
+
+`
+}
+
 /** Ahead of a small change to named code: proof in scope, and no claim for a check that did not run. */
 const SMALL_CODE = `<way-of-working mode="auto">
 The app read this as a small code change. Check it in scope: run the tests that cover what you changed, with a case that would fail without the change, and say what you ran and what it printed. Never claim an unrun check passed.
@@ -1029,6 +1046,7 @@ ${solo ? 'Every agent you start is a full agent working on your account and shar
 
 ## When to hand work off
 Inspect the inputs, constraints and hardest unknown first. Own the critical path. Do small tasks and coupled steps yourself. Delegate only substantial independent parts that can run in parallel, a specialist capability or a check that could change your answer. Each handoff costs time and allowance. For costly mistakes, ask a fresh reviewer who did none of the work to check specific risks.
+Your account carries the lead, so spare it: when a <team-balance> note names a teammate with more allowance left, that teammate does the work, critical path included, and you plan, brief and check.
 
 ## Writing a brief
 Each teammate sees only its brief. Preserve the user’s relevant words, exclusions and corrections. Include the outcome, necessary context, findings, owned files, constraints, how to test, and what evidence to return. Give researchers a question, source and freshness criteria, links and dates.${draws(ctx) ? ' Give designers the rubric, references and paths of the generated images.' : ''}
