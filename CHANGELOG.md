@@ -2,6 +2,13 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.4 (2026-12-16)
+
+- **The lead no longer does the heavy work on its own account.** Before bigger work reaches the lead, Ensemble compares how much allowance each account has left. When a teammate has clearly more, the lead hands it the work, the main part included, and keeps the plan, the check and the answer. So the accounts drain more evenly, and the lead keeps enough to lead. Quick, Direct and small changes stay with the lead.
+- **Helpers spread over the whole team.** New agents and handed-out work go to the accounts with the most room, counting agents busy in other chats too, and the lead's own account only when the others are clearly busier.
+- **Smarter model choice.** A model picked by hand for an account is now the most it uses: the lead always runs it, and work handed to it can run a step below when that has proven enough. What the team learns about models is used under "Save most" too, a model that fails on a task gets one more try a step up, and ChatGPT's middle step is Terra rather than its lightest model.
+- An account whose allowance has not been read for a while no longer counts as having room, and a slow sign-in check no longer marks a working Claude account as signed out.
+
 ## 7.0.3 (2026-12-15)
 
 - **Speech to text is far more accurate.** On a computer with a capable graphics card, voice now uses a much larger speech model (Whisper large-v3-turbo) on the graphics card. On our test recordings it wrote 98 of 100 product names right (75 before), misheard about half as many words of accented English, and Bosnian went from 81% of words wrong to 19%. It is faster too: about 1.6 seconds for 10 seconds of speech. The first use downloads it once (about 1.6 GB) and asks before it does. You can keep the small model instead (Settings, Voice, Speech model). Computers without such a card keep the small model.
