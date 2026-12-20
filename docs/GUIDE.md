@@ -195,13 +195,13 @@ Clips approved while Astra is already reviewing on the same model reach that rev
 
 Full timeline asks OpenAI Video Understanding for consecutive windows of picture and sound at the source frame rate where supported. When audio is missing, the agent is asked to request it separately for the same time range. If ffprobe is installed, Ensemble reads track lengths and frame counts locally to help plan the review. You can still request a review without ffprobe.
 
-The connector returns pages of media. It cannot promise uninterrupted synchronized playback. The chat reports the pictures and audio blocks returned for each clip and flags gaps it can detect. Counts alone cannot establish what the model saw or heard. If continuous playback is essential, keep that requirement explicit.
+The connector returns pages of media. It cannot promise uninterrupted synchronized playback. The chat reports the pictures and audio blocks returned for each clip and flags gaps it can detect. If a page was left unfinished, the report names its requested time range when available. Use that range to ask for a closer pass. Counts alone cannot establish what the model saw or heard. If continuous playback is essential, keep that requirement explicit.
 
-Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. A public YouTube link uses the separate browser tool described below.
+Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. For public YouTube links with sound, see [Gemini media review](#gemini-media-review).
 
 ### Sound files and what each model can take
 
-Attach a WAV, MP3, M4A, AAC, OGG, Opus, FLAC or WebA file. The message box shows how the selected model can use it. Choose **Let it hear** on individual files or **Let it hear all** for the group. Leave the boxes clear to keep the audio local.
+Attach a WAV, MP3, M4A, AAC, OGG, Opus, FLAC or WebA file. The message box shows how the selected model can use it. Choose **Let it hear** on individual files or **Let it hear all** for the group. Leave all review options clear to keep the audio local. The table shows what each chat model can receive directly. You can also request a separate Gemini review below.
 
 | Model | Pictures | Sound | Video |
 |---|---|---|---|
@@ -212,11 +212,27 @@ Attach a WAV, MP3, M4A, AAC, OGG, Opus, FLAC or WebA file. The message box shows
 
 Approval covers one message on one account and model. Stop, a handoff or a new turn ends permission to retrieve audio. Reopen a stopped message with **Edit** and approve the files again. Asking to keep the work local or offline overrides the checkboxes. If your ChatGPT account offers **Hear it with GPT-6.3-Astra**, you can switch for just that message without changing the account’s usual model.
 
-**listen_audio** normally sends 16 kHz mono WAV. This works well for speech and loses stereo placement and some high frequencies. To check a final mix, use the original recording. Without ffmpeg, the tool accepts supported WAV files and complete MP3s it can verify are at most one minute long. Other formats and MP3 excerpts require ffmpeg. YouTube links supply silent frames and sometimes captions. To review the sound, attach the original audio or video and select the appropriate approval.
+**listen_audio** normally sends 16 kHz mono WAV. This works well for speech and loses stereo placement and some high frequencies. To check a final mix, use the original recording. Without ffmpeg, the tool accepts supported WAV files and complete MP3s it can verify are at most one minute long.
+
+### Gemini media review
+
+You can stay in a chat with Astra, Claude or another teammate and ask Gemini to inspect [public YouTube videos with sound](https://ai.google.dev/gemini-api/docs/video-understanding#youtube), direct media links or recordings. Gemini receives the media. Your chat model gets timestamped notes and instructions to identify what Gemini could see and hear. Video analysis samples pictures and can miss fast cuts. Neither service guarantees uninterrupted playback.
+
+1. Open **Connectors → Gemini media review**. Enter a Gemini API key, choose which accounts may offer the review and select **Connect**. This checks model access. A Gemini chat sign-in alone does not provide an API key.
+2. In **Chat**, paste a public YouTube link or a direct HTTPS address ending in a supported audio or video extension. For links, leave the built-in browser enabled. You can also attach files.
+3. Select **Review with Gemini** or tick individual sources, then **Send**. The request runs once for this message. If the chat is busy, the review waits for its turn. Use **Don’t use Gemini** to clear the choice before sending.
+
+To review just the cut from 0:43 to 0:58, append `&t=43&end=58` to a YouTube watch link, or `?t=43&end=58` to a short link. With only a start time the review runs through the end. With no times it requests the entire video. Long videos can cost more or exceed the model’s limits.
+
+Choose up to 10 items. Private or unlisted YouTube videos, other sites’ watch pages and signed download links are unsupported. Direct media links must be public and under 15 MB each. Ensemble accepts up to 64 MiB of local files combined. If Google rejects a large request, try a shorter clip or fewer items. The [file input guide](https://ai.google.dev/gemini-api/docs/file-input-methods) covers Google’s limits.
+
+The review sends your selected links or file contents and standard review instructions to Google. It leaves out your message, conversation history and local filenames. Your usual chat model still gets your message and the list of attachments. Check [Google’s API terms](https://ai.google.dev/gemini-api/terms) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) before using private recordings. Google may use free-tier content to improve its products depending on your region.
+
+**Stop** cancels pending work. Say *work offline* to revoke media permissions across the chat. Neither action can recall data already received by a service or reverse a charge. Going online again requires a fresh selection. A chat model restart can reuse the notes on that account without requesting another review.
 
 ### Watching a YouTube video
 
-With the built-in browser enabled, paste a public YouTube link and ask a teammate to review it. Agents with team tools, including Astra, can use **watch_video** on watch pages, Shorts, `youtu.be` links and live links. A timestamp such as `?t=43` starts the review there.
+If you leave Gemini review off, agents with team tools, including Astra, can use the built-in browser’s **watch_video** tool on watch pages, Shorts, `youtu.be` links and live links. A timestamp such as `?t=43` starts the review there.
 
 - **What you see.** A separate, signed-out player samples frames and returns the time each frame was decoded for. The player profile is cleared afterwards. The chat keeps a preview of the frames. Ask about a particular moment to look closer.
 - **Sound and captions.** The link tool is muted. It can read captions when the player provides them. For native video and sound review on a compatible Astra account, attach an MP4 or WebM and approve the clips for that message.

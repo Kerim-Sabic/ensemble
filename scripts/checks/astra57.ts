@@ -41,10 +41,16 @@ export default async function astra57(c: Ctx): Promise<void> {
   same('a 12 frame result is a page', timeline.view(page, Array(12).fill(frame), { next_cursor: 'first' }), {})
   const warning = timeline.receipt()
   check('frames alone warn about pending sound and pages', warning?.level === 'warn' && /no sound returned/.test(warning.text) && /more pages pending/.test(warning.text))
+  check('a partial page names the unfinished window, without revealing a cursor or claiming a playback time',
+    !!warning?.text.includes('more pages pending for 0–30s') && !/private-|first|last watched/.test(warning.text))
   timeline.view({ ...page, cursor: 'first' }, [frame], {})
   for (const start of [0, 60, 90]) timeline.view({ ...page, modalities: ['audio'], start, end: Math.min(start + 30, 93.388) }, [sound], {})
   const gap = timeline.receipt()?.text || ''
   check('a missing middle audio window is visible even with later sound', gap.includes('audio gap 30–60s') && !/private-|more pages pending/.test(gap))
+  const extraPlan = await timeline.prepare([clip.path, 'steered-new.webm'], signal)
+  check('a clip added mid-review keeps its place in both the plan and the receipt',
+    extraPlan.includes('Clip 2 (seconds)') && !extraPlan.includes('Clip 1 (seconds)') &&
+    (timeline.receipt()?.text || '').includes('Clip 2 · 0 frames'))
   const silent = new NativeTimeline(async () => facts && { ...facts, hasAudio: false })
   await silent.prepare([clip.path], signal)
   silent.metadata({ path: clip.path }, [], {})

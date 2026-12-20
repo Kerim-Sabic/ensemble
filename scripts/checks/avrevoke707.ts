@@ -155,6 +155,19 @@ export default async function avrevoke707(c: Ctx): Promise<void> {
       await settle(s)
     }
 
+    {
+      const { chat, s } = await fresh()
+      hub.send({ chatId: chat.id, to: g.id, text: 'Start working' })
+      hub.send({ chatId: chat.id, to: g.id, text: 'Previously queued', attachments: [wav('harbor-take.wav', g.id), clip('northwind.mp4', g.id)] })
+      hub.steer({ chatId: chat.id, to: g.id, text: OFFLINE })
+      hub.steer({ chatId: chat.id, to: g.id, text: 'You can go online again.' })
+      await settle(s)
+      await c.until('previously queued text is delivered', () => live(s).sent.some(i => i.text.includes('Previously queued')))
+      const sent = live(s).sent.at(-1)!
+      check('going online before the queue drains cannot revive prior audio or video grants', !sent.audio && !sent.nativeVideoFor)
+      await settle(s)
+    }
+
     // ---- ordinary steering is untouched ----
     {
       const { chat, s } = await fresh()

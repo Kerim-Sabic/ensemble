@@ -11,7 +11,7 @@ type Clip = {
   images: number
   sound: number
   stalled: number
-  pending: Map<string, string>
+  pending: Map<string, { cursor: string; range?: string }>
   seen: Set<string>
   pictures: [number, number][]
   audio: [number, number][]
@@ -73,6 +73,7 @@ export class NativeTimeline {
   private pages = 0
 
   async prepare(paths: string[], signal: AbortSignal): Promise<string> {
+    const previous = this.files.size
     const selected: { path: string; clip: Clip }[] = []
     for (const file of paths) {
       if (!nativeClip(file) || this.files.has(fileKey(file))) continue
@@ -89,7 +90,7 @@ export class NativeTimeline {
       const f = clip.facts
       if (!f) return []
       const windows = Math.ceil(f.duration / 30)
-      return ['Clip ' + (i + 1) + ' (seconds) ' + JSON.stringify(f) + '. Plan ' + windows +
+      return ['Clip ' + (previous + i + 1) + ' (seconds) ' + JSON.stringify(f) + '. Plan ' + windows +
         ' consecutive windows, last ' + ((windows - 1) * 30) + ' to ' + f.duration + '.']
     })
     return plans.length ? '<local-timing>\nPlanning metadata in full timeline selection order. Confirm with get_metadata. These numbers establish no viewing or listening.\n' + plans.join('\n') + '\n</local-timing>\n\n' : ''
@@ -127,7 +128,7 @@ export class NativeTimeline {
     const sound = parts.filter(p => p.type === 'audio' && p.data).length
     const pending = clip.pending.get(window)
     if (next && (next === cursor || clip.seen.has(key([window, next])))) return { stop: 'the connector repeated a video cursor' }
-    if (clip.seen.has(page) || (!images && !sound) || (pending && cursor !== pending)) {
+    if (clip.seen.has(page) || (!images && !sound) || (pending && cursor !== pending.cursor)) {
       if (++clip.stalled >= VIDEO_BOUNDS.repeats) return { stop: 'the connector returned no new video or audio for three calls' }
       return
     }
@@ -135,14 +136,16 @@ export class NativeTimeline {
     clip.seen.add(page)
     clip.images += images
     clip.sound += sound
-    if (next) clip.pending.set(window, next)
-    else clip.pending.delete(window)
     // Requested ends can disprove coverage, never prove it. Do not turn them into playback timestamps.
     const start = args.start ?? 0
+    let range: string | undefined
     if (typeof start === 'number' && start >= 0 && typeof args.end === 'number' && Number.isFinite(args.end) && args.end > start) {
+      range = start + '–' + args.end + 's'
       if (images) clip.pictures.push([start, args.end])
       if (sound) clip.audio.push([start, args.end])
     }
+    if (next) clip.pending.set(window, { cursor: next, range })
+    else clip.pending.delete(window)
     ++clip.pages
     ++this.pages
     if (clip.pages >= timelineBudget(clip.facts) || this.pages >= 4096) {
@@ -166,7 +169,11 @@ export class NativeTimeline {
         if (!clip.sound) missing.push('no sound returned')
         else if (audioGap) missing.push('audio gap ' + audioGap)
       }
-      if (clip.pending.size) missing.push('more pages pending')
+      if (clip.pending.size) {
+        const ranges = [...new Set(Array.from(clip.pending.values(), p => p.range).filter(Boolean))]
+        const other = ranges.length > 3 ? ' and ' + (ranges.length - 3) + ' more' : ''
+        missing.push('more pages pending' + (ranges.length ? ' for ' + ranges.slice(0, 3).join(', ') + other : ''))
+      }
       if (missing.length) incomplete = true
       return (this.files.size > 1 ? 'Clip ' + (i + 1) + ' · ' : '') + clip.images + ' frames · ' +
         (f?.hasAudio === false && !clip.sound ? 'no audio track' : clip.sound + ' audio blocks') +

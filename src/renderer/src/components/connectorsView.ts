@@ -55,12 +55,17 @@ export interface Health {
 }
 
 /** How a connector is doing, from its last real try. Off wins: a switched-off connector reaches nobody. */
+/** Gemini media review: no tool an agent can call. It runs only on media the person picks for a message. */
+export const mediaReview = (c: Pick<ConnectorView, 'catalogId'>): boolean => c.catalogId === 'gemini-review'
+
 export function healthOf(c: ConnectorView): Health {
   const tools = c.test?.ok ? c.test.tools : []
   if (appOnly(c.spec)) return { state: 'app-only', label: 'Only runs inside the Codex app', tone: 'quiet', tools }
   if (!c.enabled) return { state: 'off', label: 'Off', tone: 'quiet', tools }
   if (wantsSignIn(c)) return { state: 'sign-in', label: c.signedIn ? 'Sign in again' : 'Needs you to sign in', tone: 'warn', tools }
   if (!c.test) return { state: 'untried', label: c.signedIn ? 'Signed in, not tried yet' : 'Not tried yet', tone: 'quiet', tools }
+  // A tool count would mislead here ("0 tools" reads as broken): say what it is ready for.
+  if (c.test.ok && mediaReview(c)) return { state: 'working', label: 'Ready · reviews only media you pick', tone: 'ok', tools: [] }
   if (c.test.ok && c.test.partial) return { state: 'working', label: 'Partial tool list', tone: 'warn', tools }
   if (c.test.ok) return { state: 'working', label: `Works · ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}${c.signedIn ? ' · signed in' : ''}`, tone: 'ok', tools }
   return { state: 'failing', label: c.test.error?.trim() || 'Did not connect', tone: 'bad', tools }

@@ -4,6 +4,7 @@ import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, File
 import type { Attachment, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
+import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { IMAGE_EXT } from '@shared/tools'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
@@ -144,7 +145,9 @@ export function Composer() {
   const [timelineChoice, setTimelineChoice] = useState<boolean>()
   const timeline = timelineChoice ?? requestsTimeline(text)
   const single = !extras.kind && !hasGoal && !text.trim().startsWith('/') && !text.trim().startsWith('@')
-  const offline = hasClips && localVideoOnly(text)
+  // The chat itself may keep media on this computer (a request carried over from earlier messages).
+  const chatOffline = useStore((s) => !!chatId && !!s.chats.find((c) => c.id === chatId)?.videoOffline)
+  const offline = hasClips && (localVideoOnly(text) || chatOffline)
   const canChoose = supportsClips && single && !offline
   const eligible = !!videoAccount && canChoose && !limited && !gone && statuses[videoAccount]?.state === 'ready'
   useEffect(() => {
@@ -171,7 +174,7 @@ export function Composer() {
   // On a ChatGPT account whose own model cannot hear, a model it offers that can (for this message only).
   const hearer = target?.provider === 'chatgpt' ? statuses[target.id]?.models?.find(m => m.value && m.value !== 'default' && m.inputModalities?.includes('audio')) : undefined
   const hearingModel = hearWith || oneOff?.value || currentModel?.value
-  const canHear = !!reach?.model && (!hearingModel || reach.model === hearingModel) && reach.route !== 'local' && single && !localVideoOnly(text) && !limited && !gone && !signedOut
+  const canHear = !!reach?.model && (!hearingModel || reach.model === hearingModel) && reach.route !== 'local' && single && !localVideoOnly(text) && !chatOffline && !limited && !gone && !signedOut
   // A consent is for one model as well: a new target, files or model asks again.
   useEffect(() => {
     allowHearing([])
@@ -187,8 +190,14 @@ export function Composer() {
     void api.soundReach(target.id, hearingModel).then(r => { if (live) setReach(r) }, () => { if (live) setReach(null) })
     return () => { live = false }
   }, [sounds.length, target?.id, target?.model, hearingModel])
+  // Gemini media review (Google's API, through its connector): opt-in per message, never by default. A file goes one
+  // way only: a file picked for Gemini is not also approved for OpenAI video or hearing, and the reverse.
+  const geminiAllowed = single && extras.mode === 'chat' && !commandOf(text.trim()) && !!target && !gone && !signedOut && !limited
+  const gemini = useGeminiReview({ text, attachments, target, model: currentModel?.value, slot, allowed: geminiAllowed, offline: chatOffline || localVideoOnly(text), taken: [...approved, ...heardOk] })
+  const geminiFiles = gemini.sources.flatMap(s => s.path && gemini.picked.includes(s.key) ? [s.path] : [])
+  const otherSounds = sounds.filter(s => !geminiFiles.includes(s.path))
   // Every clip native review can take, for one "review all" choice (10 clips need not be 10 ticks).
-  const reviewable = offerReview ? attachments.filter(a => nativeClip(a.path)).map(a => a.path) : []
+  const reviewable = offerReview ? attachments.filter(a => nativeClip(a.path) && !geminiFiles.includes(a.path)).map(a => a.path) : []
   const allApproved = reviewable.length > 0 && reviewable.every(p => approved.includes(p))
   // The words ask for a native review: say so plainly while nothing is approved, so it is never quietly done with local tools.
   const askedNative = hasClips && asksNativeReview(text)
@@ -406,6 +415,8 @@ export function Composer() {
       } else if (extras.kind === 'loop' && body) opts.loop = loopOf(extras)
     }
     const sent: Draft = { text, attachments, extras, undo }
+    const sentGemini = gemini.request()
+    gemini.clear()
     setText('')
     setAttachments([])
     setExtras(NO_EXTRAS)
@@ -433,7 +444,11 @@ export function Composer() {
     // A review joins the reply under way only when that reply already runs on the review model; otherwise it
     // starts fresh on that model after it (the queued message then offers Send now).
     if (outgoing.some(a => a.nativeVideoFor) && !reviewJoins) delete opts.steer
-    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), onCreated: (id) => (created = id) })
+    // Gemini review goes only with a plain message the person sends here, and never into the reply under way:
+    // it waits for a new turn. The choice is used once and dropped.
+    const geminiReview = !commandOf(body) && !opts.mode && !opts.goal && !opts.loop ? sentGemini : undefined
+    if (geminiReview) delete opts.steer
+    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), onCreated: (id) => (created = id) })
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
@@ -453,7 +468,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target])
+  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -702,11 +717,14 @@ export function Composer() {
 
   const crazy = !kind && !command && extras.mode === 'gocrazy' && gocrazyAllowed(ultra)
   // Approved clips that cannot join the reply under way wait for it, and the button says so rather than "Steer".
-  const reviewWaits = reviewing && busy && !reviewJoins || soundWaits
+  // Gemini review never joins the reply under way: it waits for a new turn, like a review on another model.
+  const geminiWaits = busy && gemini.picked.length > 0
+  const reviewWaits = reviewing && busy && !reviewJoins || soundWaits || geminiWaits
   const steering = steerable && !afterReply && canSend && !reviewWaits
   const sendLabel = kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy'
     : steering ? (reviewJoins ? 'Steer: adds the approved clips to the review under way now' : 'Steer: reaches the work under way now')
     : soundWaits ? 'Queue the approved audio for the next reply'
+    : geminiWaits && !reviewing ? 'Queue: the Gemini review starts when the current reply ends'
     : reviewWaits ? `Queue: the native review on ${reviewModel?.label || 'the review model'} starts when the current reply ends`
     : busy ? 'Send when the current reply ends' : highEffort ? 'Send in Max' : 'Send'
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
@@ -829,16 +847,18 @@ export function Composer() {
                 {a.kind === 'image' ? <img src={api.fileUrl(a.path)} alt="" className="size-8 object-cover" /> : <FileText className="ml-2 size-3.5 text-ink-3" />}
                 <span className={cn('truncate', clipList ? 'min-w-0 flex-1' : 'max-w-[160px]')} title={a.name}>{a.name}</span>
                 {offerReview && nativeClip(a.path) && (
-                  <label className="flex shrink-0 cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2">
+                  <label className={cn('flex shrink-0 cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2', geminiFiles.includes(a.path) && 'cursor-not-allowed opacity-45')}>
                     <input type="checkbox" className="accent-[var(--link)]" checked={approved.includes(a.path)}
+                      disabled={geminiFiles.includes(a.path)} title={geminiFiles.includes(a.path) ? 'Picked for Gemini review' : undefined}
                       aria-label={`Use native video review for ${a.name}`}
                       onChange={e => approve(e.target.checked ? [...approved, a.path] : approved.filter(p => p !== a.path))} />
                     Native review
                   </label>
                 )}
                 {canHear && soundFile(a.path) && (
-                  <label className="flex cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2">
+                  <label className={cn('flex cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2', geminiFiles.includes(a.path) && 'cursor-not-allowed opacity-45')}>
                     <input type="checkbox" className="accent-[var(--link)]" checked={heardOk.includes(a.path)}
+                      disabled={geminiFiles.includes(a.path)} title={geminiFiles.includes(a.path) ? 'Picked for Gemini review' : undefined}
                       aria-label={`Let the model hear ${a.name}`}
                       onChange={e => allowHearing(e.target.checked ? [...heardOk, a.path] : heardOk.filter(p => p !== a.path))} />
                     Let it hear
@@ -860,7 +880,7 @@ export function Composer() {
           setFocus(a.id)
           setShowReviewers(false)
         }} />}
-        {hasClips && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
+        {hasClips && attachments.some(f => videoFile(f.path) && !geminiFiles.includes(f.path)) && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
           <p role="status" className="min-w-0 flex-[1_1_260px]">
           {reviewing && reviewable.length > 1 && <span className="font-medium text-ink">{approved.length} of {reviewable.length} clips approved. </span>}
           {canChoose && oneOff && <span className="font-medium text-ink">{oneOff.label} for this review only. </span>}
@@ -891,44 +911,46 @@ export function Composer() {
                 : 'Quick review samples the clip and checks key moments.'}</span>
             </div>
           )}
-          {askedNative && !reviewing && (
+          {askedNative && !reviewing && !geminiFiles.length && (
             <p role="alert" className="basis-full text-warn">
               {offerReview
                 ? `You asked for a native review, and no clip is approved yet. ${reviewable.length > 1 ? `Choose “Review all ${reviewable.length} clips natively”` : 'Tick Native review'} to let OpenAI receive them for this message only; sent as it is, the agent inspects them locally.`
                 : 'You asked for a native review, which is not available here (see above). Sent as it is, the agent inspects the clips locally and says so.'}
             </p>
           )}
-          {reviewWaits && !soundWaits && (
+          {reviewing && busy && !reviewJoins && !soundWaits && (
             <p role="status" className="basis-full text-ink-3">
               The reply under way runs on another model, so this review starts after it. To start it at once, send it and choose Send now on the queued message.
             </p>
           )}
         </div>}
-        {sounds.length > 0 && reach && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2" data-sound-route={reach.route}>
+        {otherSounds.length > 0 && reach && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2" data-sound-route={reach.route}>
           <p role="status" className="min-w-0 flex-[1_1_260px]">
             {hearWith && hearer && <span className="font-medium text-ink">{hearer.label} for this message only. </span>}
             {localVideoOnly(text) ? 'Your message keeps the audio on this computer.'
-              : reach.route === 'local' ? `${reach.why} Only local analysis is available.`
+              : chatOffline ? 'This chat keeps media on this computer.'
+              : reach.route === 'local' ? reach.why
               : !canHear ? 'Choose an available model and send a single message to approve audio.'
-              : heardOk.length ? <><span className="font-medium text-ink">{sounds.length === 1 ? 'Audio approved.' : `${heardOk.length} of ${sounds.length} audio files approved.`} </span>{reach.why}</>
+              : heardOk.length ? <><span className="font-medium text-ink">{otherSounds.length === 1 ? 'Audio approved.' : `${heardOk.length} of ${otherSounds.length} audio files approved.`} </span>{reach.why}</>
               : `${reach.why} Select “Let it hear” to allow this.`}
             {soundWaits && ' Audio review starts with the next reply. Choose Send now on the queued message to start sooner.'}
           </p>
-          {reach.route === 'local' && hearer && !hearWith && !localVideoOnly(text) && (
+          {reach.route === 'local' && hearer && !hearWith && !chatOffline && !localVideoOnly(text) && (
             <button type="button" className="shrink-0 font-medium text-link hover:underline" onClick={() => setHearWith(hearer.value)}>
               Hear it with {hearer.label}
             </button>
           )}
-          {canHear && (sounds.length > 1 || heardOk.length > 0) && (
+          {canHear && (otherSounds.length > 1 || heardOk.length > 0) && (
             <button type="button" className="shrink-0 font-medium text-link hover:underline"
-              onClick={() => allowHearing(heardOk.length === sounds.length ? [] : sounds.map(f => f.path))}>
-              {heardOk.length === sounds.length ? 'Clear audio' : `Let it hear all ${sounds.length}`}
+              onClick={() => allowHearing(heardOk.length === otherSounds.length ? [] : otherSounds.map(f => f.path))}>
+              {heardOk.length === otherSounds.length ? 'Clear audio' : `Let it hear all ${otherSounds.length}`}
             </button>
           )}
           {hearWith && (
             <button type="button" className="shrink-0 font-medium text-ink-3 hover:text-ink" onClick={() => setHearWith(null)}>Use the usual model</button>
           )}
         </div>}
+        <GeminiReviewRow g={gemini} allowed={geminiAllowed} offline={chatOffline || localVideoOnly(text)} busy={busy} who={target?.name || 'your chat'} />
         <div className="relative">
           <textarea
             ref={ref}
@@ -1089,7 +1111,7 @@ export function Composer() {
             </Tip>
           )}
           {busy && canSend && !status && (!steerable || reviewWaits) && (
-            <Tip label={reviewWaits ? 'The review starts on its own model when the current reply ends. Send now on the queued message starts it at once' : 'Sends when the current reply ends'} side="top">
+            <Tip label={geminiWaits && !reviewing ? 'The Gemini review starts when the current reply ends' : reviewWaits ? 'The review starts on its own model when the current reply ends. Send now on the queued message starts it at once' : 'Sends when the current reply ends'} side="top">
               <span className="ml-1.5 flex shrink-0 items-center gap-1 text-[11.5px] text-ink-4">
                 <CornerDownLeft className="size-3" /> queues
               </span>

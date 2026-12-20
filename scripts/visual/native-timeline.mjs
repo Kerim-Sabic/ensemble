@@ -76,10 +76,11 @@ async function sendSelection() {
   if (files?.length !== 16 || files[0].nativeVideoFor || files[0].nativeTimeline ||
     files.slice(1).some(f => !f.nativeTimeline || f.nativeVideoFor !== window.demoLead)) throw Error('Wrong approved selection')
   const sample = { kind: 'notice', id: 'sample', ts: Date.now(), level: 'warn',
-    text: 'Native video returned incomplete results. Counts do not confirm continuous playback.\nClip 1 · 2798 frames · 3 audio blocks · audio gap 90–93.388s\nClip 2 · 12 frames · 0 audio blocks · no sound returned, more pages pending' }
+    text: 'Native video returned incomplete results. Counts do not confirm continuous playback.\nClip 1 · 2798 frames · 3 audio blocks · audio gap 90–93.388s\nClip 2 · 12 frames · 0 audio blocks · no sound returned, more pages pending for 30–60s' }
   window.__ensemble.setState({ items: { ...stateForDemo().items, [window.demoKey]: [sample] } })
   await sleepForDemo(500)
   if (!document.body.innerText.includes('audio gap 90–93.388s\nClip 2')) throw Error('Gaps need separate rows')
+  if (!document.body.innerText.includes('more pages pending for 30–60s')) throw Error('Missing unfinished review interval')
   return 'Only 15 selected clips opted in. Separate gap notices visible.'
 }
 

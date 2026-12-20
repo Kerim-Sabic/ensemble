@@ -88,6 +88,7 @@ type End = Extract<RuntimeEvent, { type: 'turn-end' }>
 type OpenTool = { id: string; call: ToolCallUpdate }
 type ActiveTurn = {
   stop: AbortController
+  media: AbortController
   connection: ClientConnection
   prompting: boolean
   setMode?: () => Promise<void>
@@ -132,6 +133,10 @@ export class GeminiRuntime implements AgentRuntime {
 
   send(input: TurnInput): void {
     void this.run(input)
+  }
+
+  revokeMedia(_why: string): void {
+    this.active?.media.abort()
   }
 
   private async permission(p: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
@@ -301,7 +306,7 @@ export class GeminiRuntime implements AgentRuntime {
         })
         .onRequest('session/request_permission', ({ params, signal }) => this.permission(params, AbortSignal.any([signal, stop.signal])))
       const connection = this.connect(this.o.executable!, this.o.cwd, app)
-      const active = { stop, connection, prompting: false }
+      const active = { stop, connection, prompting: false, media: new AbortController() }
       this.active = active
       const { agent } = connection
       setupTimer = setTimeout(() => connection.close(new Error('Gemini took too long to start. Check your Google sign-in and try again.')), 60000)
@@ -347,7 +352,22 @@ export class GeminiRuntime implements AgentRuntime {
       this.emit({ type: 'capabilities', audio: !!caps?.promptCapabilities?.audio, image: !!caps?.promptCapabilities?.image })
       const model = await this.configure(active, id, config || [])
       stop.signal.throwIfAborted()
-      const prompt = await this.prompt(input, !!caps?.promptCapabilities?.image, alone && !!this.o.toolsUrl, !!caps?.promptCapabilities?.audio, model, stop.signal)
+      const prepare = (turn: TurnInput, signal: AbortSignal) => this.prompt(turn, !!caps?.promptCapabilities?.image,
+        alone && !!this.o.toolsUrl, !!caps?.promptCapabilities?.audio, model, signal)
+      let prompt: ContentBlock[]
+      if (input.audio?.length) {
+        const media = AbortSignal.any([stop.signal, active.media.signal])
+        try {
+          media.throwIfAborted()
+          prompt = await prepare(input, media)
+          media.throwIfAborted()
+        } catch (err) {
+          if (stop.signal.aborted || !active.media.signal.aborted) throw err
+          this.emit({ type: 'notice', level: 'info', text: 'Sound not sent to Gemini. Media approval ended during startup.' })
+          const text = 'The sound files were not sent with this message. Keep them local.\n\n' + (input.localText ?? input.text)
+          prompt = await prepare({ ...input, text, audio: undefined, audioFor: undefined }, stop.signal)
+        }
+      } else prompt = await prepare(input, stop.signal)
       stop.signal.throwIfAborted()
       clearTimeout(setupTimer)
       this.sessionId = id

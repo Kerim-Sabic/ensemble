@@ -296,9 +296,11 @@ export class CodexRuntime implements AgentRuntime {
 
     for (;;) {
       let text = input.text
+      let opening = ''
       if (!this.briefed && this.o.briefing) {
         const again = this.threadId ? 'Your role or the team has changed. This briefing replaces the one you were given earlier.\n\n' : ''
-        text = `<team-briefing>\n${again}${this.o.briefing}\n</team-briefing>\n\n${text}`
+        opening = `<team-briefing>\n${again}${this.o.briefing}\n</team-briefing>\n\n`
+        text = opening + text
         this.briefed = true
       }
       const completedVideo = new Set<string>()
@@ -392,7 +394,7 @@ export class CodexRuntime implements AgentRuntime {
       let abandoned = false
       let preparingVideo = false
       try {
-        const allowed = allowNativeVideo(this.o, input)
+        let allowed = !this.offlineCut && allowNativeVideo(this.o, input)
         if (allowed && input.nativeTimeline?.length) {
           preparingVideo = true
           const signal = this.abort.signal
@@ -400,6 +402,13 @@ export class CodexRuntime implements AgentRuntime {
           signal.throwIfAborted()
           if (timing) text = timing + text
           preparingVideo = false
+        }
+        // A different teammate can receive the offline direction during the local probe,
+        // before the first client with video access has even been constructed.
+        if (this.offlineCut) {
+          allowed = false
+          text = opening + 'Media approval was withdrawn. Keep all clips local and do not use online media tools.\n\n' +
+            (input.localText ?? input.text)
         }
         const payload: Input = input.images?.length
           ? [{ type: 'text', text }, ...input.images.map((p) => ({ type: 'local_image' as const, path: p }))]
@@ -493,7 +502,7 @@ export class CodexRuntime implements AgentRuntime {
       }
       // If steered before runStreamed, the SDK has never seen this prompt or its images.
       // Include them exactly once. As soon as the SDK starts, resume normally instead.
-      if (preparingVideo) said.unshift(text)
+      if (preparingVideo) said.unshift(this.offlineCut ? opening + (input.localText ?? input.text) : text)
       input = {
         nativeVideoFor: keep && !this.videoCut ? this.o.account.id : undefined,
         nativeTimeline: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeTimeline || []),

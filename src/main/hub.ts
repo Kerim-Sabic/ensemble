@@ -2567,7 +2567,7 @@ export class Hub implements SessionHost {
   /** Only a person's explicit direction changes this. A pasted link or tool output cannot reopen access. */
   private videoAccess(chat: Chat, text: string): Item | undefined {
     const direction = offlineDirection(text)
-    if (direction === 'offline' || localVideoOnly(text)) {
+    if (direction === 'offline') {
       this.reviewAccess.get(chat)?.abort()
       this.reviewAccess.delete(chat)
     }
@@ -2712,11 +2712,11 @@ export class Hub implements SessionHost {
     for (const p of queued) {
       for (const id of p.itemIds) old?.patch(id, { queued: false })
       if (old && p.kind === 'user') this.carryAsked(old, target, p.itemIds)
-      const warning = p.audio || p.nativeVideoFor || p.mediaReview
+      const warning = p.audio || p.nativeVideoFor || p.mediaReview || p.mediaReport
         ? 'The previous account’s approval for sound or video ended when the lead changed. Attach the files again to approve a review on this account.'
         : ''
       if (warning) target.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: warning })
-      target.enqueue({ ...p, mediaReview: undefined, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeVideoNote: undefined,
+      target.enqueue({ ...p, mediaReview: undefined, mediaReport: undefined, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeVideoNote: undefined,
         text: this.catchUp(chat, to) + (warning ? 'No media was approved for this account. Keep the files local.\n\n' : '') + p.text,
         itemIds: [], run: undefined })
     }
@@ -2942,7 +2942,7 @@ ${task.brief}`.slice(0, 3000)
     // (the message box says so), and an approval that no longer holds is told, never used quietly.
     // A direction to work offline counts before any media in the same message is weighed.
     const access = this.videoAccess(chat, text)
-    if (localSourcesOnly(text)) this.offlineSteer(session)
+    if (localVideoOnly(text)) this.offlineSteer(session)
     const asked = attachments.some(f => f.nativeVideoFor) && !session.mediaOff
     const target = asked ? this.reviewFor(chat, account, attachments, text) : undefined
     if (asked && (!target || !session.canSteer || session.runningModel !== target.value)) {
@@ -2959,7 +2959,7 @@ ${task.brief}`.slice(0, 3000)
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
-    const recipient = target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
+    const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined

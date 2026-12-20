@@ -88,8 +88,21 @@ export default async function nativeMedia(c: Ctx): Promise<void> {
     const body = JSON.parse(String(call.body))
     same('one stateless POST without redirects or ambient cookies', [call.method, call.redirect, call.credentials, body.store, body.model], ['POST', 'error', 'omit', false, model])
     check('the key goes in a header only', new Headers(call.headers).get('x-goog-api-key') === KEY && !call.body?.toString().includes(KEY))
-    same('YouTube travels as video input, never as a prompt URL or a downloaded file', body.input[0], { type: 'video', processing: 'auto', uri: watch })
-    same('a direct file URL carries its real media type', body.input[1], { type: 'video', processing: 'auto', mime_type: 'video/webm', uri: 'https://cdn.example.org/post.webm' })
+    const av = { type: 'static', content_layers: ['frames', 'audio'] }
+    same('YouTube travels as video and sound starting at the selected timestamp', body.input[0], { type: 'video', processing: { ...av, start_offset: '43s' }, uri: watch })
+    same('a direct file URL carries its real media type', body.input[1], { type: 'video', processing: av, mime_type: 'video/webm', uri: 'https://cdn.example.org/post.webm' })
+    const section = url + '&end=58'
+    const picked = reviewSources(section, [])[0]
+    same('invalid ranges never turn into entire videos', reviewSources(url + '&end=12 ' + watch + '&start=bad ' + url + '&end=no', []), [])
+    check('changing the end time requires a new selection', picked.key !== sources[0].key &&
+      failed(() => prepareReview({ ...base, text: section, approval: { ...approval, sources: [sources[0].key] } })))
+    let interval
+    await prepareReview({ ...base, text: section, approval: { ...approval, sources: [picked.key] }, request: async (_, init) => {
+      interval = JSON.parse(String(init!.body)).input[0].processing
+      return reply()
+    } }).run(signal)
+    same('short YouTube clips ask for a bounded, closer pass with raw audio', interval,
+      { ...av, start_offset: '43s', end_offset: '58s', fps: 8 })
     check('the audio is the selected WAV, byte for byte', body.input[2].type === 'audio' && Buffer.from(body.input[2].data, 'base64').equals(wave))
     if (hasMovie) check('an MP4 with sound arrives byte for byte', body.input[3].type === 'video' &&
       body.input[3].mime_type === 'video/mp4' && Buffer.from(body.input[3].data, 'base64').equals(fs.readFileSync(video.path)))
@@ -102,6 +115,13 @@ export default async function nativeMedia(c: Ctx): Promise<void> {
     fs.writeFileSync(audio.path, wave)
     const aborted = prepareReview({ ...base, request: req })
     check('an aborted message cannot send', !(await aborted.run(AbortSignal.abort())).ok && requests.length === 1)
+    for (const shape of ['steps', 'outputs']) {
+      const text = { type: 'text', text: '00:03 partial music cue' }
+      const result = await prepareReview({ ...base, request: async () => Response.json({ status: 'incomplete',
+        ...(shape === 'steps' ? { steps: [{ type: 'model_output', content: [text] }] } : { outputs: [text] }) }) }).run(signal)
+      check('keep usable ' + shape + ' text and disclose a partial review to both recipients',
+        result.ok && result.note.includes(text.text) && /incomplete/i.test(result.note) && /incomplete/i.test(result.notice))
+    }
     for (const response of [new Response('error with ' + KEY, { status: 429 }), Response.json({ status: 'incomplete', steps: [] }),
       Response.json({ status: 'completed', steps: [{ type: 'thought', content: [{ text: 'no' }] }] })]) {
       const pending = prepareReview({ ...base, request: async () => response })
@@ -157,6 +177,13 @@ export default async function nativeMedia(c: Ctx): Promise<void> {
       const input = sent.at(-1)!
       check(a.provider + ' gets attributed Gemini evidence with no duplicate silent player instruction', input.text.includes('00:43 music cue') &&
         input.text.includes('Gemini') && !input.text.includes('<video-link>') && !input.audio && !input.nativeVideoFor, input.text.slice(0, 160))
+      if (a.id === account.id) {
+        const session = hub['session'](chat, account)
+        session.emit({ type: 'turn-end', status: 'error', reason: 'other', error: 'process exited', resultText: '', durationMs: 1 })
+        await c.until('a failed model restarts', () => sent.length === old + 2)
+        check('a model crash reuses the report without another review or charge',
+          sent.at(-1)!.text.includes('00:43 music cue') && calls === 1)
+      }
       await hub.stop(chat.id, a.id)
     }
     same('one Google request for each accepted message', calls, 2)

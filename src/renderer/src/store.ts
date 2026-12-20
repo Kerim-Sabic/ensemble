@@ -32,6 +32,7 @@ import type {
   WorkMode,
 } from '@shared/types'
 import type { SkillInfo } from '@shared/skills'
+import type { GeminiReview } from '@shared/gemini-review'
 import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
 import { appendStream, takeStream } from './lib/streams'
@@ -191,6 +192,8 @@ export interface SendOptions {
   steer?: boolean
   /** Told the id of the chat this message started, as soon as it exists (before the message itself is sent). */
   onCreated?: (chatId: string) => void
+  /** The person picked media for Gemini review on this message. Sent once with it; never steers the reply under way. */
+  geminiReview?: GeminiReview
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`
@@ -764,8 +767,9 @@ export const useStore = create<State>((set, get) => {
         if (opts?.goal) req.goal = opts.goal
         else if (opts?.loop) req.loop = opts.loop
         if (opts?.fromControl) req.fromControl = true
+        if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
-        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl) {
+        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview) {
           const how = await api.steer(req)
           // Approved clips that could not join the reply under way wait for it: said, so "Steer" never misleads.
           if (how === 'sent' && attachments?.some((a) => a.nativeVideoFor) && isBusy(get().agents[key(chatId, target)]))

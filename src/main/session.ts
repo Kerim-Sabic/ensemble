@@ -19,6 +19,8 @@ import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput 
 export interface Pending {
   /** One approved pass before this chat receives the message. Never persisted, steered or retried. */
   mediaReview?: PreparedReview
+  /** In-memory result for a same-account retry. Contains no credential or callable approval. */
+  mediaReport?: { accountId: string; note: string }
   mediaExpired?: boolean
   /** In-memory consent, tied to one message and its intended account. */
   nativeVideoFor?: string
@@ -589,14 +591,15 @@ export class AgentSession implements RuntimeHost {
     const signal = this.turnSignal
     const result = next.kind === 'user' && next.origin.kind === 'human' && !next.offline &&
       review.accountId === this.account.id && !this.chat.videoOffline && !this.refusesWork
-      ? await review.run(signal).catch(error => reviewFailure(reviewError(error)))
+      ? await review.run(AbortSignal.any([signal, this.mediaSignal])).catch(error => reviewFailure(reviewError(error)))
       : reviewFailure('Gemini media approval expired. Select the media again for a new review.')
     if (signal.aborted || this.ended || this.preparing !== next || this.current !== next) return
     this.preparing = null
     this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: result.ok ? 'info' : 'warn', text: result.notice })
     this.setState({ phase: 'starting', activity: 'Starting' })
-    // Do not put outside text into the persistent user row, a retry, a handover or a cached project hint.
-    this.dispatch(next, '', result.note)
+    // Keep the result separate from the user row, project hint and handover. Retrying the chat must never re-bill.
+    next.mediaReport = { accountId: review.accountId, note: result.note }
+    this.dispatch(next)
   }
 
   private folderChanged(): void {
@@ -607,7 +610,7 @@ export class AgentSession implements RuntimeHost {
     this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
   }
 
-  private dispatch(next: Pending, hint = '', media = ''): void {
+  private dispatch(next: Pending, hint = ''): void {
     try {
       // A new task on another model starts a fresh conversation with a short handover, rather than
       // the whole history being read again, uncached, by the new model (hub freshStart).
@@ -650,9 +653,13 @@ export class AgentSession implements RuntimeHost {
           ? 'Sound stayed local: this chat is set to work offline. Nothing was shared. Attach the sound again to approve a new review once online work is allowed.'
           : 'Sound stayed local. The original account or model is unavailable. Attach the sound again to approve a new review.' })
       }
-      const said = (typeof handover === 'string' && handover ? handover + '\n\n' : '') +
-        (video ? next.nativeVideoNote || '' : '') + (sound?.note || '') + media + next.text
-      this.runtime.send({ text: context ? `${said}\n\n${context}` : said, images: next.images, origin: next.origin,
+      const opening = typeof handover === 'string' && handover ? handover + '\n\n' : ''
+      const instructions = (video ? next.nativeVideoNote || '' : '') + (sound?.note || '')
+      const media = !next.mediaReport ? '' : next.mediaReport.accountId === this.account.id && !offline
+        ? next.mediaReport.note : reviewFailure('The media report was withheld because access changed.').note
+      const message = media + next.text + (context ? '\n\n' + context : '')
+      this.runtime.send({ text: opening + instructions + message, localText: instructions ? opening + message : undefined,
+        images: next.images, origin: next.origin,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
         audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
@@ -715,6 +722,15 @@ export class AgentSession implements RuntimeHost {
    * heard (a read under way is aborted), and the runtime puts native video review away for the rest of the turn.
    */
   markOffline(): void {
+    // A rapid return online must never unlock media that was waiting in the queue.
+    if (this.chat.videoOffline) {
+      for (const p of this.queue) {
+        if (p.audio || p.nativeVideoFor || p.mediaReview || p.mediaReport) {
+          p.offline = true
+          p.mediaExpired = true
+        }
+      }
+    }
     const cur = this.current
     if (!cur) return
     cur.offline = true
@@ -911,8 +927,10 @@ export class AgentSession implements RuntimeHost {
         continue
       }
       if (p.kind === 'user') {
-        if (p.mediaReview) {
+        if (p.mediaReview || p.mediaReport || p.nativeVideoFor) {
           p.mediaReview = undefined
+          p.mediaReport = undefined
+          p.nativeVideoFor = p.nativeVideoNote = p.nativeTimeline = undefined
           p.mediaExpired = true
         }
         if (p.audio) {

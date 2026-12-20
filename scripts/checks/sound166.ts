@@ -192,7 +192,7 @@ export default async function sound166(c: Ctx): Promise<void> {
   same('which MIME each sound format goes as over ACP', ['a.wav', 'b.mp3', 'c.m4a', 'd.flac', 'e.txt'].map(soundMime), ['audio/wav', 'audio/mpeg', 'audio/mp4', 'audio/flac', undefined])
 
   // ---- Gemini over ACP: audio blocks only when the agent says it takes them ----
-  for (const scenario of ['allowed', 'unsupported', 'other account', 'other model', 'unapproved', 'peer']) {
+  for (const scenario of ['allowed', 'unsupported', 'other account', 'other model', 'unapproved', 'peer', 'offline during setup']) {
     const audio = scenario !== 'unsupported'
     const peer = acpPeer(audio)
     const events: RuntimeEvent[] = []
@@ -203,6 +203,7 @@ export default async function sound166(c: Ctx): Promise<void> {
       model: scenario === 'other model' ? 'different' : 'gemini-pro-example',
     }
     rt.send({ text: 'What is in this recording?', origin: scenario === 'peer' ? { kind: 'peer', name: 'Test' } : { kind: 'human' }, audio: [stereo], audioFor })
+    if (scenario === 'offline during setup') rt.revokeMedia?.('work offline')
     await c.until('the Gemini reply', () => events.some((e) => e.type === 'turn-end'), 5000)
     const blocks = (peer.prompts[0] || []) as { type: string; mimeType?: string; data?: string; text?: string }[]
     const sent = blocks.find((b) => b.type === 'audio')

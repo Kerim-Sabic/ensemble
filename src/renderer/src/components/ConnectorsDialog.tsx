@@ -8,9 +8,11 @@ import { OrbStack } from './Orb'
 import { SocialAccessChip, SocialForm, SocialSection } from './SocialSetup'
 import { SOCIAL_NAME, socialFind, socialHealth, socialNeedsSignIn, socialOf } from './socialView'
 import { BrowserConnector } from './BrowserSetup'
-import { endpointSuggestion, catalogMatches, connectorArgs, connectorMatches, foundMatches, healthLine, healthOf, reaches, scopeOf, toolHits, toolName, wantsSignIn, widening, wideningLine } from './connectorsView'
+import { endpointSuggestion, catalogMatches, connectorArgs, connectorMatches, foundMatches, healthLine, healthOf, mediaReview, reaches, scopeOf, toolHits, toolName, wantsSignIn, widening, wideningLine } from './connectorsView'
+import { GeminiMark } from './Accounts'
 
 function ServiceIcon({entry}: {entry: CatalogEntry}) {
+  if (entry.id === 'gemini-review') return <GeminiMark size={16} className="shrink-0" />
   const [Icon, tint] = ({
     vercel: [Triangle, 'text-ink'], youtube: [CirclePlay, 'text-red-500'], 'youtube-public': [ChartColumn, 'text-red-500'],
     sentry: [Activity, 'text-purple-500'], linear: [Layers, 'text-indigo-500'], figma: [Palette, 'text-pink-500'],
@@ -51,7 +53,7 @@ function TestBadge({ c }: { c: ConnectorView }) {
 }
 
 /** Who gets it, chosen per connector: every account (and new ones), or exactly the ones ticked. */
-function ScopePicker({ value, onChange, before, allowAll = true }: { value: 'all' | string[]; onChange(v: 'all' | string[]): void; before?: 'all' | string[]; allowAll?: boolean }) {
+function ScopePicker({ value, onChange, before, allowAll = true, none }: { value: 'all' | string[]; onChange(v: 'all' | string[]): void; before?: 'all' | string[]; allowAll?: boolean; /** What to say while no account is picked, where the usual line would mislead. */ none?: string }) {
   const accounts = useStore((s) => s.accounts)
   const scope = scopeOf(value, accounts)
   const [filter, setFilter] = useState('')
@@ -100,7 +102,7 @@ function ScopePicker({ value, onChange, before, allowAll = true }: { value: 'all
         })}
       </div>
       <div className="mt-1.5 text-[11.5px] leading-snug text-ink-4">
-        {value === 'all' ? 'Every account gets it, including accounts you add later. Pick accounts to limit it to them.' : !value.length ? 'No account gets it yet. Pick the accounts whose agents should use it.' : before === 'all' ? 'Only the accounts picked get it from now on.' : 'Only the accounts picked get it. Accounts added later do not.'}
+        {value === 'all' ? 'Every account gets it, including accounts you add later. Pick accounts to limit it to them.' : !value.length ? none || 'No account gets it yet. Pick the accounts whose agents should use it.' : before === 'all' ? 'Only the accounts picked get it from now on.' : 'Only the accounts picked get it. Accounts added later do not.'}
         {removed.length > 0 && ` ${removed.length === 1 ? 'One removed account stays' : `${removed.length} removed accounts stay`} on the list as before.`}
       </div>
     </div>
@@ -171,7 +173,8 @@ function ConnectorRow({ c, onChange, onEdit, query }: { c: ConnectorView; onChan
         <button onClick={onEdit} aria-label={`Edit ${c.name}`} className="min-w-0 flex-1 text-left">
           <span className="flex items-baseline gap-2">
             <span className={cn('truncate text-[13px] font-medium', !c.enabled && 'text-ink-3')} title={c.test?.channel}>{c.name}{c.test?.channel && ' · ' + c.test.channel}</span>
-            <span className="shrink-0 font-mono text-[10.5px] text-ink-4">{c.slug}</span>
+            {/* The short name is what agents call its tools by; this one has none. */}
+            {!mediaReview(c) && <span className="shrink-0 font-mono text-[10.5px] text-ink-4">{c.slug}</span>}
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
             <TestBadge c={c} />
@@ -307,6 +310,7 @@ function CatalogForm({ entry, edit, accountId, onDone }: { entry: CatalogEntry; 
         Sign out or Remove disconnects this computer. To revoke access for this Google project, use{' '}
         <button className="text-link hover:underline" onClick={() => void api.openExternal('https://myaccount.google.com/connections')}>Google account connections ↗</button>.
       </div>}
+      {entry.access === 'review' && <p className="rounded-xl bg-surface-2 px-3 py-2 text-[12px] leading-relaxed text-ink-2">Agents cannot call this. Pick the media for each message and press Send. Google may charge for the review. Depending on your region, Google may use free-tier content to improve its products. Check your API terms before sharing private files.</p>}
       {entry.access === 'browser' && <p className="rounded-xl bg-surface-2 px-3 py-2 text-[12px] text-ink-2">Your browser will open {new URL(entry.spec.url!).hostname} for authorization. Review the requested permissions before approving.</p>}
       {entry.id.startsWith('youtube') && <div className="space-y-2 rounded-xl bg-surface-2 px-3 py-2.5 text-[12px] text-ink-2">
         <button type="button" className="font-medium text-link hover:underline" onClick={() => void api.openExternal('https://console.cloud.google.com/apis/library/youtube.googleapis.com')}>Enable YouTube Data API v3 in Google Cloud ↗</button>
@@ -364,9 +368,10 @@ function CatalogForm({ entry, edit, accountId, onDone }: { entry: CatalogEntry; 
           {f.help && <div className="mt-1 text-[11.5px] text-ink-4">{f.help}</div>}
         </div>
       ))}
-      <ScopePicker value={who} before={saved?.accounts} onChange={next => { setWho(next); setConfirm(false) }} />
+      <ScopePicker value={who} before={saved?.accounts} onChange={next => { setWho(next); setConfirm(false) }}
+        none={entry.access === 'review' ? 'No account gets it yet. Pick the accounts whose chats may offer the review.' : undefined} />
       {confirm && <p className="text-warn">{wideningLine(entry.name, widen)}</p>}
-      {entry.fields.some((f) => f.secret) && <div className="text-[11.5px] leading-snug text-ink-4">{builtIn(entry.id) ? 'Ensemble stores credentials locally and sends them only to the service. Your selected agents get the results.' : 'The connector uses your saved key. Keep keys out of chat.'}</div>}
+      {entry.fields.some((f) => f.secret) && <div className="text-[11.5px] leading-snug text-ink-4">{entry.access === 'review' ? 'Ensemble stores the key locally and sends it only to Google. Chats with the accounts you choose can offer the review; the notes go to that chat.' : builtIn(entry.id) ? 'Ensemble stores credentials locally and sends them only to the service. Your selected agents get the results.' : 'The connector uses your saved key. Keep keys out of chat.'}</div>}
       {result && <div className="selectable rounded-[10px] bg-bad-soft px-3 py-2 text-[12.5px] text-bad">{result}</div>}
       <div className="flex justify-end gap-2">
         {saved && !busy && <Button variant="ghost" onClick={() => void run(api.connectorRemove(saved.id)).then(onDone)}>Remove</Button>}
@@ -774,7 +779,7 @@ export function ConnectorsDialog() {
                       {list.some(c => c.catalogId === e.id) ? <span className="text-[11px] text-link">Manage</span> : <Plus className="size-3.5 text-ink-3 group-hover/c:text-link"/>}
                     </span>
                     <span className="mt-1 line-clamp-3 flex-1 text-[11.5px] leading-snug text-ink-3">{e.blurb}</span>
-                    <span className="mt-2 text-[11px] font-medium text-ink-3">{e.access === 'browser' ? 'Browser sign-in' : e.access === 'google' ? 'Google · Read only' : e.access === 'read' ? 'Key · Read only' : e.fields.some(f=>f.secret) ? 'API key' : e.needs ? 'Local program' : e.group}</span>
+                    <span className="mt-2 text-[11px] font-medium text-ink-3">{e.access === 'browser' ? 'Browser sign-in' : e.access === 'google' ? 'Google · Read only' : e.access === 'review' ? 'Gemini API key' : e.access === 'read' ? 'Key · Read only' : e.fields.some(f=>f.secret) ? 'API key' : e.needs ? 'Local program' : e.group}</span>
                   </button>
                 ))}
               </div>

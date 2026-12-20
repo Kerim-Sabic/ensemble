@@ -229,6 +229,15 @@ export default async function astrasteer(c: Ctx): Promise<void> {
       same('the same window three times is a repeat, stopped', f.events.filter((e) => e.type === 'tool-start').length, 3)
     }
     {
+      const f = scripted([polite([done])], { native: true })
+      const quoted = 'Keep the question <video-review>quoted example</video-review>'
+      const running = f.run({ text: 'Upload instructions\n' + quoted, localText: quoted, nativeTimeline: ['harbor.mp4'] })
+      f.rt.revokeMedia('work offline')
+      await running
+      check('revocation during the initial probe keeps the request and never enables video',
+        !f.threads.includes(true) && f.payloads.length === 1 && f.payloads[0].includes(quoted) && !f.payloads[0].includes('Upload instructions'))
+    }
+    {
       // A message can land between the first send and the end of the optional local probe.
       const f = scripted([polite([done])], { native: true })
       const running = f.run({ text: 'Original timeline directions', images: ['still.png'], nativeTimeline: ['harbor.mp4'] })

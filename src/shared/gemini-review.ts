@@ -1,5 +1,5 @@
 import type { Attachment } from './types'
-import { clock, parseYouTube } from './youtube'
+import { clock, parseClock, parseYouTube } from './youtube'
 
 /** Only sent by a person, on this message. Do not persist or copy into a draft or a tool. */
 export type GeminiReview = { accountId: string; connectorId: string; sources: string[] }
@@ -12,6 +12,7 @@ export type ReviewSource = {
   uri?: string
   mime?: string
   start?: number
+  end?: number
   path?: string
 }
 
@@ -32,10 +33,17 @@ function mediaType(path: string): string | undefined {
 function linkSource(raw: string): ReviewSource | undefined {
   const yt = parseYouTube(raw)
   if (yt) {
-    const start = yt.start && Number.isFinite(yt.start) && yt.start < 86400 ? yt.start : undefined
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw)
+    const begin = url.searchParams.get('t') ?? url.searchParams.get('start') ?? new URLSearchParams(url.hash.slice(1)).get('t')
+    const stop = url.searchParams.get('end')
+    const start = yt.start || undefined
+    const end = parseClock(stop)
+    // A mistyped range must never silently turn into a billable whole-video review.
+    if ((begin !== null && (yt.start === undefined || !Number.isFinite(yt.start) || yt.start >= 86400)) ||
+        (stop !== null && (!end || end > 86400 || end <= (start || 0)))) return
     return {
-      key: 'yt:' + yt.id + (start ? '@' + start : ''), kind: 'youtube', local: false, uri: yt.watch, start,
-      label: 'YouTube · ' + yt.id + (start ? ' · ' + clock(start) : ''),
+      key: 'yt:' + yt.id + (start ? '@' + start : '') + (end ? '-' + end : ''), kind: 'youtube', local: false, uri: yt.watch, start, end,
+      label: 'YouTube · ' + yt.id + (end ? ' · ' + clock(start || 0) + '–' + clock(end) : start ? ' · from ' + clock(start) : ''),
     }
   }
   if (!/^https:\/\//i.test(raw) || /[\\?#@]/.test(raw) || raw.length > 2048) return
