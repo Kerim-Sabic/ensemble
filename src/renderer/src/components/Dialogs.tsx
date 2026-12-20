@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { Activity, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
+import { Activity, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
@@ -17,6 +17,7 @@ import { CortexConnectRows } from './CortexConnect'
 import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
 import { chooseModel, VOICE_MODEL_KEY } from './chat/composer/voice'
 import { Logo } from './Sidebar'
+import { SettingsShell, type SettingsPageInfo } from './settings/SettingsShell'
 import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
@@ -213,7 +214,7 @@ function LimitBox({ value, min, label, onSave }: { value: number; min: number; l
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-      className={cn(inputClass, 'h-7 w-20 text-right text-[12.5px] tabular-nums')}
+      className={cn(inputClass, 'h-7 w-20! text-right text-[12.5px] tabular-nums')}
     />
   )
 }
@@ -316,81 +317,97 @@ function WorktreeRows() {
   )
 }
 
-/** A settings row that steps aside when the search does not match it, its hint or its section's name. */
-function SRow({ keywords, ...props }: ComponentProps<typeof Row> & { keywords?: string }) {
+/**
+ * One setting: its name and a quiet line about it on the left, its control on the right. In a narrow pane the control
+ * goes under the text, so nothing is squeezed or pushed out. It steps aside when the search does not match it, its
+ * hint or its section's name. `wide` puts a row with several controls under its text at any width.
+ */
+function SRow({ keywords, wide, label, hint, children }: { keywords?: string; wide?: boolean; label: string; hint?: string; children: ReactNode }) {
   const q = useContext(FindCtx)
   const section = useContext(SectionCtx)
-  if (!hits(q, section, props.label, props.hint, keywords)) return null
+  if (!hits(q, section, label, hint, keywords)) return null
   return (
-    <div className="srow">
-      <Row {...props} />
+    <div className="srow grid grid-cols-1 items-center gap-x-8 gap-y-2.5 py-3.5 @min-[540px]/pane:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="min-w-0">
+        <div className="text-[13px] leading-snug font-medium text-ink">{label}</div>
+        {hint && <div className="mt-1 max-w-[62ch] text-[12px] leading-[1.55] text-ink-3">{hint}</div>}
+      </div>
+      <div className={cn('flex min-w-0 flex-wrap items-center gap-2 @min-[540px]/pane:justify-end', wide && '@min-[540px]/pane:col-span-full @min-[540px]/pane:justify-start')}>{children}</div>
     </div>
   )
 }
 
-/** A named group of rows. While searching it is hidden unless one of its rows matches. */
+/** A named group of rows, drawn as one card. While searching its name heads the matches, and it is hidden unless one of its rows matches. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const q = useContext(FindCtx)
   return (
     <SectionCtx.Provider value={title}>
-      <section id={`settings-${slug(title)}`} className={cn('mt-5 scroll-mt-24', q && 'hidden has-[.srow]:block has-[.found]:block')}>
-        <div className="mb-1 text-[12px] font-medium text-ink-3">{title}</div>
-        <div className="divide-y divide-line">{children}</div>
+      <section id={`settings-${slug(title)}`} className={cn('mt-6 first:mt-0', q && 'hidden has-[.srow]:block has-[.found]:block')}>
+        {q && <h3 className="mb-2 px-1 text-[12px] font-medium text-ink-3">{title}</h3>}
+        <div className="divide-y divide-line rounded-[14px] bg-surface px-4 shadow-[inset_0_0_0_1px_var(--line)]">{children}</div>
       </section>
     </SectionCtx.Provider>
   )
 }
 
-/** A block that is not a plain row (it draws its own heading or list): shown while searching only when `words` match. */
-function Found({ words, id, children }: { words: string; id?: string; children: ReactNode }) {
+/**
+ * A block that is not a plain row (it draws its own heading or list): shown while searching only when `words` match.
+ * `card` sets it in a card of its own; one that is already a card (or sits inside a section) is left bare.
+ */
+function Found({ words, id, card, className, children }: { words: string; id?: string; card?: boolean; className?: string; children: ReactNode }) {
   const q = useContext(FindCtx)
   if (!hits(q, words)) return null
   return (
-    <div id={id ? `settings-${id}` : undefined} className="found scroll-mt-24">
+    <div id={id ? `settings-${id}` : undefined} className={cn('found scroll-mt-24', card && 'mt-6 first:mt-0 rounded-[14px] bg-surface px-4 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
       {children}
     </div>
   )
 }
 
-const SETTINGS_SECTIONS = ['General', 'Team', 'Permissions', 'Operator', 'Models and allowance', 'Goals', 'Browser and computer', 'Knowledge', 'Phone and remote', 'On this computer', 'About']
+/** The page open in Settings, set by the list of sections. */
+const PageCtx = createContext('')
 
-/** The search box and the list of sections at the top of Settings. */
-function SettingsFinder({ find, setFind, none, scroller }: { find: string; setFind(v: string): void; none: boolean; scroller: React.RefObject<HTMLDivElement | null> }) {
-  const bar = useRef<HTMLDivElement | null>(null)
-  const go = (title: string): void => {
-    const id = title === 'Phone and remote' ? 'settings-phone-and-remote' : `settings-${slug(title)}`
-    const box = scroller.current
-    const el = box?.querySelector<HTMLElement>(`#${id}`)
-    if (!box || !el) return
-    // Below the sticky bar, whatever its height (its list of sections wraps onto a second line in a narrow window).
-    const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - (bar.current?.offsetHeight || 0) - 8
-    box.scrollTo({ top: Math.max(0, top) })
-  }
+/** One page of Settings: its title and a line about it, then its groups. While searching every page is open and none has a title. */
+function Page({ title, lede, children }: { title: string; lede: string; children: ReactNode }) {
+  const q = useContext(FindCtx)
+  const page = useContext(PageCtx)
+  // A page that is not open is not drawn at all, so what it loads and what it polls waits until it is.
+  if (!q && page !== title) return null
   return (
-    <div ref={bar} className="sticky top-0 z-10 -mx-6 mb-1 bg-raised px-6 pt-3 pb-2.5">
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-ink-3" />
-        <input
-          value={find}
-          onChange={(e) => setFind(e.target.value)}
-          placeholder="Search settings"
-          aria-label="Search settings"
-          className={cn(inputClass, 'h-8 pl-8 text-[12.5px]')}
-        />
-      </div>
-      {find.trim() ? (
-        none && <div className="mt-2.5 text-[12.5px] text-ink-3">No setting matches "{find.trim()}".</div>
-      ) : (
-        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-          {SETTINGS_SECTIONS.map((t) => (
-            <button key={t} onClick={() => go(t)} className="text-[12px] text-ink-3 transition-colors hover:text-ink">
-              {t}
-            </button>
-          ))}
-        </div>
+    <div data-page={slug(title)}>
+      {!q && (
+        <header className="mb-5">
+          <h2 className="text-[20px] leading-tight font-semibold tracking-[-0.02em]">{title}</h2>
+          <p className="mt-1.5 max-w-[56ch] text-[12.5px] leading-[1.55] text-ink-3">{lede}</p>
+        </header>
       )}
+      {children}
     </div>
   )
+}
+
+const SETTINGS_PAGES: SettingsPageInfo[] = [
+  { id: 'General', icon: SlidersHorizontal },
+  { id: 'Team', icon: Users },
+  { id: 'Permissions', icon: ShieldCheck },
+  { id: 'Operator', icon: Bot },
+  { id: 'Models and allowance', icon: Gauge },
+  { id: 'Goals', icon: Target },
+  { id: 'Browser and computer', icon: Globe },
+  { id: 'Knowledge', icon: LibraryBig },
+  { id: 'Phone and remote', icon: Smartphone },
+  { id: 'On this computer', icon: Monitor },
+  { id: 'About', icon: Info },
+]
+
+/** Where Settings opens next: the page it was left on, or the one an outside link asked for. */
+let lastPage = 'General'
+let askedPage: string | null = null
+
+/** Opens Settings on one of its pages ("Operator", "Browser and computer", "Phone and remote"…). Any other name opens it where it was. */
+export function openSettingsAt(page: string): void {
+  if (SETTINGS_PAGES.some((p) => p.id === page)) askedPage = page
+  useStore.getState().setModal({ kind: 'settings' })
 }
 
 export function SettingsDialog() {
@@ -409,21 +426,72 @@ export function SettingsDialog() {
   const run = useStore((s) => s.run)
   const set = (patch: Partial<Settings>): void => void run(api.updateSettings(patch))
   const [find, setFind] = useState('')
-  const [none, setNone] = useState(false)
+  const [count, setCount] = useState(0)
+  const [page, setPage] = useState(lastPage)
   const scroller = useRef<HTMLDivElement>(null)
+  const searching = !!find.trim()
   useEffect(() => {
-    if (!open) setFind('')
+    if (!open) {
+      setFind('')
+      return
+    }
+    // Opened again: where it was left, unless an outside link asked for a page.
+    const next = askedPage || lastPage
+    askedPage = null
+    setPage(next)
   }, [open])
-  // Whether the search left nothing on the page.
   useEffect(() => {
-    setNone(!!find.trim() && !scroller.current?.querySelector('.srow, .found'))
-  }, [find, settings, vault])
+    lastPage = page
+    scroller.current?.scrollTo({ top: 0 })
+  }, [page, searching])
+  // A hook for the screenshot run: an outside link's way in.
+  useEffect(() => {
+    if (!env.demo) return
+    const w = window as unknown as { __settingsAt?: typeof openSettingsAt }
+    w.__settingsAt = openSettingsAt
+    return () => {
+      delete w.__settingsAt
+    }
+  }, [env.demo])
+  // How many settings the search left on the page.
+  useEffect(() => {
+    if (!searching) return setCount(0)
+    const t = setTimeout(() => setCount(scroller.current?.querySelectorAll('.srow, .found').length || 0), 0)
+    return () => clearTimeout(t)
+  }, [find, settings, vault, searching])
+  const go = (id: string): void => {
+    setFind('')
+    setPage(id)
+  }
+
+  const footer = (
+    <div className="flex flex-col gap-2 text-[12px] text-ink-3">
+      <div className="flex items-center gap-2 px-1">
+        <Logo size={16} />
+        <span>Ensemble {env.version}</span>
+        {env.demo && <span className="rounded-full bg-warn-soft px-2 py-px text-warn">Demo mode</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
+        {!env.trial && (
+          <Tip label="A scripted team to show someone: restarts the app; your chats stay as they are" side="top">
+            <button onClick={tryDemo} className="flex h-7 items-center gap-1.5 rounded-[8px] px-1.5 font-medium transition-colors hover:bg-hover hover:text-ink">
+              <Users className="size-3.5" /> Try the demo team
+            </button>
+          </Tip>
+        )}
+        <button onClick={() => setModal({ kind: 'shortcuts' })} className="flex h-7 items-center gap-1.5 rounded-[8px] px-1.5 font-medium transition-colors hover:bg-hover hover:text-ink">
+          <Keyboard className="size-3.5" /> Keyboard shortcuts
+        </button>
+      </div>
+    </div>
+  )
 
   return (
-    <Modal open={open} onClose={() => setModal(null)} title="Settings" width={540}>
+    <Modal open={open} onClose={() => setModal(null)} title="Settings" width={920} bare>
       <FindCtx.Provider value={find.trim().toLowerCase()}>
-      <div ref={scroller} className="overflow-y-auto px-6 pt-0 pb-6">
-        <SettingsFinder find={find} setFind={setFind} none={none} scroller={scroller} />
+      <PageCtx.Provider value={page}>
+      <SettingsShell pages={SETTINGS_PAGES} page={page} onPage={go} find={find} onFind={setFind} searching={searching} count={count} scroller={scroller} footer={footer}>
+        <Page title="General" lede="How Ensemble looks, where new chats start, and how it talks to you.">
         <Section title="General">
           <SRow label="Appearance">
             <Segmented<Settings['theme']>
@@ -470,6 +538,7 @@ export function SettingsDialog() {
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
           </SRow>
           <SRow
+            wide
             label="Voice"
             hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer: "Most accurate" runs a large model on the graphics card when it can (a one-time 1.6 GB download), "Small" a 105 MB one on the processor. Spoken commands, said on their own: "send it", "stop", "new chat", "pin max", "unpin max", "make this a goal".`}
           >
@@ -477,7 +546,7 @@ export function SettingsDialog() {
               aria-label="Language you speak"
               value={settings.voice?.language || 'english'}
               onChange={(e) => set({ voice: { language: e.target.value, commands: settings.voice?.commands !== false } })}
-              className={cn(inputClass, 'h-7 w-auto py-0 pr-7 text-[12.5px]')}
+              className={cn(inputClass, 'h-7 w-auto! py-0 pr-7 text-[12.5px]')}
             >
               {VOICE_LANGUAGES.map((l) => (
                 <option key={l.id} value={l.id}>
@@ -489,7 +558,7 @@ export function SettingsDialog() {
               aria-label="Speech model"
               defaultValue={localStorage.getItem(VOICE_MODEL_KEY) === 'small' ? 'small' : 'best'}
               onChange={(e) => chooseModel(e.target.value === 'small' ? 'small' : 'best')}
-              className={cn(inputClass, 'ml-1 h-7 w-auto py-0 pr-7 text-[12.5px]')}
+              className={cn(inputClass, 'ml-1 h-7 w-auto! py-0 pr-7 text-[12.5px]')}
             >
               <option value="best">Most accurate</option>
               <option value="small">Small</option>
@@ -498,7 +567,9 @@ export function SettingsDialog() {
             <Toggle checked={settings.voice?.commands !== false} onChange={(commands) => set({ voice: { language: settings.voice?.language || 'english', commands } })} label="Spoken commands" />
           </SRow>
         </Section>
+        </Page>
 
+        <Page title="Team" lede="Who leads, how many helpers the lead may start, and what the team remembers between chats.">
         <Section title="Team">
           <SRow label="Team lead" hint="Who you talk to by default. The lead plans and hands work to the others.">
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
@@ -537,7 +608,9 @@ export function SettingsDialog() {
             <Toggle checked={settings.memoryEnabled} onChange={(memoryEnabled) => set({ memoryEnabled })} label="Shared memory" />
           </SRow>
         </Section>
+        </Page>
 
+        <Page title="Permissions" lede="How much the team may do without checking with you.">
         <Section title="Permissions">
           <SRow label="New chats start with" hint="How much the team may do without checking with you. Each chat can change it in its title bar.">
             <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
@@ -555,10 +628,14 @@ export function SettingsDialog() {
             <Toggle checked={!!settings.fullAccessAsk?.send} onChange={(send) => set({ fullAccessAsk: { ...settings.fullAccessAsk, send } })} label="At full access, ask me before sending messages in my name" />
           </SRow>
         </Section>
+        </Page>
 
+        <Page title="Operator" lede="The teammate that runs errands on the web, with a computer and browser of its own.">
         <OperatorSettings Section={Section} Row={SRow}
           showComputer={hits(find.trim().toLowerCase(), 'operator computer linux wsl browser setup space disk downloads remove')} />
+        </Page>
 
+        <Page title="Models and allowance" lede="Which model each account runs, what happens when allowance runs short, and the limits on one task.">
         <Section title="Models and allowance">
           <SRow
             label="Choose models by allowance"
@@ -596,7 +673,9 @@ export function SettingsDialog() {
           </SRow>
           <Found words="learned models allowance rated task cheaper falling short"><LearnedRow /></Found>
         </Section>
+        </Page>
 
+        <Page title="Goals" lede="How long a goal runs and who decides it is met.">
         <Section title="Goals">
           <SRow label="Rounds before it stops and asks" hint="When a goal is set, the lead is sent back to it after every reply until it is met. After this many rounds the team stops and asks you whether to go on.">
             <Picker<string>
@@ -618,7 +697,9 @@ export function SettingsDialog() {
             />
           </SRow>
         </Section>
+        </Page>
 
+        <Page title="Browser and computer" lede="What the team may use to get things done on the web and on this computer.">
         <Section title="Browser and computer">
           <SRow label="Give the team a browser" hint={env.canBrowse ? 'Each teammate gets a browser of its own for sites that need clicking, typing or signing in. You can watch it live and take the mouse.' : 'Not available in this build.'}>
             <Toggle checked={settings.browser && env.canBrowse} onChange={(browser) => set({ browser })} label="Give the team a browser" />
@@ -656,11 +737,13 @@ export function SettingsDialog() {
         </Found>
 
         {env.canBrowse && settings.browser && (
-          <Found words="sites signed in browser cookies sign-ins forget">
+          <Found card className="[&>div]:border-t-0" words="sites signed in browser cookies sign-ins forget">
             <SignedInSites />
           </Found>
         )}
+        </Page>
 
+        <Page title="Knowledge" lede="The notes the team reads before it works and writes to afterwards.">
         <Section title="Knowledge">
           <SRow
             label="Vault"
@@ -679,11 +762,15 @@ export function SettingsDialog() {
           </SRow>
           <CortexConnectRows Row={SRow} />
         </Section>
+        </Page>
 
-        <Found id="phone-and-remote" words="phone remote encrypted page pair device qr code access from anywhere">
+        <Page title="Phone and remote" lede="Follow the team and answer its questions from a phone you have paired.">
+        <Found card className="st-remote" id="phone-and-remote" words="phone remote encrypted page pair device qr code access from anywhere">
           <RemoteSection />
         </Found>
+        </Page>
 
+        <Page title="On this computer" lede="How Ensemble behaves alongside the rest of your computer.">
         <Section title="On this computer">
           <SRow label="Software updates" keywords={`check for updates download install restart version later release notes${mac ? ' mac downloads apple silicon intel dmg' : ''}`} hint={updateHint}>
             <UpdateRowControls />
@@ -698,26 +785,13 @@ export function SettingsDialog() {
             <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label={loginLabel} />
           </SRow>
         </Section>
+        </Page>
 
+        <Page title="About" lede="Which version this is, and who made what it is built on.">
         <AboutLicences Section={Section} Row={SRow} />
-
-        <div className="mt-4 flex items-center gap-2.5 text-[12px] text-ink-3">
-          <Logo size={16} />
-          Ensemble {env.version}
-          {env.demo && <span className="rounded-full bg-warn-soft px-2 py-px text-warn">Demo mode</span>}
-          <span className="flex-1" />
-          {!env.trial && (
-            <Tip label="A scripted team to show someone: restarts the app; your chats stay as they are" side="top">
-              <button onClick={tryDemo} className="flex items-center gap-1.5 font-medium hover:text-ink">
-                <Users className="size-3.5" /> Try the demo team
-              </button>
-            </Tip>
-          )}
-          <button onClick={() => setModal({ kind: 'shortcuts' })} className="flex items-center gap-1.5 font-medium hover:text-ink">
-            <Keyboard className="size-3.5" /> Keyboard shortcuts
-          </button>
-        </div>
-      </div>
+        </Page>
+      </SettingsShell>
+      </PageCtx.Provider>
       </FindCtx.Provider>
     </Modal>
   )
