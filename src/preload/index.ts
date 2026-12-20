@@ -90,6 +90,8 @@ const METHODS = [
   'saveDeliverableCopy',
   'videoCapability',
   'clipSizes',
+  'estimateClips',
+  'cancelEstimate',
   'soundReach',
   'rewind',
   'listImages',

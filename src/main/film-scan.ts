@@ -200,14 +200,7 @@ export function readProbe(json: string): Probe | null {
   return { duration: round(duration), width: quarter ? h : w, height: quarter ? w : h, fps: rate(v?.avg_frame_rate) || rate(v?.r_frame_rate), hasAudio: !!a, hasVideo: !!v, rotation }
 }
 
-export interface TimelineFacts {
-  duration: number
-  fps: number
-  frames?: number
-  videoEnd?: number
-  audioEnd?: number
-  hasAudio: boolean
-}
+export type TimelineFacts = import('@shared/review-estimate').ClipTiming
 
 /** Optional, local planning metadata only. No frame extraction or transfer. Preserve different track ends. */
 export function timelineFacts(json: string, audioTail?: number): TimelineFacts | undefined {

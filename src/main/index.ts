@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { clipSizes } from './clip-sizes'
+import { ReviewEstimator } from './review-estimator'
 import { Readable } from 'node:stream'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -372,6 +373,7 @@ function createWindow(): void {
   }
   win.webContents.on('render-process-gone', (_e, d) => {
     filmJobs.stopAll()
+    estimates.cancel()
     hub?.screenViewersGone()
     if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason})`)
   })
@@ -381,6 +383,7 @@ function createWindow(): void {
     if (details.isMainFrame && !details.isSameDocument) {
       leave()
       filmJobs.stopAll()
+      estimates.cancel()
       hub?.screenViewersGone()
     }
   })
@@ -406,6 +409,7 @@ function createWindow(): void {
   // Agents' browsers are windows too, hidden ones. When ours is gone for good, so are they.
   win.on('closed', () => {
     filmJobs.stopAll()
+    estimates.cancel()
     win = null
     void hub?.dispose().finally(() => app.quit())
   })
@@ -544,6 +548,7 @@ function switchDemo(on: boolean): void {
 }
 
 const filmJobs = new FilmJobs(scanFilm)
+const estimates = new ReviewEstimator()
 // The person's own browser, through the Ensemble extension. Made once the app is ready: the real bridge, a pretend
 // one for the demo team, and none at all for a test run on real accounts (which must not open a port or pair).
 let brave: BraveBridge | null = null
@@ -721,6 +726,8 @@ function registerIpc(): void {
     videoCapability: (id: string) => hub.videoCapability(id),
     previewPlacement: (id: string) => hub.previewPlacement(id),
     clipSizes: (paths: string[]) => clipSizes(paths),
+    estimateClips: (id: string, paths: string[]) => estimates.start(id, paths),
+    cancelEstimate: (id: string) => estimates.cancel(id),
     soundReach: async (id: string, model?: string) => hub.soundReach(String(id), typeof model === 'string' ? model : undefined),
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
@@ -887,7 +894,7 @@ function registerIpc(): void {
   }
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
-    if (['scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
+    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
     if (!fn) throw new Error(`Unknown method ${method}`)
@@ -978,6 +985,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
 
   app.on('before-quit', (event) => {
     filmJobs.stopAll()
+    estimates.cancel()
     if (!quitting && !TESTING) note('lifecycle', { event: 'quitting', pid: process.pid })
     try { hub?.flushBeforeUpdate() } catch (error) { note('shutdown', error) }
     if (updateStatus?.state === 'installing') {

@@ -1449,6 +1449,8 @@ export interface EnsembleApi extends OperatorBridge {
   videoCapability(accountId: string): Promise<'ready' | 'unavailable' | 'unknown'>
   /** Sizes of MP4 or WebM files already attached in the message box, for native video readiness: one local stat each, in order, never a path back. */
   clipSizes(paths: string[]): Promise<import('./clip-readiness').ClipSize[]>
+  estimateClips(id: string, paths: string[]): Promise<import('./review-estimate').ClipTimingResult[]>
+  cancelEstimate(id: string): Promise<void>
   /** How this account's model (or the one named, for this message only) can take a sound: src/shared/media.ts. */
   soundReach(accountId: string, model?: string): Promise<import('./media').SoundReach>
   /** Puts files back to how they were before a reply. `apply: false` only previews. */

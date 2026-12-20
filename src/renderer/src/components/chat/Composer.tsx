@@ -4,6 +4,7 @@ import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, File
 import type { Attachment, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
+import { ReviewEstimate } from './composer/ReviewEstimate'
 import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestResult'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
@@ -290,6 +291,8 @@ export function Composer() {
   const fileLabels = useMemo(() => distinctNames(attachments), [attachments])
   const labelOf = (path: string): string => fileLabels[attachments.findIndex(a => a.path === path)] ?? baseName(path)
   const ready = readinessLines(readiness(readyClips.map(a => ({ name: labelOf(a.path) })), clipSizes, reviewing && timeline))
+  const planning = supportsClips ? attachments.filter(a => nativeClip(a.path) && !geminiFiles.includes(a.path))
+    .map(a => ({ path: a.path, label: labelOf(a.path) })) : []
   // Only a running ChatGPT reply on the approved model can accept a listen request.
   // Gemini needs a fresh prompt because the audio travels with it.
   const soundWaits = canHear && heardOk.length > 0 && busy && (target?.provider !== 'chatgpt' || reach.model !== agentModel)
@@ -1136,6 +1139,7 @@ export function Composer() {
             </button>
           )}
           {canChoose && <button type="button" className="shrink-0 font-medium text-link hover:underline" onClick={() => setShowReviewers(true)}>Choose reviewer</button>}
+          {planning.length > 0 && <ReviewEstimate key={JSON.stringify([slot, target?.id, planning])} files={planning} />}
           {reviewing && (
             <div className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1">
               <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 font-medium text-ink">

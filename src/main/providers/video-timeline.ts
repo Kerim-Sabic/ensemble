@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { nativeClip, VIDEO_BOUNDS } from '@shared/astra'
 import { probeTimeline, type TimelineFacts } from '../film-scan'
+import { REPLY_PAGES, timelineBudget } from '@shared/review-estimate'
+export { timelineBudget } from '@shared/review-estimate'
 import { mediaRecord, type MediaRecord } from './codex-media'
 import { localFilePath } from '@shared/clip-readiness'
 import { earlierJoin, islands, missingWindows, reachesEnd, tolerance, type MediaSpan } from '@shared/media-intervals'
@@ -98,15 +100,6 @@ function field(name: 'source_ref' | 'next_cursor', parts: readonly Block[], stru
       if (result && result[1] !== 'null') return key(result[1])
     }
   }
-}
-
-/** Full reviews can require hundreds of 12-frame pages. Give each approved source a finite
- * allowance based on its own length. Keep the quick-review budget for unrelated calls. */
-export function timelineBudget(facts?: TimelineFacts): number {
-  if (!facts || (!facts.frames && !facts.fps)) return 512
-  const frames = facts.frames ?? Math.ceil(facts.fps * facts.duration)
-  // Room for smaller pages, separate sound, and a few close looks. A long recording may need another turn.
-  return Math.min(2048, Math.max(32, Math.ceil(frames / 6) + Math.ceil(facts.duration / 30) * 3 + 12))
 }
 
 const seconds = (s: number): number => Math.round(s * 1000) / 1000
@@ -398,7 +391,7 @@ export class NativeTimeline {
     this.recent = clip
     ++clip.pages
     ++this.pages
-    if (clip.pages >= timelineBudget(clip.facts) || this.pages >= 4096) {
+    if (clip.pages >= timelineBudget(clip.facts) || this.pages >= REPLY_PAGES) {
       return { stop: 'this full timeline review reached its page limit' }
     }
     return advanced ? { advanced } : {}
