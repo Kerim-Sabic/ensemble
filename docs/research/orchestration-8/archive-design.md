@@ -1,0 +1,30 @@
+# Could we have caught our own regressions?
+
+20 December 2026. Prospective protocol for the real-work challenge. The earlier public test rejected our simple adaptive policy. The opposing explanation still leads. Another worker may be valuable only because it gets another try. A strong solo developer can read check failures and try again. Counting tasks marked finished in chat history would not answer this.
+
+## Work to reproduce
+
+Use actual historical changes in this repository through the last released tree 0af96f85, before this research. Keep the release history separate from the chat audit. Use only version-controlled, deterministic, local input-output functions. The job is to supply an executable regression test for a behavior change, a smaller task than authoring a product patch. A proposed test supplies **data only**. Only first-party allowlisted historical functions and a fixed test harness run. No generated code, commands, URLs, regexes, paths or files from the proposal run as instructions. No private examples or customer text enter this experiment.
+
+Inspect history to author specific behavioral contracts and a separate implementation of the acceptance test for each. Each contract has a known witness that must satisfy its fixture, fail on the pre-change tree and pass on the post-change tree. Reject a contract with no independent expectation, no before-after difference, a network or disk call, an unsafe input domain, or a non-deterministic verdict. Publish the eligible list, sources, checks and exclusions before running any worker. Report the denominator. The authors know the changes. Keep the witnesses, the labels and the verifier source hidden from the model. Include an independent cross-check by replaying actual retained passing cases from scratch and negative controls. Frequency in the selected set does not estimate frequency in all real projects.
+
+## Design before scoring
+
+Group related changes by module and shared implementation. Split at group level by sorted SHA-256 of "ens/8/archive/group/" and the stable group name. Use the first quarter (round up) for plumbing, development and control selection, the remainder for the reported comparison. Do not change instructions, selection or budget after the confirmation answers are opened. Need at least eight groups and twelve held-out contracts to attempt a comparison. Otherwise publish the feasibility failure. If a change is familiar from development of the product, disclose it. No hand-authored answer is an observed model success.
+
+Each worker gets a constrained public task statement and the format of a single runnable proposal. A successful worker must provide a valid witness for the stated purpose, on both real versions with an independently specified expected behavior. Reject exceptions, malformed data, invalid output shapes, wrong predictions or facts about unrelated behavior. Reservations, retries, selection, validation and cancellation have to work on failures. Use the pinned thinking-enabled [8B configuration](inference.md). All workers have the same model, weights, thinking, cap and callable checker. The best solo input is the strongest protocol observed on development, breaking ties by tokens then elapsed time then fixed protocol name. Keep the best solo observed in hindsight as a harder diagnostic. No paid inference.
+
+1. One worker, one attempt.
+2. A single worker with up to four independent attempts. Stop at the first verified result.
+3. A single worker with up to four attempts and terse verifier feedback. Never give the witness, hidden implementation or correct answer. Also stop on success.
+4. Two simultaneous independent attempts. Charge both.
+5. Four simultaneous attempts with distinct testing strategies. Charge all four. Contrast with four concurrent repetitions of the original.
+6. One worker, then two distinct strategies on a miss, then a last attempt on a miss. Preserve any verified result. Also run the same strategies sequentially with immediate stopping. If this sequential control matches the adaptive system for less, the improvement was not due to swarming.
+
+Reserve up to 5,120 tokens per call including input, ceiling 20,480 per task. Reject overlong context before launch. Count all actual tokens and attempts. Shuffle order of policies within case using a fixed seed. Keep four model slots warm, idle between policies. Include protocol overhead and validation in time. Record the first passing observation and the time to the joined, checked answer. Cap the latter at 120 seconds on a failure or deadline miss for the penalized endpoint. No grade from model confidence. Compare both never-exceed wallets and actual spending. Do not use observed inference cost as an admission rule. Duplicate inputs, discarded successes and their token cost are separate totals. A ticket for a passing proposal is scoped to the contract, version pair and exact observed data.
+
+Use the thresholds in [the original protocol](protocol.md). The primary comparison here is adaptive against the development-selected best solo. Resample whole groups with replacement, 10,000 times, seed 81220. Report denominators and wins, ties and losses also by group. With few independent groups this is a challenge and a source of counterexamples, unlikely to establish general superiority. Every group gets a leave-one-group-out sensitivity check. Give two-sided paired exact sign tests at the group level on strictly different group pass totals. The all-correct upper bound cannot substitute for measured success. Fast failure earns no positive speed verdict.
+
+## Would this change Ensemble?
+
+A failed test must be reproducible directly against the old code. A machine-checkable success that could be preserved by a single worker supports storing check results and retrying unresolved work only. It would not support an automatic fan-out. Any evidence for a wider default must meet the full bar including quality, costs, harm, machine reserves and an independent reviewer. This challenge deliberately supplies an unusually strong verifier. Most open-ended jobs lack one.
