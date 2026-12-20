@@ -13,6 +13,7 @@ import { nativeSocial } from '../connectors'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
 import type { TurnUsage } from '@shared/usage'
 import { NativeTimeline } from './video-timeline'
+import { mediaRecord, shortenedReceipt, type MediaRecord } from './codex-media'
 
 /**
  * What each changed file holds right now, as a short fingerprint ('gone' for a file that is not there). The ChatGPT
@@ -256,7 +257,7 @@ export class CodexRuntime implements AgentRuntime {
     const windows = new Map<string, number>()
     const timeline = new NativeTimeline()
     const watchVideo = (kind: VideoToolKind, args: Record<string, unknown> | undefined, failed: boolean,
-      result: Extract<ThreadItem, { type: 'mcp_tool_call' }>['result'], message?: string): void => {
+      result: Extract<ThreadItem, { type: 'mcp_tool_call' }>['result'], message?: string, record?: MediaRecord): void => {
       const parts = failed ? [] : result?.content || []
       limitsInRow = failed && rateLimited(message) ? limitsInRow + 1 : 0
       if (limitsInRow >= VIDEO_BOUNDS.limitsInRow) return this.cutVideo('OpenAI rate-limited ' + limitsInRow + ' video calls in a row')
@@ -269,7 +270,7 @@ export class CodexRuntime implements AgentRuntime {
       const key = createHash('sha1').update(JSON.stringify([args?.source_ref, args?.start, args?.end, args?.fps, args?.modalities, args?.cursor])).digest('hex')
       const seen = (windows.get(key) || 0) + 1
       windows.set(key, seen)
-      const page = timeline.view(args, parts, failed ? undefined : result?.structured_content)
+      const page = timeline.view(args, parts, failed ? undefined : result?.structured_content, record)
       if (page?.stop) return this.cutVideo(page.stop)
       if (!page) views++
       const budget = videoBudget(clips)
@@ -354,15 +355,24 @@ export class CodexRuntime implements AgentRuntime {
               if (completedVideo.has(id)) return
               begin(`mcp__${item.server}__video_understanding_${kind === 'view' ? 'video_view' : 'get_metadata'}`, videoToolInput(kind, args))
               if (phase !== 'completed') return
-              const failed = item.status === 'failed' || !!item.error
-              const out = failed ? videoFailure(item.error?.message) : kind === 'metadata' ? 'Requested video details.' : videoReceipt(item.result?.content || [])
+              const parts = item.result?.content || []
+              const record = kind === 'view' ? mediaRecord(parts) : undefined
+              const failed = item.status === 'failed' || !!item.error || !!record?.failed
+              const out = failed ? videoFailure(item.error?.message) : kind === 'metadata' ? 'Requested video details.'
+                : record?.shortened ? shortenedReceipt(record) : videoReceipt(parts)
               completedVideo.add(id)
-              if (finish(out, failed)) watchVideo(kind, args, failed, item.result, item.error?.message)
+              if (finish(out, failed)) watchVideo(kind, args, failed, item.result, item.error?.message, failed ? undefined : record)
               return
             }
             begin(`mcp__${item.server}__${item.tool}`, item.arguments)
             if (phase === 'completed') {
               const content = item.result?.content || []
+              // Large listen_audio and watch_video events can contain encoded media inside text.
+              const record = mediaRecord(content)
+              if (record.shortened) {
+                finish(shortenedReceipt(record), item.status === 'failed' || !!item.error || !!record.failed)
+                return
+              }
               // Pictures and sound a tool returned are counted, never copied into the activity.
               const media = content.some((c) => c.type === 'image' || c.type === 'audio') ? `\n${videoReceipt(content as { type: string; data?: string }[])}` : ''
               const out = item.error

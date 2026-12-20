@@ -79,6 +79,32 @@ export default async function astra57(c: Ctx): Promise<void> {
   check('an unchanged next cursor halts a full review', multi.view(repeat, [frame], { next_cursor: 'stuck' })?.stop?.includes('cursor'))
   const empty = [1, 2, 3].map(n => multi.view({ ...repeat, cursor: 'empty-' + n }, [{ type: 'text', text: 'metadata only' }], {}))
   check('empty replies cannot stay alive by changing cursors', empty[2]?.stop?.includes('no new video or audio'))
+  const clipped = new NativeTimeline(async () => facts)
+  await clipped.prepare([clip.path], signal)
+  clipped.metadata({ path: clip.path }, [], { source_ref: page.source_ref })
+  const short = (text: string) => [{ type: 'text', text }]
+  const cut = '…2097152 chars truncated…'
+  const unknown = short('{"content":[{"type":"image","data":"prefix' + cut + 'suffix')
+  const calls = [1, 2, 3, 4].map(n => clipped.view({ ...page, cursor: 'unreadable-' + n }, unknown, {}))
+  check('distinct pages with unreadable activity records are unknown, not empty', calls.every(c => c && !c.stop)
+    && !!clipped.receipt()?.text.includes('picture count unknown · audio count unknown'))
+  const replay = [1, 2, 3].map(() => clipped.view({ ...page, cursor: 'unreadable-4' }, unknown, {}))
+  check('an unreadable activity record cannot replay a cursor forever', !!replay[2]?.stop)
+  const h = JSON.stringify({ type: 'text', text: JSON.stringify({ window_seconds: [0, 30], frame_count: 12, next_cursor: 'next' }) })
+  const broken = short('{"content":[' + h + ',{"type":"image","data":"prefix' + cut + 'bad-json')
+  const first = clipped.view(page, broken, {})
+  check('a cut through JSON still preserves an intact page header and its pending cursor', !!first && !first.stop &&
+    !!clipped.receipt()?.text.includes('12 frames') && !!clipped.receipt()?.text.includes('more pages pending for 0–30s'))
+  const labels = [{ type: 'text', text: 'Frame at 2.366666667 seconds.' }, frame,
+    { type: 'text', text: 'Audio [20.000s, 30.000s]' }, sound, { type: 'text', text: 'Frame at 29.999 seconds.' }]
+  clipped.view({ ...page, cursor: 'next' }, labels, { next_cursor: 'later' })
+  const labeled = clipped.receipt()?.text || ''
+  check('resume hints use labels paired with media, never an unpaired timestamp or a requested end',
+    labeled.includes('latest picture label 2.367s') && labeled.includes('latest audio label ends at 30s') && !labeled.includes('29.999'))
+  const loop = clipped.view({ ...page, cursor: 'later' }, broken, {})
+  check('even a cut across JSON cannot disguise a repeated cursor', !!loop?.stop?.includes('cursor'))
+  const denied = short('{"content":[' + h + ',{"type":"image","data":"prefix' + cut + 'suffix"}],"isError":true}')
+  check('a shortened error is not progress', !clipped.view({ ...page, cursor: 'later' }, denied, {}))
   check('video: only the selected clip is authorized for native review', note.includes('get_metadata') && note.includes('harbor.mp4') && !note.includes('private.webm'))
   check('video: changing accounts drops permission', !videoContext([clip], '', 'other').includes('get_metadata'))
   check('video: local wording takes precedence', !videoContext([clip], 'Keep this offline', 'one').includes('get_metadata'))

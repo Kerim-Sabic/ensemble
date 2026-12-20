@@ -197,6 +197,8 @@ Full timeline asks OpenAI Video Understanding for consecutive windows of picture
 
 The connector returns pages of media. It cannot promise uninterrupted synchronized playback. The chat reports the pictures and audio blocks returned for each clip and flags gaps it can detect. If a page was left unfinished, the report names its requested time range when available. Use that range to ask for a closer pass. Counts alone cannot establish what the model saw or heard. If continuous playback is essential, keep that requirement explicit.
 
+Large pages can reach the model even when the activity record is shortened. Ensemble uses the connector’s page count for pictures when available and marks uncertain counts as “at least” or “unknown”. A shortened record alone does not pause review. If a review stops, check the agent’s last confirmed picture and sound times separately. Approve the clip again, select **Full timeline + sound**, and specify where each stream should resume. A timestamp in the activity record identifies a returned block and cannot establish that the model inspected every earlier moment.
+
 Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. For public YouTube links with sound, see [Gemini media review](#gemini-media-review).
 
 ### Sound files and what each model can take

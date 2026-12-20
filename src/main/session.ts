@@ -309,6 +309,9 @@ export class AgentSession implements RuntimeHost {
         if (video) {
           it.input = videoToolInput(video, it.input)
           it.output = videoToolOutput(video, it.output, it.status === 'error')
+        } else if (it.output?.startsWith('{"content":[') && /"type":"(?:audio|image)","data":/.test(it.output)) {
+          // Older clients displayed the first part of the serialized, shortened MCP result.
+          it.output = 'Tool record shortened. Media count unavailable.'
         }
       }
       if (it.kind === 'tool' && it.status === 'running') {

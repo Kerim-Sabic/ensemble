@@ -202,6 +202,41 @@ export default async function astrasteer(c: Ctx): Promise<void> {
       check('the budget is named in what the agent is told', /reached its limit of 24 video calls/.test(f.payloads[1] || ''))
     }
     {
+      // The client sends media to the model but folds an oversized progress event into ONE
+      // shortened text block. Reproduce the first seven picture calls and separate audio call.
+      const files = Array.from({ length: 16 }, (_, i) => 'reference-' + i + '.mp4')
+      const ref = 'secret-ref'
+      const meta = item('m', 'video_understanding.get_metadata', { path: files[0] },
+        { result: { content: [{ type: 'text', text: JSON.stringify({ source_ref: ref }) }] } })
+      const args = { source_ref: ref, start: 0, end: 30, fps: 30, modalities: ['frames', 'audio'] }
+      const header = (frames: number, next: string | null) => ({
+        type: 'text', text: JSON.stringify({ window_seconds: [0, 30], frame_count: frames, audio_status: frames ? 'pending' : 'present', next_cursor: next })
+      })
+      const shortened = (content: unknown[]) => ({ result: { content: [{ type: 'text', text: JSON.stringify({ content, isError: false }) }] } })
+      const trim = 'secret-bytes…2097152 chars truncated…secret-bytes'
+      const sound = item('a', 'video_understanding.video_view', { ...args, modalities: ['audio'] },
+        shortened([header(0, null), ...['first', trim, 'last'].map(data => ({ type: 'audio', data, mimeType: 'audio/wav' }))]))
+      const views = Array.from({ length: 8 }, (_, i) => {
+        const h = header(12, 'secret-page-' + (i + 1))
+        const blocks = [h, ...Array.from({ length: 12 }, () => ({ type: 'image', data: 'secret-bytes' }))]
+        return item('frame' + i, 'video_understanding.video_view', { ...args, cursor: i ? 'secret-page-' + i : undefined },
+          i < 4 ? { result: { content: blocks } } : shortened([h, { type: 'image', data: trim, mimeType: 'image/jpeg' }]))
+      })
+      const f = scripted([polite([meta, views[0], sound, ...views.slice(1), done], 0), polite([done])], { native: true })
+      await f.run({ nativeTimeline: files })
+      same('three shortened picture records do not switch the connector off', f.threads, [false, true])
+      const report = f.events.find(e => e.type === 'notice' && /Clip 1 ·/.test(e.text))
+      check('native pages pass the 2.4s failure and retain audio, the pending range and all 16 sources',
+        report?.type === 'notice' && /Clip 1 · 96 frames · at least 3 audio blocks.*more pages pending for 0–30s/.test(report.text)
+        && report.text.includes('Clip 16 · 0 frames') && report.level === 'warn')
+      check('shortened tool records have safe summaries for both streams', f.events.some(e => e.type === 'tool-end' && /12 frames.*shortened/.test(e.output))
+        && f.events.some(e => e.type === 'tool-end' && /3 audio.*shortened/.test(e.output)))
+      const listen = scripted([polite([item('audio', 'listen_audio', {}, { server: 'team', ...shortened([{ type: 'audio', data: trim }]) }), done])])
+      await listen.run({})
+      check('native and team audio receipts cannot expose shortened media, cursors or source references',
+        !/secret-|chars truncated/.test(JSON.stringify([f.events, listen.events])))
+    }
+    {
       // The reported clip has 2,798 pictures, with audio extending beyond the last picture.
       // Recreate the native tool event shape only. The adapter must never forward media bytes to the UI.
       const ref = 'ref-timeline-private'
@@ -422,11 +457,18 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     await hub.stop(chat.id, a.id)
     await pause(STOP_GRACE_MS + 50)
     s.add({ id: 'old-tool', kind: 'tool', ts: Date.now(), name: 'mcp__codex_apps__video_understanding.video_view', input: { source_ref: 'ref-northwind', cursor: 'cur-9', start: 1, end: 2 }, output: '{"next_cursor":"cur-10"}', status: 'done' } as Item)
+    s.add({ id: 'old-audio', kind: 'tool', ts: Date.now(), name: 'mcp__team__listen_audio', input: {}, output: '{"content":[{"type":"audio","data":"secret-audio', status: 'done' } as Item)
     s.flush()
     const again = new AgentSession(hub as never, chat, hub.accounts.get(a.id)!)
     const back = again.items.find((i) => i.kind === 'user' && i.text === 'Left unsent') as Extract<Item, { kind: 'user' }>
     check('after a restart the row is still unsent and not picked up as unfinished', back?.unsent === true && !again.unfinished?.inputs.some((i) => i.id === back.id))
     const old = again.items.find((i) => i.id === 'old-tool') as Extract<Item, { kind: 'tool' }>
+    const oldAudio = again.items.find((i) => i.id === 'old-audio') as Extract<Item, { kind: 'tool' }>
+    check('a legacy shortened audio payload stays out of the reloaded chat', !!oldAudio && !oldAudio.output?.includes('secret-audio'))
+    same('sanitizing an already safe tool input keeps the page flag', videoToolInput('view', old.input), old.input)
+    const safe = 'Tool reported at least 3 audio clips (shortened record).'
+    same('a shortened record summary survives a reload', videoToolOutput('view', safe, false), safe)
+    check('adding arbitrary text to a shortened receipt is refused', !videoToolOutput('view', safe + ' private-bytes', false).includes('private-bytes'))
     check('an old dotted video row loses its ref, cursor and raw result', !/ref-northwind|cur-9|cur-10/.test(JSON.stringify(old)) && JSON.stringify(old.input) === '{"start":1,"end":2,"page":true}')
     hub['sessions'].set(`${chat.id}:${a.id}`, again)
     same('Send now after a restart gives it back to edit, not a silent resend', await hub.sendNow(chat.id, a.id, back.id), 'edit')

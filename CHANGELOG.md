@@ -2,6 +2,12 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.8 (2026-12-20)
+
+- **Astra keeps reviewing large video pages.** Ensemble could mistake three shortened activity records in a row for empty results, even when the model received pictures and sound. Full timeline reviews now keep going and flag uncertain counts. Actual repeated cursors, empty results and rate limits still stop a loop.
+- **Resume picture and sound separately.** When a review is incomplete, the report shows the latest picture and audio timestamps available from the connector. These labels can help you resume a review. They cannot confirm uninterrupted playback.
+- **Keep media out of activity text.** Shortened audio and image results appear as summaries. Encoded media stays out of the chat.
+
 ## 7.0.7 (2026-12-20)
 
 - **Review public YouTube links with sound.** In Connectors, set up Gemini media review with a Gemini API key. Select the links or recordings you want Gemini to inspect for one message. Your chat receives timestamped notes. Google API charges may apply. Video analysis samples pictures, so uninterrupted playback is unavailable.

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { nativeClip, VIDEO_BOUNDS } from '@shared/astra'
 import { probeTimeline, type TimelineFacts } from '../film-scan'
+import { mediaRecord, type MediaRecord } from './codex-media'
 
 type Fields = Record<string, unknown>
 type Block = { type: string; data?: string; text?: string }
@@ -10,6 +11,12 @@ type Clip = {
   pages: number
   images: number
   sound: number
+  partialImages?: boolean
+  partialSound?: boolean
+  shortened?: boolean
+  unknown?: boolean
+  frameAt?: number
+  audioEnd?: number
   stalled: number
   pending: Map<string, { cursor: string; range?: string }>
   seen: Set<string>
@@ -107,7 +114,7 @@ export class NativeTimeline {
     }
   }
 
-  view(args: Fields | undefined, parts: readonly Block[], structured: unknown): { stop?: string } | undefined {
+  view(args: Fields | undefined, parts: readonly Block[], structured: unknown, record: MediaRecord = mediaRecord(parts)): { stop?: string } | undefined {
     if (!this.files.size || typeof args?.source_ref !== 'string' || !args.source_ref) return
     const ref = key(args.source_ref)
     // Some SDKs omit the reference on metadata. Only associate a new ref when
@@ -123,12 +130,14 @@ export class NativeTimeline {
     const cursor = args.cursor ? key(args.cursor) : undefined
     // An offset such as "12" can be used independently by the picture and audio streams.
     const page = key([window, cursor])
-    const next = field('next_cursor', parts, structured)
-    const images = parts.filter(p => p.type === 'image' && p.data).length
-    const sound = parts.filter(p => p.type === 'audio' && p.data).length
+    const next = field('next_cursor', record.shortened ? [{ type: 'text', text: record.header }] : parts, structured)
+    const { images, sound } = record
     const pending = clip.pending.get(window)
     if (next && (next === cursor || clip.seen.has(key([window, next])))) return { stop: 'the connector repeated a video cursor' }
-    if (clip.seen.has(page) || (!images && !sound) || (pending && cursor !== pending.cursor)) {
+    // An unreadable progress event is not an empty response. It still consumes
+    // the page budget and must have a fresh cursor, just like a readable event.
+    const unknown = record.shortened && !record.failed && !images && !sound
+    if (clip.seen.has(page) || (!images && !sound && !unknown) || (pending && cursor !== pending.cursor)) {
       if (++clip.stalled >= VIDEO_BOUNDS.repeats) return { stop: 'the connector returned no new video or audio for three calls' }
       return
     }
@@ -136,6 +145,10 @@ export class NativeTimeline {
     clip.seen.add(page)
     clip.images += images
     clip.sound += sound
+    clip.shortened ||= record.shortened
+    clip.unknown ||= unknown
+    clip.partialImages ||= record.partialImages
+    clip.partialSound ||= record.shortened && sound > 0
     // Requested ends can disprove coverage, never prove it. Do not turn them into playback timestamps.
     const start = args.start ?? 0
     let range: string | undefined
@@ -143,6 +156,8 @@ export class NativeTimeline {
       range = start + '–' + args.end + 's'
       if (images) clip.pictures.push([start, args.end])
       if (sound) clip.audio.push([start, args.end])
+      if (record.frameAt != null && record.frameAt >= start && record.frameAt <= args.end) clip.frameAt = Math.max(clip.frameAt ?? 0, record.frameAt)
+      if (record.audioEnd != null && record.audioEnd > start && record.audioEnd <= args.end) clip.audioEnd = Math.max(clip.audioEnd ?? 0, record.audioEnd)
     }
     if (next) clip.pending.set(window, { cursor: next, range })
     else clip.pending.delete(window)
@@ -162,10 +177,11 @@ export class NativeTimeline {
       const missing: string[] = []
       const videoGap = firstGap(clip.pictures, f?.videoEnd ?? f?.duration)
       const audioGap = firstGap(clip.audio, f?.audioEnd ?? f?.duration)
-      if (!clip.images) missing.push('no pictures returned')
-      else if (f?.frames && clip.images < f.frames) missing.push('fewer pictures than source frames')
-      if (videoGap) missing.push('picture gap ' + videoGap)
-      if (f?.hasAudio !== false) {
+      if (clip.unknown) missing.push('some page counts are unavailable')
+      else if (!clip.images) missing.push('no pictures returned')
+      else if (f?.frames && clip.images < f.frames && !clip.partialImages) missing.push('fewer pictures than source frames')
+      if (!clip.unknown && videoGap) missing.push('picture gap ' + videoGap)
+      if (!clip.unknown && f?.hasAudio !== false) {
         if (!clip.sound) missing.push('no sound returned')
         else if (audioGap) missing.push('audio gap ' + audioGap)
       }
@@ -175,8 +191,14 @@ export class NativeTimeline {
         missing.push('more pages pending' + (ranges.length ? ' for ' + ranges.slice(0, 3).join(', ') + other : ''))
       }
       if (missing.length) incomplete = true
-      return (this.files.size > 1 ? 'Clip ' + (i + 1) + ' · ' : '') + clip.images + ' frames · ' +
-        (f?.hasAudio === false && !clip.sound ? 'no audio track' : clip.sound + ' audio blocks') +
+      if (missing.length && clip.frameAt != null) missing.push('latest picture label ' + Number(clip.frameAt.toFixed(3)) + 's')
+      if (missing.length && clip.audioEnd != null) missing.push('latest audio label ends at ' + Number(clip.audioEnd.toFixed(3)) + 's')
+      if (clip.shortened) missing.push('some tool records were shortened')
+      const pictures = clip.unknown && !clip.images ? 'picture count unknown' :
+        (clip.partialImages || clip.unknown ? 'at least ' : '') + clip.images + ' frames'
+      const audio = f?.hasAudio === false && !clip.sound ? 'no audio track' : clip.unknown && !clip.sound ? 'audio count unknown' :
+        (clip.partialSound || clip.unknown ? 'at least ' : '') + clip.sound + ' audio blocks'
+      return (this.files.size > 1 ? 'Clip ' + (i + 1) + ' · ' : '') + pictures + ' · ' + audio +
         (missing.length ? ' · ' + missing.join(', ') : '')
     })
     return { level: incomplete ? 'warn' : 'info', text: 'Native video returned' + (incomplete ? ' incomplete results' : ' media') +

@@ -69,7 +69,7 @@ export function videoContext(files: Attachment[], text: string, accountId?: stri
     lines.push('In functions.exec, forward each image with image(block) and each audio clip with audio(block) in order. Do not print encoded media. Only describe the pictures and sounds you actually received. A successful call or transcript alone does not establish that you saw or heard the clip.')
     if (timeline) {
       lines.push('Full timeline + sound was selected for ' + (timeline.length === selected.length ? 'all approved clips.' : JSON.stringify(timeline) + '. Other approved clips get a brief overview only.'))
-      lines.push('Inspect one file at a time in adjacent timestamp windows up to 30 seconds from zero through the end of both tracks, including any trailing audio. Request frames at the source fps where supported and audio for each window. A sparse overview is only a preview. Align the two streams by media time.')
+      lines.push('Inspect one file at a time in adjacent timestamp windows up to 30 seconds through the end of both tracks, including any trailing audio. Start at zero unless resuming. On resume, continue from each stream’s first unreviewed timestamp, using a fresh request if the previous cursor is unavailable. Request frames at the source fps where supported and audio for each window. A sparse overview is only a preview. Align the two streams by media time.')
       lines.push('This selection replaces earlier Ensemble quick-review limits for these files. Paging is expected unless the user prohibits it. Until each window is exhausted, copy the exact next_cursor as cursor and keep source_ref, start, end, fps, resolution and modalities unchanged. If audio is pending or missing, request modalities ["audio"] separately for the matching interval and follow its own cursor. Distinguish a silent source, no audio track, and audio not returned.')
       lines.push('Track picture and sound coverage separately per file. Report any skipped intervals, sampling, pending pages or incomplete audio. This connector delivers timed pages. Never call it uninterrupted real-time playback or infer every frame was reviewed from counts. If continuous playback is mandatory, disclose this limitation before proceeding and respect any instruction to stop.')
     } else {
@@ -117,7 +117,7 @@ export function videoToolInput(kind: VideoToolKind, input: unknown): Record<stri
   const out: Record<string, unknown> = {}
   for (const k of ['start', 'end', 'fps'] as const) if (typeof i[k] === 'number' && Number.isFinite(i[k])) out[k] = i[k]
   if (Array.isArray(i.modalities)) out.modalities = i.modalities.filter(m => m === 'frames' || m === 'audio')
-  if (i.cursor !== undefined && i.cursor !== null && i.cursor !== '') out.page = true
+  if (i.page === true || (i.cursor !== undefined && i.cursor !== null && i.cursor !== '')) out.page = true
   return out
 }
 
@@ -133,6 +133,8 @@ const SAFE_VIDEO_OUTPUT = /^(?:Received \d+ (?:frames?|audio clips?)(?: and \d+ 
 /** A stored result of a native video call, as it may be shown or exported: our own receipt, or nothing of what came back. */
 export function videoToolOutput(kind: VideoToolKind, output: string | undefined, failed: boolean): string {
   const text = (output || '').trim()
+  if (/^Tool reported (?:at least )?\d+ (?:frames?|audio clips?)(?: and at least \d+ audio clips?)? \(shortened record\)\.$/.test(text) ||
+      text === 'Tool record shortened. Media count unavailable.') return text
   if (SAFE_VIDEO_OUTPUT.test(text)) return text
   if (failed) return videoFailure(text)
   return kind === 'metadata' ? 'Requested video details.' : 'Video returned. What came back is not shown, to keep the clip private.'
