@@ -2,6 +2,17 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.0.0 (2026-12-20)
+
+- **Choose the result you need.** Open Auto and choose a quick reply, an answer without team tools, or a specific deliverable with checks. Type `/progress` to see how work is going without interrupting it.
+- **Pick up interrupted video reviews.** Estimate a full pass locally before sending. Run details separate the latest picture and sound times. Optional checkpoints help you resume selected clips, even after reordering them. Native review still works in sections and requires fresh approval.
+- **Find a setting by what you want to do.** Search across Settings, see which accounts are eligible for a handoff, and choose when to involve a signed-in Gemini. You can correct Gemini during a reply or queue a follow-up.
+- **Review parallel changes before they land.** Opt into separate Git checkouts, inspect the proposed work and its checks, and recover a verified merge after an interruption. Uncertain results stay open for review.
+- **Follow what the team learned.** Open a saved study in the Cortex learning map to see its sources, changes and linked notes.
+- **See what a run used.** Usage separates API-price estimates from billing and shows which accounts and models contributed.
+
+[What to try in Ensemble 8](https://github.com/Kerim-Sabic/ensemble/blob/v8.0.0/docs/ENSEMBLE-8.md) · [Measurements and limits](https://github.com/Kerim-Sabic/ensemble/blob/v8.0.0/docs/research/orchestration-8/README.md)
+
 ## 7.0.8 (2026-12-20)
 
 - **Astra keeps reviewing large video pages.** Ensemble could mistake three shortened activity records in a row for empty results, even when the model received pictures and sound. Full timeline reviews now keep going and flag uncertain counts. Actual repeated cursors, empty results and rate limits still stop a loop.

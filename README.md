@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/Kerim-Sabic/ensemble/releases/latest"><strong>Windows app</strong></a> ·
   <a href="docs/GUIDE.md#on-a-mac-new-lightly-tested">macOS</a> ·
-  <a href="docs/GUIDE.md">Guide</a><br/>
+  <a href="docs/GUIDE.md">Guide</a> · <a href="docs/ENSEMBLE-8.md">What’s new in 8</a><br/>
   <a href="docs/media/the-switch.md">Launch · 30s</a> ·
   <a href="https://raw.githubusercontent.com/Kerim-Sabic/ensemble/main/docs/media/the-switch.mp4">With sound</a> ·
   <a href="docs/media/ensemble-vertical.md">14s cut</a>

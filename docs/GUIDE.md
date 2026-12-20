@@ -92,6 +92,10 @@ If even the controls are missing, quit Ensemble with **Command+Q**. From Termina
 
 Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
 
+### Ask for a short answer
+
+Choose **Quick** for a single message. For simple questions in Auto, opt into **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
+
 ### Ask for one specific result
 
 Type a message to the lead in a private chat. Open **Auto** and select **Choose a result**. If the app would add film instructions, you can see that before sending. For a crash in a video editor, choose **Build or fix software**. You can ask for a real workflow, restart, retry, invalid input, narrow screen or interaction check. Select **Keep it with one owner** to remove the delegation tools.
