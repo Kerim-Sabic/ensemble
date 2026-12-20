@@ -71,6 +71,7 @@ async function child(dir: string, stage: string, chat?: string): Promise<void> {
   await hub.accounts.refresh()
   hub.updateSettings({ worktrees: false, smartTitles: false })
   if (protectedMode) {
+    if (process.argv.includes('--omit-commit')) hub['saveHandoff'] = () => true
     hub.updateSettings({ protectedHandoffs: true } as never)
     assert.equal((hub.settings as unknown as {protectedHandoffs?:boolean}).protectedHandoffs, true)
   }
@@ -126,7 +127,8 @@ async function child(dir: string, stage: string, chat?: string): Promise<void> {
 }
 
 const invoke = (dir: string, stage: string, chat?: string, other?: string) => new Promise<Observation & { otherId?: string }>((resolve, reject) => {
-  const p = spawn(process.execPath, [process.argv[1], '--child', dir, stage, chat || '-', ...(protectedMode ? ['--protected'] : [])], {
+  const p = spawn(process.execPath, [process.argv[1], '--child', dir, stage, chat || '-', ...(protectedMode ? ['--protected'] : []),
+    ...(process.argv.includes('--omit-commit') ? ['--omit-commit'] : [])], {
     env: { ...process.env, ENSL_OTHER: other || '', ENSEMBLE_DEMO: '1' }, windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
