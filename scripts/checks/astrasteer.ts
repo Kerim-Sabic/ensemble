@@ -300,8 +300,10 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     await c.until('a reply runs', () => s.busy)
     const quiet = live()
     quiet.silentStop = true
+    quiet.interrupt = () => new Promise<void>(() => {})
     const t0 = Date.now()
-    await hub.stop(chat.id, a.id)
+    const returned = await Promise.race([hub.stop(chat.id).then(() => true), pause(1200).then(() => false)])
+    check('Stop all returns even when the provider never acknowledges cancellation', returned)
     await c.until('the stopped reply settles', () => !s.busy, 2000)
     check('a silent stop settles within the grace', Date.now() - t0 < STOP_GRACE_MS + 400 && quiet.disposed)
     const turns = s.items.filter((i) => i.kind === 'turn').length
@@ -312,7 +314,7 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     const dying = live()
     s.emit({ type: 'exit', error: 'gone' })
     await c.until('the dead reply is retried once', () => live() !== dying && live().sent[0]?.text.includes('<recovery>'), 2000)
-    check('an exit mid-reply is not a stuck agent: it is retried once', !!live().sent[0]?.text.includes('Exit here'))
+    check('a new reply immediately after Stop all can still recover on process exit', !!live().sent[0]?.text.includes('Exit here'))
     await settle()
 
     // Approval that no longer holds: never used quietly, never downgraded quietly.

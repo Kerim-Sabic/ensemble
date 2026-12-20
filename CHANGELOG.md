@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.5 (2026-12-20)
+
+- **Get a message through to a busy teammate.** Send now lets you bring a queued request forward. If that means stopping a reply, Ensemble asks first. An unsent message keeps its attachments when you bring it back to edit.
+- **Stop All can recover from an unresponsive agent.** A provider that fails to acknowledge a stop or exits mid-reply no longer leaves that reply open indefinitely.
+- **Review footage with timestamps.** With the built-in browser enabled, teammates can sample pictures from public YouTube links and read available captions. The signed-out player does not send sound. For native picture and sound review, attach an MP4 or WebM and approve the clips on a compatible Astra account. Repeated requests and rate limits now have bounds.
+- **Pick up where you left off.** Open a waiting question directly from Mission control, search chats by project and keep unsent drafts separate when switching folders.
+- **More reliable setup.** Windows checks the files in the actual installer. A workspace that fails to open offers recovery options, including on Mac.
+
 ## 7.0.4 (2026-12-16)
 
 - **The lead no longer does the heavy work on its own account.** Before bigger work reaches the lead, Ensemble compares how much allowance each account has left. When a teammate has clearly more, the lead hands it the work, the main part included, and keeps the plan, the check and the answer. So the accounts drain more evenly, and the lead keeps enough to lead. Quick, Direct and small changes stay with the lead.

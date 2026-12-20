@@ -26,6 +26,10 @@ import type { Ctx } from './checks/ctx'
   const runs = path.join(os.tmpdir(), 'ensemble-auto-runs')
   const mine = path.join(runs, String(process.pid))
   fs.mkdirSync(mine, { recursive: true })
+  // A TEMP under a checkout must never let a demo task discover and commit
+  // that checkout. Repositories created inside the run are still discoverable.
+  process.env.GIT_CEILING_DIRECTORIES = [fs.realpathSync.native(mine), process.env.GIT_CEILING_DIRECTORIES]
+    .filter(Boolean).join(path.delimiter)
   // Folders left by runs that ended more than an hour ago are cleared away.
   for (const d of fs.readdirSync(runs)) {
     try {

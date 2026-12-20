@@ -188,7 +188,8 @@ export class AgentSession implements RuntimeHost {
   private parked = new Map<string, Pending>()
   /** The turn the person (or the app) asked to stop, until it has ended. */
   private stopping: Pending | null = null
-  private settleTimer: ReturnType<typeof setTimeout> | undefined
+  get stoppingTurn(): boolean { return !!this.stopping }
+  private stoppingDone?: () => void
   private preparing: Pending | null = null
   private priorProject?: { root: string; hint: string }
   /** This turn's tool calls, watched for a loop (src/shared/runaway.ts). */
@@ -674,23 +675,31 @@ export class AgentSession implements RuntimeHost {
       this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
       return
     }
-    const runtime = this.runtime
-    try {
-      await runtime?.interrupt()
-    } catch {
-      /* settled below either way */
-    }
-    if (this.current !== cur) return
-    clearTimeout(this.settleTimer)
-    this.settleTimer = setTimeout(() => this.settleStopped(cur), STOP_GRACE_MS)
+    // A provider can hang on the interrupt itself. Start the deadline before asking it.
+    if (this.stoppingDone) return
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        try { this.settleStopped(cur) } finally { resolve() }
+      }, STOP_GRACE_MS)
+      this.stoppingDone = () => {
+        clearTimeout(timer)
+        this.stoppingDone = undefined
+        resolve()
+      }
+      try {
+        void this.runtime?.interrupt().catch(() => this.settleStopped(cur))
+      } catch {
+        this.settleStopped(cur)
+      }
+    })
   }
 
   private settleStopped(cur: Pending): void {
-    this.settleTimer = undefined
     if (this.current !== cur || this.ended) return
-    this.runtime?.dispose()
+    const runtime = this.runtime
     this.runtime = null
-    this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: Date.now() - (this.state.turnStartedAt || Date.now()) })
+    try { runtime?.dispose() } catch { /* it may already be gone */ }
+    if (this.current === cur) this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: Date.now() - (this.state.turnStartedAt || Date.now()) })
   }
 
   /** A line under the agent's name while it waits on something that is not its own work. */
@@ -825,6 +834,7 @@ export class AgentSession implements RuntimeHost {
   }
 
   dispose(): void {
+    this.stoppingDone?.()
     clearTimeout(this.signalTimer)
     this.signalTimer = undefined
     this.abandonPreparation()
@@ -1009,8 +1019,7 @@ export class AgentSession implements RuntimeHost {
 
       case 'turn-end': {
         if (!this.current) return
-        clearTimeout(this.settleTimer)
-        this.settleTimer = undefined
+        this.stoppingDone?.()
         this.stopping = null
         this.preparing = null
         if (ev.status !== 'done' && this.current?.project) this.priorProject = undefined

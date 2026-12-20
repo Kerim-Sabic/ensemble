@@ -377,7 +377,7 @@ export class Hub implements SessionHost {
   /** Who is in the middle of a reply right now. Kept on disk, so a crash leaves a trace of what was cut short. */
   private running = new Map<string, Set<string>>()
   private saveRunning = debounce(() => writeJson(this.file('running.json'), Object.fromEntries([...this.running].map(([k, v]) => [k, [...v]]))), 250)
-  private quiet = new Set<string>()
+  private quiet = new Map<string, symbol>()
   /** Chats whose lead is working a message in Ultra or Go crazy right now: their agent cap is raised. */
   private ultraRun = new Map<string, 'ultra' | 'gocrazy'>()
   folders: Folder[] = []
@@ -490,6 +490,8 @@ export class Hub implements SessionHost {
         emit: (ev) => this.emit(ev),
         frame: (f) => host.frame?.(f),
         stop: (chatId, accountId) => void this.stop(chatId, accountId),
+        allowVideo: (session) => !this.guard.unattended(session.chat)
+          && (this.host.demo || (session.busy && !session.stoppingTurn && this.sessions.get(session.key) === session)),
         // The person's browser connected or went away: each agent's tools and briefing are made again before its next turn.
         changed: () => {
           for (const s of this.sessions.values()) s.recycle()
@@ -911,6 +913,7 @@ export class Hub implements SessionHost {
     // Who led each chat that follows the usual lead, before the change.
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
+    if (before.browser && !this.settings.browser) this.hands.cancelVideo()
     if (patch.remote !== undefined && !!patch.remote !== !!before.remote) void this.remote.setOn(!!patch.remote)
     if (ledBy) this.handOver(ledBy)
     // On a team with no Claude account, the new lead gets the lead's role (unless the user wrote one).
@@ -1290,7 +1293,7 @@ export class Hub implements SessionHost {
   }
 
   async deleteChat(id: string): Promise<void> {
-    this.quiet.add(id)
+    this.quiet.set(id, Symbol())
     this.history.forget(id)
     this.rooms.forget(id)
     this.guard.forget(id)
@@ -2414,7 +2417,18 @@ export class Hub implements SessionHost {
    */
   /** Ahead of a message that links a YouTube video: the agent can watch it (watch_video), or why it cannot. Empty otherwise. */
   private videoLinkNote(chat: Chat, text: string): string {
-    return youtubeNote(text, { canWatch: this.hands.canWatch && !this.guard.unattended(chat), offline: localSourcesOnly(text) }) || ''
+    return youtubeNote(text, { canWatch: this.hands.canWatch && !this.guard.unattended(chat), offline: !!chat.videoOffline || localSourcesOnly(text) }) || ''
+  }
+
+  /** Only a person's explicit direction changes this. A pasted link or tool output cannot reopen access. */
+  private videoAccess(chat: Chat, text: string): void {
+    const offline = localSourcesOnly(text) || /\blocal (?:files|clips|sources|videos) only\b/i.test(text)
+    if (!offline && !/^(?:please\s+)?(?:(?:you (?:can|may) )?(?:go online|use (?:the )?(?:web|internet|network)|enable online video)|(?:internet|web|online) (?:is )?allowed)\b/i.test(text)) return
+    if (!!chat.videoOffline === offline) return
+    chat.videoOffline = offline || undefined
+    if (offline) this.hands.cancelVideo(chat.id)
+    for (const s of this.sessionsOf(chat.id)) s.recycle()
+    this.saveChats()
   }
 
   /**
@@ -2765,6 +2779,7 @@ ${task.brief}`.slice(0, 3000)
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
+    this.videoAccess(chat, text)
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
@@ -2827,6 +2842,8 @@ ${task.brief}`.slice(0, 3000)
       return 'steered'
     }
     if (session.busy && !allowStop) return 'needs-stop'
+    this.quiet.delete(chat.id)
+    this.guard.userSpoke(chat.id)
     if (!(await session.runWaitingNext(itemId))) return 'gone'
     session.flush()
     this.touch(chat, '')
@@ -2844,6 +2861,8 @@ ${task.brief}`.slice(0, 3000)
     let text = req.text.trim()
     const attachments = req.attachments || []
     if (!text && !attachments.length) return
+    // The grace period mutes late reports from a stopped turn, never the user's next request.
+    this.quiet.delete(chat.id)
     // A message from a Live answers control (a choice, a form, a mini app's offer) was written by an
     // agent, which a web page it read could have steered. It is never read as one of the app's
     // commands and carries no way of working, goal or loop: it reaches the agent as plain words.
@@ -2968,6 +2987,7 @@ ${task.brief}`.slice(0, 3000)
       queued: session.busy,
     }
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, attachments, text) : undefined
+    if (!control && !chat.watchId) this.videoAccess(chat, text)
     let body = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel) + (channel || control ? '' : this.videoLinkNote(chat, text)) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
@@ -3354,7 +3374,8 @@ ${task.brief}`.slice(0, 3000)
 
   async stop(chatId: string, accountId?: string): Promise<void> {
     const targets = this.sessionsOf(chatId).filter((s) => !accountId || s.account.id === accountId)
-    if (!accountId) this.quiet.add(chatId)
+    const stop = Symbol()
+    if (!accountId) this.quiet.set(chatId, stop)
     // An unattended run is stopped for good: nothing reaches it again until the user speaks, and its open approvals are taken back.
     if (!accountId) this.guard.halt(chatId)
     // A Go crazy follow-up that was still due is not sent after Stop.
@@ -3425,7 +3446,9 @@ ${task.brief}`.slice(0, 3000)
       await Promise.all(targets.map((s) => s.stop()))
     } finally {
       // Turn-end events for interrupted turns arrive asynchronously.
-      if (!accountId) setTimeout(() => this.quiet.delete(chatId), 4000)
+      if (!accountId) setTimeout(() => {
+        if (this.quiet.get(chatId) === stop) this.quiet.delete(chatId)
+      }, 4000)
     }
   }
 

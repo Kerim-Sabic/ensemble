@@ -139,6 +139,7 @@ export interface HandsDrivers {
 
 export interface VideoWatchRequest {
   link: YouTubeLink
+  signal?: AbortSignal
   ask: WatchAsk
   captions: boolean
   /** Tests only: a local page standing in for YouTube's, served on this computer. */

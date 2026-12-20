@@ -256,6 +256,7 @@ export function sortTool(tool: string, input: unknown, w: Where): Sorted {
 const STORE_OF = (name: string): string => (name.startsWith('vault') ? 'the vault' : name.startsWith('memory') ? "the team's memory" : name.startsWith('skill') ? "the team's skills" : 'earlier chats')
 
 function sortTeam(name: string, i: Record<string, unknown>): Sorted {
+  if (name === 'watch_video') return { cls: 'untrusted', summary: 'Watch a public YouTube video', dest: 'youtube.com', untrusted: 'youtube.com', web: 'youtube.com' }
   if (name === 'browser') {
     const action = String(i.action || '')
     const where = hostOf(i.url) || 'the page that is open'

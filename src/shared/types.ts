@@ -291,6 +291,8 @@ export interface Folder {
 export interface Chat {
   id: string
   title: string
+  /** A request to keep video work offline carries over to follow-ups and helpers. */
+  videoOffline?: boolean
   /** Set on a chat a watch started for a finding: the work in it is unattended. */
   watchId?: string
   titleLocked?: boolean

@@ -193,11 +193,12 @@ Clips approved while Astra is already reviewing on the same model reach that rev
 
 ### Watching a YouTube video
 
-Paste a YouTube link into a message and ask for the video to be watched, reviewed or described. Watch links, Shorts, `youtu.be` links and live links all work, and a link's own timestamp (`?t=43`) is where the agent looks first. Any agent can do this, Astra included: it calls the **watch_video** tool.
+With the built-in browser enabled, paste a public YouTube link and ask a teammate to review it. Agents with team tools, including Astra, can use **watch_video** on watch pages, Shorts, `youtu.be` links and live links. A timestamp such as `?t=43` starts the review there.
 
-- **What it does.** The public video plays in a separate, hidden, muted browser that is signed out, keeps nothing afterwards and can only reach YouTube. The agent gets real frames at exact moments (an overview first, then closer looks around what matters) and the captions YouTube's player loads for those moments. The chat shows the frames side by side, each with its time.
-- **What it does not do.** Sound is not heard: only captions, when YouTube provides them, and YouTube sometimes withholds them from a signed-out player. Nothing is downloaded, no sign-in or cookie choice is made, and no button on the page is pressed. Private, age-restricted, sign-in-only, copy-protected or region-blocked videos cannot be watched: the agent says so and does not describe footage it did not see.
-- **Keeping it local.** Say *offline*, *local only* or *don't use the internet* and the link is not opened. A run nobody is watching (a watch) does not get the tool. To have a clip reviewed by OpenAI's own video understanding, with sound, attach the file instead (MP4 or WebM).
+- **What you see.** A separate, signed-out player samples frames and returns the time each frame was decoded for. The player profile is cleared afterwards. The chat keeps a preview of the frames. Ask about a particular moment to look closer.
+- **Sound and captions.** The link tool is muted. It can read captions when the player provides them. For native video and sound review on a compatible Astra account, attach an MP4 or WebM and approve the clips for that message.
+- **Access.** The player never signs in, chooses cookies or saves a video file. If YouTube blocks playback, the tool reports the problem. Stop cancels the watch. Unattended runs have no access to this tool.
+- **Keeping it local.** Say *work offline* or *local files only* to block this tool for the chat. Start a message with *Go online again* to allow it again.
 
 ### Run details
 

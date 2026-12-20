@@ -468,8 +468,8 @@ export default async function goals(c: Ctx): Promise<void> {
     const third = hub.accounts.accounts.find((x) => x.id !== c.leadId && x.id !== member.id && x.enabled && !x.spawned)?.id || c.leadId
     const other = task(two, 't3', c.leadId, third, 'Work another teammate still has')
     // Kept quiet for the change, so no report wakes anyone and the handover note is still there to read.
-    const quiet = (hub as unknown as { quiet: Set<string> }).quiet
-    quiet.add(two.id)
+    const quiet = (hub as unknown as { quiet: Map<string, symbol> }).quiet
+    quiet.set(two.id, Symbol())
     await hub.setChatLead(two.id, member.id)
     quiet.delete(two.id)
     check('a task the new lead itself was on is closed as part of leading', own.status === 'cancelled' && /took over as lead while on this, and carries it on as lead/.test(own.result || ''), `${own.status}: ${own.result}`)

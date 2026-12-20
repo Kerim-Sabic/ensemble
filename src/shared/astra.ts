@@ -53,6 +53,7 @@ export function videoContext(files: Attachment[], text: string, accountId?: stri
   if (selected.length) {
     lines.push('The user enabled OpenAI Video Understanding for these attached clips only: ' + JSON.stringify(selected.map(f => f.path)) + '.')
     lines.push('When inspection is needed, use the native video_understanding connector. Call get_metadata once per selected file. Reuse its source_ref in video_view. Sample the timeline first, then inspect motion and cuts in short windows with frames and audio where useful. Cite timestamps. If unavailable, say so and use local tools.')
+    lines.push('In functions.exec, forward each image with image(block) and each audio clip with audio(block) in order. Do not print encoded media. Only describe the pictures and sounds you actually received. A successful call or transcript alone does not establish that you saw or heard the clip.')
     lines.push('Keep the calls few: one sparse overview per clip at a low frame rate, then only the windows that matter. Do not page a cursor through a whole clip, and do not ask for the same window twice. If a call is rate-limited, do not retry it at once: finish with what you have and say which clips and times were not inspected.')
   }
   lines.push(selected.length ? 'Keep all other video files local. Do not upload them.' : 'Do not upload any clips. Inspect locally with tools such as ffprobe and ffmpeg when available.')

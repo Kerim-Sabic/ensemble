@@ -6,16 +6,19 @@ import type { AgentSession } from '../../src/main/session'
 import type { TeamTool, ToolOutput } from '../../src/main/providers/types'
 import type { VideoDriver, VideoWatchRequest } from '../../src/main/hands/types'
 import { reviewTarget } from '../../src/shared/video-accounts'
+import { sortTool } from '../../src/shared/guard'
 import type { Account, Chat, Item } from '../../src/shared/types'
 import { captionLines, parseClock, parseYouTube, planTimes, problemOf, WatchError, watchText, youtubeLinks, youtubeNote, type Watched } from '../../src/shared/youtube'
 import type { Ctx } from './ctx'
 
-// Watching YouTube links (7.0.4 work): which links count, which moments are looked at, what the agent is told,
+// Watching YouTube links: which links count, which moments are looked at, what the agent is told,
 // the watch_video tool through the hub (with a stand-in driver: the real one, with real frames, is checked by
 // scripts/visual/youtube-watch.ts), and what does not change: channel study, offline requests, native video
 // review of attached clips, and runs nobody is watching.
 export default async function youtubewatch(c: Ctx): Promise<void> {
   const { check, same } = c
+  const risk = sortTool('mcp__team__watch_video', { url: 'https://youtu.be/FixtureClip' }, { cwd: c.work, home: c.work, secrets: [], sandboxedShell: true, windows: true })
+  same('video titles and captions count as untrusted web content', [risk.cls, risk.dest, risk.web, risk.untrusted], ['untrusted', 'youtube.com', 'youtube.com', 'youtube.com'])
 
   // ----- links -----
   const id = (u: string): string | null => parseYouTube(u)?.id ?? null
@@ -96,7 +99,7 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
   const make = async (name: string, video?: VideoDriver): Promise<Hub> => {
     const dir = path.join(os.tmpdir(), `ensemble-auto-${name}`)
     fs.rmSync(dir, { recursive: true, force: true })
-    const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {}, hands: video ? { video } : {} })
+    const hub = new Hub({ dataDir: dir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {}, hands: video ? { video, browser: { create() { throw Error('No network in checks') } } } : {} })
     await hub.start()
     for (const found of await hub.accounts.discover()) if (found.signedIn) hub.accounts.add({ name: found.suggestedName, provider: found.provider, configDir: found.configDir })
     await hub.accounts.refresh()
@@ -162,6 +165,34 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
     check('a message with a Short link tells Astra it can watch it, ahead of the user’s words', /<video-link>[\s\S]*watch_video[\s\S]*<\/video-link>/.test(watch) && watch.indexOf('<video-link>') < watch.indexOf('Can you watch'), watch.slice(0, 300))
     check('the same for a Claude agent', /<video-link>/.test(handed('review https://youtu.be/dQw4w9WgXcQ', claude)))
     check('offline: the agent is told not to open it', /do not open it/.test(handed('offline only: is https://youtu.be/dQw4w9WgXcQ any good?', gpt)))
+    const held = asked.length
+    handed('Stay offline and work with local files only', gpt, { chat })
+    check('a link next turn cannot override offline work', /do not open it/.test(handed('https://youtu.be/dQw4w9WgXcQ', gpt, { chat })))
+    check('helpers do not get a player in the offline chat', !tools(after, claude, chat).includes('watch_video'))
+    const retained = await tool.run({ url: link.watch }) as ToolOutput
+    check('an already issued tool cannot start offline playback', retained.isError && asked.length === held)
+    handed('Go online again', gpt, { chat })
+    check('the user can explicitly allow watching again', tools(after, gpt, chat).includes('watch_video'))
+    after.updateSettings({ browser: false })
+    check('browser off hides watch and updates its note', !tools(after, gpt, chat).includes('watch_video') && !/watch_video/.test(handed(link.watch, gpt, { chat })))
+    const disabled = await tool.run({ url: link.watch }) as ToolOutput
+    check('browser off blocks retained tools too', disabled.isError && asked.length === held)
+    after.updateSettings({ browser: true })
+    const cancelled = new AbortController()
+    cancelled.abort()
+    await tool.run({ url: link.watch }, cancelled.signal)
+    check('already cancelled calls never open a player', asked.length === held)
+    const count = images()
+    // A driver can finish while Stop is being processed. No late sheet or result may get through.
+    const running = tool.run({ url: link.watch })
+    const signal = asked.at(-1)?.signal
+    await after.stop(chat.id)
+    const stopped = await running as ToolOutput
+    check('Stop all cancels watching and suppresses the late sheet', signal?.aborted && stopped.isError && !stopped.images && images() === count)
+    const another = tool.run({ url: link.watch })
+    after.updateSettings({ browser: false })
+    check('switching off the browser cancels a current watch', asked.at(-1)?.signal?.aborted && (await another as ToolOutput).isError && images() === count)
+    after.updateSettings({ browser: true })
     check('a message without a link carries no such note', !/<video-link>/.test(handed('Summarise the last report', gpt)))
     check('a message in a run nobody is watching is told no tool can watch it', /do not claim to have seen it/.test(handed('watch https://youtu.be/dQw4w9WgXcQ', gpt, { chat: unwatched })))
   } finally {
