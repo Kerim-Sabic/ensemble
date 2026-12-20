@@ -76,6 +76,8 @@ const METHODS = [
   'steer',
   'resumeChat',
   'dismissRecovery',
+  'resumeClips',
+  'reuseClips',
   'exportChat',
   'folderChanges',
   'folderProbe',

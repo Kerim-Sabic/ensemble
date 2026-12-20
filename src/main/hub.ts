@@ -42,7 +42,9 @@ import {
   type VaultInfo,
   type SetupStatus,
   type VaultNote,
-  type WorktreeReview, baseOf } from '@shared/types'
+  type WorktreeReview, type ResumedClips, baseOf } from '@shared/types'
+import { clipStart, resumePlan, resumeStart, reviewProgress, type NativeClip } from '@shared/review-progress'
+import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
@@ -106,7 +108,7 @@ import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
-import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
+import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, nativeClip, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
 import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
@@ -2717,7 +2719,7 @@ export class Hub implements SessionHost {
         ? 'The previous account’s approval for sound or video ended when the lead changed. Attach the files again to approve a review on this account.'
         : ''
       if (warning) target.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: warning })
-      target.enqueue({ ...p, mediaReview: undefined, mediaReport: undefined, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeVideoNote: undefined,
+      target.enqueue({ ...p, mediaReview: undefined, mediaReport: undefined, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeClips: undefined, nativeVideoNote: undefined,
         text: this.catchUp(chat, to) + (warning ? 'No media was approved for this account. Keep the files local.\n\n' : '') + p.text,
         itemIds: [], run: undefined })
     }
@@ -2964,7 +2966,8 @@ ${task.brief}`.slice(0, 3000)
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
-    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio)) {
+    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio,
+      this.timelineClips(attachments, text, approval, item.id, req.resume))) {
       this.send(req)
       if (access) session.add(access)
       return 'sent'
@@ -3310,6 +3313,7 @@ ${task.brief}`.slice(0, 3000)
       nativeVideoFor: reviewModel ? account.id : undefined,
       nativeVideoNote: reviewModel ? reviewNote : undefined,
       nativeTimeline: reviewModel ? timelinePaths(attachments, text, account.id) : undefined,
+      nativeClips: reviewModel ? this.timelineClips(attachments, text, account.id, item.id, req.resume) : undefined,
       mediaReview: media.review,
       audio: heard.audio,
       offline: !control && localSourcesOnly(text) || undefined,
@@ -3802,6 +3806,89 @@ ${task.brief}`.slice(0, 3000)
     const state = workState({ ...base, evidence: this.tracer.evidenceSinceNow(chat.id, first.request.ts) })
     if (!requestId && !state.show) return ''
     return workBrief(state)
+  }
+
+  /**
+   * The approved full timeline clips of one message, each with where it came from (this row and its place in it,
+   * with a fingerprint of the file now) and any resume start the person sent with it. Kept for that turn only.
+   */
+  private timelineClips(attachments: Attachment[], text: string, accountId: string | undefined, itemId: string, resume?: SendRequest['resume']): NativeClip[] | undefined {
+    const paths = timelinePaths(attachments, text, accountId)
+    if (!paths) return
+    return paths.map((p) => {
+      const index = attachments.findIndex((a) => a.path === p)
+      const id = clipIdentity(p)
+      const asked = index >= 0 && Array.isArray(resume?.clips) ? resume.clips.find((c) => c && c.index === index) : undefined
+      return { path: p, source: id && index >= 0 && index < 64 ? { item: itemId, index, id } : undefined, start: clipStart(asked) }
+    })
+  }
+
+  /**
+   * A native review's clips, put back for the message box: from the checkpoint notice `noticeId` in this chat, each the
+   * very file the person attached to their own earlier message, found by that row and the attachment's place in it and
+   * checked to be unchanged (clipIdentity). In the order of that review. Nothing is approved or sent: the files come
+   * back as plain attachments. A clip with no recorded source, a row that is not the person's, a file that changed or
+   * went, or two clips that would be the same file are left out and named.
+   */
+  resumeClips(chatId: string, noticeId: string, wanted?: number[]): ResumedClips {
+    const out: ResumedClips = { files: [], clips: [], left: [] }
+    if (!this.chats.get(chatId) || typeof noticeId !== 'string') return out
+    const session = this.sessionsOf(chatId).find((s) => s.items.some((i) => i.id === noticeId && i.kind === 'notice'))
+    const notice = session?.items.find((i): i is Extract<Item, { kind: 'notice' }> => i.id === noticeId && i.kind === 'notice')
+    const progress = reviewProgress(notice?.review)
+    if (!session || !notice || !progress) return out
+    const ask = Array.isArray(wanted) ? new Set(wanted.filter((n) => Number.isInteger(n))) : null
+    const chosen = progress.clips.filter((c) => (ask ? ask.has(c.n) : resumePlan(c).needed))
+    const found: { n: number; path: string; name: string; start?: ReturnType<typeof resumeStart>; at: string }[] = []
+    for (const c of chosen) {
+      const src = c.source
+      if (!src) {
+        out.left.push({ n: c.n, why: 'not recorded' })
+        continue
+      }
+      const row = session.items.find((i): i is Extract<Item, { kind: 'user' }> => i.id === src.item && i.kind === 'user')
+      const file = row && !row.withdrawn && row.ts <= notice.ts ? row.attachments?.[src.index] : undefined
+      if (!file || !nativeClip(file.path)) {
+        out.left.push({ n: c.n, why: 'not found' })
+        continue
+      }
+      if (clipIdentity(file.path) !== src.id) {
+        out.left.push({ n: c.n, why: 'changed or missing' })
+        continue
+      }
+      found.push({ n: c.n, path: file.path, name: file.name, start: resumeStart(resumePlan(c)), at: `${src.item}:${src.index}` })
+    }
+    const same = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+    for (const f of found) {
+      if (found.some((g) => g !== f && (g.at === f.at || same(g.path, f.path)))) {
+        out.left.push({ n: f.n, why: 'ambiguous' })
+        continue
+      }
+      out.files.push({ name: f.name, path: f.path, kind: 'file' })
+      out.clips.push({ n: f.n, ...(f.start ? { start: f.start } : {}) })
+    }
+    out.left.sort((a, b) => a.n - b.n)
+    return out
+  }
+
+  /** The clips attached to one of the person's own messages in this chat, still there, to attach again. Unapproved. */
+  reuseClips(chatId: string, accountId: string, itemId: string): ResumedClips {
+    const out: ResumedClips = { files: [], clips: [], left: [] }
+    const session = this.sessionsOf(chatId).find((s) => s.account.id === accountId)
+    const row = session?.items.find((i): i is Extract<Item, { kind: 'user' }> => i.id === itemId && i.kind === 'user')
+    if (!row || row.withdrawn) return out
+    const seen = new Set<string>()
+    const files = row.attachments || []
+    for (let i = 0; i < files.length; i++) {
+      const a = files[i]
+      if (!nativeClip(a.path)) continue
+      const k = path.resolve(a.path).toLowerCase()
+      if (seen.has(k)) continue
+      seen.add(k)
+      if (!clipIdentity(a.path)) out.left.push({ n: i + 1, why: 'changed or missing' })
+      else out.files.push({ name: a.name, path: a.path, kind: 'file' })
+    }
+    return out
   }
 
   /** What the lead is told about an interruption. `restarted` is whether the work has been started again. */

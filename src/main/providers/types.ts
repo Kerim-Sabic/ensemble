@@ -11,6 +11,8 @@ export interface TurnInput {
   nativeVideoFor?: string
   /** Approved files for the full timeline, held for this turn only. */
   nativeTimeline?: string[]
+  /** For those files: where each came from in the chat and any resume start the person sent. In memory only, never persisted. */
+  nativeClips?: import('@shared/review-progress').NativeClip[]
   images?: string[]
   /**
    * Sound files the person approved for this account to hear, with this human message only (src/shared/media.ts).
@@ -59,7 +61,8 @@ export type RuntimeEvent =
   | { type: 'tool-end'; id: string; output: string; isError: boolean }
   | { type: 'image'; path: string }
   | { type: 'usage'; usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> }
-  | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
+  /** review: a native review's checkpoint as typed numbers (src/shared/review-progress.ts), beside the text older readers show. */
+  | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; review?: import('@shared/review-progress').ReviewProgress }
   /** How full the agent's context window is after the latest reply. */
   | { type: 'context'; used: number; max: number }
   /** A likely next message from the person, offered after a reply. */
