@@ -232,6 +232,8 @@ export interface Settings {
   smartModels: boolean
   /** Opt in to one automatic worker per free sign-in, keeping the lead's sign-in clear. */
   idleAccounts?: boolean
+  /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
+  protectedHandoffs?: boolean
   /** How many extra agents the team may start in one chat. 0 means none, -1 lets the app decide from the allowance left. */
   maxAgents: number
   /** How many agents any one agent may start. */
@@ -296,6 +298,8 @@ export interface Folder {
 }
 
 export interface Chat {
+  /** This chat includes protected assignments and needs to be checked even after a long absence. */
+  protectedHistory?: boolean
   id: string
   title: string
   /** A request to keep video work offline carries over to follow-ups and helpers. */
@@ -701,6 +705,8 @@ export type ItemKind = Item['kind']
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface Task {
+  /** An idempotency key digest and a per-dispatch generation. Never an account credential. */
+  handoff?: { key?: string; signature: string; attempt: number }
   id: string
   chatId: string
   /** Which assignment this work belongs to, if delegated from a running task. */

@@ -658,6 +658,10 @@ export function SettingsDialog() {
             hint="Rotate automatic assignments among idle Claude, ChatGPT and Gemini accounts. Save the lead’s allowance. Gemini only joins chats you’re attending.">
             <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
           </SRow>
+          <SRow label="Protect handoffs" keywords="recovery crash retry deduplicate tasks disk failure"
+            hint="Save each new assignment before it starts. If a worker dies or hits its allowance, pause for your review before retrying. Saving can add a delay.">
+            <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Protect handoffs" />
+          </SRow>
           <div>
           <SRow label="Extra agents per chat" keywords="subagents helpers parallel spawn how many concurrency limit maximum" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
             <Picker<string>

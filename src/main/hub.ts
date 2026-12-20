@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { admitAssignment, type Assignment } from './handoff'
 import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { z } from 'zod'
@@ -3776,9 +3777,9 @@ ${task.brief}`.slice(0, 3000)
     const recent = Date.now() - 3 * 86400e3
     const cut = new Map<string, string[]>()
     for (const chat of this.chats.values()) {
-      if (chat.updatedAt < recent && !ids.has(chat.id)) continue
+      if (chat.updatedAt < recent && !ids.has(chat.id) && !chat.protectedHistory) continue
       const raw = readJson<Task[]>(path.join(this.dataDir, 'chats', chat.id, 'tasks.json'), [])
-      const live = raw.filter((t) => t.status === 'running' || t.status === 'queued').map((t) => t.id)
+      const live = raw.filter((t) => t.status === 'running' || t.status === 'queued' || (t.status === 'interrupted' && t.handoff)).map((t) => t.id)
       if (live.length) {
         ids.add(chat.id)
         cut.set(chat.id, live)
@@ -3814,7 +3815,9 @@ ${task.brief}`.slice(0, 3000)
           kind: 'notice',
           ts: Date.now(),
           level: 'warn',
-          text: `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
+          text: this.tasksOf(id).some(t => t.handoff && tasks.includes(t.id))
+            ? 'Protected assignments paused. Check files and any external jobs before you choose Continue. A stopped process may have already made changes.'
+            : `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
           action: { kind: 'resume' },
         })
         owner.flush()
@@ -4096,6 +4099,9 @@ ${task.brief}`.slice(0, 3000)
   async resumeChat(chatId: string, opts: { said?: { text: string; images: string[]; item: Item }; skip?: string; only?: string[]; agents?: string[] } = {}): Promise<string> {
     const chat = this.need(chatId)
     if (!chat.recovery && !opts.said) return 'There is no pending recovery for this chat.'
+    if ((opts.only || opts.skip) && this.tasksOf(chat.id).some(t => t.handoff && t.status === 'interrupted')) {
+      return 'A protected assignment needs the person to inspect its effects and choose Continue in the chat.'
+    }
     this.openChat(chatId)
     const lead = this.lead(chat)
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
@@ -4267,7 +4273,7 @@ ${task.brief}`.slice(0, 3000)
     return list
   }
 
-  private setTask(task: Task, status: TaskStatus, result?: string): void {
+  private setTask(task: Task, status: TaskStatus, result?: string): boolean {
     this.awaitingBrief.delete(task.to)
     task.status = status
     if (status !== 'running') task.holding = undefined
@@ -4277,8 +4283,9 @@ ${task.brief}`.slice(0, 3000)
     if (status === 'done' && task.startedAt) this.resources.task(task.kind || 'other', (task.finishedAt || Date.now()) - task.startedAt)
     if (result !== undefined) task.result = boundedReport(result, 20000)
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
-    this.commitTask(task)
+    if (!this.commitTask(task)) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
+    return true
   }
 
   /** A task ended: start whatever was lined up behind it, or call that off if it did not succeed. */
@@ -4353,7 +4360,7 @@ ${task.brief}`.slice(0, 3000)
     const mode = this.ultraOf(chat)
     // Once per owner: a task started again (after a refill, a restart, a stronger model) was told already.
     const branch = mode && (!note || newOwner) && !to.spawned && to.id !== this.lead(chat)?.id && this.spawnRoom(chat, to) > 0 ? `\n\nNote from the app: ${branchNote({ crazy: mode === 'gocrazy', room: this.spawnRoom(chat, to), depth: this.maxDepth(chat) })}` : ''
-    this.commitTask(task)
+    if (!this.commitTask(task)) return
     const item: Item = { id: uid('g'), kind: 'peer', ts: Date.now(), from: from.id, tag: 'task', text: task.brief, taskId: task.id, title: task.title, queued: target.busy }
     target.add(item)
     const pre = this.takeWaiting(chat, to)
@@ -4536,10 +4543,72 @@ ${task.brief}`.slice(0, 3000)
     task.afterFor = who(task.after)
   }
 
-  private commitTask(task: Task): void {
+  /** Cold chats and their owners must exist on disk before the very first acceptance. */
+  private registerProtected(chat: Chat): boolean {
+    const first = !chat.protectedHistory
+    chat.protectedHistory = true
+    // This includes the roster of any recently added helpers.
+    this.saveChats()
+    this.saveChats.flush()
+    const saved = readJson<Chat[]>(this.file('chats.json'), []).find(c => c.id === chat.id)
+    if (!saved?.protectedHistory) {
+      if (first) delete chat.protectedHistory
+      return false
+    }
+    return true
+  }
+
+  private saveHandoff(file: string, rows: Task[]): boolean {
+    return writeJson(file, rows)
+  }
+
+  /** A remote action may already have happened. Keep its identity and dependants for inspection. */
+  private holdHandoff(task: Task, why: string, storage = false): void {
+    const chat = this.chats.get(task.chatId)
+    if (!chat) return
+    const list = this.tasksOf(chat.id)
+    const held = new Set([task.id])
+    for (const t of list) {
+      if (t.status === 'queued' && t.waitingOn?.some(x => held.has(x))) held.add(t.id)
+    }
+    for (const t of list) {
+      if (!held.has(t.id)) continue
+      t.status = 'interrupted'
+      t.holding = undefined
+      t.finishedAt = Date.now()
+      t.result = why + (t === task && t.result ? '\n\nLast report:\n' + t.result.slice(0, 19000) : '')
+    }
+    const recovery = chat.recovery || { at: Date.now(), tasks: [], agents: [] }
+    chat.recovery = { ...recovery, tasks: [...new Set([...recovery.tasks, ...held])] }
+    const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
+    this.taskWrites.drop(file)
+    if (!storage && !this.saveHandoff(file, list)) storage = true
+    this.saveChats()
+    this.saveChats.flush()
+    for (const t of list) if (held.has(t.id)) this.emit({ type: 'task', task: t })
+    const lead = this.lead(chat)
+    if (lead) {
+      const s = this.session(chat, lead)
+      s.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', action: { kind: 'resume' },
+        text: 'Paused ' + [...held].join(', ') + '. ' + why + (storage ? ' The latest change could not be saved. Check free space and folder access.' : '') +
+          ' Check files and any external jobs before choosing Continue.' })
+      s.flush()
+    }
+    this.emit({ type: 'chat', chat })
+  }
+
+  private commitTask(task: Task): boolean {
     const chatId = task.chatId
-    this.taskWrites.put(path.join(this.dataDir, 'chats', chatId, 'tasks.json'), () => this.tasksOf(chatId))
+    const file = path.join(this.dataDir, 'chats', chatId, 'tasks.json')
+    if (task.handoff) {
+      this.taskWrites.drop(file)
+      if (!this.saveHandoff(file, this.tasksOf(chatId))) {
+        this.holdHandoff(task, 'Ensemble could not save this handoff.', true)
+        return false
+      }
+    } else this.taskWrites.put(file, () => this.tasksOf(chatId))
     this.emit({ type: 'task', task })
+    return true
   }
 
   /** Tasks are numbered within their chat (t1, t2, …), so a task is always looked up in its chat. */
@@ -4547,7 +4616,7 @@ ${task.brief}`.slice(0, 3000)
     return this.tasksOf(chatId).find((x) => x.id === taskId)
   }
 
-  onTurnStart(session: AgentSession, pending: Pending): void {
+  onTurnStart(session: AgentSession, pending: Pending): false | void {
     const set = this.running.get(session.chat.id) || new Set<string>()
     set.add(session.account.id)
     this.running.set(session.chat.id, set)
@@ -4581,11 +4650,17 @@ ${task.brief}`.slice(0, 3000)
     if (!pending.taskId) return
     const task = this.findTask(session.chat.id, pending.taskId)
     if (!task) return
-    if (task.status === 'queued') this.setTask(task, 'running')
+    if (task.handoff) {
+      if (task.to !== session.account.id || (task.status !== 'queued' && !(task.status === 'running' && task.holding))) return false
+      pending.handoffAttempt = ++task.handoff.attempt
+    }
+    if (task.status === 'queued') {
+      if (!this.setTask(task, 'running')) return false
+    }
     else if (task.holding) {
       // Its owner is back at it, with what their own agents reported.
       task.holding = false
-      this.commitTask(task)
+      if (!this.commitTask(task)) return false
     }
   }
 
@@ -4662,6 +4737,8 @@ ${task.brief}`.slice(0, 3000)
 
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void {
     const chat = session.chat
+    const assignment = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
+    if (assignment?.handoff && (assignment.to !== session.account.id || assignment.handoff.attempt !== pending.handoffAttempt)) return
     this.hands.release(session)
     // ChatGPT accounts do not report their allowance as they work, so ask after each turn.
     if (session.account.provider === 'chatgpt') void this.accounts.refreshUsage(session.account.id)
@@ -4684,6 +4761,12 @@ ${task.brief}`.slice(0, 3000)
     if (stepsOf && ev.tools) stepsOf.steps = (stepsOf.steps || 0) + ev.tools
     // The agent's process died under it, which is not the agent failing: give the same work one more go.
     const died = ev.status === 'error' && ev.reason === 'other' && DIED.test(ev.error || '') && this.chats.has(chat.id) && !this.quiet.has(chat.id)
+    if (assignment?.handoff && (assignment.status === 'running' || assignment.status === 'queued') &&
+      (died || ev.reason === 'limit' || !!pending.stepTo)) {
+      this.holdHandoff(assignment, died ? 'The worker process stopped before confirming the result.' : 'The worker reached its allowance limit before confirming the result.')
+      pending.onDone?.(ev)
+      return
+    }
     if (died && pending.kind !== 'ask') {
       const task = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
       if (task && !task.retried && (task.status === 'running' || task.status === 'queued')) {
@@ -4794,7 +4877,7 @@ ${task.brief}`.slice(0, 3000)
           if (!by && !this.quiet.has(chat.id)) this.reportBack(task)
         } else if (ev.reason === 'limit' && this.moveTask(task, session.account, pending)) {
           // Someone with allowance left has picked it up; the assigner need not be woken.
-        } else if (ev.reason === 'other' && (task.modelWhy || task.model) && !task.escalated && this.escalate(task, session)) {
+        } else if (!task.handoff && ev.reason === 'other' && (task.modelWhy || task.model) && !task.escalated && this.escalate(task, session)) {
           // The cheaper model the app or the lead picked could not finish it: one more go, a step up.
         } else if (ev.reason === 'limit' && this.park(task, session.account)) {
           // It waits for the allowance to refill and starts by itself.
@@ -4840,6 +4923,7 @@ ${task.brief}`.slice(0, 3000)
 
   /** Hands a finished task's report to whoever assigned it, waking them if idle. */
   private reportBack(task: Task): void {
+    if (task.status === 'interrupted' && task.handoff) return
     // Taken back when the user stopped the lead: its ending is not reported.
     if (this.takenBack.delete(`${task.chatId}:${task.id}`)) return
     const chat = this.chats.get(task.chatId)
@@ -5154,9 +5238,11 @@ ${task.brief}`.slice(0, 3000)
     return (chat.agents || []).filter((a) => a.spawned?.by === by.id && !a.spawned.gone)
   }
 
-  private assign(chat: Chat, from: Account, args: { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string; worktree?: boolean }): string {
+  private assign(chat: Chat, from: Account, args: Assignment): string {
     const brief = (args.brief || '').trim()
     if (!brief) return 'The brief is empty. Describe the work.'
+    const handoff = this.settings.protectedHandoffs ? admitAssignment(args, from.id, this.tasksOf(chat.id)) : undefined
+    if (typeof handoff === 'string') return handoff
     const asked = (args.to || '').trim()
     const auto = !asked || /^(auto|anyone|any)$/i.test(asked)
     const isLead = this.lead(chat)?.id === from.id
@@ -5207,6 +5293,7 @@ ${task.brief}`.slice(0, 3000)
     const task: Task = {
       id: `t${list.length + 1}`,
       chatId: chat.id,
+      ...(handoff ? { handoff } : {}),
       parentTaskId: this.session(chat, from).currentTaskId,
       title: truncate(args.title.trim() || brief.split('\n')[0], 90),
       brief,
@@ -5222,8 +5309,9 @@ ${task.brief}`.slice(0, 3000)
       worktreeWanted: typeof args.worktree === 'boolean' ? args.worktree : undefined,
     }
     this.wordWaits(task)
+    if (handoff && !this.registerProtected(chat)) return 'Cannot save this chat. The assignment did not start. Check free space and folder access.'
     list.push(task)
-    this.setTask(task, 'queued')
+    if (!this.setTask(task, 'queued')) return 'This assignment could not be saved. No worker was started. Check free space and folder access before retrying.'
 
     if (auto && isLead && this.settings.idleAccounts) this.placed(to.id)
     this.session(chat, from).add({ id: uid('d'), kind: 'delegate', ts: Date.now(), taskId: task.id, to: to.id, title: task.title, brief })
@@ -6266,9 +6354,10 @@ ${task.brief}`.slice(0, 3000)
             model: z.string().optional().describe('Which model does this task. Leave out and the app picks the strongest one the account can afford'),
             effort: z.string().optional().describe('How hard the model should think: low, medium, high, xhigh or max. Use persistent only on request when listed for the chosen model. Leave out for the usual setting'),
             after: z.array(z.string()).optional().describe('Ids of your tasks that must finish first, for example ["t3"]. This one then starts by itself and is handed their reports'),
+            ...(this.settings.protectedHandoffs ? { requestKey: z.string().optional().describe('Stable operation id. Reuse the exact key and request if an acknowledgement is lost. Choose a fresh key for intentionally new work.') } : {}),
             worktree: z.boolean().optional().describe('Coding tasks in a git repository get a worktree and branch of their own, which the user reviews and merges. Leave out for that; false to have this task work in the project folder itself; true to give it a worktree even if it does not look like code'),
           },
-          run: async (a) => this.assign(chat, me, a as { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string; worktree?: boolean }),
+          run: async (a) => this.assign(chat, me, a as unknown as Assignment),
         },
         {
           name: 'cancel_task',
@@ -6323,9 +6412,10 @@ ${task.brief}`.slice(0, 3000)
               .array(z.string())
               .optional()
               .describe('Ids of tasks that must finish first, for example ["t1", "t2"]. This task then starts by itself when they are done and is handed their reports, so a review or an integration step can be lined up now instead of after you wake up'),
+            ...(this.settings.protectedHandoffs ? { requestKey: z.string().optional().describe('Stable operation id. Reuse the exact key and request if an acknowledgement is lost. Choose a fresh key for intentionally new work.') } : {}),
             worktree: z.boolean().optional().describe('Coding tasks in a git repository get a worktree and branch of their own, which the user reviews and merges. Leave out for that; false to have this task work in the project folder itself; true to give it a worktree even if it does not look like code'),
           },
-          run: async (a) => this.assign(chat, me, a as { to: string; title: string; brief: string; model?: string; effort?: string; after?: string[] | string; worktree?: boolean }),
+          run: async (a) => this.assign(chat, me, a as unknown as Assignment),
         },
         {
           name: 'resume_work',

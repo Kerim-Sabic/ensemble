@@ -54,6 +54,8 @@ export interface Pending {
   /** Transcript rows shown as "queued" until this starts. */
   itemIds: string[]
   taskId?: string
+  /** The protected assignment that the provider actually accepted. */
+  handoffAttempt?: number
   /** The model and effort this turn should run at, when someone chose them for it. */
   run?: RunSpec
   /** Told how the turn ended, or that it never ran. */
@@ -114,7 +116,7 @@ export interface SessionHost {
   deferForRestore?(cwd: string, resume: () => void): boolean
   emit(ev: HubEvent): void
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
-  onTurnStart(session: AgentSession, pending: Pending): void
+  onTurnStart(session: AgentSession, pending: Pending): false | void
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
   /** What the agent's program said it takes (pictures, sound). */
   onCapabilities?(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void
@@ -569,7 +571,10 @@ export class AgentSession implements RuntimeHost {
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.setState({ phase: 'starting', activity: 'Starting', turnStartedAt: Date.now(), runId: uid('run'),
       error: undefined, suggestion: undefined, steps: 0 })
-    this.host.onTurnStart(this, next)
+    if (this.host.onTurnStart(this, next) === false) {
+      this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
+      return
+    }
     if (next.mediaReview) {
       const review = next.mediaReview
       next.mediaReview = undefined
