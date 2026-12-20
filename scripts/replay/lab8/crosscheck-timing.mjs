@@ -141,6 +141,17 @@ function main() {
   assert.deepEqual(rows.map(r=>r.id),identities(base))
   verify(rows,report)
   console.log('Recomputed all 1,024 selections, 24 shared wallets and paired point estimates from the public benchmark.')
+  const warm=report.warm.runs
+  assert.equal(warm[0].after,0)
+  assert.equal(sum(warm,w=>w.cost),report.warm.cost)
+  within(sum(warm,w=>w.seconds),report.warm.seconds)
+  if(warm.length>1){
+    const first=new Set(warm.map(w=>Math.floor(w.after/8)))
+    const hold=rows.filter((_,i)=>!first.has(i))
+    assert.deepEqual([...first],report.omitting_start_cases.removed)
+    verify(hold,report.omitting_start_cases,hold.length)
+    console.log('Also recomputed the sensitivity on',hold.length,'cases without start effects.')
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
