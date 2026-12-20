@@ -4092,7 +4092,7 @@ ${task.brief}`.slice(0, 3000)
             continue
           }
           const earlier = clipEarlier({ picture: coveredThrough(same[0], 'picture'), sound: coveredThrough(same[0], 'sound'),
-            pictureAfter: same[0].picture.after, soundAfter: same[0].sound.after })
+            pictureAfter: same[0].picture.after, soundAfter: same[0].sound.after, edgeLabels: same[0].edgeLabels })
           return earlier ? { earlier } : {}
         }
         if (wasAt(rec, file)) return { fresh: 'changed' }

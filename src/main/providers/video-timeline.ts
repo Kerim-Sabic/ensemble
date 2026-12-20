@@ -5,7 +5,7 @@ import { nativeClip, VIDEO_BOUNDS } from '@shared/astra'
 import { probeTimeline, type TimelineFacts } from '../film-scan'
 import { mediaRecord, type MediaRecord } from './codex-media'
 import { localFilePath } from '@shared/clip-readiness'
-import { islands, missingWindows, reachesEnd, tolerance, type MediaSpan } from '@shared/media-intervals'
+import { earlierJoin, islands, missingWindows, reachesEnd, tolerance, type MediaSpan } from '@shared/media-intervals'
 import { type ReviewActivity, clipEarlier, clipProgress, clipSource, RESUME_OVERLAP, REVIEW_CLIPS_MAX, type ClipEarlier, type ClipSource, type NativeClip, type ReviewProgress, type StreamProgress } from '@shared/review-progress'
 
 type Fields = Record<string, unknown>
@@ -29,6 +29,7 @@ type Clip = {
   audio: [number, number][]
   timedPictures: MediaSpan[]
   timedAudio: MediaSpan[]
+  edgeLabels?: true
   /** Highest actual label per request, to distinguish advancing pages from identical retries. */
   limits: Map<string, { picture: number; sound: number }>
   /** Where what came back stops being placed by labels (no labels, or a shortened record), per stream. */
@@ -131,8 +132,6 @@ function firstGap(windows: [number, number][], end?: number, kind: 'picture' | '
 /** What came back in this reply together with what an earlier review of the same file already has from the start. */
 const withEarlier = (windows: [number, number][], carried?: number): [number, number][] => (carried ? [[0, carried], ...windows] : windows)
 
-const tenth = (s: number): number => Math.max(0, Math.floor((s + 1e-9) * 10) / 10)
-
 /**
  * What the model is told of one approved clip's own record: numbers from the app's checkpoint of this same unchanged
  * file in this chat, and where each stream would restart. It is a record of what came back, never of what was seen,
@@ -148,12 +147,12 @@ function recordLine(clip: Clip): string {
   const one = (name: string, at: number | undefined, end: number | undefined): string => {
     if (!at) return `${name}: nothing on record, start at 0`
     if (end !== undefined && reachesEnd(name === 'pictures' ? 'picture' : 'sound', at, end)) return `${name}: labels through the end (${seconds(end)}), ask only for a short stretch around the other restart to match the two`
-    return `${name}: labels from 0 through ${seconds(at)}, restart at ${tenth(at - RESUME_OVERLAP)}`
+    return `${name}: labels from 0 through ${seconds(at)}, restart at ${earlierJoin(at - RESUME_OVERLAP, e.edgeLabels)}`
   }
   const sound = f?.hasAudio === false ? 'sound: no audio track' : one('sound', e.sound, f?.audioEnd ?? f?.duration)
   const precision = (name: string, through?: number, after?: MediaSpan[], end?: number): string => {
     if (!after?.length || !end) return ''
-    const missing = missingWindows(through ?? 0, after, end, RESUME_OVERLAP)
+    const missing = missingWindows(through ?? 0, after, end, RESUME_OVERLAP, e.edgeLabels)
     return missing.length ? ' On resume fill these ' + name + ' gaps in order (seconds, including join overlap) ' + JSON.stringify(missing) + '. Subdivide spans longer than 30s. Check sound and picture together at each join.' : ''
   }
   return ` Ensemble's record of this same file earlier in this chat (what came back, not what was reviewed): ${one('pictures', e.picture, f?.videoEnd ?? f?.duration)}; ${sound}. ` +
@@ -170,6 +169,7 @@ function recordTimes(clip: Clip, record: MediaRecord, start: number, end: number
   const pictures = record.pictureTimes?.filter(t => t >= start - 1e-7 && t < end) || []
   const audio = record.soundTimes?.filter(([a, b]) => a >= start - 0.001 && b <= end + 0.001) || []
   const fps = clip.facts?.fps
+  if (keepPairs && ((fps && fps > 0 && pictures.length) || audio.length)) clip.edgeLabels = true
   if (record.images) {
     for (const t of pictures) clip.frameAt = Math.max(clip.frameAt ?? 0, t)
     if (fps && fps > 0 && pictures.length === record.images && !record.partialImages) {
@@ -506,6 +506,7 @@ export class NativeTimeline {
         sound: noTrack ? { ...sound, track: 'none' } : sound,
         pending,
         shortened: clip.shortened || undefined,
+        ...(clip.edgeLabels || clip.earlier?.edgeLabels ? { edgeLabels: true as const } : {}),
         source: clip.source,
       })
     })

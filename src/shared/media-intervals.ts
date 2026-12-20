@@ -54,17 +54,25 @@ export function islands(timed: MediaSpan[], end: number | undefined, stream: 'pi
   return { covered: us(through), ...(after ? {after} : {}) }
 }
 
+/** Round a join outwards. A tenth can erase the only labels the provider
+ * retained at a cut. Preserve the same overlap in either representation. */
+export function earlierJoin(seconds: number, fine = false): number {
+  const unit = fine ? 1000 : 10
+  return Math.max(0, Math.floor((seconds + 1e-9) * unit) / unit)
+}
+
 /** Return unplaced windows with a small, outward-only overlap at their joins. Do not
  * manufacture a finite end for a source whose duration the app could not establish.
  * Drop excess evidence rather than issuing a prompt of unbounded length. */
-export function missingWindows(covered: number, after: MediaSpan[] | undefined, end: number, overlap: number): MediaSpan[] {
+export function missingWindows(covered: number, after: MediaSpan[] | undefined, end: number, overlap: number, fine = false): MediaSpan[] {
   if (!Number.isFinite(end) || !(end>0)) return []
   const gaps: MediaSpan[]=[]
   let cursor=Math.max(0,covered)
   const include=(a:number,b:number) => {
     if (b<=a) return
-    const begin=Math.max(0,Math.floor((a-overlap+1e-9)*10)/10)
-    const finish=Math.min(end,Math.ceil((b+overlap-1e-9)*10)/10)
+    const begin=earlierJoin(a-overlap, fine)
+    const unit=fine ? 1000 : 10
+    const finish=Math.min(end,Math.ceil((b+overlap-1e-9)*unit)/unit)
     const last=gaps.at(-1)
     if (last && last[1]>=begin) last[1]=Math.max(last[1],finish)
     else gaps.push([begin,finish])

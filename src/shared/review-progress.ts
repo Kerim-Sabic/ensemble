@@ -1,4 +1,4 @@
-import { missingWindows, reachesEnd, spanList, type MediaSpan } from './media-intervals'
+import { earlierJoin, missingWindows, reachesEnd, spanList, type MediaSpan } from './media-intervals'
 
 // A native video review's checkpoint: what a full timeline review returned for each clip, kept on the receipt
 // notice as typed, bounded numbers (src/main/providers/video-timeline.ts writes it, the transcript draws it), and
@@ -24,6 +24,7 @@ export interface ClipSource {
  * account. Worked out by the engine when the message is sent, never by the window.
  */
 export interface ClipEarlier {
+  edgeLabels?: true
   picture?: number
   sound?: number
   pictureAfter?: MediaSpan[]
@@ -97,6 +98,9 @@ export interface ClipProgress {
   pendingMore?: number
   /** Some tool records were shortened. */
   shortened?: boolean
+  /** Complete pairs retained on at least one edge of a shortened record.
+   * Controls rounding of the suggested join only. Never confers access. */
+  edgeLabels?: true
   /** Where the clip came from in this chat, when the engine recorded it. */
   source?: ClipSource
 }
@@ -157,6 +161,7 @@ export function clipEarlier(v: unknown): ClipEarlier | undefined {
   const pictureAfter = spanList(o.pictureAfter)
   const soundAfter = spanList(o.soundAfter)
   return !picture && !sound && !pictureAfter && !soundAfter ? undefined : {
+    ...(flag(o.edgeLabels) ? { edgeLabels: true } : {}),
     ...(picture ? { picture } : {}), ...(sound ? { sound } : {}),
     ...(pictureAfter ? { pictureAfter } : {}), ...(soundAfter ? { soundAfter } : {}),
   }
@@ -214,6 +219,7 @@ export function reviewProgress(v: unknown): ReviewProgress | undefined {
     const more = num(c.pendingMore, 1e5)
     if (more) clip.pendingMore = Math.floor(more)
     if (flag(c.shortened)) clip.shortened = true
+    if (flag(c.edgeLabels)) clip.edgeLabels = true
     const source = clipSource(c.source)
     if (source) clip.source = source
     clips.push(clip)
@@ -271,8 +277,6 @@ export interface ResumePlan {
   needed: boolean
 }
 
-const down = (s: number): number => Math.max(0, Math.floor((s + 1e-9) * 10) / 10)
-
 function plan(c: ClipProgress, kind: 'picture' | 'sound'): ResumeStream {
   const s = c[kind]
   if (kind === 'sound' && c.sound.track === 'none') return { why: 'no-track' }
@@ -280,14 +284,14 @@ function plan(c: ClipProgress, kind: 'picture' | 'sound'): ResumeStream {
   const at = coveredThrough(c, kind)
   const base = { through: s.through, to: end, covered: at }
   const nothing = !s.count && !s.carried
-  if (s.unknown || (c.state === 'unknown' && nothing)) return { ...base, why: 'unknown', from: down(at - RESUME_OVERLAP) }
+  if (s.unknown || (c.state === 'unknown' && nothing)) return { ...base, why: 'unknown', from: earlierJoin(at - RESUME_OVERLAP, c.edgeLabels) }
   if (nothing) return { ...base, why: 'nothing-returned', from: 0 }
   if (reachesEnd(kind, at, end)) return { ...base, why: 'clear' }
   // Always a little before where the labels stop, so picture and sound can be matched across the join: the same
   // rule the engine tells the model (video-timeline.ts). `why` says what is known about the rest.
   const loose = s.unconfirmedFrom !== undefined && s.unconfirmedFrom <= at + 0.001
   const why = loose ? 'unconfirmed' : end === undefined ? 'unknown' : c.pending.some(([a, b]) => at >= a - 0.001 && at < b) ? 'pending' : 'gap'
-  return { ...base, why, from: down(at - RESUME_OVERLAP) }
+  return { ...base, why, from: earlierJoin(at - RESUME_OVERLAP, c.edgeLabels) }
 }
 
 /** Where each stream of one clip picks up again, from its checkpoint alone. */
@@ -302,7 +306,7 @@ export function restartWindows(c: ClipProgress): { picture: MediaSpan[]; sound: 
   const missing = (kind: 'picture'|'sound') => {
     const end = c[kind].end ?? c.duration
     const at = coveredThrough(c,kind)
-    return reachesEnd(kind,at,end) ? [] : missingWindows(at, c[kind].after, end ?? 0, RESUME_OVERLAP)
+    return reachesEnd(kind,at,end) ? [] : missingWindows(at, c[kind].after, end ?? 0, RESUME_OVERLAP, c.edgeLabels)
   }
   return { picture: missing('picture'), sound: c.sound.track === 'none' ? [] : missing('sound') }
 }
