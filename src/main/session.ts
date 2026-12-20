@@ -56,6 +56,8 @@ export interface Pending {
   taskId?: string
   /** The protected assignment that the provider actually accepted. */
   handoffAttempt?: number
+  /** Only a plain Gemini message is eligible to join a running prompt on Send now. */
+  liveText?: boolean
   /** The model and effort this turn should run at, when someone chose them for it. */
   run?: RunSpec
   /** Told how the turn ended, or that it never ran. */
@@ -220,6 +222,8 @@ export class AgentSession implements RuntimeHost {
   state: AgentState
   private queue: Pending[] = []
   private current: Pending | null = null
+  /** Local transcript IDs only. A lost response does not tell us whether the action happened. */
+  private followUps = new Map<string, boolean>()
   /**
    * Messages of the user's that were waiting their turn when the work was stopped, by row id. Nothing
    * sends them by itself; the person can send one now (resend) or take it back. Lost on restart, when
@@ -308,6 +312,7 @@ export class AgentSession implements RuntimeHost {
     // Anything that was mid-flight when the app last closed is over now.
     for (const it of this.items) {
       if ('streaming' in it && it.streaming) it.streaming = false
+      if (it.kind === 'user' && it.delivery === 'pending') it.delivery = 'unconfirmed'
       // Queued input may be above the previous reply's closing row. Keep
       // that fact across another restart, even though the live queue is gone.
       if (it.kind === 'user' && it.queued && !it.withdrawn) it.awaitingReply = true
@@ -350,7 +355,7 @@ export class AgentSession implements RuntimeHost {
     const tail = this.items.slice(last + 1)
     const worked = tail.some((i) => i.kind === 'assistant' || i.kind === 'thinking' || i.kind === 'tool' || i.kind === 'screen' || i.kind === 'delegate' || i.kind === 'ask' || i.kind === 'outgoing')
     const inputs = this.items.filter((i, index) => i.kind === 'user'
-      ? !i.withdrawn && (index > last || i.awaitingReply)
+      ? !i.withdrawn && !i.delivery && (index > last || i.awaitingReply)
       : index > last && i.kind === 'peer')
     if (worked || inputs.length) this.unfinished = { worked, inputs }
     this.state = { chatId: chat.id, accountId: account.id, phase: 'idle', queued: 0 }
@@ -431,6 +436,7 @@ export class AgentSession implements RuntimeHost {
   // ----- transcript -----
 
   add(item: Item): void {
+    if (item.kind === 'user' && this.followUps.get(item.id) === false) item.delivery = 'pending'
     this.items.push(item)
     this.byId.set(item.id, item)
     this.host.emit({ type: 'item', chatId: this.chat.id, accountId: this.account.id, item })
@@ -693,6 +699,7 @@ export class AgentSession implements RuntimeHost {
       const message = media + next.text + (context ? '\n\n' + context : '')
       this.runtime.send({ text: opening + instructions + message, localText: instructions ? opening + message : undefined,
         images: next.images, origin: next.origin,
+        holdOnLoss: next.handoffAttempt ? true : undefined,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
         // A message can wait its turn: what is on record for its clips is read now, not when it was sent.
@@ -713,6 +720,8 @@ export class AgentSession implements RuntimeHost {
     const cur = this.current
     if (!this.canSteer || !cur || !this.runtime?.steer) return false
     const ids = Array.isArray(itemId) ? itemId : [itemId]
+    const ref = this.runtime.confirmsSteers ? ids[0] : undefined
+    if (this.runtime.confirmsSteers && (!ref || ids.length !== 1 || this.followUps.has(ref))) return false
     const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
     // Offline work: the words still reach the turn, the media never does.
     if (this.mediaOff) {
@@ -722,9 +731,10 @@ export class AgentSession implements RuntimeHost {
       nativeClips = undefined
     }
     if ((audio && !this.canHear(audio)) || (nativeVideoFor && nativeVideoFor !== this.account.id)) return false
-    if (!this.runtime.steer({ text: (audio?.note || '') + words, images, origin: { kind: 'human' },
+    if (!this.runtime.steer({ text: (audio?.note || '') + words, images, ref, origin: { kind: 'human' },
       nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined, nativeClips: nativeVideoFor ? nativeClips : undefined,
       audio: audio?.paths, audioFor: audio && { accountId: audio.accountId, model: audio.model } })) return false
+    if (ref) this.followUps.set(ref, false)
     // Sound approved with words steered into this turn may be heard in it (and only in it).
     if (audio) {
       const previous = cur.audio && this.canHear(cur.audio) ? cur.audio.paths : []
@@ -851,11 +861,16 @@ export class AgentSession implements RuntimeHost {
     const found = this.waitingFor(itemId)
     if (!found || !this.canSteer || found.pending.run?.quick || found.pending.mediaReview || found.pending.mediaExpired) return false
     const p = found.pending
+    if (this.runtime?.confirmsSteers) {
+      const it = this.byId.get(itemId)
+      if (!p.liveText || it?.kind !== 'user' || it.attachments?.length || it.control || it.direct || it.work || it.text.trim().startsWith('/')) return false
+    }
     if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined, p.kind === 'user' ? p.nativeClips : undefined)) return false
     this.unwait(p, found.parked)
     for (const id of p.itemIds) {
       const it = this.byId.get(id)
-      this.patch(id, it?.kind === 'user' ? { queued: false, unsent: false, steered: true } : { queued: false })
+      this.patch(id, it?.kind === 'user' ? { queued: false, unsent: false, steered: true,
+        delivery: this.followUps.get(id) === false ? 'pending' : undefined } : { queued: false })
     }
     this.setState({})
     return true
@@ -1110,6 +1125,16 @@ export class AgentSession implements RuntimeHost {
     // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
     if (!this.current && LIVE_EVENTS.has(ev.type)) return
     switch (ev.type) {
+      case 'steer-unconfirmed':
+        if (this.followUps.get(ev.ref) === false && !this.stopping)
+          this.patch(ev.ref, { delivery: 'unconfirmed', awaitingReply: false })
+        return
+      case 'steered':
+        if (this.followUps.get(ev.ref) === false && !this.stopping) {
+          this.followUps.set(ev.ref, true)
+          this.patch(ev.ref, { delivery: 'confirmed' })
+        }
+        return
       case 'tool-heartbeat': {
         const tool = this.liveTools.get(ev.id)
         if (tool && this.current) {
@@ -1261,6 +1286,14 @@ export class AgentSession implements RuntimeHost {
 
       case 'turn-end': {
         if (!this.current) return
+        if (this.followUps.size && ev.status !== 'done') ev.noReplay = true
+        for (const [ref, confirmed] of this.followUps) {
+          if (!confirmed || ev.missed?.includes(ref)) {
+            this.patch(ref, { delivery: 'unconfirmed', queued: false, awaitingReply: false })
+            ev.noReplay = true
+          }
+        }
+        this.followUps.clear()
         const stopped = !!this.stopping && this.stopping === this.current
         this.stoppingDone?.()
         this.stopping = null
@@ -1286,11 +1319,11 @@ export class AgentSession implements RuntimeHost {
         this.liveTools.clear()
         this.started.clear()
         // A failure the app is about to put right by itself is told as what it is doing about it.
-        const retry = ev.status === 'error' && pending ? this.host.retryNote(this, pending, ev) : null
+        const retry = ev.status === 'error' && pending && !ev.noReplay ? this.host.retryNote(this, pending, ev) : null
         if (retry) {
           this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: retry })
         } else if (ev.status === 'error' && retry === null) {
-          const action = pending ? this.host.remedyFor(this, pending, ev) : undefined
+          const action = pending && !ev.noReplay ? this.host.remedyFor(this, pending, ev) : undefined
           this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'error', text: this.explain(ev), action })
         }
         if (this.haltWhy) this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: `The app stopped this reply because ${this.haltWhy}.` })
@@ -1405,6 +1438,11 @@ export class AgentSession implements RuntimeHost {
   }
 
   private explain(ev: TurnEnd): string {
+    if (ev.noReplay) {
+      const why = ev.reason === 'limit' ? 'The account reached its limit.' :
+        ev.reason === 'auth' ? 'The account needs to sign in again.' : 'The reply ended without full confirmation.'
+      return why + ' Check what was done before resending. Ensemble did not retry.'
+    }
     if (ev.reason === 'limit') return `${this.account.name} has used up its allowance for now. It will be available again when the limit resets.`
     if (ev.reason === 'auth') return `${this.account.name} is signed out. Sign in again from the team panel, then resend.`
     return ev.error || 'Something went wrong and the reply stopped.'

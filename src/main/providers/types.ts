@@ -26,6 +26,8 @@ export interface TurnInput {
   origin: { kind: 'human' } | { kind: 'peer'; name: string }
   /** For a message steered into a turn under way: the transcript row it belongs to. */
   ref?: string
+  /** The person opted into holding ambiguous work for confirmation. */
+  holdOnLoss?: true
 }
 
 /** Said with a message the user sends into a turn under way, where the model reads it between steps. */
@@ -93,11 +95,14 @@ export type RuntimeEvent =
       /** Why it failed, when we can tell. */
       reason?: 'limit' | 'auth' | 'other'
       error?: string
-      /** Messages steered into this turn that never reached the agent (it was stopped, or failed, first): their refs. */
+      /** Unconfirmed follow-ups. The server may have seen them before the connection broke. */
       missed?: string[]
+      /** A reply may already have taken effect. Never send a second copy automatically. */
+      noReplay?: boolean
     }
-  /** A message steered into the turn under way has reached the agent. */
+  /** The provider acknowledged the follow-up. This cannot prove the model followed it. */
   | { type: 'steered'; ref: string }
+  | { type: 'steer-unconfirmed'; ref: string }
   | { type: 'exit'; error?: string }
 
 export interface RuntimeHost {
@@ -200,12 +205,8 @@ export interface ToolGate {
 export interface AgentRuntime {
   /** Begin a turn. The caller guarantees the previous turn has ended. */
   send(input: TurnInput): void
-  /**
-   * Hands the turn under way a message from the user. True when the runtime took it: it reaches
-   * the agent within this turn (reported by a 'steered' event), or is listed as missed when the
-   * turn ends. False when no turn is under way or the runtime cannot: the caller queues it instead.
-   */
-  steer?(input: TurnInput): boolean
+  /** If true, use turn-local receipt IDs and wait for a separate acknowledgement. */
+  readonly confirmsSteers?: boolean
   /**
    * Words for the turn under way, from the person, while the agent works. The runtime gets them
    * into this same turn (between its steps, or by stopping at a safe point and carrying on at once

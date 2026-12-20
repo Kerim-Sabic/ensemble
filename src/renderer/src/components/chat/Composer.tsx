@@ -175,8 +175,8 @@ export function Composer() {
     const kept = resumesKept.get(slot)
     return kept ? { ...kept, slot } : null
   })
-  // While the agent works, a message steers the work under way unless this is on: then it waits for the reply.
-  const [afterReply, setAfterReply] = useState(false)
+  // Gemini queues unless the person chooses to steer this particular reply.
+  const [timing, setTiming] = useState<{ key: string; after: boolean } | null>(null)
   // The one-time explanation of steering, until it has been seen and put away (or used).
   const [steerHint, setSteerHint] = useState(() => !steerHintSeen())
   // Esc put away the list of commands or teammates for what is typed now.
@@ -198,6 +198,10 @@ export function Composer() {
   // An agent that was sent home is no longer on the team, but what it did can still be read.
   const former = useStore((s) => (focusId ? s.members[focusId] : undefined))
   const target = team.find((a) => a.id === focusId) || former
+  const reply = useStore(s => chatId && focusId ? s.agents[agentKey(chatId, focusId)]?.runId : undefined)
+  const timingKey = JSON.stringify([slot, focusId, target?.provider, busy, reply])
+  const afterReply = timing?.key === timingKey ? timing.after : target?.provider === 'gemini'
+  useEffect(() => { setTiming(t => t?.key === timingKey ? t : null) }, [timingKey])
   const lead = team.find((a) => a.id === leadId)
   const gone = !!target?.spawned?.gone
   const signedOut = target ? statuses[target.id]?.state === 'signed-out' : false
@@ -520,7 +524,8 @@ export function Composer() {
 
   // Steering: the person's words reach the agent's work under way. Plain words only: a goal, a loop,
   // a way of working or a command is sent the usual way.
-  const steerable = busy && !!chatId && !activity && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut
+  const steerable = busy && !!chatId && !activity && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut &&
+    !(target?.provider === 'gemini' && (attachments.length || text.trimStart().startsWith('/') || workRef?.slot === slot))
 
   const submit = useCallback(async (wait = false) => {
     // Keep a local activity check local even when the last worker finishes just before Send.
@@ -584,12 +589,13 @@ export function Composer() {
     // The agent is at work: plain words reach the work under way, unless they were asked to wait.
     if (steerable && !soundWaits && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
       opts.steer = true
+      if (target?.provider === 'gemini') opts.liveGemini = true
       if (steerHint) {
         setSteerHint(false)
         markSteerHintSeen()
       }
     }
-    setAfterReply(false)
+    setTiming(null)
     const outgoing = sent.attachments.map(({ name, path, kind }) => offerReview && approved.includes(path) && nativeClip(path)
       ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline }
       : canHear && heardOk.includes(path) && soundFile(path) && target
@@ -938,7 +944,9 @@ export function Composer() {
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface py-2 pr-2 pl-3.5 text-[12.5px] shadow-card">
           <Navigation2 className="size-3.5 shrink-0 rotate-90 text-ink-2" strokeWidth={2} />
           <span className="min-w-0 flex-1 leading-snug text-ink-2">
-            <span className="font-medium text-ink">New: steer while it works.</span> Enter reaches the work under way at its next step. <span className="whitespace-nowrap"><Kbd>Alt</Kbd> <Kbd>Enter</Kbd></span> waits for the reply.
+            {afterReply
+              ? <>Enter queues this message. To steer now, click <span className="font-medium text-ink">After the reply</span>, then press Enter.</>
+              : <>Enter sends a correction now. <span className="whitespace-nowrap"><Kbd>Alt</Kbd> <Kbd>Enter</Kbd></span> waits for the reply.</>}
           </span>
           <button
             type="button"
@@ -1319,8 +1327,9 @@ export function Composer() {
               <button
                 type="button"
                 aria-pressed={afterReply}
+                data-timing={afterReply ? 'wait' : 'steer'}
                 onClick={() => {
-                  setAfterReply((v) => !v)
+                  setTiming({ key: timingKey, after: !afterReply })
                   ref.current?.focus()
                 }}
                 className="ml-1.5 flex h-6 shrink-0 animate-fade-in items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-ink-3 shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:bg-hover hover:text-ink"

@@ -190,6 +190,7 @@ export interface SendOptions {
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
   steer?: boolean
+  liveGemini?: true
   /** Told the id of the chat this message started, as soon as it exists (before the message itself is sent). */
   onCreated?: (chatId: string) => void
   /** The person picked media for Gemini review on this message. Sent once with it; never steers the reply under way. */
@@ -773,7 +774,10 @@ export const useStore = create<State>((set, get) => {
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
         if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview) {
+          if (opts.liveGemini) req.liveGemini = true
           const how = await api.steer(req)
+          if (how === 'sent' && req.liveGemini && isBusy(get().agents[key(chatId, target)]))
+            get().toast('Gemini could not take this mid-reply. It is queued.')
           // Approved clips that could not join the reply under way wait for it: said, so "Steer" never misleads.
           if (how === 'sent' && attachments?.some((a) => a.nativeVideoFor) && isBusy(get().agents[key(chatId, target)]))
             get().toast('The native review waits for the current reply. Choose Send now on the queued message to start it at once.')

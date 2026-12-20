@@ -1842,7 +1842,7 @@ export class Hub implements SessionHost {
     // Joins the turn under way where the agent's program can take words mid-turn; at the end, it is lined up next.
     const item: Item = { id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: said.notice }
     if (during) {
-      if (!session.steer(said.text, undefined, item.id)) return
+      if (session.account.provider === 'gemini' || !session.steer(said.text, undefined, item.id)) return
       session.add(item)
     } else {
       session.add(item)
@@ -3013,6 +3013,12 @@ ${task.brief}`.slice(0, 3000)
     // A direction to work offline counts before any media in the same message is weighed.
     const access = this.videoAccess(chat, text)
     if (localVideoOnly(text)) this.offlineSteer(session)
+    // Mid-reply delivery on Gemini is an explicit, one-message choice.
+    if (account.provider === 'gemini' && (req.liveGemini !== true || attachments.length || req.work)) {
+      this.send(req)
+      if (access) session.add(access)
+      return 'sent'
+    }
     const asked = attachments.some(f => f.nativeVideoFor) && !session.mediaOff
     const target = asked ? this.reviewFor(chat, account, attachments, text) : undefined
     if (asked && (!target || !session.canSteer || session.runningModel !== target.value)) {
@@ -3431,6 +3437,8 @@ ${task.brief}`.slice(0, 3000)
       offline: !control && localSourcesOnly(text) || undefined,
       run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' }
         : heard.audio ? { model: heard.audio.model, review: true, why: 'Listening to the attached sound on the selected model' } : light ?? plan?.run,
+      liveText: account.provider === 'gemini' && !mode && !leadIn && !attachments.length && !control &&
+        !req.work && !goalIn && !loopIn && !studying && !cmd && !standalone && !record,
       jsonOnly: standalone,
       coding: coding && !jsonOnly && !leadIn,
       images,
@@ -4924,10 +4932,13 @@ ${task.brief}`.slice(0, 3000)
     const stepsOf = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (stepsOf && ev.tools) stepsOf.steps = (stepsOf.steps || 0) + ev.tools
     // The agent's process died under it, which is not the agent failing: give the same work one more go.
-    const died = ev.status === 'error' && ev.reason === 'other' && DIED.test(ev.error || '') && this.chats.has(chat.id) && !this.quiet.has(chat.id)
+    // A live correction or a lost receipt may already have taken effect.
+    // Only a person can decide whether to try that work again.
+    const mayRetry = !ev.noReplay
+    const died = mayRetry && ev.status === 'error' && ev.reason === 'other' && DIED.test(ev.error || '') && this.chats.has(chat.id) && !this.quiet.has(chat.id)
     if (assignment?.handoff && (assignment.status === 'running' || assignment.status === 'queued') &&
-      (died || ev.reason === 'limit' || !!pending.stepTo)) {
-      this.holdHandoff(assignment, died ? 'The worker process stopped before confirming the result.' : 'The worker reached its allowance limit before confirming the result.')
+      (died || ev.reason === 'limit' || !!pending.stepTo || (!mayRetry && ev.status === 'error'))) {
+      this.holdHandoff(assignment, !mayRetry ? 'The reply ended without confirmation. Check what was done before retrying.' : died ? 'The worker process stopped before confirming the result.' : 'The worker reached its allowance limit before confirming the result.')
       pending.onDone?.(ev)
       return
     }
@@ -4951,7 +4962,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // The strongest model ran into its own limit while the account still has allowance:
     // the same work carries on one model down instead of failing or changing hands.
-    if (pending.stepTo) {
+    if (mayRetry && pending.stepTo) {
       const next = pending.stepTo
       const task = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
       if (task && (task.status === 'running' || task.status === 'queued')) this.setTask(task, 'queued')
@@ -4971,7 +4982,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // Out of allowance while reading reports or the user's message: what it was given waits for
     // the refill, or for whoever takes over, rather than being lost with the failed reply.
-    if (ev.status === 'error' && ev.reason === 'limit' && !pending.taskId && (pending.kind === 'team' || pending.kind === 'user') && this.chats.has(chat.id) && !this.quiet.has(chat.id)) {
+    if (mayRetry && ev.status === 'error' && ev.reason === 'limit' && !pending.taskId && (pending.kind === 'team' || pending.kind === 'user') && this.chats.has(chat.id) && !this.quiet.has(chat.id)) {
       for (const id of pending.itemIds) session.patch(id, { queued: true })
       // Kept piece by piece, so a message among them can still be taken back on its own.
       const pieces = pending.parts?.length ? pending.parts : [{ text: pending.text, itemIds: pending.itemIds, user: pending.kind === 'user' }]
@@ -4991,7 +5002,7 @@ ${task.brief}`.slice(0, 3000)
       }
     }
     // The lead's reply ended on the limit with nothing to hold (it was answering a question): it still hands over.
-    else if (ev.status === 'error' && ev.reason === 'limit' && this.settings.handover && this.lead(chat)?.id === session.account.id) this.failover.considerLead(chat, { hit: true })
+    else if (mayRetry && ev.status === 'error' && ev.reason === 'limit' && this.settings.handover && this.lead(chat)?.id === session.account.id) this.failover.considerLead(chat, { hit: true })
     const handed = ev.reason === 'limit' && this.lead(chat)?.id !== session.account.id && chat.cover?.from === session.account.id
     pending.onDone?.(ev)
     if (!this.chats.has(chat.id)) return
@@ -5039,14 +5050,14 @@ ${task.brief}`.slice(0, 3000)
           this.setTask(task, 'cancelled', by ? `Stopped by ${by} before it finished.` : 'Stopped by the user before it finished.')
           // Whoever stopped it knows already.
           if (!by && !this.quiet.has(chat.id)) this.reportBack(task)
-        } else if (ev.reason === 'limit' && this.moveTask(task, session.account, pending)) {
+        } else if (mayRetry && ev.reason === 'limit' && this.moveTask(task, session.account, pending)) {
           // Someone with allowance left has picked it up; the assigner need not be woken.
-        } else if (!task.handoff && ev.reason === 'other' && (task.modelWhy || task.model) && !task.escalated && this.escalate(task, session)) {
+        } else if (mayRetry && !task.handoff && ev.reason === 'other' && (task.modelWhy || task.model) && !task.escalated && this.escalate(task, session)) {
           // The cheaper model the app or the lead picked could not finish it: one more go, a step up.
-        } else if (ev.reason === 'limit' && this.park(task, session.account)) {
+        } else if (mayRetry && ev.reason === 'limit' && this.park(task, session.account)) {
           // It waits for the allowance to refill and starts by itself.
         } else {
-          const why =
+          const why = !mayRetry ? 'Delivery uncertain. Check what was done before retrying.' :
             ev.reason === 'limit'
               ? `${session.account.name} ran out of usage allowance before finishing, and nobody else was free to take it. Give this to another teammate later or do it yourself.`
               : ev.reason === 'auth'

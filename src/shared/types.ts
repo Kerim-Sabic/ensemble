@@ -560,7 +560,7 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; unsent?: boolean; work?: boolean; control?: boolean })
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -1201,6 +1201,8 @@ export type HubEvent =
   | { type: 'summon'; fresh?: boolean }
 
 export interface SendRequest {
+  /** The person chose to steer a busy Gemini session for this message only. */
+  liveGemini?: true
   /** One optional, user-approved Google media request. Never part of the saved message. */
   geminiReview?: import('./gemini-review').GeminiReview
   /**

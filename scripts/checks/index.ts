@@ -29,6 +29,7 @@ import channel64 from './channel64'
 import gemini65 from './gemini65'
 import placement8 from './placement8'
 import conversation8 from './conversation8'
+import gemini8 from './gemini8'
 import handoff8 from './handoff8'
 import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
@@ -143,6 +144,7 @@ export const CHECKS: [string, Checks][] = [
   ['Gemini accounts, attachments, permissions and conversation recovery', gemini65],
   ['Idle account placement and the signed-in Gemini model', placement8],
   ['Quick replies and local activity checks', conversation8],
+  ['Gemini live follow-ups on a single ACP turn', gemini8],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
   ['Native video repair of separate timestamped picture and sound gaps', mediaIntervals8],
   ['Connector browser sign-in and cancellation', signin65],

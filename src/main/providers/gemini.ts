@@ -91,6 +91,9 @@ type ActiveTurn = {
   media: AbortController
   connection: ClientConnection
   prompting: boolean
+  accepting: boolean
+  acknowledgements: Map<string, Promise<void>>
+  unconfirmed: Set<string>
   setMode?: () => Promise<void>
 }
 
@@ -109,6 +112,7 @@ function failure(e: unknown): Pick<End, 'error' | 'reason'> {
 /** One ACP process per active turn. The conversation lives with Google’s CLI
  * and is resumed by id. No command line or temporary file contains the prompt. */
 export class GeminiRuntime implements AgentRuntime {
+  readonly confirmsSteers = true
   private active?: ActiveTurn
   private sessionId?: string
   private briefed: boolean
@@ -120,7 +124,7 @@ export class GeminiRuntime implements AgentRuntime {
   /** The chat has been told that this Gemini works alone. */
   private toldAlone = false
 
-  constructor(private o: RuntimeOptions, private connect = connectGemini) {
+  constructor(private o: RuntimeOptions, private connect = connectGemini, private ackGraceMs = 15_000) {
     if (o.guard) throw new Error('Gemini needs an attended chat. Choose a different account for unattended work.')
     if (!o.executable) throw new Error('Open the Gemini account to set up Google Antigravity CLI.')
     this.sessionId = o.resumeId
@@ -133,6 +137,57 @@ export class GeminiRuntime implements AgentRuntime {
 
   send(input: TurnInput): void {
     void this.run(input)
+  }
+
+  /** Antigravity steers an active prompt with a second prompt on that session.
+   * Text only. Files and approved media must be checked on their own turn. */
+  steer(input: TurnInput): boolean {
+    const turn = this.active
+    const id = this.sessionId
+    const ref = input.ref
+    if (this.disposed || this.o.jsonOnly || !turn?.accepting || !turn.prompting || turn.stop.signal.aborted ||
+        !id || !ref || turn.acknowledgements.has(ref) || input.origin.kind !== 'human' || !input.text.trim() ||
+        input.images?.length || input.audio?.length || input.audioFor || input.nativeVideoFor ||
+        input.nativeTimeline?.length || input.nativeClips?.length) return false
+    turn.unconfirmed.add(ref)
+    // Let the session record the pending row before any bytes leave the process.
+    const ack = Promise.resolve().then(async () => {
+      if (!turn.accepting || turn.stop.signal.aborted || this.active !== turn) return
+      const result = await turn.connection.agent.request<PromptResponse, PromptRequest>('session/prompt', {
+        sessionId: id, prompt: [{ type:'text', text:input.text }],
+      })
+      if (this.active !== turn || turn.stop.signal.aborted || result.stopReason !== 'end_turn') return
+      turn.unconfirmed.delete(ref)
+      this.emit({ type: 'steered', ref })
+    }).catch(() => {
+      // No retry. A connection can fail after the action has taken effect.
+    }).finally(() => {
+      if (this.active === turn && !turn.stop.signal.aborted && turn.unconfirmed.has(ref))
+        this.emit({ type: 'steer-unconfirmed', ref })
+    })
+    turn.acknowledgements.set(ref, ack)
+    return true
+  }
+
+  /** The first prompt may finish just before an extra prompt's receipt.
+   * Bound only that final wait. No timer limits a working primary prompt. */
+  private async finishFollowUps(turn: ActiveTurn): Promise<void> {
+    turn.accepting = false
+    if (!turn.unconfirmed.size || turn.stop.signal.aborted) return
+    const signal = turn.stop.signal
+    let timer: NodeJS.Timeout | undefined
+    let release: () => void
+    const boundary = new Promise<void>(resolve => {
+      release = () => resolve()
+      timer = setTimeout(release, this.ackGraceMs)
+      signal.addEventListener('abort', release, {once:true})
+    })
+    try {
+      await Promise.race([Promise.all(turn.acknowledgements.values()), boundary])
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', release!)
+    }
   }
 
   revokeMedia(_why: string): void {
@@ -223,8 +278,10 @@ export class GeminiRuntime implements AgentRuntime {
     config = await selectGemini(agent, id, config, 'model', model)
     const effort = this.o.effort
     if (effort) {
-      if (values(setting(config, 'thought_level')).some(v => v.value === effort)) {
-        config = await selectGemini(agent, id, config, 'thought_level', effort)
+      const offered = values(setting(config, 'thought_level'))
+      const level = offered.find(v => v.value === effort) || offered.find(v => v.value.toLowerCase() === effort.toLowerCase())
+      if (level) {
+        config = await selectGemini(agent, id, config, 'thought_level', level.value)
       } else this.emit({ type: 'notice', level: 'warn', text: 'This Gemini model does not offer that effort. Using its default.' })
     }
     // "Ask if risky" corresponds to Google's sandboxed Auto mode when offered.
@@ -298,6 +355,7 @@ export class GeminiRuntime implements AgentRuntime {
     this.last = ''
     this.steps = 0
     let setupTimer: NodeJS.Timeout | undefined
+    let lostAfterSend = false
     try {
       const app = new ClientApp()
         .onNotification('session/update', ({ params }) => {
@@ -306,7 +364,8 @@ export class GeminiRuntime implements AgentRuntime {
         })
         .onRequest('session/request_permission', ({ params, signal }) => this.permission(params, AbortSignal.any([signal, stop.signal])))
       const connection = this.connect(this.o.executable!, this.o.cwd, app)
-      const active = { stop, connection, prompting: false, media: new AbortController() }
+      const active: ActiveTurn = { stop, connection, prompting: false, accepting:false,
+        media: new AbortController(), acknowledgements:new Map(), unconfirmed:new Set() }
       this.active = active
       const { agent } = connection
       setupTimer = setTimeout(() => connection.close(new Error('Gemini took too long to start. Check your Google sign-in and try again.')), 60000)
@@ -373,13 +432,16 @@ export class GeminiRuntime implements AgentRuntime {
       this.sessionId = id
       this.emit({ type: 'session', sessionId: id, model })
       active.prompting = true
+      active.accepting = input.origin.kind === 'human'
       this.emit({ type: 'progress', kind: 'accepted' })
       const { stopReason } = await agent.request<PromptResponse, PromptRequest>('session/prompt', { sessionId: id, prompt })
+      await this.finishFollowUps(active)
       this.briefed = true
       if (stopReason === 'cancelled') end = { status: 'interrupted' }
       else if (stopReason === 'refusal') end = { status: 'error', reason: 'other', error: 'Gemini declined the request.' }
       else if (stopReason !== 'end_turn') end = { status: 'error', reason: 'other', error: 'Gemini reached the end of its turn before finishing.' }
     } catch (e) {
+      lostAfterSend = !!this.active?.prompting && (!(e instanceof RequestError) || !!this.steps || !!this.message || !!this.last)
       end = { status: 'error', ...failure(e) }
     } finally {
       clearTimeout(setupTimer)
@@ -387,10 +449,14 @@ export class GeminiRuntime implements AgentRuntime {
       stop.abort()
       const active = this.active
       this.active = undefined
+      const missed = active?.unconfirmed.size ? [...active.unconfirmed] : undefined
+      if (missed && end.status === 'done') end = { status:'error', reason:'other',
+        error:'Gemini finished the original reply but did not confirm every follow-up. Check the reply before sending anything again.' }
+      const noReplay = ((!!input.holdOnLoss && lostAfterSend) || !!active?.acknowledgements.size) && end.status !== 'done'
       active?.connection.close()
       this.finishMessage()
       this.tools.clear()
-      this.emit({ type: 'turn-end', ...end, steps: this.steps, durationMs: Date.now() - start, resultText: this.last })
+      this.emit({ type: 'turn-end', ...end, missed, noReplay, steps: this.steps, durationMs: Date.now() - start, resultText: this.last })
     }
   }
 

@@ -126,6 +126,13 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
           </div>
         </div>
       )}
+      {!waiting && (item.delivery === 'pending' || item.delivery === 'unconfirmed') && (
+        <div className="mt-1 flex max-w-[82%] items-center gap-1.5 text-[12px] text-ink-2"
+          role="status" data-delivery={item.delivery}>
+          {item.delivery === 'pending' ? <><Clock className="size-3.5 shrink-0" />Waiting for Gemini to confirm delivery</> :
+            <><CircleAlert className="size-3.5 shrink-0 text-warn" />Delivery unconfirmed. Check the reply before resending.</>}
+        </div>
+      )}
       {waiting && (
         <div className="mt-1 flex max-w-[82%] flex-wrap items-center justify-end gap-1 text-[11.5px] text-ink-3" data-waiting={item.unsent ? 'unsent' : 'queued'}>
           {item.unsent ? <CircleAlert className="size-3 text-warn" /> : <Clock className="size-3" />}

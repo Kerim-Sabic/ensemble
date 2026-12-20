@@ -162,6 +162,10 @@ Open **Team** at the bottom left, select an account and scroll to **Team lead**.
 
 *The demo uses simulated models. Live choices and reasoning levels come from your account.*
 
+While Gemini is busy, Enter queues the next message. To correct the current reply, type your correction, click **After the reply** so it reads **Steers now**, then press Enter. A queued text message can also join with **Send now**. The choice applies once. Files and commands wait for their own reply. If you see **Delivery unconfirmed**, check the response before trying again. The session may already have received your words.
+
+To let Ensemble choose a free, signed-in Gemini for automatic work, open **Settings → Team → Use idle accounts** and review the eligible accounts. To make a direct request, choose Gemini in the chat itself. Neither requires the paid media connector.
+
 Ensemble shares **one Google sign-in** with Antigravity CLI on this computer. Signing out here also signs out that CLI. Gemini can lead or help in attended chats. For unattended checks use a supported Claude or ChatGPT account.
 
 [Google AI Pro](https://support.google.com/googleone/answer/14534406?hl=en) includes higher Antigravity limits for eligible accounts. The badge describes compatibility. It does not verify your subscription. Check quota and any extra credit settings with Google. Ensemble does not enable credit purchases.
