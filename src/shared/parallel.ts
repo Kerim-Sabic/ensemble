@@ -1,4 +1,5 @@
 import type { WorkCurve, WorkUnit } from './parallel-plan'
+import type { PermissionLevel } from './types'
 
 /** One check is one deliverable. No votes, hidden judges or shell commands. */
 export interface ParallelJob extends WorkUnit {
@@ -29,7 +30,7 @@ export interface ParallelPreview {
   first: string[]
   expiresAt: number
   held: { name: string; reason: string }[]
-  permission: string
+  permission: PermissionLevel
 }
 
 export interface ParallelClaim {

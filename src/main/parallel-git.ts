@@ -106,6 +106,7 @@ export async function baseline(cwd: string, workRoot: string | null | undefined,
   const directory = path.resolve(workRoot?.trim() || path.dirname(project.root))
   let ancestor = directory
   while (!fs.existsSync(ancestor) && path.dirname(ancestor) !== ancestor) ancestor = path.dirname(ancestor)
+  if (!fs.statSync(ancestor).isDirectory()) throw Error('Choose a directory for worktrees.')
   const target = path.resolve(real(ancestor), path.relative(ancestor,directory))
   if (inside(project.root,target)) throw Error('Choose a worktree folder outside the project in Settings.')
   const [,bytes] = await Promise.all([clean(project.root), inventory(project.root,project.commit,jobs)])
@@ -162,13 +163,17 @@ export async function inspectParallel(task: Task): Promise<Check> {
       read(wt.repo,['merge-base','--is-ancestor',wt.baseSha,base.commit]),
       read(wt.repo,['merge-base','--is-ancestor',wt.baseSha,branch.commit])])
     const diff = ['diff','--no-ext-diff','--no-textconv','--no-renames','-z']
-    const [files,moved] = await Promise.all([
+    const [files,moved,merged,history] = await Promise.all([
       read(wt.repo,[...diff,'--raw',wt.baseSha,branch.commit,'--']),
       read(wt.repo,[...diff,'--name-only',wt.baseSha,base.commit,'--']),
+      read(wt.repo,['rev-list','--merges','--max-count=1',wt.baseSha+'..'+branch.commit,'--']),
+      read(wt.repo,['log','--no-ext-diff','--no-textconv','--no-renames','-z','--raw','--format=',wt.baseSha+'..'+branch.commit,'--']),
     ])
     const writes = new Set(claim.writes)
     if (!files) throw Error('No committed changes to review.')
-    const parts = files.split('\0')
+    if (merged || !history) throw Error('Use a single line of reviewed commits. Check any merged branches separately.')
+    // A path removed in a later commit is still reachable after a merge.
+    const parts = (files+history).split('\0')
     for (let i=0; i<parts.length-1; i+=2) {
       const file = parts[i+1]
       if (!file || !/^:(?:000000|100644|100755) (?:000000|100644|100755) /.test(parts[i])) throw Error('A change includes a link or special file.')

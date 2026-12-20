@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChevronRight, GitBranch, GitFork, Minus, Plus } from 'lucide-react'
 import type { Item } from '@shared/types'
 import type { ParallelPreview } from '@shared/parallel'
-import { api, cn } from '@/lib/util'
+import { api, cn, permissionLabel } from '@/lib/util'
 import { Button } from '../ui'
 
 type Proposal = Extract<Item, {kind:'question'}>
@@ -18,7 +18,7 @@ export function ParallelCard({ item, plan }: { item: Proposal; plan: ParallelPre
   const picking = plan.first.slice(0,n)
   const other = plan.jobs.filter(j=>!picking.includes(j.id))
   const rows = [...picking.map(id=>plan.jobs.find(j=>j.id===id)!),...other]
-  const priceUnknown = plan.owners.slice(0,n).some(o=>o.unknown)
+  const unknown = plan.owners.slice(0,n).filter(o=>o.unknown).map(o=>o.name)
   const answer = async (approved:number) => {
     if (!pending || sending) return
     setSending(true)
@@ -100,7 +100,7 @@ export function ParallelCard({ item, plan }: { item: Proposal; plan: ParallelPre
           </details>
         </div>
         {pending && <footer className="px-4 py-3">
-          <p className="text-[12px] text-ink-2">Uses the selected accounts’ allowance.{priceUnknown?' Some balances are unknown.':''} Each gets a separate Git checkout with {plan.permission} permissions. Review before merging.{other.length?' Waiting tasks stay paused.':''}</p>
+          <p className="text-[12px] text-ink-2">Uses the selected accounts’ allowance.{unknown.length?' Allowance unknown for '+unknown.join(', ')+'.':''} Each worker uses a separate checkout with “{permissionLabel(plan.permission)}” access. You review each merge.{other.length?' Waiting tasks stay paused.':''}</p>
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
             <Button disabled={sending} variant="ghost" onClick={()=>void answer(0)}>Keep together</Button>
             <Button disabled={sending} variant="primary" onClick={()=>void answer(n)}>Start {n} {n===1?'worker':'workers'}</Button>

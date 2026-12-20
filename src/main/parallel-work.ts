@@ -29,7 +29,7 @@ export interface ParallelState {
   chatId: string
   lead: string
   cwd: string
-  permission: string
+  permission: ParallelPreview['permission']
   target?: string | null
   limit: number
   owners: ParallelOwner[]
@@ -127,6 +127,7 @@ export async function offerParallel(host:ParallelHost, payload:unknown, signal:A
         throw Error('The plan, capacity or sign-ins changed. Check a fresh proposal.')
       }
       claimsOpen(current.tasks,jobs,before.repo,batch)
+      ensure()
     }
     check()
     const count = await host.ask(preview,signal)
@@ -144,6 +145,7 @@ export async function offerParallel(host:ParallelHost, payload:unknown, signal:A
       await validateStage(wt,before)
     }
     await stillAt(before)
+    for (const wt of staged) await validateStage(wt,before)
     check()
     const result = host.commit({batch,before,jobs:selected,owners:preview.owners.slice(0,count),trees:staged})
     accepted = true

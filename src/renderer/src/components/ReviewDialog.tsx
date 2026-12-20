@@ -180,7 +180,7 @@ export function ReviewDialog() {
           {review.parallel.reason && <div className="mt-1 text-bad">{review.parallel.reason}</div>}
         </div>
       )}
-      <div className="flex min-h-[300px] flex-1 overflow-hidden">
+      <div className={cn('flex flex-1 overflow-hidden', task.parallel ? 'min-h-[300px]' : 'min-h-[360px]')}>
         {review === undefined ? (
           <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-ink-3">
             <Spinner /> Reading the worktree…

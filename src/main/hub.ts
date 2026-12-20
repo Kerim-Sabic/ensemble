@@ -400,6 +400,7 @@ export class Hub implements SessionHost {
   private awaitingBrief = new Map<string, { chatId: string; base: string; by: string; until: number }>()
   private asks = new Map<string, OpenAsk>()
   private parallelOffers = new Map<string, AbortController>()
+  private reviewedTurns = new WeakMap<AgentSession,string>()
   private parallelReviews = new Set<string>()
   private chatter = new Map<string, number[]>()
   /** Who is waiting on whom for an answer, by session key. */
@@ -5467,7 +5468,18 @@ ${task.brief}`.slice(0, 3000)
   // from a tool request, and re-check the exact choices just before admission.
   private parallelProfile(a: Account): string {
     return createHash('sha256').update(JSON.stringify([a.id, a.provider, a.configDir,
-      this.accounts.statuses.get(a.id)?.email])).digest('hex')
+      this.accounts.statuses.get(a.id)?.email, this.accounts.statuses.get(a.id)?.organization])).digest('hex')
+  }
+
+  /** Aliases of a known sign-in share one reservation. A missing account
+   * address is never a universal identity across all providers or profiles. */
+  private parallelAliases(id: string): string[] {
+    const a = this.accounts.get(id)
+    if (!a) return []
+    const email = this.accounts.statuses.get(id)?.email?.trim().toLowerCase()
+    const keys = [a.provider + '/profile/' + (a.configDir ? path.resolve(a.configDir).normalize('NFKC').toLowerCase() : '')]
+    if (email) keys.push(a.provider + '/login/' + email)
+    return keys
   }
 
   private parallelState(session: AgentSession, turn: string): ParallelState {
@@ -5494,11 +5506,21 @@ ${task.brief}`.slice(0, 3000)
     if (limit < 2) throw Error('Keep the work together. Computer and agent limits leave room for '+limit+' more workers.')
     const owners: ParallelState['owners'] = []
     const held: ParallelState['held'] = []
-    const profiles = new Set<string>()
-    for (const { id, open, reason } of this.placementFor(chat).rows) {
+    const profiles = new Set([this.parallelProfile(account)])
+    const choices = this.placementFor(chat).rows
+    const used = new Set(this.parallelAliases(account.id))
+    for (const r of choices) {
+      if (!r.open && this.accounts.get(r.id)?.enabled) for (const k of this.parallelAliases(r.id)) used.add(k)
+    }
+    for (const { id, open, reason } of choices) {
       const a = this.accounts.get(id)
       if (!a) continue
       if (!open) { held.push({name:a.name,reason}); continue }
+      const aliases = this.parallelAliases(id)
+      if (aliases.some(k=>used.has(k))) {
+        held.push({ name:a.name, reason:'Shares a reserved sign-in' })
+        continue
+      }
       const match = selectedModel(this.choices(a),a.model)
       const how = match ? this.runFor(a,match.value,a.effort || undefined) : undefined
       if (!match || !how || typeof how === 'string' || how.run.model !== match.value || how.run.effort === 'persistent') {
@@ -5506,6 +5528,7 @@ ${task.brief}`.slice(0, 3000)
         continue
       }
       const u = this.accounts.usage.get(id)
+      for (const key of aliases) used.add(key)
       profiles.add(this.parallelProfile(a))
       owners.push({base:id, name:a.name, provider:PROVIDER_NAMES[a.provider], model:match.value, label:match.label,
         effort:how.run.effort || undefined, unknown:!(u?.session || u?.weekly)})
@@ -5524,7 +5547,10 @@ ${task.brief}`.slice(0, 3000)
     try {
       return await offerParallel({
         state: () => this.parallelState(session,turn),
-        ask: (preview,stop) => session.reviewParallel(preview,stop),
+        ask: (preview,stop) => {
+          this.reviewedTurns.set(session,turn)
+          return session.reviewParallel(preview,stop)
+        },
         commit: batch => this.startParallel(session,batch),
         notice: text => session.add({id:uid('n'),kind:'notice',level:'warn',ts:Date.now(),text}),
       },input,AbortSignal.any([offer.signal,signal || session.turnSignal]))
@@ -5660,6 +5686,7 @@ ${task.brief}`.slice(0, 3000)
       if (until && !(to.spawned && this.settings.handover && this.pick(chat, { exclude: [this.accounts.baseId(to.id)] }))) return `${to.name} has no usage allowance left until ${clock(until)}. Pick someone else, pass "auto", or do it yourself.`
     }
 
+    if (to.spawned?.parallel) return 'That worker belongs to a reviewed group. Request changes in its review or choose another teammate.'
     const how = this.runFor(to, args.model, args.effort)
     if (typeof how === 'string') return how
 
@@ -7179,7 +7206,18 @@ ${task.brief}`.slice(0, 3000)
     }
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
-    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => stoppable(session, tool))
+    const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
+    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => {
+      if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
+      return stoppable(session,{ ...tool,run: async (...args) => {
+        // A decline, a narrow choice, and approval of two workers all exclude
+        // adding a third under a different tool name on the same reply.
+        if (this.parallelOffers.has(chat.id) || (session.state.runId && this.reviewedTurns.get(session) === session.state.runId)) {
+          return 'The person controls who starts through the parallel work review. Do not start or contact additional workers in this reply.'
+        }
+        return tool.run(...args)
+      } })
+    })
   }
 
   // ----- screens the person is watching -----
