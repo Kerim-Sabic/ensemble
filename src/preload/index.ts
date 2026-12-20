@@ -87,6 +87,7 @@ const METHODS = [
   'previewDeliverable',
   'saveDeliverableCopy',
   'videoCapability',
+  'clipSizes',
   'soundReach',
   'rewind',
   'listImages',
