@@ -1,5 +1,6 @@
 // Watching a YouTube video: which links count, which moments to look at, and how what was seen is told.
 // Pure functions, no Electron: the watching itself is src/main/hands/video.ts.
+import { withdrawsMedia } from './astra'
 
 export interface YouTubeLink {
   /** The 11-character video id. */
@@ -267,6 +268,7 @@ export function captionMatches(url: string, videoId: string, track: { code: stri
  * it only keeps that one message's work local (localSourcesOnly), and does not change the chat.
  */
 export function offlineDirection(text: string): 'offline' | 'online' | null {
+  if (withdrawsMedia(text)) return 'offline'
   const t = text.trim().replaceAll('’', "'")
   const lead = String.raw`(?:^|[.!?;:,\n]\s*|\b(?:please|you|we|let's|lets|just|now|and|then|but)\s+)`
   if (new RegExp(lead + String.raw`(?:(?:work|stay|keep (?:it|this|everything|things|the work)|be|remain|do (?:it|this|everything))\s+(?:fully |completely |strictly )?offline|(?:local|offline)[ -]only|only offline)\b`, 'i').test(t)) return 'offline'

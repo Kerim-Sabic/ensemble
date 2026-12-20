@@ -1,3 +1,5 @@
+import { missingWindows, reachesEnd, spanList, type MediaSpan } from './media-intervals'
+
 // A native video review's checkpoint: what a full timeline review returned for each clip, kept on the receipt
 // notice as typed, bounded numbers (src/main/providers/video-timeline.ts writes it, the transcript draws it), and
 // what picks clips up again from there. Numbers, counts, fixed states, the clip's place in that review's selection,
@@ -12,7 +14,7 @@
 export interface ClipSource {
   item: string
   index: number
-  /** sha-256 of the file's path, size and modified time (clipIdentity): an edited, moved or replaced file no longer matches. */
+  /** A bounded fingerprint of the file's path, identity, timestamps, length and sample bytes. */
   id: string
 }
 
@@ -24,6 +26,8 @@ export interface ClipSource {
 export interface ClipEarlier {
   picture?: number
   sound?: number
+  pictureAfter?: MediaSpan[]
+  soundAfter?: MediaSpan[]
 }
 
 /** In memory only, for one turn: an approved full timeline clip, where it came from and what is already on record for it. Never persisted. */
@@ -31,11 +35,19 @@ export interface NativeClip {
   path: string
   source?: ClipSource
   earlier?: ClipEarlier
+  /** The main process derives this from the request. A new pass never inherits coverage. */
+  resume?: boolean
   /**
    * No record applies, and the model is told so in case the person's words ask to resume: the file 'changed' since
    * its earlier review here, or that review was with another account ('elsewhere') and nothing of it reached this one.
    */
-  fresh?: 'changed' | 'elsewhere'
+  fresh?: 'changed' | 'elsewhere' | 'again'
+}
+
+export function resumesReview(text: string): boolean {
+  const request = text.replaceAll('’', "'")
+  if (/\b(?:do not|don't|never|no|without)\s+(?:resume|resuming|continue|continuing|reuse|carry)\b|\b(?:from (?:scratch|zero|the (?:start|beginning))|start (?:it |them )?(?:over|again)|fresh (?:pass|review)|(?:whole|full|entire) (?:clip|video|review|timeline)s? again|ispočetka)\b/i.test(request)) return false
+  return /\b(?:resume|resuming|continue|continuing|go on|pick (?:it |them )?up|where (?:we|you|it|they) (?:stopped|paused|left off)|(?:missing|remaining|unfinished|pending) (?:audio|sound|frames?|picture|clips?|footage|gaps?|windows?|sections?)|(?:fill|close|check|finish) (?:in )?(?:the |any )?(?:gaps?|remainder)|nastavi|preostale)\b/i.test(request)
 }
 
 /** One stream of one clip, as returned. Times are media seconds, from labels paired with returned media. */
@@ -52,6 +64,8 @@ export interface StreamProgress {
   carried?: number
   /** Labels account for the stream from its start through here without a gap, counting what was carried in. */
   covered?: number
+  /** Additional timed intervals after a hole. Requests and counts cannot add to this list. */
+  after?: MediaSpan[]
   /** A record made before the engine carried coverage: it was asked to start here, and its gap counts from here. */
   began?: number
   /** The first stretch that nothing returned (or carried in) accounts for. */
@@ -105,8 +119,8 @@ const ms = (s: number): number => Math.round(s * 1000) / 1000
 const num = (v: unknown, max = 1e6): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? ms(v) : undefined)
 const pair = (v: unknown): [number, number] | undefined => {
   if (!Array.isArray(v) || v.length !== 2) return
-  const a = num(v[0])
-  const b = num(v[1])
+  const a = exactTime(v[0])
+  const b = exactTime(v[1])
   return a !== undefined && b !== undefined && b >= a ? [a, b] : undefined
 }
 const flag = (v: unknown): true | undefined => (v === true ? true : undefined)
@@ -127,9 +141,18 @@ export function clipSource(v: unknown): ClipSource | undefined {
 export function clipEarlier(v: unknown): ClipEarlier | undefined {
   if (!v || typeof v !== 'object') return
   const o = v as Record<string, unknown>
-  const picture = num(o.picture, 86400)
-  const sound = num(o.sound, 86400)
-  return !picture && !sound ? undefined : { ...(picture ? { picture } : {}), ...(sound ? { sound } : {}) }
+  const picture = exactTime(o.picture)
+  const sound = exactTime(o.sound)
+  const pictureAfter = spanList(o.pictureAfter)
+  const soundAfter = spanList(o.soundAfter)
+  return !picture && !sound && !pictureAfter && !soundAfter ? undefined : {
+    ...(picture ? { picture } : {}), ...(sound ? { sound } : {}),
+    ...(pictureAfter ? { pictureAfter } : {}), ...(soundAfter ? { soundAfter } : {}),
+  }
+}
+
+function exactTime(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 86400 ? Math.round(v*1e6)/1e6 : undefined
 }
 
 function stream(v: unknown): StreamProgress {
@@ -138,9 +161,11 @@ function stream(v: unknown): StreamProgress {
   if (flag(o.atLeast)) out.atLeast = true
   if (flag(o.unknown)) out.unknown = true
   for (const k of ['through', 'carried', 'covered', 'began', 'unconfirmedFrom', 'end'] as const) {
-    const x = num(o[k])
+    const x = k === 'through' ? num(o[k]) : exactTime(o[k])
     if (x !== undefined) out[k] = x
   }
+  const after = spanList(o.after)
+  if (after) out.after = after
   const gap = pair(o.gap)
   if (gap) out.gap = gap
   return out
@@ -210,7 +235,7 @@ export function coveredThrough(c: ClipProgress, kind: 'picture' | 'sound'): numb
   let at = s.covered
   // A record without it (made before coverage was carried): where its first gap starts, or its end when it has none
   // and its counts are exact. A lower-bound count with no gap given says nothing about where it stopped.
-  if (at === undefined) at = s.gap ? s.gap[0] : s.atLeast && c.state !== 'clear' ? 0 : s.end ?? 0
+  if (at === undefined) at = s.began || c.state !== 'clear' ? 0 : s.gap ? s.gap[0] : s.end ?? 0
   if (s.unconfirmedFrom !== undefined) at = Math.min(at, s.unconfirmedFrom)
   return Math.max(0, at)
 }
@@ -246,7 +271,7 @@ function plan(c: ClipProgress, kind: 'picture' | 'sound'): ResumeStream {
   const nothing = !s.count && !s.carried
   if (s.unknown || (c.state === 'unknown' && nothing)) return { ...base, why: 'unknown', from: down(at - RESUME_OVERLAP) }
   if (nothing) return { ...base, why: 'nothing-returned', from: 0 }
-  if (end !== undefined && at >= end - 0.001) return { ...base, why: 'clear' }
+  if (reachesEnd(kind, at, end)) return { ...base, why: 'clear' }
   // Always a little before where the labels stop, so picture and sound can be matched across the join: the same
   // rule the engine tells the model (video-timeline.ts). `why` says what is known about the rest.
   const loose = s.unconfirmedFrom !== undefined && s.unconfirmedFrom <= at + 0.001
@@ -259,6 +284,16 @@ export function resumePlan(c: ClipProgress): ResumePlan {
   const picture = plan(c, 'picture')
   const sound = plan(c, 'sound')
   return { n: c.n, picture, sound, needed: picture.from !== undefined || sound.from !== undefined }
+}
+
+/** Same decision as the adapter uses when composing gap instructions for an explicit resume. */
+export function restartWindows(c: ClipProgress): { picture: MediaSpan[]; sound: MediaSpan[] } {
+  const missing = (kind: 'picture'|'sound') => {
+    const end = c[kind].end ?? c.duration
+    const at = coveredThrough(c,kind)
+    return reachesEnd(kind,at,end) ? [] : missingWindows(at, c[kind].after, end ?? 0, RESUME_OVERLAP)
+  }
+  return { picture: missing('picture'), sound: c.sound.track === 'none' ? [] : missing('sound') }
 }
 
 /**

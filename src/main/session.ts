@@ -652,7 +652,13 @@ export class AgentSession implements RuntimeHost {
       const context = [fresh ? hint : '', now].filter(Boolean).join('\n\n')
       // A message waiting from before the chat went offline keeps its words; its media stays local.
       const offline = !!this.chat.videoOffline || !!next.offline
-      const video = next.kind === 'user' && next.nativeVideoFor === this.account.id && !offline
+      let video = next.kind === 'user' && next.nativeVideoFor === this.account.id && !offline
+      const clips = video && next.nativeClips ? this.host.clipRecords?.(this, next.nativeClips) ?? next.nativeClips : undefined
+      if (clips && next.nativeClips?.some((before, i) => before.source && before.source.id !== clips[i]?.source?.id)) {
+        video = false
+        next.nativeVideoFor = next.nativeTimeline = next.nativeClips = next.nativeVideoNote = undefined
+        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'An approved clip changed while the message waited. Native review stayed off. Attach the current file and approve it again.' })
+      }
       if (next.kind === 'user' && next.nativeVideoFor && offline) {
         next.nativeVideoFor = next.nativeTimeline = next.nativeClips = next.nativeVideoNote = undefined
         this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: 'Native video review was not used: this chat is set to work offline. Nothing was uploaded. Attach the clips again and approve review once online work is allowed.' })
@@ -674,7 +680,7 @@ export class AgentSession implements RuntimeHost {
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
         // A message can wait its turn: what is on record for its clips is read now, not when it was sent.
-        nativeClips: video && next.nativeClips ? this.host.clipRecords?.(this, next.nativeClips) ?? next.nativeClips : undefined,
+        nativeClips: video ? clips : undefined,
         audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })

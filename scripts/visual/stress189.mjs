@@ -36,14 +36,14 @@ const scrollEnd = () => { for (const el of document.querySelectorAll('*')) if (e
 const type = async (words) => { const t = box(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, words); t.dispatchEvent(new Event('input', { bubbles: true })); await sleep(350) }
 const openChat = async (id) => { await S().openChat(id); await sleep(1100); scrollEnd(); await sleep(400) }
 const state = () => 'box: "' + (box()?.value || '').replace(/\\s+/g, ' ').slice(0, 150) + '" | files ' + chips().length + ' | approved ' + ticked() + ' | hint: ' + (hint() ? hint().innerText.replace(/\\s+/g, ' ') : 'none') + ' | sent ' + sent()
-const seed = ${JSON.stringify({ first: seed.first, carried: seed.carried, older: seed.older })};
+const seed = ${JSON.stringify({ first: seed.first, carried: seed.carried, older: seed.older, gaps: seed.gaps })};
 `
 const steps = [
   { size: [1280, 900], theme: 'light', wait: 1800 },
   {
     // The failure as it is first met: 16 approved references, the review stalled on the first.
     js: `${prelude}
-for (let i = 0; i < 6; i++) { const x = button(/^(Continue|Start with an empty chat|Skip)/); if (!x) break; x.click(); await sleep(800) }
+if (!S().env.demo || !S().settings.onboarded) throw new Error('Demo onboarding is covering the product')
 await openChat(seed.first)
 const c = cards().at(-1)
 return 'first card: ' + c.innerText.split(NL).filter(Boolean).slice(0, 12).join(' | ') + ' || ' + state()`,
@@ -175,6 +175,21 @@ button(/^Resume those/, last)?.click(); await sleep(1400); scrollEnd(); await sl
 return 'small window: ' + state()`,
     theme: 'light', wait: 600, shot: 'carried-resume-rest-small-light.png',
   },
+  {
+    js: `${prelude}
+await openChat(seed.gaps)
+const panel = document.querySelector('.review-plan')
+panel.querySelector('summary').click()
+await sleep(350)
+panel.scrollIntoView({block:'center'})
+await sleep(450)
+const area = panel.getBoundingClientRect()
+if (!panel.contains(document.elementFromPoint(area.x+area.width/2,area.y+area.height/2))) throw new Error('Another surface is covering the repair plan')
+const checks = [...panel.querySelectorAll('.review-plan-times')].map(t=>t.innerText)
+return 'Repair: ' + checks.join(' / ') + ' scroll ' + (panel.scrollWidth > panel.clientWidth+1)`,
+    theme: 'dark', wait: 500, shot: 'repair-small-dark.png',
+  },
+  { size:[1340,900], theme:'light', wait:750, shot:'repair-light.png' },
 ]
 fs.writeFileSync(path.join(dir, 'visual-steps.json'), JSON.stringify(steps, null, 1))
 const log = execFileSync('powershell.exe', ['-NoProfile', '-File', 'scripts/shoot-own.ps1',
@@ -193,5 +208,6 @@ assert.ok(count && +count[2] === +count[1] + 1, 'one send with no saved approval
 assert.match(log, /Attach that message.s clips again: .*files 3 \| approved 0/)
 assert.match(log, /page scrolls sideways: false/)
 assert.match(log, /small window: box: .*files 14 \| approved 0/)
+assert.match(log, /Repair: Check 6\.5.14\.5s, 32\.5.41\.5s \/ Check 19\.5.28\.5s scroll false/)
 for (const step of steps) if (step.shot) assert.ok(fs.statSync(path.join(dir, step.shot)).size > 4096)
 console.log('PASS 16-clip restart, fresh consent, order, remaining batch, individual send, older receipts, narrow view')

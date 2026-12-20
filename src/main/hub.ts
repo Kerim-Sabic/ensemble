@@ -44,7 +44,7 @@ import {
   type SetupStatus,
   type VaultNote,
   type WorktreeReview, type ResumedClips, baseOf } from '@shared/types'
-import { clipEarlier, coveredThrough, olderReceipt, openReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
+import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
 import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
@@ -3911,10 +3911,11 @@ ${task.brief}`.slice(0, 3000)
   private timelineClips(session: AgentSession, attachments: Attachment[], text: string, accountId: string | undefined, itemId: string): NativeClip[] | undefined {
     const paths = timelinePaths(attachments, text, accountId)
     if (!paths) return
+    const resume = resumesReview(text)
     return this.clipRecords(session, paths.map((p) => {
       const index = attachments.findIndex((a) => a.path === p)
       const id = clipIdentity(p)
-      return { path: p, source: id && index >= 0 && index < 64 ? { item: itemId, index, id } : undefined }
+      return { path: p, resume, source: id && index >= 0 && index < 64 ? { item: itemId, index, id } : undefined }
     }))
   }
 
@@ -3947,7 +3948,8 @@ ${task.brief}`.slice(0, 3000)
             elsewhere = true
             continue
           }
-          const earlier = clipEarlier({ picture: coveredThrough(same[0], 'picture'), sound: coveredThrough(same[0], 'sound') })
+          const earlier = clipEarlier({ picture: coveredThrough(same[0], 'picture'), sound: coveredThrough(same[0], 'sound'),
+            pictureAfter: same[0].picture.after, soundAfter: same[0].sound.after })
           return earlier ? { earlier } : {}
         }
         if (wasAt(rec, file)) return { fresh: 'changed' }
@@ -3956,7 +3958,9 @@ ${task.brief}`.slice(0, 3000)
     }
     return clips.map((c) => {
       const id = clipIdentity(c.path)
-      return { path: c.path, ...(c.source && id ? { source: { ...c.source, id } } : {}), ...(id ? recordOf(c.path, id) : {}) }
+      const prior = id ? recordOf(c.path, id) : {}
+      const record = prior.earlier && !c.resume ? { fresh: 'again' as const } : prior
+      return { path: c.path, resume: c.resume, ...(c.source && id ? { source: { ...c.source, id } } : {}), ...record }
     })
   }
 

@@ -263,7 +263,7 @@ export default async function stress189(c: Ctx): Promise<void> {
 
     // ───── the words changed, or cleared: nothing hidden rides along ─────
     play = () => 'stopped'
-    const reworded = await turn(() => hub.send({ chatId: chat.id, to: acct.id, text: 'Look at the colour in this one, the whole clip again', mode: 'direct', attachments: [approve(takes[14])] }))
+    const reworded = await turn(() => hub.send({ chatId: chat.id, to: acct.id, text: 'Continue where we left off. Look at the colour in this one.', mode: 'direct', attachments: [approve(takes[14])] }))
     check('with other words the same record goes as a fact, and the choice stays with the person\u2019s words', JSON.stringify(reworded.nativeClips?.[0].earlier) === '{"picture":5,"sound":10}' && /If the person asks to resume, use those restarts/.test(notes.at(-1)!) && /If they ask for the whole clip again, start at 0/.test(notes.at(-1)!))
     const unapproved = await turn(() => hub.send({ chatId: chat.id, to: acct.id, text: resumeWords(1), mode: 'direct', attachments: [{ kind: 'file', name: 'intro.mp4', path: takes[14] }] }))
     check('sent without approving the clip again, nothing is armed: no native video, no timeline, no record', !unapproved.nativeVideoFor && !unapproved.nativeTimeline?.length && !unapproved.nativeClips?.length)
@@ -463,7 +463,9 @@ export default async function stress189(c: Ctx): Promise<void> {
       makeThread() {
         return { runStreamed: async () => ({ events: (async function* () {
           yield call('m', 'video_understanding.get_metadata', { path: takes[7] }, [{ type: 'text', text: JSON.stringify({ source_ref: 'ref-k' }) }])
-          yield call('v1', 'video_understanding.video_view', { source_ref: 'ref-k', start: 2.4, end: 30, fps: 30, modalities: ['frames'] }, labelled(72, 828))
+          // The observed call may omit its input cursor while the labelled pictures keep advancing.
+          for (let at=72;at<900;at+=12) yield call('v1-'+at,'video_understanding.video_view',
+            {source_ref:'ref-k',start:2.4,end:30,fps:30,modalities:['frames']}, labelled(at,12))
           yield call('v2', 'video_understanding.video_view', { source_ref: 'ref-k', start: 30, end: 59.9, fps: 30, modalities: ['frames'] }, labelled(900, 897))
           yield call('v3', 'video_understanding.video_view', { source_ref: 'ref-k', start: 29.5, end: 59.86, modalities: ['audio'] }, [...block(29.5, 39.5), ...block(39.5, 49.5), ...block(49.5, 59.86)])
           yield { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0 } }
@@ -479,6 +481,8 @@ export default async function stress189(c: Ctx): Promise<void> {
       CodexRuntime.clipTiming = timing
     }
     const viaAdapter = (events.find((ev) => ev.type === 'notice' && (ev as { review?: unknown }).review) as { review: ReviewProgress } | undefined)?.review.clips[0]
+    check('69 advancing native replies with identical outer arguments never trip the duplicate limit',
+      viaAdapter?.picture.count === 1725 && !events.some(e=>e.type==='notice' && e.text.includes('review paused')))
     same('the adapter counts the earlier labels with what came back: clear from 2.4 s and 29.5 s on', [viaAdapter?.state, viaAdapter?.picture.carried, viaAdapter?.picture.gap, viaAdapter?.sound.carried, viaAdapter?.sound.gap], ['clear', 2.4, undefined, 30, undefined])
 
     // ───── the card's list while a reply streams, and many checkpoints ─────
@@ -489,6 +493,11 @@ export default async function stress189(c: Ctx): Promise<void> {
     check('the window reads the same checkpoints, and hands back the same list while a reply only adds words', seen.length === cards().length && chatReviewRecords({ [key]: streaming }, chat.id) === seen && chatReviewRecords({ [key]: [...streaming.slice(0, -1), { ...streaming.at(-1)!, text: 'more words' } as Item] }, chat.id) === seen)
     const withNew = [...streaming, { id: 'n-new', kind: 'notice', ts: Date.now(), level: 'info', text: 'x', review: B.notice.review } as Item]
     same('a new checkpoint is added to it, and a transcript cut short is read again', [chatReviewRecords({ [key]: withNew }, chat.id).length, chatReviewRecords({ [key]: list.slice(0, 5) }, chat.id).length], [seen.length + 1, cards().filter((n) => list.indexOf(n) < 5).length])
+    play = () => 'stopped'
+    const freshPass = await turn(() => hub.send({ chatId: chat.id, to: acct.id, text: 'Look at the colour in this one, the whole clip again', mode: 'direct', attachments: [approve(takes[14])] }))
+    same('an explicit fresh pass has no earlier labels, even after a complete review and the second lookup at dispatch',
+      [freshPass.nativeClips?.[0].earlier, freshPass.nativeClips?.[0].fresh, last().p.clips[0].picture.carried, last().p.clips[0].sound.carried,
+        resumePlan(last().p.clips[0]).picture.from, notes.at(-1)?.includes('This is a new review. Start it at 0.')], [undefined, 'again', undefined, undefined, 0, true])
     const many: ReviewRecord[] = Array.from({ length: 200 }, (_, i) => ({ id: `r${i}`, ts: i, by: 'a', progress: { v: 1, ended: 'done', clips: Array.from({ length: 16 }, (_, j) => ({ n: j + 1, state: i === 199 ? 'clear' : 'open', picture: i === 199 ? { count: 1800, covered: 60, end: 60 } : { count: 30, covered: 1, gap: [1, 60], end: 60 }, sound: i === 199 ? { count: 6, covered: 60, end: 60 } : { count: 0 }, pending: [], source: { item: 'u', index: j, id: j.toString(16).padStart(32, '0') } })) } as ReviewProgress }))
     const t0 = performance.now()
     const stood = standing(many, 'r0')

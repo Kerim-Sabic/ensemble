@@ -281,6 +281,10 @@ export class CodexRuntime implements AgentRuntime {
       windows.set(key, seen)
       const page = failed ? undefined : timeline.view(args, parts, result?.structured_content, record)
       if (page?.stop) return this.cutVideo(page.stop)
+      if (page?.advanced) {
+        windows.delete(key)
+        return
+      }
       if (!page) views++
       const budget = videoBudget(clips)
       const why = seen >= VIDEO_BOUNDS.repeats ? `the same video window was requested ${seen} times`
@@ -424,6 +428,12 @@ export class CodexRuntime implements AgentRuntime {
         }
         // A different teammate can receive the offline direction during the local probe,
         // before the first client with video access has even been constructed.
+        if (allowed && timeline.changed()) {
+          allowed = false
+          this.videoCut = 'an approved file changed before review'
+          this.emit({ type: 'notice', level: 'warn', text: 'A clip changed before review started. The video connector is off. Attach the current file and approve it again.' })
+          text = opening + 'Keep media local. The approved file changed before review. Do not open it or use online media tools.\n\n' + (input.localText ?? input.text)
+        }
         if (this.offlineCut) {
           allowed = false
           text = opening + 'Media approval was withdrawn. Keep all clips local and do not use online media tools.\n\n' +

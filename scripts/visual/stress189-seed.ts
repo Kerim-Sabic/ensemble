@@ -1,4 +1,4 @@
-// Makes the demo data scripts/visual/stress189.mjs opens on: three chats whose checkpoints were written by the real
+// Makes the demo data scripts/visual/stress189.mjs opens on: four chats whose checkpoints were written by the real
 // engine (Hub, session, NativeTimeline) from a scripted model, then saved as the app saves them. The demo app is
 // started on this folder afterwards, so the cards, the engine's put-back and the box are the real ones. Stand-in
 // files, fixed timing, invented names: no account, provider, model, network or user file.
@@ -82,6 +82,7 @@ async function main(): Promise<void> {
   })
   const hub = new Hub({ dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} } as never)
   await hub.start()
+  hub.updateSettings({ onboarded: true, smartTitles: false })
   for (const c of await hub.accounts.discover()) if (c.signedIn) hub.accounts.add({ name: c.suggestedName, provider: c.provider, configDir: c.configDir })
   await hub.accounts.refresh()
   hub.buildRuntime = (s: AgentSession) => new Model(s)
@@ -149,8 +150,20 @@ async function main(): Promise<void> {
   older.s.add({ id: 'n-older', kind: 'notice', ts: now - 86_389_000, level: 'warn', text: 'Native video returned incomplete results. Counts do not confirm continuous playback.\nClip 1 · 1797 frames · 6 audio blocks\nClip 2 · 72 frames · 3 audio blocks · possible picture gap 2.4–59.9s, audio gap 30–59.974s, more pages pending for 0–30s, latest picture label 2.367s, latest audio label ends at 30s\nClip 3 · 0 frames · 0 audio blocks · no pictures returned, no sound returned' })
   older.s.add({ id: 'e-older', kind: 'turn', ts: now - 86_388_000, status: 'interrupted', durationMs: 840000, steps: 61 } as Item)
 
+  const gaps = await open('A split in both tracks', path.join(clips, 'first'))
+  play = (t, paths) => {
+    t.metadata({ path: paths[0] }, [], { source_ref: 'split' })
+    for (const [a,b] of [[0,7], [14,33], [41,59.9]]) {
+      t.view({ source_ref: 'split', start: a, end: b, fps: 30, modalities: ['frames'] }, labelled(a * 30, Math.round((b-a) * 30)), {})
+    }
+    for (const [a,b] of [[0,20], [28,50], [50,59.86]]) {
+      t.view({ source_ref: 'split', start: a, end: b, modalities: ['audio'] }, block(a,b), {})
+    }
+    return { ended: 'stopped', say: 'Two sections of the picture and one section of sound still need checking.' }
+  }
+  await gaps.turn(() => hub.send({ chatId: gaps.id, to: acct.id, text: 'Check picture and sound in full. Show me where to pick up if the review stops.', mode: 'direct', attachments: [approve(firstTakes[0])] }))
   await hub.dispose()
-  fs.writeFileSync(path.join(shots, 'seed.json'), JSON.stringify({ dataDir, lead: acct.id, first: first.id, carried: carried.id, older: older.id, names }, null, 1))
+  fs.writeFileSync(path.join(shots, 'seed.json'), JSON.stringify({ dataDir, lead: acct.id, first: first.id, carried: carried.id, older: older.id, gaps: gaps.id, names }, null, 1))
   console.log('seeded', dataDir)
 }
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

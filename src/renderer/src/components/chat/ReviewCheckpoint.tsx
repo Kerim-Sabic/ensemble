@@ -3,6 +3,8 @@ import { AudioLines, ChevronDown, Clapperboard, Image as Picture, RotateCcw } fr
 import type { Item } from '@shared/types'
 import { resumePlan, resumeWords, reviewProgress, standing, unfinishedBefore, type ClipProgress, type ClipStanding, type ReviewProgress, type StreamProgress } from '@shared/review-progress'
 import { distinctNames } from '@shared/clip-readiness'
+import { coveredThrough, restartWindows, RESUME_OVERLAP } from '@shared/review-progress'
+import type { MediaSpan } from '@shared/media-intervals'
 import { api, cn } from '@/lib/util'
 import { agentKey, useStore } from '@/store'
 import { seedReview } from './Composer'
@@ -20,7 +22,10 @@ import './review-checkpoint.css'
 type Notice = Extract<Item, { kind: 'notice' }>
 
 const s = (x: number): string => `${Number(x.toFixed(3))}s`
-const range = ([a, b]: [number, number]): string => `${Number(a.toFixed(3))}–${s(b)}`
+const range = ([a, b]: [number, number]): string => {
+  const places = b > a && b - a < 0.001 ? 6 : 3
+  return `${Number(a.toFixed(places))}–${Number(b.toFixed(places))}s`
+}
 
 const ENDED: Record<ReviewProgress['ended'], string> = {
   done: 'Reply finished',
@@ -52,6 +57,7 @@ function streamWords(kind: 'pictures' | 'sound', st: StreamProgress & { track?: 
     if (st.through !== undefined) parts.push(`${kind === 'pictures' ? 'latest frame label' : 'latest sound label ends at'} ${s(st.through)}`)
   }
   if (st.gap) parts.push(`nothing back for ${range(st.gap)}`)
+  if (st.after?.length) parts.push(st.after.length === 1 ? 'later timestamps saved for resume' : st.after.length + ' later sections saved for resume')
   if (st.unconfirmedFrom !== undefined) parts.push(`timing unconfirmed from ${s(st.unconfirmedFrom)}`)
   const out = parts.join(' · ')
   return out.charAt(0).toUpperCase() + out.slice(1)
@@ -103,6 +109,45 @@ export async function resumeOpenClips(chatId: string, noticeId: string, by?: str
   }
 }
 
+/** Both tracks share a timescale. A returned count alone never paints an interval.
+ * Text alongside the diagram includes holes too short to draw at this zoom. */
+function RepairPlan({ clip }: { clip: ClipProgress }) {
+  const duration = Math.max(clip.duration ?? 0, clip.picture.end ?? 0, clip.sound.end ?? 0)
+  if (!duration || clip.state === 'unknown' || !clip.picture.after && !clip.sound.after) return null
+  const gaps = restartWindows(clip)
+  const tracks = clip.sound.track === 'none' ? ['picture'] as const : ['picture', 'sound'] as const
+  const percent = (t: number) => Math.min(100, 100 * t / duration) + '%'
+  return (
+    <details className="review-plan">
+      <summary>Where the review will resume</summary>
+      <div className="review-plan-legend">
+        <span><i aria-hidden /> Labelled media</span>
+        <span><i aria-hidden /> Still to check</span>
+      </div>
+      {tracks.map(kind => {
+        const track = clip[kind]
+        const end = track.end ?? duration
+        const at = coveredThrough(clip, kind)
+        const received: MediaSpan[] = [...(at > 0 ? [[0, at] as MediaSpan] : []), ...track.after ?? []]
+        return (
+          <div key={kind} className="review-plan-row">
+            <span className="font-medium">{kind === 'picture' ? 'Picture' : 'Sound'}</span>
+            <span className="review-plan-axis" aria-hidden>
+              <span className="review-plan-track" style={{ width: percent(end) }} />
+              {received.map(([a,b],i) => a < end && <i key={i} style={{ left: percent(a), width: percent(Math.min(end,b) - a) }} />)}
+            </span>
+            <span>{s(end)}</span>
+            <span className="review-plan-times">
+              {gaps[kind].length ? 'Check ' + gaps[kind].map(range).join(', ') : 'Labels reach the end'}
+            </span>
+          </div>
+        )
+      })}
+      <p>Checks overlap by about {s(RESUME_OVERLAP)} at each join for sync. Labels show what the connector returned. They cannot confirm playback.</p>
+    </details>
+  )
+}
+
 function ClipRow({ st, name, chatId, noticeId, by, all }: { st: ClipStanding; name?: string; chatId: string; noticeId: string; by?: string; all: ClipStanding[] }) {
   const c = st.clip
   const toast = useStore((x) => x.toast)
@@ -141,6 +186,7 @@ function ClipRow({ st, name, chatId, noticeId, by, all }: { st: ClipStanding; na
           <span className="min-w-0">More pages were still to come for {c.pending.map(range).join(', ')}{c.pendingMore ? ` and ${c.pendingMore} more` : ''}</span>
         </div>
       )}
+      {st.needed && !st.later && <RepairPlan clip={c} />}
       {st.later && (
         <div className="review-line text-ink-3" data-since>
           <span className="size-3.5 shrink-0" />

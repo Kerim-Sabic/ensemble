@@ -53,11 +53,11 @@ export default async function astra57(c: Ctx): Promise<void> {
   const measured = audioTailEnd(aac(seek, 2638910, 898), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
   const fixed = timelineFacts(userHeader, measured)
   same('the reported clip: sound ends at its last packet (59.86 s), the plan runs to the picture end (59.9 s), not 59.974 s',
-    [measured, fixed?.audioEnd, fixed?.duration, fixed?.videoEnd, fixed?.frames], [59.859592, 59.86, 59.9, 59.9, 1797])
+    [measured, fixed?.audioEnd, fixed?.duration, fixed?.videoEnd, fixed?.frames], [59.859592, 59.859592, 59.9, 59.9, 1797])
   check('priming is not subtracted again: the packet times already place it before 0', measured !== undefined && Math.abs(measured - 2639808 / 44100) < 1e-6 && Math.abs(measured - (59.974286 - 5058 / 44100)) < 1e-5)
   same('without a tail read the header stands, as before', [timelineFacts(userHeader)?.audioEnd, timelineFacts(userHeader)?.duration], [59.974, 59.974])
   const legit = audioTailEnd(aac(seek, 2642818, 2048), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
-  same('a track whose packets really run to 59.974 s keeps its trailing sound', [legit, timelineFacts(userHeader, legit)?.audioEnd, timelineFacts(userHeader, legit)?.duration], [59.974286, 59.974, 59.974])
+  same('a track whose packets really run to 59.974286 s keeps its trailing sound', [legit, timelineFacts(userHeader, legit)?.audioEnd, timelineFacts(userHeader, legit)?.duration], [59.974286, 59.974286, 59.974286])
   const synthHeader = JSON.stringify({ format: { duration: '3.000000' }, streams: [
     { codec_type: 'video', avg_frame_rate: '30/1', nb_frames: '90', start_time: '0.000000', duration: '3.000000' },
     { codec_type: 'audio', start_time: '0.000000', duration: '3.000000' },
@@ -65,7 +65,7 @@ export default async function astra57(c: Ctx): Promise<void> {
   const normal = audioTailEnd(aac(44032, 132096, 204), { from: 1, header: 3 })
   same('normal AAC whose header is already right is unchanged (ffmpeg-made, 132300 samples)', [normal, timelineFacts(synthHeader, normal)?.audioEnd, timelineFacts(synthHeader, normal)?.duration], [3, 3, 3])
   const gone = audioTailEnd(aac(seek, 2580000, 2048), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
-  same('a genuinely missing tail (last packet at 58.55 s) is the end that is real', [gone, timelineFacts(userHeader, gone)?.audioEnd, timelineFacts(userHeader, gone)?.duration], [58.549841, 58.55, 59.9])
+  same('a genuinely missing tail (last packet at 58.55 s) is the end that is real', [gone, timelineFacts(userHeader, gone)?.audioEnd, timelineFacts(userHeader, gone)?.duration], [58.549841, 58.549841, 59.9])
   const offsetHeader = JSON.stringify({ format: { duration: '12.000000' }, streams: [
     { codec_type: 'video', avg_frame_rate: '25/1', start_time: '2.000000', duration: '10.000000' },
     { codec_type: 'audio', start_time: '2.000000', duration: '10.000000' },

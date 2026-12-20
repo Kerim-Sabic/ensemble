@@ -48,3 +48,24 @@
   .review-line { flex-wrap: wrap; }
 }
 .review-resume:disabled { opacity: 0.6; }
+.review-plan { margin: 6px 0 2px 21px; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.review-plan summary { cursor: pointer; width: fit-content; border-radius: 4px; color: var(--ink-2); font-weight: 550; }
+.review-plan summary:hover { color: var(--ink); }
+.review-plan summary:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.review-plan-legend { display: flex; flex-wrap: wrap; gap: 3px 16px; margin: 10px 0 6px; color: var(--ink-2); }
+.review-plan-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.review-plan-legend i { width: 14px; height: 8px; border-radius: 2px; }
+.review-plan-row { display: grid; grid-template-columns: 4.25em minmax(0, 1fr) 5.5em; column-gap: 8px; align-items: center; margin-bottom: 6px; }
+.review-plan-axis { height: 9px; position: relative; overflow: hidden; border-radius: 3px; }
+.review-plan-axis > * { position: absolute; inset: 0 auto 0 0; }
+.review-plan-row > :nth-child(3) { color: var(--ink-2); text-align: right; }
+.review-plan-track, .review-plan-legend span:nth-child(2) i {
+  background: repeating-linear-gradient(125deg, var(--warn-soft) 0 3px, color-mix(in oklab, var(--warn) 62%, var(--raised)) 3px 5px);
+}
+.review-plan-legend span:first-child i, .review-plan-axis i { background: var(--ok); }
+.review-plan-times { grid-column: 2 / -1; color: var(--ink-2); }
+.review-plan p { color: var(--ink-3); margin-top: 8px; max-width: 64ch; }
+@container (max-width: 460px) {
+  .review-plan { margin-left: 0; }
+  .review-plan-times { grid-column: 1 / -1; }
+}

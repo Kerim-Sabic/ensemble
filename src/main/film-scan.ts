@@ -224,7 +224,7 @@ export function timelineFacts(json: string, audioTail?: number): TimelineFacts |
   const videoEnd = end(video)
   // Where the sound really ends, when the last packets were read to the end of the stream (audioTailEnd): an AAC
   // stream's header length can count encoder priming that is never played. Otherwise the header, as before.
-  const measured = audio && audioTail !== undefined && audioTail > 0 ? round(audioTail) : undefined
+  const measured = audio && Number.isFinite(audioTail) && audioTail !== undefined && audioTail > 0 ? Math.round(audioTail * 1e6) / 1e6 : undefined
   const audioEnd = measured ?? end(audio)
   // The container's own length is the longest stream's header length, priming included: with the sound measured, the
   // recording runs to its last picture or its last sound, whichever is later.
