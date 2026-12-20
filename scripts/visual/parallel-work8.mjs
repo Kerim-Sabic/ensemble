@@ -91,6 +91,7 @@ async function propose(){
   bounds()
   const body=plan().innerText
   check(!tasks().length && /Gemini Pro/.test(body) && /Sonnet/.test(body) && /Waiting/.test(body) && /currency/.test(body),'Missing names, checks or waiting task')
+  check(/Allowance unknown for [^.]*Gemini/.test(body) && body.includes('Ask if risky'),'Wrong allowance or permissions')
   return 'PASS preview'
 }
 async function fold(){
