@@ -96,7 +96,7 @@ import type { OperatorEngine } from './operator/engine'
 import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
-import type { AgentRuntime, RuntimeEvent, TeamTool } from './providers/types'
+import type { AgentRuntime, RuntimeEvent, TeamTool, ToolOutput } from './providers/types'
 import { recoveryPlan } from './recovery-plan'
 import { projectRequest, type ReadProject } from './project-context'
 import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
@@ -173,6 +173,37 @@ const LIGHT_LIMIT = 110_000
 const CONTINUE = /^\s*(?:please[ ,]+)?(?:continue|carry on|go on|keep going|resume|proceed|pick (?:it )?up|go ahead|nastavi)(?:\s+(?:where (?:you|we|they) left off|the (?:work|tasks)))?(?:[ ,]+please)?[.!\s]*$/i
 /** Signs that an agent's process died, as opposed to the agent failing at its work. */
 const DIED = /stopped unexpectedly|process exited|exited with code|terminated|ECONNRESET|EPIPE|spawn /i
+
+/**
+ * A team tool as a stopped agent's program meets it: refused once its work was stopped, and answered at once
+ * when its turn is stopped while the tool is still waiting (a question to a teammate, a video, a sign-in),
+ * so nothing it set off keeps working for a reply nobody is waiting for.
+ */
+export function stoppable(session: AgentSession, tool: TeamTool): TeamTool {
+  // Bind to this program when the tool is issued. Reading the session's current
+  // signal at call time would let a stale callback borrow a new reply's signal.
+  const lifetime = session.turnSignal
+  const stopped: ToolOutput = { text: 'Stopped. This call was cancelled. Do not restart it.', isError: true }
+  return {
+    ...tool,
+    run: async (args, signal) => {
+      // A race alone cannot prevent tool.run from starting its work.
+      if (lifetime.aborted || signal?.aborted || session.stoppingTurn) return stopped
+      const both = signal ? AbortSignal.any([signal, lifetime]) : lifetime
+      let off = (): void => {}
+      const cancelled = new Promise<ToolOutput>((resolve) => {
+        const done = (): void => resolve(stopped)
+        both.addEventListener('abort', done, { once: true })
+        off = () => both.removeEventListener('abort', done)
+      })
+      try {
+        return await Promise.race([tool.run(args, both), cancelled])
+      } finally {
+        off()
+      }
+    },
+  }
+}
 /** How far down the team goes: the lead, the agents it works with, and their sub-agents. */
 /** Words that mean "everyone" as the receiver of a note. */
 const EVERYONE = /^(all|everyone|everybody|team|the team)$/i
@@ -1868,7 +1899,8 @@ export class Hub implements SessionHost {
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime {
     const { chat, account } = session
     // The Operator runs errands on its own engine; a chat nobody is watching never gets it (the runtime refuses).
-    if (account.provider === 'operator') return new OperatorRuntime({ service: this.operator, host: session, chatId: chat.id, accountId: account.id, unattended: !!this.guard.gateFor(chat.id, account.id) })
+    const host = session.runtimeHost()
+    if (account.provider === 'operator') return new OperatorRuntime({ service: this.operator, host, chatId: chat.id, accountId: account.id, unattended: !!this.guard.gateFor(chat.id, account.id) })
     if (account.provider === 'gemini') {
       if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) throw new Error('Gemini is available in attended chats only.')
       if (!this.accounts.isReady(this.accounts.baseId(account.id))) throw new Error('Connect your Google account under Accounts before using Gemini.')
@@ -1943,7 +1975,7 @@ export class Hub implements SessionHost {
       outUntil: this.host.demo ? () => this.accounts.limitedUntil(account.id) : undefined,
       // Set only in a chat nobody is watching: the provider then runs under the guard's rules.
       guard: this.guard.gateFor(chat.id, account.id),
-      host: session,
+      host,
     }
     // The model this conversation runs on, so a later task on another model can start fresh instead (freshStart).
     this.convModel.set(session.key, options.model || 'default')
@@ -2861,7 +2893,7 @@ ${task.brief}`.slice(0, 3000)
     let text = req.text.trim()
     const attachments = req.attachments || []
     if (!text && !attachments.length) return
-    // The grace period mutes late reports from a stopped turn, never the user's next request.
+    // The quiet time after Stop all mutes late reports from the stopped work, never the person's next request.
     this.quiet.delete(chat.id)
     // A message from a Live answers control (a choice, a form, a mini app's offer) was written by an
     // agent, which a web page it read could have steered. It is never read as one of the app's
@@ -3375,8 +3407,8 @@ ${task.brief}`.slice(0, 3000)
 
   async stop(chatId: string, accountId?: string): Promise<void> {
     const targets = this.sessionsOf(chatId).filter((s) => !accountId || s.account.id === accountId)
-    const stop = Symbol()
-    if (!accountId) this.quiet.set(chatId, stop)
+    const quiet = Symbol('stop')
+    if (!accountId) this.quiet.set(chatId, quiet)
     // An unattended run is stopped for good: nothing reaches it again until the user speaks, and its open approvals are taken back.
     if (!accountId) this.guard.halt(chatId)
     // A Go crazy follow-up that was still due is not sent after Stop.
@@ -3441,16 +3473,43 @@ ${task.brief}`.slice(0, 3000)
           this.setTask(t, 'cancelled', 'Stopped by the user before it finished.')
         }
         // A whole chat was stopped: a task that takes its time to end does not report back and set the team off again.
-        else if (t.status === 'running' && !accountId) this.stoppedBy.set(`${chatId}:${t.id}`, 'you')
+        else if (t.status === 'running' && !accountId) {
+          const owner = this.sessions.get(`${chatId}:${t.to}`)
+          // Nobody's reply is on it (its agent is gone, or busy with something else): nothing would ever end it, so it ends here.
+          if (!owner || owner.currentTaskId !== t.id) this.setTask(t, 'cancelled', 'Stopped by the user before it finished.')
+          else this.stoppedBy.set(`${chatId}:${t.id}`, 'you')
+        }
       }
+      for (const s of targets) this.quietWaiting(s)
       for (const s of targets) this.hands.release(s)
       await Promise.all(targets.map((s) => s.stop()))
     } finally {
-      // Turn-end events for interrupted turns arrive asynchronously.
+      // Late reports from the stopped work stay muted a little longer; a later Stop all keeps its own time.
       if (!accountId) setTimeout(() => {
-        if (this.quiet.get(chatId) === stop) this.quiet.delete(chatId)
+        if (this.quiet.get(chatId) === quiet) this.quiet.delete(chatId)
       }, 4000)
     }
+  }
+
+  /** A fresh program gets a new address. The previous one loses access to the team's tools. */
+  letGo(session: AgentSession): void {
+    this.toolServer.unregister(session.key)
+  }
+
+  /** Keep held notes for the next turn and mark the person's held messages as unsent. */
+  private quietWaiting(s: AgentSession): void {
+    clearTimeout(this.waitTimers.get(s.key))
+    this.waitTimers.delete(s.key)
+    const list = this.waiting.get(s.key)
+    if (!list?.length) return
+    const keep = list.filter((w) => !w.user)
+    for (const w of list) if (w.user) for (const id of w.itemIds) {
+      const row = s.items.find((i) => i.id === id)
+      if (row?.kind === 'user' && !row.withdrawn) s.patch(id, { queued: false, unsent: true })
+    }
+    if (keep.length) this.waiting.set(s.key, keep)
+    else this.waiting.delete(s.key)
+    s.flush()
   }
 
   // ----- picking up after the app closed in the middle of work -----
@@ -6079,7 +6138,8 @@ ${task.brief}`.slice(0, 3000)
     }
     tools.push(...this.rooms.tools(session.chat, session.account))
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
-    return this.guard.wrap(session.chat.id, session.account.id, session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools)
+    const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
+    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => stoppable(session, tool))
   }
 
   // ----- screens the person is watching -----

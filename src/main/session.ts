@@ -81,6 +81,9 @@ const specKey = (r?: RunSpec): string => (r?.review ? 'review|' : '') + `${r?.mo
  */
 export const STOP_GRACE_MS = 150
 
+/** What a program says only while a turn is under way. Outside one it is late, and is not shown. */
+const LIVE_EVENTS = new Set<RuntimeEvent['type']>(['progress', 'status', 'steered', 'text-start', 'text-delta', 'text-end', 'thinking-start', 'thinking-delta', 'thinking-end', 'tool-start', 'tool-input', 'tool-end', 'tool-heartbeat', 'image'])
+
 export type TurnEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
 
 export interface SessionHost {
@@ -90,6 +93,8 @@ export interface SessionHost {
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): void
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
+  /** A stopped turn's program was let go: whatever address it was given for the team's tools stops answering. */
+  letGo?(session: AgentSession): void
   onSessionId(session: AgentSession, id: string): void
   onUsage(accountId: string, usage: Extract<RuntimeEvent, { type: 'usage' }>['usage']): void
   /** A one-click way out of a failed turn, when there is one. */
@@ -191,6 +196,14 @@ export class AgentSession implements RuntimeHost {
   private stopping: Pending | null = null
   get stoppingTurn(): boolean { return !!this.stopping }
   private stoppingDone?: () => void
+  /**
+   * Set when a turn was stopped (by the person or the app) and ended; cleared when the next turn starts.
+   * Until then the stopped program gets no tool run, no question put to the person and no say in what
+   * the window shows (src/shared/runaway.ts is for loops; this is for Stop).
+   */
+  private afterStop = false
+  /** Aborted when the turn under way is stopped: what its tools are waiting on lets go at once. */
+  private turnAbort = new AbortController()
   private preparing: Pending | null = null
   private priorProject?: { root: string; hint: string }
   /** This turn's tool calls, watched for a loop (src/shared/runaway.ts). */
@@ -519,6 +532,7 @@ export class AgentSession implements RuntimeHost {
       this.patch(id, { queued: false })
     }
     this.current = next
+    this.afterStop = false
     this.loops.reset(this.host.taskLimits?.())
     this.haltWhy = null
     if (this.idleTimer) clearTimeout(this.idleTimer)
@@ -609,6 +623,35 @@ export class AgentSession implements RuntimeHost {
     return !this.ended && !this.preparing && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
   }
 
+  /**
+   * The work here was stopped and nothing new has started: what its program still asks for (a team tool,
+   * a question, an OK) is refused rather than run or put to the person.
+   */
+  get refusesWork(): boolean {
+    return this.ended || this.afterStop || (!!this.stopping && this.stopping === this.current)
+  }
+
+  /** Shared by a program's replies until Stop. A replacement program gets a new signal. */
+  get turnSignal(): AbortSignal {
+    return this.turnAbort.signal
+  }
+
+  /** Stop disconnects the old provider even if its SDK already queued a callback.
+   * While stopping, accept its final reply so the session can settle immediately. */
+  runtimeHost(): RuntimeHost {
+    const lifetime = this.turnSignal
+    return {
+      emit: ev => {
+        if (lifetime !== this.turnSignal || (lifetime.aborted && !this.stoppingTurn)) return
+        this.emit(ev)
+      },
+      askPermission: ask => lifetime.aborted
+        ? Promise.resolve({ decision: 'deny', note: 'This work was stopped.' })
+        : this.askPermission(ask),
+      askQuestion: (questions, signal) => lifetime.aborted ? Promise.resolve(null) : this.askQuestion(questions, signal),
+    }
+  }
+
   /** The model the turn under way runs on, as far as the app knows. */
   get runningModel(): string | undefined {
     return this.current?.run?.model || this.state.model || this.account.model || undefined
@@ -673,6 +716,7 @@ export class AgentSession implements RuntimeHost {
     const cur = this.current
     if (!cur) return
     this.stopping = cur
+    this.turnAbort.abort()
     if (this.preparing) {
       this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
       return
@@ -855,6 +899,7 @@ export class AgentSession implements RuntimeHost {
   end(): void {
     if (this.ended) return
     this.ended = true
+    this.turnAbort.abort()
     const queue = this.queue
     this.queue = []
     for (const id of [...this.openAsks.keys()]) this.host.dropAsk(id)
@@ -873,6 +918,9 @@ export class AgentSession implements RuntimeHost {
   // ----- RuntimeHost -----
 
   emit(ev: RuntimeEvent): void {
+    // Activity with no turn under way is from a program that already ended (or was stopped): it is not
+    // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
+    if (!this.current && LIVE_EVENTS.has(ev.type)) return
     switch (ev.type) {
       case 'tool-heartbeat': {
         const tool = this.liveTools.get(ev.id)
@@ -1021,8 +1069,10 @@ export class AgentSession implements RuntimeHost {
 
       case 'turn-end': {
         if (!this.current) return
+        const stopped = !!this.stopping && this.stopping === this.current
         this.stoppingDone?.()
         this.stopping = null
+        if (stopped) this.afterStop = true
         this.preparing = null
         if (ev.status !== 'done' && this.current?.project) this.priorProject = undefined
         this.flushDeltas()
@@ -1080,6 +1130,17 @@ export class AgentSession implements RuntimeHost {
           error: failed ? this.explain(ev) : undefined,
         })
         this.idleSince = Date.now()
+        // A stopped program is let go: the next turn starts a fresh one on the same conversation, so nothing
+        // the stopped one says later can reach it.
+        if (stopped) {
+          const runtime = this.runtime
+          this.runtime = null
+          try { runtime?.dispose() } catch { /* the provider may already have exited */ }
+          this.host.letGo?.(this)
+          // Old callbacks keep their aborted signal. A new tool set can be built even
+          // before the next message starts, as soon as the old address is gone.
+          if (!this.ended) this.turnAbort = new AbortController()
+        }
         if (pending) this.host.onTurnEnd(this, pending, ev)
         if (this.stale) this.recycle()
         if (this.idleTimer) clearTimeout(this.idleTimer)
@@ -1178,7 +1239,7 @@ export class AgentSession implements RuntimeHost {
 
   /** Never goes through Full access, remembered decisions, phone buttons or model tools. */
   reviewSocial(request: SocialReview, signal: AbortSignal): ReturnType<SocialHost['review']> {
-    if (signal.aborted || !this.current) return Promise.resolve({ approved: false, mark() {} })
+    if (signal.aborted || !this.current || this.refusesWork) return Promise.resolve({ approved: false, mark() {} })
     const requestId = uid('social')
     const itemId = uid('q')
     const expiresAt = Date.now() + SOCIAL_DEADLINE
@@ -1215,6 +1276,7 @@ export class AgentSession implements RuntimeHost {
   }
 
   askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }> {
+    if (this.refusesWork) return Promise.resolve({ decision: 'deny', note: 'The person stopped this work.' })
     // Full access: nothing waits for the person. The step is decided now and logged instead.
     const auto = this.chat.permission === 'full' ? this.host.decideForYou?.(this, ask) : null
     if (auto) return auto
@@ -1258,6 +1320,7 @@ export class AgentSession implements RuntimeHost {
    * and waits until they say they have, or skip it. Resolves true when they signed in.
    */
   askSignIn(site: string, url: string, why: string): Promise<boolean> {
+    if (this.refusesWork) return Promise.resolve(false)
     const requestId = uid('p')
     const itemId = uid('q')
     this.add({ id: itemId, kind: 'signin', ts: Date.now(), requestId, site, url, why: why || undefined, status: 'pending' })
@@ -1282,6 +1345,7 @@ export class AgentSession implements RuntimeHost {
   }
 
   askQuestion(questions: QuestionSpec[], signal: AbortSignal): Promise<Record<string, string> | null> {
+    if (this.refusesWork) return Promise.resolve(null)
     const requestId = uid('p')
     const itemId = uid('q')
     this.add({ id: itemId, kind: 'question', ts: Date.now(), requestId, questions, status: 'pending' })

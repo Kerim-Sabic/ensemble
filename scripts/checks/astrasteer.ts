@@ -83,6 +83,7 @@ class Fake implements AgentRuntime {
   disposed = false
   acceptSteer = true
   silentStop = false
+  hangInterrupt = false
   constructor(public s: AgentSession, public run?: RunSpec) { Fake.all.push(this) }
   private say(ev: RuntimeEvent): void { if (!this.disposed) this.s.emit(ev) }
   send(input: TurnInput): void {
@@ -95,7 +96,10 @@ class Fake implements AgentRuntime {
     this.steered.push(input)
     return true
   }
-  async interrupt(): Promise<void> { if (!this.silentStop) this.say({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 1 }) }
+  async interrupt(): Promise<void> {
+    if (this.hangInterrupt) return new Promise<void>(() => {})
+    if (!this.silentStop) this.say({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 1 })
+  }
   async setPermission(): Promise<void> {}
   finish(): void { this.say({ type: 'turn-end', status: 'done', resultText: 'ok', durationMs: 1 }) }
   dispose(): void { this.disposed = true }
@@ -332,12 +336,24 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     await c.until('a reply runs', () => s.busy)
     const quiet = live()
     quiet.silentStop = true
-    quiet.interrupt = () => new Promise<void>(() => {})
     const t0 = Date.now()
-    const returned = await Promise.race([hub.stop(chat.id).then(() => true), pause(1200).then(() => false)])
-    check('Stop all returns even when the provider never acknowledges cancellation', returned)
+    await hub.stop(chat.id, a.id)
     await c.until('the stopped reply settles', () => !s.busy, 2000)
     check('a silent stop settles within the grace', Date.now() - t0 < STOP_GRACE_MS + 400 && quiet.disposed)
+    // The stop call itself never returns: Stop still returns, and the turn still settles, within the grace.
+    hub.send({ chatId: chat.id, to: a.id, text: 'Hang the stop call' })
+    await c.until('a reply runs', () => s.busy)
+    const hung = live()
+    hung.hangInterrupt = true
+    const t1 = Date.now()
+    await Promise.race([hub.stop(chat.id, a.id), pause(2000)])
+    check('Stop returns even when the stop call hangs', Date.now() - t1 < STOP_GRACE_MS + 400 && !s.busy && hung.disposed, `${Date.now() - t1} ms, busy ${s.busy}`)
+    // The same through Stop all (7.0.5): the provider never acknowledges, and Stop all still returns.
+    hub.send({ chatId: chat.id, to: a.id, text: 'Hang it again' })
+    await c.until('a reply runs', () => s.busy)
+    live().interrupt = () => new Promise<void>(() => {})
+    const returned = await Promise.race([hub.stop(chat.id).then(() => true), pause(1200).then(() => false)])
+    check('Stop all returns even when the provider never acknowledges cancellation', returned && !s.busy)
     const turns = s.items.filter((i) => i.kind === 'turn').length
     s.emit({ type: 'turn-end', status: 'done', resultText: 'late', durationMs: 1 })
     same('a late end from nowhere adds nothing', s.items.filter((i) => i.kind === 'turn').length, turns)

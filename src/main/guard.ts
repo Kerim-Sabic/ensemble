@@ -488,10 +488,12 @@ export class Guard implements UnattendedGate {
     if (!this.unattended(this.host.chat(chatId))) return tools
     return tools.map((t) => ({
       ...t,
-      run: async (args: Record<string, unknown>): Promise<string | ToolOutput> => {
+      run: async (args: Record<string, unknown>, signal?: AbortSignal): Promise<string | ToolOutput> => {
+        if (signal?.aborted) return { text: 'Stopped before the tool check.', isError: true }
         const r = await this.check(chatId, agentId, `mcp__team__${t.name}`, args)
         if (!r.allow) return { text: r.message || 'Not allowed in a run nobody is watching.', isError: true }
-        return t.run(args)
+        if (signal?.aborted) return { text: 'Stopped during the tool check.', isError: true }
+        return t.run(args, signal)
       },
     }))
   }

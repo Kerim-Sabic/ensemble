@@ -97,6 +97,7 @@ import brave from './brave'
 import yourbrowser from './yourbrowser'
 import youtubewatch from './youtubewatch'
 import astrasteer from './astrasteer'
+import stopall from './stopall'
 import browser652 from './browser652'
 
 export const CHECKS: [string, Checks][] = [
@@ -199,4 +200,5 @@ export const CHECKS: [string, Checks][] = [
   ['your own browser: what agents are offered, what the person is asked, tabs and results', yourbrowser],
   ['watching YouTube links: watch_video, what the agent is told, what stays the same', youtubewatch],
   ['a busy Astra takes a message: steering approved clips, Send now, Stop, stuck runs, native video bounds', astrasteer],
+  ['Stop all ends the work in a chat and every working indicator, whatever the programs do', stopall],
 ]

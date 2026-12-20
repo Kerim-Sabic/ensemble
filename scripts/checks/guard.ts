@@ -394,6 +394,18 @@ export default async function checks(c: Ctx): Promise<void> {
     const b3 = make(path.join(tmp, 'run2'))
     check('guard stop: a restart does not undo the stop', b3.g.halted('watch'))
     b3.g.userSpoke('watch')
+    let started = 0
+    const inFlight = b3.g.wrap('watch', 'lead', [{ name: 'roster', description: '', schema: {}, run: async () => {
+      started++
+      return 'ran'
+    } }])[0]
+    const controller = new AbortController()
+    const pending = inFlight.run({}, controller.signal)
+    controller.abort()
+    await pending
+    check('a tool cancelled during an unattended check never starts', started === 0)
+    const beforeFresh = started
+    check('a fresh tool still works after cancellation', await inFlight.run({}) === 'ran' && started === beforeFresh + 1)
     check('guard stop: the user speaking does', !b3.g.halted('watch') && (await b3.g.check('watch', 'lead', 'Read', { file_path: 'a.ts' })).allow)
     check('guard run: every decision is in the trace', a.trace.some((r) => r.v === 'asked' && r.approval === first.requestId) && a.trace.some((r) => r.v === 'allowed' && r.approval === first.requestId) && a.trace.some((r) => r.v === 'denied' && r.c === 'shell') && a.trace.some((r) => r.v === 'marked' && r.c === 'untrusted') && a.trace.some((r) => r.v === 'expired'))
     b3.g.dispose()
