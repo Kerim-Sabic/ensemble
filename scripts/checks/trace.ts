@@ -68,6 +68,18 @@ export default async function (c: Ctx): Promise<void> {
 
   // ----- what a check run really showed: no pass that could not have failed -----
   same('a run\'s exit is its own, hidden by a pipe, or masked', [exitOf('pnpm test'), exitOf('cd web && pnpm test'), exitOf('pnpm test 2>&1 | tail -20'), exitOf('pnpm test | Select-Object -Last 20'), exitOf('set -o pipefail; pnpm test | tee out.log'), exitOf('pnpm test || true'), exitOf('npx vitest run; echo done'), exitOf('pnpm test && echo ok')], ['direct', 'direct', 'piped', 'piped', 'direct', 'masked', 'masked', 'direct'])
+  same('only an enabled pipefail setting in the same shell counts', [
+    'set -euo pipefail; pnpm test | tee result', 'set +o pipefail; pnpm test | tee result',
+    'set -o pipefail; set +o pipefail; pnpm test | tee result', 'pnpm test | tee pipefail.txt',
+    'echo "set -o pipefail"; pnpm test | tee result', 'set -o pipefail; bash -c "pnpm test | tail"',
+  ].map(exitOf), ['direct', 'piped', 'piped', 'piped', 'piped', 'piped'])
+  same('optional commands need evidence they ran', [
+    runVerdict('true || pnpm test', true), runVerdict('test -f marker || pytest -q', true),
+    runVerdict('npm run test --if-present', true), runVerdict('pnpm --if-present test', true, '3 passed'),
+    runVerdict('pnpm --filter missing test', true, runSummary('No projects matched the filters in "app"')),
+    runVerdict('pnpm install && pnpm test || echo "4 passed"', true, '4 passed'),
+    runVerdict('npm test --if-present', true, '3 failed'),
+  ].map(v => v.state), ['unknown', 'unknown', 'unknown', 'passed', 'unknown', 'unknown', 'failed'])
   same('verdicts: a real pass, a real failure, and the false passes', [
     runVerdict('pnpm test', true, 'Tests  14 passed (14)').state,
     runVerdict('pnpm test', false, '2 failed').state,

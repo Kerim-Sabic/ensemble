@@ -188,6 +188,9 @@ interface Piece { text: string; start: number; end: number; sep: string }
 /** The check a command line runs: which kind, the command that runs it, and where that command ends. */
 interface RunPart {
   what: string
+  /** A successful outer command can skip an optional script or a fallback entirely. */
+  optional: boolean
+  pipefail: boolean
   /** The command that runs the check, as written. */
   text: string
   /** The running program and its words, wrappers peeled off ("vitest run src/a.test.ts"). */
@@ -293,7 +296,7 @@ function pastFlags(ws: Word[], k: number, valued: Set<string> = new Set()): numb
   return k
 }
 
-interface Found { cands: string[]; text: string; core: string; start: number; end: number; background: boolean }
+interface Found { cands: string[]; text: string; core: string; start: number; end: number; background: boolean; fallback?: boolean; pipefail?: boolean }
 
 /** What one command really runs, with its wrappers peeled off. Several when it hands a whole line to another shell. */
 function runsOf(piece: Piece, line: string, depth: number): Found[] {
@@ -407,7 +410,20 @@ function runsOf(piece: Piece, line: string, depth: number): Found[] {
 }
 
 function findRuns(line: string, offset: number, depth: number): Found[] {
-  return piecesOf(line, offset).flatMap((p) => runsOf(p, line, depth))
+  let fallback = false
+  let pipefail = false
+  return piecesOf(line, offset).flatMap((p) => {
+    const option = /^\s*set\s+([-+])[a-z]*o\s+pipefail\s*$/.exec(p.text)
+    if (option && !fallback) pipefail = option[1] === '-'
+    const found = runsOf(p, line, depth)
+    for (const f of found) {
+      if (fallback) f.fallback = true
+      // Only a setting in the same shell changes the exit status of its pipelines.
+      if (pipefail && f.start === p.start) f.pipefail = true
+    }
+    if (p.sep !== '|' && p.sep !== '|&') fallback = p.sep === '||'
+    return found
+  })
 }
 
 /** Listing, describing or planning the checks instead of running them. */
@@ -439,7 +455,9 @@ function runPart(command: string): RunPart | null {
   }
   if (best < 0) return null
   const f = found[best]
-  return { what: kinds[best] as string, text: f.text, core: f.core, end: found[first].end, background: f.background }
+  const optional = !!f.fallback || /(?:^|\s)--if-present(?:=true)?(?=\s|$)/i.test(f.text)
+  return { what: kinds[best] as string, text: f.text, core: f.core, end: found[first].end,
+    background: f.background, optional, pipefail: !!found[first].pipefail }
 }
 
 /**
@@ -516,6 +534,7 @@ const failLine = (l: string): boolean => FAILS.test(l) && !PASS_MARK.test(l)
  * skipped or pending. A mixed total ("2 skipped, 7 passed") is not one.
  */
 function noneLine(l: string): boolean {
+  if (/^No projects matched the filters?\b/i.test(l)) return true
   if (NO_TESTS.test(l) || /^0 passing\b/.test(l) || /^# pass 0$/.test(l) || /(^|[\s/])0 selected\b/.test(l)) return true
   const counted = /\b[1-9]\d*\s+(passed|failed|errors?|xfailed|xpassed)\b/i.test(l)
   if (/^(Tests?|Test Files|Test Suites):?\s/.test(l) && /\b[1-9]\d*\s+(skipped|todo|pending)\b/.test(l) && !counted) return true
@@ -524,22 +543,21 @@ function noneLine(l: string): boolean {
 /** A result line that says nothing was tested. */
 const noTests = (l: string): boolean => noneLine(l) || NO_FILES.test(l)
 
-/** Where the check itself sits in a command: the end of the first command that runs one. */
-function runnerEnd(command: string): number {
-  return runPart(command)?.end ?? -1
-}
-
 /**
  * Whether a run's exit code is its own. 'piped': its output went through `| tail` and the like, so
  * the exit is the last program's (unless pipefail is on). 'masked': `|| true`, `|| echo`, or a later
  * command after `;` decides the exit, so a failure would not show.
  */
 export function exitOf(command: string): 'direct' | 'piped' | 'masked' {
-  const end = runnerEnd(command)
+  return commandExit(command, runPart(command))
+}
+
+function commandExit(command: string, part: RunPart | null): 'direct' | 'piped' | 'masked' {
+  const end = part?.end ?? -1
   const rest = (end < 0 ? command : command.slice(end)).replace(/\d?>&\d|\d?>\s*\S+/g, ' ')
-  if (/\|\|/.test(rest)) return 'masked'
-  if (/(^|[^|])\|(?!\|)/.test(rest)) return /pipefail/i.test(command) ? 'direct' : 'piped'
+  if (part?.optional || /\|\|/.test(rest)) return 'masked'
   if (/;\s*\S|\n\s*\S|(^|[^&])&(?!&)\s*\S/.test(rest)) return 'masked'
+  if (/(^|[^|])\|(?!\|)/.test(rest)) return part?.pipefail ? 'direct' : 'piped'
   return 'direct'
 }
 
@@ -556,7 +574,7 @@ export function runVerdict(command: string, ok: boolean, summary?: string): { st
   const none = noTests(s)
   // Started in the background: the command came back before the run did. A failure seen is still one.
   if (part?.background) return fails ? { state: 'failed', why: `The output says "${s}".` } : { state: 'unknown', why: 'It was started in the background, so its result was not waited for.' }
-  const exit = exitOf(command)
+  const exit = commandExit(command, part)
   if (exit === 'direct') {
     if (!ok && !none) return { state: 'failed' }
     if (fails) return { state: 'failed', why: `The output says "${s}", although the command ended without an error.` }
@@ -566,6 +584,10 @@ export function runVerdict(command: string, ok: boolean, summary?: string): { st
   if (fails) return { state: 'failed', why: `The output says "${s}".` }
   if (none) return { state: 'unknown', why: `No tests ran ("${s}").` }
   if (!ok) return { state: 'failed' }
+  if (part?.optional && !PASSES.test(s)) return { state: 'unknown', why: 'The command could have skipped this check. No pass count was recorded.' }
+  if (exit === 'masked' && /(?:\|\||[;\n])\s*(?:echo|printf|write-(?:host|output))\b/i.test(command.slice(part?.end ?? 0))) {
+    return { state: 'unknown', why: 'A later command could have printed the result and hidden a failure.' }
+  }
   if (PASSES.test(s)) return { state: 'passed', why: `Read from its output ("${s}"): its exit code was not its own.` }
   return { state: 'unknown', why: exit === 'piped' ? 'Its output went through a pipe, so the exit code was not its own, and no count of passes was seen.' : 'The command would have ended without an error even if it failed ("|| …", or a later command decides the exit).' }
 }
