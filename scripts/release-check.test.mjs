@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeLatest, assertRelease, checkLocal, checkRemote, installersOf, parseFeed, parseSums, plan, readDist, requiredAssets, tagOf, uploads } from './release-check.mjs'
+import { makeLatest, assertRelease, checkLocal, checkRemote, installersOf, parseFeed, parseSums, plan, readDist, releaseNotes, requiredAssets, tagOf, uploads } from './release-check.mjs'
 import { mergeMacFeeds } from './mac-feed.mjs'
 import { signRelease } from './update-sign.mjs'
 
@@ -193,6 +193,15 @@ test('tags: a version gives its tag and title; a prerelease is never made latest
   assert.throws(() => tagOf('5.6'), /not a version/)
 })
 
+test('the desktop update link leads to notes for this exact version', () => {
+  const log = ['# Changelog', '## 8.0.10', 'Another release', '## 8.0.1 (2026-12-20)', '',
+    '- Try **Work**', '', '### More', 'The guide', '## 8.0.1-beta.1', 'Preview'].join('\r\n')
+  assert.equal(releaseNotes(log, 'v8.0.1'), '## What’s new\n\n- Try **Work**\n\n### More\nThe guide')
+  assert.equal(releaseNotes(log, 'v8.0.1-beta.1'), '## What’s new\n\nPreview')
+  assert.equal(releaseNotes(log, 'v8.0.0'), '')
+  assert.throws(() => releaseNotes(log, 'v8.*'), /not a version/)
+})
+
 test('the feed reader reads the shape electron-builder writes, signatures included', () => {
   const f = parseFeed(`version: ${V}\nfiles:\n  - url: a.zip\n    sha512: AAA=\n    size: 12\n  - url: b.dmg\n    sha512: BBB=\n    size: 34\npath: a.zip\nsha512: AAA=\nreleaseDate: '2026-12-12T00:00:00.000Z'\nensembleSignatures:\n  'a.zip': 'c2ln'\n  'b.dmg': 'c2ln'\n`)
   assert.equal(f.version, V)
@@ -260,6 +269,8 @@ test('the workflow stages a draft, checks it, and publishes only a complete rele
   assert.ok(!/gh release (create|upload)/.test(pub), 'no shortcut that publishes or uploads outside the draft')
   const create = pub.slice(pub.indexOf('-X POST "repos/$GITHUB_REPOSITORY/releases"'), pub.indexOf('--jq .id'))
   assert.ok(create.length > 0 && /-F draft=true/.test(create) && !/draft=false/.test(create), 'the release is created as a draft')
+  assert.ok(pub.includes('release-check.mjs notes "$TAG" CHANGELOG.md') && create.includes('-f body="$notes"'),
+    'only the selected section is sent as a raw field on creation')
   assert.equal((pub.match(/-F draft=false/g) || []).length, 1, 'exactly one step makes it public')
   const order = ['release-check.mjs local dist', 'release-check.mjs plan', 'release-check.mjs uploads', 'release-check.mjs remote dist release.json', '-F draft=false']
   let at = -1

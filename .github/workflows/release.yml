@@ -302,9 +302,10 @@ jobs:
           retry gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | {id, tag_name, draft}' | jq -s . > releases.json
           plan=$(node scripts/release-check.mjs plan releases.json "$TAG")
           if [ "$plan" = "create" ]; then
+            notes=$(node scripts/release-check.mjs notes "$TAG" CHANGELOG.md)
             # Not retried: a retry after a lost answer could make a second draft (the next run would then stop and say so).
             id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
-              -f name="$TITLE" -F draft=true -F prerelease="$PRERELEASE" -F generate_release_notes=true --jq .id)
+              -f name="$TITLE" -f body="$notes" -F draft=true -F prerelease="$PRERELEASE" -F generate_release_notes=true --jq .id)
             echo "Created draft release $id for $TAG."
           else
             id=${plan#reuse }

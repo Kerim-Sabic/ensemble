@@ -42,6 +42,16 @@ export function tagOf(version) {
   return { tag: `v${version}`, prerelease: !!m[4], title: `Ensemble ${version}` }
 }
 
+// "What's new" in the desktop updater opens the GitHub release. Only include
+// the section for the exact tag, keeping the previous generated notes as fallback.
+export function releaseNotes(text, tag) {
+  if (tagOf(tag.slice(1)).tag !== tag) throw new Error('Unexpected release tag')
+  const sections = text.replaceAll('\r\n', '\n').split(/^##[ \t]+/m).slice(1)
+  const current = sections.find(s => s.split(/[ \t\n]/, 1)[0] === tag.slice(1))
+  const body = current?.split('\n').slice(1).join('\n').trim()
+  return body && body.length < 30000 ? '## What’s new\n\n' + body : ''
+}
+
 // Publishing a maintenance fix on an older branch must not move stable users backwards.
 export function makeLatest(releases, tag) {
   const version = tag.slice(1)
@@ -313,11 +323,13 @@ if (isMain) {
         fail(problems)
       }
       console.log(`GitHub holds all ${files.size} files of ${release.tag_name || 'the release'}, each the same size and sha256.`)
+    } else if (mode === 'notes') {
+      process.stdout.write(releaseNotes(fs.readFileSync(b, 'utf8'), a))
     } else if (mode === 'tag') {
       const t = tagOf(a)
       console.log(`tag=${t.tag}\nprerelease=${t.prerelease}\ntitle=${t.title}`)
     } else {
-      fail(['Usage: node scripts/release-check.mjs local|plan|uploads|remote|latest|tag …'])
+      fail(['Usage: node scripts/release-check.mjs local|plan|uploads|remote|latest|tag|notes …'])
     }
   } catch (e) {
     fail([e.message])

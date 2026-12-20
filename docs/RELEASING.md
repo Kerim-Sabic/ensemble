@@ -4,7 +4,9 @@ How a release is built, what signs and checks what, and the one-time setup that 
 
 ## To release
 
-Bump `version` in `package.json`, commit, and push a tag:
+Bump `version` in `package.json` and add a matching section to `CHANGELOG.md` under a heading like `## 8.0.0 (2026-12-20)`. The updater links to the GitHub release. Its draft starts with the matching section above GitHub’s generated notes. Use absolute links so they work outside the repository. An unmatched version gets just the generated notes. Reusing a draft preserves any edits to its notes.
+
+Commit the release and push a tag.
 
 ```bash
 git tag vX.Y.Z && git push origin vX.Y.Z
