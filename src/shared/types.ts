@@ -706,7 +706,13 @@ export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' 
 
 export interface Task {
   /** An idempotency key digest and a per-dispatch generation. Never an account credential. */
-  handoff?: { key?: string; signature: string; attempt: number }
+  handoff?: {
+    key?: string
+    signature: string
+    attempt: number
+    /** A result on disk whose chat row may still be in transit. Never a request to run the model again. */
+    pendingReport?: string
+  }
   id: string
   chatId: string
   /** Which assignment this work belongs to, if delegated from a running task. */

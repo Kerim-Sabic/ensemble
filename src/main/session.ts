@@ -380,6 +380,14 @@ export class AgentSession implements RuntimeHost {
     this.saver.flushSync()
   }
 
+  /** Clear a durable delivery only once this particular row was actually saved. */
+  afterSaved(id: string, acknowledge: () => void): void {
+    if (!this.items.some(item => item.id === id)) return
+    this.saver.afterSave(() => {
+      if (this.items.some(item => item.id === id)) acknowledge()
+    })
+  }
+
   get key(): string {
     return `${this.chat.id}:${this.account.id}`
   }

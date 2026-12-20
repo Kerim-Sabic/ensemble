@@ -88,8 +88,9 @@ const tempsOf = (file: string): { path: string; pid: number }[] => {
     const dir = path.dirname(file)
     const base = `${path.basename(file)}.`
     return fs
-      .readdirSync(dir)
-      .filter((f) => f.startsWith(base) && f.endsWith('.tmp'))
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((f) => f.isFile() && f.name.startsWith(base) && f.name.endsWith('.tmp'))
+      .map((f) => f.name)
       .map((f) => ({ path: path.join(dir, f), pid: Number(TEMP.exec(f)?.[1] || 0) }))
   } catch {
     return []
@@ -101,7 +102,9 @@ export function sweepTemps(dir: string, again = false): void {
   if (swept.has(dir) && !again) return
   swept.add(dir)
   try {
-    for (const f of fs.readdirSync(dir)) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      const f = entry.name
       const pid = Number(TEMP.exec(f)?.[1] || 0)
       if (!pid || alive(pid)) continue
       const p = path.join(dir, f)
@@ -167,7 +170,9 @@ export function readJson<T>(file: string, fallback: T): T {
     spare[0] ||
     null
   const tidy = (): void => {
-    for (const t of temps) if (t.pid && !alive(t.pid)) fs.rmSync(t.path, { force: true })
+    for (const t of temps) if (t.pid && !alive(t.pid)) {
+      try { fs.rmSync(t.path, { force: true }) } catch { /* a held temp must never prevent recovery */ }
+    }
   }
   if (!pick) {
     tidy()
@@ -341,6 +346,20 @@ export function writeJson(file: string, data: unknown): boolean {
  * and a `.pending` copy instead of an in-place write when the swap keeps failing.
  */
 export class Saver {
+  // Acknowledgements belong to a particular snapshot. A previous async write
+  // finishing late must never clear a newer assignment's pending delivery.
+  private receipts = new Set<() => void>()
+
+  afterSave(receipt: () => void): void {
+    this.receipts.add(receipt)
+    this.touch()
+  }
+
+  private committed(batch: (() => void)[]): void {
+    for (const notify of batch) if (this.receipts.delete(notify)) {
+      try { notify() } catch (err) { console.error('[save receipt]', (err as Error).message) }
+    }
+  }
   // A disposed writer may still be removing its temp file as the same
   // transcript is reopened in this process. Never reuse that writer's path.
   private static serial = 0
@@ -434,6 +453,7 @@ export class Saver {
     this.writing = true
     this.last = Date.now()
     const epoch = this.epoch
+    const receipts = [...this.receipts]
     const tmp = `${this.file}.${process.pid}.a${this.writer}.tmp`
     try {
       const json = JSON.stringify(this.get())
@@ -456,6 +476,7 @@ export class Saver {
           if (epoch !== this.epoch) return
           remember(this.file)
           fs.rmSync(this.file + '.pending', { force: true })
+          this.committed(receipts)
           break
         } catch (e) {
           if (epoch !== this.epoch) return
@@ -498,7 +519,9 @@ export class Saver {
     this.epoch++
     this.urgent = false
     this.soonMs = 0
+    const receipts = [...this.receipts]
     if (!writeJson(this.file, this.get())) this.dirty = true
+    else this.committed(receipts)
   }
 }
 
