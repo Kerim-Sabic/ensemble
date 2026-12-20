@@ -110,7 +110,11 @@ function prose(body: string, urls: boolean): string {
   }})
   result.push(body.slice(start))
   const visible = result.join('')
-  return visible.includes('%%') ? visible.replace(/(?<!\\)%%[\s\S]*?(?<!\\)%%/g, s => s.replace(/[^\n]/g, ' ')) : visible
+  // A heading can interrupt a Markdown paragraph inside an inline HTML
+  // comment. Treat its explicit boundaries as private even across blocks.
+  // Code ranges are already gone, so example delimiters cannot hide prose.
+  if (!visible.includes('%%') && !visible.includes('<!--')) return visible
+  return visible.replace(/(?<!\\)(?:%%[\s\S]*?(?<!\\)%%|<!--[\s\S]*?(?:-->|$))/g, s => s.replace(/[^\n]/g, ' '))
 }
 
 export function studyAddresses(raw: string): string[] {
