@@ -25,12 +25,24 @@ const NO_LISTS: Item[][] = []
 const hiddenKey = (chatId: string): string => `ensemble.work.hidden.${chatId}`
 const signature = (w: WorkState): string => `${w.request?.itemId}|${w.gaps.map((g) => g.kind + g.text).join(',')}`
 
+/** While anyone works the bar is not shown (the run bar has that place): nothing is worked out or read. */
+const AT_WORK: WorkState = { show: false, tone: 'running', headline: 'Under way', laterRequest: false, readOnly: false, since: [], who: [], checks: [], reviews: [], changed: [], gaps: [], next: [], partial: false, reading: false }
+
 function useWorkState(chatId: string): { state: WorkState; ev: Evidence | null } {
+  // Who is at work, as one string, so streaming text does not redraw this. While anyone works, the transcripts are
+  // not even subscribed to: a token stream costs this bar nothing, and no record is read until the work stops.
+  const agentSig = useStore((s) => {
+    let out = ''
+    for (const st of Object.values(s.agents)) if (st.chatId === chatId) out += `${st.accountId}:${isBusy(st) ? 'busy' : st.phase};`
+    return out
+  })
+  const busy = agentSig.includes(':busy;')
   const lead = useStore((s) => leadOf(s, chatId))
   const leadId = lead?.id
-  const items = useStore((s) => (leadId ? s.items[agentKey(chatId, leadId)] : undefined) ?? NO_ITEMS)
+  const items = useStore((s) => (busy || !leadId ? NO_ITEMS : s.items[agentKey(chatId, leadId)] ?? NO_ITEMS))
   // The chat's other transcripts (this chat's only): a lead that took over finds the job in the one before.
   const otherIds = useStore((s) => {
+    if (busy) return ''
     const prefix = agentKey(chatId, '')
     return Object.keys(s.items).filter((k) => k.startsWith(prefix) && k !== agentKey(chatId, leadId || '')).map((k) => k.slice(prefix.length)).sort().join('|')
   })
@@ -38,31 +50,25 @@ function useWorkState(chatId: string): { state: WorkState; ev: Evidence | null }
   const tasks = useStore((s) => s.tasks[chatId] ?? NO_TASKS)
   const chat = useStore((s) => s.chats.find((c) => c.id === chatId))
   const members = useStore((s) => s.members)
-  // Who is at work and who stopped with a problem, as one string, so streaming text does not redraw this.
-  const agentSig = useStore((s) => {
-    let out = ''
-    for (const st of Object.values(s.agents)) if (st.chatId === chatId) out += `${st.accountId}:${isBusy(st) ? 'busy' : st.phase};`
-    return out
-  })
-  const busy = agentSig.includes(':busy;')
   const base = useMemo(() => {
+    if (busy) return null
     const names: Record<string, string> = {}
     for (const [id, a] of Object.entries(members)) names[id] = a.name
     const agents = agentSig.split(';').filter(Boolean).map((x) => {
       const [accountId, phase] = x.split(':')
-      return { accountId, phase: phase === 'busy' ? ('thinking' as const) : (phase as 'idle') }
+      return { accountId, phase: phase as 'idle' }
     })
     const others = otherIds ? otherIds.split('|').map((accountId, i) => ({ accountId, items: otherLists[i] ?? NO_ITEMS })) : []
-    return { cwd: chat?.cwd, names, leadId, lead: items, others, tasks, agents, goal: chat?.goal, recovery: chat?.recovery, busy }
+    return { cwd: chat?.cwd, names, leadId, lead: items, others, tasks, agents, goal: chat?.goal, recovery: chat?.recovery, busy: false }
   }, [chat?.cwd, chat?.goal, chat?.recovery, members, leadId, items, otherIds, otherLists, tasks, agentSig, busy])
   // First what was asked (no evidence needed), then the record since then.
-  const first = useMemo(() => (busy ? null : workState({ ...base, evidence: null })), [base, busy])
+  const first = useMemo(() => (base ? workState({ ...base, evidence: null }) : null), [base])
   const from = first?.request?.ts
-  const stamp = evidenceStamp({ goal: chat?.goal, tasks, records: items.length + otherLists.reduce((n, l) => n + l.length, 0) })
+  const stamp = busy ? '' : evidenceStamp({ goal: chat?.goal, tasks, records: items.length + otherLists.reduce((n, l) => n + l.length, 0) })
   const read = useEvidence(chatId, from ? { kind: 'since', from } : null, !!from && !busy, stamp)
   // A read that comes back for an earlier request (the job changed meanwhile) is not this job's record.
   const ev = read && read.from === from ? read : null
-  const state = useMemo(() => (busy || !first?.request ? workState({ ...base, evidence: null }) : workState({ ...base, evidence: ev })), [base, busy, first, ev])
+  const state = useMemo(() => (!base || !first ? AT_WORK : !first.request ? first : workState({ ...base, evidence: ev })), [base, first, ev])
   return { state, ev }
 }
 
