@@ -1,5 +1,9 @@
 import { videoContext, videoReceipt, videoModel, selectedModel, requestsTimeline, timelinePaths } from '../../src/shared/astra'
-import { timelineFacts } from '../../src/main/film-scan'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { audioTailEnd, findTool, probeTimeline, TAIL_PACKETS, TAIL_SECONDS, timelineFacts } from '../../src/main/film-scan'
 import { NativeTimeline, timelineBudget } from '../../src/main/providers/video-timeline'
 import { describeTool } from '../../src/shared/tools'
 import { allowNativeVideo, codexConfig, CodexRuntime, threadOptions } from '../../src/main/providers/codex'
@@ -30,6 +34,73 @@ export default async function astra57(c: Ctx): Promise<void> {
   check('the planner preserves the final audio tail', facts?.videoEnd === 93.267 && facts.audioEnd === 93.388 && facts.frames === 2798 && facts.fps === 30)
   check('a full review gets enough room for a 12-frame service and remains bounded', !!facts && timelineBudget(facts) >= 238 &&
     timelineBudget({ ...facts, frames: 99999999 }) === 2048 && !timelineFacts('bad input'))
+  // ---- t182: where playable sound ends, from the last audio packets, not a header that counts AAC priming ----
+  // The reported clip, as read-only ffprobe showed it (no user file here): H.264 1797 frames at 30 fps ending 59.9 s;
+  // AAC 44.1 kHz whose header says 2644866 samples (59.974286 s) but whose first packet is at -5058 (5058 skip
+  // samples) and whose last packet is pts 2638910 + 898, ending at 2639808 / 44100 = 59.85959184 s.
+  const userHeader = JSON.stringify({ format: { duration: '59.974286' }, streams: [
+    { codec_type: 'video', avg_frame_rate: '30/1', r_frame_rate: '30/1', nb_frames: '1797', start_time: '0.000000', duration: '59.900000' },
+    { codec_type: 'audio', start_time: '0.000000', duration: '59.974286' },
+  ] })
+  const aac = (fromPts: number, lastPts: number, lastDuration: number, extra: object[] = []) => {
+    const packets: object[] = []
+    for (let pts = fromPts; pts < lastPts; pts += 2048) packets.push({ pts, duration: 2048 })
+    packets.push({ pts: lastPts, duration: lastDuration }, ...extra)
+    return JSON.stringify({ streams: [{ time_base: '1/44100' }], packets })
+  }
+  // ffprobe seeks to a packet at or before 55.974 s, then reads to the end of the stream.
+  const seek = Math.floor((59.974286 - TAIL_SECONDS) * 44100 / 2048) * 2048 - 3010
+  const measured = audioTailEnd(aac(seek, 2638910, 898), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
+  const fixed = timelineFacts(userHeader, measured)
+  same('the reported clip: sound ends at its last packet (59.86 s), the plan runs to the picture end (59.9 s), not 59.974 s',
+    [measured, fixed?.audioEnd, fixed?.duration, fixed?.videoEnd, fixed?.frames], [59.859592, 59.86, 59.9, 59.9, 1797])
+  check('priming is not subtracted again: the packet times already place it before 0', measured !== undefined && Math.abs(measured - 2639808 / 44100) < 1e-6 && Math.abs(measured - (59.974286 - 5058 / 44100)) < 1e-5)
+  same('without a tail read the header stands, as before', [timelineFacts(userHeader)?.audioEnd, timelineFacts(userHeader)?.duration], [59.974, 59.974])
+  const legit = audioTailEnd(aac(seek, 2642818, 2048), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
+  same('a track whose packets really run to 59.974 s keeps its trailing sound', [legit, timelineFacts(userHeader, legit)?.audioEnd, timelineFacts(userHeader, legit)?.duration], [59.974286, 59.974, 59.974])
+  const synthHeader = JSON.stringify({ format: { duration: '3.000000' }, streams: [
+    { codec_type: 'video', avg_frame_rate: '30/1', nb_frames: '90', start_time: '0.000000', duration: '3.000000' },
+    { codec_type: 'audio', start_time: '0.000000', duration: '3.000000' },
+  ] })
+  const normal = audioTailEnd(aac(44032, 132096, 204), { from: 1, header: 3 })
+  same('normal AAC whose header is already right is unchanged (ffmpeg-made, 132300 samples)', [normal, timelineFacts(synthHeader, normal)?.audioEnd, timelineFacts(synthHeader, normal)?.duration], [3, 3, 3])
+  const gone = audioTailEnd(aac(seek, 2580000, 2048), { from: 59.974286 - TAIL_SECONDS, header: 59.974286 })
+  same('a genuinely missing tail (last packet at 58.55 s) is the end that is real', [gone, timelineFacts(userHeader, gone)?.audioEnd, timelineFacts(userHeader, gone)?.duration], [58.549841, 58.55, 59.9])
+  const offsetHeader = JSON.stringify({ format: { duration: '12.000000' }, streams: [
+    { codec_type: 'video', avg_frame_rate: '25/1', start_time: '2.000000', duration: '10.000000' },
+    { codec_type: 'audio', start_time: '2.000000', duration: '10.000000' },
+  ] })
+  const offset = audioTailEnd(aac(352800, 528112, 1088), { from: 8, header: 12 })
+  same('a positive start offset is kept: times stay on the recording’s clock', [offset, timelineFacts(offsetHeader, offset)?.audioEnd], [12, 12])
+  check('a measured end is ignored when the file has no audio stream', timelineFacts(JSON.stringify({ format: { duration: '5' }, streams: [{ codec_type: 'video', duration: '5', avg_frame_rate: '30/1' }] }), 4.2)?.audioEnd === undefined)
+  const from = { from: 55.974286, header: 59.974286 }
+  same('untrusted or partial reads never shrink a recording: bad JSON, no time base, no packets, a read cut at the packet limit, no times, a read that never reached the tail, an end far past the header',
+    [audioTailEnd('not json', from), audioTailEnd(JSON.stringify({ streams: [{}], packets: [{ pts: 1, duration: 1 }] }), from),
+      audioTailEnd(JSON.stringify({ streams: [{ time_base: '1/44100' }], packets: [] }), from),
+      audioTailEnd(aac(0, (TAIL_PACKETS + 5) * 2048, 2048), { ...from, from: 0 }),
+      audioTailEnd(JSON.stringify({ streams: [{ time_base: '1/44100' }], packets: [{ pts: 'N/A', duration: 1024 }] }), from),
+      audioTailEnd(aac(0, 441000, 1024), from),
+      audioTailEnd(aac(seek, 44100 * 70, 1024), from)],
+    [undefined, undefined, undefined, undefined, undefined, undefined, undefined])
+  // A real file made here: ffprobe's header and the tail read agree on normal AAC, and the probe stays bounded.
+  const ffmpeg = findTool('ffmpeg')
+  if (ffmpeg && findTool('ffprobe')) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-t182-'))
+    try {
+      const made = path.join(dir, 'tone.mp4')
+      execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=3',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', made], { windowsHide: true, timeout: 20000 })
+      const t0 = performance.now()
+      const real = await probeTimeline(made, new AbortController().signal)
+      const ms = performance.now() - t0
+      check('a 3 s AAC file made here: sound ends at 3 s, the plan is 3 s, in a bounded time', !!real && Math.abs((real.audioEnd ?? 0) - 3) < 0.03 && Math.abs(real.duration - 3) < 0.05 && real.hasAudio && ms < 5000, `${JSON.stringify(real)} ${ms.toFixed(0)} ms`)
+      const stopped = new AbortController()
+      stopped.abort()
+      check('an aborted probe reads nothing', (await probeTimeline(made, stopped.signal)) === undefined)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  } else check('a file made here (skipped: no ffmpeg on this computer)', true)
   const signal = new AbortController().signal
   const timeline = new NativeTimeline(async () => facts)
   const plan = await timeline.prepare([clip.path], signal)
