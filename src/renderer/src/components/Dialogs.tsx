@@ -18,6 +18,7 @@ import { VOICE_LANGUAGES } from './chat/composer/voice-commands'
 import { chooseModel, VOICE_MODEL_KEY } from './chat/composer/voice'
 import { Logo } from './Sidebar'
 import { SettingsShell, type SettingsPageInfo } from './settings/SettingsShell'
+import { OnlineMedia, SoundFiles, VideoProfiles } from './settings/MediaReview'
 import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
@@ -392,6 +393,7 @@ const SETTINGS_PAGES: SettingsPageInfo[] = [
   { id: 'Permissions', icon: ShieldCheck },
   { id: 'Operator', icon: Bot },
   { id: 'Models and allowance', icon: Gauge },
+  { id: 'Video and sound', icon: Clapperboard },
   { id: 'Goals', icon: Target },
   { id: 'Browser and computer', icon: Globe },
   { id: 'Knowledge', icon: LibraryBig },
@@ -673,6 +675,18 @@ export function SettingsDialog() {
           </SRow>
           <Found words="learned models allowance rated task cheaper falling short"><LearnedRow /></Found>
         </Section>
+        </Page>
+
+        <Page title="Video and sound" lede="Choose what to share in each message. Nothing here grants access to your files.">
+          <Found words="video and sound native review clip mp4 webm full timeline + sound 512 MB film Astra GPT-6.3 ChatGPT OpenAI upload media audio access picture reviewers model" card>
+            <VideoProfiles />
+          </Found>
+          <Found words="sound files voice audio music wav mp3 listen let it hear native review soundtrack hearing" card>
+            <SoundFiles />
+          </Found>
+          <Found words="video and sound youtube yt public links captions Gemini media review Google API key audio connector" card>
+            <OnlineMedia openBrowser={() => go('Browser and computer')} />
+          </Found>
         </Page>
 
         <Page title="Goals" lede="How long a goal runs and who decides it is met.">
@@ -1111,6 +1125,9 @@ export function Palette() {
           </Command.Item>
           <Command.Item className={itemClass} value="settings preferences" onSelect={() => setModal({ kind: 'settings' })}>
             <Settings2 /> Settings
+          </Command.Item>
+          <Command.Item className={itemClass} value="settings video and sound native review Astra timeline audio YouTube access" onSelect={() => openSettingsAt('Video and sound')}>
+            <Clapperboard /> Video and sound
           </Command.Item>
           <Command.Item className={itemClass} value="theme dark light appearance" onSelect={go(() => void api.updateSettings({ theme: dark ? 'light' : 'dark' }))}>
             {dark ? <Sun /> : <Moon />} Switch to {dark ? 'light' : 'dark'} appearance
