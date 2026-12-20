@@ -1314,7 +1314,7 @@ export interface EnsembleApi extends OperatorBridge {
   createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Promise<Chat>
   openChat(id: string): Promise<ChatSnapshot>
   /** Read only the current local run. Does not create a session or contact an account. */
-  checkActivity(chatId: string, accountId: string): Promise<AgentState | null>
+  checkActivity(chatId: string, accountId: string, includeSettled?: boolean): Promise<AgentState | null>
   updateChat(id: string, patch: Partial<Pick<Chat, 'title' | 'cwd' | 'permission' | 'pinned' | 'folderId'>>): Promise<Chat>
   deleteChat(id: string): Promise<void>
 

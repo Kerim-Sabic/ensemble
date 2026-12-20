@@ -637,7 +637,7 @@ function registerIpc(): void {
     resetLearning: () => hub.learning.reset(),
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string) => hub.openChat(id),
-    checkActivity: (chatId: string, accountId: string) => hub.checkActivity(chatId, accountId),
+    checkActivity: (chatId: string, accountId: string, includeSettled?: boolean) => hub.checkActivity(chatId, accountId, includeSettled === true),
     updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),

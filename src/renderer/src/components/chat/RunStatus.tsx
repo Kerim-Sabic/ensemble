@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { Activity, ArrowUpRight, Check, ChevronUp, Clock3, Hourglass, MessageCircleQuestion, Monitor, RefreshCw, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import type { AgentState } from '@shared/types'
-import { activeRuns, compareActivity, runActivity, runClock, sinceEvent, type LocalCheck } from '@shared/run-activity'
+import { activeRuns, canRefreshActivity, compareActivity, runActivity, runClock, sinceEvent, type LocalCheck } from '@shared/run-activity'
 import { agentKey, focusOf, useChatAgents, useStore } from '@/store'
 import { api, cn, effortLabel, prettyModel } from '@/lib/util'
 import { Orb } from '../Orb'
@@ -18,9 +18,10 @@ const answers: Record<LocalCheck, string> = {
 
 /** Only mounted when a person opens details. Never ping a provider or retry a prompt. */
 function LocalStatus({ state }: { state: AgentState }) {
-  const [attempt, setAttempt] = useState(0)
+  const [attempt, setAttempt] = useState({ refresh: false })
   const [result, setResult] = useState<{ status: LocalCheck; time: string }>()
   const { chatId, accountId, runId } = state
+  const refresh = result?.status === 'ended' || result?.status === 'changed'
   useEffect(() => {
     let pending = true
     const finish = (status: LocalCheck): void => {
@@ -30,8 +31,16 @@ function LocalStatus({ state }: { state: AgentState }) {
       setResult({ status, time: new Date().toLocaleTimeString() })
     }
     const timeout = setTimeout(() => finish('unavailable'), 4000)
-    api.checkActivity(chatId, accountId).then(
-      current => finish(compareActivity(state, current)),
+    api.checkActivity(chatId, accountId, attempt.refresh).then(
+      current => {
+        if (!pending) return
+        if (!attempt.refresh) return finish(compareActivity(state, current))
+        if (!current) return finish('unavailable')
+        const k = agentKey(chatId, accountId)
+        useStore.setState(s => s.chatId === chatId && canRefreshActivity(s.agents[k], state, current)
+          ? { agents: { ...s.agents, [k]: current } } : s)
+        finish(compareActivity(state, current))
+      },
       () => finish('unavailable'),
     )
     return () => { pending = false; clearTimeout(timeout) }
@@ -46,9 +55,9 @@ function LocalStatus({ state }: { state: AgentState }) {
           </div>
           <div className="mt-0.5 text-[11.5px] text-ink-3">{result ? 'Checked at ' + result.time : 'Local check'}</div>
         </div>
-        <button type="button" disabled={!result} onClick={() => { setResult(undefined); setAttempt(n => n + 1) }}
-          className="run-action shrink-0" aria-label="Check local run again">
-          <RefreshCw className={cn('size-3', !result && 'motion-safe:animate-spin')} /> Check again
+        <button type="button" disabled={!result} onClick={() => { setResult(undefined); setAttempt({ refresh }) }}
+          className="run-action shrink-0" aria-label={refresh ? 'Refresh displayed status' : 'Check local run again'}>
+          <RefreshCw className={cn('size-3', !result && 'motion-safe:animate-spin')} /> {refresh ? 'Refresh status' : 'Check again'}
         </button>
       </div>
       <p className="mt-2 text-[11.5px] leading-[1.5] text-ink-3">

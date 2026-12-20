@@ -1378,9 +1378,10 @@ export class Hub implements SessionHost {
     return chat
   }
 
-  checkActivity(chatId: string, accountId: string): AgentState | null {
+  checkActivity(chatId: string, accountId: string, includeSettled = false): AgentState | null {
     const session = this.sessions.get(`${chatId}:${accountId}`)
-    if (!session?.busy || !session.state.runId || session.state.chatId !== chatId || session.state.accountId !== accountId) return null
+    if (!session || session.state.chatId !== chatId || session.state.accountId !== accountId) return null
+    if (!includeSettled && (!session.busy || !session.state.runId)) return null
     return { ...session.state }
   }
 

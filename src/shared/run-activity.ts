@@ -62,6 +62,13 @@ export function activeRuns(states: Record<string, AgentState>, focusId?: string)
 
 export type LocalCheck = 'open' | 'ended' | 'changed' | 'unavailable'
 
+/** Manual display repair is a compare-and-swap. A new store object means an
+ * event arrived in flight, even for the same run. Never guess the state of a
+ * vanished session or overwrite that newer event with a delayed IPC reply. */
+export function canRefreshActivity(current: AgentState | undefined, expected: AgentState, snapshot: AgentState | null): snapshot is AgentState {
+  return current === expected && !!snapshot && snapshot.chatId === expected.chatId && snapshot.accountId === expected.accountId
+}
+
 /** A local reply is evidence about the app only. It must never advance a provider clock. */
 export function compareActivity(expected: AgentState, observed: AgentState | null): LocalCheck {
   if (!observed || observed.phase === 'idle' || observed.phase === 'error') return 'ended'

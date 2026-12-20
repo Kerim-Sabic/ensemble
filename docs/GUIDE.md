@@ -270,7 +270,9 @@ During a turn, the bar above the message box follows the work even when you scro
 
 After a minute without new output the bar can show **No update for …**. Long reasoning or a command can go quiet. Click the bar to see the account, model, requested effort, last event and any available details. With several runs open, switch between them to find the one that needs attention.
 
-**Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate. If the turn has changed, reopen the details before deciding whether to stop it.
+**Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate.
+
+If the panel reports that the reply ended or a different one started, choose **Refresh status**. This updates the activity indicators from this computer without sending a message or stopping a newer reply.
 
 ## Connect your projects and channels
 
