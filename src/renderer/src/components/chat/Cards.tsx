@@ -1,3 +1,4 @@
+import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
 import { memo, useEffect, useMemo, useState } from 'react'
@@ -96,9 +97,11 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
       setTaking(false)
     }
   }
+  const scope = requestScope(item.scope)
   const waiting = item.queued || item.unsent
   return (
     <div className="flex animate-rise flex-col items-end py-2">
+      {scope && <div className="mb-1 max-w-[82%] text-right text-[12px] text-ink-3" data-chosen={scope.kind}>{scopeLabel(scope)}</div>}
       {item.attachments && item.attachments.length > 0 && (
         <div className="mb-1.5 flex max-w-[82%] flex-wrap justify-end gap-1.5">
           {item.attachments.map((a) =>

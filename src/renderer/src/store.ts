@@ -195,6 +195,7 @@ export interface SendOptions {
   onCreated?: (chatId: string) => void
   /** The person picked media for Gemini review on this message. Sent once with it; never steers the reply under way. */
   geminiReview?: GeminiReview
+  scope?: SendRequest['scope']
   /** Sent from a Work move: the request it follows up (SendRequest.work). */
   work?: { requestId: string }
 }
@@ -772,8 +773,9 @@ export const useStore = create<State>((set, get) => {
         if (opts?.fromControl) req.fromControl = true
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
+        if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
-        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview) {
+        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview && !req.scope) {
           if (opts.liveGemini) req.liveGemini = true
           const how = await api.steer(req)
           if (how === 'sent' && req.liveGemini && isBusy(get().agents[key(chatId, target)]))

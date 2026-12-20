@@ -4,6 +4,7 @@ import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, File
 import type { Attachment, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
+import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestResult'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { IMAGE_EXT } from '@shared/tools'
@@ -305,6 +306,15 @@ export function Composer() {
   const activity = command?.kind === 'progress' || (!command && !ultra && !hasGoal && working > 0 && localAllowed &&
     !extras.kind && !attachments.length && !workRef && focusId === leadId &&
     (extras.mode === 'quick' || extras.mode === 'chat' && settings.quickReplies === true) && localStatusQuestion(text))
+  const privateComposer = useStore(s => {
+    const chat = s.chats.find(c => c.id === s.chatId)
+    return !chat || (!chat.shared && !chat.watchId && !chat.recovery)
+  })
+  const canPickResult = single && privateComposer && !activity && !workRef && !!text.trim() && !command &&
+    target && target.id === leadId && !target.spawned && target.provider !== 'operator' && !signedOut && !gone && !limited &&
+    extras.mode === 'chat' && !ultra
+  const result = useRequestResult(canPickResult && target ? JSON.stringify([slot, target.id, currentModel?.value, target.effort,
+    attachments, approved, heardOk, gemini.picked, hearingModel, timeline, chatOffline]) : null, text)
   const preview = useMemo(() => previewOf(activity ? { kind: 'progress' } : command, ultra), [activity, command, ultra])
   const nudge = useMemo(() => (extras.kind || extras.nudgeOff || command ? null : nudgeOf(text)), [text, extras.kind, extras.nudgeOff, command])
   // A goal is the lead's to carry: whoever is selected, it goes to them.
@@ -524,7 +534,7 @@ export function Composer() {
 
   // Steering: the person's words reach the agent's work under way. Plain words only: a goal, a loop,
   // a way of working or a command is sent the usual way.
-  const steerable = busy && !!chatId && !activity && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut &&
+  const steerable = busy && !!chatId && !result.value && !activity && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut &&
     !(target?.provider === 'gemini' && (attachments.length || text.trimStart().startsWith('/') || workRef?.slot === slot))
 
   const submit = useCallback(async (wait = false) => {
@@ -575,6 +585,8 @@ export function Composer() {
     }
     const sent: Draft = { text, attachments, extras, undo }
     const sentGemini = gemini.request()
+    const scope = result.value
+    result.clear()
     gemini.clear()
     setText('')
     setAttachments([])
@@ -615,7 +627,7 @@ export function Composer() {
     resumesKept.delete(sentFrom)
     setResumeRef(null)
     if (work) delete opts.steer
-    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), onCreated: (id) => (created = id) })
+    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), ...(scope ? { scope } : {}), onCreated: (id) => (created = id) })
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
@@ -635,7 +647,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef])
+  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -1178,6 +1190,8 @@ export function Composer() {
             <button type="button" className="shrink-0 font-medium text-ink-3 hover:text-ink" onClick={() => setHearWith(null)}>Use the usual model</button>
           )}
         </div>}
+        <ResultLine result={result} busy={busy} />
+        {result.open && <ResultPicker result={result} text={text} hasClip={hasClips} approved={!!(approved.length || heardOk.length || gemini.picked.length)} />}
         <GeminiReviewRow g={gemini} allowed={geminiAllowed} offline={chatOffline || localVideoOnly(text)} busy={busy} who={target?.name || 'your chat'} />
         <div className="relative">
           <textarea
@@ -1307,10 +1321,12 @@ export function Composer() {
           </Menu>
 
           <ModePill
+            chooseResult={result.choose}
             ultra={ultra}
             onUltra={flipUltra}
             mode={extras.mode}
             onChange={(mode) => {
+              result.clear()
               patch({ mode })
               focusEnd()
             }}

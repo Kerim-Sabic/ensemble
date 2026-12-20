@@ -421,7 +421,10 @@ export class AgentSession implements RuntimeHost {
   }
 
   get briefReply(): boolean {
-    return this.current?.kind === 'user' && this.current.run?.briefReply === true
+    return this.current?.kind === 'user' && (this.current.run?.briefReply === true || this.current.itemIds.some(id => {
+      const row = this.byId.get(id)
+      return row?.kind === 'user' && row.scope?.kind === 'answer'
+    }))
   }
 
   get direct(): boolean {
@@ -864,6 +867,8 @@ export class AgentSession implements RuntimeHost {
    * the turn cannot take it; then it stays exactly where it was.
    */
   steerWaiting(itemId: string): boolean {
+    const row = this.byId.get(itemId)
+    if (row?.kind === 'user' && row.scope) return false
     const found = this.waitingFor(itemId)
     if (!found || !this.canSteer || found.pending.run?.quick || found.pending.mediaReview || found.pending.mediaExpired) return false
     const p = found.pending

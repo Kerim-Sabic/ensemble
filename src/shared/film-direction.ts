@@ -97,8 +97,8 @@ function extras(t: string, task: FilmTask): string[] {
  * Guidance for a video request, or '' for anything else. `hasVideo`: the message carries a video
  * file. Compact by design: only what this kind of task needs, plus privacy and honesty lines.
  */
-export function filmDirection(text: string, hasVideo: boolean, nativeReview = false): string {
-  const task = filmTask(text, hasVideo)
+export function filmDirection(text: string, hasVideo: boolean, nativeReview = false, requested?: FilmTask | null): string {
+  const task = requested === undefined ? filmTask(text, hasVideo) : requested
   if (!task) return ''
   const t = String(text || '')
   const lines = ['Follow the requested scope. For a script, plan or review alone, stop there. Never spend credits without permission.',

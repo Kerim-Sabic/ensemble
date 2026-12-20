@@ -63,12 +63,13 @@ export function timelinePaths(files: Attachment[], text: string, accountId?: str
   return paths.length ? [...new Set(paths)] : undefined
 }
 
-export function videoContext(files: Attachment[], text: string, accountId?: string, channelStudy = false): string {
+export function videoContext(files: Attachment[], text: string, accountId?: string, channelStudy = false, requested?: import('./film-direction').FilmTask | null): string {
   const videos = files.filter(f => videoFile(f.path))
   const selected = approvedVideos(videos, text, accountId)
-  const guidance = channelStudy ? '' : filmDirection(text, !!videos.length, !!selected.length)
+  const guidance = channelStudy ? '' : filmDirection(text, !!videos.length, !!selected.length, requested)
   const production = guidance ? '<film-direction>\n' + guidance + '\n</film-direction>\n\n' : ''
   if (!videos.length) return production
+  if (requested === null && !selected.length) return 'Keep attached clips local. They supply context only. Do not upload, review, edit or produce media.\n\n'
   const lines = ['<video-review>']
   if (selected.length) {
     const timeline = timelinePaths(selected, text, accountId)

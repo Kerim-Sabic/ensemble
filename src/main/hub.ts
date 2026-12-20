@@ -51,6 +51,7 @@ import { channelIntent, channelNote } from '@shared/channel-study'
 import { learnIntent, topicLine, CORRECTION } from '@shared/skills'
 import { CRAZY_FLOOR, GOCRAZY_NEEDS_ULTRA, isSmallTalk, MAX_DEPTH_GOCRAZY, REGION_TEAM, MAX_DEPTH_ULTRA, MAX_DEPTH_USUAL, SPAWN_CAP_GOCRAZY, SPAWN_CAP_ULTRA, everyLabel, namesLine, parseCommand, span } from '@shared/auto'
 import { taskProfile, taskRoute } from '@shared/taskfit'
+import { requestScope, scopeFilm, scopeNote } from '@shared/request-scope'
 import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
 import { Resources, capacityLine } from './resources'
@@ -3017,7 +3018,7 @@ ${task.brief}`.slice(0, 3000)
    */
   steer(req: SendRequest): 'steered' | 'sent' {
     if (this.localProgress(req)) return 'sent'
-    if (req.geminiReview) {
+    if (req.geminiReview || req.scope) {
       this.send(req)
       return 'sent'
     }
@@ -3164,7 +3165,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   send(req: SendRequest): void {
-    if (this.localProgress(req)) return
+    if (!req.scope && this.localProgress(req)) return
     const chat = this.need(req.chatId)
     this.guard.userSpoke(chat.id)
     const account = this.accounts.get(req.to)
@@ -3183,6 +3184,15 @@ ${task.brief}`.slice(0, 3000)
     // commands and carries no way of working, goal or loop: it reaches the agent as plain words.
     // The one exception is the demo team, whose welcome chat offers its commands as choices.
     const control = req.fromControl === true
+    // A choice from the local composer is never a command, recurring job or media grant.
+    const scope = !control ? requestScope(req.scope) : undefined
+    if (!control && req.scope && (!scope || !text || /^[/@]/.test(text) || req.work || req.goal || req.loop ||
+      (req.mode && req.mode !== 'chat') || chat.ultra || chat.shared || chat.watchId || chat.recovery || chat.goal?.status === 'active' ||
+      account.provider === 'operator' || account.spawned || this.lead(chat)?.id !== account.id))
+      throw new Error('The chat changed. Choose the result again in Auto for a single message.')
+    const noFilm = scopeFilm(scope) === null
+    if (noFilm && (req.geminiReview || attachments.some(a => a.nativeVideoFor || a.nativeAudioFor)))
+      throw new Error('Clear media approvals before choosing an answer or software work.')
     const demoCommand = control && !!this.host.trial && this.host.demo ? /^Chose:\s*(\/\S[\s\S]*)$/.exec(text) : null
     if (demoCommand) text = demoCommand[1].trim()
     const words = control && !demoCommand
@@ -3223,7 +3233,7 @@ ${task.brief}`.slice(0, 3000)
     if (cmd?.kind === 'learn') {
       studying = cmd.topic
       text = `Learn ${cmd.topic}`
-    } else if (mode !== 'direct' && !cmd && !words && !chat.watchId && !goalIn && !loopIn) studying = learnIntent(text)
+    } else if (!scope && mode !== 'direct' && !cmd && !words && !chat.watchId && !goalIn && !loopIn) studying = learnIntent(text)
     if (cmd?.kind === 'goal') {
       goalIn = { ...goalIn, text: cmd.text }
       text = cmd.text
@@ -3254,7 +3264,7 @@ ${task.brief}`.slice(0, 3000)
       this.emit({ type: 'toast', level: 'info', text: say })
       return
     }
-    const channel = !control && !chat.watchId && !goalIn && !loopIn && (!cmd || cmd.kind === 'learn' || cmd.kind === 'mode')
+    const channel = !scope && !control && !chat.watchId && !goalIn && !loopIn && (!cmd || cmd.kind === 'learn' || cmd.kind === 'mode')
       ? channelIntent(text) : undefined
     if (channel) studying = null
     // Go crazy is Ultra at full scale: it goes only while Ultra is on, or with a message sent in Ultra.
@@ -3296,17 +3306,19 @@ ${task.brief}`.slice(0, 3000)
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
-    const automatic = simple && !!this.settings.quickReplies && !cmd && !mode && !session.busy &&
+    const automatic = !scope && simple && !!this.settings.quickReplies && !cmd && !mode && !session.busy &&
       this.lead(chat)?.id === account.id && !this.ultraOf(chat)
     if (automatic) mode = 'quick'
-    const quick = eligible && mode === 'quick'
-    const brief = quick && simple
+    const answer = scope?.kind === 'answer'
+    const quick = eligible && (mode === 'quick' || answer)
+    const brief = answer || (quick && simple)
     const item: Item = {
       id: uid('u'),
       kind: 'user',
       ts: Date.now(),
       text,
-      direct: mode === 'direct' || quick || undefined,
+      direct: mode === 'direct' || quick || answer || scope?.solo || undefined,
+      ...(scope ? { scope } : {}),
       attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
       queued: session.busy,
       control: control || undefined,
@@ -3316,8 +3328,8 @@ ${task.brief}`.slice(0, 3000)
     const chatFiles = media.review ? attachments.filter(f => !media.review!.sources.some(s => s.path === f.path)) : attachments
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
-    const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel)
-    let body = (reviewModel ? '' : reviewNote) + heard.note + (channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + text + files
+    const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel, scopeFilm(scope))
+    let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -3333,11 +3345,11 @@ ${task.brief}`.slice(0, 3000)
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
     // app's record of that job (src/shared/work.ts): this chat's only, read now, never sent by itself.
-    const record = !brief && toLead && !control && !goalIn && !loopIn && !cmd && !words ? this.workRecord(chat, session, req.work?.requestId, text) : ''
+    const record = !scope && !brief && toLead && !control && !goalIn && !loopIn && !cmd && !words ? this.workRecord(chat, session, req.work?.requestId, text) : ''
     if (record) {
       body = `${record}\n\n${body}`
       if (req.work) item.work = true
-    } else if (!brief && !control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
+    } else if (!scope && !brief && !control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
     session.add(item)
     if (access) session.add(access)
     // What the app's own record holds for each approved full timeline clip, found now by the file's fingerprint.
@@ -3365,7 +3377,7 @@ ${task.brief}`.slice(0, 3000)
       if (!quick) this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
-    const fit = toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const fit = !scope && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
@@ -3466,7 +3478,7 @@ ${task.brief}`.slice(0, 3000)
       offline: !control && localSourcesOnly(text) || undefined,
       run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' }
         : heard.audio ? { model: heard.audio.model, review: true, why: 'Listening to the attached sound on the selected model' } : light ?? plan?.run,
-      liveText: account.provider === 'gemini' && !mode && !leadIn && !attachments.length && !control &&
+      liveText: !scope && account.provider === 'gemini' && !mode && !leadIn && !attachments.length && !control &&
         !req.work && !goalIn && !loopIn && !studying && !cmd && !standalone && !record,
       jsonOnly: standalone,
       coding: coding && !jsonOnly && !leadIn,
@@ -4316,7 +4328,8 @@ ${task.brief}`.slice(0, 3000)
             if (a.kind === 'image') images.push(a.path)
             return '- ' + a.path
           })
-          unanswered.push(videoContext(it.attachments || [], it.text) + it.text + (files.length ? '\n\nAttached files:\n' + files.join('\n') : ''))
+          const scope = requestScope(it.scope)
+          unanswered.push(scopeNote(scope) + videoContext(it.attachments || [], it.text, undefined, false, scopeFilm(scope)) + it.text + (files.length ? '\n\nAttached files:\n' + files.join('\n') : ''))
           inputIds.push(it.id)
         } else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
         else if (it.kind === 'peer' && it.tag === 'message') parts.push(`<team-message from="${esc(name(it.from))}">\n${it.text}\n</team-message>`)
