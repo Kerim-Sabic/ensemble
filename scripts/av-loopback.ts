@@ -9,12 +9,15 @@ import path from 'node:path'
 import { crc32, deflateSync, zstdDecompressSync } from 'node:zlib'
 import { Codex } from '@openai/codex-sdk'
 import { z } from 'zod'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CodexRuntime } from '../src/main/providers/codex'
 import type { RuntimeEvent } from '../src/main/providers/types'
 import { ToolServer } from '../src/main/toolserver'
 
 const model = 'gpt-6.3-astra'
 const packed = process.argv.includes('--packed')
+const labelled = process.argv.includes('--labelled')
 const binary = path.resolve(packed ? 'dist/win-unpacked/resources/app.asar.unpacked' : '.',
   'node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe')
 assert.ok(fs.existsSync(binary), 'Run this check on Windows x64 with the bundled Codex installed')
@@ -76,6 +79,47 @@ const pages = Array.from({ length: count }, (_, i) => ({
   audio: [sound(i)],
 }))
 const poster = picture(1234, 64)
+// One test-only video source with time labels immediately preceding the
+// corresponding data. Input cursor deliberately absent on every request.
+// This tests the client's real truncation and the app's progression check.
+let sampleSent = 0
+const labelledSource = http.createServer(async (req,res) => {
+  if (req.url !== '/times' || req.method !== 'POST') return res.writeHead(405).end()
+  const mcp = new McpServer({ name:'fixture',version:'1.0.0' })
+  const label=(text:string)=>({type:'text' as const,text})
+  mcp.registerTool('get_metadata', {inputSchema:{path:z.literal(file)}},
+    async()=>({content:[label(JSON.stringify({source_ref:ref}))]}))
+  mcp.registerTool('video_view', {inputSchema:{source_ref:z.literal(ref),start:z.literal(0),end:z.number(),
+    fps:z.literal(30),modalities:z.array(z.string())}}, async()=>{
+    const i=sampleSent++
+    if (i>=pages.length) return {isError:true,content:[label('No pages left')]}
+    const report = label(JSON.stringify({window_seconds:[0,2.4],frame_count:size,next_cursor:i+1<count?'private-page-'+(i+1):null}))
+    const samples=pages[i].images.flatMap((f,j)=>[
+      label('Frame at '+((i*size+j)/30).toFixed(6)+' seconds.'),
+      {type:'image' as const,mimeType:f.mime,data:f.data},
+    ])
+    return {content:[report,...samples,label('Audio ['+i*size/30+'s, '+(i+1)*size/30+'s]'),
+      {type:'audio' as const,mimeType:pages[i].audio[0].mime,data:pages[i].audio[0].data}]}
+  })
+  const transport = new StreamableHTTPServerTransport({sessionIdGenerator:undefined})
+  res.once('close',()=>{void transport.close();void mcp.close()})
+  try {
+    await mcp.connect(transport)
+    await transport.handleRequest(req,res)
+  } catch {
+    if(!res.headersSent)res.writeHead(500)
+    res.end()
+  }
+})
+let labelsUrl:string|undefined
+if(labelled){
+  labelledSource.listen(0,'127.0.0.1')
+  await once(labelledSource,'listening')
+  const address=labelledSource.address()
+  assert.ok(address&&typeof address!=='string')
+  labelsUrl='http://127.0.0.1:'+address.port+'/times'
+  CodexRuntime.clipTiming=async()=>({duration:2.4,frames:72,fps:30,hasAudio:true,videoEnd:2.4,audioEnd:2.4})
+}
 const server = new ToolServer()
 await server.start()
 const video = server.register('video', [
@@ -94,7 +138,7 @@ const team = server.register('team', [
 // Drive a fixed conversation with the same forwarding calls the chat asks the model to make.
 // No code comes from the client. Only the constants below are sent as tool calls.
 const calls = pages.map((_, i) => {
-  const input = { source_ref: ref, start: 0, end: 2.4, fps: 30, modalities: ['frames', 'audio'], cursor: i ? 'private-page-' + i : undefined }
+  const input = { source_ref: ref, start: 0, end: 2.4, fps: 30, modalities: ['frames', 'audio'], cursor: i && !labelled ? 'private-page-' + i : undefined }
   const setup = i ? '' : 'await tools.mcp__video_understanding__get_metadata(' + JSON.stringify({ path: file }) + ');'
   return setup + 'const r=await tools.mcp__video_understanding__video_view(' + JSON.stringify(input) + ');' +
     'for(const b of r.content){if(b.type==="image")image(b);else if(b.type==="audio")audio(b);else text(b.text)}'
@@ -160,7 +204,7 @@ try {
     features: { sleep_tool: false, multi_agent: false, plugins: false, apps: false, remote_plugin: false,
       skill_mcp_dependency_install: false, api_key_model_discovery: false }, agents: { enabled: false },
     apps: { connector_openai_video_tool: { enabled: false } }, analytics: { enabled: false },
-    mcp_servers: { video_understanding: { url: video!, default_tools_approval_mode: 'approve' }, team: { url: team!, default_tools_approval_mode: 'approve' } },
+    mcp_servers: { video_understanding: { url: labelsUrl || video!, default_tools_approval_mode: 'approve' }, team: { url: team!, default_tools_approval_mode: 'approve' } },
   } })
   const trace: RuntimeEvent[] = []
   // Retain Ensemble's runtime, receipt parser, cancellation, MCP server, SDK and executable.
@@ -179,7 +223,7 @@ try {
     timer = setTimeout(() => reject(new Error('Timed out waiting for the local Codex client')), 45_000)
   })
   const runtime = new LocalRuntime({ account: { id: 'local', name: 'Fixture', provider: 'chatgpt', model }, model,
-    permission: 'ask', configDir: root, cwd: root, executable: binary, host: { emit(e: RuntimeEvent) {
+    permission: 'ask', configDir: root, cwd: root, executable: binary, host: { reviewCheckpoints:()=>labelled, emit(e: RuntimeEvent) {
       trace.push(e)
       if (e.type === 'turn-end') finish()
     } } })
@@ -197,6 +241,17 @@ try {
   assert.ok(last?.type === 'turn-end' && last.status === 'done', 'the local turn did not finish')
   assert.ok(delivered, 'no final media request reached the loopback endpoint')
   assert.ok(short >= 3, 'expected at least 3 shortened pages, check the client truncation boundary')
+  if (labelled) {
+    const review=trace.flatMap(e=>e.type==='notice'&&e.review?[e.review]:[])
+    assert.equal(review.length,1)
+    const c=review[0].clips[0]
+    console.log('client labels',JSON.stringify({picture:c.picture,sound:c.sound,state:c.state}))
+    assert.equal(sampleSent,count)
+    assert.ok(c.edgeLabels&&c.shortened&&c.state!=='clear')
+    assert.equal(c.sound.covered,2.4)
+    assert.equal(c.picture.through,2.367)
+    assert.ok(c.picture.covered!>.4&&c.picture.covered!<2.4&&c.picture.after?.length)
+  }
   assert.ok(notices.some(s => /72 frames · at least 6 audio blocks/.test(s)), 'receipt lost returned media')
   assert.ok(!notices.some(s => /paused|no new video/i.test(s)))
   const saved = JSON.stringify(trace)
@@ -205,6 +260,10 @@ try {
     assert.ok(!saved.includes(part.data.slice(0, 80)), 'media bytes in activity')
   }
 } finally {
+  if(labelled) {
+    labelledSource.closeAllConnections()
+    labelledSource.close()
+  }
   endpoint.closeAllConnections()
   endpoint.close()
   server.stop()
