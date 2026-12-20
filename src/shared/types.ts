@@ -529,13 +529,13 @@ export interface Attachment {
   kind: 'image' | 'file'
 }
 
-/** Clips put back for the message box (resumeClips, reuseClips), in order. Never with an approval. */
+/** Clips put back for the message box (resumeClips, reuseClips, olderClips), in order. Never with an approval, and never with a time to restart at. */
 export interface ResumedClips {
   files: { name: string; path: string; kind: 'file' }[]
-  /** For each file, the clip of the earlier review it is, and where to start again (resumeClips only). */
-  clips: { n: number; start?: { picture?: number; sound?: number } }[]
-  /** Clips that could not be put back, and why, in fixed words. */
-  left: { n: number; why: 'not recorded' | 'changed or missing' | 'not found' | 'ambiguous' }[]
+  /** For each file, the clip of the earlier review it is (resumeClips only). */
+  clips: { n: number }[]
+  /** Clips that could not be put back, and why, in fixed words. 'finished since': a later review in this chat has all of it. */
+  left: { n: number; why: 'not recorded' | 'changed or missing' | 'not found' | 'ambiguous' | 'finished since' }[]
 }
 
 export interface QuestionSpec {
@@ -1194,11 +1194,6 @@ export interface SendRequest {
    * lead transcript. The engine then gives the lead the app's record of that work with the message.
    */
   work?: { requestId: string }
-  /**
-   * Sent from a native review's Resume action: for attachments of this message (by their place in it), where the
-   * person asked each stream to start again. Used only for clips this message itself approves for the full timeline.
-   */
-  resume?: { clips: { index: number; picture?: number; sound?: number }[] }
   chatId: string
   to: string
   text: string
@@ -1398,9 +1393,15 @@ export interface EnsembleApi extends OperatorBridge {
   dismissRecovery(id: string): Promise<void>
   /**
    * A native review's clips put back for the message box, from the checkpoint notice `noticeId` in this chat: each the
-   * very file the person attached then, checked to be unchanged. Unapproved: nothing is sent or approved here.
+   * very file the person attached then, checked to be unchanged. Without `clips`, the ones still to be picked up as
+   * each stands now. Unapproved: nothing is sent or approved here.
    */
   resumeClips(chatId: string, noticeId: string, clips?: number[]): Promise<ResumedClips>
+  /**
+   * For a receipt from before checkpoints (7.0.8), which names no file: the clips of the person's own message it
+   * most likely followed, still there and unapproved. It cannot say which clip is which or whether one changed.
+   */
+  olderClips(chatId: string, noticeId: string): Promise<ResumedClips>
   /** The clips attached to one of the person's own messages in this chat, still there and unapproved, to attach again. */
   reuseClips(chatId: string, accountId: string, itemId: string): Promise<ResumedClips>
   exportChat(id: string): Promise<string | null>

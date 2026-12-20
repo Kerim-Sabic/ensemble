@@ -1,10 +1,12 @@
 // A native video review's checkpoint: what a full timeline review returned for each clip, kept on the receipt
 // notice as typed, bounded numbers (src/main/providers/video-timeline.ts writes it, the transcript draws it), and
-// the message that picks clips up again from there. Numbers, counts, fixed states, the clip's place in that
-// review's selection, and a link to where the clip came from in this chat (the person's own message row, the
-// attachment's place in it, and a one-way fingerprint of the file): never a path, a file name, a source reference,
-// a cursor or anything a model wrote. Nothing here sends or approves anything: files the engine verifies are put
-// back in the message box unapproved (Hub.resumeClips), and the person approves them again for that message.
+// what picks clips up again from there. Numbers, counts, fixed states, the clip's place in that review's selection,
+// and a link to where the clip came from in this chat (the person's own message row, the attachment's place in it,
+// and a one-way fingerprint of the file): never a path, a file name, a source reference, a cursor or anything a
+// model wrote. Nothing here sends or approves anything: files the engine verifies are put back in the message box
+// unapproved (Hub.resumeClips), and the person approves them again for that message. Where a clip restarts is never
+// taken from the window: the engine finds the same unchanged file's own record when the message is sent
+// (Hub.timelineClips) and counts what came back across both reviews.
 
 /** Where a clip came from: the person's message in this chat and the attachment's place in it, with a fingerprint of the file then. */
 export interface ClipSource {
@@ -14,22 +16,31 @@ export interface ClipSource {
   id: string
 }
 
-/** Where a resumed review was asked to start each stream: the person's Resume action, sent with that message. */
-export interface ClipStart {
+/**
+ * What the app's own record already holds for a clip approved again: how far from the start of each stream labelled
+ * media accounts for it without a gap, from the latest review of this same unchanged file in this chat with this
+ * account. Worked out by the engine when the message is sent, never by the window.
+ */
+export interface ClipEarlier {
   picture?: number
   sound?: number
 }
 
-/** In memory only, for one turn: an approved full timeline clip, where it came from and any resume start. Never persisted. */
+/** In memory only, for one turn: an approved full timeline clip, where it came from and what is already on record for it. Never persisted. */
 export interface NativeClip {
   path: string
   source?: ClipSource
-  start?: ClipStart
+  earlier?: ClipEarlier
+  /**
+   * No record applies, and the model is told so in case the person's words ask to resume: the file 'changed' since
+   * its earlier review here, or that review was with another account ('elsewhere') and nothing of it reached this one.
+   */
+  fresh?: 'changed' | 'elsewhere'
 }
 
 /** One stream of one clip, as returned. Times are media seconds, from labels paired with returned media. */
 export interface StreamProgress {
-  /** Pictures or audio blocks returned. */
+  /** Pictures or audio blocks returned in this reply. */
   count: number
   /** Some records were shortened: the count is a lower bound. */
   atLeast?: boolean
@@ -37,11 +48,15 @@ export interface StreamProgress {
   unknown?: boolean
   /** The latest label returned with media (a frame's time, or where an audio block ends). */
   through?: number
-  /** Where this review was asked to start (a resume the person sent): nothing before it is in this record. */
+  /** Labels from the start through here came back in an earlier review of this same file in this chat, not in this reply. */
+  carried?: number
+  /** Labels account for the stream from its start through here without a gap, counting what was carried in. */
+  covered?: number
+  /** A record made before the engine carried coverage: it was asked to start here, and its gap counts from here. */
   began?: number
-  /** The first stretch (from 0, or from where it was asked to start) that nothing returned accounts for. */
+  /** The first stretch that nothing returned (or carried in) accounts for. */
   gap?: [number, number]
-  /** From here on, what came back had no timing labels (or its record was shortened): it cannot be placed. */
+  /** From here on, what came back had no timing labels (or its record was shortened or unreadable): it cannot be placed. */
   unconfirmedFrom?: number
   /** Where the stream ends, from the file's own timing (probed locally), when known. */
   end?: number
@@ -51,9 +66,9 @@ export interface ClipProgress {
   /** Its place in that review's full timeline selection, from 1. Not a file, and not a slot in any later message. */
   n: number
   /**
-   * open: something is still to come back or cannot be confirmed (a gap, pending pages, missing sound, no labels);
-   * clear: pictures and sound came back with labels and nothing is missing (still not proof of continuous playback);
-   * empty: nothing came back; unknown: the counts could not be read.
+   * open: something is still to come back or cannot be confirmed (a gap, missing sound, no labels);
+   * clear: pictures and sound are accounted for by labels to the end of each (still not proof of continuous playback);
+   * empty: nothing came back in this reply; unknown: the counts could not be read.
    */
   state: 'open' | 'clear' | 'empty' | 'unknown'
   duration?: number
@@ -108,13 +123,13 @@ export function clipSource(v: unknown): ClipSource | undefined {
   return { item: o.item, index: o.index, id: o.id }
 }
 
-/** A resume start, checked: seconds within a day's length. */
-export function clipStart(v: unknown): ClipStart | undefined {
+/** What is on record for a clip, checked: seconds within a day's length, and only when there is something. */
+export function clipEarlier(v: unknown): ClipEarlier | undefined {
   if (!v || typeof v !== 'object') return
   const o = v as Record<string, unknown>
   const picture = num(o.picture, 86400)
   const sound = num(o.sound, 86400)
-  return picture === undefined && sound === undefined ? undefined : { ...(picture !== undefined ? { picture } : {}), ...(sound !== undefined ? { sound } : {}) }
+  return !picture && !sound ? undefined : { ...(picture ? { picture } : {}), ...(sound ? { sound } : {}) }
 }
 
 function stream(v: unknown): StreamProgress {
@@ -122,7 +137,7 @@ function stream(v: unknown): StreamProgress {
   const out: StreamProgress = { count: Math.floor(num(o.count, 1e7) ?? 0) }
   if (flag(o.atLeast)) out.atLeast = true
   if (flag(o.unknown)) out.unknown = true
-  for (const k of ['through', 'began', 'unconfirmedFrom', 'end'] as const) {
+  for (const k of ['through', 'carried', 'covered', 'began', 'unconfirmedFrom', 'end'] as const) {
     const x = num(o[k])
     if (x !== undefined) out[k] = x
   }
@@ -182,16 +197,34 @@ export function clipProgress(c: Omit<ClipProgress, 'pending' | 'pendingMore'> & 
 
 // ───────────── picking clips up again ─────────────
 
+/**
+ * How far from its start labelled media accounts for a stream without a gap, counting what an earlier review
+ * carried in: where it is picked up again, and what a later review of the same file may count. 0 when nothing can
+ * be placed: nothing came back, or no claim can be made (a file whose length was never read, a shortened record with
+ * no place given). Unreadable counts leave only what was carried in.
+ */
+export function coveredThrough(c: ClipProgress, kind: 'picture' | 'sound'): number {
+  const s = c[kind]
+  if (kind === 'sound' && c.sound.track === 'none') return 0
+  if (!s.count && !s.carried) return 0
+  let at = s.covered
+  // A record without it (made before coverage was carried): where its first gap starts, or its end when it has none
+  // and its counts are exact. A lower-bound count with no gap given says nothing about where it stopped.
+  if (at === undefined) at = s.gap ? s.gap[0] : s.atLeast && c.state !== 'clear' ? 0 : s.end ?? 0
+  if (s.unconfirmedFrom !== undefined) at = Math.min(at, s.unconfirmedFrom)
+  return Math.max(0, at)
+}
+
 export interface ResumeStream {
   /** Start here (a little before the first gap, for matching across the join), or nothing to do. */
   from?: number
   to?: number
   /** Why, in fixed words. */
   why: 'gap' | 'pending' | 'unconfirmed' | 'nothing-returned' | 'unknown' | 'no-track' | 'clear'
-  /** The latest label returned before, for the person and the model; never a claim that what came before was seen. */
+  /** The latest label returned, for the person; never a claim that what came before was seen. */
   through?: number
-  /** The earlier review was itself a resume that started here. */
-  began?: number
+  /** How far labels account for it from the start. */
+  covered?: number
 }
 
 export interface ResumePlan {
@@ -204,87 +237,144 @@ export interface ResumePlan {
 
 const down = (s: number): number => Math.max(0, Math.floor((s + 1e-9) * 10) / 10)
 
-function plan(s: StreamProgress, pending: [number, number][], end: number | undefined, kind: 'picture' | 'sound', clip: ClipProgress): ResumeStream {
-  if (kind === 'sound' && clip.sound.track === 'none') return { why: 'no-track' }
-  const base = { through: s.through, began: s.began, to: end }
-  const firstPending = pending[0]?.[0]
-  if (s.unknown || (clip.state === 'unknown' && !s.count)) return { ...base, why: 'unknown', from: down(firstPending ?? s.began ?? 0) }
-  if (!s.count) return { ...base, why: 'nothing-returned', from: down(s.began ?? 0) }
-  // The first place nothing accounts for: a gap, or where what came back can no longer be placed by its labels.
-  // Pages still to come inside a window are after its returned labels, so the gap is where they start.
-  const at = [s.gap?.[0], s.unconfirmedFrom].filter((x): x is number => x !== undefined)
-  if (at.length) {
-    const first = Math.min(...at)
-    const why = s.unconfirmedFrom === first && (!s.gap || s.gap[0] > first) ? 'unconfirmed'
-      : pending.some(([a, b]) => first >= a && first < b) ? 'pending' : 'gap'
-    return { ...base, why, from: down(first - (why === 'unconfirmed' ? 0 : RESUME_OVERLAP)) }
-  }
-  if (firstPending !== undefined) return { ...base, why: 'pending', from: down(firstPending) }
-  return { ...base, why: 'clear' }
+function plan(c: ClipProgress, kind: 'picture' | 'sound'): ResumeStream {
+  const s = c[kind]
+  if (kind === 'sound' && c.sound.track === 'none') return { why: 'no-track' }
+  const end = s.end ?? c.duration
+  const at = coveredThrough(c, kind)
+  const base = { through: s.through, to: end, covered: at }
+  const nothing = !s.count && !s.carried
+  if (s.unknown || (c.state === 'unknown' && nothing)) return { ...base, why: 'unknown', from: down(at - RESUME_OVERLAP) }
+  if (nothing) return { ...base, why: 'nothing-returned', from: 0 }
+  if (end !== undefined && at >= end - 0.001) return { ...base, why: 'clear' }
+  // Always a little before where the labels stop, so picture and sound can be matched across the join: the same
+  // rule the engine tells the model (video-timeline.ts). `why` says what is known about the rest.
+  const loose = s.unconfirmedFrom !== undefined && s.unconfirmedFrom <= at + 0.001
+  const why = loose ? 'unconfirmed' : end === undefined ? 'unknown' : c.pending.some(([a, b]) => at >= a - 0.001 && at < b) ? 'pending' : 'gap'
+  return { ...base, why, from: down(at - RESUME_OVERLAP) }
 }
 
 /** Where each stream of one clip picks up again, from its checkpoint alone. */
 export function resumePlan(c: ClipProgress): ResumePlan {
-  const picture = plan(c.picture, c.pending, c.picture.end ?? c.duration, 'picture', c)
-  const sound = plan(c.sound, c.pending, c.sound.end ?? c.duration, 'sound', c)
+  const picture = plan(c, 'picture')
+  const sound = plan(c, 'sound')
   return { n: c.n, picture, sound, needed: picture.from !== undefined || sound.from !== undefined }
 }
 
-/** The starts the person's Resume action sends with the message, so the next receipt counts from there. */
-export function resumeStart(p: ResumePlan): ClipStart | undefined {
-  return clipStart({ picture: p.picture.from, sound: p.sound.from })
+/**
+ * The message that picks clips up again, for the person to read, change and send with the clips attached and approved
+ * again: plain words only. It carries no time, name, number or count of its own, so nothing in it can go stale or
+ * disagree with the files, whichever of them are kept in the box: the engine tells the model each attached file's own
+ * record when the message is sent. It asks for a native review in so many words, so the box says plainly when no clip
+ * is approved for one.
+ */
+export function resumeWords(clips: number): string {
+  const what = clips <= 1 ? 'the attached clip, full timeline with sound, from where it stopped' : 'the attached clips, full timeline with sound, in the order attached, each from where it stopped'
+  return `Resume the native review of ${what}. Match picture and sound by timestamp. Report the last time you received for each track and any gaps.`
 }
-
-const t = (s: number): string => `${Number(s.toFixed(3))}s`
-
-function streamLine(name: 'Pictures' | 'Sound', s: ResumeStream, fps?: number): string {
-  const to = s.to !== undefined ? ` through the end at ${t(s.to)}` : ' through the end'
-  const began = s.began !== undefined ? ` That review was itself resumed at ${t(s.began)}.` : ''
-  const what = name === 'Sound' ? 'sound' : 'pictures'
-  switch (s.why) {
-    case 'no-track':
-      return `${name}: the file has no audio track.`
-    case 'clear':
-      return `${name}: the earlier record shows no gap${s.through !== undefined ? ` (labels through ${t(s.through)})` : ''}. Ask for ${what} only around the restart, to match the two.${began}`
-    case 'unknown':
-      return `${name}: the earlier record could not be read in full, so it cannot say where ${what} stopped. Start at ${t(s.from ?? 0)}${to}.`
-    case 'nothing-returned':
-      return `${name}: nothing came back earlier. Start at ${t(s.from ?? 0)}${to}.`
-    case 'unconfirmed':
-      return `${name}: from ${t(s.from ?? 0)} on, what came back earlier had no timing labels, so it cannot be confirmed. Start at ${t(s.from ?? 0)}${to}.${began}`
-    default:
-      return `${name}: the earlier record has ${name === 'Sound' ? 'sound labels' : `${fps ? `${Number(fps.toFixed(3))} fps ` : ''}picture labels`}${s.through !== undefined ? ` through ${t(s.through)}` : ''}${s.why === 'pending' ? ' and pages still to come' : ''}. Start at ${t(s.from ?? 0)}${to}.${began}`
-  }
-}
-
-const CLOSING = `The ${RESUME_OVERLAP}s before each restart is only there to match picture and sound across the join. Nothing before those times counts as reviewed because of this message. Keep pictures and sound apart, and tell me the last time you actually received for each.`
 
 /**
- * The message that picks one clip up again: fixed words and the checkpoint's numbers only, for the person to read,
- * change and send with the clip attached and approved again. It never says the earlier parts were seen.
+ * The message for clips put back from a receipt made before checkpoints: that record cannot say which file was which
+ * or where each stopped, so the words ask for each clip from its start and say why.
  */
-export function resumeDraft(c: ClipProgress): string {
-  const p = resumePlan(c)
-  const length = c.duration !== undefined ? `, ${t(c.duration)} long` : ''
-  return [
-    `Resume the full timeline review of the clip attached to this message (clip ${c.n} of my earlier review${length}), with sound.`,
-    streamLine('Pictures', p.picture, c.fps),
-    streamLine('Sound', p.sound),
-    CLOSING,
-  ].join('\n')
+export function olderWords(clips: number): string {
+  const what = clips <= 1 ? 'the attached clip natively again, full timeline with sound, from its start' : 'the attached clips natively again, full timeline with sound, in the order attached, each from its start'
+  return `Review ${what}. The earlier record does not say which file was which or where each one stopped. Match picture and sound by timestamp. Report the last time you received for each track and any gaps.`
 }
 
-/** The same for several clips, attached in this order: one short block for each. */
-export function resumeDraftMany(clips: ClipProgress[]): string {
-  if (clips.length === 1) return resumeDraft(clips[0])
-  const blocks = clips.map((c, i) => {
-    const p = resumePlan(c)
-    const length = c.duration !== undefined ? `, ${t(c.duration)}` : ''
-    return [`Attached clip ${i + 1} (clip ${c.n} of my earlier review${length}):`, streamLine('Pictures', p.picture, c.fps), streamLine('Sound', p.sound)].join('\n')
+// ───────────── where a file stands now, across the checkpoints of one chat ─────────────
+
+/** One checkpoint notice of a chat: its row, when, and whose transcript it is in. */
+export interface ReviewRecord {
+  id: string
+  ts: number
+  /** The account whose transcript holds it. */
+  by: string
+  progress: ReviewProgress
+}
+
+export interface ClipStanding {
+  /** The clip as its own checkpoint has it. */
+  clip: ClipProgress
+  /** The same unchanged file's latest record: this one, or a later one in the chat. */
+  latest: ClipProgress
+  /** The later checkpoint holding `latest`, when there is one. */
+  later?: string
+  /** Something is still to be picked up, by the latest record. */
+  needed: boolean
+}
+
+const before = (a: ReviewRecord, b: ReviewRecord, order: ReviewRecord[]): boolean => (a.ts !== b.ts ? a.ts < b.ts : order.indexOf(a) < order.indexOf(b))
+
+/**
+ * Where each clip of one checkpoint stands now. A later checkpoint in the same chat that holds the same unchanged file
+ * (the same fingerprint, once) takes over: from the same account always, since its record carries the earlier one;
+ * from another account only when it has the whole clip, since nothing partial reaches a different account. So a clip
+ * finished since is not offered again, and one picked up part way restarts from where its latest record stops.
+ */
+export function standing(records: ReviewRecord[], noticeId: string): ClipStanding[] {
+  const rec = records.find((r) => r.id === noticeId)
+  if (!rec) return []
+  const later = records.filter((r) => r !== rec && before(rec, r, records)).sort((a, b) => (before(a, b, records) ? 1 : -1))
+  return rec.progress.clips.map((clip) => {
+    const id = clip.source?.id
+    if (id) for (const r of later) {
+      const same = r.progress.clips.filter((x) => x.source?.id === id)
+      if (same.length !== 1) continue
+      if (r.by !== rec.by && same[0].state !== 'clear') continue
+      return { clip, latest: same[0], later: r.id, needed: resumePlan(same[0]).needed }
+    }
+    return { clip, latest: clip, needed: resumePlan(clip).needed }
   })
-  return [
-    `Resume the full timeline review of the ${clips.length} clips attached to this message, one at a time, in the order attached, with sound. They are clips ${clips.map((c) => c.n).join(', ')} of my earlier review.`,
-    ...blocks,
-    CLOSING,
-  ].join('\n\n')
+}
+
+/**
+ * The review a checkpoint continues, when clips of it other than this checkpoint's own are still open: the oldest
+ * earlier checkpoint of the same account that shares a file with it. So the newest card can offer the rest.
+ */
+export function unfinishedBefore(records: ReviewRecord[], noticeId: string): { id: string; open: number; total: number } | undefined {
+  const rec = records.find((r) => r.id === noticeId)
+  if (!rec) return
+  const mine = new Set(rec.progress.clips.flatMap((c) => (c.source ? [c.source.id] : [])))
+  if (!mine.size) return
+  const root = records.filter((r) => r !== rec && r.by === rec.by && before(r, rec, records)).sort((a, b) => (before(a, b, records) ? -1 : 1))
+    .find((r) => r.progress.clips.some((c) => c.source && mine.has(c.source.id)))
+  if (!root) return
+  const open = standing(records, root.id).filter((s) => s.needed)
+  return open.some((s) => s.later !== rec.id) ? { id: root.id, open: open.length, total: root.progress.clips.length + (root.progress.more || 0) } : undefined
+}
+
+/**
+ * The native review still open in a chat, going by its newest checkpoint: the checkpoint to resume from (the review it
+ * continues, when clips of that one are open too), whose transcript holds it, and how many clips are open. For Work.
+ */
+export function openReview(records: ReviewRecord[]): { id: string; by: string; ts: number; open: number } | undefined {
+  const last = records[records.length - 1]
+  if (!last) return
+  const rest = unfinishedBefore(records, last.id)
+  const root = (rest && records.find((r) => r.id === rest.id)) || last
+  const open = rest ? rest.open : standing(records, last.id).filter((s) => s.needed).length
+  return open ? { id: root.id, by: root.by, ts: last.ts, open } : undefined
+}
+
+// ───────────── receipts from before checkpoints (7.0.8) ─────────────
+
+/** What a 7.0.8 receipt's words say, and nothing more: how many clips it lists and how many of them with nothing missing. */
+export interface OlderReceipt {
+  clips: number
+  /** Listed with pictures and sound and nothing missing. Which files they were is not in the record. */
+  complete: number
+}
+
+/**
+ * Reads the receipt text 7.0.8 left ("Native video returned …" and one line per clip). It never named a file, kept
+ * no link to the message and no fingerprint, so it cannot say which clip is which file or whether a file changed:
+ * only these two counts are taken from it.
+ */
+export function olderReceipt(text: unknown): OlderReceipt | undefined {
+  if (typeof text !== 'string' || text.length > 20000 || !/^Native video returned (?:incomplete results|media)\. Counts do not confirm continuous playback\.\n/.test(text)) return
+  const lines = text.split('\n').slice(1).filter((l) => l.trim()).slice(0, 64)
+  if (!lines.length) return
+  const complete = lines.filter((l) => /^(?:Clip \d+ · )?\d+ frames · (?:\d+ audio blocks|no audio track)$/.test(l.trim()) && !/^(?:Clip \d+ · )?0 frames/.test(l.trim())).length
+  return { clips: lines.length, complete }
 }

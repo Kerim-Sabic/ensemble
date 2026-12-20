@@ -11,7 +11,7 @@ import { accentVars, api, baseName, cn, duration, effortLabel, runLabel } from '
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
 import { CopyButton, EditButton } from './MessageActions'
-import { reuseFiles, seedComposer } from './Composer'
+import { reuseFiles, seedComposer, seedReview } from './Composer'
 import { nativeClip } from '@shared/astra'
 import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
@@ -23,7 +23,7 @@ import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { OperatorAsk } from '../operator/OperatorParts'
 import { SocialReviewCard } from './SocialReviewCard'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
-import { reviewProgress } from '@shared/review-progress'
+import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 
@@ -1025,9 +1025,48 @@ function ReuseClips({ item, chatId, accountId }: { item: Of<'user'>; chatId: str
 export const NoticeRow = memo(function NoticeRow({ item, chatId, accountId }: { item: Of<'notice'>; chatId: string; accountId?: string }) {
   if (item.handover) return <HandoverRow item={item} chatId={chatId} />
   // A native review's checkpoint, when its typed numbers read correctly; otherwise the notice as text, as before.
-  if (item.review && reviewProgress(item.review)) return <ReviewCheckpoint item={item} chatId={chatId} />
+  if (item.review && reviewProgress(item.review)) return <ReviewCheckpoint item={item} chatId={chatId} accountId={accountId} />
+  const older = item.review ? undefined : olderReceipt(item.text)
+  if (older && older.complete < older.clips) return <OlderReview item={item} chatId={chatId} clips={older.clips} complete={older.complete} />
   return <PlainNotice item={item} chatId={chatId} accountId={accountId} />
 })
+
+/**
+ * A native review's receipt from before checkpoints (7.0.8): its words, as they were, and one honest way on. That
+ * record names no file and kept no fingerprint, so it cannot say which clip was which file or whether one changed:
+ * nothing is picked up part way from it. The engine puts back the clips of the person's own message it followed,
+ * unapproved, and the box says what is not known. Nothing is sent.
+ */
+function OlderReview({ item, chatId, clips, complete }: { item: Of<'notice'>; chatId: string; clips: number; complete: number }) {
+  const toast = useStore((s) => s.toast)
+  const [busy, setBusy] = useState(false)
+  const Icon = item.level === 'warn' ? AlertTriangle : Info
+  return (
+    <div className="my-1.5 text-[12.5px] text-ink-3" data-older-review>
+      <div className="flex items-start gap-2">
+        <Icon className={cn('mt-px size-[15px] shrink-0', item.level === 'warn' && 'text-warn')} strokeWidth={1.75} />
+        <span className="selectable whitespace-pre-line">{item.text}</span>
+      </div>
+      <div className="mt-1.5 ml-[23px] flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[10px] bg-surface-2 px-2.5 py-1.5 text-[12px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
+        <span className="min-w-0 flex-[1_1_260px]">
+          This record is from before Ensemble 8. It does not say which file each clip was or whether a file has changed since, so a review cannot be picked up part way from it.
+        </span>
+        <button type="button" disabled={busy} className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-[9px] bg-ink px-2.5 py-[3px] font-medium text-inverse hover:opacity-90 disabled:opacity-60"
+          aria-label="Attach that message's clips again: puts them back in the message box, unapproved, for you to check"
+          onClick={() => {
+            setBusy(true)
+            void api.olderClips(chatId, item.id).then((got) => {
+              if (!got.files.length) return toast(got.left.length ? 'The clips of that message are no longer there. Attach them yourself.' : 'No message with clips was found before this record. Attach them yourself.', 'warn')
+              seedReview(chatId, olderWords(got.files.length), { clips: [], files: got.files, left: got.left, older: { clips, complete } })
+              toast(`${got.files.length === 1 ? 'The clip is' : `${got.files.length} clips are`} back in the box, unapproved.`, 'info')
+            }, () => toast('Could not attach the clips again. Attach them yourself.', 'warn')).finally(() => setBusy(false))
+          }}>
+          <RotateCcw aria-hidden className="size-3" /> Attach that message’s clips again
+        </button>
+      </div>
+    </div>
+  )
+}
 
 function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: string; accountId?: string }) {
   const next = useAccountOf(item.action?.kind === 'switch-lead' ? item.action.to : '')

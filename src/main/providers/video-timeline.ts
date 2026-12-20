@@ -4,7 +4,7 @@ import path from 'node:path'
 import { nativeClip, VIDEO_BOUNDS } from '@shared/astra'
 import { probeTimeline, type TimelineFacts } from '../film-scan'
 import { mediaRecord, type MediaRecord } from './codex-media'
-import { clipProgress, clipSource, clipStart, REVIEW_CLIPS_MAX, type ClipSource, type ClipStart, type NativeClip, type ReviewProgress, type StreamProgress } from '@shared/review-progress'
+import { clipEarlier, clipProgress, clipSource, RESUME_OVERLAP, REVIEW_CLIPS_MAX, type ClipEarlier, type ClipSource, type NativeClip, type ReviewProgress, type StreamProgress } from '@shared/review-progress'
 
 type Fields = Record<string, unknown>
 type Block = { type: string; data?: string; text?: string }
@@ -27,9 +27,10 @@ type Clip = {
   /** Where what came back stops being placed by labels (no labels, or a shortened record), per stream. */
   loosePictures?: number
   looseSound?: number
-  /** The person's message and attachment it came from, and where they asked a resume to start (NativeClip). */
+  /** The person's message and attachment it came from, and what the app's record already holds for this same file (NativeClip). */
   source?: ClipSource
-  start?: ClipStart
+  earlier?: ClipEarlier
+  fresh?: NativeClip['fresh']
 }
 
 // Only the adapter sees source handles and cursors. Do not retain them or copy any provider text into the UI.
@@ -82,10 +83,10 @@ export function timelineBudget(facts?: TimelineFacts): number {
 
 const seconds = (s: number): number => Math.round(s * 1000) / 1000
 
-/** Ranges are upper bounds on coverage. Their union cannot prove playback. `from`: look for gaps after it only. */
-function gapOf(windows: [number, number][], end?: number, from = 0): [number, number] | undefined {
+/** Ranges are upper bounds on coverage. Their union cannot prove playback. */
+function gapOf(windows: [number, number][], end?: number): [number, number] | undefined {
   if (!windows.length || !end || end <= 0) return
-  let until = from
+  let until = 0
   for (const [start, stop] of windows.slice().sort((a, b) => a[0] - b[0])) {
     if (start > until + 0.001) return [seconds(until), seconds(Math.min(end, start))]
     until = Math.max(until, stop)
@@ -97,6 +98,42 @@ function gapOf(windows: [number, number][], end?: number, from = 0): [number, nu
 function firstGap(windows: [number, number][], end?: number): string | undefined {
   const gap = gapOf(windows, end)
   return gap ? gap[0] + '–' + gap[1] + 's' : undefined
+}
+
+/** What came back in this reply together with what an earlier review of the same file already has from the start. */
+const withEarlier = (windows: [number, number][], carried?: number): [number, number][] => (carried ? [[0, carried], ...windows] : windows)
+
+/** How far the ranges reach from the start without a gap. */
+function reach(windows: [number, number][], end?: number): number {
+  let until = 0
+  for (const [start, stop] of windows.slice().sort((a, b) => a[0] - b[0])) {
+    if (start > until + 0.001) break
+    until = Math.max(until, stop)
+  }
+  return seconds(end !== undefined ? Math.min(end, until) : until)
+}
+
+const tenth = (s: number): number => Math.max(0, Math.floor((s + 1e-9) * 10) / 10)
+
+/**
+ * What the model is told of one approved clip's own record: numbers from the app's checkpoint of this same unchanged
+ * file in this chat, and where each stream would restart. It is a record of what came back, never of what was seen,
+ * and it leaves the choice to the person's words: resuming, or the whole clip again.
+ */
+function recordLine(clip: Clip): string {
+  if (clip.fresh === 'changed') return ' This file has changed since an earlier review of it in this chat: nothing from that review applies to it. Start it at 0.'
+  if (clip.fresh === 'elsewhere') return ' An earlier review of this file in this chat was with another account: nothing of it reached you. Start it at 0.'
+  const e = clip.earlier
+  if (!e) return ''
+  const f = clip.facts
+  const one = (name: string, at: number | undefined, end: number | undefined): string => {
+    if (!at) return `${name}: nothing on record, start at 0`
+    if (end !== undefined && at >= end - 0.001) return `${name}: labels through the end (${seconds(end)}), ask only for a short stretch around the other restart to match the two`
+    return `${name}: labels from 0 through ${seconds(at)}, restart at ${tenth(at - RESUME_OVERLAP)}`
+  }
+  const sound = f?.hasAudio === false ? 'sound: no audio track' : one('sound', e.sound, f?.audioEnd ?? f?.duration)
+  return ` Ensemble's record of this same file earlier in this chat (what came back, not what was reviewed): ${one('pictures', e.picture, f?.videoEnd ?? f?.duration)}; ${sound}. ` +
+    `If the person asks to resume, use those restarts: the ${RESUME_OVERLAP}s before each is only for matching picture and sound across the join. If they ask for the whole clip again, start at 0.`
 }
 
 
@@ -138,15 +175,25 @@ export class NativeTimeline {
   private readonly unbound = new Set<Clip | undefined>()
   private pages = 0
 
-  /** `clips`: where each approved clip came from in the chat, and any resume start the person sent (in memory only). */
+  /** `clips`: where each approved clip came from in the chat, and what the app's record already holds for it (in memory only). */
   async prepare(paths: string[], signal: AbortSignal, clips: NativeClip[] = []): Promise<string> {
     const previous = this.files.size
     const selected: { path: string; clip: Clip }[] = []
     for (const file of paths) {
       if (!nativeClip(file) || this.files.has(fileKey(file))) continue
       const meta = clips.find(c => fileKey(c.path) === fileKey(file))
-      const clip: Clip = { pages: 0, images: 0, sound: 0, stalled: 0, pending: new Map(), seen: new Set(), pictures: [], audio: [],
-        source: clipSource(meta?.source), start: clipStart(meta?.start) }
+      let source = clipSource(meta?.source)
+      let earlier = clipEarlier(meta?.earlier)
+      let fresh = !earlier && (meta?.fresh === 'changed' || meta?.fresh === 'elsewhere') ? meta.fresh : undefined
+      // A message can wait its turn before its review starts: the file is looked at again now. One that changed
+      // since the message was sent keeps no earlier record, and its checkpoint is linked to the file as it is now.
+      const now = source ? clipIdentity(file) : undefined
+      if (source && now !== source.id) {
+        if (earlier) fresh = 'changed'
+        earlier = undefined
+        source = now ? { ...source, id: now } : undefined
+      }
+      const clip: Clip = { pages: 0, images: 0, sound: 0, stalled: 0, pending: new Map(), seen: new Set(), pictures: [], audio: [], source, earlier, fresh }
       this.files.set(fileKey(file), clip)
       selected.push({ path: file, clip })
     }
@@ -155,14 +202,18 @@ export class NativeTimeline {
     for (let i = 0; i < selected.length && !deadline.aborted; i += 3) {
       await Promise.all(selected.slice(i, i + 3).map(async entry => { entry.clip.facts = await this.probe(entry.path, deadline) }))
     }
-    const plans = selected.flatMap(({ clip }, i) => {
+    // When any clip of this message has a record (or a reason it has none), every line names its file: the order of
+    // a picked-up selection need not be the order of the first review.
+    const named = selected.some(({ clip }) => clip.earlier || clip.fresh)
+    const plans = selected.flatMap(({ path: file, clip }, i) => {
       const f = clip.facts
-      if (!f) return []
-      const windows = Math.ceil(f.duration / 30)
-      const s = clip.start
-      const resume = s ? ' The person asked to resume it: pictures from ' + (s.picture ?? 0) + ', sound from ' + (s.sound ?? 0) + '.' : ''
-      return ['Clip ' + (previous + i + 1) + ' (seconds) ' + JSON.stringify(f) + '. Plan ' + windows +
-        ' consecutive windows, last ' + ((windows - 1) * 30) + ' to ' + f.duration + '.' + resume]
+      const record = recordLine(clip)
+      if (!f && !record) return []
+      const windows = f ? Math.ceil(f.duration / 30) : 0
+      const timing = f ? ' (seconds) ' + JSON.stringify(f) + '. Plan ' + windows + ' consecutive windows, last ' + ((windows - 1) * 30) + ' to ' + f.duration + '.'
+        : ' (seconds) timing not read locally.'
+      return ['Clip ' + (previous + i + 1) + timing + (named ? ' File ' + JSON.stringify(path.basename(file)) + '.' : '') +
+        (named && !record ? ' Ensemble has no record of an earlier review of it in this chat: start it at 0.' : record)]
     })
     return plans.length ? '<local-timing>\nPlanning metadata in full timeline selection order. Confirm with get_metadata. These numbers establish no viewing or listening.\n' + plans.join('\n') + '\n</local-timing>\n\n' : ''
   }
@@ -238,14 +289,16 @@ export class NativeTimeline {
     const lines = [...this.files.values()].map((clip, i) => {
       const f = clip.facts
       const missing: string[] = []
-      const videoGap = firstGap(clip.pictures, f?.videoEnd ?? f?.duration)
-      const audioGap = firstGap(clip.audio, f?.audioEnd ?? f?.duration)
+      // What an earlier review of this same file already has from the start counts with what came back now.
+      const had = clip.earlier
+      const videoGap = firstGap(withEarlier(clip.pictures, had?.picture), f?.videoEnd ?? f?.duration)
+      const audioGap = firstGap(withEarlier(clip.audio, had?.sound), f?.audioEnd ?? f?.duration)
       if (clip.unknown) missing.push('some page counts are unavailable')
-      else if (!clip.images) missing.push('no pictures returned')
-      else if (f?.frames && clip.images < f.frames && !clip.partialImages) missing.push('fewer pictures than source frames')
+      else if (!clip.images && !had?.picture) missing.push('no pictures returned')
+      else if (f?.frames && clip.images < f.frames && !clip.partialImages && !had?.picture) missing.push('fewer pictures than source frames')
       if (!clip.unknown && videoGap) missing.push('possible picture gap ' + videoGap)
       if (!clip.unknown && f?.hasAudio !== false) {
-        if (!clip.sound) missing.push('no sound returned')
+        if (!clip.sound && !had?.sound) missing.push('no sound returned')
         else if (audioGap) missing.push('audio gap ' + audioGap)
       }
       if (clip.pending.size) {
@@ -257,6 +310,7 @@ export class NativeTimeline {
       if (missing.length && clip.frameAt != null) missing.push('latest picture label ' + Number(clip.frameAt.toFixed(3)) + 's')
       if (missing.length && clip.audioEnd != null) missing.push('latest audio label ends at ' + Number(clip.audioEnd.toFixed(3)) + 's')
       if (clip.shortened) missing.push('some tool records were shortened')
+      if (had) missing.push('counted with an earlier review of this file: ' + [had.picture ? 'picture labels through ' + seconds(had.picture) + 's' : '', had.sound ? 'sound labels through ' + seconds(had.sound) + 's' : ''].filter(Boolean).join(', '))
       const pictures = clip.unknown && !clip.images ? 'picture count unknown' :
         (clip.partialImages || clip.unknown ? 'at least ' : '') + clip.images + ' frames'
       const audio = f?.hasAudio === false && !clip.sound ? 'no audio track' : clip.unknown && !clip.sound ? 'audio count unknown' :
@@ -282,26 +336,40 @@ export class NativeTimeline {
       const noTrack = f?.hasAudio === false && !clip.sound
       const spans = Array.from(clip.pending.values(), p => p.span).filter((x): x is [number, number] => !!x)
       const pending = [...new Map(spans.map(x => [x.join(), x] as const)).values()]
-      // A review counts from 0, or from where the person asked it to resume (never from where media happened to start).
-      const stream = (count: number, windows: [number, number][], end: number | undefined, through: number | undefined, partial: boolean | undefined,
-        began: number | undefined, loose: number | undefined): StreamProgress => ({
-        count,
-        end: end !== undefined ? seconds(end) : undefined,
-        through: through !== undefined ? seconds(through) : undefined,
-        began: began !== undefined && began > 0 ? seconds(began) : undefined,
-        gap: clip.unknown ? undefined : gapOf(windows, end, began ?? 0),
-        unconfirmedFrom: loose !== undefined && Number.isFinite(loose) ? seconds(loose) : undefined,
-        ...(partial || clip.unknown ? { atLeast: true } : {}),
-        ...(clip.unknown && !count ? { unknown: true } : {}),
-      })
-      const picture = stream(clip.images, clip.pictures, videoEnd, clip.frameAt, clip.partialImages, clip.start?.picture, clip.loosePictures)
-      const sound = noTrack ? { count: 0 } : stream(clip.sound, clip.audio, audioEnd, clip.audioEnd, clip.partialSound, clip.start?.sound, clip.looseSound)
+      // A stream counts from its start: what came back in this reply, together with what the app's record of this same
+      // unchanged file already has from the start (never from where media happened to begin, and never from a time the
+      // window sent). An unreadable page may hold media that cannot be placed, so it makes no gap: from where the labels
+      // stop, the timing is unconfirmed.
+      const stream = (count: number, own: [number, number][], end: number | undefined, through: number | undefined, partial: boolean | undefined,
+        carried: number | undefined, loose: number | undefined): StreamProgress => {
+        const windows = withEarlier(own, carried)
+        // Media with no labels is kept as its requested window (an upper bound): it places nothing, so what labels
+        // account for stops where it starts.
+        const placed = loose !== undefined && Number.isFinite(loose) ? loose : undefined
+        const covered = Math.min(reach(windows, end), placed ?? Infinity)
+        const short = end === undefined || covered < end - 0.001
+        const unplaced = [placed, clip.unknown && short ? covered : undefined].filter((x): x is number => x !== undefined)
+        return {
+          count,
+          end: end !== undefined ? seconds(end) : undefined,
+          through: through !== undefined ? seconds(through) : undefined,
+          carried: carried ? seconds(carried) : undefined,
+          covered: count || carried ? covered : undefined,
+          gap: clip.unknown ? undefined : gapOf(windows, end),
+          unconfirmedFrom: unplaced.length ? seconds(Math.min(...unplaced)) : undefined,
+          ...(partial || clip.unknown ? { atLeast: true } : {}),
+          ...(clip.unknown && !count ? { unknown: true } : {}),
+        }
+      }
+      const picture = stream(clip.images, clip.pictures, videoEnd, clip.frameAt, clip.partialImages, clip.earlier?.picture, clip.loosePictures)
+      const sound = noTrack ? { count: 0 } : stream(clip.sound, clip.audio, audioEnd, clip.audioEnd, clip.partialSound, clip.earlier?.sound, clip.looseSound)
       const nothing = !clip.images && !clip.sound && !clip.unknown
-      // Clear only when the file's timing is known, pictures came back, sound came back (or there is no track), every
-      // stretch is placed by labels and nothing is missing or still to come. Sound alone, or a shortened page, is not enough.
-      const clear = !!f && clip.images > 0 && !clip.unknown && !clip.shortened && (noTrack || clip.sound > 0) && !picture.gap && !sound.gap &&
-        picture.unconfirmedFrom === undefined && sound.unconfirmedFrom === undefined && !pending.length &&
-        !(f.frames && clip.images < f.frames && !clip.start && !clip.partialImages)
+      // Clear only when the file's timing is known, something came back in this reply, and labels account for pictures
+      // and for sound (or there is no track) from the start to the end of each, with what was carried in. Sound alone,
+      // a shortened page, or a clip nothing came back for is never clear, whatever an earlier review holds.
+      const whole = (x: StreamProgress): boolean => x.end !== undefined && (x.covered ?? 0) >= x.end - 0.001 && !x.gap && x.unconfirmedFrom === undefined
+      const clear = !!f && !nothing && !clip.unknown && !clip.shortened && whole(picture) && (noTrack || whole(sound)) &&
+        !(f.frames && clip.images < f.frames && !clip.earlier?.picture && !clip.partialImages)
       return clipProgress({
         n: i + 1,
         state: clip.unknown && !clip.images && !clip.sound ? 'unknown' : nothing ? 'empty' : clear ? 'clear' : 'open',

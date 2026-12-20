@@ -118,6 +118,8 @@ export interface SessionHost {
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
   /** What the agent's program said it takes (pictures, sound). */
   onCapabilities?(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void
+  /** What the chat's own review checkpoints hold now for clips about to be reviewed: read again when the turn starts. */
+  clipRecords?(session: AgentSession, clips: import('@shared/review-progress').NativeClip[]): import('@shared/review-progress').NativeClip[]
   allowsSound?(session: AgentSession, grant: SoundApproval): boolean
   /** A stopped turn's program was let go: whatever address it was given for the team's tools stops answering. */
   letGo?(session: AgentSession): void
@@ -666,7 +668,8 @@ export class AgentSession implements RuntimeHost {
         images: next.images, origin: next.origin,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
-        nativeClips: video ? next.nativeClips : undefined,
+        // A message can wait its turn: what is on record for its clips is read now, not when it was sent.
+        nativeClips: video && next.nativeClips ? this.host.clipRecords?.(this, next.nativeClips) ?? next.nativeClips : undefined,
         audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })

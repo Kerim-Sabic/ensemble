@@ -27,6 +27,24 @@ export function localFilePath(p: string): boolean {
   return /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('/')
 }
 
+/**
+ * Names for a list of attached files that tell them apart: the file name, and for files that share one, as much of
+ * the folder above it as it takes ("intro.mp4 · set-a"). Display only; nothing is matched by these.
+ */
+export function distinctNames(files: readonly { name: string; path: string }[]): string[] {
+  const parts = files.map((f) => f.path.split(/[\\/]+/).filter(Boolean).slice(0, -1))
+  const label = (i: number, depth: number): string => (depth ? `${files[i].name} · ${parts[i].slice(-depth).join('/')}` : files[i].name)
+  return files.map((f, i) => {
+    const twins = files.map((g, j) => j).filter((j) => j !== i && files[j].name.toLowerCase() === f.name.toLowerCase() && files[j].path !== f.path)
+    if (!twins.length) return f.name
+    for (let depth = 1; depth <= parts[i].length; depth++) {
+      const mine = label(i, depth).toLowerCase()
+      if (twins.every((j) => label(j, Math.min(depth, parts[j].length)).toLowerCase() !== mine)) return label(i, depth)
+    }
+    return label(i, parts[i].length)
+  })
+}
+
 /** Sizes as people read them in file lists: decimal, one decimal place from GB. */
 export function sizeLabel(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1)} GB`

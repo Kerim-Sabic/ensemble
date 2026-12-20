@@ -78,6 +78,7 @@ const METHODS = [
   'resumeChat',
   'dismissRecovery',
   'resumeClips',
+  'olderClips',
   'reuseClips',
   'exportChat',
   'folderChanges',

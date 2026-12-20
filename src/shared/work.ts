@@ -44,6 +44,11 @@ export interface WorkInput {
   agents: { accountId: string; phase?: AgentPhase }[]
   goal?: Goal | null
   recovery?: Chat['recovery']
+  /**
+   * A native video review in this chat with clips still open (review-progress.ts openReview): the checkpoint to
+   * resume from, whose transcript holds it, when its newest checkpoint was written, and how many clips.
+   */
+  review?: { accountId: string; itemId: string; ts: number; open: number }
   /** The evidence since the request (EvidenceRef 'since'), or null while it has not been read. */
   evidence: Evidence | null
   /** Someone in the chat is at work right now. */
@@ -53,7 +58,7 @@ export interface WorkInput {
 export type GapKind =
   | 'check-failed' | 'check-stale' | 'check-unknown' | 'untested' | 'uncertain'
   | 'task-failed' | 'task-interrupted' | 'task-open'
-  | 'stopped' | 'reply-failed' | 'unsent' | 'goal-open' | 'partial' | 'review-raised'
+  | 'stopped' | 'reply-failed' | 'unsent' | 'goal-open' | 'partial' | 'review-raised' | 'review-open'
 
 /** Where a gap is shown in full: a task, a row in the transcript, a changed file, or the evidence. */
 export type Target = { kind: 'task'; id: string } | { kind: 'item'; accountId: string; itemId: string } | { kind: 'file'; path: string } | { kind: 'evidence' }
@@ -67,7 +72,7 @@ export interface Gap {
   target?: Target
 }
 
-export type MoveId = 'fix-checks' | 'continue' | 'remaining' | 'rerun-checks' | 'send-waiting' | 'review'
+export type MoveId = 'fix-checks' | 'continue' | 'remaining' | 'rerun-checks' | 'send-waiting' | 'review' | 'resume-review'
 
 /** A deliberate next step. It only ever fills the message box (or opens the waiting message); the person sends it. */
 export interface Move {
@@ -264,6 +269,10 @@ export function workState(w: WorkInput): WorkState {
     else if (t.status === 'interrupted') gaps.push({ kind: 'task-interrupted', text: `Task ${taskLine(t)} was cut short`, target: { kind: 'task', id: t.id } })
     else if ((t.status === 'queued' || t.status === 'running') && !w.busy) gaps.push({ kind: 'task-open', text: `Task ${taskLine(t)} is ${t.status === 'queued' ? 'waiting to start' : 'marked as running, with nobody at work'}`, target: { kind: 'task', id: t.id } })
   }
+  // A native review of this job with clips still open: it carries on only with the clips attached and approved again,
+  // so its own move comes first (a plain "continue" would reach the model with no clip and no approval).
+  const review = w.review && w.review.open > 0 && w.review.ts >= from ? w.review : undefined
+  if (review) gaps.push({ kind: 'review-open', text: `A native review has ${plural(review.open, 'clip')} still open`, target: { kind: 'item', accountId: review.accountId, itemId: review.itemId } })
   if (lastTurn && lastTurn.status === 'interrupted') gaps.push({ kind: 'stopped', text: `${ownerName}'s last reply was stopped before it finished`, target: target(lastTurn.id) })
   else if (lastTurn && lastTurn.status === 'error') gaps.push({ kind: 'reply-failed', text: `${ownerName}'s last reply ended with an error`, target: target(lastTurn.id) })
   // A message of the person's that never went: pointed to, never quoted (its words stay in the chat only).
@@ -301,6 +310,8 @@ export function workState(w: WorkInput): WorkState {
   // ── next moves, from the gaps, in fixed words ──
   const names = (rs: CheckRun[]): string => [...new Set(rs.map((r) => checkName(r.what)))].join(' and ')
   const next: Move[] = []
+  // Opens the review's own Resume (the files back in the box, unapproved): it has no words of its own to send.
+  if (review) next.push({ id: 'resume-review', label: `Resume the ${review.open === 1 ? 'open clip' : `${review.open} open clips`}`, why: gaps.find((g) => g.kind === 'review-open')!.text, prompt: '', target: gaps.find((g) => g.kind === 'review-open')!.target })
   const failed = checks.filter((r) => r.state === 'failed')
   const one = failed.length === 1
   if (failed.length) next.push(readOnly ? {
@@ -337,7 +348,7 @@ export function workState(w: WorkInput): WorkState {
   })
 
   // ── tone and the one line ──
-  const attention = gaps.some((g) => ['check-failed', 'task-failed', 'task-interrupted', 'stopped', 'reply-failed', 'unsent'].includes(g.kind))
+  const attention = gaps.some((g) => ['check-failed', 'task-failed', 'task-interrupted', 'stopped', 'reply-failed', 'unsent', 'review-open'].includes(g.kind))
   const tone: WorkState['tone'] = w.busy ? 'running' : attention ? 'attention' : gaps.length ? 'unverified' : 'done'
   const first = gaps.find((g) => g.kind !== 'partial' && g.kind !== 'uncertain') || gaps[0]
   // Only concrete open items are counted on the line; what the record merely cannot show is in the panel.
@@ -383,6 +394,8 @@ export function workBrief(s: WorkState, max = 2400): string {
   for (const x of s.since.slice(-3)) lines.push(`${x.how === 'steered' ? 'Added while working' : x.how === 'answer' ? 'Answered since' : 'Added since'}: ${datum(x.text, 160)}`)
   const open = s.gaps.filter((g) => g.kind !== 'partial' && g.kind !== 'unsent')
   if (open.length) lines.push(`Open: ${open.slice(0, 5).map((g) => datum(g.text + (g.detail ? `${g.kind === 'uncertain' ? ':' : ' -'} ${g.detail}` : ''), 140)).join('; ')}${open.length > 5 ? `; and ${open.length - 5} more` : ''}`)
+  // What a model without the clips should know, so it does not ask the person for paths, lists or timestamps.
+  if (s.gaps.some((g) => g.kind === 'review-open')) lines.push('Native review: video and sound reach you only for clips the person attaches and approves with a message, and this record carries no approval. Ensemble shows the person a Resume action on that review’s checkpoint in this chat, which puts the same files back for them to approve.')
   if (s.checks.length) lines.push(`Checks as they stand: ${s.checks.slice(0, 4).map((r) => `${checkName(r.what)} ${r.state === 'stale' ? 'not rerun after changes' : r.state === 'unknown' ? 'unclear' : r.state}${r.summary ? ` ${datum(r.summary, 60)}` : ''}`).join('; ')}`)
   else if (s.changed.length) lines.push('Checks as they stand: none ran after the changes.')
   if (s.partial) lines.push('The record does not reach back to the request, so it may not show everything that was done.')

@@ -180,6 +180,8 @@ export class CodexRuntime implements AgentRuntime {
   private timeline: NativeTimeline | null = null
   /** How long a run that was asked to stop gets to do so before the app moves on without it. Never applies to a run nobody asked to stop. */
   static abortGraceMs = 15_000
+  /** Reads an approved clip's own timing before its review (ffprobe on the local file). Checks give fixed timing here. */
+  static clipTiming: ConstructorParameters<typeof NativeTimeline>[0] = undefined
   private briefed: boolean
   private level: PermissionLevel
   private threadId: string | null
@@ -260,7 +262,7 @@ export class CodexRuntime implements AgentRuntime {
     let views = 0
     let limitsInRow = 0
     const windows = new Map<string, number>()
-    const timeline = new NativeTimeline()
+    const timeline = new NativeTimeline(CodexRuntime.clipTiming)
     this.timeline = timeline
     const watchVideo = (kind: VideoToolKind, args: Record<string, unknown> | undefined, failed: boolean,
       result: Extract<ThreadItem, { type: 'mcp_tool_call' }>['result'], message?: string, record?: MediaRecord): void => {

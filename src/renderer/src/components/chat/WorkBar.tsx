@@ -10,6 +10,9 @@ import { cn } from '@/lib/util'
 import { EvidenceDetail, useEvidence } from '../evidence/Evidence'
 import { revealItem } from './Transcript'
 import { seedWork } from './Composer'
+import { resumeOpenClips } from './ReviewCheckpoint'
+import { chatReviewRecords } from './reviewRecords'
+import { openReview, type ReviewRecord } from '@shared/review-progress'
 import './work-bar.css'
 
 // Work: where the latest substantial job in this chat stands, for the person coming back to it. One quiet line
@@ -20,6 +23,7 @@ import './work-bar.css'
 const NO_ITEMS: Item[] = []
 const NO_TASKS: Task[] = []
 const NO_LISTS: Item[][] = []
+const NO_RECORDS: ReviewRecord[] = []
 
 /** Hidden until the job changes: per chat, the request and what is open, in this window's storage. */
 const hiddenKey = (chatId: string): string => `ensemble.work.hidden.${chatId}`
@@ -48,6 +52,8 @@ function useWorkState(chatId: string): { state: WorkState; ev: Evidence | null }
   })
   const otherLists = useStore(useShallow((s) => (otherIds ? otherIds.split('|').map((id) => s.items[agentKey(chatId, id)] ?? NO_ITEMS) : NO_LISTS)))
   const tasks = useStore((s) => s.tasks[chatId] ?? NO_TASKS)
+  // The chat's native review checkpoints: the same list until one is added, and not read at all while anyone works.
+  const records = useStore((s) => (busy ? NO_RECORDS : chatReviewRecords(s.items, chatId)))
   const chat = useStore((s) => s.chats.find((c) => c.id === chatId))
   const members = useStore((s) => s.members)
   const base = useMemo(() => {
@@ -59,8 +65,10 @@ function useWorkState(chatId: string): { state: WorkState; ev: Evidence | null }
       return { accountId, phase: phase as 'idle' }
     })
     const others = otherIds ? otherIds.split('|').map((accountId, i) => ({ accountId, items: otherLists[i] ?? NO_ITEMS })) : []
-    return { cwd: chat?.cwd, names, leadId, lead: items, others, tasks, agents, goal: chat?.goal, recovery: chat?.recovery, busy: false }
-  }, [chat?.cwd, chat?.goal, chat?.recovery, members, leadId, items, otherIds, otherLists, tasks, agentSig, busy])
+    const open = openReview(records)
+    return { cwd: chat?.cwd, names, leadId, lead: items, others, tasks, agents, goal: chat?.goal, recovery: chat?.recovery, busy: false,
+      ...(open ? { review: { accountId: open.by, itemId: open.id, ts: open.ts, open: open.open } } : {}) }
+  }, [chat?.cwd, chat?.goal, chat?.recovery, members, leadId, items, otherIds, otherLists, tasks, agentSig, busy, records])
   // First what was asked (no evidence needed), then the record since then.
   const first = useMemo(() => (base ? workState({ ...base, evidence: null }) : null), [base])
   const from = first?.request?.ts
@@ -87,6 +95,7 @@ const GAP_ICON: Record<Gap['kind'], { icon: typeof Check; tone: string }> = {
   uncertain: { icon: ShieldQuestion, tone: 'text-ink-3' },
   partial: { icon: CircleDashed, tone: 'text-ink-3' },
   'review-raised': { icon: UserCheck, tone: 'text-warn' },
+  'review-open': { icon: RotateCcw, tone: 'text-warn' },
 }
 
 const CHECK_MARK: Record<CheckRun['state'], { label: string; tone: string }> = {
@@ -126,6 +135,11 @@ function WorkDetail({ chatId, state, ev, close }: { chatId: string; state: WorkS
     } else if (t.kind === 'file') setModal({ kind: 'diff', chatId, path: t.path })
   }
   const move = (m: Move): void => {
+    // A native review is carried on from its own checkpoint: the engine puts the files back, unapproved.
+    if (m.id === 'resume-review' && m.target?.kind === 'item') {
+      close()
+      return void resumeOpenClips(chatId, m.target.itemId, m.target.accountId)
+    }
     if (m.id === 'send-waiting' || !m.prompt) return go(m.target)
     if (!state.request) return
     seedWork(chatId, m.prompt, state.request.itemId)
@@ -323,7 +337,12 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      {first && first.prompt && state.request && (
+      {first && first.id === 'resume-review' && first.target?.kind === 'item' ? (
+        <button type="button" className="work-action shrink-0" title={`${first.label}: puts the same files back in the message box, unapproved, for you to check`}
+          onClick={() => first.target?.kind === 'item' && void resumeOpenClips(chatId, first.target.itemId, first.target.accountId)}>
+          {first.label}
+        </button>
+      ) : first && first.prompt && state.request && (
         <button type="button" className="work-action shrink-0" title={`${first.label}: fills the message box for you to review`}
           onClick={() => seedWork(chatId, first.prompt, state.request!.itemId)}>
           {first.label}

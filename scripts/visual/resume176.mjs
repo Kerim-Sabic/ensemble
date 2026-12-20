@@ -110,7 +110,7 @@ if (process.argv.includes('--check')) {
   console.log(output)
   assert.doesNotMatch(output, /\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled/i)
   assert.match(output, /clips shown: 16\b/)
-  assert.match(output, /box: Resume the full timeline review.*clip 3\b/)
+  assert.match(output, /box: Resume the native review.*full timeline with sound.*Match picture and sound by timestamp.*attach clip 3 again/)
   assert.match(output, /messages sent before (\d+), after \1\b/)
   assert.match(output, /draft kept: true/)
   assert.match(output, /button: Attach these 2 clips again.*atlas-intro\.mp4.*birch-demo\.mp4.*approved boxes ticked: 0/)

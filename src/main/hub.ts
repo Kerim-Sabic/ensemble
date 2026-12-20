@@ -43,7 +43,7 @@ import {
   type SetupStatus,
   type VaultNote,
   type WorktreeReview, type ResumedClips, baseOf } from '@shared/types'
-import { clipStart, resumePlan, resumeStart, reviewProgress, type NativeClip } from '@shared/review-progress'
+import { clipEarlier, coveredThrough, olderReceipt, openReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
 import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
 import { channelIntent, channelNote } from '@shared/channel-study'
@@ -179,6 +179,8 @@ const LIGHT_LIMIT = 110_000
 /** Words that mean "pick up where you were", said to a team that was cut short. */
 // Only unqualified consent can restart the whole queue. "Continue, but
 // don't deploy" must reach the lead with its restriction before any work.
+/** Words about a review under way or what is left of it: when one is open, the model is told how it is picked up. */
+const REVIEW_TALK = /\b(?:clips?|videos?|references?|footage|review(?:s|ed|ing)?|re-?attach\w*|natively?|full timeline|pictures?|frames?|sound|audio|continue|carry on|go on|keep going|resume|proceed|next(?: one)?|the rest|remaining|nastavi)\b/i
 const CONTINUE = /^\s*(?:please[ ,]+)?(?:continue|carry on|go on|keep going|resume|proceed|pick (?:it )?up|go ahead|nastavi)(?:\s+(?:where (?:you|we|they) left off|the (?:work|tasks)))?(?:[ ,]+please)?[.!\s]*$/i
 /** Signs that an agent's process died, as opposed to the agent failing at its work. */
 const DIED = /stopped unexpectedly|process exited|exited with code|terminated|ECONNRESET|EPIPE|spawn /i
@@ -3016,14 +3018,16 @@ ${task.brief}`.slice(0, 3000)
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
-    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio,
-      this.timelineClips(attachments, text, approval, item.id, req.resume))) {
+    const nativeClips = this.timelineClips(session, attachments, text, approval, item.id)
+    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio, nativeClips)) {
       this.send(req)
       if (access) session.add(access)
       return 'sent'
     }
     session.add(item)
     if (access) session.add(access)
+    const changed = this.changedNotice(nativeClips, attachments)
+    if (changed) session.add(changed)
     if (heard?.refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: heard.refused })
     this.touch(chat, text)
     return 'steered'
@@ -3256,9 +3260,13 @@ ${task.brief}`.slice(0, 3000)
     if (record) {
       body = `${record}\n\n${body}`
       if (req.work) item.work = true
-    }
+    } else if (!control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
     session.add(item)
     if (access) session.add(access)
+    // What the app's own record holds for each approved full timeline clip, found now by the file's fingerprint.
+    const nativeClips = reviewModel ? this.timelineClips(session, attachments, text, account.id, item.id) : undefined
+    const changed = this.changedNotice(nativeClips, attachments)
+    if (changed) session.add(changed)
     // Clips the person approved for native review that will not get it: said at once, never downgraded quietly.
     const refused = !reviewModel && attachments.some(f => f.nativeVideoFor) ? this.reviewRefused(chat, account, attachments, text, { control, goal: !!goalIn }) : ''
     if (refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: refused })
@@ -3366,7 +3374,7 @@ ${task.brief}`.slice(0, 3000)
       nativeVideoFor: reviewModel ? account.id : undefined,
       nativeVideoNote: reviewModel ? reviewNote : undefined,
       nativeTimeline: reviewModel ? timelinePaths(attachments, text, account.id) : undefined,
-      nativeClips: reviewModel ? this.timelineClips(attachments, text, account.id, item.id, req.resume) : undefined,
+      nativeClips,
       mediaReview: media.review,
       audio: heard.audio,
       offline: !control && localSourcesOnly(text) || undefined,
@@ -3836,7 +3844,9 @@ ${task.brief}`.slice(0, 3000)
       const a = this.accounts.get(id)
       if (a) names[id] = a.name
     }
+    const review = openReview(this.reviewRecords(chat.id))
     return {
+      ...(review ? { review: { accountId: review.by, itemId: review.id, ts: review.ts, open: review.open } } : {}),
       cwd: chat.cwd, names, leadId: lead.account.id, lead: lead.items, tasks,
       // The rest of this chat's transcripts (never another chat's): a lead that took over finds the job there.
       others: sessions.filter((x) => x !== lead).map((x) => ({ accountId: x.account.id, items: x.items })),
@@ -3865,38 +3875,121 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /**
-   * The approved full timeline clips of one message, each with where it came from (this row and its place in it,
-   * with a fingerprint of the file now) and any resume start the person sent with it. Kept for that turn only.
+   * For a message that speaks of the review while a native review in this transcript still has clips open, and that
+   * carries no clip approved for one: the model is told it has no native video in this reply and where the person
+   * picks the review up, so it does not ask them for files, lists or timestamps. Nothing is approved or sent by it.
    */
-  private timelineClips(attachments: Attachment[], text: string, accountId: string | undefined, itemId: string, resume?: SendRequest['resume']): NativeClip[] | undefined {
+  private reviewOpenNote(session: AgentSession, text: string): string {
+    if (!REVIEW_TALK.test(text)) return ''
+    const open = openReview(this.reviewRecords(session.chat.id).filter((r) => r.session === session))
+    if (!open) return ''
+    return `<native-review-open>\nEnsemble: a native video review in this chat still has ${open.open === 1 ? '1 clip' : `${open.open} clips`} open. This message carries no clip approved for native review, so you have no native video or sound in this reply: it is given per message, for clips the person attaches and approves. Ensemble shows the person a Resume action on that review's checkpoint in this chat, which puts the same files back for them to approve. If native review is needed to do what they ask, say so in one plain sentence and point to Resume. Do not ask for file paths, lists or timestamps.\n</native-review-open>\n\n`
+  }
+
+  /** The native review checkpoints of a chat, oldest first, each with the transcript it is in. */
+  private reviewRecords(chatId: string): (ReviewRecord & { session: AgentSession; notice: Extract<Item, { kind: 'notice' }> })[] {
+    const out: (ReviewRecord & { session: AgentSession; notice: Extract<Item, { kind: 'notice' }> })[] = []
+    for (const session of this.sessionsOf(chatId)) for (const i of session.items) {
+      if (i.kind !== 'notice' || !i.review) continue
+      const progress = reviewProgress(i.review)
+      if (progress) out.push({ id: i.id, ts: i.ts, by: session.account.id, progress, session, notice: i })
+    }
+    return out.sort((a, b) => a.ts - b.ts)
+  }
+
+  /**
+   * The approved full timeline clips of one message, each with where it came from (this row and its place in it,
+   * with a fingerprint of the file now) and what this chat's own checkpoints already hold for it on this account:
+   * the latest record of the same unchanged file in this account's transcript, as how far labels account for each
+   * stream from its start. Found here, by the fingerprint, when the message is sent: nothing the window says about
+   * where a clip restarts is used. A file that changed since its review, or one only another account reviewed, gets
+   * no record, and the model is told so. Kept for that turn only.
+   */
+  private timelineClips(session: AgentSession, attachments: Attachment[], text: string, accountId: string | undefined, itemId: string): NativeClip[] | undefined {
     const paths = timelinePaths(attachments, text, accountId)
     if (!paths) return
-    return paths.map((p) => {
+    return this.clipRecords(session, paths.map((p) => {
       const index = attachments.findIndex((a) => a.path === p)
       const id = clipIdentity(p)
-      const asked = index >= 0 && Array.isArray(resume?.clips) ? resume.clips.find((c) => c && c.index === index) : undefined
-      return { path: p, source: id && index >= 0 && index < 64 ? { item: itemId, index, id } : undefined, start: clipStart(asked) }
+      return { path: p, source: id && index >= 0 && index < 64 ? { item: itemId, index, id } : undefined }
+    }))
+  }
+
+  /**
+   * The same clips with what the chat's checkpoints hold for each now, by the file's fingerprint as it is now. Asked
+   * when a message is sent and again when its turn starts (SessionHost): a message that waited behind another review
+   * of the same file counts that review too, and a file that changed while it waited carries nothing.
+   */
+  clipRecords(session: AgentSession, clips: NativeClip[]): NativeClip[] {
+    const records = this.reviewRecords(session.chat.id)
+    const key = (p: string): string => path.resolve(p).toLowerCase()
+    // The file each recorded clip was, by the person's own row: only to tell a changed file from one never reviewed.
+    let rows: Map<string, Extract<Item, { kind: 'user' }>> | undefined
+    const wasAt = (rec: (typeof records)[number], file: string): boolean => {
+      if (rec.session !== session) return false
+      rows ??= new Map(session.items.flatMap((i) => (i.kind === 'user' ? [[i.id, i] as const] : [])))
+      return rec.progress.clips.some((c) => {
+        const a = c.source && rows!.get(c.source.item)?.attachments?.[c.source.index]
+        return !!a && key(a.path) === key(file)
+      })
+    }
+    const recordOf = (file: string, id: string): Pick<NativeClip, 'earlier' | 'fresh'> => {
+      let elsewhere = false
+      for (let r = records.length - 1; r >= 0; r--) {
+        const rec = records[r]
+        const same = rec.progress.clips.filter((c) => c.source?.id === id)
+        if (same.length > 1) return {}
+        if (same.length === 1) {
+          if (rec.session !== session) {
+            elsewhere = true
+            continue
+          }
+          const earlier = clipEarlier({ picture: coveredThrough(same[0], 'picture'), sound: coveredThrough(same[0], 'sound') })
+          return earlier ? { earlier } : {}
+        }
+        if (wasAt(rec, file)) return { fresh: 'changed' }
+      }
+      return elsewhere ? { fresh: 'elsewhere' } : {}
+    }
+    return clips.map((c) => {
+      const id = clipIdentity(c.path)
+      return { path: c.path, ...(c.source && id ? { source: { ...c.source, id } } : {}), ...(id ? recordOf(c.path, id) : {}) }
     })
+  }
+
+  /** Said in the chat when a clip approved for review has changed since this chat's earlier review of it: that record is not used. */
+  private changedNotice(clips: NativeClip[] | undefined, attachments: Attachment[]): Item | undefined {
+    const names = (clips || []).filter((c) => c.fresh === 'changed').map((c) => attachments.find((a) => a.path === c.path)?.name || path.basename(c.path))
+    if (!names.length) return
+    const one = names.length === 1
+    const which = one ? names[0] : names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+    return { id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${which} ${one ? 'has' : 'have'} changed since the earlier review in this chat, so that review is not counted for ${one ? 'it' : 'them'}: ${one ? 'it is' : 'they are'} reviewed from the start.` }
   }
 
   /**
    * A native review's clips, put back for the message box: from the checkpoint notice `noticeId` in this chat, each the
    * very file the person attached to their own earlier message, found by that row and the attachment's place in it and
    * checked to be unchanged (clipIdentity). In the order of that review. Nothing is approved or sent: the files come
-   * back as plain attachments. A clip with no recorded source, a row that is not the person's, a file that changed or
-   * went, or two clips that would be the same file are left out and named.
+   * back as plain attachments. Without `wanted`, the clips that still need picking up as each stands now: one a later
+   * checkpoint in this chat finished is not put back again. A clip with no recorded source, a row that is not the
+   * person's, a file that changed or went, or two clips that would be the same file are left out and named.
    */
   resumeClips(chatId: string, noticeId: string, wanted?: number[]): ResumedClips {
     const out: ResumedClips = { files: [], clips: [], left: [] }
     if (!this.chats.get(chatId) || typeof noticeId !== 'string') return out
-    const session = this.sessionsOf(chatId).find((s) => s.items.some((i) => i.id === noticeId && i.kind === 'notice'))
-    const notice = session?.items.find((i): i is Extract<Item, { kind: 'notice' }> => i.id === noticeId && i.kind === 'notice')
-    const progress = reviewProgress(notice?.review)
-    if (!session || !notice || !progress) return out
+    const records = this.reviewRecords(chatId)
+    const rec = records.find((r) => r.id === noticeId)
+    if (!rec) return out
+    const { session, notice } = rec
     const ask = Array.isArray(wanted) ? new Set(wanted.filter((n) => Number.isInteger(n))) : null
-    const chosen = progress.clips.filter((c) => (ask ? ask.has(c.n) : resumePlan(c).needed))
-    const found: { n: number; path: string; name: string; start?: ReturnType<typeof resumeStart>; at: string }[] = []
-    for (const c of chosen) {
+    const found: { n: number; path: string; name: string; at: string }[] = []
+    for (const st of standing(records, noticeId)) {
+      const c = st.clip
+      if (ask ? !ask.has(c.n) : !st.needed) continue
+      if (!st.needed && st.later) {
+        out.left.push({ n: c.n, why: 'finished since' })
+        continue
+      }
       const src = c.source
       if (!src) {
         out.left.push({ n: c.n, why: 'not recorded' })
@@ -3912,7 +4005,7 @@ ${task.brief}`.slice(0, 3000)
         out.left.push({ n: c.n, why: 'changed or missing' })
         continue
       }
-      found.push({ n: c.n, path: file.path, name: file.name, start: resumeStart(resumePlan(c)), at: `${src.item}:${src.index}` })
+      found.push({ n: c.n, path: file.path, name: file.name, at: `${src.item}:${src.index}` })
     }
     const same = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
     for (const f of found) {
@@ -3921,9 +4014,45 @@ ${task.brief}`.slice(0, 3000)
         continue
       }
       out.files.push({ name: f.name, path: f.path, kind: 'file' })
-      out.clips.push({ n: f.n, ...(f.start ? { start: f.start } : {}) })
+      out.clips.push({ n: f.n })
     }
     out.left.sort((a, b) => a.n - b.n)
+    return out
+  }
+
+  /**
+   * For a receipt from before checkpoints (7.0.8: words only, no link to a message and no fingerprint): the clips of the
+   * person's own message it most likely followed, still there, to attach again. That is the nearest earlier message
+   * of theirs with clips in the same transcript, with any clips they added while that reply ran. It cannot tell which
+   * clip of the receipt is which file, or whether a file changed since: all of them come back, unapproved, and the
+   * window says so.
+   */
+  olderClips(chatId: string, noticeId: string): ResumedClips {
+    const out: ResumedClips = { files: [], clips: [], left: [] }
+    if (!this.chats.get(chatId) || typeof noticeId !== 'string') return out
+    for (const session of this.sessionsOf(chatId)) {
+      const at = session.items.findIndex((i) => i.id === noticeId && i.kind === 'notice')
+      const notice = session.items[at]
+      if (at < 0 || notice.kind !== 'notice' || notice.review || !olderReceipt(notice.text)) continue
+      const rows: Extract<Item, { kind: 'user' }>[] = []
+      for (let i = at - 1; i >= 0; i--) {
+        const row = session.items[i]
+        if (row.kind !== 'user' || row.withdrawn || !row.attachments?.some((a) => nativeClip(a.path))) continue
+        rows.unshift(row)
+        // Clips added while the reply ran belong to the same review: carry on back to the message that started it.
+        if (!row.steered) break
+      }
+      const seen = new Set<string>()
+      for (const row of rows) for (const a of row.attachments || []) {
+        if (!nativeClip(a.path)) continue
+        const k = path.resolve(a.path).toLowerCase()
+        if (seen.has(k)) continue
+        seen.add(k)
+        if (!clipIdentity(a.path)) out.left.push({ n: seen.size, why: 'changed or missing' })
+        else out.files.push({ name: a.name, path: a.path, kind: 'file' })
+      }
+      return out
+    }
     return out
   }
 
