@@ -171,8 +171,10 @@ export default async function resume176(c: Ctx): Promise<void> {
 
   // ---- a clip with labels on record: what came back before is counted with what comes back now, from the start ----
   const asked = new NativeTimeline(async () => ({ ...SYNC, audioEnd: 59.86 }))
-  const askedNote = await asked.prepare(['C:\\demo\\northwind\\launch-cut.mp4'], signal, [{ path: 'C:\\demo\\northwind\\launch-cut.mp4', earlier: { picture: 2.4, sound: 30 } }])
-  asked.metadata({ path: 'C:\\demo\\northwind\\launch-cut.mp4' }, [], { source_ref: 'private-ref-a' })
+  // The planner uses the host's basename rules. A backslash is a legal filename character on macOS.
+  const launch = path.join(os.tmpdir(), 'ensemble-timing-demo', 'northwind', 'launch-cut.mp4')
+  const askedNote = await asked.prepare([launch], signal, [{ path: launch, earlier: { picture: 2.4, sound: 30 } }])
+  asked.metadata({ path: launch }, [], { source_ref: 'private-ref-a' })
   asked.view({ source_ref: 'private-ref-a', start: 1.9, end: 31.9, fps: 30, modalities: ['frames'] }, labelled(57, 900), {})
   asked.view({ source_ref: 'private-ref-a', start: 31.9, end: 59.974, fps: 30, modalities: ['frames'] }, labelled(957, 840), {})
   // Sound labels run past where the file's playable sound ends (59.86 s): the raw track is 59.974 s.

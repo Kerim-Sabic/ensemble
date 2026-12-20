@@ -423,12 +423,15 @@ async function integration(c:Parameters<Checks>[0]) {
     const kept=new HandoffStore().read(path.join(dataDir,'chats',otherTurn.id,'tasks.json'),otherTurn.id)[0]
     c.check('Restart cannot replay work the person set aside',!!kept.recoveryDismissed && kept.worktree?.state.toString()==='kept')
     // A botched attempt to stage work must not throw away ignored files either.
-    const abandoned=await createWorktree({cwd:root,root:path.join(dataDir,'checkout'),taskId:'left',title:'Unused stage'})
+    // Like production admission, resolve the existing parent before handing Git the checkout root.
+    // A macOS temporary path can start with /var while the linked checkout lives under /private/var.
+    const fixtureRoot=path.join(fs.realpathSync.native(dataDir),'checkout')
+    const abandoned=await createWorktree({cwd:root,root:fixtureRoot,taskId:'left',title:'Unused stage'})
     put(abandoned.path,'review.tmp','outside Git')
     const removed=await tidyStage(abandoned,abandoned.baseSha)
     c.check('Automatic tidy respects ignored files',!removed && fs.existsSync(path.join(abandoned.path,'review.tmp')))
     // Simulate a worker preparing a new file the person later creates locally.
-    const conflict=await createWorktree({cwd:root,root:path.join(dataDir,'checkout'),taskId:'late',title:'Fresh date'})
+    const conflict=await createWorktree({cwd:root,root:fixtureRoot,taskId:'late',title:'Fresh date'})
     put(conflict.path,'holiday.txt','incoming calculation')
     git(conflict.path,'add','-f','holiday.txt')
     git(conflict.path,'commit','-qm','Add holiday calculation')

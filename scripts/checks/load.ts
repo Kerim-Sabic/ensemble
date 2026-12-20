@@ -68,8 +68,13 @@ export default async function checks(c: Ctx): Promise<void> {
       return (oRead as (...x: unknown[]) => unknown)(p, ...a)
     }
     try {
+      // Count from the first committed snapshot. On a busy disk the initial
+      // fsync may still be waiting after 200 ms, before nextSum checks for a
+      // pre-existing file. That first lookup is not a read of our own save.
+      let initialSaved = false
+      saver.afterSave(() => { initialSaved = true })
       saver.now()
-      await c.pause(200)
+      await poll('initial transcript save', () => initialSaved, 5000)
       seen()
       // The very first save looks for a file that is not there yet; what is counted is every save after it.
       readBack = 0
@@ -82,8 +87,10 @@ export default async function checks(c: Ctx): Promise<void> {
         seen()
       }
       c.check(`while an agent writes, its transcript is saved at most once per ${SAVE_GAP_MS / 1000} s (the whole file each time)`, writes <= 2, `${writes} saves in 1.5 s`)
+      let replySaved = false
+      saver.afterSave(() => { replySaved = true })
       saver.now()
-      await c.pause(300)
+      await poll('immediate reply save', () => replySaved, 3000)
       seen()
       const readsDuring = readBack
       c.check('a reply that ends is saved at once, complete and checksummed', valid(file) && (JSON.parse(readText(file)) as unknown[]).length === items.length, `${writes} saves`)
