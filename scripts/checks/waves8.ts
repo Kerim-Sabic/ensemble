@@ -438,7 +438,8 @@ async function integration(c:Parameters<Checks>[0]) {
     ]}
     const skipped={...neighbors,jobs:[neighbors.jobs[0],{...neighbors.jobs[1],writes:['core/zone/vat.md']}]}
     const attempt=begin(tryAgain,skipped)
-    const got=await Promise.race([attempt.then(t=>t),c.until('wrong case',()=>!!pending(tryAgain),7000).then(()=>null)])
+    let closedEarly=false
+    const got=await Promise.race([attempt.then(t=>{closedEarly=true;return t}),c.until('wrong case',()=>closedEarly || !!pending(tryAgain),7000).then(()=>null)])
     if (!got && pending(tryAgain)) h.respondParallel(pending(tryAgain)!.requestId,0)
     await attempt
     c.check('A case change halfway through an output directory cannot be proposed',!!got && !pending(tryAgain),got || 'A review was offered')

@@ -54,14 +54,20 @@ async function clean(root: string) {
 async function inventory(root: string, commit: string, jobs: Pick<ParallelJob,'reads'|'writes'>[]) {
   const requested = new Map<string, string>()
   const reads = new Set<string>()
-  const parents = new Set<string>()
+  const parents = new Map<string,string>()
   for (const job of jobs) {
     for (const name of [...job.reads,...job.writes]) {
       const key = exactName(name)
       if (requested.has(key) && requested.get(key) !== name) throw Error('Use one exact spelling for ' + name)
       requested.set(key, name)
       if (job.reads.includes(name)) reads.add(key)
-      for (let i = key.indexOf('/'); i >= 0; i = key.indexOf('/', i+1)) parents.add(key.slice(0,i))
+      // Use indices in the original string. Case folding can change length.
+      for (let i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i+1)) {
+        const prefix = name.slice(0,i)
+        const parentKey = portable(prefix)
+        if (parents.has(parentKey) && parents.get(parentKey) !== prefix) throw Error('Use one spelling for the directory '+prefix)
+        parents.set(parentKey,prefix)
+      }
     }
   }
   const index = await read(root, ['ls-tree','-rlzt','--full-tree',commit])
@@ -75,7 +81,7 @@ async function inventory(root: string, commit: string, jobs: Pick<ParallelJob,'r
     size += (Number(bytes) || 0) + 4096
     const name = entry.slice(tab + 1)
     const key = portable(name)
-    if (parents.has(key) && mode !== '040000') throw Error('A parent is a file, link or submodule. Check ' + name)
+    if (parents.has(key) && (mode !== '040000' || parents.get(key) !== name)) throw Error('Check the directory and its spelling at ' + name)
     if (requested.has(key)) {
       if (seen.has(key) || requested.get(key) !== name || !/^100(?:644|755)$/.test(mode)) {
         throw Error('Choose an ordinary file with its exact spelling. Check ' + name)
