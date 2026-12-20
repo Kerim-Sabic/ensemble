@@ -3175,6 +3175,7 @@ ${task.brief}`.slice(0, 3000)
       direct: mode === 'direct' || undefined,
       attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
       queued: session.busy,
+      control: control || undefined,
     }
     const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
     const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
@@ -3777,6 +3778,8 @@ ${task.brief}`.slice(0, 3000)
     }
     return {
       cwd: chat.cwd, names, leadId: lead.account.id, lead: lead.items, tasks,
+      // The rest of this chat's transcripts (never another chat's): a lead that took over finds the job there.
+      others: sessions.filter((x) => x !== lead).map((x) => ({ accountId: x.account.id, items: x.items })),
       agents: sessions.map((x) => ({ accountId: x.account.id, phase: x.state.phase })),
       goal: chat.goal, recovery: chat.recovery, evidence, busy: sessions.some((x) => x.busy),
     }
@@ -3785,15 +3788,19 @@ ${task.brief}`.slice(0, 3000)
   /**
    * The app's record of the latest job, for a message that carries on with it: from a Work move (the request it
    * follows up must be this chat's current one, or nothing is added) or a typed "continue" while that job still
-   * has something open. Read at the moment of sending, from this chat only.
+   * has something open and nothing else was asked since (a "thanks" aside). Nothing while anyone is at work:
+   * the message waits its turn and the record would be out of date. Read at the moment of sending, from this
+   * chat only, and bounded (Tracer.evidenceSinceNow).
    */
   private workRecord(chat: Chat, lead: AgentSession, requestId: string | undefined, text: string): string {
     if (!requestId && !CONTINUE_WORDS.test(text)) return ''
     const base = this.workInput(chat, lead, null)
+    if (base.busy) return ''
     const first = workState(base)
     if (!first.request || (requestId && first.request.itemId !== requestId)) return ''
+    if (!requestId && first.laterRequest) return ''
     const state = workState({ ...base, evidence: this.tracer.evidenceSinceNow(chat.id, first.request.ts) })
-    if (!requestId && !state.gaps.length) return ''
+    if (!requestId && !state.show) return ''
     return workBrief(state)
   }
 
