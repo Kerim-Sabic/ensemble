@@ -15,6 +15,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "proof:recovery": "node scripts/replay/recovery-check.mjs",
+    "proof:waves": "rolldown scripts/replay/waves.ts --platform node --format esm --file out/test/waves.mjs && node out/test/waves.mjs test && python -B scripts/replay/lab8/waves.py test",
     "proof:media": "node scripts/replay/media-check.mjs --confirm",
     "proof:conversation": "node scripts/replay/pace-check.mjs",
     "proof:bfcl": "node scripts/replay/crosscheck-bfcl.mjs dev --recorded && node scripts/replay/crosscheck-bfcl.mjs test --recorded",
