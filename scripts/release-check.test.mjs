@@ -236,7 +236,7 @@ test('a release runs the same mandatory checks as a branch, on its own commit, w
   const required = ci.split('\n  windows:\n')[1]?.split('\n  macos:\n')[0]
   assert.ok(required)
   assert.doesNotMatch(required, /continue-on-error|\bif:|ENSEMBLE_ONLY/)
-  for (const cmd of ['pnpm typecheck', 'node --test scripts/release-check.test.mjs', 'pnpm update:loopback', 'pnpm audit --prod --audit-level high', 'pnpm auto-test']) {
+  for (const cmd of ['pnpm typecheck', 'node --test scripts/release-check.test.mjs', 'pnpm update:loopback', 'pnpm av:loopback', 'pnpm audit --prod --audit-level high', 'pnpm auto-test']) {
     assert.ok(required.split('\n').some((line) => line.trim().replace(/^- /, '') === 'run: ' + cmd), cmd)
   }
 })
@@ -250,6 +250,7 @@ test('the workflow stages a draft, checks it, and publishes only a complete rele
   }
   const mac = job('mac')
   const pub = job('publish')
+  assert.match(job('windows'), /^        run: pnpm av:loopback --packed$/m)
   assert.ok(!/continue-on-error/.test(mac), 'a Mac build may not fail quietly')
   assert.ok(/fail-fast:\s*false/.test(mac), 'both Mac builds run to the end, so a re-run redoes only the failed one')
   assert.ok(/needs:\s*\[verify, windows, mac\]/.test(pub))

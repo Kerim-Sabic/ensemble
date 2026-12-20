@@ -14,5 +14,5 @@
     "types": ["node", "electron-vite/node"],
     "paths": { "@shared/*": ["./src/shared/*"], "@cortex/*": ["./src/cortex/*"] }
   },
-  "include": ["src/main/**/*", "src/cortex/**/*", "src/preload/**/*", "src/shared/**/*", "electron.vite.config.ts", "relay/core.ts", "relay/node.ts"]
+  "include": ["src/main/**/*", "src/cortex/**/*", "src/preload/**/*", "src/shared/**/*", "electron.vite.config.ts", "relay/core.ts", "relay/node.ts", "scripts/av-loopback.ts"]
 }

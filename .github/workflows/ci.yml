@@ -38,6 +38,9 @@ jobs:
       - name: Exercise stalled and corrupt Windows downloads on localhost
         timeout-minutes: 3
         run: pnpm update:loopback
+      - name: Verify picture and audio transport with the bundled Codex client on localhost
+        timeout-minutes: 3
+        run: pnpm av:loopback
       - name: Check production dependencies for known vulnerabilities
         run: pnpm audit --prod --audit-level high
       - name: Engine checks against the demo team

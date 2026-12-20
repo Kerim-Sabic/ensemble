@@ -109,6 +109,9 @@ jobs:
             unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
           fi
           pnpm exec electron-builder "${args[@]}"
+      - name: Verify media delivery with the Windows build's Codex client on localhost
+        timeout-minutes: 3
+        run: pnpm av:loopback --packed
       - name: Check Windows setup against this installer and exercise repair and restart
         shell: pwsh
         run: |

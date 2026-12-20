@@ -26,6 +26,12 @@ A manual workflow run stops after local validation. Rerunning a failed tag build
 
 Run `node --test scripts/release-check.test.mjs` to test these checks offline.
 
+### Native media transport on Windows
+
+Run `pnpm av:loopback` in a Windows x64 checkout with Node 22.15 or newer. After building the installer, run `pnpm av:loopback --packed` to check the executable in the build. CI runs the first check and the Windows release job runs the second.
+
+The fixture uses an isolated Codex profile, local tool server and local model endpoint. It compares each synthetic picture and sound block byte for byte, checks their order, and verifies that a shortened activity log neither pauses the turn nor exposes the media. It also checks a single player picture. It requires no account or API key. A passing run says nothing about workspace access, live model quality or continuous playback.
+
 ### Windows setup and update checks
 
 - Run `pnpm update:loopback` on Windows. An isolated Electron process downloads inert bytes from a local server. It exercises interruption, checksum failure, recovery, cache reuse and withdrawal. Installation and relaunch are disabled. The test shortens the five-minute inactivity deadline to 1.2 seconds.
