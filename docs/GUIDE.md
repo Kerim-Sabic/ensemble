@@ -213,6 +213,8 @@ Large pages can reach the model even when the activity record is shortened. Ense
 
 Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. For public YouTube links with sound, see [Gemini media review](#gemini-media-review).
 
+**Settings → Video and sound → Keep progress during review** adds a restart point to the next ordinary chat save during a new full review. Open **Run details** to see the latest picture label and sound end separately. A gap can precede either one. After an unexpected exit you can use the saved report, approve the same unchanged files again on the same account in this chat, and ask to resume at the gaps. The newest work may be missing if the app closed before a save completed. This option starts off. It saves the timing record without granting any future media access.
+
 ### Sound files and what each model can take
 
 Attach a WAV, MP3, M4A, AAC, OGG, Opus, FLAC or WebA file. The message box shows how the selected model can use it. Choose **Let it hear** on individual files or **Let it hear all** for the group. Leave all review options clear to keep the audio local. The table shows what each chat model can receive directly. You can also request a separate Gemini review below.
