@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, FileText, MessageSquarePlus, RefreshCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, FileText, MessageSquarePlus, RefreshCw, Ruler, X } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { FilePreview } from '@shared/types'
@@ -11,7 +11,8 @@ import { ChangesSection } from './Inspector'
 import { PagePreview } from './iui/AppFrame'
 import { composerBus } from './chat/Composer'
 import { feedbackDraft, pinAt, recentFile, type Pin } from './workspace'
-import { addCopy, fingerprint, historyKey, loadCopies, pageFindings, type Copy } from './versions'
+import { addCopy, checkSizes, fingerprint, historyKey, loadCopies, pageFindings, type Copy, type Viewport } from './versions'
+import { SizeCheck } from './SizeCheck'
 
 const storage = (id: string) => 'ensemble.workspace.recent.' + id
 
@@ -70,6 +71,8 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
   const [comment, setComment] = useState(false)
   const [note, setNote] = useState('')
   const [pin, setPin] = useState<Pin>()
+  const [check, setCheck] = useState<{ id: number; html: string; sizes: Viewport[] }>()
+  const checks = useRef(0)
   const input = useRef<HTMLInputElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const scroll = useRef({ left: 0, top: 0 })
@@ -80,6 +83,10 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
   const dirty = changed && !copy
   const tooLarge = text.length > APP_LIMITS.html || new TextEncoder().encode(text).length > APP_LIMITS.html
   const switched = folder !== sourceFolder
+  // A size check belongs to the exact text it loaded. Whatever changes or hides that text ends it.
+  useEffect(() => {
+    if (check && (check.html !== text || switched || tooLarge || comment || !page)) setCheck(undefined)
+  }, [check, text, switched, tooLarge, comment, page])
   useEffect(() => {
     setUnmeasured(false)
     if (!page || findings) return
@@ -151,6 +158,7 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
       setPin(undefined)
       setNote('')
       setComment(false)
+      setCheck(undefined)
       reload(n => n + 1)
     } else setModal(action === 'back' ? { kind: 'deliverables', chatId } : null)
   }
@@ -177,26 +185,48 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
     finally { setSaving(false) }
   }
 
-  function draft() {
-    if (!note.trim() || switched || dirty) return
-    const event = new CustomEvent('studio-review', { cancelable: true, detail: { chatId, text: feedbackDraft(copy || path, note, pin) } })
+  // Added to the end of the chat's open draft, for the person to read and send. Never sent from here.
+  function hand(text: string) {
+    const event = new CustomEvent('studio-review', { cancelable: true, detail: { chatId, text } })
     if (!composerBus.dispatchEvent(event)) setModal(null)
     else setError('Return to the original chat to draft feedback.')
   }
 
+  function draft() {
+    if (!note.trim() || switched || dirty) return
+    hand(feedbackDraft(copy || path, note, pin))
+  }
+
+  // A fix request names a saved file and leaves this dialog, so nothing unsaved may be left behind.
+  const blocked = dirty ? 'Save a copy first, so there is a saved file to fix.'
+    : note.trim() ? 'Finish or clear your feedback note first.' : saving || leave || switched ? '' : undefined
+
+  function measure() {
+    const frame = viewport.current?.querySelector('iframe')
+    setDetails(false)
+    setError('')
+    setCheck({ id: ++checks.current, html: text, sizes: checkSizes(frame ? { width: frame.clientWidth, height: frame.clientHeight } : undefined) })
+  }
+
   return (
-    <Modal open bare title="Project workspace" width={1180} onClose={() => leave ? setLeave(undefined) : exit('close')}>
+    <Modal open bare title="Project workspace" width={1180} onClose={() => leave ? setLeave(undefined) : check ? setCheck(undefined) : exit('close')}>
       <div className="flex h-[82vh] min-h-0 flex-col" data-file-preview>
         <header className="flex shrink-0 items-center gap-3 px-4 py-3">
           <Button variant="ghost" onClick={() => exit('back')}><ArrowLeft className="size-4" /> Deliverables</Button>
           <span title={path} className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{path}</span>
           {doc && !comment && <Segmented<typeof mode> value={mode} onChange={v => {
             if (v === 'compare') setBase(changed ? '' : copies[0]?.path || '')
+            setCheck(undefined)
             setMode(v)
           }} options={[{ value: 'preview', label: 'Preview' }, { value: 'edit', label: 'Edit' },
             { value: 'compare', label: 'Compare', badge: copies.length }]} />}
-          {page && !comment && <Segmented<'full' | 'phone'> value={size} onChange={setSize}
+          {page && !comment && <Segmented<'full' | 'phone'> value={size} onChange={v => { setCheck(undefined); setSize(v) }}
             options={[{ value: 'full', label: 'Full width' }, { value: 'phone', label: 'Phone' }]} />}
+          {page && !comment && <Button size="sm" variant="soft" aria-pressed={!!check}
+            className={check ? '!bg-[color-mix(in_oklab,var(--action)_15%,transparent)] !text-[var(--action)]' : ''}
+            title="Measure this page at phone, tablet and desktop widths"
+            disabled={!check && (!text.trim() || tooLarge || switched || saving || !!leave)}
+            onClick={() => check ? setCheck(undefined) : measure()}><Ruler className="size-3.5" /> Check sizes</Button>}
           <IconButton label="Reload preview" disabled={switched} onClick={() => exit('reload')}><RefreshCw className="size-4" /></IconButton>
           <Button variant="ghost" onClick={() => exit('close')}>Close</Button>
         </header>
@@ -205,7 +235,8 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
           <Button autoFocus onClick={() => setLeave(undefined)}>Keep working</Button>
           <Button variant="danger" onClick={() => exit(leave, true)}>Discard</Button>
         </div>}
-        <div className="flex min-h-0 flex-1 border-y border-line bg-surface">
+        <div className="relative flex min-h-0 flex-1 border-y border-line bg-surface">
+          <div className="contents" inert={!!check}>
           {doc && compare && <Comparison key={JSON.stringify([base, switched])} selected={base} copies={copies}
             original={doc} chatId={chatId} phone={!!page && size === 'phone'} onSelect={setBase} switched={switched}
             working={text} disabled={!!(dirty || saving || leave || note.trim())} onUse={value => {
@@ -246,6 +277,10 @@ function Preview({ chatId, path, folder, phone }: { chatId: string; path: string
             </div>
           </div>
         </div>
+          </div>
+          {check && <SizeCheck key={check.id} html={check.html} sizes={check.sizes} file={copy || path}
+            source={dirty ? 'Your edit' : copy ? 'Saved copy' : 'Original'} blocked={blocked} onNote={setNotice}
+            onDraft={request => blocked === undefined && hand(request)} onClose={() => setCheck(undefined)} />}
         </div>
         {doc && <footer className="flex shrink-0 flex-col gap-2 px-5 py-3">
           {page && !comment && details && findings && !tooLarge && text === rendered &&
