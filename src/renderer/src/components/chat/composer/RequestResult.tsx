@@ -58,7 +58,10 @@ export function ResultPicker({ result, text, hasClip, approved }: {
       })}
       {code && <div className="mt-2 border-t border-line px-3 pt-3 text-[12.5px]">
         <label className="flex cursor-pointer items-center gap-2 font-medium">
-          <input type="checkbox" checked={!!draft.solo} onChange={e => put({ ...draft, solo: e.target.checked || undefined })} />Keep it with one owner
+          <input type="checkbox" checked={!!draft.solo} onChange={e => {
+            const solo = e.target.checked || undefined
+            put(prev => prev && { ...prev, solo })
+          }} />Keep it with one owner
         </label>
         <p className="mt-3 mb-1.5 text-ink-2">Ask for evidence from these checks</p>
         <div className="flex flex-wrap gap-1.5">
@@ -67,7 +70,11 @@ export function ResultPicker({ result, text, hasClip, approved }: {
             const on = chosen.includes(id)
             return <button key={id} type="button" title={help} aria-pressed={on} data-check={id}
               className={cn('inline-flex h-7 items-center gap-1 rounded-[8px] px-2.5', on ? 'bg-ink text-inverse' : 'bg-hover text-ink-2 hover:bg-active')}
-              onClick={() => put({ ...draft, checks: on ? chosen.filter(i => i !== id) : [...chosen, id] })}>
+              onClick={() => put(prev => {
+                if (prev?.kind !== 'software') return prev
+                const ids = prev.checks || []
+                return { ...prev, checks: ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id] }
+              })}>
               {on && <Check className="size-3.5" />}{label}
             </button>
           })}

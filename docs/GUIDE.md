@@ -92,6 +92,14 @@ If even the controls are missing, quit Ensemble with **Command+Q**. From Termina
 
 Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
 
+### Ask for one specific result
+
+Type a message to the lead in a private chat. Open **Auto** and select **Choose a result**. If the app would add film instructions, you can see that before sending. For a crash in a video editor, choose **Build or fix software**. You can ask for a real workflow, restart, retry, invalid input, narrow screen or interaction check. Select **Keep it with one owner** to remove the delegation tools.
+
+For a quick explanation, choose **Answer only**. The lead gets the message without Ensemble tools or connectors. The selected model can still use allowance. For production work, choose review, editing or creation. Media permissions stay separate.
+
+The choice appears above your words. You can reopen it, clear it or send it once. Editing the message or changing files or accounts clears it. If a reply is in progress, the chosen result starts with the next reply. Commands, goals, loops, pinned Max and shared chats keep their existing controls.
+
 ### Max, Go crazy and deep teams
 
 <img src="media/ensemble-loop.webp" alt="One /gocrazy message: the network of agents forms, four versions are built and judged, and the winning page runs inside the answer. A 14-second loop, sped up" width="100%" />

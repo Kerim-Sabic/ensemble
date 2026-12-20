@@ -753,12 +753,12 @@ export function Composer() {
   }, [ultra, extras.mode, patch])
 
   // Alt+G, Alt+L, Alt+U and Ctrl+Shift+E work wherever the focus is, as long as nothing is open on top.
-  const keys = useRef({ toggle, enhance, ultra: () => flipUltra(!ultra), stop, working })
-  keys.current = { toggle, enhance, ultra: () => flipUltra(!ultra), stop, working }
+  const keys = useRef({ toggle, enhance, ultra: () => flipUltra(!ultra), stop, working, choosing: result.open })
+  keys.current = { toggle, enhance, ultra: () => flipUltra(!ultra), stop, working, choosing: result.open }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const s = useStore.getState()
-      if (s.modal || s.viewer || e.defaultPrevented) return
+      if (s.modal || s.viewer || keys.current.choosing || e.defaultPrevented) return
       // Esc stops the work from anywhere in the chat, as the Stop button does. Not while a menu or
       // dialog is open (Esc is theirs), not mid-way through composing a character, and not from
       // another text field, which uses Esc for itself.
