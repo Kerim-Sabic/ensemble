@@ -3,19 +3,32 @@
 //   node scripts/visual/settings8.mjs after    two-pane Settings: every section, search, keyboard, close and reopen
 //   node scripts/visual/settings8.mjs use      finding a setting: real key presses, everyday words, rows that stay
 //                                              put, the empty state, the narrow strip (no screenshots of every page)
+//   node scripts/visual/settings8.mjs selftest the verdict itself, without the app: every way a run can go wrong must
+//                                              be called a failure
 // Screenshots go to .shots/settings8-<mode>/. The demo team is invented, nothing is signed in to, and no real
 // settings, account or profile is touched: the demo keeps its data in a temp folder of this run's own, inside this
 // checkout's ignored .shots folder (TEMP and TMP point there), so nothing collides with another capture.
+//
+// The exit code is the verdict. It is 0 only when the app was built whole in this run, every step of every window
+// size reported back by its number, every key press was sent, every screenshot was written in this run and is not
+// blank, and no step, page or runner reported a problem. Anything else prints what is wrong and exits 1 (2 for a
+// mode that does not exist). SETTINGS8_TIMEOUT sets the seconds one window size may take (480).
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const mode = ['before', 'use'].includes(process.argv[2]) ? process.argv[2] : 'after'
+const MODES = ['before', 'after', 'use', 'selftest']
+const mode = process.argv[2] || 'after'
+if (!MODES.includes(mode)) {
+  console.error(`Unknown mode "${mode}". Use one of: ${MODES.join(', ')}.`)
+  process.exit(2)
+}
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const out = path.join(root, '.shots', `settings8-${mode}`)
-fs.mkdirSync(out, { recursive: true })
-const tmp = fs.mkdtempSync(path.join(root, '.shots', 'settings8-tmp-'))
+const TIMEOUT = Number(process.env.SETTINGS8_TIMEOUT) > 0 ? Number(process.env.SETTINGS8_TIMEOUT) : 480
+/** A screenshot of this window is never this small unless nothing was drawn (the smallest real one is about 60 KB). */
+const BLANK_BYTES = 12_000
 
 const SECTIONS = ['General', 'Team', 'Permissions', 'Operator', 'Models and allowance', 'Goals', 'Browser and computer', 'Knowledge', 'Phone and remote', 'On this computer', 'About']
 
@@ -290,20 +303,216 @@ js(`await window.ensemble.operatorDemo('no-model'); await window.ensemble.operat
   return S
 }
 
-const sizes = mode === 'use' ? [[1440, 900], [960, 620]] : [[1440, 900], [960, 620], [640, 720]]
-let failed = 0
-for (const [i, [w, h]] of sizes.entries()) {
-  const file = path.join(out, `steps-${w}.json`)
-  fs.writeFileSync(file, JSON.stringify(steps(w, h), null, 1))
-  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'Settings8' + mode, '-Script', file, '-Fresh', '-TimeoutSec', '480', ...(i === 0 ? [] : ['-NoBuild'])]
-  const r = spawnSync('powershell.exe', args, { cwd: root, encoding: 'utf8', env: { ...process.env, TEMP: tmp, TMP: tmp } })
-  console.log(`--- ${w}x${h}`)
-  for (const line of `${r.stdout || ''}${r.stderr || ''}`.split(/\r?\n/)) {
-    if (/\[script error|PROBLEMS|SKIPPED|BUILD FAILED|TIMED OUT|unhandled/i.test(line)) failed++
-    if (/\[script|\[shot|BUILD|error|TIMED|unhandled|PROBLEMS/i.test(line) && !/^\[script\] keys /.test(line)) console.log(line.slice(0, 420))
+// ── Holding a run to account ───────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Numbers every step, so each one has to report back by its number: a step that passes prints "[script] #7 …", one
+ * that fails prints "[script error] #7 …", and one that never ran prints nothing and is missed. Returns what the run
+ * owes: the numbered steps, how many key presses, which screenshots.
+ */
+function numbered(S) {
+  const owed = { steps: [], keys: 0, shots: [] }
+  for (const s of S) {
+    if (s.js) {
+      const id = owed.steps.length + 1
+      owed.steps.push({ id, what: s.js.replace(/\s+/g, ' ').slice(0, 90) })
+      s.js = `try { const r = await (async () => { ${s.js} })(); return '#${id} ' + (typeof r === 'string' ? r : JSON.stringify(r)) } catch (e) { throw new Error('#${id} ' + ((e && e.message) || e)) }`
+    }
+    if (s.keys) owed.keys++
+    if (s.shot) owed.shots.push(s.shot)
   }
+  return owed
 }
-fs.rmSync(tmp, { recursive: true, force: true })
-console.log(`Screenshots: ${out}`)
-console.log(failed ? `FAILED: ${failed} line(s) above report a problem` : 'All steps passed')
-process.exitCode = failed ? 1 : 0
+
+/**
+ * What one window size's run really did, against what it owed. `ran` is what the runner printed and how it ended,
+ * `shotInfo(name)` says whether a screenshot is there, was written in this run, and how big it is. Returns every
+ * problem in plain words; an empty list is the only pass.
+ */
+function judge(owed, ran, shotInfo) {
+  const bad = []
+  const ok = new Set()
+  const failed = new Set()
+  const shots = new Set()
+  let keys = 0
+  if (ran.error) bad.push(`the runner did not run to its end: ${ran.error}`)
+  else if (ran.status !== 0) bad.push(`the runner ended with exit code ${ran.status}${ran.signal ? ` (${ran.signal})` : ''}`)
+  for (const line of String(ran.output || '').split(/\r?\n/)) {
+    let m
+    if ((m = /^\[script\] #(\d+) (.*)$/.exec(line))) {
+      ok.add(Number(m[1]))
+      if (/PROBLEMS|SKIPPED/.test(m[2]) || /^missing /.test(m[2])) bad.push(`step #${m[1]} reports a problem: ${m[2].slice(0, 200)}`)
+    } else if ((m = /^\[script error\] #(\d+) (.*)$/.exec(line))) {
+      failed.add(Number(m[1]))
+      bad.push(`step #${m[1]} failed: ${m[2].slice(0, 240)}`)
+    } else if (/^\[script error\]/.test(line)) bad.push(`a step failed outside its own check: ${line.slice(15, 240)}`)
+    else if ((m = /^\[script\] keys (.*): window (\w+)/.exec(line))) {
+      keys++
+      if (m[2] !== 'open') bad.push(`after the keys ${m[1]} the window was ${m[2]}`)
+    } else if (/^\[script\] page error:/.test(line)) bad.push(`the page logged an error: ${line.slice(21, 240)}`)
+    else if (/^\[script\] (renderer gone|window: close asked)/.test(line)) bad.push(`the app did not stay up: ${line.slice(9)}`)
+    else if ((m = /^\[shot\] (.+)$/.exec(line))) shots.add(m[1].trim())
+    else if (/BUILD FAILED/.test(line)) bad.push('the app did not build')
+    else if (/TIMED OUT/.test(line)) bad.push(`the run was cut off: ${line.trim()}`)
+    else if (/^\[unhandled/.test(line)) bad.push(`the app reported: ${line.slice(0, 240)}`)
+  }
+  const never = owed.steps.filter((s) => !ok.has(s.id) && !failed.has(s.id))
+  if (never.length) bad.push(`${never.length} of ${owed.steps.length} steps never reported back, from #${never[0].id} (${never[0].what}…)`)
+  if (keys !== owed.keys) bad.push(`${keys} of ${owed.keys} key presses were sent`)
+  // Screenshots: one line for each way they can be wrong, naming the first few.
+  const wrong = { 'not taken': [], 'not on disk': [], 'left over from an earlier run': [], 'blank or cut short': [] }
+  let written = 0
+  for (const name of owed.shots) {
+    const f = shotInfo(name)
+    if (!shots.has(name)) wrong['not taken'].push(name)
+    else if (!f.exists) wrong['not on disk'].push(name)
+    else if (!f.fresh) wrong['left over from an earlier run'].push(name)
+    else if (f.bytes < BLANK_BYTES) wrong['blank or cut short'].push(`${name} (${f.bytes} bytes)`)
+    else written++
+  }
+  for (const [how, names] of Object.entries(wrong)) if (names.length) bad.push(`${names.length} of ${owed.shots.length} screenshots ${how}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`)
+  return { bad, steps: ok.size, keys, shots: written }
+}
+
+/** A whole app, built in this run: the main process, the bridge and the window with its code and its styles. */
+function builtProblems(dir, since) {
+  const bad = []
+  const assets = path.join(dir, 'renderer', 'assets')
+  const need = [path.join(dir, 'main', 'index.js'), path.join(dir, 'preload', 'index.cjs'), path.join(dir, 'renderer', 'index.html')]
+  for (const f of need) {
+    const rel = path.relative(dir, f).replace(/\\/g, '/')
+    if (!fs.existsSync(f)) bad.push(`the build has no ${rel}`)
+    else if (fs.statSync(f).size === 0) bad.push(`the build's ${rel} is empty`)
+    else if (fs.statSync(f).mtimeMs < since) bad.push(`the build's ${rel} is from an earlier run`)
+  }
+  const made = fs.existsSync(assets) ? fs.readdirSync(assets).filter((n) => fs.statSync(path.join(assets, n)).mtimeMs >= since) : []
+  for (const ext of ['.js', '.css']) if (!made.some((n) => n.endsWith(ext))) bad.push(`the build wrote no ${ext} for the window`)
+  return bad
+}
+
+function run() {
+  fs.mkdirSync(out, { recursive: true })
+  const tmp = fs.mkdtempSync(path.join(root, '.shots', 'settings8-tmp-'))
+  const sizes = mode === 'use' ? [[1440, 900], [960, 620]] : [[1440, 900], [960, 620], [640, 720]]
+  const problems = []
+  const totals = []
+  try {
+    for (const [i, [w, h]] of sizes.entries()) {
+      const size = `${w}x${h}`
+      const S = steps(w, h)
+      const owed = numbered(S)
+      const file = path.join(out, `steps-${w}.json`)
+      fs.writeFileSync(file, JSON.stringify(S, null, 1))
+      const since = Date.now() - 2000
+      const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'Settings8' + mode, '-Script', file, '-Fresh', '-TimeoutSec', String(TIMEOUT), ...(i === 0 ? [] : ['-NoBuild'])]
+      // The first size also builds the app, which takes a few minutes of its own.
+      const r = spawnSync('powershell.exe', args, { cwd: root, encoding: 'utf8', env: { ...process.env, TEMP: tmp, TMP: tmp }, maxBuffer: 64 * 1024 * 1024, timeout: (TIMEOUT + (i === 0 ? 900 : 120)) * 1000 })
+      const output = `${r.stdout || ''}${r.stderr || ''}`
+      console.log(`--- ${size}`)
+      for (const line of output.split(/\r?\n/)) if (/\[script|\[shot|BUILD|error|TIMED|unhandled|PROBLEMS/i.test(line) && !/^\[script\] keys /.test(line)) console.log(line.slice(0, 420))
+      const unbuilt = /BUILD FAILED/.test(output)
+      const built = i === 0 && !unbuilt ? builtProblems(path.join(root, '.shots', 'Settings8' + mode, 'out'), since) : []
+      const verdict = judge(owed, { output, status: r.status, signal: r.signal, error: r.error ? r.error.message : '' }, (name) => {
+        const f = path.join(out, name)
+        const st = fs.existsSync(f) ? fs.statSync(f) : null
+        return { exists: !!st, fresh: !!st && st.mtimeMs >= since, bytes: st ? st.size : 0 }
+      })
+      totals.push(`${size}: ${verdict.steps} of ${owed.steps.length} steps reported back, ${verdict.keys} of ${owed.keys} key presses sent, ${verdict.shots} of ${owed.shots.length} screenshots written`)
+      for (const b of [...built, ...verdict.bad]) problems.push(`${size}: ${b}`)
+      // Without a whole build of this run there is nothing to trust in the sizes that would reuse it.
+      if (i === 0 && (built.length || unbuilt)) {
+        problems.push(`the other ${sizes.length - 1} window sizes were not run: they would have used an old or broken build`)
+        break
+      }
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+  console.log(`Screenshots: ${out}`)
+  for (const t of totals) console.log(t)
+  if (!problems.length) {
+    console.log('All steps passed')
+    return
+  }
+  for (const p of problems) console.log(`PROBLEM ${p}`)
+  console.log(`FAILED: ${problems.length} problem(s) above`)
+  process.exitCode = 1
+}
+
+/**
+ * The verdict, tried on runs that went wrong in every way it must catch, and on one that went right. It runs no app.
+ * A verdict that lets a broken run pass (or fails a clean one) exits 1.
+ */
+function selftest() {
+  const S = [{ js: `return 'ready'` }, { keys: ['Tab', 'Tab'] }, { js: `return 'two'`, shot: 'a.png' }, { js: `return 'three'` }, { shot: 'b.png' }]
+  const owed = numbered(S)
+  const clean = ['[script] #1 ready', '[script] keys Tab, Tab: window open', '[script] #2 two', '[shot] a.png', '[script] #3 three', '[shot] b.png'].join('\n')
+  const good = () => ({ exists: true, fresh: true, bytes: 64_000 })
+  const end = { status: 0, signal: null, error: '' }
+  const cases = [
+    ['a clean run', clean, end, good, true],
+    ['a check that failed', clean.replace('[script] #2 two', '[script error] #2 The row vanished'), end, good, false],
+    ['a failure with no step number', `${clean}\n[script error] Cannot read properties of null`, end, good, false],
+    ['a step that never ran', clean.replace('[script] #3 three\n', ''), end, good, false],
+    ['nothing printed at all (the app never started)', '', end, good, false],
+    ['a step reporting PROBLEMS', clean.replace('#2 two', '#2 audit: PROBLEMS: control past its pane: Save key'), end, good, false],
+    ['a step that was SKIPPED', clean.replace('#2 two', '#2 SKIPPED kept-row check'), end, good, false],
+    ['a step that found its page missing', clean.replace('#2 two', '#2 missing settings-team'), end, good, false],
+    ['a key press that was not sent', clean.replace('[script] keys Tab, Tab: window open\n', ''), end, good, false],
+    ['a window gone after a key press', clean.replace('window open', 'window gone'), end, good, false],
+    ['a screenshot that was not taken', clean.replace('[shot] b.png', ''), end, good, false],
+    ['a screenshot missing from disk', clean, end, (n) => (n === 'b.png' ? { exists: false, fresh: false, bytes: 0 } : good()), false],
+    ['a screenshot left over from an earlier run', clean, end, (n) => (n === 'a.png' ? { exists: true, fresh: false, bytes: 64_000 } : good()), false],
+    ['a blank screenshot', clean, end, (n) => (n === 'a.png' ? { exists: true, fresh: true, bytes: 3_100 } : good()), false],
+    ['an app that did not build', `BUILD FAILED\n${clean}`, end, good, false],
+    ['a run cut off by its time limit', `${clean.split('\n').slice(0, 3).join('\n')}\nTIMED OUT after 480 s (killed)`, end, good, false],
+    ['an error on the page', `${clean}\n[script] page error: Uncaught TypeError: x is not a function`, end, good, false],
+    ['a renderer that crashed', `${clean}\n[script] renderer gone: crashed`, end, good, false],
+    ['a window that was asked to close', `${clean}\n[script] window: close asked`, end, good, false],
+    ['a runner that exited with an error', clean, { status: 1, signal: null, error: '' }, good, false],
+    ['a runner that could not be started', '', { status: null, signal: null, error: 'spawnSync powershell.exe ENOENT' }, good, false],
+    ['a runner killed for taking too long', clean, { status: null, signal: 'SIGTERM', error: 'spawnSync powershell.exe ETIMEDOUT' }, good, false],
+  ]
+  let wrong = 0
+  let tried = 0
+  const say = (name, bad, wantClean) => {
+    const right = (bad.length === 0) === wantClean
+    tried++
+    if (!right) wrong++
+    console.log(`${right ? 'ok   ' : 'WRONG'} ${name}: ${bad.length ? `failed (${bad[0].slice(0, 110)})` : 'passed'}`)
+  }
+  for (const [name, output, ended, info, wantClean] of cases) say(name, judge(owed, { output, ...ended }, info).bad, wantClean)
+  // The build check, on folders made for it.
+  const dir = fs.mkdtempSync(path.join(root, '.shots', 'settings8-selftest-'))
+  try {
+    const whole = ['main/index.js', 'preload/index.cjs', 'renderer/index.html', 'renderer/assets/index-1.js', 'renderer/assets/index-1.css']
+    const builds = [
+      ['a whole build made in this run', whole, Date.now() - 60_000, true],
+      ['a build with no window code', whole.filter((f) => f !== 'renderer/assets/index-1.js'), Date.now() - 60_000, false],
+      ['a build with no window styles', whole.filter((f) => f !== 'renderer/assets/index-1.css'), Date.now() - 60_000, false],
+      ['a build with no main process', whole.filter((f) => f !== 'main/index.js'), Date.now() - 60_000, false],
+      ['a build with no window page', whole.filter((f) => f !== 'renderer/index.html'), Date.now() - 60_000, false],
+      ['a build left over from an earlier run', whole, Date.now() + 60_000, false],
+      ['no build at all', [], Date.now() - 60_000, false],
+    ]
+    for (const [name, files, since, wantClean] of builds) {
+      fs.rmSync(dir, { recursive: true, force: true })
+      fs.mkdirSync(dir, { recursive: true })
+      for (const f of files) {
+        fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true })
+        fs.writeFileSync(path.join(dir, f), 'x')
+      }
+      say(name, builtProblems(dir, since), wantClean)
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+  // The numbering itself: a wrapped step keeps its own words behind its number.
+  const numberedRight = S[0].js.includes(`return 'ready'`) && S[0].js.includes(`return '#1 '`) && S[2].js.includes(`new Error('#2 '`) && owed.steps.length === 3 && owed.keys === 1 && owed.shots.join() === 'a.png,b.png'
+  say('steps are numbered (3 steps, 1 key press, 2 screenshots owed)', numberedRight ? [] : ['the steps were not numbered as expected'], true)
+  console.log(wrong ? `FAILED: the verdict is wrong in ${wrong} of ${tried} cases` : `All ${tried} verdict cases are judged rightly`)
+  process.exitCode = wrong ? 1 : 0
+}
+
+if (mode === 'selftest') selftest()
+else run()
