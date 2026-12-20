@@ -1,11 +1,12 @@
 // No real account. All starts are counted at the AgentRuntime boundary, after the durable write.
-import { readJson } from '../../src/main/util'
+import { HandoffStore } from '../../src/main/handoff-store'
 import type { Pending } from '../../src/main/session'
 import type { TurnEnd } from '../../src/main/providers/types'
 import { admitAssignment } from '../../src/main/handoff'
 import type { Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 import path from 'node:path'
+import fs from 'node:fs'
 
 const done: TurnEnd = { type: 'turn-end', status: 'done', resultText: 'A unique synthetic result.', durationMs: 100 }
 export default async function handoff8(c: Ctx) {
@@ -16,8 +17,8 @@ export default async function handoff8(c: Ctx) {
   let fail: string | undefined
   const startProof: boolean[] = []
   const file = (chatId: string) => path.join(dataDir, 'chats', chatId, 'tasks.json')
-  const recorded = (chatId: string) => readJson<Task[]>(file(chatId), [])
-  h['saveHandoff'] = (f, rows) => (!fail || !rows.some(t => t.status === fail)) && real(f, rows)
+  const recorded = (chatId: string) => new HandoffStore().read(file(chatId), chatId)
+  h['saveHandoff'] = (f, rows, changes) => (!fail || !rows.some(t => t.status === fail)) && real(f, rows, changes)
   h.buildRuntime = s => {
     const host = s.runtimeHost()
     return {
@@ -48,8 +49,10 @@ export default async function handoff8(c: Ctx) {
   try {
     const untouched = make()
     check('protection is opt-in', !h.settings.protectedHandoffs)
-    untouched.assign()
-    check('a standard handoff has no id or persisted attempt', !untouched.rows()[0].handoff)
+    check('an unsupported keyed operation cannot silently downgrade to ordinary delivery',
+      untouched.assign().includes('off') && !untouched.rows().length)
+    untouched.assign('A', { requestKey: undefined })
+    check('a standard handoff has no id or persisted attempt', untouched.rows().length === 1 && !untouched.rows()[0].handoff)
     await h.stop(untouched.chat.id)
     startProof.length = 0
     h.updateSettings({ protectedHandoffs: true, worktrees: false, smartTitles: false })
@@ -113,6 +116,37 @@ export default async function handoff8(c: Ctx) {
       }
       await h.stop(y.chat.id)
     }
+    const removed = make()
+    removed.assign()
+    await c.until('a protected chat can be removed during a burst', () => removed.sent().length === 1)
+    removed.assign('B', {after:['t1']})
+    check('the protected burst was outstanding', fs.existsSync(file(removed.chat.id)+'.handoffs'))
+    const abandoned=removed.rows()[0]
+    const traceFailures=h.tracer.failures
+    await h.deleteChat(removed.chat.id)
+    check('a final worktree callback cannot save a task that is no longer owned', !h['commitTask'](abandoned))
+    h.tracer.hubEvent({ type:'task', task:abandoned })
+    await h.tracer.flush(removed.chat.id)
+    same('no trace append races removal',h.tracer.failures,traceFailures)
+    h.taskWrites.flush()
+    check('the delayed checkpoint cannot recreate a deleted chat', !fs.existsSync(path.dirname(file(removed.chat.id))))
+    const damaged=make()
+    damaged.assign()
+    await c.until('first admission for the corruption trial', () => damaged.sent().length === 1)
+    await h.stop(damaged.chat.id)
+    h.taskWrites.flush()
+    const key=file(damaged.chat.id)
+    fs.writeFileSync(key+'.handoffs','{"checksum":"truncated')
+    h['tasks'].delete(damaged.chat.id)
+    damaged.chat.recovery = {at:Date.now(),tasks:['t1'],agents:[]}
+    same('unreadable handoffs cannot be treated as an empty work list', damaged.rows().length, 0)
+    h.updateSettings({protectedHandoffs:false})
+    check('a damaged protected chat refuses ordinary replacements after the switch goes off',
+      damaged.assign('A',{requestKey:undefined}).includes('paused'))
+    check('a damaged chat refuses fresh helpers', h['spawn'](damaged.chat,damaged.from,{name:'Peer',role:'Review'}).includes('paused'))
+    check('a damaged chat refuses a recovery replay', (await h.resumeChat(damaged.chat.id)).includes('paused'))
+    h.taskWrites.flush()
+    same('the damaged record is retained for inspection with no new starts', [fs.readFileSync(key+'.handoffs','utf8'),damaged.sent().length], ['{"checksum":"truncated',1])
     check('every protected invocation had its matching durable running row at send', startProof.length >= 5 && startProof.every(Boolean), JSON.stringify(startProof))
   } finally { await h.dispose() }
 }

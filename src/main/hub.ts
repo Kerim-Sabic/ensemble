@@ -55,6 +55,7 @@ import { DONE_WHEN, ghProof } from '@shared/github'
 import { Autopilot } from './autopilot'
 import { Resources, capacityLine } from './resources'
 import { LaterWrites } from './later'
+import { HandoffStore } from './handoff-store'
 
 /** Agents lined up waiting for other work may be this many, or twice the tasks that can run now if more. */
 const AHEAD_MIN = 8
@@ -441,7 +442,8 @@ export class Hub implements SessionHost {
   /** Chats whose vault note is due to be brought up to date. */
   private noteTimers = new Map<string, NodeJS.Timeout>()
   /** Task lists are written a moment after they change, not at every change (later.ts). */
-  readonly taskWrites = new LaterWrites()
+  private readonly handoffStore = new HandoffStore()
+  readonly taskWrites = new LaterWrites(undefined, (file, rows) => this.handoffStore.snapshot(file, rows as Task[]))
   private toolServer = new ToolServer()
   /** Phone and remote: off until switched on in Settings. What it can reach of the hub is listed in remote.ts (RemoteHub). */
   readonly remote: RemoteServer = new RemoteServer(this)
@@ -613,6 +615,7 @@ export class Hub implements SessionHost {
     // The execution trace is written from what the hub already knows; see src/main/trace.ts.
     this.tracer = new Tracer({
       dataDir: this.dataDir,
+      accepts: (id) => this.chats.has(id),
       chat: (id) => this.chats.get(id),
       who: (id) => this.accounts.get(id),
       items: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || [],
@@ -1438,9 +1441,13 @@ export class Hub implements SessionHost {
     if (gone) this.auto.drop(gone)
     this.chats.delete(id)
     this.tasks.delete(id)
+    this.handoffStore.drop(path.join(this.dataDir, 'chats', id, 'tasks.json'))
     this.boards.delete(id)
     this.saveChats()
     this.taskWrites.drop(path.join(this.dataDir, 'chats', id) + path.sep)
+    // Let an already-open append finish before removing its directory. Deleting
+    // the chat above also closes the gate to subsequent activity from its workers.
+    await this.tracer.flush(id)
     fs.rmSync(path.join(this.dataDir, 'chats', id), { recursive: true, force: true })
     this.emit({ type: 'chat-removed', chatId: id })
   }
@@ -3782,7 +3789,21 @@ ${task.brief}`.slice(0, 3000)
     const cut = new Map<string, string[]>()
     for (const chat of this.chats.values()) {
       if (chat.updatedAt < recent && !ids.has(chat.id) && !chat.protectedHistory) continue
-      const raw = readJson<Task[]>(path.join(this.dataDir, 'chats', chat.id, 'tasks.json'), [])
+      const file = path.join(this.dataDir, 'chats', chat.id, 'tasks.json')
+      const raw = this.handoffStore.read(file, chat.id)
+      if (this.handoffStore.blocked(file)) {
+        ids.delete(chat.id)
+        const lead = this.lead(chat)
+        if (lead) {
+          const owner = this.session(chat, lead)
+          const text = this.handoffWarning
+          if (!owner.items.some(i => i.kind === 'notice' && i.text === text)) {
+            owner.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text })
+            owner.flush()
+          }
+        }
+        continue
+      }
       const live = raw.filter((t) => t.status === 'running' || t.status === 'queued' ||
         (t.status === 'interrupted' && !t.recoveryDismissed && (t.handoff || chat.recovery?.tasks.includes(t.id)))).map((t) => t.id)
       if (chat.protectedHistory) {
@@ -3858,7 +3879,7 @@ ${task.brief}`.slice(0, 3000)
       const saved = new Map(readJson<Chat[]>(this.file('chats.json'), []).map(c => [c.id, new Set(c.recovery?.tasks)]))
       for (const [id, tasks] of cut) {
         if (tasks.every(t => saved.get(id)?.has(t))) {
-          writeJson(path.join(this.dataDir, 'chats', id, 'tasks.json'), this.tasksOf(id))
+          this.handoffStore.snapshot(path.join(this.dataDir, 'chats', id, 'tasks.json'), this.tasksOf(id))
         }
       }
     }
@@ -4130,6 +4151,7 @@ ${task.brief}`.slice(0, 3000)
   async resumeChat(chatId: string, opts: { said?: { text: string; images: string[]; item: Item }; skip?: string; only?: string[]; agents?: string[] } = {}): Promise<string> {
     const chat = this.need(chatId)
     if (!chat.recovery && !opts.said) return 'There is no pending recovery for this chat.'
+    if (this.blockedHandoff(chat.id)) return this.handoffWarning
     if ((opts.only || opts.skip) && this.tasksOf(chat.id).some(t => t.handoff && t.status === 'interrupted' && !t.recoveryDismissed)) {
       return 'A protected assignment needs the person to inspect its effects and choose Continue in the chat.'
     }
@@ -4287,7 +4309,7 @@ ${task.brief}`.slice(0, 3000)
     let list = this.tasks.get(chatId)
     if (!list) {
       const file = path.join(this.dataDir, 'chats', chatId, 'tasks.json')
-      list = readJson<Task[]>(file, [])
+      list = this.handoffStore.read(file, chatId)
       let cut = false
       for (const t of list) {
         if (t.status === 'running' || t.status === 'queued') {
@@ -4299,7 +4321,7 @@ ${task.brief}`.slice(0, 3000)
       }
       this.tasks.set(chatId, list)
       // Written down at once: left as running on disk, the next start would take them for work cut at that start.
-      if (cut && !recovering) writeJson(file, list)
+      if (cut && !recovering) this.handoffStore.snapshot(file, list)
     }
     return list
   }
@@ -4592,8 +4614,19 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
-  private saveHandoff(file: string, rows: Task[]): boolean {
-    return writeJson(file, rows)
+  private readonly handoffWarning = 'Ensemble could not read this chat’s protected handoffs. New assignments and retries are paused. Keep the chat folder intact and check storage access before restarting.'
+
+  private blockedHandoff(chatId: string): boolean {
+    return this.handoffStore.blocked(path.join(this.dataDir, 'chats', chatId, 'tasks.json'))
+  }
+
+  private saveHandoff(file: string, rows: Task[], changes: Task[] = []): boolean {
+    if (!this.handoffStore.save(file, rows, changes)) return false
+    // The acknowledgement is already durable. Fold burst changes into the legacy
+    // snapshot on the existing timer or on close. Failure leaves the overlay intact.
+    if (this.handoffStore.needsCheckpoint(file)) this.taskWrites.put(file, () => rows)
+    else this.taskWrites.drop(file)
+    return true
   }
 
   /** When a whole chat stops, a crash cannot split the stop into unrelated offers to retry. */
@@ -4610,11 +4643,10 @@ ${task.brief}`.slice(0, 3000)
       this.awaitingBrief.delete(t.to)
       this.stoppedBy.delete(`${chat.id}:${t.id}`)
     }
-    if (!this.saveHandoff(file, rows)) {
+    if (!this.saveHandoff(file, rows, live)) {
       this.holdHandoff(live[0], 'Could not save the complete stop. These assignments need checking.', true, live)
       return
     }
-    this.taskWrites.drop(file)
     for (const task of live) this.emit({ type: 'task', task })
   }
 
@@ -4625,7 +4657,9 @@ ${task.brief}`.slice(0, 3000)
     const rows = this.tasks.get(task.chatId)
     if (!rows?.includes(task) || !this.chats.has(task.chatId)) return
     delete task.handoff.pendingReport
-    this.taskWrites.put(path.join(this.dataDir, 'chats', task.chatId, 'tasks.json'), () => rows)
+    const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
+    this.handoffStore.ordinaryEdit(file)
+    this.taskWrites.put(file, () => rows)
   }
 
   /** Reconstitute the missing card, never start a model during recovery. */
@@ -4669,10 +4703,7 @@ ${task.brief}`.slice(0, 3000)
     const recovery = chat.recovery || { at: Date.now(), tasks: [], agents: [] }
     chat.recovery = { ...recovery, tasks: [...new Set([...recovery.tasks, ...held])] }
     const file = path.join(this.dataDir, 'chats', task.chatId, 'tasks.json')
-    if (!storage && !this.saveHandoff(file, list)) storage = true
-    // A previously scheduled write also contains unrelated changes. Only
-    // retire that write after a successful save of the complete list.
-    if (!storage) this.taskWrites.drop(file)
+    if (!storage && !this.saveHandoff(file, list, list.filter(t => held.has(t.id)))) storage = true
     this.saveChats()
     this.saveChats.flush()
     for (const t of list) if (held.has(t.id)) this.emit({ type: 'task', task: t })
@@ -4689,14 +4720,17 @@ ${task.brief}`.slice(0, 3000)
 
   private commitTask(task: Task): boolean {
     const chatId = task.chatId
+    if (!this.chats.has(chatId) || !this.tasks.get(chatId)?.includes(task)) return false
     const file = path.join(this.dataDir, 'chats', chatId, 'tasks.json')
     if (task.handoff) {
-      if (!this.saveHandoff(file, this.tasksOf(chatId))) {
+      if (!this.saveHandoff(file, this.tasksOf(chatId), [task])) {
         this.holdHandoff(task, 'Ensemble could not save this handoff.', true)
         return false
       }
-      this.taskWrites.drop(file)
-    } else this.taskWrites.put(file, () => this.tasksOf(chatId))
+    } else {
+      this.handoffStore.ordinaryEdit(file)
+      this.taskWrites.put(file, () => this.tasksOf(chatId))
+    }
     this.emit({ type: 'task', task })
     return true
   }
@@ -5335,7 +5369,9 @@ ${task.brief}`.slice(0, 3000)
    * a new request into durable delivery without the setting enabled. */
   private admission(chat: Chat, from: Account, args: Assignment): Task['handoff'] | string {
     if (!this.settings.protectedHandoffs && !chat.protectedHistory && args.requestKey === undefined) return
-    const accepted = admitAssignment(args, from.id, this.tasksOf(chat.id))
+    const rows = this.tasksOf(chat.id)
+    if (this.blockedHandoff(chat.id)) return this.handoffWarning
+    const accepted = admitAssignment(args, from.id, rows)
     if (typeof accepted === 'string' || this.settings.protectedHandoffs) return accepted
     if (args.requestKey !== undefined) return 'Protect handoffs is off. This new keyed request was not started.'
   }
@@ -5435,6 +5471,7 @@ ${task.brief}`.slice(0, 3000)
    * whoever started it. With a brief, it is handed its first task in the same breath.
    */
   private spawn(chat: Chat, by: Account, args: SpawnArgs): string {
+    if (this.blockedHandoff(chat.id)) return this.handoffWarning
     if (args.requestKey !== undefined && !args.brief?.trim()) return 'Include a first brief with a protected helper request.'
     // Deduplicate before choosing an account or allocating a second helper. The
     // signature describes the request, independent of the auto-generated name.

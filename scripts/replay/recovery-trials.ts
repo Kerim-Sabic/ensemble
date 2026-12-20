@@ -141,9 +141,11 @@ async function child(dir:string, scenario: Scenario, stage:Stage) {
     const enter=(i:number,key?:string,after?:string[],chat=c) => h['assign'](chat,h.lead(chat)!,spec(workers[i].name,key,after))
     const fault=()=>{
       // Force an actual open-for-writing failure at a private, otherwise unused temporary path.
-      const tmp=taskFile(dir,c.id)+'.'+process.pid+'.tmp'
-      fs.mkdirSync(tmp,{recursive:true})
-      fs.writeFileSync(path.join(tmp,'occupied'),'generated')
+      for (const suffix of ['', '.handoffs']) {
+        const tmp=taskFile(dir,c.id)+suffix+'.'+process.pid+'.tmp'
+        fs.mkdirSync(tmp,{recursive:true})
+        fs.writeFileSync(path.join(tmp,'occupied'),'generated')
+      }
     }
     armed=true
     if (scenario==='disk-admit') fault()

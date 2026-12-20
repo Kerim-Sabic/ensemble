@@ -74,6 +74,8 @@ class ReadBack {
 /** What the tracer asks the hub for. */
 export interface TraceHost {
   dataDir: string
+  /** E.g. the owning chat was deleted while a worker was closing. */
+  accepts?(chatId: string): boolean
   chat(id: string): Chat | undefined
   /** An account, or an agent started in a chat, by id. */
   who(id: string): Account | undefined
@@ -263,6 +265,7 @@ export class Tracer {
   }
 
   private write(chatId: string, rec: TraceRecord): void {
+    if (this.host.accepts?.(chatId) === false) return
     let body: string
     try {
       body = JSON.stringify(rec)
@@ -273,6 +276,7 @@ export class Tracer {
     const prev = this.lines.get(chatId) || Promise.resolve()
     const next = prev
       .then(async () => {
+        if (this.host.accepts?.(chatId) === false) return
         if (this.breakWrites) throw new Error('trace writes are switched off')
         const file = this.file(chatId)
         let size = this.sizes.get(chatId)
