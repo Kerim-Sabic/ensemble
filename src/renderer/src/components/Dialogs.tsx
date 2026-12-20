@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
@@ -185,16 +185,69 @@ const slug = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').
 /** What was typed in the settings search box, lower case. Empty shows everything. */
 const FindCtx = createContext('')
 const SectionCtx = createContext('')
-/** Every word typed is somewhere in the text. */
-const hits = (q: string, ...parts: (string | undefined)[]): boolean => !q || q.split(/\s+/).every((w) => parts.join(' ').toLowerCase().includes(w))
+const plainWords = (s: string): string => s.toLowerCase().replace(/[’‘]/g, "'")
+/** Every word typed is somewhere in the text. A curly quote counts as a straight one, and a plural finds its singular. */
+const hits = (q: string, ...parts: (string | undefined)[]): boolean => {
+  if (!q) return true
+  const text = plainWords(parts.join(' '))
+  return plainWords(q)
+    .split(/\s+/)
+    .every((w) => text.includes(w) || (w.length > 4 && /[^s]s$/.test(w) && text.includes(w.slice(0, -1))))
+}
+
+/**
+ * A setting found by the search stays while the same words are in the box, even when using its control changes
+ * the line that matched (a folder is picked, a mode is switched): it must not vanish under the hand that changed it.
+ */
+function useKept(q: string, hit: boolean): boolean {
+  const kept = useRef<string | null>(null)
+  if (hit) kept.current = q
+  else if (kept.current !== q) kept.current = null
+  return hit || (!!q && kept.current === q)
+}
+
+const COMPUTER_WORDS = 'operator computer linux wsl browser setup set up install space disk downloads remove virtual machine sandbox'
+/**
+ * The words people type for settings that other files draw (the Operator, Cortex, About), by the name the row
+ * starts with. Rows drawn here carry theirs as `keywords`.
+ */
+const MORE_WORDS: [string, string][] = [
+  ['Use the Operator', 'web agent errands tasks automation enable turn on api key book order shop'],
+  ['Engine', 'status running start restart failed stopped'],
+  ['Monthly spending limit', 'budget cost cap dollars money per month price spend maximum'],
+  ['The model it thinks with', 'api key keys provider openai anthropic chatgpt sign in subscription connect brain'],
+  ['The Operator’s computer', COMPUTER_WORDS],
+  ['Use Cortex in', 'mcp connect integration tools server claude code codex cursor other apps external'],
+  ['Ensemble', 'about version build number release which'],
+  ['Licences', 'licenses license open source credits legal third party attribution notices'],
+  ['Brain model', 'credits attribution licenses license creative commons graph'],
+]
+const wordsFor = (name: string): string => MORE_WORDS.filter(([k]) => name.startsWith(k)).map(([, w]) => w).join(' ')
+
+/**
+ * What the search leaves in view, counted from the page itself, since other files draw some of it. A block of
+ * theirs that does not filter itself (a row without our mark) is matched here by its own text, and kept or set
+ * aside. It is kept while the same words are typed, like any row.
+ */
+const looseKept = new WeakMap<Element, string>()
+function sift(pane: HTMLElement, q: string): number {
+  for (const b of pane.querySelectorAll<HTMLElement>('.srow:not([data-row]), .found:not([data-found])')) {
+    const text = b.textContent || ''
+    const hit = hits(q, b.closest('section')?.getAttribute('data-title') || '', text, wordsFor(text))
+    if (hit) looseKept.set(b, q)
+    else if (looseKept.get(b) !== q) looseKept.delete(b)
+    b.hidden = !!q && !hit && looseKept.get(b) !== q
+  }
+  return q ? pane.querySelectorAll('.srow:not([hidden]), .found:not([hidden]):not(:empty)').length : 0
+}
 
 /** When the app stops a task that is going round in circles or has run past what it should: the limits a person can change. */
-const LIMIT_ROWS: { key: keyof TaskLimits; label: string; hint: string; min: number; unit: string }[] = [
-  { key: 'repeats', label: 'Same step repeated', hint: 'Stops a task that makes the same failing call, or leaves a file with the same contents, this many times in one turn. Raise it if the work really needs the repeats.', min: 2, unit: 'times' },
-  { key: 'failuresInRow', label: 'Steps failing in a row', hint: 'Stops a task when this many steps in a row fail.', min: 2, unit: 'steps' },
-  { key: 'steps', label: 'Steps in one task', hint: 'Tool steps over all of a task’s turns.', min: 1, unit: 'steps' },
-  { key: 'minutes', label: 'Time for one task', hint: 'Counted while its teammate is working on it.', min: 1, unit: 'minutes' },
-  { key: 'usd', label: 'Cost of one task', hint: 'The provider’s estimate at API prices. 0 means no limit.', min: 0, unit: 'dollars' },
+const LIMIT_ROWS: { key: keyof TaskLimits; label: string; hint: string; min: number; unit: string; words: string }[] = [
+  { key: 'repeats', label: 'Same step repeated', hint: 'Stops a task that makes the same failing call, or leaves a file with the same contents, this many times in one turn. Raise it if the work really needs the repeats.', min: 2, unit: 'times', words: 'loop looping stuck circles retry retries runaway guard' },
+  { key: 'failuresInRow', label: 'Steps failing in a row', hint: 'Stops a task when this many steps in a row fail.', min: 2, unit: 'steps', words: 'errors failures stuck retry retries runaway guard' },
+  { key: 'steps', label: 'Steps in one task', hint: 'Tool steps over all of a task’s turns.', min: 1, unit: 'steps', words: 'maximum max tool calls long runaway guard' },
+  { key: 'minutes', label: 'Time for one task', hint: 'Counted while its teammate is working on it.', min: 1, unit: 'minutes', words: 'timeout time limit duration maximum max long runaway guard' },
+  { key: 'usd', label: 'Cost of one task', hint: 'The provider’s estimate at API prices. 0 means no limit.', min: 0, unit: 'dollars', words: 'budget money price spend spending cap maximum max guard' },
 ]
 
 /** One limit as a number box that saves when you leave it. A value that is not a number, or too small, goes back to what it was. */
@@ -227,13 +280,13 @@ function TaskLimitRows() {
   return (
     <>
       {LIMIT_ROWS.map((r) => (
-        <SRow key={r.key} label={`Task limits: ${r.label}`} hint={r.hint}>
+        <SRow key={r.key} label={`Task limits: ${r.label}`} hint={r.hint} keywords={r.words}>
           <LimitBox value={limits[r.key]} min={r.min} label={r.label} onSave={(v) => void api.updateSettings({ taskLimits: { ...settings.taskLimits, [r.key]: v } })} />
           <span className="w-[68px] text-[12px] text-ink-3">{r.unit}</span>
         </SRow>
       ))}
       {changed && (
-        <SRow label="Task limits: back to the usual" hint="The app stops a task that repeats itself, keeps failing, or runs past these. Put them all back to what they were.">
+        <SRow label="Task limits: back to the usual" keywords="reset defaults default restore runaway guard" hint="The app stops a task that repeats itself, keeps failing, or runs past these. Put them all back to what they were.">
           <Button size="sm" variant="ghost" onClick={() => void api.updateSettings({ taskLimits: {} })}>
             Reset limits
           </Button>
@@ -262,12 +315,13 @@ function WorktreeRows() {
     <>
       <SRow
         label="Give each coding task its own worktree"
+        keywords="git worktrees branch branches checkout repository repo isolation parallel merge review conflicts"
         hint="In a git repository, a teammate's coding task gets its own checkout of the project on a branch of its own, so tasks running side by side never overwrite each other. When it is done you review the changes and merge them, send it back, or discard it. Turn it off for one chat from the command palette."
       >
         <Toggle checked={on} onChange={(worktrees) => set({ worktrees })} label="Give each coding task its own worktree" />
       </SRow>
       {on && (
-        <SRow label="Where worktrees go" hint={settings.worktreeRoot ? settings.worktreeRoot : 'Next to the project folder, as <project>-wt-<task>. Each one is a full copy of the project, so choose a drive with room.'}>
+        <SRow label="Where worktrees go" keywords="git folder location path drive disk directory" hint={settings.worktreeRoot ? settings.worktreeRoot : 'Next to the project folder, as <project>-wt-<task>. Each one is a full copy of the project, so choose a drive with room.'}>
           {settings.worktreeRoot && (
             <Button size="sm" variant="ghost" onClick={() => set({ worktreeRoot: null })}>
               Clear
@@ -287,6 +341,7 @@ function WorktreeRows() {
       {on && summary && (summary.waiting > 0 || summary.stale > 0 || (summary.freeGb !== null && summary.freeGb < 10)) && (
         <SRow
           label="Task worktrees"
+          keywords="git stale clean up cleanup remove delete disk space review"
           hint={[
             summary.waiting ? `${summary.waiting} waiting for your review.` : '',
             summary.stale ? `${summary.stale} stale: their task stopped or failed, or the folder is gone.` : '',
@@ -326,9 +381,10 @@ function WorktreeRows() {
 function SRow({ keywords, wide, label, hint, children }: { keywords?: string; wide?: boolean; label: string; hint?: string; children: ReactNode }) {
   const q = useContext(FindCtx)
   const section = useContext(SectionCtx)
-  if (!hits(q, section, label, hint, keywords)) return null
+  const shown = useKept(q, hits(q, section, label, hint, keywords, wordsFor(label)))
+  if (!shown) return null
   return (
-    <div className="srow grid grid-cols-1 items-center gap-x-8 gap-y-2.5 py-3.5 @min-[540px]/pane:grid-cols-[minmax(0,1fr)_auto]">
+    <div data-row className="srow grid grid-cols-1 items-center gap-x-8 gap-y-2.5 py-3.5 @min-[540px]/pane:grid-cols-[minmax(0,1fr)_auto]">
       <div className="min-w-0">
         <div className="text-[13px] leading-snug font-medium text-ink">{label}</div>
         {hint && <div className="mt-1 max-w-[62ch] text-[12px] leading-[1.55] text-ink-3">{hint}</div>}
@@ -338,12 +394,15 @@ function SRow({ keywords, wide, label, hint, children }: { keywords?: string; wi
   )
 }
 
-/** A named group of rows, drawn as one card. While searching its name heads the matches, and it is hidden unless one of its rows matches. */
+/**
+ * A named group of rows, drawn as one card. While searching its name heads the matches, and it is hidden unless one
+ * of its rows matches (settings.css decides that from the rows that are really on the page).
+ */
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const q = useContext(FindCtx)
   return (
     <SectionCtx.Provider value={title}>
-      <section id={`settings-${slug(title)}`} className={cn('mt-6 first:mt-0', q && 'hidden has-[.srow]:block has-[.found]:block')}>
+      <section id={`settings-${slug(title)}`} data-title={title} className="mt-6 first:mt-0">
         {q && <h3 className="mb-2 px-1 text-[12px] font-medium text-ink-3">{title}</h3>}
         <div className="divide-y divide-line rounded-[14px] bg-surface px-4 shadow-[inset_0_0_0_1px_var(--line)]">{children}</div>
       </section>
@@ -359,7 +418,7 @@ function Found({ words, id, card, className, children }: { words: string; id?: s
   const q = useContext(FindCtx)
   if (!hits(q, words)) return null
   return (
-    <div id={id ? `settings-${id}` : undefined} className={cn('found scroll-mt-24', card && 'mt-6 first:mt-0 rounded-[14px] bg-surface px-4 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
+    <div data-found id={id ? `settings-${id}` : undefined} className={cn('found scroll-mt-24', card && 'mt-6 first:mt-0 rounded-[14px] bg-surface px-4 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
       {children}
     </div>
   )
@@ -405,10 +464,15 @@ const SETTINGS_PAGES: SettingsPageInfo[] = [
 /** Where Settings opens next: the page it was left on, or the one an outside link asked for. */
 let lastPage = 'General'
 let askedPage: string | null = null
+/** Set while Settings is open: shows one of its pages there and then. */
+let showPage: ((page: string) => void) | null = null
 
 /** Opens Settings on one of its pages ("Operator", "Browser and computer", "Phone and remote"…). Any other name opens it where it was. */
 export function openSettingsAt(page: string): void {
-  if (SETTINGS_PAGES.some((p) => p.id === page)) askedPage = page
+  const known = SETTINGS_PAGES.some((p) => p.id === page)
+  // Already open: go there now, so the request is not left over for the next time Settings opens.
+  if (known && showPage && useStore.getState().modal?.kind === 'settings') return showPage(page)
+  if (known) askedPage = page
   useStore.getState().setModal({ kind: 'settings' })
 }
 
@@ -444,8 +508,7 @@ export function SettingsDialog() {
   }, [open])
   useEffect(() => {
     lastPage = page
-    scroller.current?.scrollTo({ top: 0 })
-  }, [page, searching])
+  }, [page])
   // A hook for the screenshot run: an outside link's way in.
   useEffect(() => {
     if (!env.demo) return
@@ -455,16 +518,29 @@ export function SettingsDialog() {
       delete w.__settingsAt
     }
   }, [env.demo])
-  // How many settings the search left on the page.
-  useEffect(() => {
-    if (!searching) return setCount(0)
-    const t = setTimeout(() => setCount(scroller.current?.querySelectorAll('.srow, .found').length || 0), 0)
-    return () => clearTimeout(t)
-  }, [find, settings, vault, searching])
+  // How many settings the search left on the page: counted before the page is painted, so the line above the
+  // results never says "none" over a list of them, and again whenever a row arrives late or steps aside.
+  const query = find.trim().toLowerCase()
+  useLayoutEffect(() => {
+    const pane = scroller.current
+    if (!pane) return
+    const tally = (): void => setCount(sift(pane, query))
+    tally()
+    if (!query) return
+    const watch = new MutationObserver(tally)
+    watch.observe(pane, { childList: true, subtree: true })
+    return () => watch.disconnect()
+  }, [query, open])
   const go = (id: string): void => {
     setFind('')
     setPage(id)
   }
+  useEffect(() => {
+    showPage = go
+    return () => {
+      showPage = null
+    }
+  }, [])
 
   const footer = (
     <div className="flex flex-col gap-2 text-[12px] text-ink-3">
@@ -490,12 +566,12 @@ export function SettingsDialog() {
 
   return (
     <Modal open={open} onClose={() => setModal(null)} title="Settings" width={920} bare>
-      <FindCtx.Provider value={find.trim().toLowerCase()}>
+      <FindCtx.Provider value={query}>
       <PageCtx.Provider value={page}>
       <SettingsShell pages={SETTINGS_PAGES} page={page} onPage={go} find={find} onFind={setFind} searching={searching} count={count} scroller={scroller} footer={footer}>
         <Page title="General" lede="How Ensemble looks, where new chats start, and how it talks to you.">
         <Section title="General">
-          <SRow label="Appearance">
+          <SRow label="Appearance" keywords="theme dark mode light mode night colour color look system auto">
             <Segmented<Settings['theme']>
               value={settings.theme}
               onChange={(theme) => set({ theme })}
@@ -506,15 +582,15 @@ export function SettingsDialog() {
               ]}
             />
           </SRow>
-          <SRow label="Go crazy animation" hint="Play full screen when you send. Defaults to off with reduced motion.">
+          <SRow label="Go crazy animation" keywords="effects motion animations launch send" hint="Play full screen when you send. Defaults to off with reduced motion.">
             <Toggle checked={launch} onChange={(launchAnimation) => set({ launchAnimation })} label="Go crazy animation" />
           </SRow>
           {launch && (
-            <SRow label="Launch sound" hint="Play sound effects during the Go crazy animation.">
+            <SRow label="Launch sound" keywords="audio mute volume noise quiet silent sfx" hint="Play sound effects during the Go crazy animation.">
               <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Launch sound" />
             </SRow>
           )}
-          <SRow label="Default folder" hint={settings.defaultCwd ? tildify(settings.defaultCwd, env.home) : 'New chats start in the folder you used last.'}>
+          <SRow label="Default folder" keywords="new chats start directory path project location working directory workspace where" hint={settings.defaultCwd ? tildify(settings.defaultCwd, env.home) : 'New chats start in the folder you used last.'}>
             {settings.defaultCwd && (
               <Button size="sm" variant="ghost" onClick={() => set({ defaultCwd: null })}>
                 Clear
@@ -530,18 +606,19 @@ export function SettingsDialog() {
               Choose…
             </Button>
           </SRow>
-          <SRow label="Name chats automatically" hint="A quick, tiny request to the lead account writes a short title.">
+          <SRow label="Name chats automatically" keywords="titles rename naming" hint="A quick, tiny request to the lead account writes a short title.">
             <Toggle checked={settings.smartTitles} onChange={(smartTitles) => set({ smartTitles })} label="Name chats automatically" />
           </SRow>
-          <SRow label="Suggest my next message" hint="After a reply, the lead offers a likely follow-up. Press Tab to take it.">
+          <SRow label="Suggest my next message" keywords="suggestions autocomplete follow-up predict prompt completion" hint="After a reply, the lead offers a likely follow-up. Press Tab to take it.">
             <Toggle checked={settings.suggestions} onChange={(suggestions) => set({ suggestions })} label="Suggest my next message" />
           </SRow>
-          <SRow label="Notifications" hint="Tell me when work finishes or needs my OK while I am in another window.">
+          <SRow label="Notifications" keywords="notify alerts desktop ping banner tell me" hint="Tell me when work finishes or needs my OK while I am in another window.">
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
           </SRow>
           <SRow
             wide
             label="Voice"
+            keywords="speech dictation dictate microphone mic talk speak language transcribe transcription speech to text spoken commands"
             hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer: "Most accurate" runs a large model on the graphics card when it can (a one-time 1.6 GB download), "Small" a 105 MB one on the processor. Spoken commands, said on their own: "send it", "stop", "new chat", "pin max", "unpin max", "make this a goal".`}
           >
             <select
@@ -573,11 +650,11 @@ export function SettingsDialog() {
 
         <Page title="Team" lede="Who leads, how many helpers the lead may start, and what the team remembers between chats.">
         <Section title="Team">
-          <SRow label="Team lead" hint="Who you talk to by default. The lead plans and hands work to the others.">
+          <SRow label="Team lead" keywords="leader default account main who answers" hint="Who you talk to by default. The lead plans and hands work to the others.">
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
           </SRow>
           <div>
-          <SRow label="Extra agents per chat" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
+          <SRow label="Extra agents per chat" keywords="subagents helpers parallel spawn how many concurrency limit maximum" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
             <Picker<string>
               value={String(settings.maxAgents)}
               width={230}
@@ -595,7 +672,7 @@ export function SettingsDialog() {
           {/* What this computer can carry now, as the engine measured it. Nothing until it has. */}
           {capacity?.text && <p className="-mt-1.5 pb-3 text-[12px] leading-snug text-ink-3">{capacity.text}</p>}
           </div>
-          <SRow label="Agents one agent may start" hint="Keeps any single agent below the lead from fanning out too far. How many levels deep a team may go depends on the way of working: two as a rule, more in Max and Go crazy.">
+          <SRow label="Agents one agent may start" keywords="subagents helpers depth nested fan out limit maximum" hint="Keeps any single agent below the lead from fanning out too far. How many levels deep a team may go depends on the way of working: two as a rule, more in Max and Go crazy.">
             <Picker<string>
               value={String(settings.maxPerAgent)}
               width={170}
@@ -603,10 +680,10 @@ export function SettingsDialog() {
               onChange={(v) => set({ maxPerAgent: Number(v) })}
             />
           </SRow>
-          <SRow label="Keep team talk light" hint="Quick questions between teammates are answered on each one's lightest model, and notes and finished reports wait to be read together instead of waking someone each time. Saves allowance; the work itself is not affected.">
+          <SRow label="Keep team talk light" keywords="messages chatter usage tokens cheaper questions" hint="Quick questions between teammates are answered on each one's lightest model, and notes and finished reports wait to be read together instead of waking someone each time. Saves allowance; the work itself is not affected.">
             <Toggle checked={settings.lightTalk} onChange={(lightTalk) => set({ lightTalk })} label="Keep team talk light" />
           </SRow>
-          <SRow label="Shared memory" hint="Let the team keep notes between chats.">
+          <SRow label="Shared memory" keywords="remember memories forget context" hint="Let the team keep notes between chats.">
             <Toggle checked={settings.memoryEnabled} onChange={(memoryEnabled) => set({ memoryEnabled })} label="Shared memory" />
           </SRow>
         </Section>
@@ -614,17 +691,19 @@ export function SettingsDialog() {
 
         <Page title="Permissions" lede="How much the team may do without checking with you.">
         <Section title="Permissions">
-          <SRow label="New chats start with" hint="How much the team may do without checking with you. Each chat can change it in its title bar.">
+          <SRow label="New chats start with" keywords={`default permission approval approve confirm safety sandbox access level privacy security ${PERMISSIONS.map((p) => `${p.label} ${p.hint}`).join(' ')}`} hint="How much the team may do without checking with you. Each chat can change it in its title bar.">
             <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
           </SRow>
           <SRow
             label="At full access, ask me before spending money"
+            keywords="pay payments purchase buy order card checkout approve approval confirm"
             hint="Off by default: at full access the Operator pays, orders and books by itself when it fits the errand, checked by a second model. Turn this on to approve each payment yourself."
           >
             <Toggle checked={!!settings.fullAccessAsk?.spend} onChange={(spend) => set({ fullAccessAsk: { ...settings.fullAccessAsk, spend } })} label="At full access, ask me before spending money" />
           </SRow>
           <SRow
             label="At full access, ask me before sending messages in my name"
+            keywords="email mail post posts sms approve approval confirm"
             hint="Off by default: at full access emails, messages and posts that fit the errand go out without asking you. Turn this on to approve each one yourself."
           >
             <Toggle checked={!!settings.fullAccessAsk?.send} onChange={(send) => set({ fullAccessAsk: { ...settings.fullAccessAsk, send } })} label="At full access, ask me before sending messages in my name" />
@@ -634,19 +713,21 @@ export function SettingsDialog() {
 
         <Page title="Operator" lede="The teammate that runs errands on the web, with a computer and browser of its own.">
         <OperatorSettings Section={Section} Row={SRow}
-          showComputer={hits(find.trim().toLowerCase(), 'operator computer linux wsl browser setup space disk downloads remove')} />
+          showComputer={hits(query, COMPUTER_WORDS)} />
         </Page>
 
         <Page title="Models and allowance" lede="Which model each account runs, what happens when allowance runs short, and the limits on one task.">
         <Section title="Models and allowance">
           <SRow
             label="Choose models by allowance"
+            keywords="automatic model selection picker quota usage rate limit tokens"
             hint="Each account runs the strongest model it can afford: the top model while there is allowance to spare before it refills, a step down when it is running short or the top model's own allowance is used up. A model picked by hand for an account is the most it uses: as lead it always runs that model, and work handed to it runs a step below unless what the team has learned shows it needs more (Best quality: always the picked model)."
           >
             <Toggle checked={settings.smartModels} onChange={(smartModels) => set({ smartModels })} label="Choose models by allowance" />
           </SRow>
           <SRow
             label="Hand over when an account runs out"
+            keywords="handover failover fallback switch accounts quota rate limit usage limit takeover"
             hint="When an account is about to run out of usage, or has, the work moves on by itself: the best placed teammate takes over as lead and is caught up, tasks move to someone with room, and agents move to an account that has some. Off: you are offered the switch instead."
           >
             <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
@@ -655,6 +736,7 @@ export function SettingsDialog() {
           <TaskLimitRows />
           <SRow
             label="Saving allowance"
+            keywords="economy saver save most ensemble decides best quality cheaper cheap budget tokens usage cost mode"
             hint={
               settings.economy === 'quality'
                 ? 'Every agent runs the strongest model its allowance can afford. Best results, fastest use of allowance.'
@@ -673,7 +755,7 @@ export function SettingsDialog() {
               ]}
             />
           </SRow>
-          <Found words="learned models allowance rated task cheaper falling short"><LearnedRow /></Found>
+          <Found words="what it has learned learning models allowance rated ratings task cheaper falling short start over reset history"><LearnedRow /></Found>
         </Section>
         </Page>
 
@@ -691,7 +773,7 @@ export function SettingsDialog() {
 
         <Page title="Goals" lede="How long a goal runs and who decides it is met.">
         <Section title="Goals">
-          <SRow label="Rounds before it stops and asks" hint="When a goal is set, the lead is sent back to it after every reply until it is met. After this many rounds the team stops and asks you whether to go on.">
+          <SRow label="Rounds before it stops and asks" keywords="loop iterations repeat maximum limit how long keep going" hint="When a goal is set, the lead is sent back to it after every reply until it is met. After this many rounds the team stops and asks you whether to go on.">
             <Picker<string>
               value={String(settings.goalRounds ?? 12)}
               width={180}
@@ -699,7 +781,7 @@ export function SettingsDialog() {
               onChange={(v) => set({ goalRounds: Number(v) })}
             />
           </SRow>
-          <SRow label="Who says a goal is met" hint="After each reply, someone decides whether the goal is done or the lead goes back to it.">
+          <SRow label="Who says a goal is met" keywords="checker verify verification judge review done complete finished fresh" hint="After each reply, someone decides whether the goal is done or the lead goes back to it.">
             <Picker<GoalCheck>
               value={settings.goalCheck ?? 'fresh'}
               width={290}
@@ -715,10 +797,10 @@ export function SettingsDialog() {
 
         <Page title="Browser and computer" lede="What the team may use to get things done on the web and on this computer.">
         <Section title="Browser and computer">
-          <SRow label="Give the team a browser" hint={env.canBrowse ? 'Each teammate gets a browser of its own for sites that need clicking, typing or signing in. You can watch it live and take the mouse.' : 'Not available in this build.'}>
+          <SRow label="Give the team a browser" keywords="web internet built-in browsing websites automation" hint={env.canBrowse ? 'Each teammate gets a browser of its own for sites that need clicking, typing or signing in. You can watch it live and take the mouse.' : 'Not available in this build.'}>
             <Toggle checked={settings.browser && env.canBrowse} onChange={(browser) => set({ browser })} label="Give the team a browser" />
           </SRow>
-          <SRow label="Let the team use this computer" hint={env.canControl ? 'Your real mouse, keyboard and screen. A notice stays up while a teammate is in control, and Esc stops it.' : 'Not available on this computer.'}>
+          <SRow label="Let the team use this computer" keywords="computer use desktop control remote apps off ask first always privacy security" hint={env.canControl ? 'Your real mouse, keyboard and screen. A notice stays up while a teammate is in control, and Esc stops it.' : 'Not available on this computer.'}>
             <Segmented<Settings['computer']>
               value={env.canControl ? settings.computer : 'off'}
               onChange={(computer) => env.canControl && set({ computer })}
@@ -732,7 +814,7 @@ export function SettingsDialog() {
           <SRow
             label="Let the team use your browser"
             hint="Use Brave or Chrome through the Ensemble extension. Ask first checks each chat and site. Always and Full access skip those questions."
-            keywords="brave chrome extension your browser tabs pair pairing code"
+            keywords="brave chrome extension your browser tabs pair pairing code off ask first always profile logins privacy security"
           >
             <Segmented<Settings['yourBrowser']>
               value={settings.yourBrowser}
@@ -751,7 +833,7 @@ export function SettingsDialog() {
         </Found>
 
         {env.canBrowse && settings.browser && (
-          <Found card className="[&>div]:border-t-0" words="sites signed in browser cookies sign-ins forget">
+          <Found card className="[&>div]:border-t-0" words="sites signed in browser cookies sign-ins forget logins log out logout sign out sessions passwords websites privacy security">
             <SignedInSites />
           </Found>
         )}
@@ -761,17 +843,18 @@ export function SettingsDialog() {
         <Section title="Knowledge">
           <SRow
             label="Vault"
+            keywords="obsidian notes markdown folder library knowledge base cortex choose"
             hint={vault ? `About ${vault.notes.toLocaleString()} notes. The team searches it before it works${vault.guide ? ` and follows the rules in ${vault.guide}` : ''}.` : 'A folder of notes, such as an Obsidian vault, that the team reads before it researches or builds.'}
           >
             <VaultPicker />
           </SRow>
-          <SRow label="Recall from the vault" hint="Before the lead starts on a request, and before any task, the vault is searched and the notes that bear on it are put in front of the agent. Earlier work is found without anyone having to remember it.">
+          <SRow label="Recall from the vault" keywords="search notes memory context remember lookup" hint="Before the lead starts on a request, and before any task, the vault is searched and the notes that bear on it are put in front of the agent. Earlier work is found without anyone having to remember it.">
             <Toggle checked={!!vault && settings.recall} onChange={(recall) => vault && set({ recall })} label="Recall from the vault" />
           </SRow>
-          <SRow label="Keep a note of every chat" hint="After the work goes quiet, each substantial chat gets a note under Ensemble/Chats: what was asked, where it ended, who did what, what was agreed and which files changed. Written from the record, so it costs no allowance.">
+          <SRow label="Keep a note of every chat" keywords="chat notes summary summaries log history journal" hint="After the work goes quiet, each substantial chat gets a note under Ensemble/Chats: what was asked, where it ended, who did what, what was agreed and which files changed. Written from the record, so it costs no allowance.">
             <Toggle checked={!!vault && settings.chatNotes} onChange={(chatNotes) => vault && set({ chatNotes })} label="Keep a note of every chat" />
           </SRow>
-          <SRow label="Write down what it learns" hint="After substantial work the team records research and decisions in the vault. When off, it writes there only when you ask.">
+          <SRow label="Write down what it learns" keywords="notes research decisions automatically save journal" hint="After substantial work the team records research and decisions in the vault. When off, it writes there only when you ask.">
             <Toggle checked={!!vault && settings.vaultNotes === 'auto'} onChange={(on) => vault && set({ vaultNotes: on ? 'auto' : 'ask' })} label="Write down what it learns" />
           </SRow>
           <CortexConnectRows Row={SRow} />
@@ -779,23 +862,23 @@ export function SettingsDialog() {
         </Page>
 
         <Page title="Phone and remote" lede="Follow the team and answer its questions from a phone you have paired.">
-        <Found card className="st-remote" id="phone-and-remote" words="phone remote encrypted page pair device qr code access from anywhere">
+        <Found card className="st-remote" id="phone-and-remote" words="phone and remote encrypted page pair device qr code access from anywhere mobile iphone android tablet away privacy security">
           <RemoteSection />
         </Found>
         </Page>
 
         <Page title="On this computer" lede="How Ensemble behaves alongside the rest of your computer.">
         <Section title="On this computer">
-          <SRow label="Software updates" keywords={`check for updates download install restart version later release notes${mac ? ' mac downloads apple silicon intel dmg' : ''}`} hint={updateHint}>
+          <SRow label="Software updates" keywords={`check for updates download install restart version later release notes upgrade automatic latest${mac ? ' mac downloads apple silicon intel dmg' : ''}`} hint={updateHint}>
             <UpdateRowControls />
           </SRow>
-          <SRow label="Keep working when the window is closed" hint={mac ? 'Ensemble stays in the menu bar so the team can finish. Press Command+Q to quit.' : 'Ensemble stays in the system tray so the team can finish. Quit from the tray icon.'}>
+          <SRow label="Keep working when the window is closed" keywords="background tray menu bar minimize minimise close quit exit keep running hide" hint={mac ? 'Ensemble stays in the menu bar so the team can finish. Press Command+Q to quit.' : 'Ensemble stays in the system tray so the team can finish. Quit from the tray icon.'}>
             <Toggle checked={settings.keepRunning} onChange={(keepRunning) => set({ keepRunning })} label="Keep working when the window is closed" />
           </SRow>
-          <SRow label="Bring Ensemble up from anywhere" hint={`${mac ? 'Option' : 'Alt'} + Shift + Space shows the window, ready to type.`}>
+          <SRow label="Bring Ensemble up from anywhere" keywords="hotkey global keyboard shortcuts keys summon show window quick open" hint={`${mac ? 'Option' : 'Alt'} + Shift + Space shows the window, ready to type.`}>
             <Toggle checked={settings.globalHotkey} onChange={(globalHotkey) => set({ globalHotkey })} label="Bring Ensemble up from anywhere" />
           </SRow>
-          <SRow label={loginLabel} hint="Starts with your computer.">
+          <SRow label={loginLabel} keywords="startup start up autostart auto start boot login log in launch at login run at startup" hint="Starts with your computer.">
             <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label={loginLabel} />
           </SRow>
         </Section>
