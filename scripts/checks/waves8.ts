@@ -7,8 +7,9 @@ import type { ParallelJob } from '../../src/shared/parallel'
 import type { RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 import { toolText } from '../../src/main/providers/types'
 import { HandoffStore } from '../../src/main/handoff-store'
+import { createWorktree } from '../../src/main/worktrees'
 import { claimsOpen } from '../../src/main/parallel-work'
-import { exactName, inspectParallel } from '../../src/main/parallel-git'
+import { exactName, inspectParallel, tidyStage } from '../../src/main/parallel-git'
 import type { Checks } from './ctx'
 
 const fixtures: ParallelJob[] = [
@@ -347,7 +348,10 @@ async function integration(c:Parameters<Checks>[0]) {
     commit(wt.path)
     c.check('A stale review cannot authorize new changes',!(await h.worktreeMerge(b.id,one.id,p?.parallel?.stamp)).ok)
     const ready = await h.worktreeReview(b.id,one.id)
+    const preParents = [git(root,'rev-parse','HEAD'),git(wt.path,'rev-parse','HEAD')]
     const merged = await h.worktreeMerge(b.id,one.id,ready?.parallel?.stamp)
+    c.check('Review produced a two-parent merge with the right branch',merged.ok && git(root,'rev-list','--parents','-1','HEAD').split(' ').slice(1).join('/') === preParents.join('/') &&
+      git(root,'rev-parse','HEAD:dates.txt')===git(root,'rev-parse','HEAD^2:dates.txt'))
     c.check('Only the newly reviewed commit enters the project',merged.ok && fs.readFileSync(path.join(root,'dates.txt'),'utf8').trim()==='another correction' && !fs.existsSync(path.join(root,'extra.txt')),merged.error)
     c.check('No second merge after a stale click',!(await h.worktreeMerge(b.id,one.id,ready?.parallel?.stamp)).ok)
     const checkout=two.worktree!.path
@@ -379,6 +383,45 @@ async function integration(c:Parameters<Checks>[0]) {
     const nextAssignment=h['assign'](otherTurn,lead,{to:lost.o.account.name,title:'Elsewhere',brief:'Write the other change in another folder.',worktree:false})
     c.check('A reserved guest cannot be assigned another unrelated task',oneTask.length===1 && work().length===3,nextAssignment)
     await h.stop(otherTurn.id)
+
+    const old=alone.worktree!
+    const scratch=path.join(old.path,'review.tmp')
+    fs.appendFileSync(path.join(root,'.git','info','exclude'),'\nreview.tmp\nholiday.txt\n')
+    put(old.path,'review.tmp','preserve me')
+    alone.finishedAt=1
+    c.check('Aged interrupted ownership never enters bulk cleanup',!h['staleWorktrees']().includes(alone))
+    const repeated=()=>h.onTurnStart(owner(b),{kind:'team',taskId:two.id,text:'Late queue event'})
+    c.check('A late start for the wrong worker cannot reopen a finished review',repeated()===false && two.status==='done')
+    // Exercise a dirty and a clean close on two throwaway checkouts.
+    const records=work().length
+    const pathBefore=two.worktree!.path
+    two.worktree!.path=root
+    const switched=await h.worktreeChanges(b.id,two.id,'Keep the correction in its own folder.')
+    two.worktree!.path=pathBefore
+    c.check('No rework in a replaced checkout',!switched.ok && work().length===records,switched.error)
+    if (work().length>records) await h.stop(b.id)
+    const closed = await h.worktreeDiscard(otherTurn.id,alone.id)
+    const closedAgain = await h.worktreeDiscard(otherTurn.id,alone.id)
+    c.check('Set aside preserves the interrupted branch and local edits, even on double click',closed.ok && closedAgain.ok &&
+      fs.existsSync(scratch) && old.state.toString()==='kept' && !otherTurn.recovery?.tasks.includes(alone.id))
+    const kept=new HandoffStore().read(path.join(dataDir,'chats',otherTurn.id,'tasks.json'),otherTurn.id)[0]
+    c.check('Restart cannot replay work the person set aside',!!kept.recoveryDismissed && kept.worktree?.state.toString()==='kept')
+    // A botched attempt to stage work must not throw away ignored files either.
+    const abandoned=await createWorktree({cwd:root,root:path.join(dataDir,'checkout'),taskId:'left',title:'Unused stage'})
+    put(abandoned.path,'review.tmp','outside Git')
+    const removed=await tidyStage(abandoned,abandoned.baseSha)
+    c.check('Automatic tidy respects ignored files',!removed && fs.existsSync(path.join(abandoned.path,'review.tmp')))
+    // Simulate a worker preparing a new file the person later creates locally.
+    const conflict=await createWorktree({cwd:root,root:path.join(dataDir,'checkout'),taskId:'late',title:'Fresh date'})
+    put(conflict.path,'holiday.txt','incoming calculation')
+    git(conflict.path,'add','-f','holiday.txt')
+    git(conflict.path,'commit','-qm','Add holiday calculation')
+    const manual:Task={...alone,status:'done',worktree:conflict}
+    const pre=await inspectParallel(manual)
+    c.check('Without a conflicting local file a new path can be approved',!!pre.stamp,pre.reason)
+    put(root,'holiday.txt','private calculation')
+    const post=await inspectParallel(manual)
+    c.check('A late ignored output prevents overwriting an existing local file',!post.stamp && fs.readFileSync(path.join(root,'holiday.txt'),'utf8').trim()==='private calculation')
 
   } finally { await h.dispose() }
 }
