@@ -120,6 +120,7 @@ import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { createWorktree, diffOf, freeGb, mergeWorktree, removeWorktree, reviewWorktree, STALE_MS } from './worktrees'
+import { gitRoot } from './repository'
 import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } from '@shared/usage'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
@@ -6489,22 +6490,15 @@ ${task.brief}`.slice(0, 3000)
 
   // ----- task worktrees (src/main/worktrees.ts) -----
 
-  /** Whether a folder is inside a git repository: looked for once per folder (a .git folder or file up the tree). */
-  private repoCache = new Map<string, boolean>()
-  private inRepo(cwd: string): boolean {
-    let known = this.repoCache.get(cwd)
-    if (known === undefined) {
-      known = false
-      for (let at = path.resolve(cwd || '.'); ; at = path.dirname(at)) {
-        if (exists(path.join(at, '.git'))) {
-          known = true
-          break
-        }
-        if (path.dirname(at) === at) break
-      }
-      this.repoCache.set(cwd, known)
-    }
-    return known
+  /** Briefings can reuse the last lookup. A coding task may follow git init in the same chat. */
+  private repoCache = new Map<string, { ceiling?: string; found: boolean }>()
+  private inRepo(cwd: string, refresh = false): boolean {
+    const ceiling = process.env.GIT_CEILING_DIRECTORIES
+    const known = this.repoCache.get(cwd)
+    if (!refresh && known && known.ceiling === ceiling) return known.found
+    const found = !!gitRoot(cwd || '.')
+    this.repoCache.set(cwd, { ceiling, found })
+    return found
   }
 
   /** Tasks whose worktree was already tried (not a repository, the drive was full, git refused). */
@@ -6520,8 +6514,8 @@ ${task.brief}`.slice(0, 3000)
     if (task.worktree || task.worktreeWanted === false || this.wtTried.has(`${chat.id}:${task.id}`)) return false
     if (this.settings.worktrees === false || chat.worktrees === false || this.guard.unattended(chat)) return false
     // Outside a repository the task starts at once, exactly as it did before worktrees.
-    if (!this.inRepo(chat.cwd)) return false
-    return task.worktreeWanted === true || (task.kind || kindOf(task.title, task.brief)) === 'code'
+    const wanted = task.worktreeWanted === true || (task.kind || kindOf(task.title, task.brief)) === 'code'
+    return wanted && this.inRepo(chat.cwd, true)
   }
 
   /** Makes a task's worktree and then starts the task, in it when that worked and in the project folder when not. */

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { runOf } from '../../src/shared/trace'
+import { gitRoot } from '../../src/main/repository'
 import type { Rejection, ReplayCase, ReplaySet } from './types'
 
 interface ChatRow { id: string; title?: string; cwd?: string | null }
@@ -26,16 +27,7 @@ function osPath(p: string): string {
   return m ? `${m[1].toUpperCase()}:/${m[2]}` : t
 }
 
-/** The folder holding .git above `dir`, or null. */
-export function gitRoot(dir: string): string | null {
-  let d = path.resolve(dir)
-  for (;;) {
-    if (fs.existsSync(path.join(d, '.git'))) return d
-    const up = path.dirname(d)
-    if (up === d) return null
-    d = up
-  }
-}
+export { gitRoot }
 
 /** Runners whose command the harness can run again as it stands (lower case, as typed in a shell). */
 const RERUNNABLE = /^(npm|pnpm|yarn|bun|npx|tsc|vitest|jest|pytest|python3? -m (pytest|unittest|mypy)|mypy|pyright|ruff|eslint|cargo|go|dotnet|deno|node|make)(\s|$)/

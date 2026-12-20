@@ -9,6 +9,7 @@ import path from 'node:path'
 import type { Account, Chat, Task } from '../../src/shared/types'
 import { createWorktree, diffOf, mergeWorktree, removeWorktree, repoOf, reviewWorktree, slug } from '../../src/main/worktrees'
 import type { Checks } from './ctx'
+import { gitRoot } from '../replay/extract'
 
 const sh = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const who = ['-c', 'user.name=Check', '-c', 'user.email=check@localhost']
@@ -141,12 +142,32 @@ const checks: Checks = async (c) => {
     // ───── the hub: tasks get worktrees, the lead is told, review, merge, send back, discard ─────
     const { hub } = c
     const H = hub as unknown as {
+      inRepo(cwd: string, refresh?: boolean): boolean
       assign(chat: Chat, from: Account, args: { to: string; title: string; brief: string; worktree?: boolean }): string
       tasksOf(id: string): Task[]
     }
     const member = hub.accounts.accounts.find((x) => x.id !== c.leadId && x.enabled && !x.spawned)
     if (!member) throw new Error('the demo team has only a lead')
     const proj = repo(root, 'storefront')
+    // A project may live under an unrelated checkout. Match Git's discovery boundary even in the cached fast path.
+    const outer = repo(root, 'outer')
+    const nested = path.join(outer, 'scratch', 'project')
+    fs.mkdirSync(nested, { recursive: true })
+    check('before a ceiling is set the containing checkout is visible', H.inRepo(nested))
+    const ceiling = process.env.GIT_CEILING_DIRECTORIES
+    try {
+      process.env.GIT_CEILING_DIRECTORIES = [ceiling, outer + path.sep].filter(Boolean).join(path.delimiter)
+      let outsideGit = false
+      try { sh(nested, 'rev-parse', '--show-toplevel') } catch { outsideGit = true }
+      check('Git really stops before the containing checkout', outsideGit)
+      check('the same boundary protects task assignment and replay', !H.inRepo(nested) && !gitRoot(nested))
+      check('a project opened directly at the boundary is still usable', H.inRepo(outer) && !!gitRoot(outer))
+      sh(nested, 'init', '-q', '-b', 'main')
+      check('a new project in the open chat is found when assigning work', H.inRepo(nested, true) && !!gitRoot(nested))
+    } finally {
+      if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES
+      else process.env.GIT_CEILING_DIRECTORIES = ceiling
+    }
     const chat = hub.createChat({ cwd: proj })
     check("the lead's briefing in a repository says tasks get worktrees and not to merge them", /own worktree and branch/.test(hub.briefingText(chat.id, c.leadId)) && /do not merge task branches/.test(hub.briefingText(chat.id, c.leadId)))
     const outside = hub.createChat({ cwd: c.work })
