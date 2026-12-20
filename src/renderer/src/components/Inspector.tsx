@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ArrowRight, Ban, Check, ChevronRight, CircleAlert, CircleDashed, Coins, ExternalLink, FilePen, FileText, FolderOpen, Gauge, GitBranch, GitMerge, Globe, Pause, RefreshCw, Search, ShieldQuestion } from 'lucide-react'
 import type { Account, AgentState, ChangedFile, Item, Task } from '@shared/types'
 import { taskUsageLine } from '@shared/usage-report'
+import { TaskEstimateDetails } from './usage/TaskEstimateDetails'
 import { agentKey, focusOf, isBusy, leadOf, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, duration, prettyModel, runLabel, siteOf, until } from '@/lib/util'
 import { compactNumber, planFrom, samePath, splitPath, touchedFiles, vaultTouches, type PlanStep } from '@/lib/derive'
@@ -867,9 +868,12 @@ export function TaskDialog() {
           )}
         </div>
         {task.usage && task.usage.turns > 0 && (
-          <p className="tabular mt-2 flex items-center gap-1.5 text-[12px] text-ink-3" title="Estimated at API prices. A turn with no price (Codex reports tokens only) is counted in tokens and shown as unpriced.">
-            <Coins className="size-3.5 shrink-0" strokeWidth={1.9} /> {taskUsageLine(task.usage)}
-          </p>
+          <div className="mt-2 text-[12px] text-ink-3">
+            <p className="tabular flex items-center gap-1.5">
+              <Coins className="size-3.5 shrink-0" strokeWidth={1.9} /> {taskUsageLine(task.usage)}
+            </p>
+            <TaskEstimateDetails key={task.chatId + '/' + task.id} task={task} />
+          </div>
         )}
         {moved && (
           <p className="mt-2 text-[12px] text-ink-3">

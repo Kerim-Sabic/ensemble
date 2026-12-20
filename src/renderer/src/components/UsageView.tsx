@@ -2,7 +2,7 @@
 // usageSpend() report), the plan resets, and the most expensive tasks (src/shared/usage-report.ts).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { costWords, taskUsageLine, usageReport, type LedgerRow, type TaskGroup } from '@shared/usage-report'
+import { estimatedCost, taskUsageLine, usageReport, type LedgerRow, type TaskGroup } from '@shared/usage-report'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Segmented } from './ui'
@@ -37,7 +37,7 @@ function TaskRow({ t, open }: { t: TaskGroup; open(t: TaskGroup): void }) {
             {t.chat} · {taskUsageLine(t.total)}
           </span>
         </span>
-        <span className={cn('tabular shrink-0 text-[13px]', t.total.usd > 0 ? 'text-ink' : 'text-ink-3')}>{costWords(t.total)}</span>
+        <span className={cn('tabular max-w-[42%] shrink-0 text-right text-[13px]', t.total.usd > 0 ? 'text-ink' : 'text-ink-3')}>{estimatedCost(t.total)}</span>
         <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover/t:opacity-100" />
       </button>
     </li>
@@ -79,7 +79,7 @@ export function UsageView() {
 
       <ResetsCard />
 
-      <Card title="Most expensive tasks">
+      <Card title="Highest task estimates">
         {rows === null ? (
           <div className="text-[12.5px] text-ink-3">Reading what the team has used…</div>
         ) : report.tasks.length ? (

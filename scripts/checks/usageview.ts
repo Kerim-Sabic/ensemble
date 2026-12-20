@@ -4,7 +4,8 @@ import path from 'node:path'
 import type { Ctx } from './ctx'
 import { UsageLedger } from '../../src/main/ledger'
 import { addDays, changeWords, costWords, dayStart, defaultDays, monthForecast, taskUsageLine, tokensOf, trimChat, usageReport, type LedgerRow } from '../../src/shared/usage-report'
-import { emptyTotal } from '../../src/shared/usage'
+import { emptyTotal, usageLine } from '../../src/shared/usage'
+import { taskEstimates } from '../../src/shared/usage-report'
 import spendChecks from './spendview'
 
 // Cost over time: the sums behind the usage page. All dates are local midnights, so the checks hold in any time zone.
@@ -112,7 +113,17 @@ export default async function checks(c: Ctx): Promise<void> {
   // The words.
   const t = (x: Partial<ReturnType<typeof emptyTotal>>) => ({ ...emptyTotal(), ...x })
   same('usage: costs in words', [costWords(emptyTotal()), costWords(t({ turns: 2, usd: 1.2 })), costWords(t({ turns: 2, usd: 1.2, unpriced: 1 })), costWords(t({ turns: 2, unpriced: 2 })), costWords(t({ turns: 1 }))], ['$0', '$1.20', '$1.20 + 1 unpriced', 'unpriced', '$0'])
-  same('usage: the line for a task', taskUsageLine(t({ turns: 3, input: 1000, cacheWrite: 4000, cacheRead: 36000, output: 2000, usd: 0.42 })), '3 turns, 41k in (88% cached), 2k out, $0.42')
+  same('usage: the line for a task labels dollar estimates', taskUsageLine(t({ turns: 3, input: 1000, cacheWrite: 4000, cacheRead: 36000, output: 2000, usd: 0.42 })), '3 turns, 41k in (88% cached), 2k out, $0.42 · API estimate')
+  const amounts = taskEstimates([
+    row(0, 'a', 2.13, { taskId: 't1', provider: 'claude' }),
+    row(0, 'helper', 0.12, { taskId: 't1', provider: 'claude', base: 'a' }),
+    row(0, 'x', undefined, { taskId: 't1', provider: 'chatgpt' }),
+    row(0, 'ignore', 0.24, { taskId: 't1', chatId: 'other' }),
+    row(0, 'ignore', 0.32, { taskId: 't1', src: 'history' }),
+    row(0, 'ignore', 0.35, { taskId: 't2' }),
+  ], 'c1', 't1', [{ id: 'a', name: 'North' }])
+  same('usage: handoff includes the first sign-in and the second, combining helpers, never another chat or account history', amounts.map(g => [g.label,g.total.turns,g.total.usd,g.total.unpriced]), [['North · Claude · opus-5.5',2,2.25,0],['X · ChatGPT · gpt-6-luna',1,0,1]])
+  check('usage: cost in a team report is explicitly an estimate, never proof of a debit', usageLine(amounts[0].total).includes('$2.25 API estimate (billing unknown)'))
   same('usage: a task that ran only on Codex says unpriced, not $0', taskUsageLine(t({ turns: 1, input: 1000, output: 100, unpriced: 1 })), '1 turn, 1k in (0% cached), 100 out, unpriced')
   same('usage: a task with no turns has no line', taskUsageLine(undefined), '')
   same('usage: up or down on the period before', [changeWords(15, 10), changeWords(5, 10), changeWords(10, 10), changeWords(3, 0)], [{ text: '+50% on the period before', up: true }, { text: '-50% on the period before', up: false }, { text: 'same as before', up: false }, null])

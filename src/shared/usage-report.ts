@@ -269,12 +269,28 @@ export function costWords(t: UsageTotal): string {
   return t.unpriced ? 'unpriced' : '$0'
 }
 
-/** The usage line of a task: "3 turns, 41k in (88% cached), 2k out, $0.42". Turns without a price are said, never counted as $0. */
+export function estimatedCost(t: UsageTotal): string {
+  return t.turns > t.unpriced ? costWords(t) + ' · API estimate' : costWords(t)
+}
+
+/** Resolve the actual sign-in for a helper. The current owner alone can hide a prior attempt.
+ * Return just the display labels and totals, without chat names or task text. */
+export function taskEstimates(rows: LedgerRow[], chatId: string, taskId: string, accounts: { id: string; name: string }[] = []): Group[] {
+  const names = new Map(accounts.map(a => [a.id, a.name]))
+  const mine = rows.filter(r => r.chatId === chatId && r.taskId === taskId && r.src !== 'history')
+  return groupBy(mine, r => JSON.stringify([r.base || r.accountId, r.provider, r.model]), r => {
+    const provider = r.provider === 'claude' ? 'Claude' : r.provider === 'gemini' ? 'Gemini' : r.provider === 'chatgpt' ? 'ChatGPT' : r.provider
+    const account = r.base ? names.get(r.base) || 'Former sign-in' : r.account
+    return [account, provider, r.model || 'Model unknown'].filter(Boolean).join(' · ')
+  })
+}
+
+/** The usage line of a task. Missing prices stay visible even when another turn has a cost. */
 export function taskUsageLine(t: UsageTotal | undefined): string {
   if (!t || !t.turns) return ''
   const share = cacheShare(t)
   const cached = share !== null && inputOf(t) ? ` (${Math.round(share * 100)}% cached)` : ''
-  return [`${t.turns} ${t.turns === 1 ? 'turn' : 'turns'}`, `${compact(inputOf(t))} in${cached}`, `${compact(t.output)} out`, costWords(t)].join(', ')
+  return [`${t.turns} ${t.turns === 1 ? 'turn' : 'turns'}`, `${compact(inputOf(t))} in${cached}`, `${compact(t.output)} out`, estimatedCost(t)].join(', ')
 }
 
 /** Up or down from the period before, as a short label; null when there is nothing to compare. */
