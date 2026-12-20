@@ -187,14 +187,21 @@ export function resolveRef(notes: Map<string, DNote>, ref: string, root?: string
   if (root) {
     // The same folder can be written two ways: through a link (macOS: /var is /private/var) or as its real path.
     const norm = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/private(?=\/(?:var|tmp|etc)\/)/, '')
-    const bases = new Set([norm(root).toLowerCase()])
+    const bases = new Set<string>()
+    const addBase = (raw: string) => {
+      const normalized = norm(raw).toLowerCase()
+      bases.add(normalized)
+      // The trace redacts before converting Windows separators. A run can span several
+      // folders after slash normalization, so match the original spelling as well.
+      bases.add(norm(redact(raw)).toLowerCase())
+      bases.add(redact(normalized).toLowerCase())
+    }
+    addBase(root)
     try {
-      bases.add(norm(fs.realpathSync.native(root)).toLowerCase())
+      addBase(fs.realpathSync.native(root))
     } catch {
       /* not on disk: the path as given */
     }
-    // The trace writes paths with key-shaped folder names hidden (src/shared/trace.ts redact): match that form too.
-    for (const b of [...bases]) bases.add(redact(b).toLowerCase())
     const written = norm(r)
     const base = [...bases].find((b) => written.toLowerCase().startsWith(`${b}/`))
     if (base) r = written.slice(base.length + 1)

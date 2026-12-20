@@ -320,6 +320,17 @@ describe('diagnose: a read path written through a link', () => {
 })
 
 describe('diagnose: a read path the trace partly hid', () => {
+  it('matches the original Windows separators when the trace masks a long parent folder', async () => {
+    const { inputLine } = await import('../../shared/trace')
+    const { resolveRef: resolve } = await import('../diagnose')
+    const root = String.raw`C:\Temp\ens-media-38dfaff5a200483aa6499869fb1873f5\ensemble-auto-runs\65188\cortex-diagnose-check-ZBr3l1\Northwind library`
+    const line = inputLine('Read', { file_path: root + String.raw`\Guides\Animation export.md` })
+    expect(line).toContain(String.raw`\[hidden]\ensemble-auto-runs`)
+    const notes = new Map([['Guides/Animation export.md', { path: 'Guides/Animation export.md', title: 'Animation export' } as never]])
+    expect(resolve(notes, line, root)).toBe('Guides/Animation export.md')
+    expect(resolve(notes, line, root.replace('Northwind', 'Harbor'))).toBeNull()
+  })
+
   it('a key-shaped folder name is hidden, the rest of the path stays and still finds the note', async () => {
     const { inputLine, redact } = await import('../../shared/trace')
     const { resolveRef: resolve } = await import('../diagnose')
