@@ -1,0 +1,26 @@
+{
+  "model": "8b",
+  "solo": "samples-2-schema-agreement",
+  "adaptive": "roles-5-schema-agreement",
+  "models": {
+    "4b": {
+      "solo": "samples-5-fixed-agreement",
+      "adaptive": "roles-5-schema-agreement"
+    },
+    "8b": {
+      "solo": "samples-2-schema-agreement",
+      "adaptive": "roles-5-schema-agreement"
+    }
+  },
+  "sha256": {
+    "policy.py": "b81542a8797eb4c9434ed3bef009b8b536bc527750e8e7edfdd666d410833cd9",
+    "score.py": "efd90e3f23c4df3591efd5dab5c0d7aeec93d23705c7c776ff1d051984743944",
+    "cases.py": "404510c9f2ebacf993312c9af48c671702b00dc302ab53ca6b858752c746e358",
+    "assets.py": "456669dcef38ba72610347aca233a3ee8601f7b2672cfd7347501b0965f6f8a0",
+    "collect.py": "aad16e30853baeceddf2df3121170eb9fb29099a5eaf79a13c79efb8acbf69b9",
+    "runtime.py": "6539f6c42014c66b17bc59801f230dba2f7b28c33cdf7cd3417e84363742b934",
+    "bfcl-pins.json": "84d4f5786da80359ee219408bfef69b2855da35056bb0c0561164256b317100b",
+    "analyze.py": "2f96df9f504cae06459d2f45a34ec49c17ff26e27291d5bec16aa46b58ba4dc0",
+    "statistics8.py": "652b2315b327c6c9a5221923869cce42e25b4771652efbaf26173adfe7c2b50b"
+  }
+}
