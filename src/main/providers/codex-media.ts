@@ -23,7 +23,7 @@ function countBlocks(result: MediaRecord, blocks: readonly Block[]): void {
   let label = ''
   for (const b of blocks) {
     if (b?.type === 'text' && typeof b.text === 'string') {
-      if (result.shortened && b.text.length <= 65536) result.header ??= b.text
+      if (result.shortened && b === blocks[0] && b.text.length <= 65536) result.header ??= b.text
       label = b.text.length <= 96 ? b.text : ''
       continue
     }
@@ -31,11 +31,11 @@ function countBlocks(result: MediaRecord, blocks: readonly Block[]): void {
       if (b.type === 'image') {
         result.images++
         const t = /^Frame at (\d+(?:\.\d+)?) seconds\.$/.exec(label)
-        if (t && (!result.shortened || !trimmed.test(b.data))) (result.pictureTimes ??= []).push(Number(t[1]))
+        if (t && Number.isFinite(Number(t[1]))) (result.pictureTimes ??= []).push(Number(t[1]))
       } else if (b.type === 'audio') {
         result.sound++
         const t = /^Audio \[(\d+(?:\.\d+)?)s, (\d+(?:\.\d+)?)s\]$/.exec(label)
-        if (t && Number(t[2]) > Number(t[1]) && (!result.shortened || !trimmed.test(b.data))) {
+        if (t && Number.isFinite(Number(t[2])) && Number(t[2]) > Number(t[1])) {
           (result.soundTimes ??= []).push([Number(t[1]), Number(t[2])])
         }
       }
@@ -44,36 +44,53 @@ function countBlocks(result: MediaRecord, blocks: readonly Block[]): void {
   }
 }
 
+// A large result can be cut between different JSON fields. Keep complete content items
+// from either end of the compact MCP envelope. Parse each side separately so a label
+// before the cut cannot be paired with a picture or sound block after it. Only the
+// intact prefix can supply a page header. Ignore anything that fails to parse.
+function readEdges(text: string, cut: RegExpExecArray): MediaRecord {
+  const result: MediaRecord = { images: 0, sound: 0, shortened: true }
+  const prefix = text.slice(0, cut.index)
+  const suffix = text.slice(cut.index + cut[0].length)
+  if (trimmed.test(suffix)) return result
+  const edge = prefix.endsWith('},') ? prefix.length - 1 : prefix.endsWith('}') ? prefix.length : prefix.lastIndexOf('},{') + 1
+  if (edge > envelope.length) {
+    try {
+      const blocks = JSON.parse(prefix.slice(0, edge) + ']}').content
+      if (Array.isArray(blocks)) countBlocks(result, blocks)
+    } catch { /* no reliable prefix */ }
+    // A partial data block establishes the type only. Do not credit its label.
+    const fragment = prefix.slice(edge, edge + 64)
+    if (/^,\{"type":"image","data":"[A-Za-z0-9+/]/.test(fragment)) result.images++
+    if (/^,\{"type":"audio","data":"[A-Za-z0-9+/]/.test(fragment)) result.sound++
+  }
+  const start = suffix.indexOf('{"type":')
+  if (start < 0 || (start && suffix[start - 1] !== ',')) return result
+  try {
+    const rest = JSON.parse(envelope + suffix.slice(start))
+    if (rest.isError) return { images: 0, sound: 0, shortened: true, failed: true }
+    if (Array.isArray(rest.content)) {
+      const header = result.header
+      countBlocks(result, rest.content)
+      result.header = header
+    }
+  } catch { /* no reliable suffix */ }
+  return result
+}
+
 export function mediaRecord(parts: readonly Block[]): MediaRecord {
   const text = parts.length === 1 && parts[0].type === 'text' && parts[0].text
-  const result: MediaRecord = { images: 0, sound: 0, shortened: false }
-  if (!text || !text.startsWith(envelope) || !trimmed.test(text)) {
+  const cut = text && text.startsWith(envelope) && trimmed.exec(text)
+  if (!text || !cut) {
+    const result: MediaRecord = { images: 0, sound: 0, shortened: false }
     countBlocks(result, parts)
     return result
   }
 
-  result.shortened = true
-  if (text.endsWith('"isError":true}')) return { ...result, failed: true }
-  if (text.length > 2 * 1024 * 1024) return result
-  try {
-    const inner = JSON.parse(text)
-    if (inner.isError) return { ...result, failed: true }
-    if (!Array.isArray(inner.content)) return result
-    countBlocks(result, inner.content)
-  } catch {
-    // The cut crossed block boundaries. Only recover the intact first header and
-    // media types that actually start in the intact prefix, never infer from a request.
-    const prefix = text.slice(0, text.search(trimmed))
-    const boundary = prefix.indexOf('},{"type":')
-    if (boundary < 0 || boundary > 65536) return result
-    try {
-      const first = JSON.parse(prefix.slice(envelope.length, boundary + 1))
-      if (first.type !== 'text' || typeof first.text !== 'string') return result
-      result.header = first.text
-    } catch { return result }
-    result.images = (prefix.match(/\{"type":"image","data":"[a-zA-Z0-9+/]/g) || []).length
-    result.sound = (prefix.match(/\{"type":"audio","data":"[a-zA-Z0-9+/]/g) || []).length
-  }
+  if (/"isError":true[,}]/.test(text)) return { images: 0, sound: 0, shortened: true, failed: true }
+  if (text.length > 2 * 1024 * 1024) return { images: 0, sound: 0, shortened: true }
+  // Even syntactically valid JSON can join two different data blocks across a cut.
+  const result = readEdges(text, cut)
   if (result.images) {
     result.partialImages = true
     try {

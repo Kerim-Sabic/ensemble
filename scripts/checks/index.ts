@@ -32,6 +32,7 @@ import social65 from './social65'
 import socialui65 from './socialui65'
 import progress65 from './progress65'
 import astra57 from './astra57'
+import mediaReceipts8 from './mediareceipts8'
 import videoAccounts from './video-accounts'
 import connectorScope from './connector-scope'
 import mcp57 from './mcp57'
@@ -138,6 +139,7 @@ export const CHECKS: [string, Checks][] = [
   ['Social connection setup, scope and access', socialui65],
   ['In-chat work recaps and delegated tasks', progress65],
   ['Astra native effort and video attachments', astra57],
+  ['Astra shortened media labels and cursor boundaries', mediaReceipts8],
   ['Video attachments across multiple accounts', videoAccounts],
   ['Connector changes across multiple accounts', connectorScope],
   ['Connector checks across sign-ins and service changes', mcp57],
