@@ -67,7 +67,7 @@ import { resetsForRoster } from '@shared/resets'
 import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
 import { placement } from './placement'
 import { offerParallel, parallelTool, type ParallelBatch, type ParallelState } from './parallel-work'
-import { inspectParallel, mergeParallel, tidyStage } from './parallel-git'
+import { inspectParallel, mergeParallel, tidyStage, verifiedCheckout } from './parallel-git'
 import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
 import { Guard, shellSandboxed } from './guard'
@@ -2009,7 +2009,7 @@ export class Hub implements SessionHost {
     const { chat, account } = session
     const group = account.spawned?.parallel ? this.tasksOf(chat.id).find(t => t.parallel?.worker === account.id) : undefined
     if (account.spawned?.parallel && (!group?.worktree || !group.parallel || group.to !== account.id ||
-        group.worktree.state !== 'active' || !fs.existsSync(group.worktree.path) || account.spawned.base !== group.parallel.owner ||
+        !verifiedCheckout(group) || account.spawned.base !== group.parallel.owner ||
         !this.parallelOwnerReady(group,account) || (run?.model && run.model !== group.model))) {
       throw Error('The approved checkout or account is unavailable. Inspect the assignment before continuing.')
     }
@@ -3169,6 +3169,7 @@ ${task.brief}`.slice(0, 3000)
     this.guard.userSpoke(chat.id)
     const account = this.accounts.get(req.to)
     if (!account) throw new Error('That teammate is no longer on the team.')
+    if (account.spawned?.parallel) throw Error('Use Ask for changes in the task review or steer this worker while it is working.')
     const status = this.accounts.statuses.get(account.id)
     if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
     if (account.spawned?.gone) throw new Error(`${account.name} was sent home and no longer takes messages.`)
@@ -4241,6 +4242,7 @@ ${task.brief}`.slice(0, 3000)
     const { restart: restarted, paused, stopped, older } = recoveryPlan(this.tasksOf(chatId), opts.only, t => {
       const to = this.accounts.get(t.to)
       if (!to || to.spawned?.gone || !this.accounts.get(t.from)) return 'removed'
+      if (t.parallel && (!verifiedCheckout(t) || !this.parallelOwnerReady(t,to) || this.parallelReviews.has(t.parallel.repo))) return 'offline'
       return !to.enabled || this.accounts.statuses.get(to.id)?.state === 'signed-out' ? 'offline' : 'ready'
     }, chat.recovery?.tasks)
     const details = (rows: Map<Task, string>): string => [...rows].map(([t, reason]) => t.id + ' (' + reason + ')').join(', ')
@@ -4454,7 +4456,7 @@ ${task.brief}`.slice(0, 3000)
     const from = this.accounts.get(task.from)
     let to = this.accounts.get(task.to)
     if (!chat || !from || !to) return
-    if (task.parallel && (!this.parallelOwnerReady(task,to) || task.worktree?.state !== 'active' || !fs.existsSync(task.worktree.path))) {
+    if (task.parallel && (!this.parallelOwnerReady(task,to) || !verifiedCheckout(task))) {
       this.holdHandoff(task,'The approved worker or checkout is unavailable. No substitute was started.')
       return
     }
@@ -4834,11 +4836,12 @@ ${task.brief}`.slice(0, 3000)
 
   onTurnStart(session: AgentSession, pending: Pending): false | void {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
-    if (task?.parallel && !this.parallelOwnerReady(task,session.account)) {
-      this.holdHandoff(task,'The approved sign-in changed. Check this task before continuing.')
+    if (task?.handoff && (task.to !== session.account.id || (task.status !== 'queued' && !(task.status === 'running' && task.holding)))) return false
+    if (session.account.spawned?.parallel && !task?.parallel) return false
+    if (task?.parallel && (!this.parallelOwnerReady(task,session.account) || !verifiedCheckout(task))) {
+      this.holdHandoff(task,'The approved sign-in or checkout changed. Check this task before continuing.')
       return false
     }
-    if (task?.handoff && (task.to !== session.account.id || (task.status !== 'queued' && !(task.status === 'running' && task.holding)))) return false
     const set = this.running.get(session.chat.id) || new Set<string>()
     set.add(session.account.id)
     this.running.set(session.chat.id, set)
@@ -7391,6 +7394,7 @@ ${task.brief}`.slice(0, 3000)
   async worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return null
+    if (task.parallel && task.worktree.state !== 'merged' && !verifiedCheckout(task,true)) return null
     if (!task.parallel || task.worktree.state !== 'active') return reviewWorktree(task.worktree)
     const before = await inspectParallel(task)
     const view = await reviewWorktree(task.worktree)
@@ -7402,6 +7406,7 @@ ${task.brief}`.slice(0, 3000)
 
   async worktreeDiff(chatId: string, taskId: string, rel: string): Promise<string> {
     const task = this.worktreeTask(chatId, taskId)
+    if (task?.parallel) return verifiedCheckout(task,true) ? diffOf(task.worktree,rel) : ''
     return task && task.worktree.state === 'active' ? diffOf(task.worktree, rel) : ''
   }
 
@@ -7429,7 +7434,7 @@ ${task.brief}`.slice(0, 3000)
         wt.closedAt = Date.now()
         wt.mergeSha = r.sha
         if (!this.commitTask(task)) return { ok:false,error:'Git merged the reviewed commit. Keep the worktree and check storage before continuing.' }
-        const removed = await tidyStage(wt,r.tip).catch(()=>false)
+        const removed = await tidyStage(wt,r.tip,key).catch(()=>false)
         this.worktreeTold(task,'Merged the reviewed changes into '+wt.base+'.'+(removed ? '' : ' Check the remaining worktree or branch '+wt.branch+'.'))
         return { ok:true }
       } finally {
@@ -7455,8 +7460,14 @@ ${task.brief}`.slice(0, 3000)
     if (!words) return { ok: false, error: 'Say what should change.' }
     if (task.worktree.state !== 'active') return { ok: false, error: `It was ${task.worktree.state} already.` }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'It is being worked on already.' }
+    if (task.parallel) {
+      const worker=this.accounts.get(task.to)
+      if (!worker || !this.parallelOwnerReady(task,worker) || !verifiedCheckout(task)) {
+        return {ok:false,error:'Check the original sign-in, worktree and branch before asking for changes.'}
+      }
+    }
     task.worktree.rounds = (task.worktree.rounds || 0) + 1
-    this.setTask(task, 'queued')
+    if (!this.setTask(task, 'queued') && task.parallel) return {ok:false,error:'Could not save the request. No changes were started.'}
     this.worktreeTold(task, `You sent "${task.title}" back to ${this.accounts.get(task.to)?.name || 'its teammate'} with changes to make.`)
     this.begin(task, `The user reviewed your work in the worktree and asks for changes:\n${words}\nMake them in the same worktree, on the same branch, commit them, and report again.`)
     return { ok: true }
@@ -7468,6 +7479,25 @@ ${task.brief}`.slice(0, 3000)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }
+    if (task.parallel) {
+      // For protected work this action releases the claim only. Never
+      // force-remove an uncertain result or erase its ignored files.
+      const chat=this.need(chatId)
+      task.worktree.state='kept'
+      task.worktree.closedAt=Date.now()
+      task.recoveryDismissed=true
+      if (!this.commitTask(task)) return {ok:false,error:'The checkout is intact. Check storage before continuing.'}
+      if (chat.recovery) {
+        chat.recovery.tasks=chat.recovery.tasks.filter(id=>id!==taskId)
+        chat.recovery.agents=chat.recovery.agents.filter(id=>id!==task.to)
+        if (!chat.recovery.tasks.length && !chat.recovery.agents.length) chat.recovery=null
+        this.saveChats()
+        this.saveChats.flush()
+        this.emit({type:'chat',chat})
+      }
+      this.worktreeTold(task,'Set aside '+task.id+'. The branch and worktree were left untouched. Check '+task.worktree.path+'.')
+      return {ok:true}
+    }
     const r = await removeWorktree(task.worktree)
     if (!r.ok) return r
     task.worktree.state = 'discarded'
@@ -7483,7 +7513,7 @@ ${task.brief}`.slice(0, 3000)
     for (const chatId of this.chats.keys()) {
       for (const t of this.tasksOf(chatId)) {
         const wt = t.worktree
-        if (wt?.state !== 'active' || t.status === 'running' || t.status === 'queued') continue
+        if (t.parallel || wt?.state !== 'active' || t.status === 'running' || t.status === 'queued') continue
         const ended = t.status === 'failed' || t.status === 'cancelled' || t.status === 'interrupted'
         if (!fs.existsSync(wt.path) || (ended && Date.now() - (t.finishedAt || wt.createdAt) > STALE_MS)) out.push(t)
       }

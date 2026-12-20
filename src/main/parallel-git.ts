@@ -51,7 +51,7 @@ async function clean(root: string) {
 
 /** Compare claims against the committed tree as well as the host filesystem.
  * A case-insensitive disk and a case-sensitive Git index can disagree. */
-async function inventory(root: string, commit: string, jobs: ParallelJob[]) {
+async function inventory(root: string, commit: string, jobs: Pick<ParallelJob,'reads'|'writes'>[]) {
   const requested = new Map<string, string>()
   const reads = new Set<string>()
   const parents = new Set<string>()
@@ -135,16 +135,47 @@ export async function stageJob(before: Baseline, id: string, title: string) {
 export async function validateStage(wt: TaskWorktree, before: Baseline) {
   const r = await inRepo(wt.path)
   if (wt.baseSha !== before.commit || wt.base !== before.branch || r.branch !== wt.branch || r.repo !== before.repo ||
-      r.commit !== before.commit || !inside(before.target,r.root) || inside(before.root,r.root) || r.root !== real(wt.path)) {
+      r.commit !== before.commit || !inside(before.target,r.root) || inside(before.root,r.root) || !linked(wt,before.repo)) {
     throw Error('The new checkout does not match the approved project.')
   }
   await clean(wt.path)
 }
 
+/** Check Git's link in both directions right before dispatch. Tiny bounded
+ * reads keep the final synchronous admission and resume free of an await. */
+function linked(wt: TaskWorktree, expectedRepo: string): boolean {
+  try {
+    const value = (file:string) => {
+      const st = fs.lstatSync(file)
+      if (!st.isFile() || st.size > 8192) throw Error('Missing checkout metadata.')
+      return fs.readFileSync(file, 'utf8').trimEnd()
+    }
+    const link = path.join(wt.path,'.git')
+    if (portable(real(wt.path)) !== portable(path.resolve(wt.path)) || inside(wt.repo,wt.path)) return false
+    const gitdir = value(link)
+    if (!gitdir.startsWith('gitdir: ')) return false
+    const meta = real(path.resolve(wt.path,gitdir.slice(8)))
+    const common = real(path.resolve(meta,value(path.join(meta,'commondir'))))
+    return hash(portable(common)) === expectedRepo && path.dirname(path.dirname(meta)) === common &&
+      path.basename(path.dirname(meta)) === 'worktrees' &&
+      value(path.join(meta,'HEAD')) === 'ref: refs/heads/'+wt.branch &&
+      real(path.resolve(meta,value(path.join(meta,'gitdir')))) === real(link)
+  } catch { return false }
+}
+
+export function verifiedCheckout(task:Task, inspectKept=false):boolean {
+  return !!task.parallel && !!task.worktree && (task.worktree.state === 'active' ||
+    (inspectKept && task.worktree.state === 'kept')) && linked(task.worktree,task.parallel.repo)
+}
+
 /** Never force-remove work, even if a person or hook wrote it before launch. */
-export async function tidyStage(wt: TaskWorktree, expected: string): Promise<boolean> {
+export async function tidyStage(wt: TaskWorktree, expected: string, repo?:string): Promise<boolean> {
   const r = await inRepo(wt.path).catch(() => undefined)
-  if (!r || r.branch !== wt.branch || r.commit !== expected || r.root !== real(wt.path)) return false
+  if (!r || r.branch !== wt.branch || r.commit !== expected || r.root !== real(wt.path) ||
+      (repo && repo !== r.repo) || (await inRepo(wt.repo)).repo !== r.repo) return false
+  // Git considers ignored files disposable even without --force.
+  if (await read(wt.path,['--no-optional-locks','status','--porcelain=v1','-z','--ignored','--untracked-files=all','--ignore-submodules=none']) ||
+      !linked(wt,r.repo)) return false
   if (!(await runGit(wt.repo, ['worktree','remove',wt.path])).ok) return false
   // Compare-and-delete only the exact temporary ref. A new commit keeps it.
   return (await runGit(wt.repo, ['update-ref','-d','refs/heads/'+wt.branch,expected])).ok
@@ -155,7 +186,11 @@ export async function inspectParallel(task: Task): Promise<Check> {
   const claim = task.parallel!, wt = task.worktree!
   const check = claim.check
   try {
+    if (task.status === 'cancelled' || task.status === 'failed' || task.status === 'interrupted') {
+      throw Error('The worker stopped before finishing. Ask for changes to restart it or set this work aside.')
+    }
     if (task.status !== 'done' || wt.state !== 'active' || task.to !== claim.worker) throw Error('Wait for a complete report from the assigned worker.')
+    if (!verifiedCheckout(task)) throw Error('The checkout no longer points to the approved project and branch.')
     const [base, branch] = await Promise.all([inRepo(wt.repo),inRepo(wt.path)])
     if (base.repo !== claim.repo || branch.repo !== claim.repo || base.branch !== wt.base || branch.branch !== wt.branch ||
         base.root !== real(wt.repo) || branch.root !== real(wt.path)) throw Error('The project or its branches changed.')
@@ -183,6 +218,9 @@ export async function inspectParallel(task: Task): Promise<Check> {
     if (moved && claimsCollide(claim, {reads:[],writes:moved.split('\0').filter(Boolean)})) {
       throw Error('A file this task uses changed on the original branch. Recheck the work on the new version.')
     }
+    // An ignored file can appear on main while the branch is out for work.
+    // A normal Git merge silently overwrites such files by default.
+    await inventory(wt.repo,base.commit,[claim])
     return { check, stamp:hash([task.id,claim,base.commit,branch.commit]),tip:branch.commit,base:base.commit }
   } catch (error) {
     return { check, reason:(error as Error).message }
@@ -200,11 +238,16 @@ export async function mergeParallel(task: Task, expected?: string) {
       task.status !== 'done' || wt.state !== 'active') {
     return { ok:false, error:verified.reason || 'The review changed. Check the files again.' }
   }
-  const result = await runGit(wt.repo,[...who,'merge','--no-ff','-m','Merge '+wt.branch+' ('+task.id+')',verified.tip])
+  const base = await repoOf(wt.repo)
+  if (base?.head !== verified.base || base.branch !== wt.base || !verifiedCheckout(task)) {
+    return {ok:false,error:'The checkout changed. Review it again.'}
+  }
+  const result = await runGit(wt.repo,[...who,'merge','--no-ff','--no-autostash','--no-overwrite-ignore','-m','Merge '+wt.branch+' ('+task.id+')',verified.tip])
   if (!result.ok) return { ok:false, error:'Git did not confirm the merge. Inspect the project and its merge status before continuing.' }
   const now = await repoOf(wt.repo)
-  if (!now || now.branch !== wt.base || now.head === verified.base ||
-      !(await runGit(wt.repo,['merge-base','--is-ancestor',verified.tip,now.head])).ok) {
+  const parents = now && await runGit(wt.repo,['rev-list','--parents','-1',now.head])
+  if (!now || now.branch !== wt.base || !parents?.ok ||
+      parents.out.trim() !== [now.head,verified.base,verified.tip].join(' ')) {
     return { ok:false, error:'Inspect the Git history before continuing. The merge outcome is uncertain.' }
   }
   return { ok:true,sha:now.head,tip:verified.tip }

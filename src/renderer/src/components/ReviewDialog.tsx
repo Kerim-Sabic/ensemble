@@ -96,7 +96,7 @@ export function ReviewDialog() {
         load()
         return
       }
-      toast(kind === 'merge' ? `Merged into ${wt.base}.` : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : 'Discarded.')
+      toast(kind === 'merge' ? `Merged into ${wt.base}.` : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : 'Discarded.')
       close()
     } catch (e) {
       setProblem({ text: errorText(e) })
@@ -143,7 +143,7 @@ export function ReviewDialog() {
         />
         <div className="min-w-0 flex-1" />
         {review?.lowDisk && (
-          <Tip label="Worktrees are full copies of the project. Merge or discard the ones you are done with, or clean up stale ones in Settings.">
+          <Tip label={task.parallel ? 'Setting this work aside keeps the branch and its folder on disk.' : 'Worktrees are full copies of the project. Merge or discard the ones you are done with, or clean up stale ones in Settings.'}>
             <span className="flex items-center gap-1.5 text-[12px] text-warn">
               <HardDrive className="size-3.5" /> {review.freeGb} GB free on this drive
             </span>
@@ -173,6 +173,12 @@ export function ReviewDialog() {
         )}
       </div>
 
+      {wt.state === 'kept' && (
+        <div className="max-h-24 select-text overflow-y-auto border-b border-line px-5 py-2 text-[12px] break-all">
+          <span className="font-medium">Set aside · branch and files kept for manual review</span>
+          <div className="font-mono text-ink-2">{wt.path}</div>
+        </div>
+      )}
       {review?.parallel && (
         <div className="max-h-24 overflow-y-auto border-b border-line px-5 py-2 text-[12px] break-words">
           <span className="font-medium">Check the evidence before merging</span>
@@ -190,7 +196,7 @@ export function ReviewDialog() {
         ) : tab === 'changes' ? (
           !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {open ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
+              {open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
             </div>
           ) : (
             <>
@@ -279,26 +285,30 @@ export function ReviewDialog() {
             <div className="flex items-center gap-2">
               {discarding ? (
                 <>
-                  <span className="text-[12.5px] text-ink-2">Remove the worktree and branch, and the work in them?</span>
-                  <Button variant="danger" disabled={!!busy} onClick={() => void act('discard')}>
-                    {busy === 'discard' ? <Spinner className="size-3.5" /> : null} Discard for good
+                  <span className="text-[12.5px] text-ink-2">{task.parallel ? 'Close this review and keep the branch and files on disk?' : 'Remove the worktree and branch, and the work in them?'}</span>
+                  <Button variant={task.parallel ? 'secondary' : 'danger'} disabled={!!busy} onClick={() => void act('discard')}>
+                    {busy === 'discard' ? <Spinner className="size-3.5" /> : null} {task.parallel ? 'Close review' : 'Discard for good'}
                   </Button>
                   <Button variant="ghost" onClick={() => setDiscarding(false)}>
-                    Keep it
+                    {task.parallel ? 'Back' : 'Keep it'}
                   </Button>
                 </>
               ) : (
-                <Button variant="danger" disabled={working || !!busy} onClick={() => setDiscarding(true)}>
-                  Discard
+                <Button variant={task.parallel ? 'ghost' : 'danger'} disabled={working || !!busy} onClick={() => setDiscarding(true)}>
+                  {task.parallel ? 'Set aside' : 'Discard'}
                 </Button>
               )}
               <div className="flex-1" />
-              <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
-                Ask for changes
-              </Button>
-              <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && !review.parallel?.stamp)} onClick={() => void act('merge')}>
-                {busy === 'merge' ? <Spinner className="size-3.5" /> : null} Merge into {wt.base}
-              </Button>
+              {(!task.parallel || !discarding) && (
+                <>
+                  <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
+                    Ask for changes
+                  </Button>
+                  <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && !review.parallel?.stamp)} onClick={() => void act('merge')}>
+                    {busy === 'merge' ? <Spinner className="size-3.5" /> : null} Merge into {wt.base}
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </div>

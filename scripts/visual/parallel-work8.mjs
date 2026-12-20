@@ -134,9 +134,33 @@ async function stop(){
   check(!tasks().some(t=>t.status!=='cancelled'),'A worker restarted')
   return 'PASS stopped'
 }
+async function inspect(){
+  window.showReview = () => st().setModal({kind:'review',chatId:ch.id,taskId:tasks()[0].id})
+  window.choice = text => all('button').find(b=>b.innerText.trim()===text)
+  showReview()
+  await until(()=>choice('Set aside') && document.body.innerText.includes('Merge paused'),'Cannot inspect the stopped work')
+  check(!choice('Discard') && all('button').some(b=>b.innerText.startsWith('Merge into')&&b.disabled),'Unverified merge offered')
+  return 'PASS inspect'
+}
+async function keep(){
+  choice('Set aside').click()
+  await until(()=>choice('Close review'),'Missing close confirmation')
+  const r=choice('Close review').getBoundingClientRect()
+  check(r.left>0 && r.bottom<innerHeight && r.right<innerWidth,'Close action out of view')
+  return 'PASS reversible close'
+}
+async function inspectAgain(){
+  choice('Close review').click()
+  await until(()=>tasks()[0].worktree.state==='kept' && !st().modal,'Did not save the decision')
+  showReview()
+  await until(()=>document.body.innerText.includes('branch and files kept for manual review') && !document.body.innerText.includes('Reading the worktree'),'Kept work missing')
+  check(!choice('Set aside') && tasks()[1].worktree.state==='active','Other checkout affected')
+  return 'PASS branch preserved'
+}
 const scenes = [
   [setup,'setting-light',1440,940],[propose,'propose-light',1440,940],[fold,'narrow-dark',965,680],
-  [explain,'estimate-light',1240,885],[decline,'kept-dark',965,680],[start,'two-dark',1280,900],[stop,'stopped-light',1440,940]
+  [explain,'estimate-light',1240,885],[decline,'kept-dark',965,680],[start,'two-dark',1280,900],[stop,'stopped-light',1440,940],
+  [inspect,'inspect-dark',1440,900],[keep,'keep-light',965,680],[inspectAgain,'reopen-dark',965,680]
 ]
 const script=path.join(dir,'steps.json')
 fs.writeFileSync(script,JSON.stringify([{size:[1440,940],theme:'light',wait:1700},...scenes.map(([fn,id,w,h])=>({

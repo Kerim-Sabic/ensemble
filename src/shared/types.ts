@@ -794,9 +794,9 @@ export interface TaskWorktree {
   baseSha: string
   /** The top folder of the project checkout. */
   repo: string
-  state: 'active' | 'merged' | 'discarded'
+  state: 'active' | 'merged' | 'discarded' | 'kept'
   createdAt: number
-  /** When it was merged or discarded. */
+  /** When it was merged, set aside for manual use, or discarded. */
   closedAt?: number
   /** The merge commit. */
   mergeSha?: string
