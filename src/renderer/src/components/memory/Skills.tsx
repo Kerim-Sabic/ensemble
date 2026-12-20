@@ -5,6 +5,7 @@ import { dayLabel } from '@shared/memory'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Button } from '../ui'
+import { useCortex } from '../cortex/cortexStore'
 
 const ORIGIN: Record<SkillInfo['origin'], string> = { curated: 'Ships with the app', studied: 'Studied', lesson: 'Studied, with lessons' }
 
@@ -90,6 +91,7 @@ function SkillCard({ skill }: { skill: SkillInfo }) {
         <Button size="sm" variant="ghost" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />} {open ? 'Close' : 'Read it'}
         </Button>
+        {!skill.curated && <Button size="sm" variant="ghost" onClick={() => useCortex.getState().study(skill.name)}>See connections</Button>}
         <div className="flex-1" />
         {!waiting && (
           <Button size="sm" variant="ghost" onClick={() => void run(api.skillSet(skill.name, off))}>

@@ -1,0 +1,105 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import type { SkillLibrary } from '../skills'
+import type { Library } from './library'
+import {
+  studyAddresses, skillTitle, relatedStudies, type StudyNeighbor, type StudyRevision, type StudySnapshot, type StudySaved,
+} from '../../shared/study-map'
+
+type StudyLibrary = Pick<SkillLibrary, 'scan' | 'list' | 'studyRevisions'>
+const digest = (s: string) => createHash('sha256').update(s).digest('hex')
+const MAX_NEIGHBORS = 500
+const MAX_BACKLINKS = 20
+
+// A study may quote untrusted pages. Never produce an image embed, executable link or
+// frontmatter from their contents. Only app-resolved neighbors can create wiki links.
+const literal = (s: string): string => s.replace(/[\r\n]/g, ' ').replace(/[\u0000-\u0008\u000b-\u001f]/g, '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/([\[\]\\\x60])/g, '\\$1')
+
+export function studyNoteText(revision: StudyRevision, neighbors: StudyNeighbor[]): string {
+  const { meta, body } = revision.file
+  const related = relatedStudies(revision, neighbors)
+    .filter(n => n.kind === 'note' && !n.copy && !/[\r\n#|^[\]<>]/.test(n.ref))
+    .slice(0, MAX_BACKLINKS)
+  const lines = [
+    '---', 'type: study', 'ensemble_skill: ' + meta.name, 'revision: ' + revision.n, '---',
+    '# ' + skillTitle(meta.name), '', literal(meta.description), '',
+    'Saved on ' + meta.learned + ' · ' + literal(meta.checked), '',
+    ...body.replace(/^#\s[^\n]+\n+/, '').split(/\r?\n/).map(line => literal(line)),
+  ]
+  if (meta.sources.length) lines.push('', '## Sources', '', ...meta.sources.map((s, i) => (i + 1) + '. ' + literal(s)))
+  if (related.length) {
+    lines.push('', '## Notes with a shared source', '',
+      ...related.map(n => '- [[' + n.ref.replace(/\.md$/i, '') + ']] · ' + (n.refs.length > 1 ? 'sources ' : 'source ') + n.refs.join(', ')))
+  }
+  return lines.join('\n') + '\n'
+}
+
+// The only input from the window is the name of a skill. Recreate the snapshot
+// from local records. The renderer cannot supply a path, text or links to write.
+export function studySnapshot(skills: StudyLibrary, library: Library | null, name: string): StudySnapshot | null {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 48) return null
+  const history = skills.studyRevisions(name)
+  const all = skills.list()
+  const skill = all.find(s => !s.curated && s.name === name)
+  if (!history || !skill) return null
+  const wanted = new Set(history.revisions.flatMap(r => r.file.meta.sources.flatMap(studyAddresses)))
+  const neighbors: StudyNeighbor[] = []
+  for (const other of all) {
+    if (other.name === name || other.status !== 'active' || other.curated) continue
+    const urls = [...new Set(other.sources.flatMap(studyAddresses).filter(u => wanted.has(u)))]
+    if (urls.length) neighbors.push({ kind: 'skill', ref: other.name, title: skillTitle(other.name), urls })
+  }
+  let extra = 0
+  if (library) {
+    for (const n of library.studyNotes(name, wanted)) {
+      if (neighbors.length >= MAX_NEIGHBORS) extra++
+      else neighbors.push(n)
+    }
+  }
+  let preview: StudySnapshot['preview']
+  const current = history.revisions.find(r => r.role === 'current')
+  if (library && current && skill.status === 'active' && current.file.meta.checked) {
+    const content = studyNoteText(current, neighbors)
+    const file = 'Study - ' + skillTitle(skill.name) + ' (v' + current.n + ').md'
+    preview = { path: file, content, fingerprint: digest(JSON.stringify([fs.realpathSync(library.root), file, content])) }
+  }
+  return { ...history, skill, library: library?.root, neighbors, extra, preview }
+}
+
+export function saveStudy(skills: StudyLibrary, library: Library | null, name: string, fingerprint: string): StudySaved {
+  if (!library) return { ok: false, error: 'Choose a library first.' }
+  try {
+    skills.scan()
+    library.refresh(true)
+    const preview = studySnapshot(skills, library, name)?.preview
+    if (!preview || preview.fingerprint !== fingerprint) return { ok: false, error: 'The study or the library changed. Refresh to check the new preview.' }
+    const file = path.join(library.root, preview.path)
+    // A hard link installs a fully synced file atomically and refuses *any* existing entry.
+    // In particular, never replace a note with the same title or follow a link at its path.
+    const tmp = path.join(library.root, '.study-' + randomUUID() + '.tmp')
+    const fd = fs.openSync(tmp, 'wx', 0o600)
+    let existing = false
+    try {
+      try {
+        fs.writeFileSync(fd, preview.content, 'utf8')
+        fs.fsyncSync(fd)
+      } finally { fs.closeSync(fd) }
+      try { fs.linkSync(tmp, file) } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+        const st = fs.lstatSync(file)
+        if (!st.isFile() || st.size !== Buffer.byteLength(preview.content) || fs.readFileSync(file, 'utf8') !== preview.content) {
+          return { ok: false, error: 'A different note already has that name. Your note was left unchanged.' }
+        }
+        existing = true
+      }
+    } finally {
+      try { fs.unlinkSync(tmp) } catch { /* A private temporary file is never a visible note. */ }
+    }
+    library.refresh(true)
+    return { ok: true, path: preview.path, existing }
+  } catch {
+    return { ok: false, error: 'Could not safely create the note. Check the folder and its write permissions, then refresh.' }
+  }
+}

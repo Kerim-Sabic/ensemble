@@ -4,6 +4,16 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@container cortex-tabs (width < 805px) {
+  .cortex-tabs [data-cortex-library] { visibility: hidden }
+  .cortex-tabs [data-cortex-search-button] { width: 32px; padding: 0; justify-content: center }
+  .cortex-tabs [data-cortex-search-button] > :not(svg) { display: none }
+}
+@container cortex-tabs (width < 540px) {
+  .cortex-tabs [role=tablist] { width: 100%; min-width: 0 }
+  .cortex-tabs [data-cortex-library] { visibility: visible }
+}
+
 /* ───────────── design tokens ───────────── */
 
 :root {

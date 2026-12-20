@@ -22,6 +22,7 @@ import {
   type SkillUsage,
 } from '@shared/skills'
 import { readJson, truncate, writeJson } from './util'
+import type { StudyRevision } from '../shared/study-map'
 
 // The skills library: curated skills that ship with the app (resources/skills/<name>/SKILL.md) and the
 // ones the team studied (<dataDir>/skills/<name>/SKILL.md), each with its earlier versions, a record of
@@ -363,6 +364,25 @@ export class SkillLibrary {
       if (p.ok) out.push({ n: f, learned: p.skill.meta.learned })
     }
     return out
+  }
+
+  /** On demand for Cortex. Opening this must never count as a team read, restore a version
+   * or turn a failed proposal into the active method. File names come from the library. */
+  studyRevisions(name: string): { revisions: StudyRevision[]; missing: number } | null {
+    this.fresh()
+    const e = this.entries.get(name)
+    if (!e || e.curated) return null
+    const revisions: StudyRevision[] = []
+    const kept = this.versionFiles(e.dir).slice(-SKILL_VERSIONS_KEPT)
+    for (const n of kept) {
+      const parsed = parseSkill(this.readText(path.join(e.dir, 'versions', n + '.md')), name, { curated: false })
+      if (parsed.ok) revisions.push({ n, role: 'past', file: parsed.skill })
+    }
+    const n = (kept.at(-1) || 0) + 1
+    const missing = n - revisions.length - 1
+    revisions.push({ n, role: e.file.meta.status === 'proposed' ? 'proposal' : 'current', file: e.file })
+    if (e.proposed) revisions.push({ n: n + 1, role: 'proposal', file: e.proposed })
+    return { revisions, missing }
   }
 
   /** Brings an earlier version back. The one in use is kept as a version, so this can be undone too. */

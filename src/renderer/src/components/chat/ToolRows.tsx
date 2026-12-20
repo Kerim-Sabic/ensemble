@@ -31,6 +31,8 @@ import { Markdown } from '../Markdown'
 import { useStreamed } from '@/lib/streams'
 import { ScreenRow } from '../screen/ScreenCard'
 import { rendered } from '@/lib/perf'
+import { useCortex } from '../cortex/cortexStore'
+import { useStore } from '@/store'
 
 type ToolItem = Extract<Item, { kind: 'tool' }>
 type ThinkingItem = Extract<Item, { kind: 'thinking' }>
@@ -175,6 +177,12 @@ export const ToolRow = memo(function ToolRow({ item, childCount }: { item: ToolI
         )}
         <ChevronRight className={cn('size-3.5 shrink-0 text-ink-4 opacity-0 transition-transform group-hover/row:opacity-100', open && 'rotate-90 opacity-100')} />
       </button>
+      {item.name === 'mcp__team__skill_propose' && !running && s.target && (
+        <button className="ml-[24px] rounded px-1 py-1 text-[12px] font-medium text-link hover:bg-hover"
+          onClick={() => { useCortex.getState().study(s.target || null); useStore.getState().setView('memory') }}>
+          See in the learning map
+        </button>
+      )}
       {(open || (todos && running)) && <ToolDetail item={item} />}
     </div>
   )

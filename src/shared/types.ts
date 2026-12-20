@@ -1449,6 +1449,8 @@ export interface EnsembleApi extends OperatorBridge {
 
   // ───────────── Cortex (src/main/cortex) ─────────────
   cortexLibrary(): Promise<CortexLibraryInfo | null>
+  cortexStudy(name: string): Promise<import('./study-map').StudySnapshot | null>
+  cortexSaveStudy(name: string, fingerprint: string): Promise<import('./study-map').StudySaved>
   cortexTree(): Promise<CortexTreeNode | null>
   cortexList(folder: string): Promise<CortexNoteRow[]>
   cortexRecent(): Promise<CortexNoteRow[]>

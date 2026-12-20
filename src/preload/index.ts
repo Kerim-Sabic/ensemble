@@ -104,6 +104,8 @@ const METHODS = [
   'vaultRead',
   'vaultOpen',
   'cortexLibrary',
+  'cortexStudy',
+  'cortexSaveStudy',
   'cortexTree',
   'cortexList',
   'cortexRecent',

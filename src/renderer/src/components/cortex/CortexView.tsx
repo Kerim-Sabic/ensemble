@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { ArrowUpRight, FolderInput, LibraryBig, Search, SquarePen } from 'lucide-react'
 import type { CortexLibraryInfo } from '@shared/cortex-types'
 import { api } from '@/lib/util'
@@ -11,6 +11,8 @@ import { Review } from './Review'
 import { GraphTab } from './GraphTab'
 import { NewNote } from './NewNote'
 import { Switcher } from './Switcher'
+
+const Studies = lazy(() => import('./Studies'))
 
 /** Cortex: what the team knows. It replaces the old Knowledge view. */
 export function CortexView() {
@@ -84,25 +86,28 @@ export function CortexView() {
   }, [setSearch])
 
   if (info === undefined) return <div className="h-full bg-surface-2" />
-  if (!info) return <NoLibrary onBring={() => setImport(true)} />
+  if (!info && tab !== 'studies' && tab !== 'learned') return <NoLibrary onBring={() => setImport(true)} />
 
   return (
     <div className="flex h-full flex-col bg-surface-2">
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+      <div className="cortex-tabs flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2 [container:cortex-tabs/inline-size]">
         <Segmented<CortexTab>
+          className="max-w-full shrink-0 overflow-x-auto [&_button]:shrink-0"
           value={tab}
           onChange={setTab}
           options={[
             { value: 'notes', label: 'Notes' },
-            { value: 'review', label: 'Review', badge: open || undefined },
-            { value: 'graph', label: 'Graph' },
+            ...(info ? [{ value: 'review' as const, label: 'Review', badge: open || undefined },
+              { value: 'graph' as const, label: 'Graph' }] : []),
+            { value: 'studies', label: 'Learning map' },
             { value: 'learned', label: 'What I learned' },
           ]}
         />
-        <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3" title={info.path}>
+        {info && <>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-ink-3" title={info.path} data-cortex-library>
           {info.name} · {info.notes.toLocaleString()} notes · indexed {ago(info.indexedAt)}
         </span>
-        <button
+        <button data-cortex-search-button aria-label="Search Cortex"
           onClick={() => setSearch(true)}
           className="no-drag flex h-8 w-[280px] max-w-[34%] items-center gap-2 rounded-[10px] bg-surface px-3 text-[13px] text-ink-3 shadow-card transition-colors hover:text-ink-2"
         >
@@ -119,8 +124,9 @@ export function CortexView() {
           </IconButton>
           {naming && <NewNote onClose={() => setNaming(false)} />}
         </div>
+        </>}
       </div>
-      {obsidian && !hidden && tab === 'notes' && (
+      {info && obsidian && !hidden && tab === 'notes' && (
         <div className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2 text-[12.5px] text-ink-2">
           <LibraryBig className="size-4 shrink-0 text-ink-3" strokeWidth={1.7} />
           <span className="min-w-0 flex-1">These notes are read straight from your Obsidian vault. Bring them into Cortex to work on a copy of their own, checked file by file. The vault stays as it is.</span>
@@ -129,10 +135,11 @@ export function CortexView() {
         </div>
       )}
       <div className="min-h-0 flex-1">
-        {tab === 'notes' && <Notes info={info} />}
+        {tab === 'notes' && info && <Notes info={info} />}
         {tab === 'review' && <Review />}
         {tab === 'graph' && <GraphTab />}
         {tab === 'learned' && <MemoryView />}
+        {tab === 'studies' && <Suspense fallback={<div className="p-6 text-[13px] text-ink-2">Opening the learning map…</div>}><Studies library={info?.path} /></Suspense>}
       </div>
       <Switcher />
     </div>
@@ -153,7 +160,8 @@ function NoLibrary({ onBring }: { onBring(): void }) {
       <p className="mt-1.5 max-w-[440px] text-[13px] leading-relaxed text-ink-2">
         Cortex is where the team looks before it researches or builds, and where it writes down what it learns. Bring your notes in from Obsidian, or point Ensemble at a folder of Markdown.
       </p>
-      <div className="mt-5 flex items-center gap-2">
+      <Button className="mt-3" variant="ghost" onClick={() => useCortex.getState().study(null)}>Open the learning map without a folder</Button>
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
         <Button variant="primary" onClick={onBring}>
           Bring your knowledge <ArrowUpRight className="size-3.5" />
         </Button>

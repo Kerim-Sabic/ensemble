@@ -21,6 +21,7 @@ import {
   type SkillFile,
 } from '../../src/shared/skills'
 import { SkillLibrary } from '../../src/main/skills'
+import { studySnapshot } from '../../src/main/cortex/study'
 import { skillsSection } from '../../src/main/prompts'
 import { decide, sortTool, type RunState, type Where } from '../../src/shared/guard'
 
@@ -126,6 +127,8 @@ export default async function checks(c: Ctx): Promise<void> {
   const v2 = goodBody + '5. Dated lesson (2026-12-01): a busy background hid the text; check it at 150 px.\n'
   await lib.propose({ name: 'make-viral-thumbnails', description: 'Make a thumbnail that gets clicked.', body: v2, sources: SRC, lesson: true })
   const s2 = lib.list().find((s) => s.name === 'make-viral-thumbnails')
+  const lesson = studySnapshot(lib, null, 'make-viral-thumbnails')
+  check('Learning map: both versions are available without a vault and a read is not charged', lesson?.revisions.length === 2 && lesson.revisions[0].role === 'past' && lesson.revisions[1].role === 'current' && lesson.revisions[1].file.meta.lessons === 1 && !lesson.skill.usage.reads)
   check('skills: an update that passes keeps the earlier version, and counts the lesson', s2?.versions === 1 && s2.lessons === 1 && s2.origin === 'studied' && /busy background/.test(lib.text('make-viral-thumbnails') || ''), JSON.stringify(s2))
   check('skills: the earlier version is restorable, and the one replaced is kept too', lib.restore('make-viral-thumbnails', 1) && !/busy background/.test(lib.text('make-viral-thumbnails') || '') && lib.list().find((s) => s.name === 'make-viral-thumbnails')?.versions === 2 && lib.versions('make-viral-thumbnails').length === 2)
 
@@ -133,6 +136,9 @@ export default async function checks(c: Ctx): Promise<void> {
   verdict = { ok: false, said: 'Claim 3 has no source behind it.', fix: ['Step 3 says "doubles clicks": cite where that number comes from or remove it.'] }
   const failed = await lib.propose({ name: 'make-logos', description: 'Make a logo.', body: METHOD('4. A logo doubles sales.\n'), sources: SRC })
   const s3 = lib.list().find((s) => s.name === 'make-logos')
+  const restored = studySnapshot(lib, null, 'make-viral-thumbnails')
+  check('Learning map: restore counts as a new version and keeps the replaced one', restored?.revisions.map(r => r.n).join() === '1,2,3' && restored.revisions[1].file.body.includes('busy background') && !restored.revisions[2].file.body.includes('busy background'))
+  check('Learning map: a failed first proposal is never presented as learned', studySnapshot(lib, null, 'make-logos')?.revisions[0].role === 'proposal')
   check('skills: a failed check leaves it proposed, with what to fix, and says so', s3?.status === 'proposed' && s3.check?.ok === false && /doubles clicks/.test(s3.check.fix.join(' ')) && /did not pass/.test(failed) && /doubles clicks/.test(failed), `${failed} | ${JSON.stringify(s3)}`)
   check('skills: a skill that is only a proposal is not read, not in the index and not in the list agents see', lib.read('make-logos', { chatId: 'c', accountId: 'a' }) === null && !lib.index('logo').lines.some((l) => /make-logos/.test(l)) && !lib.listText().includes('make-logos') && fs.existsSync(path.join(dataDir, 'skills', 'make-logos', 'proposed.md')) && !fs.existsSync(path.join(dataDir, 'skills', 'make-logos', 'SKILL.md')))
   check('skills: a proposal that waits cannot be turned on by hand', lib.setEnabled('make-logos', true) === false)
@@ -143,6 +149,8 @@ export default async function checks(c: Ctx): Promise<void> {
   verdict = { ok: false, said: 'Unsourced.', fix: ['Source step 4.'] }
   await lib.propose({ name: 'make-logos', description: 'Make a logo.', body: METHOD('4. Everyone prefers blue.\n'), sources: SRC })
   const s4 = lib.list().find((s) => s.name === 'make-logos')
+  const inspect = studySnapshot(lib, null, 'make-logos')
+  check('Learning map: a failed update preserves the working method and its own proposal', inspect?.revisions.map(r => r.role).join() === 'current,proposal' && inspect.revisions[0].file.body !== inspect.revisions[1].file.body)
   check('skills: a failed update leaves the version in use as it was, and shows the change waiting', s4?.status === 'active' && s4.update === true && s4.check?.ok === false && !/prefers blue/.test(lib.text('make-logos') || '') && /prefers blue/.test(lib.text('make-logos', 'proposed') || ''), JSON.stringify(s4))
   verdict = { ok: true, said: 'Fine.', fix: [] }
 
@@ -194,6 +202,7 @@ export default async function checks(c: Ctx): Promise<void> {
   check('skills: a learned skill is removed with its versions and its record', lib.remove('make-logos') && !fs.existsSync(path.join(dataDir, 'skills', 'make-logos')) && !lib.list().some((s) => s.name === 'make-logos'))
 
   // ───────────── the index in every briefing ─────────────
+  check('Learning map: removal takes effect and a bundled skill is never labeled as a study', !studySnapshot(lib, null, 'make-logos') && !studySnapshot(lib, null, 'image-direction'))
   const fifty = Array.from({ length: 50 }, (_, i) => ({ name: `skill-number-${i}-about-${i % 2 ? 'spreadsheets' : 'cooking'}`, description: `Method ${i}: ${'a long description of what this is for and when to use it, '.repeat(6)}`, curated: i === 7, usage: { good: i } }))
   fifty.push({ name: 'revit-api-scripting', description: 'Script Autodesk Revit through its API: elements, transactions, and the add-in loop.', curated: false, usage: { good: 0 } })
   const pictures = [{ name: 'image-direction', description: 'Make pictures that meet a brief, illustrations and edits of an existing picture.' }]

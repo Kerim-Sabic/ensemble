@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { proseLines, studyAddresses, type StudyNeighbor } from '../../shared/study-map'
 import type { CortexPropertyIndexRow } from '../../shared/cortex-types'
 import type {
   CortexFlag,
@@ -187,6 +188,8 @@ export interface LibraryOptions {
 }
 
 export class Library {
+  /** Constructed only for a person looking at a study. Replacing a parsed note drops its old URLs. */
+  private studyLinks = new WeakMap<Parsed, Map<string, number>>()
   private notes = new Map<string, Parsed>()
   private byName = new Map<string, string[]>()
   private inlinks = new Map<string, Set<string>>()
@@ -272,6 +275,28 @@ export class Library {
     if (this.notes.has(clean + '.md')) return clean + '.md'
     if (this.notes.has(ref)) return ref
     return this.byName.get(clean.split('/').pop()!.toLowerCase())?.[0] || null
+  }
+
+  *studyNotes(name: string, sought: ReadonlySet<string>): Iterable<StudyNeighbor> {
+    this.refresh()
+    for (const note of this.notes.values()) {
+      const copy = note.props.ensemble_skill === name
+      if (!copy && (!sought.size || !/https?:\/\//i.test(note.text))) continue
+      let addresses = this.studyLinks.get(note)
+      if (!addresses) {
+        const found = new Map<string, number>()
+        proseLines(note.text, (s, line) => {
+          if (!/https?:\/\//i.test(s)) return
+          for (const url of studyAddresses(s)) if (!found.has(url)) found.set(url, line)
+        })
+        this.studyLinks.set(note, addresses = found)
+      }
+      const urls = [...addresses.keys()].filter(url => sought.has(url))
+      if (urls.length || copy) yield {
+        kind: 'note', ref: note.rel, title: note.title, urls, locations: urls.map(url => addresses.get(url)!),
+        copy, revision: copy ? Number(note.props.revision) : undefined,
+      }
+    }
   }
 
   /**

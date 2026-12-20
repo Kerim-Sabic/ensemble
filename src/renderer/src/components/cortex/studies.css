@@ -1,0 +1,140 @@
+/* A real citation graph. Buttons carry the words, paths are presentation only. */
+.study-layout {
+  container: study-layout / inline-size;
+  height: 100%;
+  color: var(--ink);
+  --method: #6950be;
+  --evidence: #007365;
+  --related: #a95616;
+  --topic: #335cc6;
+}
+.dark .study-layout {
+  --method: #baabff;
+  --evidence: #5cdcc3;
+  --related: #ffc083;
+  --topic: #8fb4ff;
+}
+.study-workspace { display: grid; grid-template-columns: 216px minmax(0, 1fr); height: 100% }
+.study-index { overflow-y: auto; border-right: 1px solid var(--line) }
+.study-mobile { display: none }
+.study-page { min-width: 0; height: 100%; overflow-y: auto; container: study-page / inline-size }
+.study-content { max-width: 1460px; margin: 0 auto; padding: 22px clamp(14px, 3cqw, 36px) 40px }
+.study-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(249px, 27%); gap: 15px; align-items: start }
+.study-inspector { min-width: 0; max-height: min(590px, 70vh); overflow: auto }
+.study-canvas {
+  container: study-network / inline-size;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--surface);
+  color: var(--ink);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  background-image: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--topic) 8%, transparent), transparent 50%),
+    radial-gradient(var(--line) .7px, transparent .8px);
+  background-size: 100% 100%, 17px 17px;
+}
+.study-plot { position: relative; height: clamp(320px, 55vh, 530px); margin: 6px 12px 12px }
+.study-study { --tone: var(--topic) }
+.study-line { --tone: var(--method) }
+.study-source { --tone: var(--evidence) }
+.study-skill, .study-note { --tone: var(--related) }
+.study-dot {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  cursor: pointer;
+  color: var(--tone);
+  z-index: 1;
+}
+.study-dot:hover, .study-dot:focus-visible { z-index: 3 }
+.study-key { width: 7px; height: 7px; background: var(--tone); border-radius: 50% }
+.study-core {
+  margin: auto;
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--tone) 9%, var(--surface));
+  border: 1.6px solid var(--tone);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--tone) 9%, transparent);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1;
+}
+.study-center { height: 54px; width: 54px }
+.study-center .study-core {
+  width: 54px;
+  height: 54px;
+  background: var(--surface);
+  box-shadow: 0 0 0 8px color-mix(in srgb,var(--tone) 11%,transparent),
+   0 0 0 17px color-mix(in srgb,var(--tone) 6%,transparent),0 0 42px color-mix(in srgb,var(--tone) 18%,transparent);
+}
+.study-dot[aria-pressed=true] .study-core { background: var(--tone); color: var(--surface) }
+.study-dot-title {
+  display: flex;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: calc(26cqw - 22px);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  padding-inline: 4px;
+}
+.study-dot-title > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.study-left .study-dot-title { right: 100%; justify-content: flex-end; text-align: right }
+.study-right .study-dot-title { left: 100%; text-align: left }
+.study-below .study-dot-title, .study-center .study-dot-title {
+  transform: translate(-50%, 0);
+  justify-content: center;
+  left: 50%;
+  top: calc(100% + 6px);
+  width: 30cqw;
+  text-align: center;
+}
+.study-center .study-dot-title {
+  top: calc(100% + 17px);
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+  width: 32cqw;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  padding: 3px;
+}
+.study-dot:hover .study-dot-title, .study-dot:focus-visible .study-dot-title, .study-dot[aria-pressed=true] .study-dot-title { color: var(--tone) }
+.study-dot:hover .study-core, .study-dot:focus-visible .study-core { transform: scale(1.13) }
+.study-muted { opacity: .57 }
+.study-link { stroke: var(--tone) }
+.study-inspector .study-neuron-icon { background: color-mix(in srgb, var(--tone) 10%, transparent); color: var(--tone) }
+@media (prefers-reduced-motion:no-preference) {
+  .study-dot, .study-link { animation: study-connect .42s ease-out; transition: opacity .16s }
+  .study-core { transition: transform .2s, background-color .2s }
+  @keyframes study-connect { from { opacity: 0 } }
+}
+@container study-layout (max-width: 835px) {
+  .study-index { display: none }
+  .study-workspace { display: block }
+  .study-mobile { display: flex }
+}
+@container study-page (max-width: 848px) {
+  .study-grid { grid-template-columns: minmax(0, 1fr) }
+  .study-inspector { max-height: none }
+  .study-plot { height: clamp(310px, 45vh, 409px) }
+}
+@container study-network (max-width: 460px) {
+  .study-plot { margin-inline: 6px; height: 325px }
+  .study-center, .study-center .study-core { width: 40px; height: 40px }
+  .study-dot-title { width: calc(26cqw - 17px); padding-inline: 0; font-size: 11.5px }
+  .study-center .study-dot-title { font-size: 12px }
+}
