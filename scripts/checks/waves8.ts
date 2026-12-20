@@ -9,7 +9,7 @@ import { toolText } from '../../src/main/providers/types'
 import { HandoffStore } from '../../src/main/handoff-store'
 import { createWorktree } from '../../src/main/worktrees'
 import { claimsOpen } from '../../src/main/parallel-work'
-import { exactName, inspectParallel, tidyStage } from '../../src/main/parallel-git'
+import { baseline, exactName, inspectParallel, tidyStage } from '../../src/main/parallel-git'
 import type { Checks } from './ctx'
 
 const fixtures: ParallelJob[] = [
@@ -486,6 +486,20 @@ async function integration(c:Parameters<Checks>[0]) {
     c.check('Interrupted sibling can be set aside without losing the merged result',keep.ok &&
       unfinished.worktree?.state.toString()==='kept' && completed.worktree?.state==='merged' && work().length===startedBefore+1)
     await h.stop(tryAgain.id)
+
+    // Check fresh parent names with and without an entry in the existing tree.
+    const proposalFor=async (a:string,b:string) => {
+      try {
+        await baseline(other,path.join(dataDir,'checkout'),neighbors.jobs.map((j,i)=>({...j,reads:[],writes:[i===0?a:b]})))
+        return true
+      } catch {return false}
+    }
+    c.check('Never invent two spellings of a new directory',
+      !await proposalFor('fresh/Capital/notes/q1','fresh/capital/notes/q2'))
+    c.check('New files under one consistent new directory remain valid',
+      await proposalFor('fresh/Capital/notes/q1','fresh/Capital/notes/q2'))
+    c.check('The tree itself supplies the case even for a previously unread input',
+      !await proposalFor('CORE/Zone/tuesday.md','summary/tuesday.md'))
   } finally { await h.dispose() }
 }
 
