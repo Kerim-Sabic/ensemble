@@ -68,7 +68,8 @@ import { resetsForRoster } from '@shared/resets'
 import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
 import { placement } from './placement'
 import { offerParallel, parallelTool, type ParallelBatch, type ParallelState } from './parallel-work'
-import { inspectParallel, mergeParallel, tidyStage, verifiedCheckout } from './parallel-git'
+import { exactReview, inspectParallel, mergeParallel, tidyStage, verifiedCheckout } from './parallel-git'
+import { pinnedDiff, pinnedReview } from './parallel-review'
 import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
 import { Guard, shellSandboxed } from './guard'
@@ -7412,18 +7413,23 @@ ${task.brief}`.slice(0, 3000)
   async worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return null
-    if (task.parallel && task.worktree.state !== 'merged' && !verifiedCheckout(task,true)) return null
+    if (task.parallel && task.worktree.state !== 'merged' && !(task.worktree.accepting && task.worktree.state === 'active') && !verifiedCheckout(task,true)) return null
     if (!task.parallel || task.worktree.state !== 'active') return reviewWorktree(task.worktree)
     const before = await inspectParallel(task)
+    if (exactReview(before)) return pinnedReview(task,before).catch(()=>null)
+    if (task.worktree.accepting) {
+      const wt=task.worktree
+      return {path:wt.path,base:wt.base,branch:wt.branch,parallel:before,files:[],commits:[],uncommitted:0,
+        exists:false,behind:0,conflicts:null,lowDisk:false,freeGb:null}
+    }
     const view = await reviewWorktree(task.worktree)
-    const result = before.stamp ? await inspectParallel(task) : before
-    view.parallel = { check:before.check, reason:result.reason || (before.stamp !== result.stamp ? 'The branch changed. Reopen this review.' : undefined),
-      stamp:before.stamp === result.stamp ? result.stamp : undefined }
+    view.parallel = before
     return view
   }
 
-  async worktreeDiff(chatId: string, taskId: string, rel: string): Promise<string> {
+  async worktreeDiff(chatId: string, taskId: string, rel: string, stamp?: string): Promise<string> {
     const task = this.worktreeTask(chatId, taskId)
+    if (task?.parallel && stamp) return pinnedDiff(task,rel,stamp).catch(()=>'')
     if (task?.parallel) return verifiedCheckout(task,true) ? diffOf(task.worktree,rel) : ''
     return task && task.worktree.state === 'active' ? diffOf(task.worktree, rel) : ''
   }
@@ -7446,12 +7452,39 @@ ${task.brief}`.slice(0, 3000)
       if (this.parallelReviews.has(key)) return { ok:false,error:'Another review is changing this project. Check again when it finishes.' }
       this.parallelReviews.add(key)
       try {
-        const r = await mergeParallel(task,stamp)
-        if (!r.ok || !r.tip) return { ok:false,error:r.error }
+        // Saving a failed acknowledgement as a worker interruption could wake
+        // the worker a second time. Keep the report and the original checkout.
+        const file=path.join(this.dataDir,'chats',chatId,'tasks.json')
+        const save = () => !!task.handoff && this.tasks.get(chatId)?.includes(task) &&
+          this.chats.has(chatId) && this.saveHandoff(file,this.tasksOf(chatId),[task])
+        const r = await mergeParallel(task,stamp, intent=>{
+          wt.accepting=intent
+          if (save()) return true
+          delete wt.accepting
+          return false
+        })
+        if (!r.ok) {
+          if (wt.accepting) this.emit({type:'task',task})
+          return {ok:false,error:r.error}
+        }
+        const intent=wt.accepting
         wt.state = 'merged'
         wt.closedAt = Date.now()
         wt.mergeSha = r.sha
-        if (!this.commitTask(task)) return { ok:false,error:'Git merged the reviewed commit. Keep the worktree and check storage before continuing.' }
+        delete wt.accepting
+        if (!save()) {
+          wt.state='active'
+          wt.accepting=intent
+          delete wt.closedAt
+          delete wt.mergeSha
+          this.emit({type:'task',task})
+          return {ok:false,error:'Git merged the changes. Check storage and reopen this review to record the existing merge.'}
+        }
+        this.emit({type:'task',task})
+        if (r.recovered) {
+          this.worktreeTold(task,'Recorded existing merge '+r.sha.slice(0,12)+' on '+wt.base+'. The branch and worktree were left untouched.')
+          return {ok:true}
+        }
         const removed = await tidyStage(wt,r.tip,key).catch(()=>false)
         this.worktreeTold(task,'Merged the reviewed changes into '+wt.base+'.'+(removed ? '' : ' Check the remaining worktree or branch '+wt.branch+'.'))
         return { ok:true }
@@ -7472,6 +7505,7 @@ ${task.brief}`.slice(0, 3000)
 
   async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
     const task = this.worktreeTask(chatId, taskId)
+    if (task?.parallel && task.worktree.accepting) return {ok:false,error:'Check the earlier merge before starting any more work.'}
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     const words = String(feedback || '').trim()
     if (!task) return { ok: false, error: 'That task has no worktree.' }

@@ -341,15 +341,31 @@ async function integration(c:Parameters<Checks>[0]) {
     c.check('The branch cannot merge against a changed input',!!(await inspectParallel(one)).reason?.includes('original branch'))
     put(root,'schema.txt','new source')
     commit(root)
+    const startedReview=performance.now()
     const p=await h.worktreeReview(b.id,one.id)
+    c.check('Opening a small review is bounded',performance.now()-startedReview<10000,Math.round(performance.now()-startedReview)+' ms')
     c.check('A reviewed commit gets a stamp only after checking its whole diff',!!p?.parallel?.stamp,p?.parallel?.reason)
     c.check('A merge with no receipt is refused',!(await h.worktreeMerge(b.id,one.id)).ok)
     put(wt.path,'dates.txt','another correction')
     commit(wt.path)
+    const pinned=await h.worktreeDiff(b.id,one.id,'dates.txt',p?.parallel?.stamp)
+    c.check('Loading a diff after a branch moves cannot show an unreviewed version',!pinned || (pinned.includes('midnight fixed') && !pinned.includes('another correction')),pinned)
     c.check('A stale review cannot authorize new changes',!(await h.worktreeMerge(b.id,one.id,p?.parallel?.stamp)).ok)
     const ready = await h.worktreeReview(b.id,one.id)
     const preParents = [git(root,'rev-parse','HEAD'),git(wt.path,'rev-parse','HEAD')]
-    const merged = await h.worktreeMerge(b.id,one.id,ready?.parallel?.stamp)
+    const candidate=ready?.parallel
+    c.check('Review captures the candidate tree and both commit identities',!!candidate?.tree && candidate.base===preParents[0] && candidate.tip===preParents[1])
+    let beforeWrite=''
+    h['saveHandoff']=(file,rows,changes)=>{
+      beforeWrite=git(root,'rev-parse','HEAD')
+      if(beforeWrite===preParents[0]) return false
+      return save(file,rows,changes)
+    }
+    const refusedWrite=await h.worktreeMerge(b.id,one.id,candidate?.stamp)
+    h['saveHandoff']=save
+    c.check('A storage refusal before merge has zero effects in Git',!refusedWrite.ok && beforeWrite===preParents[0] && git(root,'rev-parse','HEAD')===preParents[0])
+    const merged = refusedWrite.ok ? refusedWrite : await h.worktreeMerge(b.id,one.id,ready?.parallel?.stamp)
+    c.check('The exact tree shown in the review enters the two-parent merge',git(root,'rev-parse','HEAD^{tree}')===candidate?.tree)
     c.check('Review produced a two-parent merge with the right branch',merged.ok && git(root,'rev-list','--parents','-1','HEAD').split(' ').slice(1).join('/') === preParents.join('/') &&
       git(root,'rev-parse','HEAD:dates.txt')===git(root,'rev-parse','HEAD^2:dates.txt'))
     c.check('Only the newly reviewed commit enters the project',merged.ok && fs.readFileSync(path.join(root,'dates.txt'),'utf8').trim()==='another correction' && !fs.existsSync(path.join(root,'extra.txt')),merged.error)
@@ -442,7 +458,7 @@ async function integration(c:Parameters<Checks>[0]) {
     const got=await Promise.race([attempt.then(t=>{closedEarly=true;return t}),c.until('wrong case',()=>closedEarly || !!pending(tryAgain),7000).then(()=>null)])
     if (!got && pending(tryAgain)) h.respondParallel(pending(tryAgain)!.requestId,0)
     await attempt
-    c.check('A case change halfway through an output directory cannot be proposed',!!got && !pending(tryAgain),got || 'A review was offered')
+    c.check('A case change halfway through an output directory cannot be candidate',!!got && !pending(tryAgain),got || 'A review was offered')
     const secondPair=begin(tryAgain,neighbors)
     h.respondParallel((await waitPlan(tryAgain,secondPair)).requestId,2)
     const sent=await secondPair
@@ -474,11 +490,26 @@ async function integration(c:Parameters<Checks>[0]) {
     fs.unlinkSync(path.join(other,'core/Zone/vat.md'))
     const reviewed=await h.worktreeReview(tryAgain.id,completed.id)
     c.check('Fresh sibling can be reviewed after the collision clears',!!reviewed?.parallel?.stamp,reviewed?.parallel?.reason)
+    let refusedClose=false
+    h['saveHandoff']=(file,rows,changes)=>{
+      if(completed.worktree?.state==='merged' && !refusedClose) {refusedClose=true;return false}
+      return save(file,rows,changes)
+    }
     const merge=h.worktreeMerge(tryAgain.id,completed.id,reviewed?.parallel?.stamp)
     const racing=await Promise.all([h.worktreeChanges(tryAgain.id,completed.id,'One more.'),h.worktreeDiscard(tryAgain.id,completed.id),
       h.worktreeMerge(tryAgain.id,completed.id,reviewed?.parallel?.stamp)])
     latest(unfinished).o.host.emit({type:'exit',error:'Disconnected during review'})
-    const accepted=await merge
+    const firstTry=await merge
+    h['saveHandoff']=save
+    const file=path.join(dataDir,'chats',tryAgain.id,'tasks.json')
+    const pendingResult=new HandoffStore().read(file,tryAgain.id).find(t=>t.id===completed.id)
+    const afterGit=git(other,'rev-parse','HEAD')
+    c.check('A stopped acknowledgement leaves a recoverable intent on disk',refusedClose && !firstTry.ok && pendingResult?.worktree?.state==='active' && !!pendingResult.worktree.accepting)
+    const restored=await h.worktreeReview(tryAgain.id,completed.id)
+    c.check('Reopening proves the specific merge is already in Git',restored?.parallel?.found===afterGit && !!restored.parallel.stamp && restored.parallel.stamp!==reviewed?.parallel?.stamp)
+    c.check('Old merge click can never decide a recovery',!(await h.worktreeMerge(tryAgain.id,completed.id,reviewed?.parallel?.stamp)).ok)
+    const accepted=await h.worktreeMerge(tryAgain.id,completed.id,restored?.parallel?.stamp)
+    c.check('Acknowledgement records the existing commit without another merge',accepted.ok && afterGit===git(other,'rev-parse','HEAD') && new HandoffStore().read(file,tryAgain.id).find(t=>t.id===completed.id)?.worktree?.mergeSha===afterGit)
     c.check('Only the reviewed sibling enters Git when three other actions race it',accepted.ok && racing.every(r=>!r.ok) &&
       fs.readFileSync(path.join(other,'core/Zone/vat.md'),'utf8').trim()==='second' && !fs.existsSync(path.join(other,'core/Zone/day.md')),accepted.error)
     await c.until('interrupted sibling',()=>unfinished.status==='interrupted')

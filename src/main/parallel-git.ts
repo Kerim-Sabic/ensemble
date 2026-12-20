@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Task, TaskWorktree } from '@shared/types'
-import type { ParallelJob, ParallelInspection } from '@shared/parallel'
+import type { ParallelAcceptance, ParallelJob, ParallelInspection } from '@shared/parallel'
 import { claimPath, claimsCollide } from '@shared/parallel-plan'
 import { createWorktree, freeGb, identity, MIN_FREE_GB, repoOf, runGit } from './worktrees'
 
@@ -29,7 +29,7 @@ export function exactName(name: string) {
 }
 
 async function read(cwd: string, args: string[]) {
-  const result = await runGit(cwd, args, 30_000)
+  const result = await runGit(cwd, ['--no-replace-objects',...args], 30_000)
   if (!result.ok) throw Error('Git could not confirm this checkout. Check the project and try again.')
   return result.out
 }
@@ -187,11 +187,16 @@ export async function tidyStage(wt: TaskWorktree, expected: string, repo?:string
   return (await runGit(wt.repo, ['update-ref','-d','refs/heads/'+wt.branch,expected])).ok
 }
 
-type Check = ParallelInspection & { tip?: string; base?: string }
+const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+const acceptanceId = (task:Task, base:string, tip:string, tree:string) =>
+  hash([task.chatId, task.id, task.parallel, task.worktree!.baseSha, base, tip, tree])
+const evidenceDiff = ['diff','--no-ext-diff','--no-textconv','--no-renames','--no-abbrev','--ignore-submodules=none','--raw','-z']
+type Check = ParallelInspection
 export async function inspectParallel(task: Task): Promise<Check> {
   const claim = task.parallel!, wt = task.worktree!
   const check = claim.check
   try {
+    if (wt.accepting) return recordedMerge(task,wt.accepting)
     if (task.status === 'cancelled' || task.status === 'failed' || task.status === 'interrupted') {
       throw Error('The worker stopped before finishing. Ask for changes to restart it or set this work aside.')
     }
@@ -205,7 +210,7 @@ export async function inspectParallel(task: Task): Promise<Check> {
       read(wt.repo,['merge-base','--is-ancestor',wt.baseSha,branch.commit])])
     const diff = ['diff','--no-ext-diff','--no-textconv','--no-renames','-z']
     const [files,moved,merged,history] = await Promise.all([
-      read(wt.repo,[...diff,'--raw',wt.baseSha,branch.commit,'--']),
+      read(wt.repo,[...evidenceDiff,wt.baseSha,branch.commit,'--']),
       read(wt.repo,[...diff,'--name-only',wt.baseSha,base.commit,'--']),
       read(wt.repo,['rev-list','--merges','--max-count=1',wt.baseSha+'..'+branch.commit,'--']),
       read(wt.repo,['log','--no-ext-diff','--no-textconv','--no-renames','-z','--raw','--format=',wt.baseSha+'..'+branch.commit,'--']),
@@ -227,34 +232,69 @@ export async function inspectParallel(task: Task): Promise<Check> {
     // An ignored file can appear on main while the branch is out for work.
     // A normal Git merge silently overwrites such files by default.
     await inventory(wt.repo,base.commit,[claim])
-    return { check, stamp:hash([task.id,claim,base.commit,branch.commit]),tip:branch.commit,base:base.commit }
+    // The final project can include earlier work from siblings. Check that
+    // applying this branch adds exactly its declared paths, modes and bytes.
+    const tree = (await read(wt.repo,['merge-tree','--write-tree','--no-messages',base.commit,branch.commit])).trim()
+    if (!objectId.test(tree) || files !== await read(wt.repo,[...evidenceDiff,base.commit,tree,'--'])) {
+      throw Error('Git would change different files or contents. Check the proposed combination manually.')
+    }
+    return { check, stamp:acceptanceId(task,base.commit,branch.commit,tree),tip:branch.commit,base:base.commit,tree }
   } catch (error) {
     return { check, reason:(error as Error).message }
   }
 }
 
-/** Merge only a reviewed commit into the reviewed base. No implicit add,
- * commit, branch lookup as a substitute for the tip, or automatic retry. */
-export async function mergeParallel(task: Task, expected?: string) {
+/** A delayed write after git merge must not turn into an instruction to
+ * run it again. Check the *direct* two-parent child on the main line, even
+ * if the user has made other commits since. No branch or checkout cleanup. */
+async function recordedMerge(task:Task, saved:ParallelAcceptance):Promise<Check> {
+  const wt = task.worktree!
+  const check = task.parallel!.check
+  const {base,tip,tree,stamp} = saved
+  try {
+    if (task.status !== 'done' || wt.state !== 'active' || task.to !== task.parallel!.worker ||
+        ![base,tip,tree].every(s=>typeof s === 'string' && objectId.test(s)) ||
+        stamp !== acceptanceId(task,base,tip,tree)) throw Error()
+    const repo = await inRepo(wt.repo)
+    if (repo.repo !== task.parallel!.repo || repo.root !== real(wt.repo) || repo.branch !== wt.base) throw Error()
+    const text = await read(wt.repo,['log','--first-parent','--max-count=4096','--no-show-signature',
+      '--format=%H%x09%P%x09%T',base+'..'+repo.commit,'--'])
+    const [found,parents,contents] = text.trimEnd().split('\n').at(-1)!.split('\t')
+    if (!objectId.test(found) || parents !== base+' '+tip || contents !== tree) throw Error()
+    return { check,base,tip,tree,found,stamp:hash(['record',stamp,found]) }
+  } catch {
+    return { check, reason:'A merge was started. Git has not confirmed the exact result. Check the original branch and the worktree before setting this aside. Ensemble will not repeat the merge.' }
+  }
+}
+
+export function exactReview(s:Check): s is Check & ParallelAcceptance {
+  return !!s.stamp && !!s.tip && !!s.base && !!s.tree && !s.reason
+}
+
+type Outcome = { ok:false;error:string } | { ok:true;sha:string;tip:string;recovered:boolean }
+
+/** Accept only an exact review. The owner durably records the intent before
+ * any possible project change. A second click cannot act as a recovery. */
+export async function mergeParallel(task:Task, expected:string|undefined, record:(intent:ParallelAcceptance)=>boolean):Promise<Outcome> {
   if (!expected) return { ok:false, error:'Review the exact proposed changes before merging.' }
   const wt = task.worktree!
-  const who = await identity(wt.repo)
   const verified = await inspectParallel(task)
-  if (!verified.stamp || verified.stamp !== expected || !verified.tip || !verified.base ||
-      task.status !== 'done' || wt.state !== 'active') {
-    return { ok:false, error:verified.reason || 'The review changed. Check the files again.' }
+  if (!exactReview(verified) || verified.stamp !== expected || task.status !== 'done' || wt.state !== 'active') {
+    return { ok:false,error:verified.reason || 'The review changed. Check the files again.' }
   }
-  const base = await repoOf(wt.repo)
-  if (base?.head !== verified.base || base.branch !== wt.base || !verifiedCheckout(task)) {
+  const {base,tip,tree,stamp,found} = verified
+  if (found && wt.accepting) return { ok:true,sha:found,tip,recovered:true }
+  const who = await identity(wt.repo)
+  const now = await repoOf(wt.repo)
+  if (wt.accepting || now?.head !== base || now.branch !== wt.base || !verifiedCheckout(task)) {
     return {ok:false,error:'The checkout changed. Review it again.'}
   }
-  const result = await runGit(wt.repo,[...who,'merge','--no-ff','--no-autostash','--no-overwrite-ignore','-m','Merge '+wt.branch+' ('+task.id+')',verified.tip])
-  if (!result.ok) return { ok:false, error:'Git did not confirm the merge. Inspect the project and its merge status before continuing.' }
-  const now = await repoOf(wt.repo)
-  const parents = now && await runGit(wt.repo,['rev-list','--parents','-1',now.head])
-  if (!now || now.branch !== wt.base || !parents?.ok ||
-      parents.out.trim() !== [now.head,verified.base,verified.tip].join(' ')) {
-    return { ok:false, error:'Inspect the Git history before continuing. The merge outcome is uncertain.' }
-  }
-  return { ok:true,sha:now.head,tip:verified.tip }
+  const intent = {stamp,base,tip,tree}
+  if (!record(intent)) return {ok:false,error:'The review could not be saved. No merge started. Check free space and folder access.'}
+  const result = await runGit(wt.repo,['--no-replace-objects',...who,'merge','--no-ff','--no-autostash','--no-overwrite-ignore',
+    '-m','Merge '+wt.branch+' ('+task.id+')',tip])
+  if (!result.ok) return { ok:false,error:'Git did not confirm the merge. Inspect the project and its merge status before continuing.' }
+  const seen = await recordedMerge(task,intent)
+  if (!seen.found) return {ok:false,error:seen.reason!}
+  return { ok:true,sha:seen.found,tip,recovered:false }
 }

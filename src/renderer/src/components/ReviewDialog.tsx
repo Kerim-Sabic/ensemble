@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleAlert, GitBranch, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
 import type { WorktreeReview } from '@shared/types'
 import { useStore } from '@/store'
@@ -23,7 +23,9 @@ export function ReviewDialog() {
   const [review, setReview] = useState<WorktreeReview | null | undefined>(undefined)
   const [tab, setTab] = useState<Tab>('changes')
   const [file, setFile] = useState<string | null>(null)
-  const [raw, setRaw] = useState<string | null>(null)
+  const [shown, show] = useState<{ view: WorktreeReview; file:string; text:string } | null>(null)
+  const raw = shown && shown.view === review && shown.file === file ? shown.text : null
+  const generation = useRef(0)
   const [asking, setAsking] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [discarding, setDiscarding] = useState(false)
@@ -33,12 +35,15 @@ export function ReviewDialog() {
 
   const load = useCallback(() => {
     if (!target) return
+    const id = ++generation.current
+    setReview(undefined)
     void api.worktreeReview(target.chatId, target.taskId).then(
       (r) => {
+        if (generation.current !== id) return
         setReview(r)
         setFile((f) => (f && r?.files.some((x) => x.path === f) ? f : r?.files[0]?.path || null))
       },
-      () => setReview(null),
+      () => { if (generation.current === id) setReview(null) },
     )
   }, [target])
 
@@ -49,23 +54,21 @@ export function ReviewDialog() {
     setDiscarding(false)
     setProblem(null)
     setFeedback('')
-    load()
+    show(null)
+    return () => { generation.current++ }
   }, [load])
 
   // The teammate may still be committing when the pane opens: read it again when the task changes.
-  const stamp = `${task?.status}:${task?.finishedAt}:${task?.worktree?.state}`
+  const stamp = `${task?.status}:${task?.finishedAt}:${task?.worktree?.state}:${task?.worktree?.accepting?.stamp}`
   useEffect(() => {
     if (task) load()
-  }, [stamp]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stamp, load]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!target || !file) return
-    setRaw(null)
+    if (!target || !file || !review) return
     let live = true
-    void api.worktreeDiff(target.chatId, target.taskId, file).then(
-      (d) => live && setRaw(d),
-      () => live && setRaw(''),
-    )
+    const update = (text:string) => { if (live) show({view:review,file,text}) }
+    void api.worktreeDiff(target.chatId, target.taskId, file, review.parallel?.stamp).then(update, () => update(''))
     return () => {
       live = false
     }
@@ -75,6 +78,7 @@ export function ReviewDialog() {
 
   if (!target || !task?.worktree) return <Modal open={false} onClose={close} title="Review" children={null} />
   const wt = task.worktree
+  const found = review?.parallel?.found
   const open = wt.state === 'active'
   const working = task.status === 'running' || task.status === 'queued'
   const conflicts = review?.conflicts || []
@@ -96,7 +100,7 @@ export function ReviewDialog() {
         load()
         return
       }
-      toast(kind === 'merge' ? `Merged into ${wt.base}.` : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : 'Discarded.')
+      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Merged into ${wt.base}.`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : 'Discarded.')
       close()
     } catch (e) {
       setProblem({ text: errorText(e) })
@@ -157,6 +161,8 @@ export function ReviewDialog() {
               </>
             ) : review.parallel?.reason ? (
               <><CircleAlert className="size-3.5 text-bad" /> Merge paused</>
+            ) : found ? (
+              <><Check className="size-3.5 text-ok" /> Merged on {wt.base}</>
             ) : conflicts.length ? (
               <>
                 <CircleAlert className="size-3.5" /> Conflicts with {wt.base} in {conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}
@@ -181,8 +187,18 @@ export function ReviewDialog() {
       )}
       {review?.parallel && (
         <div className="max-h-24 overflow-y-auto border-b border-line px-5 py-2 text-[12px] break-words">
-          <span className="font-medium">Check the evidence before merging</span>
-          <div className="text-ink-2">{review.parallel.check}</div>
+          {found ? (
+            <>
+              <span className="font-medium">Git already has merge <code title={found}>{found.slice(0,12)}</code></span>
+              <div className="text-ink-2">Both parents and all files match. Recording this updates Ensemble only. The branch and folder stay on disk.</div>
+            </>
+          ) : (
+            <>
+              <span className="font-medium">{wt.accepting ? 'Check the merge in Git' : 'Check the evidence before merging'}</span>
+              {review.parallel.tree && <span className="ml-2 text-ink-3" title={review.parallel.tree}>Exact file changes verified against <code>{review.parallel.base?.slice(0,10)}</code></span>}
+              <div className="text-ink-2">{review.parallel.check}</div>
+            </>
+          )}
           {review.parallel.reason && <div className="mt-1 text-bad">{review.parallel.reason}</div>}
         </div>
       )}
@@ -196,7 +212,7 @@ export function ReviewDialog() {
         ) : tab === 'changes' ? (
           !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
+              {wt.accepting ? 'Check the branch and its history before closing this review.' : open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
             </div>
           ) : (
             <>
@@ -301,11 +317,11 @@ export function ReviewDialog() {
               <div className="flex-1" />
               {(!task.parallel || !discarding) && (
                 <>
-                  <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
+                  {!wt.accepting && <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
                     Ask for changes
-                  </Button>
-                  <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && !review.parallel?.stamp)} onClick={() => void act('merge')}>
-                    {busy === 'merge' ? <Spinner className="size-3.5" /> : null} Merge into {wt.base}
+                  </Button>}
+                  <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && (!review.parallel?.stamp || !raw))} onClick={() => void act('merge')}>
+                    {busy === 'merge' ? <Spinner className="size-3.5" /> : null} {found ? 'Record existing merge' : wt.accepting ? 'Merge paused' : 'Merge into '+wt.base}
                   </Button>
                 </>
               )}

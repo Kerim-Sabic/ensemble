@@ -1,5 +1,5 @@
 import type { TurnUsage, UsageTotal } from './usage'
-import type { ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
+import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
@@ -803,6 +803,8 @@ export interface TaskWorktree {
   closedAt?: number
   /** The merge commit. */
   mergeSha?: string
+  /** A merge may already be in Git. Only reconcile it, never repeat it. */
+  accepting?: ParallelAcceptance
   /** Rounds of "ask for changes" so far. */
   rounds?: number
 }
@@ -1581,7 +1583,7 @@ export interface EnsembleApi extends OperatorBridge {
   /** Task worktrees on or off for one chat. */
   setChatWorktrees(chatId: string, on: boolean): Promise<Chat>
   worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null>
-  worktreeDiff(chatId: string, taskId: string, path: string): Promise<string>
+  worktreeDiff(chatId: string, taskId: string, path: string, stamp?: string): Promise<string>
   /** Merge a task's branch into its base. Nothing changes when it would conflict. */
   worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
   /** Send the task back to its teammate with feedback, in the same worktree. */

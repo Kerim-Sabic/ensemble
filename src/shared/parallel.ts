@@ -46,9 +46,17 @@ export interface ParallelClaim {
   worker: string
 }
 
-export interface ParallelInspection {
+/** Git facts recorded before an approved merge can have an external effect. */
+export interface ParallelAcceptance {
+  stamp: string
+  base: string
+  tip: string
+  tree: string
+}
+
+export interface ParallelInspection extends Partial<ParallelAcceptance> {
   check: string
-  /** Hash of the two commits, ownership and the review, never a permission. */
-  stamp?: string
+  /** An interrupted save has an exact match on the target branch. */
+  found?: string
   reason?: string
 }

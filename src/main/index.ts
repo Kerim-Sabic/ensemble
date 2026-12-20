@@ -775,7 +775,7 @@ function registerIpc(): void {
     // Task worktrees: each coding task's own checkout, reviewed and merged from the window (src/main/worktrees.ts).
     setChatWorktrees: (chatId: string, on: boolean) => hub.setChatWorktrees(String(chatId), !!on),
     worktreeReview: (chatId: string, taskId: string) => hub.worktreeReview(String(chatId), String(taskId)),
-    worktreeDiff: (chatId: string, taskId: string, rel: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || '')),
+    worktreeDiff: (chatId: string, taskId: string, rel: string, stamp?: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || ''), stamp),
     worktreeMerge: (chatId: string, taskId: string, stamp?: string) => hub.worktreeMerge(String(chatId), String(taskId), stamp),
     worktreeChanges: (chatId: string, taskId: string, feedback: string) => hub.worktreeChanges(String(chatId), String(taskId), String(feedback || '')),
     worktreeDiscard: (chatId: string, taskId: string) => hub.worktreeDiscard(String(chatId), String(taskId)),
