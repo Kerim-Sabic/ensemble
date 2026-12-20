@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
+import argparse
 import hashlib
 import json
 import math
@@ -57,19 +58,27 @@ def valid_call(raw, cap, seed=None):
         require(x is None or (type(x) in (float, int) and 0 <= x < 10_000_000), "Invalid server timing")
 
 
-def read_rows(db, cases, identity):
+def read_rows(db, cases, identity, restarts=()):
     require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "Corrupt database")
     require(db.execute("SELECT * FROM settings").fetchall() == [(1, identity)], "Unexpected manifest")
-    expected = [("warm", "0")] + [(c["task"], name) for c in cases for name in order(c["task"])]
+    expected = [(c["task"], name) for c in cases for name in order(c["task"])]
+    require(all(type(n) is int and 0<n<len(expected) for n in restarts)
+            and list(restarts)==sorted(set(restarts)), "Invalid warm-up boundaries")
+    for i, n in enumerate([0, *restarts]):
+        expected.insert(n+i, ("warm", str(i)))
     rows = db.execute("SELECT task,arm,payload FROM trial ORDER BY rowid").fetchall()
     require([(t,a) for t,a,_ in rows] == expected, "Unexpected, missing or misordered observations")
     require(all(p for _,_,p in rows), "Interrupted attempt")
     raw = {(t,a): json.loads(p, object_pairs_hook=distinct) for t,a,p in rows}
     require(len(raw) == len(expected) and all(canonical(raw[t,a]) == p for t,a,p in rows),
             "Duplicate or non-canonical observation")
-    warm = raw.pop(("warm", "0"))
-    valid_call(warm, 128)
-    return raw, dict(cost=warm["prompt"]+warm["decode"], seconds=warm["wall"])
+    warmups = []
+    for i,n in enumerate([0, *restarts]):
+        warm = raw.pop(("warm", str(i)))
+        valid_call(warm, 128)
+        warmups.append(dict(after=n,cost=warm["prompt"]+warm["decode"], seconds=warm["wall"]))
+    return raw, dict(cost=sum(w["cost"] for w in warmups),seconds=sum(w["seconds"] for w in warmups),
+                     runs=warmups)
 
 
 @dataclass
@@ -240,6 +249,9 @@ def report(data):
 
 
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--restarts-after",type=int,nargs="+",default=[])
+    starts=parser.parse_args().restarts_after
     if not __debug__:
         raise ValueError("Run with Python checks enabled")
     tasks = panel()
@@ -247,7 +259,7 @@ def main():
     path = lab() / "parallel-public.sqlite"
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db:
         db.execute("BEGIN")
-        raw, warm = read_rows(db, tasks, identity)
+        raw, warm = read_rows(db, tasks, identity, starts)
     data = {arm:[Observation(c, arm, raw[c["task"],arm], {}).validate() for c in tasks] for arm in ARMS}
     # Nothing calls the answer loader until all blind validation has finished.
     gold = results_for(tasks)
@@ -255,6 +267,10 @@ def main():
         for obs in trials:
             obs.label(gold[obs.case["task"]])
     out = report(data)
+    if starts:
+        drop = {n//len(ARMS) for n in [0, *starts]}
+        sensitivity={arm:[r for i,r in enumerate(rows) if i not in drop] for arm,rows in data.items()}
+        out["omitting_start_cases"] = dict(removed=sorted(drop), **report(sensitivity))
     out["warm"] = warm
     out["protocol"] = hash_string(identity)
     certificate = "".join(canonical(dict(family=c["family"], id=c["task"],

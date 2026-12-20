@@ -1,5 +1,6 @@
 """Adversarial tests of the timing analysis. Only synthetic proposals."""
 from copy import deepcopy
+from contextlib import closing
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -49,6 +50,25 @@ class TrialScore(unittest.TestCase):
             sample(self.task,"solo",[True,True]).validate()
         with self.assertRaises(ValueError):
             sample(self.task,"three",[True,True]).validate()
+
+    def test_restarted_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with closing(ledger(Path(tmp)/"sample","trial")) as db:
+                once(db,"warm","0",lambda:answer(False))
+                for i, k in enumerate(order(self.task["task"])):
+                    if i in [2,7]:
+                        once(db,"warm","1" if i==2 else "2",lambda:answer(False))
+                    once(db,self.task["task"],k,lambda: {"fake":"payload"})
+                rows,warm=read_rows(db,[self.task],"trial",[2,7])
+                self.assertEqual(len(rows),8)
+                self.assertEqual(warm["seconds"],.75)
+                self.assertEqual([w["after"] for w in warm["runs"]],[0,2,7])
+                for starts in [[],[2],[1,7],[7,2],[2,2],[0,7],[2,8]]:
+                    with self.assertRaises(ValueError):
+                        read_rows(db,[self.task],"trial",starts)
+                db.execute("UPDATE trial SET payload=NULL WHERE task='warm' AND arm='1'")
+                with self.assertRaises(ValueError):
+                    read_rows(db,[self.task],"trial",[2,7])
 
     def test_incomplete_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
