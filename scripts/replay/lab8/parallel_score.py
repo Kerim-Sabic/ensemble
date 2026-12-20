@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import sqlite3
 
 import numpy as np
@@ -39,6 +40,16 @@ def seconds(x):
     return type(x) in (float, int) and math.isfinite(x) and 0 < x < 10000
 
 
+def wall_slack(wall):
+    # runtime.py rounds a monotonic() difference to five decimal places.
+    # On CPython 3.12 Windows it uses coarse integer milliseconds. Only that
+    # additional sanity check can allow one tick. All endpoints use perf_counter.
+    if os.getenv("ENS_LAB_TICKCOUNT64") == "1":
+        require(round(wall,3)==wall, "Clock declaration requires integer milliseconds")
+        return .016006
+    return .000006
+
+
 def valid_call(raw, cap, seed=None):
     fields = {"prompt", "decode", "text", "think", "finish", "wall", "prefill_ms", "decode_ms"}
     if seed is not None:
@@ -51,7 +62,7 @@ def valid_call(raw, cap, seed=None):
             raw["finish"] in ("stop", "length") and seconds(raw["wall"]), "Invalid response")
     if seed is not None:
         require(type(raw["seed"]) is int and raw["seed"] == seed, "Wrong seed")
-        require(seconds(raw["returned"]) and raw["wall"] <= raw["returned"]+.000006,
+        require(seconds(raw["returned"]) and raw["wall"] <= raw["returned"]+wall_slack(raw["wall"]),
                 "Inconsistent call times")
     for key in ("prefill_ms", "decode_ms"):
         x = raw[key]
@@ -104,7 +115,7 @@ class Observation:
             valid_call(raw, CAP, request(self.case, key)[1])
             require(raw["returned"] <= row["elapsed"], "Timing exceeds trial")
             if self.arm not in TOGETHER:
-                require(last+raw["wall"] <= raw["returned"]+.000006, "Sequential trial overlaps")
+                require(last+raw["wall"] <= raw["returned"]+wall_slack(raw["wall"]), "Sequential trial overlaps")
             last = raw["returned"]
             self.blind[key] = proposal(self.case["tools"], raw)
         require(sum(p.cost for p in self.blind.values()) == row["spent"] <= LIMIT, "Misreported cost")
@@ -272,6 +283,7 @@ def main():
         sensitivity={arm:[r for i,r in enumerate(rows) if i not in drop] for arm,rows in data.items()}
         out["omitting_start_cases"] = dict(removed=sorted(drop), **report(sensitivity))
     out["warm"] = warm
+    out["tickcount64"] = os.getenv("ENS_LAB_TICKCOUNT64") == "1"
     out["protocol"] = hash_string(identity)
     certificate = "".join(canonical(dict(family=c["family"], id=c["task"],
         observations=[data[a][i].certificate() for a in order(c["task"])]))+"\n"

@@ -5,6 +5,8 @@ import sqlite3
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+import os
 
 from assets import FAMILIES
 from cases import WINDOW, LANES, canonical, request
@@ -31,6 +33,24 @@ def sample(task, arm, passes=(True,), seconds=1.):
 class TrialScore(unittest.TestCase):
     def setUp(self):
         self.task = dict(CASE, family="multiple")
+
+    def test_clock_options(self):
+        trial = sample(self.task,"one")
+        raw = trial.raw["workers"]["initial"]
+        raw["wall"] = .365
+        with patch.dict(os.environ, {"ENS_LAB_TICKCOUNT64":"0"}):
+            with self.assertRaisesRegex(ValueError, "Inconsistent call"):
+                trial.validate()
+        with patch.dict(os.environ, {"ENS_LAB_TICKCOUNT64":"1"}):
+            trial.validate()
+            for wall in (.35001, .367, 1.):
+                raw["wall"]=wall
+                with self.assertRaises(ValueError):
+                    trial.validate()
+            raw["wall"]=.350
+            trial.raw["elapsed"]=.349999
+            with self.assertRaises(ValueError):
+                trial.validate()
 
     def test_malformed(self):
         base = sample(self.task, "serial", [False, True, True, True]).validate()

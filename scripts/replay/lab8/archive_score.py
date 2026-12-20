@@ -14,7 +14,7 @@ from archive import (ARMS, CUTOFF, LIMIT, MANIFEST, SELECTION, SOLO, checker, id
                      lock, order, panel, parse_answer, path_for, prompt)
 from assets import lab
 from cases import canonical, hash_string, WINDOW, CAP
-from parallel_score import require, valid_call, seconds
+from parallel_score import require, valid_call, seconds, wall_slack
 from statistics8 import DRAWS, SEED, wilson
 
 BUDGETS = (1280,2560,5120)
@@ -58,7 +58,7 @@ def check(case,arm,run,grade):
             valid_call(raw,CAP)
             require(all(stamp(w[x]) for x in ("start","arrival","checked","checking"))
                     and boundary<=w["start"]<w["arrival"]<=w["checked"]-w["checking"]+1e-7
-                    and raw["wall"]<=w["arrival"]-w["start"]+.000006, "Timing inconsistency")
+                    and raw["wall"]<=w["arrival"]-w["start"]+wall_slack(raw["wall"]), "Timing inconsistency")
             answer=parse_answer(raw)
             require(w["result"]==grade(case,answer),"Verdict mismatch")
             cost+=raw["prompt"]+raw["decode"]
