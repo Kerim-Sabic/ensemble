@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { spawnSync } from 'node:child_process'
+import { clipSizes } from './clip-sizes'
 import { Readable } from 'node:stream'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -713,6 +714,7 @@ function registerIpc(): void {
       return { file }
     },
     videoCapability: (id: string) => hub.videoCapability(id),
+    clipSizes: (paths: string[]) => clipSizes(paths),
     soundReach: async (id: string, model?: string) => hub.soundReach(String(id), typeof model === 'string' ? model : undefined),
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),

@@ -24,6 +24,8 @@ import { openGithub } from '../github/FromGithub'
 import { openWatchEditor } from '../watches/state'
 import './composer/ultra'
 import { VoiceButton } from './composer/VoiceButton'
+import { useClipSizes } from './composer/useClipSizes'
+import { NATIVE_VIDEO_BYTES, readiness, readinessLines, sizeLabel } from '@shared/clip-readiness'
 import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, type Draft } from './drafts'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
@@ -265,6 +267,11 @@ export function Composer() {
   const reviewing = offerReview && approved.some(p => reviewable.includes(p))
   const clipList = hasClips && attachments.length > 3
   const reviewJoins = reviewing && busy && !!reviewModel?.value && agentModel === reviewModel.value
+  // Native video readiness: the size of each clip that could go to native review, read locally once; advice only.
+  const readyClips = canChoose && videoAccount ? attachments.filter(a => nativeClip(a.path) && !geminiFiles.includes(a.path)) : []
+  const clipSizes = useClipSizes(readyClips.map(a => a.path))
+  const sizeOf = (path: string) => clipSizes[readyClips.findIndex(a => a.path === path)]
+  const ready = readinessLines(readiness(readyClips, clipSizes, reviewing && timeline))
   // Only a running ChatGPT reply on the approved model can accept a listen request.
   // Gemini needs a fresh prompt because the audio travels with it.
   const soundWaits = canHear && heardOk.length > 0 && busy && (target?.provider !== 'chatgpt' || reach.model !== agentModel)
@@ -962,6 +969,17 @@ export function Composer() {
               <span key={a.path} className="group/att relative flex h-8 animate-pop items-center gap-1.5 overflow-hidden rounded-[9px] bg-surface-2 pr-2 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
                 {a.kind === 'image' ? <img src={api.fileUrl(a.path)} alt="" className="size-8 object-cover" /> : <FileText className="ml-2 size-3.5 text-ink-3" />}
                 <span className={cn('truncate', clipList ? 'min-w-0 flex-1' : 'max-w-[160px]')} title={a.name}>{a.name}</span>
+                {(() => {
+                  const sz = readyClips.some(r => r.path === a.path) ? sizeOf(a.path) : undefined
+                  if (!sz) return null
+                  const over = typeof sz.size === 'number' && sz.size > NATIVE_VIDEO_BYTES
+                  return (
+                    <span data-clip-size={over ? 'over' : typeof sz.size === 'number' ? 'ok' : 'unknown'} className={cn('shrink-0 tabular-nums', over || sz.size === undefined ? 'font-medium text-warn' : 'text-ink-4')}
+                      title={over ? 'Above the 512 MB per video that OpenAI lists for video understanding' : sz.size === undefined ? 'Size could not be read' : undefined}>
+                      {typeof sz.size === 'number' ? sizeLabel(sz.size) : 'size ?'}
+                    </span>
+                  )
+                })()}
                 {offerReview && nativeClip(a.path) && (
                   <label className={cn('flex shrink-0 cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2', geminiFiles.includes(a.path) && 'cursor-not-allowed opacity-45')}>
                     <input type="checkbox" className="accent-[var(--link)]" checked={approved.includes(a.path)}
@@ -1053,6 +1071,9 @@ export function Composer() {
                 : 'Quick review samples the clip and checks key moments.'}</span>
             </div>
           )}
+          {ready.map(line => (
+            <p key={line.text} role="status" data-readiness={line.tone} className={cn('basis-full', line.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>{line.text}</p>
+          ))}
           {askedNative && !reviewing && !geminiFiles.length && (
             <p role="alert" className="basis-full text-warn">
               {offerReview
