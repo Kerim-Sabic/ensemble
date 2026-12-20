@@ -262,7 +262,7 @@ export class CodexRuntime implements AgentRuntime {
     let views = 0
     let limitsInRow = 0
     const windows = new Map<string, number>()
-    const timeline = new NativeTimeline(CodexRuntime.clipTiming)
+    const timeline = new NativeTimeline(CodexRuntime.clipTiming, this.o.host.reviewCheckpoints?.() === true)
     this.timeline = timeline
     const watchVideo = (kind: VideoToolKind, args: Record<string, unknown> | undefined, failed: boolean,
       result: Extract<ThreadItem, { type: 'mcp_tool_call' }>['result'], message?: string, record?: MediaRecord): void => {

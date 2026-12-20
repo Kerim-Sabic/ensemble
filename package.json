@@ -17,6 +17,7 @@
     "proof:recovery": "node scripts/replay/recovery-check.mjs",
     "proof:waves": "rolldown scripts/replay/waves.ts --platform node --format esm --file out/test/waves.mjs && node out/test/waves.mjs test && python -B scripts/replay/lab8/waves.py test",
     "proof:checkpoints": "node scripts/replay/live-review-check.mjs",
+    "proof:labels": "rolldown scripts/replay/retained-labels.ts --platform node --format esm --file out/test/retained-labels.mjs && node out/test/retained-labels.mjs",
     "proof:media": "node scripts/replay/media-check.mjs --confirm",
     "proof:scope": "rolldown scripts/replay/scope-check.ts --platform node --external electron --format esm --file out/test/scope-check.mjs && node out/test/scope-check.mjs",
     "proof:conversation": "node scripts/replay/pace-check.mjs",

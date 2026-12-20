@@ -106,6 +106,8 @@ export type RuntimeEvent =
   | { type: 'exit'; error?: string }
 
 export interface RuntimeHost {
+  /** Sample once per turn. A cached runtime may serve multiple turns. */
+  reviewCheckpoints?(): boolean
   reviewActivity?(step: import('@shared/review-progress').ReviewActivity): void
   emit(ev: RuntimeEvent): void
   /**

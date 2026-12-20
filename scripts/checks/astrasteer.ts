@@ -23,7 +23,7 @@ type Ev = { type: string; [k: string]: unknown }
 type Script = (payload: unknown, signal: AbortSignal) => Iterable<Ev> | AsyncIterable<Ev>
 
 /** A ChatGPT runtime on a scripted SDK: each run takes the next script; which policy each client was made with is kept. */
-function scripted(scripts: Script[], o: { native?: boolean } = {}) {
+function scripted(scripts: Script[], o: { native?: boolean; checkpoints?: boolean } = {}) {
   const events: RuntimeEvent[] = []
   const threads: boolean[] = []
   const payloads: string[] = []
@@ -40,7 +40,7 @@ function scripted(scripts: Script[], o: { native?: boolean } = {}) {
     }
   }
   const rt = new Fixture({ account: { id: 'acct-harbor', name: 'Harbor', provider: 'chatgpt', model: 'gpt-6.3-astra' }, model: 'gpt-6.3-astra', permission: 'ask',
-    host: { emit: (e: RuntimeEvent) => events.push(e) }, configDir: null, cwd: '.', executable: 'nonexistent-demo-only' })
+    host: { emit: (e: RuntimeEvent) => events.push(e), reviewCheckpoints: () => o.checkpoints === true }, configDir: null, cwd: '.', executable: 'nonexistent-demo-only' })
   const run = (input: Partial<TurnInput>): Promise<void> => (rt as unknown as { run(i: TurnInput): Promise<void> }).run({ text: 'go', origin: { kind: 'human' }, ...(o.native ? { nativeVideoFor: 'acct-harbor' } : {}), ...input } as TurnInput)
   return { rt, run, events, threads, payloads }
 }
@@ -235,6 +235,23 @@ export default async function astrasteer(c: Ctx): Promise<void> {
       await listen.run({})
       check('native and team audio receipts cannot expose shortened media, cursors or source references',
         !/secret-|chars truncated/.test(JSON.stringify([f.events, listen.events])))
+      // Missing input cursor on the SDK record. Only prove advancement with
+      // a new, intact label paired to an actual block on this tool's output.
+      for (const checkpoints of [false,true]) {
+        const shortViews=Array.from({length:7},(_,p) => item('a'+p,'video_understanding.video_view',args,
+          shortened([header(12,'secret-'+p),...Array.from({length:12},(_,j)=>[
+            {type:'text',text:'Frame at '+((p*12+j)/30).toFixed(6)+' seconds.'},
+            {type:'image',data:j===5?trim:'secret-test-block'}]).flat()])))
+        const sample=scripted([polite([meta,...shortViews,done],0),polite([done])],{native:true,checkpoints})
+        await sample.run({nativeTimeline:files})
+        const cut=sample.events.some(e=>e.type==='notice'&&/paused for the rest/.test(e.text))
+        const summary=sample.events.find(e=>e.type==='notice'&&e.review)
+        same('truncated pages at runtime follow the chosen restart option '+checkpoints,cut,!checkpoints)
+        if(checkpoints)check('seven distinct shortened calls keep their separate labels and uncertainty',
+          summary?.type==='notice' && summary.review?.clips[0].picture.count===84 &&
+          summary.review?.clips[0].shortened && summary.review?.clips[0].state!=='clear' &&
+          !/secret-|chars truncated/.test(JSON.stringify(sample.events)))
+      }
     }
     {
       // The reported clip has 2,798 pictures, with audio extending beyond the last picture.

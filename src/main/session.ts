@@ -835,6 +835,7 @@ export class AgentSession implements RuntimeHost {
   runtimeHost(): RuntimeHost {
     const lifetime = this.turnSignal
     return {
+      reviewCheckpoints: () => lifetime === this.turnSignal && !lifetime.aborted && !!this.current && this.recordReview && !this.mediaOff,
       reviewActivity: step => {
         if (!this.current || !this.recordReview || this.mediaOff || lifetime !== this.turnSignal || lifetime.aborted) return
         // Reuse the normal tool signal and transcript timer. No extra disk write per page.

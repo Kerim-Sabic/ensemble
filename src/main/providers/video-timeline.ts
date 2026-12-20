@@ -166,7 +166,7 @@ function recordLine(clip: Clip): string {
 // Prefer the times paired with media. For shortened records the missing middle may
 // contain real media, so its absence in the log must not create a gap. No labels
 // means we can only rule out time outside the requested window, as before.
-function recordTimes(clip: Clip, record: MediaRecord, start: number, end: number): void {
+function recordTimes(clip: Clip, record: MediaRecord, start: number, end: number, keepPairs: boolean): void {
   const pictures = record.pictureTimes?.filter(t => t >= start - 1e-7 && t < end) || []
   const audio = record.soundTimes?.filter(([a, b]) => a >= start - 0.001 && b <= end + 0.001) || []
   const fps = clip.facts?.fps
@@ -185,6 +185,12 @@ function recordTimes(clip: Clip, record: MediaRecord, start: number, end: number
       clip.pictures.push([start, end])
       clip.loosePictures = Math.min(clip.loosePictures ?? Infinity, start)
     }
+    // For an incomplete page, the whole requested interval remains uncertain.
+    // Independently paired labels on the two intact edges survive. Never infer
+    // a run from the first label to the last or from the reported frame count.
+    if (keepPairs && fps && fps > 0 && (pictures.length !== record.images || record.partialImages)) {
+      for (const t of pictures) clip.timedPictures.push([t, Math.min(end, t + 1 / fps)])
+    }
   }
   if (record.sound) {
     for (const [, t] of audio) clip.audioEnd = Math.max(clip.audioEnd ?? 0, t)
@@ -195,6 +201,7 @@ function recordTimes(clip: Clip, record: MediaRecord, start: number, end: number
     else {
       clip.audio.push([start, end])
       clip.looseSound = Math.min(clip.looseSound ?? Infinity, start)
+      if (keepPairs) clip.timedAudio.push(...audio)
     }
   }
 }
@@ -220,7 +227,7 @@ function packAdjacent(spans: MediaSpan[]): void {
 
 /** One instance per human turn, including its steered messages. Only receipts count, never requested media. */
 export class NativeTimeline {
-  constructor(private readonly probe = probeTimeline) {}
+  constructor(private readonly probe = probeTimeline, private readonly keepPartialLabels = false) {}
   private readonly files = new Map<string, Clip>()
   // A known quick-review ref is reserved too. It can never fall through to full review.
   private readonly refs = new Map<string, Clip | undefined>()
@@ -330,6 +337,19 @@ export class NativeTimeline {
     const cursor = args.cursor ? key(args.cursor) : undefined
     // An offset such as "12" can be used independently by the picture and audio streams.
     const page = key([window, cursor])
+    const start = args.start ?? 0
+    const end = args.end
+    const keepPairs = this.keepPartialLabels && record.shortened && !record.failed &&
+      typeof start === 'number' && start >= 0 && typeof end === 'number' && Number.isFinite(end) && end > start
+    if (keepPairs) {
+      const types = args.modalities
+      const frames = !Array.isArray(types) || types.includes('frames')
+      const audio = !Array.isArray(types) || types.includes('audio')
+      record = { ...record,
+        pictureTimes: frames && record.images ? record.pictureTimes?.filter(t => t >= start && t < end) : undefined,
+        soundTimes: audio && record.sound ? record.soundTimes?.filter(([a,b]) => a >= start && b > a && b <= end) : undefined,
+      }
+    }
     const next = field('next_cursor', record.shortened ? [{ type: 'text', text: record.header }] : parts, structured)
     const { images, sound } = record
     const pending = clip.pending.get(window)
@@ -340,9 +360,8 @@ export class NativeTimeline {
     // A repeated or omitted input cursor is ambiguous when the output contains a new page.
     // Only intact, strictly advancing media labels within this window can overrule it.
     // Never use counts, a fresh reference or an unpaired label as progress.
-    const start = args.start ?? 0
     let advanced = false
-    if (!record.shortened && !record.failed && typeof start === 'number' && typeof args.end === 'number' && args.end > start) {
+    if ((!record.shortened || keepPairs) && !record.failed && typeof start === 'number' && typeof args.end === 'number' && args.end > start) {
       const delivered = clip.limits.get(window) ?? { picture: -1, sound: -1 }
       for (const at of record.pictureTimes || []) if (at >= start - 1e-7 && at < args.end && at > delivered.picture + 0.000001) {
         delivered.picture = at
@@ -372,7 +391,7 @@ export class NativeTimeline {
     if (typeof start === 'number' && start >= 0 && typeof args.end === 'number' && Number.isFinite(args.end) && args.end > start) {
       range = start + '–' + args.end + 's'
       span = [start, args.end]
-      recordTimes(clip, record, start, args.end)
+      recordTimes(clip, record, start, args.end, keepPairs)
     }
     if (next) clip.pending.set(window, { cursor: next, range, span })
     else clip.pending.delete(window)
