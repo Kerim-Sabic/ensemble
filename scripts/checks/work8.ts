@@ -122,6 +122,15 @@ export default async function work8(c: Ctx): Promise<void> {
   check('it is bounded', long.length < 3000)
   same('no job, no record', workBrief(workState(input([]))), '')
 
+  // ---- fast on a real long chat: 20,000 rows ----
+  const longChat: Item[] = []
+  for (let i = 0; i < 4000; i++) longChat.push(you(`step ${i}`), tool(), tool(), said('ok'), turn('done', 2))
+  longChat.push(you('Ship the Northwind release'), tool(), tool(), tool(), turn('interrupted', 3))
+  const t1 = performance.now()
+  for (let i = 0; i < 10; i++) workState(input(longChat))
+  const per = (performance.now() - t1) / 10
+  check('working it out for a 20,000-row chat takes a few milliseconds', per < 25, `${per.toFixed(2)} ms`)
+
   // ---- the hub: the record goes only with a person's message that asks for it, from this chat only ----
   const { hub } = await c.freshHub('work8')
   const original = hub.buildRuntime
