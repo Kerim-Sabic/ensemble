@@ -6,12 +6,13 @@ import { probeTimeline, type TimelineFacts } from '../film-scan'
 import { mediaRecord, type MediaRecord } from './codex-media'
 import { localFilePath } from '@shared/clip-readiness'
 import { islands, missingWindows, reachesEnd, tolerance, type MediaSpan } from '@shared/media-intervals'
-import { clipEarlier, clipProgress, clipSource, RESUME_OVERLAP, REVIEW_CLIPS_MAX, type ClipEarlier, type ClipSource, type NativeClip, type ReviewProgress, type StreamProgress } from '@shared/review-progress'
+import { type ReviewActivity, clipEarlier, clipProgress, clipSource, RESUME_OVERLAP, REVIEW_CLIPS_MAX, type ClipEarlier, type ClipSource, type NativeClip, type ReviewProgress, type StreamProgress } from '@shared/review-progress'
 
 type Fields = Record<string, unknown>
 type Block = { type: string; data?: string; text?: string }
 type Clip = {
   facts?: TimelineFacts
+  n: number
   pages: number
   images: number
   sound: number
@@ -207,6 +208,15 @@ export class NativeTimeline {
   private readonly unbound = new Set<Clip | undefined>()
   private readonly approved = new Map<string, string>()
   private pages = 0
+  private recent?: Clip
+
+  activity(): ReviewActivity | undefined {
+    const c = this.recent
+    if (!c) return
+    return { clip: c.n, total: this.files.size, pages: c.pages,
+      picture: c.frameAt, sound: c.audioEnd, silent: c.facts?.hasAudio === false && !c.sound || undefined,
+      shortened: c.shortened || c.unknown || undefined }
+  }
 
   /** Recheck the original selection after async probing, including interrupted preparation. */
   changed(): boolean {
@@ -234,7 +244,7 @@ export class NativeTimeline {
         source = now ? { ...source, id: now } : undefined
       }
       const clip: Clip = {
-        pages: 0, images: 0, sound: 0, stalled: 0, pending: new Map(), seen: new Set(), limits: new Map(), source, earlier, fresh,
+        n: this.files.size + 1, pages: 0, images: 0, sound: 0, stalled: 0, pending: new Map(), seen: new Set(), limits: new Map(), source, earlier, fresh,
         pictures: [...earlier?.pictureAfter || []], audio: [...earlier?.soundAfter || []],
         timedPictures: [...earlier?.pictureAfter || []], timedAudio: [...earlier?.soundAfter || []],
       }
@@ -336,6 +346,7 @@ export class NativeTimeline {
     }
     if (next) clip.pending.set(window, { cursor: next, range, span })
     else clip.pending.delete(window)
+    this.recent = clip
     ++clip.pages
     ++this.pages
     if (clip.pages >= timelineBudget(clip.facts) || this.pages >= 4096) {

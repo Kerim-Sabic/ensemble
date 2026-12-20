@@ -780,6 +780,12 @@ export function SettingsDialog() {
           <Found words="video and sound native review clip mp4 webm full timeline + sound 512 MB film Astra GPT-6.3 ChatGPT OpenAI upload media audio access picture reviewers model" card>
             <VideoProfiles />
           </Found>
+          <Section title="Review progress">
+            <SRow label="Keep progress during review" keywords="native video sound timeline crash resume restart checkpoints labels time"
+              hint="Show picture and sound times in Run details. Include them in regular chat saves so you can resume after a crash. Applies to new full reviews in private chats. You still approve each file.">
+              <Toggle checked={settings.reviewCheckpoints === true} onChange={(reviewCheckpoints) => set({ reviewCheckpoints })} label="Keep progress during review" />
+            </SRow>
+          </Section>
           <Found words="sound files voice audio music wav mp3 listen let it hear native review soundtrack hearing" card>
             <SoundFiles />
           </Found>

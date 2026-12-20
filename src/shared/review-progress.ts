@@ -101,6 +101,17 @@ export interface ClipProgress {
   source?: ClipSource
 }
 
+/** A transient label from the most recent accepted page. No path, handle or media. */
+export interface ReviewActivity {
+  clip: number
+  total: number
+  pages: number
+  picture?: number
+  sound?: number
+  silent?: boolean
+  shortened?: boolean
+}
+
 export interface ReviewProgress {
   v: 1
   clips: ClipProgress[]

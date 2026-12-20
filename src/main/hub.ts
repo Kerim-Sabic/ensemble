@@ -4057,6 +4057,10 @@ ${task.brief}`.slice(0, 3000)
     }))
   }
 
+  reviewCheckpoints(): boolean {
+    return this.settings.reviewCheckpoints === true
+  }
+
   /**
    * The same clips with what the chat's checkpoints hold for each now, by the file's fingerprint as it is now. Asked
    * when a message is sent and again when its turn starts (SessionHost): a message that waited behind another review

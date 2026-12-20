@@ -280,6 +280,10 @@ export class CodexRuntime implements AgentRuntime {
       const seen = (windows.get(key) || 0) + 1
       windows.set(key, seen)
       const page = failed ? undefined : timeline.view(args, parts, result?.structured_content, record)
+      if (page && !this.disposed && this.timeline === timeline && this.o.host.reviewActivity) {
+        const step = timeline.activity()
+        if (step) this.o.host.reviewActivity(step)
+      }
       if (page?.stop) return this.cutVideo(page.stop)
       if (page?.advanced) {
         windows.delete(key)
@@ -605,6 +609,10 @@ export class CodexRuntime implements AgentRuntime {
     // What was steered in and not yet read goes with the stopped work.
     this.steerQueue = []
     this.stopRun()
+  }
+
+  reviewCheckpoint() {
+    if (this.timeline?.activity()) return this.timeline.progress('closed')
   }
 
   async setPermission(level: PermissionLevel): Promise<void> {

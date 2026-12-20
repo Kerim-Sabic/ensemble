@@ -8,6 +8,7 @@ import { LoopWatch, type TaskLimits } from '@shared/runaway'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
+import { reviewProgress } from '@shared/review-progress'
 import { videoToolInput, videoToolKind, videoToolOutput } from '@shared/astra'
 import type { SoundApproval } from '@shared/media'
 import { reviewError, reviewFailure, type PreparedReview } from './gemini-review'
@@ -127,6 +128,7 @@ export interface SessionHost {
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
   /** What the agent's program said it takes (pictures, sound). */
   onCapabilities?(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void
+  reviewCheckpoints?(): boolean
   /** What the chat's own review checkpoints hold now for clips about to be reviewed: read again when the turn starts. */
   clipRecords?(session: AgentSession, clips: import('@shared/review-progress').NativeClip[]): import('@shared/review-progress').NativeClip[]
   allowsSound?(session: AgentSession, grant: SoundApproval): boolean
@@ -251,6 +253,7 @@ export class AgentSession implements RuntimeHost {
   /** Why the app is stopping the turn under way, once it decided to. */
   private haltWhy: string | null = null
   private runtime: AgentRuntime | null = null
+  private recordReview = false
   private file: string
   private saver: Saver
   /** Rows by id. Transcripts run to thousands of rows and every streamed word looks one up. */
@@ -361,7 +364,20 @@ export class AgentSession implements RuntimeHost {
       : index > last && i.kind === 'peer')
     if (worked || inputs.length) this.unfinished = { worked, inputs }
     this.state = { chatId: chat.id, accountId: account.id, phase: 'idle', queued: 0 }
-    this.saver = new Saver(this.file, () => this.items, SAVE_GAP_MS)
+    this.saver = new Saver(this.file, () => this.snapshot(), SAVE_GAP_MS)
+  }
+
+  /** Add a recovery row to this disk snapshot only. The next save replaces it. The
+   * live transcript gets the normal final receipt from the adapter exactly once. */
+  private snapshot(): Item[] {
+    if (!this.recordReview || !this.current || !this.state.reviewActivity || !this.state.runId) return this.items
+    // A broken adapter must never block saving unrelated messages.
+    let review: ReturnType<typeof reviewProgress>
+    try { review = reviewProgress(this.runtime?.reviewCheckpoint?.()) } catch { return this.items }
+    if (!review) return this.items
+    return [...this.items, { id: 'nr_' + this.state.runId, kind: 'notice', level: 'warn', ts: Date.now(),
+      text: 'Last checkpoint before the review closed. Later pages may be missing. Select the files again to resume.',
+      review: { ...review, ended: 'closed' } }]
   }
 
   /**
@@ -596,6 +612,8 @@ export class AgentSession implements RuntimeHost {
       this.patch(id, { queued: false })
     }
     this.current = next
+    this.recordReview = next.kind === 'user' && next.origin.kind === 'human' && this.account.provider === 'chatgpt' &&
+      !this.chat.shared && !this.chat.watchId && this.host.reviewCheckpoints?.() === true
     this.afterStop = false
     this.loops.reset(this.host.taskLimits?.())
     this.haltWhy = null
@@ -817,6 +835,12 @@ export class AgentSession implements RuntimeHost {
   runtimeHost(): RuntimeHost {
     const lifetime = this.turnSignal
     return {
+      reviewActivity: step => {
+        if (!this.current || !this.recordReview || this.mediaOff || lifetime !== this.turnSignal || lifetime.aborted) return
+        // Reuse the normal tool signal and transcript timer. No extra disk write per page.
+        this.state.reviewActivity = step
+        this.signalTimer ??= setTimeout(() => this.setState({}), 900)
+      },
       emit: ev => {
         if (lifetime !== this.turnSignal || (lifetime.aborted && !this.stoppingTurn)) return
         this.emit(ev)
@@ -1280,6 +1304,7 @@ export class AgentSession implements RuntimeHost {
         return
 
       case 'notice':
+        if (ev.review && this.state.reviewActivity) this.setState({ reviewActivity: undefined })
         this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: ev.level, text: ev.text, ...(ev.review ? { review: ev.review } : {}) })
         return
 
@@ -1358,6 +1383,7 @@ export class AgentSession implements RuntimeHost {
           activity: undefined,
           turnStartedAt: undefined,
           runId: undefined,
+          reviewActivity: undefined,
           lastSignalAt: undefined,
           signalKind: undefined,
           toolHeartbeatAt: undefined,

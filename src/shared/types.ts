@@ -237,6 +237,8 @@ export interface Settings {
   idleAccounts?: boolean
   /** A lighter reply for simple messages in Auto, and activity checks without a provider. */
   quickReplies?: boolean
+  /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
+  reviewCheckpoints?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
   protectedHandoffs?: boolean
   /** Ask before starting one group of independent work in a clean repository. */
@@ -510,6 +512,7 @@ export interface AgentState {
   requestedEffort?: string
   lastSignalAt?: number
   signalKind?: RunSignal
+  reviewActivity?: import('./review-progress').ReviewActivity
   toolHeartbeatAt?: number
   resumedAt?: number
   pendingItemId?: string

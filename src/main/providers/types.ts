@@ -106,6 +106,7 @@ export type RuntimeEvent =
   | { type: 'exit'; error?: string }
 
 export interface RuntimeHost {
+  reviewActivity?(step: import('@shared/review-progress').ReviewActivity): void
   emit(ev: RuntimeEvent): void
   /**
    * `auto` is set when nobody was asked: at Full access the step was decided at once by a second
@@ -203,6 +204,8 @@ export interface ToolGate {
 }
 
 export interface AgentRuntime {
+  /** Current full review at transcript save time. Never creates a media grant. */
+  reviewCheckpoint?(): import('@shared/review-progress').ReviewProgress | undefined
   /** Begin a turn. The caller guarantees the previous turn has ended. */
   send(input: TurnInput): void
   /** If true, use turn-local receipt IDs and wait for a separate acknowledgement. */
