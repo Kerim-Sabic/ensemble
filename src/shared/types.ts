@@ -511,6 +511,8 @@ export interface Attachment {
   nativeVideoFor?: string
   /** Explicit one-message model choice. Only used with matching nativeVideoFor. */
   nativeVideoModel?: string
+  /** Request sequential native audio and picture pages. Never grants upload permission. */
+  nativeTimeline?: boolean
   path: string
   name: string
   kind: 'image' | 'file'

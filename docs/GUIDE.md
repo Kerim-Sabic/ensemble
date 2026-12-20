@@ -189,7 +189,15 @@ The first two choices apply to that account across chats and can consume more al
 
 Attach MP4 or WebM clips and pick a ChatGPT model with video support, such as GPT-6.3-Astra. With several clips, **Review all N clips natively** approves every clip in one click. You can also tick **Native review** on each clip. The approval covers this one message on this account. Until you approve, nothing is uploaded and the agent inspects the clips with local tools. If your message asks for a native review and no clip is approved, the message box says so before you send. If an approval no longer holds when the message goes, the chat says why. This happens when the message went to another account, when the account ran out of allowance or signed out, or when the model is no longer offered.
 
-Clips approved while Astra is already reviewing on the same model reach that review at once. Otherwise the review starts after the current reply, and **Send now** on the queued message starts it right away. Ensemble limits a review to a sparse overview and a few close looks per clip. It stops calling for video if OpenAI rate-limits twice in a row, or if the same stretch is asked for three times. The agent then answers from what it saw and names what it did not inspect.
+Clips approved while Astra is already reviewing on the same model reach that review at once. Otherwise the review starts after the current reply, and **Send now** on the queued message starts it right away.
+
+**Quick review** samples the timeline and checks key moments. For a closer pass, approve the clips and select **Full timeline + sound** before sending. Asking to inspect every frame or watch end to end suggests that choice in the message box. You can turn it off. The choice applies only to the clips you approve for that message. Full reviews can use considerably more allowance.
+
+Full timeline asks OpenAI Video Understanding for consecutive windows of picture and sound at the source frame rate where supported. When audio is missing, the agent is asked to request it separately for the same time range. If ffprobe is installed, Ensemble reads track lengths and frame counts locally to help plan the review. You can still request a review without ffprobe.
+
+The connector returns pages of media. It cannot promise uninterrupted synchronized playback. The chat reports the pictures and audio blocks returned for each clip and flags gaps it can detect. Counts alone cannot establish what the model saw or heard. If continuous playback is essential, keep that requirement explicit.
+
+Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. A public YouTube link uses the separate browser tool described below.
 
 ### Watching a YouTube video
 

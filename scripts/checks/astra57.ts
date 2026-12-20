@@ -1,4 +1,6 @@
-import { videoContext, videoReceipt, videoModel, selectedModel } from '../../src/shared/astra'
+import { videoContext, videoReceipt, videoModel, selectedModel, requestsTimeline, timelinePaths } from '../../src/shared/astra'
+import { timelineFacts } from '../../src/main/film-scan'
+import { NativeTimeline, timelineBudget } from '../../src/main/providers/video-timeline'
 import { describeTool } from '../../src/shared/tools'
 import { allowNativeVideo, codexConfig, CodexRuntime, threadOptions } from '../../src/main/providers/codex'
 import type { RuntimeOptions, RuntimeEvent, TurnInput } from '../../src/main/providers/types'
@@ -10,6 +12,67 @@ export default async function astra57(c: Ctx): Promise<void> {
   const clip = { kind: 'file' as const, path: 'harbor.mp4', name: 'harbor.mp4', nativeVideoFor: 'one' }
   const other = { kind: 'file' as const, path: 'private.webm', name: 'private.webm' }
   const note = videoContext([clip, other], 'Check cuts', 'one')
+  const full = { ...clip, nativeTimeline: true }
+  const guidance = videoContext([full, other], 'Inspect every frame', 'one')
+  check('explicit native full review removes the old paging ban and explains how to recover sound',
+    /next_cursor/.test(guidance) && guidance.includes('["audio"]') && !/Do not page|watch it end to end at full speed/i.test(guidance))
+  check('a quick review never silently arms the full timeline', !note.includes('Full timeline + sound was selected') && !timelinePaths([clip], 'every frame', 'one'))
+  check('a visible full-review suggestion follows the actual words, including negation',
+    ['every frame', 'full timeline', 'watch it end-to-end', 'continuous audiovisual playback'].every(requestsTimeline) &&
+    !['do not watch the whole clip', 'just a summary', 'review the intro', 'no upload, inspect every frame'].some(requestsTimeline))
+  same('scope filters out the other file', timelinePaths([full, { ...other, nativeTimeline: true }], 'review', 'one'), [clip.path])
+  check('neither changing accounts nor local-only instructions can arm the review',
+    !timelinePaths([full], 'Review', 'two') && !timelinePaths([full], 'Keep the clip on this computer', 'one'))
+  const facts = timelineFacts(JSON.stringify({ format: { duration: '93.387800' }, streams: [
+    { codec_type: 'video', duration: '93.266667', avg_frame_rate: '30/1', nb_frames: '2798' },
+    { codec_type: 'audio', duration: '93.387800' },
+  ] }))
+  check('the planner preserves the final audio tail', facts?.videoEnd === 93.267 && facts.audioEnd === 93.388 && facts.frames === 2798 && facts.fps === 30)
+  check('a full review gets enough room for a 12-frame service and remains bounded', !!facts && timelineBudget(facts) >= 238 &&
+    timelineBudget({ ...facts, frames: 99999999 }) === 2048 && !timelineFacts('bad input'))
+  const signal = new AbortController().signal
+  const timeline = new NativeTimeline(async () => facts)
+  const plan = await timeline.prepare([clip.path], signal)
+  check('probe contributes only timing facts in the approved order', plan.includes('90 to 93.388') && !plan.includes(clip.path))
+  timeline.metadata({ path: clip.path }, [], { source_ref: 'private-reference' })
+  const page = { source_ref: 'private-reference', start: 0, end: 30, fps: 30, modalities: ['frames', 'audio'] }
+  const frame = { type: 'image', data: 'private-pixels' }
+  const sound = { type: 'audio', data: 'private-sound' }
+  same('a 12 frame result is a page', timeline.view(page, Array(12).fill(frame), { next_cursor: 'first' }), {})
+  const warning = timeline.receipt()
+  check('frames alone warn about pending sound and pages', warning?.level === 'warn' && /no sound returned/.test(warning.text) && /more pages pending/.test(warning.text))
+  timeline.view({ ...page, cursor: 'first' }, [frame], {})
+  for (const start of [0, 60, 90]) timeline.view({ ...page, modalities: ['audio'], start, end: Math.min(start + 30, 93.388) }, [sound], {})
+  const gap = timeline.receipt()?.text || ''
+  check('a missing middle audio window is visible even with later sound', gap.includes('audio gap 30–60s') && !/private-|more pages pending/.test(gap))
+  const silent = new NativeTimeline(async () => facts && { ...facts, hasAudio: false })
+  await silent.prepare([clip.path], signal)
+  silent.metadata({ path: clip.path }, [], {})
+  silent.view(page, [frame], undefined)
+  check('no audio track is distinguished from missing sound', silent.receipt()?.text.includes('no audio track'))
+  const multi = new NativeTimeline(async () => undefined)
+  await multi.prepare(['a.mp4', 'b.webm'], signal)
+  multi.metadata({ path: 'a.mp4' }, [], { source_ref: 'a' })
+  multi.metadata({ path: 'b.webm' }, [], { source_ref: 'b' })
+  multi.view({ ...page, source_ref: 'b' }, [frame, sound], {})
+  multi.view({ ...page, source_ref: 'a' }, [frame], {})
+  check('one clip cannot cover missing sound for another', /Clip 1 .*no sound returned\nClip 2 .*1 audio/.test(multi.receipt()?.text || ''))
+  check('an unrelated source still uses the ordinary limit', !multi.view(page, [frame], {}))
+  const ambiguous = new NativeTimeline(async () => undefined)
+  await ambiguous.prepare(['first.mp4', 'second.mp4'], signal)
+  ambiguous.metadata({ path: 'first.mp4' }, [], undefined)
+  ambiguous.metadata({ path: 'second.mp4' }, [], undefined)
+  check('two metadata results without source references cannot attribute sound to either file',
+    !ambiguous.view(page, [sound], undefined) && !ambiguous.receipt()?.text.includes('1 audio'))
+  const quick = new NativeTimeline(async () => undefined)
+  await quick.prepare(['second.mp4'], signal)
+  quick.metadata({ path: 'first.mp4' }, [], { source_ref: 'private-reference' })
+  quick.metadata({ path: 'second.mp4' }, [], undefined)
+  check('a known quick-review reference cannot take the timeline budget', !quick.view(page, [frame], undefined))
+  const repeat = { ...page, source_ref: 'b', start: 30, end: 60, cursor: 'stuck' }
+  check('an unchanged next cursor halts a full review', multi.view(repeat, [frame], { next_cursor: 'stuck' })?.stop?.includes('cursor'))
+  const empty = [1, 2, 3].map(n => multi.view({ ...repeat, cursor: 'empty-' + n }, [{ type: 'text', text: 'metadata only' }], {}))
+  check('empty replies cannot stay alive by changing cursors', empty[2]?.stop?.includes('no new video or audio'))
   check('video: only the selected clip is authorized for native review', note.includes('get_metadata') && note.includes('harbor.mp4') && !note.includes('private.webm'))
   check('video: changing accounts drops permission', !videoContext([clip], '', 'other').includes('get_metadata'))
   check('video: local wording takes precedence', !videoContext([clip], 'Keep this offline', 'one').includes('get_metadata'))
@@ -66,9 +129,11 @@ export default async function astra57(c: Ctx): Promise<void> {
     check('video: counts reach activity without private references or bytes', events.some(ev => ev.type === 'tool-end' && ev.output === 'Received 1 frame') && !/secret-ref|raw-bytes/.test(JSON.stringify(events)))
     const inputs: Pending[] = []
     s.enqueue = p => { inputs.push(p) }
-    hub.send({ chatId: chat.id, text: 'Check timing', mode: 'direct', to: a.id, attachments: [{ ...clip, nativeVideoFor: a.id }] })
+    hub.send({ chatId: chat.id, text: 'Check timing', mode: 'direct', to: a.id, attachments: [{ ...full, nativeVideoFor: a.id }] })
+    same('full review scope travels alongside human approval', inputs[0]?.nativeTimeline, [clip.path])
     check('the native request reaches the selected provider', inputs[0]?.text.includes('get_metadata') && inputs[0].text.includes('Check timing') && inputs[0].run?.model === model && inputs[0].nativeVideoFor === a.id)
-    hub.send({ chatId: chat.id, text: 'Review offline', mode: 'direct', to: a.id, attachments: [{ ...clip, nativeVideoFor: a.id }] })
+    hub.send({ chatId: chat.id, text: 'Review offline', mode: 'direct', to: a.id, attachments: [{ ...full, nativeVideoFor: a.id }] })
+    check('neither history nor offline prompts retain the full review grant', !inputs[1]?.nativeTimeline && !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeTimeline)))
     check('offline requests cannot arm the connector even if a checkbox was selected', !inputs[1]?.nativeVideoFor && inputs[1]?.text.includes('Do not upload any clips'))
     check('a transcript retry cannot inherit review approval', !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeVideoFor)))
     check('video review guidance reaches the provider', inputs[0].text.includes('Rank fixes') && inputs[0].text.includes('timestamps'))

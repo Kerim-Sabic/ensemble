@@ -200,6 +200,53 @@ export function readProbe(json: string): Probe | null {
   return { duration: round(duration), width: quarter ? h : w, height: quarter ? w : h, fps: rate(v?.avg_frame_rate) || rate(v?.r_frame_rate), hasAudio: !!a, hasVideo: !!v, rotation }
 }
 
+export interface TimelineFacts {
+  duration: number
+  fps: number
+  frames?: number
+  videoEnd?: number
+  audioEnd?: number
+  hasAudio: boolean
+}
+
+/** Optional, local planning metadata only. No frame extraction or transfer. Preserve different track ends. */
+export function timelineFacts(json: string): TimelineFacts | undefined {
+  const probe = readProbe(json)
+  if (!probe?.hasVideo || !probe.duration || probe.duration < 0) return
+  const streams: Record<string, unknown>[] = JSON.parse(json).streams
+  const video = streams.find(s => s.codec_type === 'video' && !(s.disposition as { attached_pic?: number })?.attached_pic)
+  const audio = streams.find(s => s.codec_type === 'audio')
+  const end = (s?: Record<string, unknown>) => {
+    const duration = num(s?.duration)
+    return duration && duration > 0 ? round(duration + (num(s?.start_time) ?? 0)) : undefined
+  }
+  const frames = num(video?.nb_frames)
+  const videoEnd = end(video)
+  const audioEnd = end(audio)
+  return {
+    duration: Math.max(probe.duration, videoEnd ?? 0, audioEnd ?? 0),
+    fps: probe.fps, frames: frames && frames > 0 && Number.isSafeInteger(frames) ? frames : undefined,
+    videoEnd, audioEnd, hasAudio: probe.hasAudio,
+  }
+}
+
+export async function probeTimeline(file: string, signal: AbortSignal): Promise<TimelineFacts | undefined> {
+  try {
+    if (signal.aborted) return
+    const checked = checkFile(file)
+    if (typeof checked === 'string') return
+    const exe = findTool('ffprobe')
+    if (!exe) return
+    const result = await run(exe, ['-v', 'error', '-protocol_whitelist', 'file',
+      '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm', '-of', 'json',
+      '-show_entries', 'format=duration:stream=codec_type,avg_frame_rate,r_frame_rate,nb_frames,start_time,duration:stream_disposition=attached_pic',
+      'file:' + checked.real], { stdout: true, signal, timeoutMs: 3500 })
+    if (result.code === 0 && !result.cancelled && !result.timedOut) return timelineFacts(result.out)
+  } catch {
+    // Missing or unsupported local probe. The connector can still supply its own metadata.
+  }
+}
+
 /** What the analysis pass found, read line by line from FFmpeg's log. */
 export interface Findings {
   cuts: number[]

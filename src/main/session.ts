@@ -17,6 +17,7 @@ import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput 
 export interface Pending {
   /** In-memory consent, tied to one message and its intended account. */
   nativeVideoFor?: string
+  nativeTimeline?: string[]
   /**
    * 'ask' is a teammate's question: someone is waiting on the answer. 'auto' is something the
    * app sends by itself on the user's standing instruction: the next round of a goal, a loop's run.
@@ -578,7 +579,8 @@ export class AgentSession implements RuntimeHost {
       if (next.project) this.priorProject = hint ? { root: this.chat.cwd, hint } : undefined
       const context = [fresh ? hint : '', now].filter(Boolean).join('\n\n')
       this.runtime.send({ text: context ? `${said}\n\n${context}` : said, images: next.images, origin: next.origin,
-        nativeVideoFor: next.kind === 'user' ? next.nativeVideoFor : undefined })
+        nativeVideoFor: next.kind === 'user' ? next.nativeVideoFor : undefined,
+        nativeTimeline: next.kind === 'user' && next.nativeVideoFor ? next.nativeTimeline : undefined })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
@@ -589,12 +591,12 @@ export class AgentSession implements RuntimeHost {
    * they also join the turn's own text, so a retry of the turn carries them. False when no turn is
    * running or the runtime cannot take words mid-turn: the caller lines them up instead.
    */
-  steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string): boolean {
+  steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string, nativeTimeline?: string[]): boolean {
     const cur = this.current
     if (!this.canSteer || !cur || !this.runtime?.steer) return false
     const ids = Array.isArray(itemId) ? itemId : [itemId]
     const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
-    if (!this.runtime.steer({ text: words, images, origin: { kind: 'human' }, nativeVideoFor })) return false
+    if (!this.runtime.steer({ text: words, images, origin: { kind: 'human' }, nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined })) return false
     cur.itemIds.push(...ids)
     cur.text += `\n\n${words}`
     if (images?.length) cur.images = [...(cur.images || []), ...images]
@@ -629,7 +631,7 @@ export class AgentSession implements RuntimeHost {
     const found = this.waitingFor(itemId)
     if (!found || !this.canSteer) return false
     const p = found.pending
-    if (!this.steer(p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined)) return false
+    if (!this.steer(p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline)) return false
     this.unwait(p, found.parked)
     for (const id of p.itemIds) {
       const it = this.byId.get(id)

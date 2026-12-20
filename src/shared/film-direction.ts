@@ -97,12 +97,14 @@ function extras(t: string, task: FilmTask): string[] {
  * Guidance for a video request, or '' for anything else. `hasVideo`: the message carries a video
  * file. Compact by design: only what this kind of task needs, plus privacy and honesty lines.
  */
-export function filmDirection(text: string, hasVideo: boolean): string {
+export function filmDirection(text: string, hasVideo: boolean, nativeReview = false): string {
   const task = filmTask(text, hasVideo)
   if (!task) return ''
   const t = String(text || '')
   const lines = ['Follow the requested scope. For a script, plan or review alone, stop there. Never spend credits without permission.',
-    ...(task === 'review' ? REVIEW_STEPS : task === 'edit' ? EDIT_STEPS : MAKE_STEPS), ...extras(t, task)]
+    ...(task === 'review' ? nativeReview
+      ? ['Video review: follow the approved scope below. Give timestamps. Separate returned media from inference.', ...REVIEW_STEPS.slice(1)]
+      : REVIEW_STEPS : task === 'edit' ? EDIT_STEPS : MAKE_STEPS), ...extras(t, task)]
   if (task !== 'review') lines.push('If available, use the film-production skill and its local export check. Inspect flagged moments before delivery.')
   if (task !== 'make' || hasVideo) lines.push(CANT_SEE)
   if (hasVideo || task !== 'make' || PRIVATE.test(t)) lines.push(PRIVACY)

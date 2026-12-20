@@ -198,10 +198,40 @@ export default async function astrasteer(c: Ctx): Promise<void> {
       check('the budget is named in what the agent is told', /reached its limit of 24 video calls/.test(f.payloads[1] || ''))
     }
     {
+      // The reported clip has 2,798 pictures, with audio extending beyond the last picture.
+      // Recreate the native tool event shape only. The adapter must never forward media bytes to the UI.
+      const ref = 'ref-timeline-private'
+      const meta = item('first', 'video_understanding.get_metadata', { path: 'harbor.mp4' },
+        { result: { content: [{ type: 'text', text: JSON.stringify({ source_ref: ref, duration: 93.3878 }) }] } })
+      const views = Array.from({ length: 234 }, (_, i) => item('vp' + i, 'video_understanding.video_view',
+        { source_ref: ref, start: 0, end: 93.266667, modalities: ['frames'], fps: 30, cursor: i ? 'private-' + i : undefined },
+        { result: { content: [
+          ...Array.from({ length: i === 233 ? 2 : 12 }, () => ({ type: 'image', data: 'secret-pixels' })),
+          { type: 'text', text: JSON.stringify({ next_cursor: i === 233 ? null : 'private-' + (i + 1) }) },
+        ] } }))
+      const sound = [0, 30, 60, 90].map(start => item('a' + start, 'video_understanding.video_view',
+        { source_ref: ref, start, end: Math.min(start + 30, 93.3878), modalities: ['audio'] },
+        { result: { content: [{ type: 'audio', data: 'secret-sound' }] } }))
+      const f = scripted([polite([meta, ...views, ...sound, done], 0), polite([done])], { native: true })
+      await f.run({ nativeTimeline: ['harbor.mp4'] })
+      same('reported clip reaches the last video page and the separate audio tail', f.events.filter(e => e.type === 'tool-start').length - 1, 238)
+      check('native timeline shows actual returned blocks separately', f.events.some(e => e.type === 'notice' && /2798 frames/.test(e.text) && /4 audio/.test(e.text)))
+      check('timeline stores no refs, cursors or media', !/private-|ref-timeline|secret-pixels|secret-sound/.test(JSON.stringify(f.events)))
+    }
+    {
       const same3 = [1, 2, 3, 4].map((i) => item(`s${i}`, 'video_understanding.video_view', { source_ref: 'ref-northwind', start: 4, end: 6 }))
       const f = scripted([polite([...same3, done], 1), polite([done])], { native: true })
       await f.run({})
       same('the same window three times is a repeat, stopped', f.events.filter((e) => e.type === 'tool-start').length, 3)
+    }
+    {
+      // A message can land between the first send and the end of the optional local probe.
+      const f = scripted([polite([done])], { native: true })
+      const running = f.run({ text: 'Original timeline directions', images: ['still.png'], nativeTimeline: ['harbor.mp4'] })
+      check('steer is accepted during timeline preparation', f.rt.steer({ text: 'Compare the soundtrack too', origin: { kind: 'human' } }))
+      await running
+      check('steering during the probe preserves the original message and attachments exactly once', f.payloads.length === 1 &&
+        f.payloads[0].includes('Original timeline directions') && f.payloads[0].includes('still.png') && f.payloads[0].includes('Compare the soundtrack too'))
     }
     {
       // A follow-up with newly approved clips steered into a run without them: the continuation may use them.
@@ -244,9 +274,10 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     same('the reply under way runs on Astra', s.runningModel, astra)
 
     // Approved clips join a reply that already runs on their review model.
-    const ten = Array.from({ length: 10 }, (_, i) => clip(`harbor-${i + 1}.mp4`, a.id, astra))
+    const ten = Array.from({ length: 10 }, (_, i) => ({ ...clip(`harbor-${i + 1}.mp4`, a.id, astra), nativeTimeline: true }))
     const how = hub.steer({ chatId: chat.id, to: a.id, text: 'Review these 10 clips natively', attachments: ten })
     const took = live().steered.at(-1)
+    same('steering keeps the approved timeline choices', took?.nativeTimeline, ten.map(f => f.path))
     same('approved clips steer into the same-model review under way', how, 'steered')
     check('with their approval, on this account only', took?.nativeVideoFor === a.id && (took?.text || '').includes('get_metadata') && ten.every((f) => took!.text.includes(f.path)))
     check('the row shows it was steered, and keeps no approval', row('Review these 10 clips natively')?.steered === true && !row('Review these 10 clips natively').attachments?.some((f) => f.nativeVideoFor))
@@ -264,7 +295,7 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     hub.updateAccount(a.id, { model: 'gpt-6-luna' })
     hub.send({ chatId: chat.id, to: a.id, text: 'Write the shot list' })
     await c.until('the luna reply runs', () => s.busy && s.runningModel === 'gpt-6-luna')
-    const clips = [clip('north-1.mp4', a.id, astra), clip('north-2.mp4', a.id, astra)]
+    const clips = [{ ...clip('north-1.mp4', a.id, astra), nativeTimeline: true }, clip('north-2.mp4', a.id, astra)]
     same('approved clips for another model are not forced into the reply under way', hub.steer({ chatId: chat.id, to: a.id, text: 'Review both clips natively', attachments: clips }), 'sent')
     const waitingRow = row('Review both clips natively')
     check('they wait, shown as waiting', waitingRow.queued === true)
@@ -276,6 +307,7 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     await c.until('the review starts', () => live() !== luna)
     const review = live()
     check('on the review model with the approval, the luna reply stopped', review.run?.model === astra && review.run?.review === true && review.sent[0]?.nativeVideoFor === a.id && luna.disposed === true)
+    same('send now carries only the one selected timeline', review.sent[0]?.nativeTimeline, [clips[0].path])
     check('delivered once', Fake.all.flatMap((f) => [...f.sent, ...f.steered]).filter((t) => t.text.includes('Review both clips natively')).length === 1 && !row('Review both clips natively').queued)
     await settle()
 

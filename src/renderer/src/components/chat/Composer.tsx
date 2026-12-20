@@ -6,7 +6,7 @@ import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-acc
 import { VideoReviewers } from './composer/VideoReviewers'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { IMAGE_EXT } from '@shared/tools'
-import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview } from '@shared/astra'
+import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
 import { LeadHint } from './composer/LeadHint'
@@ -140,6 +140,8 @@ export function Composer() {
   const videoAccount = supportsClips && target?.provider === 'chatgpt' && videoModel(reviewModel) ? target.id : undefined
   const [videoState, setVideoState] = useState<'checking' | 'ready' | 'unavailable' | 'unknown'>('checking')
   const [approved, approve] = useState<string[]>([])
+  const [timelineChoice, setTimelineChoice] = useState<boolean>()
+  const timeline = timelineChoice ?? requestsTimeline(text)
   const single = !extras.kind && !hasGoal && !text.trim().startsWith('/') && !text.trim().startsWith('@')
   const offline = hasClips && localVideoOnly(text)
   const canChoose = supportsClips && single && !offline
@@ -150,6 +152,7 @@ export function Composer() {
   }, [canChoose, oneOff])
   useEffect(() => {
     approve([])
+    setTimelineChoice(undefined)
   }, [slot, attachments, videoAccount, reviewModel?.value, eligible])
   useEffect(() => {
     if (!videoAccount || !eligible) return
@@ -167,6 +170,7 @@ export function Composer() {
   // The model the agent's reply under way runs on. Approved clips join that reply only when it is already the review model.
   const agentModel = useStore((s) => (s.chatId && focusId ? s.agents[agentKey(s.chatId, focusId)]?.model : undefined))
   const reviewing = offerReview && approved.some(p => reviewable.includes(p))
+  const clipList = hasClips && attachments.length > 3
   const reviewJoins = reviewing && busy && !!reviewModel?.value && agentModel === reviewModel.value
   useEffect(() => {
     if (videoState === 'unavailable') approve([])
@@ -394,7 +398,7 @@ export function Composer() {
     }
     setAfterReply(false)
     const outgoing = sent.attachments.map(({ name, path, kind }) => offerReview && approved.includes(path) && nativeClip(path)
-      ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value } : { name, path, kind })
+      ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline } : { name, path, kind })
     // A review joins the reply under way only when that reply already runs on the review model; otherwise it
     // starts fresh on that model after it (the queued message then offers Send now).
     if (outgoing.some(a => a.nativeVideoFor) && !reviewJoins) delete opts.steer
@@ -418,7 +422,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, videoAccount, reviewModel?.value, reviewJoins, toast])
+  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -784,13 +788,16 @@ export function Composer() {
           )}
         </AnimatePresence>
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-3.5 pt-3">
+          <div role="group" aria-label="Attachments" className={cn(
+            'mt-3 max-h-[calc(9.125rem+2px)] scroll-py-2 gap-1.5 overflow-y-auto overscroll-contain px-3.5 py-px [@media(min-height:800px)]:max-h-[calc(13.875rem+2px)]',
+            clipList ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,265px),1fr))]' : 'flex flex-wrap',
+          )}>
             {attachments.map((a) => (
               <span key={a.path} className="group/att relative flex h-8 animate-pop items-center gap-1.5 overflow-hidden rounded-[9px] bg-surface-2 pr-2 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
                 {a.kind === 'image' ? <img src={api.fileUrl(a.path)} alt="" className="size-8 object-cover" /> : <FileText className="ml-2 size-3.5 text-ink-3" />}
-                <span className="max-w-[160px] truncate">{a.name}</span>
+                <span className={cn('truncate', clipList ? 'min-w-0 flex-1' : 'max-w-[160px]')} title={a.name}>{a.name}</span>
                 {offerReview && nativeClip(a.path) && (
-                  <label className="flex cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2">
+                  <label className="flex shrink-0 cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2">
                     <input type="checkbox" className="accent-[var(--link)]" checked={approved.includes(a.path)}
                       aria-label={`Use native video review for ${a.name}`}
                       onChange={e => approve(e.target.checked ? [...approved, a.path] : approved.filter(p => p !== a.path))} />
@@ -815,6 +822,7 @@ export function Composer() {
         }} />}
         {hasClips && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
           <p role="status" className="min-w-0 flex-[1_1_260px]">
+          {reviewing && reviewable.length > 1 && <span className="font-medium text-ink">{approved.length} of {reviewable.length} approved. </span>}
           {canChoose && oneOff && <span className="font-medium text-ink">{oneOff.label} for this review only. </span>}
           {offline ? 'Native review is off. The agent will be asked to inspect the clips locally.'
             : !supportsClips ? 'Native review accepts MP4 or WebM. The agent will be asked to use local tools.'
@@ -822,7 +830,7 @@ export function Composer() {
             : !videoAccount ? 'File only. Choose a ChatGPT model with video support, such as GPT-6.3-Astra, for native review.'
             : videoState === 'unavailable' ? 'Video Understanding is unavailable on this account. The agent will be asked to use local tools.'
             : <>{videoState === 'checking' ? 'Checking video access… ' : videoState === 'unknown' ? 'Video access unconfirmed. ' : ''}
-              {approved.length ? 'OpenAI may receive video and audio. The agent is instructed to upload only the selected clips.' : 'Native review is off. Selecting a clip allows review by OpenAI for this message.'}</>}
+              {approved.length ? 'OpenAI may receive video and audio from selected clips.' : 'Native review is off. Selecting a clip allows review by OpenAI for this message.'}</>}
           </p>
           {reviewable.length > 1 && (
             <button type="button" aria-pressed={allApproved} className="shrink-0 font-medium text-link hover:underline"
@@ -831,6 +839,18 @@ export function Composer() {
             </button>
           )}
           {canChoose && <button type="button" className="shrink-0 font-medium text-link hover:underline" onClick={() => setShowReviewers(true)}>Choose reviewer</button>}
+          {reviewing && (
+            <div className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1">
+              <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 font-medium text-ink">
+                <input type="checkbox" className="accent-[var(--link)]" checked={timeline}
+                  onChange={e => setTimelineChoice(e.target.checked)} />
+                Full timeline + sound
+              </label>
+              <span className="min-w-0 flex-[1_1_230px]">{timeline
+                ? 'Requests video and audio in sections. May use much more allowance. Continuous playback isn’t available.'
+                : 'Quick review samples the clip and checks key moments.'}</span>
+            </div>
+          )}
           {askedNative && !reviewing && (
             <p role="alert" className="basis-full text-warn">
               {offerReview
@@ -904,7 +924,7 @@ export function Composer() {
               'selectable block w-full resize-none bg-transparent px-[18px] pb-1 text-[14.5px] leading-[1.5] text-ink outline-none transition-[color,padding] duration-200 placeholder:text-ink-3',
               extras.kind ? 'pt-[9px]' : 'pt-[15px]',
               suggestion && 'pr-[70px] placeholder:text-ink-4',
-              tall ? 'max-h-[60vh]' : 'max-h-[240px]',
+              clipList ? (tall ? 'max-h-[32vh]' : 'max-h-[min(24vh,240px)]') : (tall ? 'max-h-[60vh]' : 'max-h-[240px]'),
               (overflow || tall) && 'pr-11',
               enhancing && 'text-ink-3',
             )}

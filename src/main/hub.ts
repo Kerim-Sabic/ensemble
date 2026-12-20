@@ -105,7 +105,7 @@ import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
-import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, peakEffort, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
+import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
 import { youtubeNote } from '@shared/youtube'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { NEW_USER, installClaude, setupStatus } from './setup'
@@ -2783,7 +2783,7 @@ ${task.brief}`.slice(0, 3000)
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
-    if (!session.steer(extra + review + text + files, images, item.id, approval)) {
+    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval))) {
       this.send(req)
       return 'sent'
     }
@@ -3100,6 +3100,7 @@ ${task.brief}`.slice(0, 3000)
       project: projectRoot ? { root: projectRoot, read: this.host.projectSignals! } : undefined,
       text: (plan?.hint || '') + leadIn + body,
       nativeVideoFor: reviewModel ? account.id : undefined,
+      nativeTimeline: reviewModel ? timelinePaths(attachments, text, account.id) : undefined,
       run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' } : plan?.run,
       jsonOnly: standalone,
       coding: coding && !jsonOnly && !leadIn,

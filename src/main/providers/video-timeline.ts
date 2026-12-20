@@ -1,0 +1,178 @@
+import { createHash } from 'node:crypto'
+import path from 'node:path'
+import { nativeClip, VIDEO_BOUNDS } from '@shared/astra'
+import { probeTimeline, type TimelineFacts } from '../film-scan'
+
+type Fields = Record<string, unknown>
+type Block = { type: string; data?: string; text?: string }
+type Clip = {
+  facts?: TimelineFacts
+  pages: number
+  images: number
+  sound: number
+  stalled: number
+  pending: Map<string, string>
+  seen: Set<string>
+  pictures: [number, number][]
+  audio: [number, number][]
+}
+
+// Only the adapter sees source handles and cursors. Do not retain them or copy any provider text into the UI.
+const key = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const fileKey = (file: string) => key(process.platform === 'win32' ? path.normalize(file).toLowerCase() : path.normalize(file))
+
+function field(name: 'source_ref' | 'next_cursor', parts: readonly Block[], structured: unknown): string | undefined {
+  const from = (value: unknown): string | undefined => {
+    if (!value || typeof value !== 'object') return
+    const raw = (value as Fields)[name]
+    if (typeof raw === 'string' && raw) return key(raw)
+  }
+  const direct = from(structured)
+  if (direct) return direct
+  for (const p of parts) {
+    if (p.type !== 'text' || !p.text || p.text.length > 65536) continue
+    try {
+      const result = from(JSON.parse(p.text))
+      if (result) return result
+    } catch {
+      // Some tool versions give a line of fields rather than a JSON object.
+      const result = p.text.match(new RegExp('^\\s*' + name + '\\s*[:=]\\s*([^\\s]+)\\s*$', 'im'))
+      if (result && result[1] !== 'null') return key(result[1])
+    }
+  }
+}
+
+/** Full reviews can require hundreds of 12-frame pages. Give each approved source a finite
+ * allowance based on its own length. Keep the quick-review budget for unrelated calls. */
+export function timelineBudget(facts?: TimelineFacts): number {
+  if (!facts || (!facts.frames && !facts.fps)) return 512
+  const frames = facts.frames ?? Math.ceil(facts.fps * facts.duration)
+  // Room for smaller pages, separate sound, and a few close looks. A long recording may need another turn.
+  return Math.min(2048, Math.max(32, Math.ceil(frames / 6) + Math.ceil(facts.duration / 30) * 3 + 12))
+}
+
+/** A gap in the windows that returned media disproves full coverage. Their union cannot prove it. */
+function firstGap(windows: [number, number][], end?: number): string | undefined {
+  if (!windows.length || !end || end <= 0) return
+  let until = 0
+  for (const [start, stop] of windows.slice().sort((a, b) => a[0] - b[0])) {
+    if (start > until + 0.001) return until + '–' + Math.min(end, start) + 's'
+    until = Math.max(until, stop)
+    if (until >= end - 0.001) return
+  }
+  return until + '–' + end + 's'
+}
+
+/** One instance per human turn, including its steered messages. Only receipts count, never requested media. */
+export class NativeTimeline {
+  constructor(private readonly probe = probeTimeline) {}
+  private readonly files = new Map<string, Clip>()
+  // A known quick-review ref is reserved too. It can never fall through to full review.
+  private readonly refs = new Map<string, Clip | undefined>()
+  private readonly unbound = new Set<Clip | undefined>()
+  private pages = 0
+
+  async prepare(paths: string[], signal: AbortSignal): Promise<string> {
+    const selected: { path: string; clip: Clip }[] = []
+    for (const file of paths) {
+      if (!nativeClip(file) || this.files.has(fileKey(file))) continue
+      const clip: Clip = { pages: 0, images: 0, sound: 0, stalled: 0, pending: new Map(), seen: new Set(), pictures: [], audio: [] }
+      this.files.set(fileKey(file), clip)
+      selected.push({ path: file, clip })
+    }
+    // Limit concurrency and total startup delay. Stop must also cancel the local probes.
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+    for (let i = 0; i < selected.length && !deadline.aborted; i += 3) {
+      await Promise.all(selected.slice(i, i + 3).map(async entry => { entry.clip.facts = await this.probe(entry.path, deadline) }))
+    }
+    const plans = selected.flatMap(({ clip }, i) => {
+      const f = clip.facts
+      if (!f) return []
+      const windows = Math.ceil(f.duration / 30)
+      return ['Clip ' + (i + 1) + ' (seconds) ' + JSON.stringify(f) + '. Plan ' + windows +
+        ' consecutive windows, last ' + ((windows - 1) * 30) + ' to ' + f.duration + '.']
+    })
+    return plans.length ? '<local-timing>\nPlanning metadata in full timeline selection order. Confirm with get_metadata. These numbers establish no viewing or listening.\n' + plans.join('\n') + '\n</local-timing>\n\n' : ''
+  }
+
+  metadata(args: Fields | undefined, parts: readonly Block[], structured: unknown): void {
+    const clip = typeof args?.path === 'string' ? this.files.get(fileKey(args.path)) : undefined
+    const ref = field('source_ref', parts, structured)
+    if (ref) {
+      this.refs.set(ref, this.refs.has(ref) && this.refs.get(ref) !== clip ? undefined : clip)
+      if (clip) this.unbound.delete(clip)
+    } else if (typeof args?.path === 'string') {
+      this.unbound.add(clip)
+    }
+  }
+
+  view(args: Fields | undefined, parts: readonly Block[], structured: unknown): { stop?: string } | undefined {
+    if (!this.files.size || typeof args?.source_ref !== 'string' || !args.source_ref) return
+    const ref = key(args.source_ref)
+    // Some SDKs omit the reference on metadata. Only associate a new ref when
+    // one source is outstanding. Never guess based on which file was opened last.
+    if (!this.refs.has(ref) && this.unbound.size === 1) {
+      const [only] = this.unbound
+      this.refs.set(ref, only)
+      this.unbound.clear()
+    }
+    const clip = this.refs.get(ref)
+    if (!clip) return
+    const window = key([args.start, args.end, args.fps, args.modalities, args.resolution])
+    const cursor = args.cursor ? key(args.cursor) : undefined
+    // An offset such as "12" can be used independently by the picture and audio streams.
+    const page = key([window, cursor])
+    const next = field('next_cursor', parts, structured)
+    const images = parts.filter(p => p.type === 'image' && p.data).length
+    const sound = parts.filter(p => p.type === 'audio' && p.data).length
+    const pending = clip.pending.get(window)
+    if (next && (next === cursor || clip.seen.has(key([window, next])))) return { stop: 'the connector repeated a video cursor' }
+    if (clip.seen.has(page) || (!images && !sound) || (pending && cursor !== pending)) {
+      if (++clip.stalled >= VIDEO_BOUNDS.repeats) return { stop: 'the connector returned no new video or audio for three calls' }
+      return
+    }
+    clip.stalled = 0
+    clip.seen.add(page)
+    clip.images += images
+    clip.sound += sound
+    if (next) clip.pending.set(window, next)
+    else clip.pending.delete(window)
+    // Requested ends can disprove coverage, never prove it. Do not turn them into playback timestamps.
+    const start = args.start ?? 0
+    if (typeof start === 'number' && start >= 0 && typeof args.end === 'number' && Number.isFinite(args.end) && args.end > start) {
+      if (images) clip.pictures.push([start, args.end])
+      if (sound) clip.audio.push([start, args.end])
+    }
+    ++clip.pages
+    ++this.pages
+    if (clip.pages >= timelineBudget(clip.facts) || this.pages >= 4096) {
+      return { stop: 'this full timeline review reached its page limit' }
+    }
+    return {}
+  }
+
+  receipt(): { level: 'info' | 'warn'; text: string } | undefined {
+    if (!this.files.size) return
+    let incomplete = false
+    const lines = [...this.files.values()].map((clip, i) => {
+      const f = clip.facts
+      const missing: string[] = []
+      const videoGap = firstGap(clip.pictures, f?.videoEnd ?? f?.duration)
+      const audioGap = firstGap(clip.audio, f?.audioEnd ?? f?.duration)
+      if (!clip.images) missing.push('no pictures returned')
+      else if (f?.frames && clip.images < f.frames) missing.push('fewer pictures than source frames')
+      if (videoGap) missing.push('picture gap ' + videoGap)
+      if (f?.hasAudio !== false) {
+        if (!clip.sound) missing.push('no sound returned')
+        else if (audioGap) missing.push('audio gap ' + audioGap)
+      }
+      if (clip.pending.size) missing.push('more pages pending')
+      if (missing.length) incomplete = true
+      return (this.files.size > 1 ? 'Clip ' + (i + 1) + ' · ' : '') + clip.images + ' frames · ' +
+        (f?.hasAudio === false && !clip.sound ? 'no audio track' : clip.sound + ' audio blocks') +
+        (missing.length ? ' · ' + missing.join(', ') : '')
+    })
+    return { level: incomplete ? 'warn' : 'info', text: 'Native video returned' + (incomplete ? ' incomplete results' : ' media') +
+      '. Counts do not confirm continuous playback.\n' + lines.join('\n') }
+  }
+}

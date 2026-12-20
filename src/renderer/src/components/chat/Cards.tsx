@@ -1106,7 +1106,7 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
   return (
     <div className="my-1.5 flex items-start gap-2 text-[12.5px] text-ink-3">
       <Icon className={cn('mt-px size-[15px] shrink-0', item.level === 'warn' && 'text-warn')} strokeWidth={1.75} />
-      <span className="selectable">{item.text}</span>
+      <span className="selectable whitespace-pre-line">{item.text}</span>
     </div>
   )
 }

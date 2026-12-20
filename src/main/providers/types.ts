@@ -7,6 +7,8 @@ export interface TurnInput {
   text: string
   /** Only a human request can opt in. Never recover this from conversation text. */
   nativeVideoFor?: string
+  /** Approved files for the full timeline, held for this turn only. */
+  nativeTimeline?: string[]
   images?: string[]
   /** Who is speaking. Agents treat a person and a teammate differently. */
   origin: { kind: 'human' } | { kind: 'peer'; name: string }
