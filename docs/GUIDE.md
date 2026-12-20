@@ -100,6 +100,16 @@ For a quick explanation, choose **Answer only**. The lead gets the message witho
 
 The choice appears above your words. You can reopen it, clear it or send it once. Editing the message or changing files or accounts clears it. If a reply is in progress, the chosen result starts with the next reply. Commands, goals, loops, pinned Max and shared chats keep their existing controls.
 
+### Review a small team before work starts
+
+Under **Settings → Team**, **Protect handoffs** saves each new assignment before it starts. When the worker stops unexpectedly or runs out of allowance, check the files and any outside effects before you decide to continue.
+
+**Review parallel work** lets the lead propose a group of independent coding tasks in a clean Git project with worktrees enabled. Each proposed job shows its owner, files and requested check. Expand the suggested worker count for the timing assumptions. You can approve a smaller group or keep the job together. Each worker uses its own sign-in's allowance and a separate folder. The first group gets protected handoffs even when protection for ordinary assignments is off. Further work needs another decision.
+
+Open a finished task's review to read the exact changes and the evidence for the check you asked for. Git verifies the proposed file changes. Run the project tests to check behavior. **Ask for changes** keeps the same owner and folder. **Set aside** keeps the branch and files on disk. Merge only when you're satisfied with the result.
+
+If the app closed during a merge, reopen its review. **Record existing merge** closes the record when Git confirms both original commits and the resulting file tree. This leaves your project untouched. If Git cannot confirm the result, compare the listed commits with the project's history, then choose **Check Git again**. Ensemble leaves the branch available and never repeats an uncertain merge.
+
 ### Max, Go crazy and deep teams
 
 <img src="media/ensemble-loop.webp" alt="One /gocrazy message: the network of agents forms, four versions are built and judged, and the winning page runs inside the answer. A 14-second loop, sped up" width="100%" />
@@ -214,6 +224,8 @@ Large pages can reach the model even when the activity record is shortened. Ense
 Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. For public YouTube links with sound, see [Gemini media review](#gemini-media-review).
 
 **Settings → Video and sound → Keep progress during review** adds a restart point to the next ordinary chat save during a new full review. Open **Run details** to see the latest picture label and sound end separately. A gap can precede either one. After an unexpected exit you can use the saved report, approve the same unchanged files again on the same account in this chat, and ask to resume at the gaps. The newest work may be missing if the app closed before a save completed. This option starts off. It saves the timing record without granting any future media access.
+
+With **Keep progress during review** on, a shortened record can still give a usable restart point. Ensemble keeps times only for matching picture or sound blocks. New times can keep review moving even when the record omitted part of a page. The omitted portion stays uncertain. A repeated cursor or a real stall can still pause review.
 
 ### Sound files and what each model can take
 

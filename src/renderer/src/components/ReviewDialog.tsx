@@ -41,7 +41,8 @@ export function ReviewDialog() {
       (r) => {
         if (generation.current !== id) return
         setReview(r)
-        setFile((f) => (f && r?.files.some((x) => x.path === f) ? f : r?.files[0]?.path || null))
+        const first = r?.parallel?.stamp ? r.files.find(x => x.added || x.removed) : null
+        setFile((f) => (f && r?.files.some((x) => x.path === f) ? f : first?.path || r?.files[0]?.path || null))
       },
       () => { if (generation.current === id) setReview(null) },
     )
@@ -196,7 +197,7 @@ export function ReviewDialog() {
             <>
               <span className="font-medium">{wt.accepting ? 'Check the merge in Git' : 'Check the evidence before merging'}</span>
               {review.parallel.tree && <span className="ml-2 text-ink-3" title={review.parallel.tree}>Exact file changes verified against <code>{review.parallel.base?.slice(0,10)}</code></span>}
-              <div className="text-ink-2">{review.parallel.check}</div>
+              {!wt.accepting && <div className="text-ink-2">{review.parallel.check}</div>}
             </>
           )}
           {review.parallel.reason && <div className="mt-1 text-bad">{review.parallel.reason}</div>}
@@ -210,9 +211,28 @@ export function ReviewDialog() {
         ) : review === null ? (
           <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">This worktree could not be read.</div>
         ) : tab === 'changes' ? (
-          !review.files.length ? (
+          wt.accepting && !found && open ? (
+            <div className="flex-1 select-text overflow-auto px-6 py-5 text-[13px] leading-relaxed">
+              <p className="mb-3 text-ink-2">Check the history of <code>{wt.base}</code> for a merge with these two parents and this file tree.</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-xl border border-line bg-surface p-4 text-[12px]">
+                {[
+                  ['Original commit', wt.accepting.base],
+                  ['Proposed commit', wt.accepting.tip],
+                  ['Expected tree', wt.accepting.tree],
+                  ['Project', wt.repo],
+                  ['Worker folder', wt.path],
+                ].map(([label,value]) => (
+                  <div key={label} className="contents">
+                    <dt className="text-ink-3">{label}</dt>
+                    <dd className="break-all font-mono">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-3 text-ink-3">Check again after Git has finished. Setting this aside leaves both folders and the branch intact.</p>
+            </div>
+          ) : !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {wt.accepting ? 'Check the branch and its history before closing this review.' : open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
+              {open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
             </div>
           ) : (
             <>
@@ -231,6 +251,8 @@ export function ReviewDialog() {
                   <div className="flex h-[200px] items-center justify-center gap-2 text-[13px] text-ink-3">
                     <Spinner /> Reading the changes…
                   </div>
+                ) : review.parallel?.stamp && raw && !lines.length ? (
+                  <pre className="select-text whitespace-pre-wrap break-all p-4 font-mono text-[12px] text-ink-2">{raw}</pre>
                 ) : !lines.length ? (
                   <div className="flex h-[200px] items-center justify-center px-8 text-center text-[13px] text-ink-3">There is nothing to show for this file. It may be binary or too large.</div>
                 ) : (
@@ -320,9 +342,13 @@ export function ReviewDialog() {
                   {!wt.accepting && <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
                     Ask for changes
                   </Button>}
-                  <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && (!review.parallel?.stamp || !raw))} onClick={() => void act('merge')}>
-                    {busy === 'merge' ? <Spinner className="size-3.5" /> : null} {found ? 'Record existing merge' : wt.accepting ? 'Merge paused' : 'Merge into '+wt.base}
-                  </Button>
+                  {wt.accepting && !found ? (
+                    <Button variant="secondary" disabled={!!busy || review === undefined} onClick={() => { setProblem(null); load() }}>Check Git again</Button>
+                  ) : (
+                    <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && (!review.parallel?.stamp || !raw))} onClick={() => void act('merge')}>
+                      {busy === 'merge' ? <Spinner className="size-3.5" /> : null} {found ? 'Record existing merge' : 'Merge into '+wt.base}
+                    </Button>
+                  )}
                 </>
               )}
             </div>

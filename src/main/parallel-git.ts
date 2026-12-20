@@ -263,7 +263,7 @@ async function recordedMerge(task:Task, saved:ParallelAcceptance):Promise<Check>
     if (!objectId.test(found) || parents !== base+' '+tip || contents !== tree) throw Error()
     return { check,base,tip,tree,found,stamp:hash(['record',stamp,found]) }
   } catch {
-    return { check, reason:'A merge was started. Git has not confirmed the exact result. Check the original branch and the worktree before setting this aside. Ensemble will not repeat the merge.' }
+    return { check, reason:'Your approval was saved. Git has yet to confirm the exact result. Ensemble will not repeat the merge.' }
   }
 }
 
