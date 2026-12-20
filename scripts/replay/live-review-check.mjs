@@ -14,27 +14,44 @@ function run(code,...args){
   if(p.status!==code)throw Error(JSON.stringify({args,expected:code,got:p.status,err:p.error?.message,stderr:p.stderr?.slice(-2000),stdout:p.stdout?.slice(-500)}))
   if(!code)return JSON.parse(p.stdout.trim().split('\n').at(-1))
 }
-if(process.argv.includes('--timing')){
+if(process.argv.includes('--compare')){
+  const res=run(0,'compare')
+  assert.ok(res.subjects>=200&&res.checks>res.subjects)
+  console.log('matched snapshots and receipts',res)
+  // Negative control. Change the synthetic worker in its private output folder only.
+  const mutated=path.join(root,'bridged.mjs')
+  const bundle=fs.readFileSync(file,'utf8')
+  const broken=bundle.replace(/a <= last\[1\] \+ 1e-9/, 'a <= last[1] + 0.0001')
+  assert.notEqual(broken===bundle,true,'Missing adjacency test in worker')
+  fs.writeFileSync(mutated,broken)
+  const res2=spawnSync(process.execPath,[mutated,'compare'],{windowsHide:true,timeout:35000,encoding:'utf8'})
+  assert.equal(res2.status,1)
+  assert.match(res2.stderr,/checkpoint divergence/)
+  console.log('caught a false join across a missing sample')
+}else if(process.argv.includes('--timing')){
   const samples=run(0,'measure')
   const median=k=>samples.map(s=>s[k]).sort((a,b)=>a-b)[Math.floor(samples.length/2)]
   console.log({n:samples.length,medianFinalMs:median('plain'),medianSnapshotsMs:median('saving'),medianExtraMs:median('extra'),
     maxSnapshot:Math.max(...samples.map(s=>s.max)),bytes:Math.max(...samples.map(s=>s.length))})
-  assert.ok(median('extra')<250)
+  assert.ok(median('extra')<50)
 }else{
   const pair=(close,fps,rate,cut,sound,total,size=1)=>{
+    const abrupt = close==='exit'||close==='timer'
     const outcomes=[false,true].map(enabled=>{
       const dir=fs.mkdtempSync(path.join(root,'trial-'))
       fs.writeFileSync(path.join(dir,'private-fixture'),'local only')
       const spec=JSON.stringify({close,fps,rate,cut,sound,total,size,enabled})
-      run(close==='early'?71:close==='exit'?72:0,'write',dir,spec)
+      run(close==='early'?71:abrupt?72:0,'write',dir,spec)
       const r=run(0,'read',dir,spec)
-      assert.equal(r.receipts,Number(close==='exit'?enabled:close!=='early'),spec)
+      assert.equal(r.receipts,Number(abrupt?enabled:close!=='early'),spec)
       return r
     })
-    if(close==='exit')for(const k of ['duplicates','seconds'])assert.ok(outcomes[0][k]>outcomes[1][k])
+    if(abrupt)for(const k of ['duplicates','seconds'])assert.ok(outcomes[0][k]>outcomes[1][k])
     return outcomes
   }
-  if(process.argv.includes('--confirm')){
+  if(process.argv.includes('--timer')){
+    console.log('ordinary automatic save',pair('timer',25,48000,8,10,15))
+  }else if(process.argv.includes('--confirm')){
     const pairs=[]
     for(const fps of [24,30,60])for(const rate of [44100,48000])for(const cut of [7,39,83])
       pairs.push(pair('exit',fps,rate,cut,cut+(pairs.length%2?2:-2),90))

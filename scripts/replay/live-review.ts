@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import fs from 'node:fs'
 import { performance } from 'node:perf_hooks'
-import { AgentSession } from '../../src/main/session'
+import { AgentSession, SAVE_GAP_MS } from '../../src/main/session'
 import { CodexRuntime } from '../../src/main/providers/codex'
 import { NativeTimeline, clipIdentity } from '../../src/main/providers/video-timeline'
 import { restartWindows, reviewProgress } from '../../src/shared/review-progress'
@@ -11,7 +11,7 @@ import type { Account, Chat, Item } from '../../src/shared/types'
 import type { RuntimeOptions } from '../../src/main/providers/types'
 
 type Span = [number,number]
-type Test = { fps:number; rate:number; cut:number; sound:number; total:number; enabled:boolean; close:'exit'|'complete'|'stop'|'early'; size:number }
+type Test = { fps:number; rate:number; cut:number; sound:number; total:number; enabled:boolean; close:'exit'|'complete'|'stop'|'early'|'timer'; size:number }
 type Part = { type: string; text?: string; data?:string }
 const [mode, dir, test] = process.argv.slice(2)
 const now = ()=>performance.now()
@@ -35,7 +35,7 @@ async function measure() {
       assert.ok(found && !found.stop)
       if(saving && (p+1)%10===0) {
         const at=now()
-        const saved=JSON.stringify(t.progress('closed'))
+        const saved=JSON.stringify(t.liveSnapshot())
         times.push(now()-at)
         size=Math.max(size,saved.length)
       }
@@ -52,6 +52,66 @@ async function measure() {
     if(pair>=0)rows.push({plain:plain.ms,saving:saving.ms,extra:saving.ms-plain.ms,max:Math.max(...saving.times),length:saving.size})
   }
   console.log(JSON.stringify(rows))
+}
+
+async function compare() {
+  const subjects = 240
+  let checks = 0
+  let seed = 8251307
+  const pick = (bound:number) => {
+    seed = (Math.imul(seed,1664525)+1013904223)>>>0
+    return Math.floor(seed/2**32 * bound)
+  }
+  for (let i=0;i<subjects;i++) {
+    const fps=[24,25,30,60,24000/1001,30000/1001][i%6]
+    const rate=[44100,48000,96000][Math.floor(i/6)%3]
+    const duration=90
+    const facts={duration,fps,frames:Math.ceil(duration*fps),videoEnd:duration,audioEnd:duration,hasAudio:true}
+    const path='equality.mp4'
+    const make=async()=>{
+      const t=new NativeTimeline(async()=>facts)
+      await t.prepare([path],new AbortController().signal)
+      t.metadata({path},[],{source_ref:'r'})
+      assert.equal(t.liveSnapshot(),undefined)
+      return t
+    }
+    const [plain,packed]=[await make(),await make()]
+    const indices=Array.from({length:48},(_,p)=>p)
+    if(i%4===1)indices.reverse()
+    if(i%4===2)for(let k=indices.length-1;k>0;k--){
+      const j=pick(k+1)
+      const temp=indices[k];indices[k]=indices[j];indices[j]=temp
+    }
+    for (const [j,pos] of indices.entries()) {
+      const first=(i%4===3 ? Math.max(0,pos*9-pick(6)) : pos*12)
+      const start=first/fps
+      const end=(first+12)/fps
+      const hole=(pos===2||pick(7)===0)
+      const frames=Array.from({length:12},(_,k)=>Number(((first+k)/fps).toFixed(9)))
+      if (hole) frames.splice(3,1)
+      if (i%4===2&&pick(3)===1)frames.reverse()
+      const soundTimes:Span[]=hole?[[start,start+.02],[start+.02+1/rate,end]]:[[start,end]]
+      const sample = i%5===0 ? 0 : pick(15)
+      const shortened=sample===1||sample===2
+      const record={images:sample===2||sample===3?0:frames.length,sound:sample===2||sample===4?0:soundTimes.length,
+        shortened,partialImages:sample===1||sample===5,pictureTimes:sample===2||sample===3||sample===6?[]:frames,
+        soundTimes:sample===2||sample===4||sample===6?[]:soundTimes}
+      const args={source_ref:'r',fps,start,end,cursor:'seq-'+j}
+      const opt=j%6===3?{next_cursor:'next-'+j}:{}
+      const a=plain.view(args,[],opt,structuredClone(record))
+      const b=packed.view(args,[],opt,structuredClone(record))
+      assert.deepEqual(a,b)
+      assert.ok(!a?.stop)
+      if(pick(3)===0||j===47){
+        const snapshot=packed.liveSnapshot()
+        assert.equal(JSON.stringify(snapshot),JSON.stringify(plain.progress('closed')),'checkpoint divergence at '+[i,j])
+        assert.deepEqual(packed.activity(),plain.activity())
+        checks++
+      }
+    }
+    assert.equal(JSON.stringify(packed.receipt('done')),JSON.stringify(plain.receipt('done')),'receipt divergence at '+i)
+  }
+  console.log(JSON.stringify({subjects,checks}))
 }
 
 function page(start:number,end:number,fps:number):Part[]{
@@ -106,6 +166,12 @@ async function replay() {
         }
         activeUi=agent.state.reviewActivity
         if (close==='early') process.exit(71)
+        if (close==='timer') {
+          // No explicit write, no afterSave call (which itself touches the saver).
+          await delay(SAVE_GAP_MS+1200)
+          assert.ok(fs.existsSync(disk))
+          process.exit(72)
+        }
         // Same acknowledgment used by durable delivery. Ask for an ordinary
         // transcript write now rather than waiting ten real seconds per trial.
         save=new Promise<void>(resolve=>{agent.afterSaved(input,resolve); agent['saver'].now()})
@@ -133,7 +199,7 @@ async function replay() {
     agent.add({id:input,kind:'user',ts:Date.now(),text:'Review the attached test clips.',attachments:files.map(file=>({path:file,name:path.basename(file),kind:'file'}))})
     agent.enqueue({kind:'user',text:'Review the attached test clips.',itemIds:[input],origin:{kind:'human'},nativeVideoFor:account.id,
       nativeTimeline:files,nativeClips:files.map((file,index)=>({path:file,source:{item:input,index,id:clipIdentity(file)!}}))})
-    const until=now()+12000
+    const until=now()+SAVE_GAP_MS+10000
     while(agent.busy && now()<until) await delay(20)
     assert.ok(!agent.busy && save && returned,JSON.stringify(agent.items.slice(-2)))
     assert.ok(!agent.state.reviewActivity)
@@ -179,5 +245,6 @@ async function replay() {
   }
 }
 if(mode==='measure')await measure()
+else if(mode==='compare')await compare()
 else await replay()
 process.exit(0)

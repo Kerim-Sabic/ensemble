@@ -612,7 +612,7 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   reviewCheckpoint() {
-    if (this.timeline?.activity()) return this.timeline.progress('closed')
+    return this.timeline?.liveSnapshot()
   }
 
   async setPermission(level: PermissionLevel): Promise<void> {

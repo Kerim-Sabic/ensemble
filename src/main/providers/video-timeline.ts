@@ -199,6 +199,25 @@ function recordTimes(clip: Clip, record: MediaRecord, start: number, end: number
   }
 }
 
+/** Keep forward runs compact between saves. A media span can be shared between
+ * the timed and upper-bound lists, so never lengthen the tuple itself. Accept
+ * only rounding at nanosecond precision, well below either stream's resolution.
+ * Leave out-of-order spans and actual holes for the normal receipt calculation. */
+function packAdjacent(spans: MediaSpan[]): void {
+  let written = 0
+  for (const pair of spans) {
+    const [a, b] = pair
+    const last = spans[written - 1]
+    if (last && last[0] >= 0 && last[1] > last[0] && Number.isFinite(last[1]) &&
+        a >= last[0] && a <= last[1] + 1e-9 && b > a && Number.isFinite(b)) {
+      if (b > last[1]) spans[written - 1] = [last[0], b]
+    } else {
+      spans[written++] = pair
+    }
+  }
+  spans.length = written
+}
+
 /** One instance per human turn, including its steered messages. Only receipts count, never requested media. */
 export class NativeTimeline {
   constructor(private readonly probe = probeTimeline) {}
@@ -209,6 +228,17 @@ export class NativeTimeline {
   private readonly approved = new Map<string, string>()
   private pages = 0
   private recent?: Clip
+
+  liveSnapshot(): ReviewProgress | undefined {
+    if (!this.recent) return
+    for (const c of this.files.values()) {
+      packAdjacent(c.pictures)
+      packAdjacent(c.audio)
+      packAdjacent(c.timedPictures)
+      packAdjacent(c.timedAudio)
+    }
+    return this.progress('closed')
+  }
 
   activity(): ReviewActivity | undefined {
     const c = this.recent
