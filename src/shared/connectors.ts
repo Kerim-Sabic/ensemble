@@ -134,7 +134,7 @@ export interface CatalogEntry {
   blurb: string
   /** A word for the tile. */
   /** Native read-only integrations keep credentials inside Ensemble. */
-  access?: 'google' | 'browser' | 'read'
+  access?: 'google' | 'browser' | 'read' | 'review'
   group: 'Code' | 'Web' | 'Data' | 'Files' | 'Media' | 'Thinking' | 'Social'
   /** What it needs on this computer to run. */
   needs?: 'node' | 'uv'
@@ -145,6 +145,7 @@ export interface CatalogEntry {
 }
 
 export const BUILT_INS = {
+  'gemini-review': 'https://generativelanguage.googleapis.com',
   vercel: 'https://api.vercel.com',
   youtube: 'https://www.googleapis.com/youtube/v3',
   'youtube-public': 'https://www.googleapis.com/youtube/v3/',
@@ -176,6 +177,14 @@ export const CATALOG: CatalogEntry[] = [
     ],
     spec: { kind: 'http', url: BUILT_INS.vercel, env: { VERCEL_TOKEN: '{{token}}', VERCEL_TEAM_ID: '{{team}}' } },
     docs: 'https://vercel.com/docs/rest-api',
+  },
+  {
+    id: 'gemini-review', name: 'Gemini media review', slug: 'gemini_review', group: 'Media', access: 'review',
+    blurb: 'Review public YouTube links, direct media links and attached files with sound. Your chat gets timestamped notes. Google API charges may apply.',
+    fields: [{ key: 'key', label: 'Gemini API key', secret: true, link: 'https://aistudio.google.com/apikey',
+      help: 'Separate from a Gemini sign-in. Only media you select for a message goes to Google. Connecting checks model access without starting a review.' }],
+    spec: { kind: 'http', url: BUILT_INS['gemini-review'], env: { GEMINI_API_KEY: '{{key}}' } },
+    docs: 'https://ai.google.dev/gemini-api/docs/video-understanding',
   },
   {
     id: 'youtube', name: 'YouTube', slug: 'youtube', group: 'Media', access: 'google',

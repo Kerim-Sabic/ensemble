@@ -107,6 +107,7 @@ import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
 import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
 import { offlineDirection, youtubeNote } from '@shared/youtube'
+import { prepareReview, reviewError, type PreparedReview } from './gemini-review'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
 import { ListenError, ListenStopped, listenWindow } from './audio'
@@ -378,6 +379,8 @@ export class Hub implements SessionHost {
   private social: SocialBroker
   chats = new Map<string, Chat>()
   private sessions = new Map<string, AgentSession>()
+  private reviewAccess = new WeakMap<Chat, AbortController>()
+  private onlineReviews = new AbortController()
   private tasks = new Map<string, Task[]>()
   private asks = new Map<string, OpenAsk>()
   private chatter = new Map<string, number[]>()
@@ -947,7 +950,11 @@ export class Hub implements SessionHost {
     // Who led each chat that follows the usual lead, before the change.
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
-    if (before.browser && !this.settings.browser) this.hands.cancelVideo()
+    if (before.browser && !this.settings.browser) {
+      this.hands.cancelVideo()
+      this.onlineReviews.abort()
+      this.onlineReviews = new AbortController()
+    }
     if (patch.remote !== undefined && !!patch.remote !== !!before.remote) void this.remote.setOn(!!patch.remote)
     if (ledBy) this.handOver(ledBy)
     // On a team with no Claude account, the new lead gets the lead's role (unless the user wrote one).
@@ -1908,7 +1915,7 @@ export class Hub implements SessionHost {
       maxDepth: this.maxDepth(chat),
       perAgent: this.perAgent(chat, account),
       smart: this.settings.smartModels,
-      connectors: this.connectors.all().filter((c) => c.enabled && !socialService(c.spec) && (!builtIn(c.catalogId) || (c.test?.ok && hasTools && !this.guard.unattended(chat))) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, native: builtIn(c.catalogId), tools: c.test?.ok ? c.test.tools.length : undefined })),
+      connectors: this.connectors.all().filter((c) => c.enabled && c.catalogId !== 'gemini-review' && !socialService(c.spec) && (!builtIn(c.catalogId) || (c.test?.ok && hasTools && !this.guard.unattended(chat))) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, native: builtIn(c.catalogId), tools: c.test?.ok ? c.test.tools.length : undefined })),
       social: hasTools && !this.guard.unattended(chat) ? this.connectors.socialLinks(this.accounts.baseId(account.id)) : [],
       economy: this.settings.smartModels ? this.settings.economy : 'quality',
       project: this.projectOf(chat),
@@ -2517,13 +2524,51 @@ export class Hub implements SessionHost {
    * left, and a refill coming soon).
    */
   /** Ahead of a message that links a YouTube video: the agent can watch it (watch_video), or why it cannot. Empty otherwise. */
-  private videoLinkNote(chat: Chat, text: string): string {
-    return youtubeNote(text, { canWatch: this.hands.canWatch && !this.guard.unattended(chat), offline: !!chat.videoOffline || localSourcesOnly(text) }) || ''
+  private videoLinkNote(chat: Chat, text: string, review?: PreparedReview): string {
+    const requested = review?.sources.flatMap(s => s.kind === 'youtube' && s.uri ? [s.uri] : [])
+    return youtubeNote(text, { canWatch: this.hands.canWatch && !this.guard.unattended(chat), offline: !!chat.videoOffline || localSourcesOnly(text), requested }) || ''
+  }
+
+  /** Only an explicit selection in the message box may start a billable API request. */
+  private mediaFor(session: AgentSession, req: SendRequest, blocked: boolean): { review?: PreparedReview; refused?: string } {
+    const approval = req.geminiReview
+    if (!approval) return {}
+    const { chat, account } = session
+    const base = this.accounts.baseId(account.id)
+    const model = account.model
+    const allowed = () => {
+      const a = this.accounts.get(account.id)
+      return !!a?.enabled && !a.spawned?.gone && a.model === model && base === this.accounts.baseId(a.id) &&
+        this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) &&
+        !this.guard.unattended(chat) && !chat.videoOffline && !chat.recovery && !chat.watchId && !chat.shared
+    }
+    if (blocked || approval.accountId !== account.id || !allowed() || req.fromControl || req.goal || req.loop ||
+        /^\s*[/@]/.test(req.text) || localVideoOnly(req.text)) {
+      return { refused: 'No Gemini review. Use a new online message on the account you approved.' }
+    }
+    const access = this.connectors.mediaReviewAccess(approval.connectorId, base)
+    if (!access) return { refused: 'Gemini media review is unavailable. Check the connection and account access in Connectors.' }
+    const controller = this.reviewAccess.get(chat) || new AbortController()
+    this.reviewAccess.set(chat, controller)
+    try {
+      const links = approval.sources.some(key => !key.startsWith('file:'))
+      if (links && !this.settings.browser) return { refused: 'Turn on the built-in browser to review links.' }
+      const signal = links ? AbortSignal.any([controller.signal, this.onlineReviews.signal]) : controller.signal
+      const review = prepareReview({ approval, files: req.attachments || [], text: req.text, access, signal,
+        allowed: () => allowed() && !session.refusesWork && !session.offlineTurn && (!links || this.settings.browser) })
+      return { review }
+    } catch (err) {
+      return { refused: reviewError(err) }
+    }
   }
 
   /** Only a person's explicit direction changes this. A pasted link or tool output cannot reopen access. */
   private videoAccess(chat: Chat, text: string): Item | undefined {
     const direction = offlineDirection(text)
+    if (direction === 'offline' || localVideoOnly(text)) {
+      this.reviewAccess.get(chat)?.abort()
+      this.reviewAccess.delete(chat)
+    }
     if (!direction) return
     const offline = direction === 'offline'
     if (!!chat.videoOffline === offline) return
@@ -2661,11 +2706,11 @@ export class Hub implements SessionHost {
     for (const p of queued) {
       for (const id of p.itemIds) old?.patch(id, { queued: false })
       if (old && p.kind === 'user') this.carryAsked(old, target, p.itemIds)
-      const warning = p.audio || p.nativeVideoFor
+      const warning = p.audio || p.nativeVideoFor || p.mediaReview
         ? 'The previous account’s approval for sound or video ended when the lead changed. Attach the files again to approve a review on this account.'
         : ''
       if (warning) target.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: warning })
-      target.enqueue({ ...p, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeVideoNote: undefined,
+      target.enqueue({ ...p, mediaReview: undefined, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeVideoNote: undefined,
         text: this.catchUp(chat, to) + (warning ? 'No media was approved for this account. Keep the files local.\n\n' : '') + p.text,
         itemIds: [], run: undefined })
     }
@@ -2872,6 +2917,10 @@ ${task.brief}`.slice(0, 3000)
    * click) goes the usual way through send().
    */
   steer(req: SendRequest): 'steered' | 'sent' {
+    if (req.geminiReview) {
+      this.send(req)
+      return 'sent'
+    }
     const chat = this.need(req.chatId)
     const account = this.accounts.get(req.to)
     const text = req.text.trim()
@@ -2960,6 +3009,7 @@ ${task.brief}`.slice(0, 3000)
     if (account.spawned?.gone) throw new Error(`${account.name} was sent home and no longer takes messages.`)
     if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
     // An approval for native review holds for the account it was given on, while that account can use it.
+    if (p.mediaExpired) return 'edit'
     if (p.nativeVideoFor && (p.nativeVideoFor !== account.id || this.accounts.limitedUntil(account.id) || status?.state !== 'ready')) return 'edit'
     if (p.soundExpired || (p.audio && (!this.allowsSound(session, p.audio) || p.run?.model !== p.audio.model))) return 'edit'
     const model = p.run?.model || undefined
@@ -3116,9 +3166,11 @@ ${task.brief}`.slice(0, 3000)
     }
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, attachments, text) : undefined
     const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
-    const heard = this.hearing(chat, account, attachments, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
-    const reviewNote = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel)
-    let body = (reviewModel ? '' : reviewNote) + heard.note + (channel || control ? '' : this.videoLinkNote(chat, text)) + text + files
+    const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
+    const chatFiles = media.review ? attachments.filter(f => !media.review!.sources.some(s => s.path === f.path)) : attachments
+    const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
+    const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel)
+    let body = (reviewModel ? '' : reviewNote) + heard.note + (channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -3138,6 +3190,10 @@ ${task.brief}`.slice(0, 3000)
     const refused = !reviewModel && attachments.some(f => f.nativeVideoFor) ? this.reviewRefused(chat, account, attachments, text, { control, goal: !!goalIn }) : ''
     if (refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: refused })
     if (heard.refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: heard.refused })
+    if (media.refused) {
+      session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: media.refused })
+      body = 'Gemini review unavailable. No media was sent to Gemini. Do not retry or upload to another service.\n\n' + body
+    }
     // Ultra and Go crazy raise the chat's agent cap for as long as the lead works that way.
     // A quick question in the middle of a run does not cut the room its agents have.
     if (toLead) {
@@ -3152,7 +3208,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
     const fit = toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
-    const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy
+    const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
     // Start small and stay there across adjacent coding turns. Once the full
@@ -3223,7 +3279,7 @@ ${task.brief}`.slice(0, 3000)
       this.settings.smartModels && this.settings.economy !== 'saver'
     const model = tune ? this.choices(account).find(m => account.model ? m.value === account.model : m.isDefault) : undefined
     const plan = standalone ? jsonPlan(text, model) : undefined
-    const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut &&
+    const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut && !media.review &&
       !attachments.length && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
       account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
       path.resolve(chat.cwd) !== path.resolve(os.homedir()) && projectRequest(fit, text) ? chat.cwd : undefined
@@ -3234,6 +3290,7 @@ ${task.brief}`.slice(0, 3000)
       nativeVideoFor: reviewModel ? account.id : undefined,
       nativeVideoNote: reviewModel ? reviewNote : undefined,
       nativeTimeline: reviewModel ? timelinePaths(attachments, text, account.id) : undefined,
+      mediaReview: media.review,
       audio: heard.audio,
       offline: !control && localSourcesOnly(text) || undefined,
       run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' }
@@ -5245,12 +5302,14 @@ ${task.brief}`.slice(0, 3000)
   connectorSave(input: ConnectorInput): ConnectorView {
     const before = this.connectorScope(input.id)
     const c = this.connectors.put(input)
+    if (c.catalogId === 'gemini-review') this.emit({ type: 'connectors' })
     this.retool(before, c.enabled ? c.accounts : [])
     return this.connectors.views().find((v) => v.id === c.id) as ConnectorView
   }
 
   async connectorTest(id: string): Promise<ConnectorTest> {
     const result = await this.connectors.test(id)
+    if (this.connectors.all().some(c => c.id === id && c.catalogId === 'gemini-review')) this.emit({ type: 'connectors' })
     if (this.connectors.all().some(c => c.id === id && builtIn(c.catalogId))) this.retool(this.connectorScope(id))
     return result
   }
@@ -5258,6 +5317,7 @@ ${task.brief}`.slice(0, 3000)
   connectorRemove(id: string): void {
     const before = this.connectorScope(id)
     this.connectors.remove(id)
+    this.emit({ type: 'connectors' })
     this.retool(before)
   }
 

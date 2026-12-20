@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
 import { videoToolInput, videoToolKind, videoToolOutput } from '@shared/astra'
 import type { SoundApproval } from '@shared/media'
+import { reviewError, reviewFailure, type PreparedReview } from './gemini-review'
 import { readJson, Saver, uid } from './util'
 import { cannotRestore, RestoreGuard } from './restore'
 import { readProject, type ReadProject } from './project-context'
@@ -16,6 +17,9 @@ import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput 
 
 /** A turn waiting to run (or running). */
 export interface Pending {
+  /** One approved pass before this chat receives the message. Never persisted, steered or retried. */
+  mediaReview?: PreparedReview
+  mediaExpired?: boolean
   /** In-memory consent, tied to one message and its intended account. */
   nativeVideoFor?: string
   nativeTimeline?: string[]
@@ -556,6 +560,14 @@ export class AgentSession implements RuntimeHost {
     this.setState({ phase: 'starting', activity: 'Starting', turnStartedAt: Date.now(), runId: uid('run'),
       error: undefined, suggestion: undefined, steps: 0 })
     this.host.onTurnStart(this, next)
+    if (next.mediaReview) {
+      const review = next.mediaReview
+      next.mediaReview = undefined
+      this.preparing = next
+      this.setState({ phase: 'tool', activity: 'Reviewing media with Gemini' })
+      void this.prepareMedia(next, review)
+      return
+    }
     const project = next.project
     if (project && next.kind === 'user' && !this.jsonOnly && !this.direct) {
       if (project.root !== this.chat.cwd) return this.folderChanged()
@@ -571,6 +583,20 @@ export class AgentSession implements RuntimeHost {
     this.dispatch(next)
   }
 
+  private async prepareMedia(next: Pending, review: PreparedReview): Promise<void> {
+    const signal = this.turnSignal
+    const result = next.kind === 'user' && next.origin.kind === 'human' && !next.offline &&
+      review.accountId === this.account.id && !this.chat.videoOffline && !this.refusesWork
+      ? await review.run(signal).catch(error => reviewFailure(reviewError(error)))
+      : reviewFailure('Gemini media approval expired. Select the media again for a new review.')
+    if (signal.aborted || this.ended || this.preparing !== next || this.current !== next) return
+    this.preparing = null
+    this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: result.ok ? 'info' : 'warn', text: result.notice })
+    this.setState({ phase: 'starting', activity: 'Starting' })
+    // Do not put outside text into the persistent user row, a retry, a handover or a cached project hint.
+    this.dispatch(next, '', result.note)
+  }
+
   private folderChanged(): void {
     this.add({
       id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn',
@@ -579,7 +605,7 @@ export class AgentSession implements RuntimeHost {
     this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
   }
 
-  private dispatch(next: Pending, hint = ''): void {
+  private dispatch(next: Pending, hint = '', media = ''): void {
     try {
       // A new task on another model starts a fresh conversation with a short handover, rather than
       // the whole history being read again, uncached, by the new model (hub freshStart).
@@ -615,7 +641,7 @@ export class AgentSession implements RuntimeHost {
         this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'Sound stayed local. The original account or model is unavailable. Attach the sound again to approve a new review.' })
       }
       const said = (typeof handover === 'string' && handover ? handover + '\n\n' : '') +
-        (video ? next.nativeVideoNote || '' : '') + (sound?.note || '') + next.text
+        (video ? next.nativeVideoNote || '' : '') + (sound?.note || '') + media + next.text
       this.runtime.send({ text: context ? `${said}\n\n${context}` : said, images: next.images, origin: next.origin,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
@@ -733,7 +759,7 @@ export class AgentSession implements RuntimeHost {
    */
   steerWaiting(itemId: string): boolean {
     const found = this.waitingFor(itemId)
-    if (!found || !this.canSteer) return false
+    if (!found || !this.canSteer || found.pending.mediaReview || found.pending.mediaExpired) return false
     const p = found.pending
     if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined)) return false
     this.unwait(p, found.parked)
@@ -752,7 +778,7 @@ export class AgentSession implements RuntimeHost {
    */
   async runWaitingNext(itemId: string): Promise<boolean> {
     const found = this.waitingFor(itemId)
-    if (!found || this.ended || found.pending.soundExpired) return false
+    if (!found || this.ended || found.pending.soundExpired || found.pending.mediaExpired) return false
     const p = found.pending
     this.unwait(p, found.parked)
     this.queue.unshift(p)
@@ -848,6 +874,10 @@ export class AgentSession implements RuntimeHost {
         continue
       }
       if (p.kind === 'user') {
+        if (p.mediaReview) {
+          p.mediaReview = undefined
+          p.mediaExpired = true
+        }
         if (p.audio) {
           p.audio = undefined
           p.soundExpired = true

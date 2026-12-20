@@ -281,8 +281,8 @@ export function offlineDirection(text: string): 'offline' | 'online' | null {
 }
 
 /** Give the agent the available way to inspect a link, or the reason to leave it closed. */
-export function youtubeNote(text: string, o: { canWatch: boolean; offline: boolean }): string | null {
-  const links = youtubeLinks(text)
+export function youtubeNote(text: string, o: { canWatch: boolean; offline: boolean; requested?: string[] }): string | null {
+  const links = youtubeLinks(text).filter(link => !o.requested?.includes(link.watch))
   if (!links.length) return null
   const named = links.slice(0, 3).map((l) => `${l.watch}${l.start ? ` (from ${clock(l.start)})` : ''}`).join(', ')
   const lines = ['<video-link>']
@@ -291,7 +291,7 @@ export function youtubeNote(text: string, o: { canWatch: boolean; offline: boole
   else
     lines.push(
       `The message links a YouTube video (${named}). The watch_video tool samples timestamped pictures in a separate signed-out browser and reads captions when available. Never call this native video review, continuous playback or listening.`,
-      'If the user requires native review, use an approved attached clip for that purpose. A YouTube URL cannot be a video_view source. If only a link is available, explain the limit and ask for an MP4 or WebM with Native review enabled on a supported model. Do not substitute samples without permission or download the video. Full timeline + sound returns timed sections and cannot guarantee uninterrupted playback.',
+      'If the user requires native review, use an approved attached clip for that purpose. A YouTube URL cannot be a video_view source. For a public link, the person can choose Gemini media review in the message box (separate API key, charges may apply), or attach an MP4 or WebM with Native review enabled on a supported model. Do not substitute samples without permission or download the video. Full timeline + sound returns timed sections and cannot guarantee uninterrupted playback.',
       'When sampling is appropriate, start with an overview (no times), then look closer at relevant moments with from and to. Cite timestamps. Do not say you cannot watch it before trying. If watching fails, say what failed and what you missed. Never infer voices, music or sound from captions. For sound, ask for an approved audio or video file.',
       'In functions.exec pass every returned image block to image(block) in order. Do not claim to have seen pictures unless you received them.',
       'If the user only wants the link discussed (its channel, statistics, where to post it), you need not watch it.',

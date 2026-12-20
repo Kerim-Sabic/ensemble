@@ -1164,6 +1164,8 @@ export type HubEvent =
   | { type: 'summon'; fresh?: boolean }
 
 export interface SendRequest {
+  /** One optional, user-approved Google media request. Never part of the saved message. */
+  geminiReview?: import('./gemini-review').GeminiReview
   chatId: string
   to: string
   text: string

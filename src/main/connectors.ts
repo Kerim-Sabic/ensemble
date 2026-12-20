@@ -3,6 +3,7 @@ import { BUILT_INS, builtIn, CATALOG, secretKeys, type BuiltIn } from '@shared/c
 import { googleClient, googleGrant, GoogleGrantExpired } from './google-youtube'
 import { timeLeft } from './connector-auth'
 import { youtubeTools, testYoutube } from './youtube70'
+import { testGeminiReview, type GeminiAccess } from './gemini-review'
 import { vercelTools, testVercel } from './vercel70'
 import type { TeamTool } from './providers/types'
 import os from 'node:os'
@@ -147,6 +148,7 @@ export class ConnectorStore {
    * Token rotation binds separately to the exact sealed credentials and endpoint.
    */
   private revs = new Map<string, number>()
+  private mediaGrants = new Map<string, AbortController>()
   /** Tests under way, by connector and revision: a second request for the same one shares it. */
   private running = new Map<string, Promise<ConnectorTest>>()
   private renewing = new Map<string, { sealed: string; task: Promise<boolean> }>()
@@ -170,6 +172,8 @@ export class ConnectorStore {
   }
   private bump(id: string): void {
     this.revs.set(id, this.rev(id) + 1)
+    this.mediaGrants.get(id)?.abort()
+    this.mediaGrants.delete(id)
   }
   /** Still the same connector, unchanged since `rev`. */
   private current(id: string, rev: number): Connector | undefined {
@@ -382,6 +386,10 @@ export class ConnectorStore {
     const c = rev === undefined ? this.list.find((x) => x.id === id) : this.current(id, rev)
     if (!c) return
     c.test = test
+    if (c.catalogId === 'gemini-review' && !test.ok) {
+      this.mediaGrants.get(id)?.abort()
+      this.mediaGrants.delete(id)
+    }
     this.persist()
   }
 
@@ -491,7 +499,31 @@ export class ConnectorStore {
   }
 
   private builtInTools(c: Connector, service: BuiltIn, get: () => Promise<Record<string,string>>): TeamTool[] {
+    // Only a selection in the message box can start a billable media request.
+    if (service === 'gemini-review') return []
     return service === 'vercel' ? vercelTools(c.slug, get) : youtubeTools(c.slug, get)
+  }
+
+  /** Bind the queued request to one tested connector. Never give the agent a key or a callable service. */
+  mediaReviewAccess(id: string, accountId: string): GeminiAccess | undefined {
+    if (this.demo) return
+    const rev = this.rev(id)
+    const allowed = () => {
+      const c = this.current(id, rev)
+      return c && c.catalogId === 'gemini-review' && c.spec.kind === 'http' &&
+        c.spec.url === BUILT_INS['gemini-review'] && c.enabled && c.test?.ok &&
+        (c.accounts === 'all' || c.accounts.includes(accountId)) ? c : undefined
+    }
+    if (!allowed()) return
+    const grants = this.mediaGrants.get(id) ?? new AbortController()
+    this.mediaGrants.set(id, grants)
+    return {
+      signal: grants.signal,
+      key: () => {
+        const c = allowed()
+        return c && !grants.signal.aborted ? this.open(c).env?.GEMINI_API_KEY : undefined
+      },
+    }
   }
 
   private async credentials(c: Connector, service: BuiltIn): Promise<Record<string,string>> {
@@ -558,6 +590,7 @@ export class ConnectorStore {
         const credentials = await this.credentials(c, c.catalogId)
         let channel: string | undefined
         if (c.catalogId === 'vercel') await testVercel(credentials)
+        else if (c.catalogId === 'gemini-review') await testGeminiReview(credentials.GEMINI_API_KEY)
         else channel = await testYoutube(credentials)
         return done({ ok: true, tools, channel, at: Date.now() })
       } catch (error) {
