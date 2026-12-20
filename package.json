@@ -14,6 +14,7 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
+    "proof:acceptance": "node scripts/replay/acceptance-check.mjs",
     "proof:recovery": "node scripts/replay/recovery-check.mjs",
     "proof:waves": "rolldown scripts/replay/waves.ts --platform node --format esm --file out/test/waves.mjs && node out/test/waves.mjs test && python -B scripts/replay/lab8/waves.py test",
     "proof:checkpoints": "node scripts/replay/live-review-check.mjs",
