@@ -4,6 +4,7 @@ import { ArrowUpRight, Check, ChevronUp, CircleAlert, CircleDashed, CornerDownRi
 import type { Item, Task } from '@shared/types'
 import { evidenceStamp, type CheckRun } from '@shared/trace'
 import { workState, type Gap, type Move, type Target, type WorkState } from '@shared/work'
+import { useShallow } from 'zustand/react/shallow'
 import { agentKey, isBusy, leadOf, useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { EvidenceDetail, useEvidence } from '../evidence/Evidence'
@@ -18,15 +19,22 @@ import './work-bar.css'
 
 const NO_ITEMS: Item[] = []
 const NO_TASKS: Task[] = []
+const NO_LISTS: Item[][] = []
 
 /** Hidden until the job changes: per chat, the request and what is open, in this window's storage. */
 const hiddenKey = (chatId: string): string => `ensemble.work.hidden.${chatId}`
 const signature = (w: WorkState): string => `${w.request?.itemId}|${w.gaps.map((g) => g.kind + g.text).join(',')}`
 
-function useWorkState(chatId: string): { state: WorkState; leadId?: string } {
+function useWorkState(chatId: string): WorkState {
   const lead = useStore((s) => leadOf(s, chatId))
   const leadId = lead?.id
   const items = useStore((s) => (leadId ? s.items[agentKey(chatId, leadId)] : undefined) ?? NO_ITEMS)
+  // The chat's other transcripts (this chat's only): a lead that took over finds the job in the one before.
+  const otherIds = useStore((s) => {
+    const prefix = agentKey(chatId, '')
+    return Object.keys(s.items).filter((k) => k.startsWith(prefix) && k !== agentKey(chatId, leadId || '')).map((k) => k.slice(prefix.length)).sort().join('|')
+  })
+  const otherLists = useStore(useShallow((s) => (otherIds ? otherIds.split('|').map((id) => s.items[agentKey(chatId, id)] ?? NO_ITEMS) : NO_LISTS)))
   const tasks = useStore((s) => s.tasks[chatId] ?? NO_TASKS)
   const chat = useStore((s) => s.chats.find((c) => c.id === chatId))
   const members = useStore((s) => s.members)
@@ -44,15 +52,18 @@ function useWorkState(chatId: string): { state: WorkState; leadId?: string } {
       const [accountId, phase] = x.split(':')
       return { accountId, phase: phase === 'busy' ? ('thinking' as const) : (phase as 'idle') }
     })
-    return { cwd: chat?.cwd, names, leadId, lead: items, tasks, agents, goal: chat?.goal, recovery: chat?.recovery, busy }
-  }, [chat?.cwd, chat?.goal, chat?.recovery, members, leadId, items, tasks, agentSig, busy])
+    const others = otherIds ? otherIds.split('|').map((accountId, i) => ({ accountId, items: otherLists[i] ?? NO_ITEMS })) : []
+    return { cwd: chat?.cwd, names, leadId, lead: items, others, tasks, agents, goal: chat?.goal, recovery: chat?.recovery, busy }
+  }, [chat?.cwd, chat?.goal, chat?.recovery, members, leadId, items, otherIds, otherLists, tasks, agentSig, busy])
   // First what was asked (no evidence needed), then the record since then.
   const first = useMemo(() => (busy ? null : workState({ ...base, evidence: null })), [base, busy])
   const from = first?.request?.ts
-  const stamp = evidenceStamp({ goal: chat?.goal, tasks, records: items.length })
-  const ev = useEvidence(chatId, from ? { kind: 'since', from } : null, !!from && !busy, stamp)
+  const stamp = evidenceStamp({ goal: chat?.goal, tasks, records: items.length + otherLists.reduce((n, l) => n + l.length, 0) })
+  const read = useEvidence(chatId, from ? { kind: 'since', from } : null, !!from && !busy, stamp)
+  // A read that comes back for an earlier request (the job changed meanwhile) is not this job's record.
+  const ev = read && read.from === from ? read : null
   const state = useMemo(() => (busy || !first?.request ? workState({ ...base, evidence: null }) : workState({ ...base, evidence: ev })), [base, busy, first, ev])
-  return { state, leadId }
+  return state
 }
 
 const GAP_ICON: Record<Gap['kind'], { icon: typeof Check; tone: string }> = {
@@ -69,6 +80,7 @@ const GAP_ICON: Record<Gap['kind'], { icon: typeof Check; tone: string }> = {
   untested: { icon: ShieldQuestion, tone: 'text-warn' },
   uncertain: { icon: ShieldQuestion, tone: 'text-ink-3' },
   partial: { icon: CircleDashed, tone: 'text-ink-3' },
+  'review-raised': { icon: UserCheck, tone: 'text-warn' },
 }
 
 const CHECK_MARK: Record<CheckRun['state'], { label: string; tone: string }> = {
@@ -86,7 +98,7 @@ function Heading({ children }: { children: React.ReactNode }) {
 }
 
 /** The panel's contents. */
-function WorkDetail({ chatId, leadId, state, close }: { chatId: string; leadId?: string; state: WorkState; close(): void }) {
+function WorkDetail({ chatId, state, close }: { chatId: string; state: WorkState; close(): void }) {
   const setModal = useStore((s) => s.setModal)
   const [evidenceOpen, setEvidenceOpen] = useState(false)
   const ev = useEvidence(chatId, state.request ? { kind: 'since', from: state.request.ts } : null, evidenceOpen)
@@ -106,6 +118,7 @@ function WorkDetail({ chatId, leadId, state, close }: { chatId: string; leadId?:
     close()
   }
   const shownFiles = state.changed.slice(0, 6)
+  const owner = state.owner
   return (
     <div className="work-detail">
       <div className="flex items-start gap-2 px-4 pt-3.5 pb-2">
@@ -122,7 +135,7 @@ function WorkDetail({ chatId, leadId, state, close }: { chatId: string; leadId?:
       {state.request && (
         <section className="px-4 pb-2" aria-label="Your request">
           <Heading>You asked</Heading>
-          <button className="work-quote" onClick={() => leadId && go({ kind: 'item', accountId: leadId, itemId: state.request!.itemId })} title="Show it in the chat">
+          <button className="work-quote" onClick={() => owner && go({ kind: 'item', accountId: owner, itemId: state.request!.itemId })} title="Show it in the chat">
             <MessageSquareQuote aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ink-3" />
             <span className="line-clamp-3">{state.request.text}</span>
           </button>
@@ -130,15 +143,17 @@ function WorkDetail({ chatId, leadId, state, close }: { chatId: string; leadId?:
             <ul className="mt-1 space-y-0.5">
               {state.since.slice(-3).map((x) => (
                 <li key={x.itemId}>
-                  <button className="work-row" onClick={() => leadId && go({ kind: 'item', accountId: leadId, itemId: x.itemId })}>
+                  <button className="work-row" onClick={() => owner && go({ kind: 'item', accountId: owner, itemId: x.itemId })}>
                     <CornerDownRight aria-hidden className="size-3 shrink-0 text-ink-4" />
-                    <span className="shrink-0 text-ink-3">{x.how === 'steered' ? 'Added while working' : x.how === 'continue' ? 'Continue' : 'Follow-up'}</span>
+                    <span className="shrink-0 text-ink-3">{x.how === 'steered' ? 'Added while working' : x.how === 'continue' ? 'Continue' : x.how === 'answer' ? 'Your answer' : 'Follow-up'}</span>
                     <span className="min-w-0 truncate text-ink-2">{x.text}</span>
                   </button>
                 </li>
               ))}
             </ul>
           )}
+          {state.readOnly && <p className="mt-1 px-1.5 text-[11.5px] text-ink-3">You asked for this to only look, without changing files. The moves below keep to that.</p>}
+          {state.laterRequest && <p className="mt-1 px-1.5 text-[11.5px] text-ink-3">You asked something else since. A move below carries this work on; “continue” alone does not.</p>}
         </section>
       )}
 
@@ -241,14 +256,14 @@ function WorkDetail({ chatId, leadId, state, close }: { chatId: string; leadId?:
           <p className="mt-1.5 text-[11px] text-ink-4">A move fills the message box with the record of this work attached. Nothing is sent until you press Send.</p>
         </section>
       )}
-      {state.partial && <p className="px-4 pb-3 text-[11px] text-ink-4">Older steps were trimmed from the record, so it may not show everything that was done.</p>}
+      {state.partial && <p className="px-4 pb-3 text-[11px] text-ink-4">The record does not reach back to your request, so it may not show everything that was done.</p>}
     </div>
   )
 }
 
 /** The line above the message box, and its panel. Nothing at all while there is nothing to say. */
 export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
-  const { state, leadId } = useWorkState(chatId)
+  const state = useWorkState(chatId)
   const [open, setOpen] = useState(false)
   const [hidden, setHidden] = useState(() => {
     try {
@@ -285,7 +300,7 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
         <Popover.Portal>
           <Popover.Content aria-label="Work in this chat" side="top" align="start" sideOffset={6} collisionPadding={14}
             className="work-panel no-drag z-[70] w-[460px] max-w-[92vw] overflow-y-auto rounded-[16px] bg-raised text-[12.5px] text-ink shadow-pop outline-none">
-            <WorkDetail chatId={chatId} leadId={leadId} state={state} close={() => setOpen(false)} />
+            <WorkDetail chatId={chatId} state={state} close={() => setOpen(false)} />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

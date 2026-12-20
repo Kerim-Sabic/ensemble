@@ -536,8 +536,9 @@ interface ItemBase {
 
 export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
-   * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself. */
-  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; unsent?: boolean; work?: boolean })
+   * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
+   * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; unsent?: boolean; work?: boolean; control?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
