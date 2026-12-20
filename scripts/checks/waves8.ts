@@ -126,8 +126,8 @@ async function integration(c:Parameters<Checks>[0]) {
       return process
     }
     const work = ()=>turns.filter(r=>r.o.account.spawned?.parallel)
-    const start = () => {
-      const ch=h.createChat({cwd:root,title:'Local parallel project'})
+    const start = (cwd=root) => {
+      const ch=h.createChat({cwd,title:'Local parallel project'})
       ch.leadId=lead.id
       h.setChatWorktrees(ch.id,true)
       h.send({chatId:ch.id,to:lead.id,text:'Make independent changes to the date and budget code and test both.'})
@@ -423,6 +423,68 @@ async function integration(c:Parameters<Checks>[0]) {
     const post=await inspectParallel(manual)
     c.check('A late ignored output prevents overwriting an existing local file',!post.stamp && fs.readFileSync(path.join(root,'holiday.txt'),'utf8').trim()==='private calculation')
 
+    // Fresh sibling project and a different order of decisions after the first repair.
+    const other=path.join(dataDir,'yearly')
+    fs.mkdirSync(path.join(other,'core','Zone'),{recursive:true})
+    git(other,'init','-qb','yearly')
+    git(other,'config','--local','core.autocrlf','false')
+    put(other,'core/Zone/tax.md','rates')
+    put(other,'core/Zone/hours.md','local')
+    commit(other)
+    const tryAgain=start(other)
+    const neighbors={requestKey:'other-year',jobs:[
+      {...f,id:'day',reads:['core/Zone/hours.md'],writes:['core/Zone/day.md']},
+      {...m,id:'vat',reads:['core/Zone/tax.md'],writes:['core/Zone/vat.md']},
+    ]}
+    const skipped={...neighbors,jobs:[neighbors.jobs[0],{...neighbors.jobs[1],writes:['core/zone/vat.md']}]}
+    const attempt=begin(tryAgain,skipped)
+    const got=await Promise.race([attempt.then(t=>t),c.until('wrong case',()=>!!pending(tryAgain),7000).then(()=>null)])
+    if (!got && pending(tryAgain)) h.respondParallel(pending(tryAgain)!.requestId,0)
+    await attempt
+    c.check('A case change halfway through an output directory cannot be proposed',!!got && !pending(tryAgain),got || 'A review was offered')
+    const secondPair=begin(tryAgain,neighbors)
+    h.respondParallel((await waitPlan(tryAgain,secondPair)).requestId,2)
+    const sent=await secondPair
+    const last=h.tasksOf(tryAgain.id)
+    if(last.length!==2)throw Error(sent)
+    const unfinished=last[0]
+    const completed=last[1]
+    const latest=(t:Task)=>work().filter(u=>u.o.account.id===t.to).at(-1)!
+    const done=(t:Task)=>latest(t).o.host.emit({type:'turn-end',status:'done',resultText:'Test work available for inspection.',durationMs:1})
+    const directory=completed.worktree!.path
+    put(directory,'core/Zone/vat.md','first')
+    commit(directory)
+    done(completed)
+    await c.until('finished sibling',()=>completed.status==='done')
+    const startedBefore=work().length
+    const previous=await h.worktreeReview(tryAgain.id,completed.id)
+    const change=await h.worktreeChanges(tryAgain.id,completed.id,'Check zero-rated goods too.')
+    await c.until('changes dispatched',()=>work().length>startedBefore)
+    c.check('Approved rework keeps its checkout and exact owner',change.ok && work().length===startedBefore+1 &&
+      latest(completed).o.cwd===directory && latest(completed).input.text.includes('zero-rated') && completed.handoff?.attempt===2,change.error)
+    c.check('No second assignment or close during rework',!(await h.worktreeChanges(tryAgain.id,completed.id,'Again')).ok &&
+      !(await h.worktreeDiscard(tryAgain.id,completed.id)).ok && !(await h.worktreeMerge(tryAgain.id,completed.id,previous?.parallel?.stamp)).ok)
+    put(directory,'core/Zone/vat.md','second')
+    commit(directory)
+    done(completed)
+    await c.until('changes finished',()=>completed.status==='done')
+    put(other,'core/Zone/vat.md','local text')
+    c.check('Untracked local change blocks a reviewed update',!(await inspectParallel(completed)).stamp)
+    fs.unlinkSync(path.join(other,'core/Zone/vat.md'))
+    const reviewed=await h.worktreeReview(tryAgain.id,completed.id)
+    c.check('Fresh sibling can be reviewed after the collision clears',!!reviewed?.parallel?.stamp,reviewed?.parallel?.reason)
+    const merge=h.worktreeMerge(tryAgain.id,completed.id,reviewed?.parallel?.stamp)
+    const racing=await Promise.all([h.worktreeChanges(tryAgain.id,completed.id,'One more.'),h.worktreeDiscard(tryAgain.id,completed.id),
+      h.worktreeMerge(tryAgain.id,completed.id,reviewed?.parallel?.stamp)])
+    latest(unfinished).o.host.emit({type:'exit',error:'Disconnected during review'})
+    const accepted=await merge
+    c.check('Only the reviewed sibling enters Git when three other actions race it',accepted.ok && racing.every(r=>!r.ok) &&
+      fs.readFileSync(path.join(other,'core/Zone/vat.md'),'utf8').trim()==='second' && !fs.existsSync(path.join(other,'core/Zone/day.md')),accepted.error)
+    await c.until('interrupted sibling',()=>unfinished.status==='interrupted')
+    const keep=await h.worktreeDiscard(tryAgain.id,unfinished.id)
+    c.check('Interrupted sibling can be set aside without losing the merged result',keep.ok &&
+      unfinished.worktree?.state.toString()==='kept' && completed.worktree?.state==='merged' && work().length===startedBefore+1)
+    await h.stop(tryAgain.id)
   } finally { await h.dispose() }
 }
 
