@@ -11,10 +11,11 @@ import type { Chat, Task } from '../../src/shared/types'
 import type { Pending } from '../../src/main/session'
 import { readJson, writeJson } from '../../src/main/util'
 
+const challenge = ['double-report','mixed-stop','disk-index','previous-generation','independent-callers','helper-collision','re-enabled'] as const
 const cases = ['unacknowledged', 'chats', 'old-chat', 'new-helper', 'two-parents', 'stop-barrier',
-  'recovery-index', 'second-attempt', 'dismissed', 'switch-off', 'disk-admit', 'disk-done', 'remote-receipt', 'receipt-flushed'] as const
+  'recovery-index', 'second-attempt', 'dismissed', 'switch-off', 'disk-admit', 'disk-done', 'remote-receipt', 'receipt-flushed', ...challenge] as const
 type Scenario = typeof cases[number]
-type Stage = 'seed' | 'mid-recovery' | 'new-attempt' | 'dismiss' | 'read' | 'retry' | 'receiver'
+type Stage = 'seed' | 'mid-recovery' | 'mid-report' | 'new-attempt' | 'dismiss' | 'read' | 'retry' | 'receiver'
 const marker = 'OBSERVE '
 const temp = path.resolve(process.env.ENSEMBLE_CRASH_ROOT ?? os.tmpdir())
 const asJson = (x: unknown) => fs.writeSync(1, '\n' + marker + JSON.stringify(x) + '\n')
@@ -37,6 +38,7 @@ const completed = { type: 'turn-end', status: 'done', resultText: 'All synthetic
 const spec = (to: string, key = 'first', after: string[] = []) => ({
   to, title:'Count '+key, brief: 'Count the cells of the synthetic checkerboard ' + key + '.', worktree:false, requestKey:key, after,
 })
+const agentSpec = { name:'Analyst',role:'Count cells',title:'Count',brief:'Count the synthetic checkerboard cells.', requestKey:'counter.1' }
 const taskFile = (dir:string,id:string) => path.join(dir,'chats',id,'tasks.json')
 const state = (h:Hub, c: Chat) => {
   const ledger = h.tasksOf(c.id)
@@ -81,6 +83,13 @@ async function child(dir:string, scenario: Scenario, stage:Stage) {
       if (scenario==='stop-barrier' && e.task.status==='cancelled') freeze('first-visible-stop')
     },
   })
+  if(stage==='mid-report') {
+    const acknowledge=h['delivered'].bind(h)
+    h['delivered']=(t,id)=>{
+      if(t.id==='t2') freeze('crash-after-report-recovery')
+      acknowledge(t,id)
+    }
+  }
   if(stage==='mid-recovery') {
     const flush=h['saveChats'].flush.bind(h['saveChats'])
     h['saveChats'].flush=()=>{
@@ -95,7 +104,15 @@ async function child(dir:string, scenario: Scenario, stage:Stage) {
         const p=s['current']!
         starts.push(p)
         if (!p.taskId) return
-        if(stage==='new-attempt' && p.handoffAttempt===2) freeze('second-authorized-attempt')
+        if(stage==='new-attempt' && p.handoffAttempt===2) {
+          if(scenario==='previous-generation'){
+            h.onTurnEnd(s,{...p,handoffAttempt:1},completed)
+            h.onTurnEnd(s,{...p,handoffAttempt:3},completed)
+            assert.equal(h.tasksOf(s.chat.id)[0].status,'running')
+            assert.ok(h['running'].get(s.chat.id)?.has(s.account.id))
+          }
+          freeze('second-authorized-attempt')
+        }
         if(scenario==='remote-receipt' && stage==='seed') {
           execFileSync(process.execPath,[process.argv[1],'--child',dir,scenario,'receiver'],{
             windowsHide:true,timeout:8000,env:{...process.env,ENSEMBLE_DEMO:'1'},
@@ -130,7 +147,10 @@ async function child(dir:string, scenario: Scenario, stage:Stage) {
     }
     armed=true
     if (scenario==='disk-admit') fault()
-    if (scenario==='new-helper') h['spawn'](c,lead,{ name:'Analyst',role:'Count cells',title:'Count',brief:'Count the synthetic checkerboard cells.' })
+    if (['new-helper','helper-collision','independent-callers'].includes(scenario)) {
+      const reply=h['spawn'](c,lead,agentSpec)
+      assert.ok(reply.includes('t1'),reply)
+    }
     else {
       const ack=enter(0)
       if (scenario==='disk-admit') {
@@ -146,6 +166,42 @@ async function child(dir:string, scenario: Scenario, stage:Stage) {
     const first=h.tasksOf(c.id)[0]
     const finish=()=>h['session'](c,h.accounts.get(first.to)!).emit(completed)
     switch (scenario) {
+      case 'double-report': {
+        enter(1,'second')
+        await running(2)
+        finish()
+        h['session'](c,lead).flush()
+        const second=h['session'](c,workers[1])
+        second.emit(completed)
+        assert.deepEqual(h.tasksOf(c.id).map(t=>t.status),['done','done'])
+        break
+      }
+      case 'mixed-stop':
+        h['session'](c,workers[0]).emit({...completed,status:'error',error:'Process exited with code 17',reason:'other',resultText:''})
+        assert.equal(first.status,'interrupted')
+        enter(1,'other-work')
+        await running(2)
+        await h.stop(c.id)
+        break
+      case 'disk-index': {
+        const obstruction=path.join(dir,'chats.json.'+process.pid+'.tmp')
+        fs.mkdirSync(obstruction)
+        fs.writeFileSync(path.join(obstruction,'occupied'),'generated')
+        assert.match(enter(1,'second'),/Cannot save/)
+        assert.equal(h.tasksOf(c.id).length,1)
+        break
+      }
+      case 'independent-callers': {
+        const other=workers.find(w=>w.id!==first.to)!
+        const response=h['spawn'](c,other,{...agentSpec,name:'Analyst Two'})
+        assert.ok(response.includes('t2'),response)
+        await running(2)
+        assert.equal(new Set(h.tasksOf(c.id).map(t=>t.handoff!.key)).size,2)
+        break
+      }
+      case 're-enabled':
+        h.updateSettings({protectedHandoffs:false})
+        break
       case 'chats':
         enter(0,undefined,[],add())
         await running(2)
@@ -211,7 +267,16 @@ async function child(dir:string, scenario: Scenario, stage:Stage) {
     starts:starts.length, chats:chats.map(v=>state(h,v)),
     effects:fs.existsSync(events)?fs.readFileSync(events,'utf8').trim().split('\n').length:0,
   }
-  if(stage==='retry'){
+  if(stage==='retry' && scenario==='helper-collision') {
+    const by=h.lead(c)!
+    const oldCount=c.agents?.length
+    const a=h['spawn'](c,by,agentSpec)
+    const b=h['spawn'](c,by,{...agentSpec,brief:'do a different job'})
+    o.same=/already recorded/.test(a) && c.agents?.length===oldCount && h.tasksOf(c.id).length===1
+    o.conflict=/different assignment/.test(b)
+    o.blocked=starts.length===0
+  } else if(stage==='retry'){
+    if(scenario==='re-enabled') h.updateSettings({protectedHandoffs:true})
     const lead=h.lead(c)!
     const owner=h.accounts.get(h.tasksOf(c.id)[0].to)!
     const request=spec(owner.name)
@@ -255,21 +320,27 @@ async function trial(scenario:Scenario) {
   fs.writeFileSync(path.join(dir,'synthetic-only'),'generated',{flag:'wx'})
   await invoke(dir,scenario,'seed')
   if(scenario==='recovery-index') await invoke(dir,scenario,'mid-recovery')
-  if(scenario==='second-attempt') await invoke(dir,scenario,'new-attempt')
+  if(scenario==='double-report') await invoke(dir,scenario,'mid-report')
+  if(scenario==='second-attempt'||scenario==='previous-generation') await invoke(dir,scenario,'new-attempt')
   if(scenario==='dismissed') await invoke(dir,scenario,'dismiss')
   const first=await invoke(dir,scenario,'read')
   const second=await invoke(dir,scenario,'read')
-  const retry=['unacknowledged','switch-off','remote-receipt','second-attempt'].includes(scenario) && await invoke(dir,scenario,'retry')
+  const retry=['unacknowledged','switch-off','remote-receipt','second-attempt','helper-collision','re-enabled'].includes(scenario) && await invoke(dir,scenario,'retry')
   const errors:string[]=[]
   const eq=(label:string,a:unknown,b:unknown)=>{
     if(JSON.stringify(a)!==JSON.stringify(b)) errors.push(label+' observed '+JSON.stringify(a)+' expected '+JSON.stringify(b))
+  }
+  if(scenario==='disk-index'||scenario==='disk-admit') {
+    const parent=scenario==='disk-index'?dir:path.join(dir,'chats',JSON.parse(fs.readFileSync(path.join(dir,'manifest'),'utf8'))[0])
+    eq('obstruction preserved',fs.readdirSync(parent).some(name=>name.endsWith('.tmp')&&fs.existsSync(path.join(parent,name,'occupied'))),true)
   }
   eq('repeat recovery',second,first)
   eq('automatic worker starts',first.starts,0)
   eq('independent side effects',first.effects,scenario==='remote-receipt'?1:0)
   eq('chat count',first.chats.length,scenario==='chats'?2:1)
   for(const c of first.chats) {
-    const expected = scenario==='disk-admit'?[]:scenario==='stop-barrier'?['cancelled','cancelled','cancelled']:
+    const expected = scenario==='double-report'?['done','done']:scenario==='mixed-stop'?['interrupted','cancelled']:
+      scenario==='independent-callers'?['interrupted','interrupted']:scenario==='disk-admit'?[]:scenario==='stop-barrier'?['cancelled','cancelled','cancelled']:
       scenario==='two-parents'?['done','interrupted','interrupted']:['recovery-index','disk-done'].includes(scenario)?['interrupted','interrupted']:
       ['switch-off','new-helper','receipt-flushed'].includes(scenario)?['done']:['interrupted']
     const offers=scenario==='dismissed'?[]:expected.flatMap((v,i)=>v==='interrupted'?['t'+(i+1)]:[])
@@ -278,11 +349,12 @@ async function trial(scenario:Scenario) {
     eq('repairable',c.offered,offers)
     eq('pending offer count',c.activeOffers,offers.length ? 1:0)
     eq('exact result',c.savedResults,expected.filter(v=>v==='done').length)
+    if (scenario==='double-report') eq('exactly two visible results',c.cards,2)
     if (scenario==='receipt-flushed' || scenario==='new-helper') eq('one visible result card',c.cards,1)
     if (scenario==='new-helper') eq('helper owner',c.helper,true)
     if (scenario==='two-parents') eq('wait set',c.waits[2],['t2'])
     if (scenario==='dismissed') eq('dismissal',c.dismissed,1)
-    if (scenario==='second-attempt') eq('attempt',c.attempts,[2])
+    if (scenario==='second-attempt'||scenario==='previous-generation') eq('attempt',c.attempts,[2])
     if (scenario==='unacknowledged') eq('attempt',c.attempts,[0])
   }
   if(retry) eq('replayed operation, key conflict, no starts',[retry.same,retry.conflict,retry.blocked],[true,true,true])
@@ -291,7 +363,7 @@ async function trial(scenario:Scenario) {
 
 async function run(){
   let failed=0, n=0
-  const only=process.argv.find(s=>s.startsWith('--only='))?.slice(7)
+  const only=process.argv.includes('--challenge') ? challenge.join(',') : process.argv.find(s=>s.startsWith('--only='))?.slice(7)
   for(const scenario of cases.filter(c=>!only||only.split(',').includes(c))){
     let errors:string[]=[]
     try { errors=await trial(scenario) } catch(e) { errors.push(String(e).slice(-680)) }
