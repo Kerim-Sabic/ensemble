@@ -3,8 +3,8 @@ name: Release
 # Push a tag such as v3.8.0 and this builds the installers and publishes them as a GitHub release.
 # Installed copies of Ensemble find it and update themselves.
 #
-# A release is public only once it is complete. It needs all three builds (Windows, Mac arm64 and Mac
-# x64): if any fails there is no release, and re-running the failed job carries on where it stopped.
+# Publication requires CI and all three builds (Windows, Mac arm64 and Mac x64).
+# If any fails there is no release, and re-running the failed job carries on where it stopped.
 # The files are checked (scripts/release-check.mjs local), uploaded to a DRAFT release, and what
 # GitHub then holds is checked file by file (names, sizes, sha256) before the draft is made public.
 # A re-run reuses the draft and uploads only what is missing or different. A release that is already
@@ -33,6 +33,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -195,9 +200,9 @@ jobs:
     concurrency:
       group: publish-ensemble-${{ github.event_name }}
       cancel-in-progress: false
-    needs: [windows, mac]
-    # Every build must have succeeded. A run started by hand stops after the checks (see "stage" below).
-    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.mac.result == 'success' }}
+    needs: [verify, windows, mac]
+    # A run started by hand stops after the checks (see "stage" below).
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.windows.result == 'success' && needs.mac.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

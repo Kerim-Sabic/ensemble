@@ -221,6 +221,26 @@ test('publishing a maintenance release never supersedes a newer stable version',
 
 // ----- the workflow -----
 
+test('a release runs the same mandatory checks as a branch, on its own commit, without release credentials', () => {
+  const workflow = (name) => fs.readFileSync(path.join(root, '.github', 'workflows', name), 'utf8')
+  const ci = workflow('ci.yml')
+  const verify = workflow('release.yml').split('\n  verify:\n')[1]?.split('\n  windows:\n')[0]
+  assert.ok(verify, 'the release has a verification job')
+  assert.match(verify, /^    uses: \.\/\.github\/workflows\/ci\.yml$/m)
+  assert.match(verify, /^      contents: read$/m)
+  assert.doesNotMatch(verify, /secrets:|: write|continue-on-error|\bif:/)
+  assert.match(ci, /^  workflow_call:/m)
+  assert.match(ci, /^    branches: \['\*\*'\]/m, 'branch pushes still trigger CI')
+  assert.match(ci, /^    tags-ignore: \['v\*'\]/m, 'the release already runs CI on version tags')
+  assert.match(ci, /^  pull_request:/m)
+  const required = ci.split('\n  windows:\n')[1]?.split('\n  macos:\n')[0]
+  assert.ok(required)
+  assert.doesNotMatch(required, /continue-on-error|\bif:|ENSEMBLE_ONLY/)
+  for (const cmd of ['pnpm typecheck', 'node --test scripts/release-check.test.mjs', 'pnpm update:loopback', 'pnpm audit --prod --audit-level high', 'pnpm auto-test']) {
+    assert.ok(required.split('\n').some((line) => line.trim().replace(/^- /, '') === 'run: ' + cmd), cmd)
+  }
+})
+
 test('the workflow stages a draft, checks it, and publishes only a complete release from a pushed tag', () => {
   const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'release.yml'), 'utf8')
   const job = (name) => {
@@ -232,8 +252,8 @@ test('the workflow stages a draft, checks it, and publishes only a complete rele
   const pub = job('publish')
   assert.ok(!/continue-on-error/.test(mac), 'a Mac build may not fail quietly')
   assert.ok(/fail-fast:\s*false/.test(mac), 'both Mac builds run to the end, so a re-run redoes only the failed one')
-  assert.ok(/needs:\s*\[windows, mac\]/.test(pub))
-  assert.ok(pub.includes("needs.windows.result == 'success' && needs.mac.result == 'success'"), 'publishing needs every build')
+  assert.ok(/needs:\s*\[verify, windows, mac\]/.test(pub))
+  assert.ok(pub.includes("!cancelled() && needs.verify.result == 'success' && needs.windows.result == 'success' && needs.mac.result == 'success'"), 'publishing needs passing checks and every build')
   assert.ok(pub.includes("STAGE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}"), 'only a pushed tag stages')
   assert.ok(!/--clobber/.test(wf), 'nothing is ever overwritten blindly')
   assert.ok(!/gh release (create|upload)/.test(pub), 'no shortcut that publishes or uploads outside the draft')

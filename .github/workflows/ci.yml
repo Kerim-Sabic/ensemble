@@ -1,16 +1,19 @@
 name: CI
 
-# Every push and pull request: install, type-check, check production dependencies, and run the
-# engine's checks against the scripted demo team (no account, no allowance used).
+# Branches, pull requests and non-release tags run here directly. A version tag
+# calls this same workflow from release.yml so publication waits for these checks.
 on:
   push:
+    branches: ['**']
+    tags-ignore: ['v*']
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -10,7 +10,7 @@ Bump `version` in `package.json`, commit, and push a tag:
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-[`.github/workflows/release.yml`](../.github/workflows/release.yml) then:
+The [release workflow](../.github/workflows/release.yml) runs [CI](../.github/workflows/ci.yml) on the tagged commit in parallel with the installer builds. The test job has read-only access and receives no signing keys. Publication requires the Windows CI checks, including the demo suite, release checks and update tests. The separate macOS demo run is advisory. All three installer builds are mandatory.
 
 1. **Windows** (`windows-latest`): type-check, `pnpm audit --prod --audit-level high` (a high or critical advisory stops the release), build the NSIS installer, signed if signing secrets exist.
 2. **macOS** (`macos-15` for arm64, `macos-15-intel` for x64): build a `.dmg` and a `.zip` each, ad-hoc signed. Both processors and Windows must build successfully before publication.
