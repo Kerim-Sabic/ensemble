@@ -2,6 +2,13 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 7.0.7 (2026-12-20)
+
+- **Review public YouTube links with sound.** In Connectors, set up Gemini media review with a Gemini API key. Select the links or recordings you want Gemini to inspect for one message. Your chat receives timestamped notes. Google API charges may apply. Video analysis samples pictures, so uninterrupted playback is unavailable.
+- **Focus on a specific section.** A YouTube link with a start and end time requests just that interval. If Astra leaves part of a native review unfinished, Ensemble shows the time range when available. Adding another clip keeps its number consistent across the review.
+- **Keep control of shared media.** Going offline cancels pending reviews and revokes sound and video permissions, including while a model starts. Going online again requires a fresh selection. If your chat restarts, it can reuse Gemini’s notes on the same account without requesting another review.
+- **More reliable Cortex diagnostics on Windows.** Ensemble can match library reads when a long folder name was hidden in the activity log.
+
 ## 7.0.6 (2026-12-20)
 
 - **Full timeline + sound.** On a compatible Astra account, approve an MP4 or WebM for native review and choose this option for a closer pass. Ensemble asks for consecutive sections and flags missing pictures, audio gaps and unfinished pages. The connector returns sections, so uninterrupted playback is unavailable. Full reviews can use significantly more allowance.
