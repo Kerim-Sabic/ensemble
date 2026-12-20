@@ -16,6 +16,7 @@
   "scripts": {
     "proof:recovery": "node scripts/replay/recovery-check.mjs",
     "proof:media": "node scripts/replay/media-check.mjs --confirm",
+    "proof:conversation": "node scripts/replay/pace-check.mjs",
     "av:loopback": "rolldown scripts/av-loopback.ts --platform node --format esm --file out/test/av-loopback.mjs --external electron --external @openai/codex-sdk --external zod --external @modelcontextprotocol/sdk && node out/test/av-loopback.mjs",
     "update:loopback": "rolldown scripts/update-loopback.ts --platform node --format cjs --file out/test/update-loopback.cjs --external electron --external electron-updater && electron out/test/update-loopback.cjs",
     "dev": "electron-vite dev",

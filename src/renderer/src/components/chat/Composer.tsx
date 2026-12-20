@@ -10,6 +10,7 @@ import { IMAGE_EXT } from '@shared/tools'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { soundFile, type SoundReach } from '@shared/media'
 import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
+import { localStatusQuestion } from '@shared/conversation'
 import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
 import { LeadHint } from './composer/LeadHint'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, Spinner, Tip } from '../ui'
@@ -293,7 +294,14 @@ export function Composer() {
   const suggestion = !text && !busy && attachments.length === 0 && !extras.kind ? stateSuggestion : undefined
 
   const command = useMemo(() => commandOf(text), [text])
-  const preview = useMemo(() => previewOf(command, ultra), [command, ultra])
+  const localAllowed = useStore(s => {
+    const c = s.chats.find(c => c.id === s.chatId)
+    return !!c && !c.shared && !c.watchId && !Object.values(s.agents).some(a => a.chatId === c.id && a.phase === 'waiting')
+  })
+  const activity = command?.kind === 'progress' || (!command && !ultra && !hasGoal && working > 0 && localAllowed &&
+    !extras.kind && !attachments.length && !workRef && focusId === leadId &&
+    (extras.mode === 'quick' || extras.mode === 'chat' && settings.quickReplies === true) && localStatusQuestion(text))
+  const preview = useMemo(() => previewOf(activity ? { kind: 'progress' } : command, ultra), [activity, command, ultra])
   const nudge = useMemo(() => (extras.kind || extras.nudgeOff || command ? null : nudgeOf(text)), [text, extras.kind, extras.nudgeOff, command])
   // A goal is the lead's to carry: whoever is selected, it goes to them.
   const notLead = extras.kind === 'goal' && !!target && !!leadId && target.id !== leadId
@@ -512,10 +520,15 @@ export function Composer() {
 
   // Steering: the person's words reach the agent's work under way. Plain words only: a goal, a loop,
   // a way of working or a command is sent the usual way.
-  const steerable = busy && !!chatId && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut
+  const steerable = busy && !!chatId && !activity && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut
 
   const submit = useCallback(async (wait = false) => {
-    let body = text.trim()
+    // Keep a local activity check local even when the last worker finishes just before Send.
+    if (activity && attachments.length) {
+      toast('Use /progress without files. Your attachments are still here.', 'warn')
+      return
+    }
+    let body = activity ? '/progress' : text.trim()
     if (!body && !attachments.length) return
     // "/loop 15m" and nothing more would start a loop whose whole job is "15m"; "/gocrazy" needs Max pinned.
     if (previewOf(commandOf(body), ultra)?.incomplete) return
@@ -590,7 +603,7 @@ export function Composer() {
     const geminiReview = !commandOf(body) && !opts.mode && !opts.goal && !opts.loop ? sentGemini : undefined
     if (geminiReview) delete opts.steer
     // A Work follow-up goes as a new message to the lead with the record of that work, never into a reply under way.
-    const work = workRef && workRef.slot === sentFrom && chatId && body && !opts.mode && !opts.goal && !opts.loop ? { requestId: workRef.requestId } : undefined
+    const work = !activity && workRef && workRef.slot === sentFrom && chatId && body && !opts.mode && !opts.goal && !opts.loop ? { requestId: workRef.requestId } : undefined
     setWorkRef(null)
     // A resume sends nothing of its own: the engine finds each approved file's record itself when the message arrives.
     resumesKept.delete(sentFrom)
@@ -616,7 +629,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef])
+  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -869,7 +882,7 @@ export function Composer() {
   const geminiWaits = busy && gemini.picked.length > 0
   const reviewWaits = reviewing && busy && !reviewJoins || soundWaits || geminiWaits
   const steering = steerable && !afterReply && canSend && !reviewWaits
-  const sendLabel = kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy'
+  const sendLabel = activity ? 'Check activity locally' : kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy'
     : steering ? (reviewJoins ? 'Steer: adds the approved clips to the review under way now' : 'Steer: reaches the work under way now')
     : soundWaits ? 'Queue the approved audio for the next reply'
     : geminiWaits && !reviewing ? 'Queue: the Gemini review starts when the current reply ends'
@@ -1317,7 +1330,7 @@ export function Composer() {
               </button>
             </Tip>
           )}
-          {busy && canSend && !status && (!steerable || reviewWaits) && (
+          {busy && canSend && !status && !activity && (!steerable || reviewWaits) && (
             <Tip label={geminiWaits && !reviewing ? 'The Gemini review starts when the current reply ends' : reviewWaits ? 'The review starts on its own model when the current reply ends. Send now on the queued message starts it at once' : 'Sends when the current reply ends'} side="top">
               <span className="ml-1.5 flex shrink-0 items-center gap-1 text-[11.5px] text-ink-4">
                 <CornerDownLeft className="size-3" /> queues

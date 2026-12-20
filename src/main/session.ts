@@ -82,6 +82,10 @@ export interface TurnPart {
 }
 
 export interface RunSpec {
+  /** Explicitly one reply. Cannot be folded into a heavier turn already in progress. */
+  quick?: boolean
+  /** Self-contained conversation. No project actions, team tools or connectors. */
+  briefReply?: boolean
   model?: string | null
   effort?: string | null
   /** Explicit account-bound video review, with its own reasoning budget. */
@@ -409,6 +413,10 @@ export class AgentSession implements RuntimeHost {
     return this.current?.kind === 'user' && this.current.jsonOnly === true
   }
 
+  get briefReply(): boolean {
+    return this.current?.kind === 'user' && this.current.run?.briefReply === true
+  }
+
   get direct(): boolean {
     return !!this.current?.itemIds.some((id) => {
       const item = this.byId.get(id)
@@ -640,7 +648,7 @@ export class AgentSession implements RuntimeHost {
       }
       // A task can ask for its own model and effort; otherwise the conversation carries over.
       // Direct and team turns expose different tools even on the same model.
-      const spec = specKey(next.run) + (this.jsonOnly ? '|json' : this.direct ? '|direct' : this.coding ? '|coding' : '')
+      const spec = specKey(next.run) + (this.jsonOnly ? '|json' : this.briefReply ? '|brief' : this.direct ? '|direct' : this.coding ? '|coding' : '')
       if (this.stale || (this.runtime && this.spec !== spec)) {
         this.stale = false
         this.runtime?.dispose()
@@ -731,7 +739,7 @@ export class AgentSession implements RuntimeHost {
 
   /** A turn is under way that can take the person's words now (not one being stopped, not one still reading the project). */
   get canSteer(): boolean {
-    return !this.ended && !this.preparing && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
+    return !this.ended && !this.preparing && !this.briefReply && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
   }
 
   /**
@@ -841,7 +849,7 @@ export class AgentSession implements RuntimeHost {
    */
   steerWaiting(itemId: string): boolean {
     const found = this.waitingFor(itemId)
-    if (!found || !this.canSteer || found.pending.mediaReview || found.pending.mediaExpired) return false
+    if (!found || !this.canSteer || found.pending.run?.quick || found.pending.mediaReview || found.pending.mediaExpired) return false
     const p = found.pending
     if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined, p.kind === 'user' ? p.nativeClips : undefined)) return false
     this.unwait(p, found.parked)

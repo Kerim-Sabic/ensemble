@@ -63,7 +63,7 @@ export default async function (c: Ctx): Promise<void> {
   ]
   const bad = texts.filter((t) => COUNTS_AGENTS.test(t.slice(t.indexOf(':') + 1)))
   c.check('modes: no hint counts agents', bad.length === 0, bad.join(' | '))
-  c.same('modes: Quick says what you get', MODE_INFO.quick.hint, 'Answered now, without the team')
+  c.same('modes: Quick says what you get', MODE_INFO.quick.hint, 'Short answer, lighter effort when available')
 
   // Typed commands: the new names, and the old ones still working.
   c.same('modes: /verified is thorough', parseCommand('/verified add the pricing page'), { kind: 'mode', mode: 'thorough', text: 'add the pricing page' })
@@ -73,7 +73,8 @@ export default async function (c: Ctx): Promise<void> {
   c.same('modes: /verified alone is not a command', parseCommand('/verified'), null)
   c.same('modes: /teamwork is not /team', parseCommand('/teamwork now'), null)
   c.same('modes: the "/" list starts with Auto, Direct, Max', APP_COMMANDS.slice(0, 3).map((x) => x.name), ['auto', 'direct', 'max'])
-  c.check('modes: every listed command parses', APP_COMMANDS.every((x) => parseCommand(`/${x.name} something`) !== null), APP_COMMANDS.map((x) => x.name).join(','))
+  c.check('modes: every listed command parses', APP_COMMANDS.every((x) => parseCommand(x.name === 'progress' ? '/progress' : `/${x.name} something`) !== null), APP_COMMANDS.map((x) => x.name).join(','))
+  c.same('modes: progress has no arguments', parseCommand('/progress improve this'), null)
 
   // The first task, from what a folder holds (made-up folders, no disk).
   const probe = (entries: string[], git = false, name = 'shop'): FolderProbe => ({ path: `/x/${name}`, name, entries, git })

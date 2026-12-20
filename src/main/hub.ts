@@ -76,6 +76,7 @@ import type { PermissionAsk } from './providers/types'
 import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
+import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -1901,7 +1902,7 @@ export class Hub implements SessionHost {
    * itself never has to change and the provider's cached prefix survives restarts.
    */
   turnContext(session: AgentSession): string | undefined {
-    if (session.jsonOnly) return undefined
+    if (session.jsonOnly || session.briefReply) return undefined
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
     const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
@@ -2017,9 +2018,10 @@ export class Hub implements SessionHost {
     const model = run?.model ?? account.model ?? pinned?.value ?? boost?.model ?? smart?.model
     const effective = selectedModel(this.choices(account), model)
     // Advertise sound against the actual selection, including a one-message or automatic choice.
-    const tools = session.jsonOnly ? [] : this.toolsFor(session, model || effective?.value)
-    const toolsUrl = !session.jsonOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
-    const hasTools = account.provider === 'claude' || !!toolsUrl
+    const textOnly = session.jsonOnly || session.briefReply
+    const tools = textOnly ? [] : this.toolsFor(session, model || effective?.value)
+    const toolsUrl = !textOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
+    const hasTools = !textOnly && (account.provider === 'claude' || !!toolsUrl)
     this.sessionTools.set(session.key, hasTools)
     // An explicitly selected review model bypasses automatic model selection, but a Max
     // review should still get the same reasoning budget as a Max text turn.
@@ -2035,10 +2037,12 @@ export class Hub implements SessionHost {
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
-    const connectors = this.host.demo || session.jsonOnly ? {}
+    const connectors = this.host.demo || textOnly ? {}
       : account.provider === 'chatgpt' ? this.connectors.forCodex(base)
       : this.connectors.forClaude(base, account.provider === 'claude' ? ownConnectors(base) : undefined)
-    const briefing = session.jsonOnly ? jsonBriefing(this.briefingContext(chat, account, false)) : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
+    const briefing = textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
+      (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message in a sentence or two. Use only the conversation. Take no action and never claim unverified progress.' : '')
+      : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
     this.briefs.set(session.key, brief)
@@ -2063,13 +2067,13 @@ export class Hub implements SessionHost {
       connectors,
       briefing,
       direct: session.direct,
-      jsonOnly: session.jsonOnly,
+      jsonOnly: textOnly,
       briefed,
       tools,
       toolsUrl,
       geminiRelay: account.provider === 'gemini' ? this.host.geminiRelay : undefined,
       // Only the lead is the one you normally type to next.
-      suggestions: !session.jsonOnly && this.settings.suggestions && isLead,
+      suggestions: !textOnly && this.settings.suggestions && isLead,
       // The scripted team fails a turn on an account with nothing left, as a real one does.
       outUntil: this.host.demo ? () => this.accounts.limitedUntil(account.id) : undefined,
       // Set only in a chat nobody is watching: the provider then runs under the guard's rules.
@@ -2988,6 +2992,7 @@ ${task.brief}`.slice(0, 3000)
    * click) goes the usual way through send().
    */
   steer(req: SendRequest): 'steered' | 'sent' {
+    if (this.localProgress(req)) return 'sent'
     if (req.geminiReview) {
       this.send(req)
       return 'sent'
@@ -3107,7 +3112,29 @@ ${task.brief}`.slice(0, 3000)
     return 'next'
   }
 
+  /** Answer from this chat's open work. Never impersonate the agent, clear Stop,
+   * wake a goal, replay a question on restart, or send a turn to any provider. */
+  private localProgress(req: SendRequest): boolean {
+    const explicit = !req.fromControl && req.text.trim().toLowerCase() === '/progress'
+    if (!explicit && !showLocalStatus(req, this.settings.quickReplies === true)) return false
+    const chat = this.need(req.chatId)
+    const account = this.accounts.get(req.to)
+    if (!account || account.spawned?.gone || chat.watchId || chat.shared || !soloText(req)) {
+      if (explicit) throw new Error('Use /progress by itself in a private chat.')
+      return false
+    }
+    const all = this.sessionsOf(chat.id)
+    const active = all.filter(s => s.busy)
+    const pending = all.reduce((n, s) => n + s.state.queued, 0)
+    if (!explicit && (!active.length || this.lead(chat)?.id !== account.id ||
+      chat.goal?.status === 'active' || this.ultraOf(chat) || active.some(s => s.state.phase === 'waiting'))) return false
+    const text = statusSnapshot(active.map(s => s.state), active.length, pending)
+    this.session(chat, account).add({ id: uid('n'), ts: Date.now(), kind: 'notice', level: 'info', text })
+    return true
+  }
+
   send(req: SendRequest): void {
+    if (this.localProgress(req)) return
     const chat = this.need(req.chatId)
     this.guard.userSpoke(chat.id)
     const account = this.accounts.get(req.to)
@@ -3234,12 +3261,21 @@ ${task.brief}`.slice(0, 3000)
     if (goalLead && goalLead.id !== account.id && this.accounts.statuses.get(goalLead.id)?.state !== 'signed-out') return this.send({ ...req, to: goalLead.id, text, mode, goal: goalIn })
 
     const session = this.session(chat, account)
+    const eligible = soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
+      !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
+      account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
+    const simple = eligible && conversational(text)
+    const automatic = simple && !!this.settings.quickReplies && !cmd && !mode && !session.busy &&
+      this.lead(chat)?.id === account.id && !this.ultraOf(chat)
+    if (automatic) mode = 'quick'
+    const quick = eligible && mode === 'quick'
+    const brief = quick && simple
     const item: Item = {
       id: uid('u'),
       kind: 'user',
       ts: Date.now(),
       text,
-      direct: mode === 'direct' || undefined,
+      direct: mode === 'direct' || quick || undefined,
       attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
       queued: session.busy,
       control: control || undefined,
@@ -3266,11 +3302,11 @@ ${task.brief}`.slice(0, 3000)
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
     // app's record of that job (src/shared/work.ts): this chat's only, read now, never sent by itself.
-    const record = toLead && !control && !goalIn && !loopIn && !cmd && !words ? this.workRecord(chat, session, req.work?.requestId, text) : ''
+    const record = !brief && toLead && !control && !goalIn && !loopIn && !cmd && !words ? this.workRecord(chat, session, req.work?.requestId, text) : ''
     if (record) {
       body = `${record}\n\n${body}`
       if (req.work) item.work = true
-    } else if (!control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
+    } else if (!brief && !control && !goalIn && !loopIn && !cmd && !reviewModel) body = this.reviewOpenNote(session, text) + body
     session.add(item)
     if (access) session.add(access)
     // What the app's own record holds for each approved full timeline clip, found now by the file's fingerprint.
@@ -3295,7 +3331,7 @@ ${task.brief}`.slice(0, 3000)
       this.dropFloor(chat.id)
       if (mode === 'gocrazy' && !goalIn && !this.goalMode(chat) && !isSmallTalk(text)) this.floors.set(chat.id, { itemId: item.id, at: Date.now() })
       // What is known of the ChatGPT accounts' allowance is looked at again (it costs nothing), so an account that refilled is not passed over.
-      this.freshen()
+      if (!quick) this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
     const fit = toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
@@ -3306,7 +3342,7 @@ ${task.brief}`.slice(0, 3000)
     // instructions are in history, switching back only invalidates the cache.
     const coding = plainAuto && !!fit.coding && (first || session.hasCodingRuntime)
     // How the user wants this one handled comes right before their words.
-    if (mode && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
+    if (mode && !brief && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
       body =
         modeNote(mode, {
@@ -3355,8 +3391,8 @@ ${task.brief}`.slice(0, 3000)
       body = this.importDigest(session) + body
     }
     // An explicitly input-only request defers recall to the first normal message.
-    if (jsonOnly) item.inputOnly = true
-    if (!jsonOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
+    if (jsonOnly || brief) item.inputOnly = true
+    if (!item.inputOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
     // The lead is known to be out of allowance: the message waits for the refill, or for whoever takes over, instead of failing.
     const dry = toLead && !goalIn ? this.accounts.limitedUntil(account.id) : null
     if (dry) {
@@ -3373,6 +3409,11 @@ ${task.brief}`.slice(0, 3000)
       this.settings.smartModels && this.settings.economy !== 'saver'
     const model = tune ? this.choices(account).find(m => account.model ? m.value === account.model : m.isDefault) : undefined
     const plan = standalone ? jsonPlan(text, model) : undefined
+    const choice = quick && !leadIn ? selectedModel(this.choices(account), account.model) : undefined
+    const light = quick && !leadIn ? {
+      model: choice?.value ?? account.model, effort: replyEffort(choice, account.effort), quick, briefReply: brief,
+      why: automatic ? 'Quick replies is on for simple messages' : 'Quick for this message',
+    } : undefined
     const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut && !media.review &&
       !attachments.length && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
       account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
@@ -3389,7 +3430,7 @@ ${task.brief}`.slice(0, 3000)
       audio: heard.audio,
       offline: !control && localSourcesOnly(text) || undefined,
       run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' }
-        : heard.audio ? { model: heard.audio.model, review: true, why: 'Listening to the attached sound on the selected model' } : plan?.run,
+        : heard.audio ? { model: heard.audio.model, review: true, why: 'Listening to the attached sound on the selected model' } : light ?? plan?.run,
       jsonOnly: standalone,
       coding: coding && !jsonOnly && !leadIn,
       images,
@@ -3398,12 +3439,12 @@ ${task.brief}`.slice(0, 3000)
       parts: leadIn ? [{ text: leadIn, itemIds: pre.itemIds }, { text: body, itemIds: [item.id], user: true, images }] : undefined,
     })
 
-    this.nameChat(chat, text)
+    this.nameChat(chat, text, quick)
     this.touch(chat, text)
   }
 
   /** A new chat is named after the first real thing said in it. */
-  private nameChat(chat: Chat, text: string): void {
+  private nameChat(chat: Chat, text: string, localOnly = false): void {
     const first = chat.title === NEW_TITLE && !chat.titleLocked
     // A typed command says nothing about what the chat is about; wait for a real message.
     if (first && text && !text.startsWith('/')) {
@@ -3412,7 +3453,7 @@ ${task.brief}`.slice(0, 3000)
       const firstLine = text.trim().split('\n')[0].replace(/\s+/g, ' ')
       const chars = Array.from(firstLine)
       chat.title = chars.length > 72 ? chars.slice(0, 71).join('').trimEnd() + '…' : firstLine
-      if (this.settings.smartTitles && !this.host.demo) void this.smartTitle(chat, text)
+      if (!localOnly && this.settings.smartTitles && !this.host.demo) void this.smartTitle(chat, text)
     }
   }
 

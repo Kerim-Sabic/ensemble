@@ -232,6 +232,8 @@ export interface Settings {
   smartModels: boolean
   /** Opt in to one automatic worker per free sign-in, keeping the lead's sign-in clear. */
   idleAccounts?: boolean
+  /** A lighter reply for simple messages in Auto, and activity checks without a provider. */
+  quickReplies?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
   protectedHandoffs?: boolean
   /** How many extra agents the team may start in one chat. 0 means none, -1 lets the app decide from the allowance left. */

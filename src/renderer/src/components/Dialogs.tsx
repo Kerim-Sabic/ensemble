@@ -654,6 +654,10 @@ export function SettingsDialog() {
           <SRow label="Team lead" keywords="leader default account main who answers" hint="Who you talk to by default. The lead plans and hands work to the others.">
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
           </SRow>
+          <SRow label="Quick replies" keywords="fast short chat effort progress light conversation"
+            hint="Use lighter effort for greetings and simple questions in Auto. Ask “What’s the progress?” to check activity without interrupting a reply. You can always type /progress.">
+            <Toggle checked={settings.quickReplies === true} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
+          </SRow>
           <SRow wide label="Use idle accounts" keywords="automatic routing balance spare worker Google sign in provider"
             hint="Rotate automatic assignments among idle Claude, ChatGPT and Gemini accounts. Save the lead’s allowance. Gemini only joins chats you’re attending.">
             <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />

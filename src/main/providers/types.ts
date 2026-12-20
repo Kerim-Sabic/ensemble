@@ -162,7 +162,7 @@ export interface RuntimeOptions {
   forkSession?: boolean
   /** Role and team briefing appended to the agent's own instructions. */
   direct?: boolean
-  /** JSON-only response to a self-contained prompt. */
+  /** Self-contained response, no connectors or actions. The prompt sets the output format. */
   jsonOnly?: boolean
   briefing: string
   /**
