@@ -209,6 +209,12 @@ export interface AgentRuntime {
    */
   steer?(input: TurnInput): boolean
   interrupt(): Promise<void>
+  /**
+   * The person asked for offline work while this turn runs: native media (video review, sound) ends for the rest of
+   * the turn at once, and nothing steered in later in the same turn can reopen it. Runtimes without native media
+   * need not implement it.
+   */
+  revokeMedia?(why: string): void
   setPermission(level: PermissionLevel): Promise<void>
   /** Puts files back to how they were before the turn a checkpoint belongs to. */
   rewind?(checkpoint: string, apply: boolean): Promise<RewindPreview>

@@ -253,6 +253,25 @@ export default async function astrasteer(c: Ctx): Promise<void> {
       await r2
       check('an approval for another account opens nothing', !g.threads.includes(true))
     }
+    {
+      // t170: the person steers into offline work during an approved review. Before the fix the continuation kept
+      // native video ([false, true, true]); now it is put away at once and stays away for the rest of the run.
+      const f = scripted([wedged([{ type: 'turn.started' }, item('v1', 'video_understanding.video_view', { source_ref: 'ref-northwind', start: 0, end: 2 })], {}), polite([done])], { native: true })
+      const running = f.run({})
+      await pause(20)
+      f.rt.revokeMedia('the person asked to work offline')
+      check('an offline steer is still taken in', f.rt.steer({ text: 'Please work offline from now on. Do not upload or share any more sound.', origin: { kind: 'human' } }))
+      f.rt.steer({ text: 'Review these clips natively after all', origin: { kind: 'human' }, nativeVideoFor: 'acct-harbor' })
+      await running
+      same('going offline puts native video away for the continuation, and a later approval in the same run cannot reopen it', f.threads, [false, true, false])
+      check('the offline words reach the agent, with the reason native review stopped', f.payloads.length === 2 && f.payloads[1].includes('Please work offline from now on') && /native video review is off for the rest of this reply because the person asked to work offline/.test(f.payloads[1]))
+      check('the person is told native review was paused', f.events.some((e) => e.type === 'notice' && /Native video review paused/.test(e.text) && /offline/.test(e.text)))
+      const g = scripted([polite([done]), polite([done])], { native: true })
+      await g.run({})
+      g.rt.revokeMedia('the person asked to work offline')
+      await g.run({})
+      same('revoking with no run under way changes nothing, and the next approved turn is decided afresh by the hub', g.threads, [false, true])
+    }
   } finally {
     CodexRuntime.abortGraceMs = grace
   }

@@ -170,6 +170,8 @@ export class CodexRuntime implements AgentRuntime {
   private graceTimer: ReturnType<typeof setTimeout> | undefined
   /** Native video was switched off for the rest of this turn, and why (watchVideo). */
   private videoCut: string | null = null
+  /** Set when the person asks for offline work during the run: native video stays off until the run ends. */
+  private offlineCut = false
   /** How long a run that was asked to stop gets to do so before the app moves on without it. Never applies to a run nobody asked to stop. */
   static abortGraceMs = 15_000
   private briefed: boolean
@@ -245,6 +247,7 @@ export class CodexRuntime implements AgentRuntime {
     this.interrupted = false
     this.steering = false
     this.videoCut = null
+    this.offlineCut = false
     let cutTold = false
     // Native video calls this turn: clips described, windows asked for, rate limits in a row.
     let clips = 0
@@ -466,6 +469,8 @@ export class CodexRuntime implements AgentRuntime {
       if (this.disposed) return
       if (abandoned) {
         // The SDK did not let go when asked. A fresh client carries the conversation on; the old one is not listened to again.
+        // Native video stays off after an offline cut, even for the replacement client.
+        if (this.offlineCut) this.nativeVideo = false
         this.thread = this.makeThread(this.nativeVideo)
         if (!this.interrupted) this.emit({ type: 'notice', level: 'warn', text: `The run did not stop within ${Math.round(CodexRuntime.abortGraceMs / 1000)} seconds of being asked, so the app carried on without waiting for it.` })
       }
@@ -480,7 +485,7 @@ export class CodexRuntime implements AgentRuntime {
       this.steering = false
       this.abort = new AbortController()
       // The approval this turn started with stays for its own work when the person adds words; a cut ends it for the turn.
-      const keep = allowNativeVideo(this.o, input) || more.some(m => allowNativeVideo(this.o, m))
+      const keep = !this.offlineCut && (allowNativeVideo(this.o, input) || more.some(m => allowNativeVideo(this.o, m)))
       const said = more.length ? [`${more.map((m) => m.text).join('\n\n')}\n\n(The person sent this while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`] : []
       if (this.videoCut && !cutTold) {
         cutTold = true
@@ -491,7 +496,7 @@ export class CodexRuntime implements AgentRuntime {
       if (preparingVideo) said.unshift(text)
       input = {
         nativeVideoFor: keep && !this.videoCut ? this.o.account.id : undefined,
-        nativeTimeline: more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeTimeline || []),
+        nativeTimeline: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeTimeline || []),
         text: said.join('\n\n'),
         images: [...(preparingVideo ? input.images || [] : []), ...more.flatMap((m) => m.images || [])],
         origin: { kind: 'human' },
@@ -534,6 +539,12 @@ export class CodexRuntime implements AgentRuntime {
     } catch {
       return []
     }
+  }
+
+  revokeMedia(why: string): void {
+    if (!this.abort) return
+    this.offlineCut = true
+    this.cutVideo(why)
   }
 
   steer(input: TurnInput): boolean {

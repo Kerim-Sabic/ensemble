@@ -29,6 +29,8 @@ export interface Pending {
   soundExpired?: boolean
   /** This request rules out online video, even if the chat allows it. */
   offline?: boolean
+  /** Aborted when the person asks for offline work during this turn: reads of approved media stop at once. Never saved. */
+  media?: AbortController
   /**
    * 'ask' is a teammate's question: someone is waiting on the answer. 'auto' is something the
    * app sends by itself on the user's standing instruction: the next round of a goal, a loop's run.
@@ -634,11 +636,19 @@ export class AgentSession implements RuntimeHost {
       const fresh = hint && (this.priorProject?.root !== this.chat.cwd || this.priorProject.hint !== hint || typeof handover === 'string')
       if (next.project) this.priorProject = hint ? { root: this.chat.cwd, hint } : undefined
       const context = [fresh ? hint : '', now].filter(Boolean).join('\n\n')
-      const video = next.kind === 'user' && next.nativeVideoFor === this.account.id
+      // A message waiting from before the chat went offline keeps its words; its media stays local.
+      const offline = !!this.chat.videoOffline || !!next.offline
+      const video = next.kind === 'user' && next.nativeVideoFor === this.account.id && !offline
+      if (next.kind === 'user' && next.nativeVideoFor && offline) {
+        next.nativeVideoFor = next.nativeTimeline = next.nativeVideoNote = undefined
+        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: 'Native video review was not used: this chat is set to work offline. Nothing was uploaded. Attach the clips again and approve review once online work is allowed.' })
+      }
       const sound = next.audio && this.canHear(next.audio) ? next.audio : undefined
       if (next.audio && !sound) {
         next.audio = undefined
-        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'Sound stayed local. The original account or model is unavailable. Attach the sound again to approve a new review.' })
+        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: offline ? 'info' : 'warn', text: offline
+          ? 'Sound stayed local: this chat is set to work offline. Nothing was shared. Attach the sound again to approve a new review once online work is allowed.'
+          : 'Sound stayed local. The original account or model is unavailable. Attach the sound again to approve a new review.' })
       }
       const said = (typeof handover === 'string' && handover ? handover + '\n\n' : '') +
         (video ? next.nativeVideoNote || '' : '') + (sound?.note || '') + media + next.text
@@ -661,6 +671,12 @@ export class AgentSession implements RuntimeHost {
     if (!this.canSteer || !cur || !this.runtime?.steer) return false
     const ids = Array.isArray(itemId) ? itemId : [itemId]
     const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
+    // Offline work: the words still reach the turn, the media never does.
+    if (this.mediaOff) {
+      audio = undefined
+      nativeVideoFor = undefined
+      nativeTimeline = undefined
+    }
     if ((audio && !this.canHear(audio)) || (nativeVideoFor && nativeVideoFor !== this.account.id)) return false
     if (!this.runtime.steer({ text: (audio?.note || '') + words, images, origin: { kind: 'human' },
       nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined,
@@ -694,8 +710,29 @@ export class AgentSession implements RuntimeHost {
     return !!this.current?.offline
   }
 
+  /**
+   * The person asked for offline work: from now on this turn uses no native media. Approved sound can no longer be
+   * heard (a read under way is aborted), and the runtime puts native video review away for the rest of the turn.
+   */
   markOffline(): void {
-    if (this.current) this.current.offline = true
+    const cur = this.current
+    if (!cur) return
+    cur.offline = true
+    cur.media?.abort()
+    this.runtime?.revokeMedia?.('the person asked to work offline')
+  }
+
+  /** Aborted once this turn goes offline (or when there is no turn): pass it to any read of approved media. */
+  get mediaSignal(): AbortSignal {
+    const cur = this.current
+    if (!cur || cur.offline || this.chat.videoOffline) return AbortSignal.abort()
+    cur.media ??= new AbortController()
+    return cur.media.signal
+  }
+
+  /** No native media for this turn: the chat is set to offline work, or the person asked for it in this turn. */
+  get mediaOff(): boolean {
+    return !!this.chat.videoOffline || !!this.current?.offline
   }
 
   /** Shared by a program's replies until Stop. A replacement program gets a new signal. */
@@ -725,7 +762,7 @@ export class AgentSession implements RuntimeHost {
    */
   private canHear(grant: SoundApproval): boolean {
     const cur = this.current
-    return !!cur && cur.kind === 'user' && cur.origin.kind === 'human' && !this.refusesWork &&
+    return !!cur && cur.kind === 'user' && cur.origin.kind === 'human' && !this.refusesWork && !cur.offline && !this.chat.videoOffline &&
       this.account.id === grant.accountId && this.runningModel === grant.model &&
       (!this.state.model || this.state.model === grant.model) && this.host.allowsSound?.(this, grant) === true
   }

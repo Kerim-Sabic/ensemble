@@ -281,6 +281,14 @@ export default async function sound166(c: Ctx): Promise<void> {
     await c.until('the turn runs', () => s.busy)
     check('offline words keep the sound local without a sound warning', !live().sent.at(-1)?.audio && soundNotices() === before)
     await settle()
+    // "Keep this offline" is a direction for the chat (offlineDirection): sound stays local until the person allows online work again.
+    hub.send({ chatId: chat.id, to: g.id, text: 'Listen to it now', attachments: [wav('harbor-take.wav', g.id)] })
+    await c.until('the turn runs', () => s.busy)
+    check('while the chat is offline, a newly approved sound is not shared, and the chat says why', !live().sent.at(-1)?.audio && notices().some((n) => /sound was not sent/.test(n) && /offline/.test(n)))
+    await settle()
+    hub.send({ chatId: chat.id, to: g.id, text: 'You can go online again.' })
+    await c.until('the turn runs', () => s.busy)
+    await settle()
 
     // A model that cannot hear: no tool, the agent is told, the person is told; one click hears with a model that can.
     hub.updateAccount(g.id, { model: 'gpt-6.1-sol' })

@@ -1130,7 +1130,7 @@ export class Hub implements SessionHost {
     const a = session.account
     return a.id === grant.accountId && this.accounts.baseId(a.id) === grant.baseId &&
       this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) &&
-      !this.guard.unattended(session.chat) && this.soundModel(a, grant.model)?.value === grant.model &&
+      !this.guard.unattended(session.chat) && !session.mediaOff && this.soundModel(a, grant.model)?.value === grant.model &&
       this.soundReach(a.id, grant.model).route !== 'local'
   }
 
@@ -1155,11 +1155,13 @@ export class Hub implements SessionHost {
     const ready = this.accounts.statuses.get(account.id)?.state === 'ready' && !this.accounts.limitedUntil(account.id)
     const mismatch = !model || (how.runModel && how.runModel !== model.value) ||
       approved.some(f => f.nativeAudioModel && f.nativeAudioModel !== model.value)
-    const usable = ready && !mismatch && !this.guard.unattended(chat) && reach.route !== 'local' ? approved : []
+    const offline = !!chat.videoOffline || localSourcesOnly(text)
+    const usable = ready && !mismatch && !offline && !this.guard.unattended(chat) && reach.route !== 'local' ? approved : []
     const note = soundContext(sounds, text, reach, usable.length ? account.id : undefined)
     const why = !asked.length || usable.length === asked.length ? ''
       : localVideoOnly(text) ? ''
       : how.control || how.goal ? 'goals, loops and answers from a control do not send sound'
+      : offline ? 'this chat is set to work offline'
       : asked.some((f) => f.nativeAudioFor !== account.id) ? `it was approved for another account, and this message went to ${account.name}`
       : !ready ? `${account.name} is not available right now`
       : chat.recovery || this.guard.unattended(chat) ? 'this review requires a new message in an attended chat'
@@ -2573,12 +2575,16 @@ export class Hub implements SessionHost {
     const offline = direction === 'offline'
     if (!!chat.videoOffline === offline) return
     chat.videoOffline = offline || undefined
-    if (offline) this.hands.cancelVideo(chat.id)
+    if (offline) {
+      this.hands.cancelVideo(chat.id)
+      // Every teammate's turn under way loses its approved media at once, not only at its next turn.
+      for (const s of this.sessionsOf(chat.id)) s.markOffline()
+    }
     for (const s of this.sessionsOf(chat.id)) s.recycle()
     this.saveChats()
     return { id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: offline
-      ? 'Online video is off in this chat for everyone on the team. Say “you can go online” to allow it again.'
-      : 'Online video is allowed again in this chat.' }
+      ? 'Online video is off in this chat for everyone on the team, and approved sound and clips are no longer shared, including in work already under way. Say “you can go online” to allow it again.'
+      : 'Online video is allowed again in this chat. Earlier sound and clip approvals are not brought back: attach them again to share them.' }
   }
 
   /** Existing players and queued watches must stop too when the user steers into offline work. */
@@ -2934,7 +2940,10 @@ ${task.brief}`.slice(0, 3000)
     // Clips approved for native review join the work under way only when that turn already runs on the
     // model they were approved for, on this account. Otherwise they wait for a fresh turn on that model
     // (the message box says so), and an approval that no longer holds is told, never used quietly.
-    const asked = attachments.some(f => f.nativeVideoFor)
+    // A direction to work offline counts before any media in the same message is weighed.
+    const access = this.videoAccess(chat, text)
+    if (localSourcesOnly(text)) this.offlineSteer(session)
+    const asked = attachments.some(f => f.nativeVideoFor) && !session.mediaOff
     const target = asked ? this.reviewFor(chat, account, attachments, text) : undefined
     if (asked && (!target || !session.canSteer || session.runningModel !== target.value)) {
       this.send(req)
@@ -2942,7 +2951,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // Sound to hear goes into the reply under way only when that reply's own model hears it.
     const heard = this.hearing(chat, account, attachments, text, { runModel: session.runningModel })
-    if (attachments.some(f => f.nativeAudioFor) && (!heard.audio || heard.audio.model !== session.runningModel)) {
+    if (attachments.some(f => f.nativeAudioFor) && !session.mediaOff && (!heard.audio || heard.audio.model !== session.runningModel)) {
       this.send(req)
       return 'sent'
     }
@@ -2951,7 +2960,6 @@ ${task.brief}`.slice(0, 3000)
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
-    const access = this.videoAccess(chat, text)
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
@@ -2960,16 +2968,16 @@ ${task.brief}`.slice(0, 3000)
       if (access) session.add(access)
       return 'sent'
     }
-    if (localSourcesOnly(text)) this.offlineSteer(session)
     session.add(item)
     if (access) session.add(access)
+    if (heard?.refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: heard.refused })
     this.touch(chat, text)
     return 'steered'
   }
 
   /** The model a message's approved clips are reviewed on, resolved again now; undefined when the approval no longer holds. */
   private reviewFor(chat: Chat, account: Account, attachments: Attachment[], text: string): ModelOption | undefined {
-    const ready = !chat.recovery && !this.accounts.limitedUntil(account.id) && this.accounts.statuses.get(account.id)?.state === 'ready'
+    const ready = !chat.recovery && !chat.videoOffline && !localSourcesOnly(text) && !this.accounts.limitedUntil(account.id) && this.accounts.statuses.get(account.id)?.state === 'ready'
     return ready ? reviewTarget(attachments, text, account, this.choices(account)) : undefined
   }
 
@@ -2978,6 +2986,7 @@ ${task.brief}`.slice(0, 3000)
     const status = this.accounts.statuses.get(account.id)
     const why = localVideoOnly(text) ? ''
       : how.control || how.goal ? 'goals, loops and answers from a control review clips locally'
+      : chat.videoOffline || localSourcesOnly(text) ? 'this chat is set to work offline'
       : !attachments.some(f => f.nativeVideoFor === account.id) ? `the approval was given for another account, and this message went to ${account.name}`
       : chat.recovery ? 'the team is picking up interrupted work first'
       : this.accounts.limitedUntil(account.id) ? `${account.name} has used up its allowance`
@@ -3012,6 +3021,8 @@ ${task.brief}`.slice(0, 3000)
     if (p.mediaExpired) return 'edit'
     if (p.nativeVideoFor && (p.nativeVideoFor !== account.id || this.accounts.limitedUntil(account.id) || status?.state !== 'ready')) return 'edit'
     if (p.soundExpired || (p.audio && (!this.allowsSound(session, p.audio) || p.run?.model !== p.audio.model))) return 'edit'
+    // Waiting with media from before the chat went offline: it comes back to the box, words and all, never sent with it.
+    if (chat.videoOffline && (p.audio || p.nativeVideoFor)) return 'edit'
     const model = p.run?.model || undefined
     const fits = !p.jsonOnly && !p.project && (!model || model === session.runningModel)
     if (session.busy && fits && session.steerWaiting(itemId)) {
@@ -3164,10 +3175,10 @@ ${task.brief}`.slice(0, 3000)
       attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
       queued: session.busy,
     }
-    const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, attachments, text) : undefined
     const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
     const media = this.mediaFor(session, req, !!(control || goalIn || loopIn || cmd || studying || chat.goal?.status === 'active'))
     const chatFiles = media.review ? attachments.filter(f => !media.review!.sources.some(s => s.path === f.path)) : attachments
+    const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel)
     let body = (reviewModel ? '' : reviewNote) + heard.note + (channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + text + files
@@ -6299,6 +6310,7 @@ ${task.brief}`.slice(0, 3000)
           to: z.number().optional().describe('End, in seconds (at most 60 seconds after from)'),
         },
         run: async (a, signal) => {
+          if (session.mediaOff) return { text: 'Sound is off: the person asked to work offline, so approved sound can no longer be shared in this chat.', isError: true }
           const grant = session.soundGrant
           const granted = grant?.paths || []
           if (!granted.length) return { text: 'No sound file was approved with this message, so nothing can be heard. Ask the person to attach it and allow listening.', isError: true }
@@ -6311,13 +6323,16 @@ ${task.brief}`.slice(0, 3000)
           try {
             const from = typeof a.from === 'number' && Number.isFinite(a.from) ? a.from : 0
             const to = typeof a.to === 'number' && Number.isFinite(a.to) ? a.to : undefined
-            const got = await listenWindow(file, from, to, { signal })
-            // Stopped while it was being read: nothing of it goes back.
+            const media = session.mediaSignal
+            const got = await listenWindow(file, from, to, { signal: signal ? AbortSignal.any([signal, media]) : media })
+            // Stopped while it was being read, or the person asked for offline work: nothing of it goes back.
+            if (media.aborted) return { text: 'Not returned: the person asked to work offline, so approved sound can no longer be shared in this chat.', isError: true }
             if (signal?.aborted || session.soundGrant !== grant) return { text: 'Stopped: the approval ended, so nothing was returned.', isError: true }
             const span = got.to > got.from ? `${secs(got.from)} to ${secs(got.to)}` : 'the whole file'
             const rest = got.duration !== null && got.to < got.duration - 0.05 ? ` The file is ${secs(got.duration)} long: ask with from=${Math.round(got.to * 10) / 10} for the next part.` : ''
             return { text: `Sound of ${name}, ${span} (${got.form}). Pass the audio block to audio(block) to hear it.${rest}`, audio: [{ data: got.data, mime: got.mime }] }
           } catch (e) {
+            if (session.mediaOff) return { text: 'Not returned: the person asked to work offline, so approved sound can no longer be shared in this chat.', isError: true }
             if (e instanceof ListenStopped || signal?.aborted) return { text: 'Stopped: the person stopped this work, so nothing was heard.', isError: true }
             return { text: `Could not hear ${name}: ${e instanceof ListenError ? e.message : 'the file could not be read.'} Nothing was heard, so do not describe how it sounds.`, isError: true }
           }
