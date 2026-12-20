@@ -6,7 +6,8 @@ import type { Chat, Item, Task } from '../../src/shared/types'
 import type { ParallelJob } from '../../src/shared/parallel'
 import type { RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 import { toolText } from '../../src/main/providers/types'
-import { offerParallel, claimsOpen } from '../../src/main/parallel-work'
+import { HandoffStore } from '../../src/main/handoff-store'
+import { claimsOpen } from '../../src/main/parallel-work'
 import { exactName, inspectParallel } from '../../src/main/parallel-git'
 import type { Checks } from './ctx'
 
@@ -16,7 +17,7 @@ const fixtures: ParallelJob[] = [
   {id:'report',title:'Statement',brief:'Produce a statement from the corrected inputs.',check:'Compare the statement to the verified example',reads:['money.txt','dates.txt'],writes:['report.txt'],after:['dates','money']},
 ]
 
-const git = (at:string, ...args:string[])=>execFileSync('git',['-c','user.email=check@example.org','-c','user.name=Test',...args],{cwd:at,encoding:'utf8',windowsHide:true}).trim()
+const git = (at:string, ...args:string[])=>execFileSync('git',['-c','core.autocrlf=false','-c','user.email=check@example.org','-c','user.name=Test',...args],{cwd:at,encoding:'utf8',windowsHide:true}).trim()
 function put(root:string,file:string,contents:string) {
   fs.writeFileSync(path.join(root,file),contents+'\n')
 }
@@ -90,6 +91,7 @@ async function integration(c:Parameters<Checks>[0]) {
     const root=path.join(dataDir,'project')
     fs.mkdirSync(root)
     git(root,'init','-qb','main')
+    git(root,'config','--local','core.autocrlf','false')
     for(const file of ['schema','dates','money','draft'])put(root,file+'.txt','clean')
     commit(root)
     const base=git(root,'rev-parse','HEAD')
@@ -146,6 +148,100 @@ async function integration(c:Parameters<Checks>[0]) {
     c.check('No parallel option or tool on a fresh installation',!h.settings.parallelWork && !tool(first))
     await h.stop(first.id)
     h.updateSettings({parallelWork:true})
+    const sameJob = async (ch:Chat,id:string,name:string) => {
+      const fn = h['toolsFor'](owner(ch)).find(t=>t.name==='assign_task')!
+      return toolText(await fn.run({to:name,title:id,brief:'Change dates.txt and check the new calendar output for '+id,worktree:false}))
+    }
+    const initial = start()
+    const verdict = (await sameJob(initial,'Delivery',second.name))+' '+(await sameJob(initial,'Checkout',gem.name))
+    const original=turns.filter(t=>t.o.account.id===second.id || t.o.account.id===gem.id)
+    c.check('Ordinary comparison really sent two briefs for the same file into the same folder',
+      original.length===2 && original.every(t=>t.o.cwd===root && t.input.text.includes('dates.txt')),verdict)
+    await h.stop(initial.id)
+    const barrier=path.join(dataDir,'cannot-be-a-directory')
+    fs.writeFileSync(barrier,'This is a file')
+    h.updateSettings({worktreeRoot:barrier})
+    const misplaced=start()
+    const mark=turns.length
+    h['assign'](misplaced,lead,{to:second.name,title:'Test',brief:'Change dates.txt and check both sides.',worktree:true})
+    await c.until('ordinary checkout fallback',()=>turns.length>mark,5000)
+    c.check('Ordinary explicit worktree request fell back to the original folder',turns[mark]?.o.cwd===root)
+    await h.stop(misplaced.id)
+    const badPath=start()
+    const problem=begin(badPath)
+    let resolved=false
+    void problem.then(()=>{resolved=true})
+    await c.until('bad checkout path',()=>!!pending(badPath)||resolved,8000)
+    if(pending(badPath))h.respondParallel(pending(badPath)!.requestId,2)
+    c.check('A plan on the same blocked checkout root starts no worker', (await problem).includes('No parallel workers') && !work().length &&
+      !h.tasksOf(badPath.id).length && fs.readFileSync(barrier,'utf8')==='This is a file')
+    await h.stop(badPath.id)
+    h.updateSettings({worktreeRoot:path.join(dataDir,'checkout')})
+    const alias=start()
+    const copy=h.accounts.accounts.find(a=>a.provider==='claude' && a.id!==second.id)!
+    copy.enabled=true
+    copy.model=second.model
+    const beforeCopy=h.accounts.statuses.get(copy.id)!
+    const beforeUser=h.accounts.statuses.get(second.id)!
+    h.accounts.statuses.set(copy.id,{...beforeCopy, state:'ready',models:beforeUser.models,email:'DEMO@test.example'})
+    h.accounts.statuses.set(second.id,{...beforeUser,email:'demo@test.example'})
+    const seats=()=>h['parallelState'](owner(alias),owner(alias).state.runId!).owners.map(x=>x.base)
+    c.check('A known provider sign-in under two labels counts only once',seats().filter(id=>[second.id,copy.id].includes(id)).length===1)
+    const oldLead=h.accounts.statuses.get(lead.id)!
+    const former=copy.provider
+    copy.provider=lead.provider
+    copy.model='gpt-6.1-sol'
+    h.accounts.statuses.set(copy.id,{...beforeCopy,state:'ready',models:oldLead.models,email:'CHAT@test.example'})
+    h.accounts.statuses.set(lead.id,{...oldLead,email:'chat@test.example'})
+    c.check('An alias of the lead cannot consume its reserve',!seats().includes(copy.id))
+    copy.provider=former
+    copy.enabled=false
+    h.accounts.statuses.set(copy.id,beforeCopy)
+    h.accounts.statuses.set(lead.id,oldLead)
+    h.accounts.statuses.set(second.id,beforeUser)
+    const compare=begin(alias)
+    const confirm=await waitPlan(alias,compare)
+    h.accounts.statuses.set(second.id,{...beforeUser,email:'new-sign-in@test.example'})
+    h.respondParallel(confirm.requestId,2)
+    c.check('Sign-in change invalidates a choice without any workers', (await compare).includes('sign-ins changed') && !work().length)
+    h.accounts.statuses.set(second.id,beforeUser)
+    await h.stop(alias.id)
+    const withdrawn=start()
+    const remove=begin(withdrawn)
+    const card=await waitPlan(withdrawn,remove)
+    h.updateSettings({parallelWork:false})
+    c.check('Withdrawing the setting expires the plan and consumes no starts', !(h.respondParallel(card.requestId,2)) && !!(await remove) && !work().length)
+    await h.stop(withdrawn.id)
+    h.updateSettings({parallelWork:true})
+    const interrupted=start()
+    const partial=begin(interrupted)
+    const allowance=await waitPlan(interrupted,partial)
+    // Directly inspect git preparation from the fixture, without sleeps or a
+    // time-of-day race. Stop just after one new checkout has landed.
+    const state=h['parallelState'].bind(h)
+    let didStop=false
+    h['parallelState']=(session,turn)=>{
+      if(!didStop && session.chat.id===interrupted.id && fs.existsSync(h.settings.worktreeRoot!) &&
+         fs.readdirSync(h.settings.worktreeRoot!).some(x=>x.startsWith('project-wt-group-'))) {
+        didStop=true
+        h['parallelOffers'].get(interrupted.id)!.abort()
+      }
+      return state(session,turn)
+    }
+    h.respondParallel(allowance.requestId,2)
+    await partial
+    h['parallelState']=state
+    c.check('Aborting preparation starts no work and retains the original checkout',didStop && !work().length &&
+      git(root,'worktree','list','--porcelain').split('worktree ').length===2 && git(root,'rev-parse','HEAD')===base)
+    await h.stop(interrupted.id)
+    const decline=start()
+    const pn=begin(decline)
+    const cardNo=await waitPlan(decline,pn)
+    h.respondParallel(cardNo.requestId,0)
+    await pn
+    const rejectedTool=await sameJob(decline,'Retry using a different tool',second.name)
+    c.check('Decline cannot be bypassed through ordinary assignment on the same turn',!h.tasksOf(decline.id).length,rejectedTool)
+    await h.stop(decline.id)
     const ch=start()
     const ct=tool(ch)!
     c.check('Only enabled in the attended team',!!ct && !h['toolsFor'](h['session'](ch,second)).some(t=>t.name===ct.name))
@@ -231,6 +327,19 @@ async function integration(c:Parameters<Checks>[0]) {
     c.check('Unclaimed file blocks merge even after the worker reports success',!rejected.stamp && rejected.reason?.includes('extra.txt'),rejected.reason)
     git(wt.path,'rm','--quiet','extra.txt')
     git(wt.path,'commit','-qm','Stay within assigned files')
+    const history=await inspectParallel(one)
+    c.check('An earlier extra file that disappeared is still caught in branch history',!history.stamp && history.reason?.includes('extra.txt'),history.reason)
+    // Model a clean replacement commit on this disposable test branch only.
+    git(wt.path,'reset','--soft',wt.baseSha)
+    commit(wt.path)
+    put(wt.path,'extra.txt','new uncommitted change')
+    c.check('An uncommitted addition prevents a scope receipt',!(await inspectParallel(one)).stamp)
+    fs.unlinkSync(path.join(wt.path,'extra.txt'))
+    put(root,'schema.txt','changed underneath branch')
+    commit(root)
+    c.check('The branch cannot merge against a changed input',!!(await inspectParallel(one)).reason?.includes('original branch'))
+    put(root,'schema.txt','new source')
+    commit(root)
     const p=await h.worktreeReview(b.id,one.id)
     c.check('A reviewed commit gets a stamp only after checking its whole diff',!!p?.parallel?.stamp,p?.parallel?.reason)
     c.check('A merge with no receipt is refused',!(await h.worktreeMerge(b.id,one.id)).ok)
@@ -250,6 +359,27 @@ async function integration(c:Parameters<Checks>[0]) {
     c.check('Neither reports nor a merge issued the successor',tasks.length===2 && work().length===2)
     await h.stop(b.id)
     c.check('No changes leaked from the sibling',fs.existsSync(path.join(root,'draft.txt')) && !fs.existsSync(path.join(root,'money-new.txt')))
+    const otherTurn=start()
+    const oneJob={requestKey:'next-only',jobs:[{...f,id:'us',title:'Regional date',brief:'Use US local time for sales.',check:'All local calendar boundaries hold',writes:['holiday.txt']},
+      {...m,id:'eu',title:'Euro conversion',brief:'Include EUR fees.',check:'Include fractional cents in display test',writes:['fees.txt']}]}
+    const narrow=begin(otherTurn,oneJob)
+    const narrowQuestion=await waitPlan(otherTurn,narrow)
+    h.respondParallel(narrowQuestion.requestId,1)
+    const narrowResult=await narrow
+    const oneTask=h.tasksOf(otherTurn.id)
+    c.check('Narrow approval starts only the first displayed account',oneTask.length===1 && work().length===3 && oneTask[0]?.parallel?.job==='us',narrowResult)
+    const alone=oneTask[0]!
+    const lost=work().find(a=>a.o.account.id===alone.to)!
+    const id=lost.o.account.id
+    lost.o.host.emit({type:'exit',error:'Worker exited unexpectedly'})
+    await c.until('unknown outcome visible',()=>alone.status!=='running')
+    c.check('Dead worker stays with original owner with no automatic replay',alone.status==='interrupted' && alone.to===id && alone.handoff?.attempt===1 && work().length===3,alone.status)
+    const stored = new HandoffStore().read(path.join(dataDir,'chats',otherTurn.id,'tasks.json'),otherTurn.id)
+    c.check('A new reader finds one uncertain operation, the same checkout, owner and attempt',stored.length===1 && stored[0].status==='interrupted' && stored[0].to===id && stored[0].worktree?.path===alone.worktree?.path && stored[0].handoff?.attempt===1)
+    const nextAssignment=h['assign'](otherTurn,lead,{to:lost.o.account.name,title:'Elsewhere',brief:'Write the other change in another folder.',worktree:false})
+    c.check('A reserved guest cannot be assigned another unrelated task',oneTask.length===1 && work().length===3,nextAssignment)
+    await h.stop(otherTurn.id)
+
   } finally { await h.dispose() }
 }
 
