@@ -27,6 +27,7 @@ import astra63 from './astra63'
 import live64 from './live64'
 import channel64 from './channel64'
 import gemini65 from './gemini65'
+import placement8 from './placement8'
 import signin65 from './signin65'
 import social65 from './social65'
 import socialui65 from './socialui65'
@@ -136,6 +137,7 @@ export const CHECKS: [string, Checks][] = [
   ['Live run activity and local checks', live64],
   ['Channel comparisons and timing beyond the top five', channel64],
   ['Gemini accounts, attachments, permissions and conversation recovery', gemini65],
+  ['Idle account placement and the signed-in Gemini model', placement8],
   ['Connector browser sign-in and cancellation', signin65],
   ['Social and ad requests, reviews and account isolation', social65],
   ['Social connection setup, scope and access', socialui65],

@@ -714,6 +714,7 @@ function registerIpc(): void {
       return { file }
     },
     videoCapability: (id: string) => hub.videoCapability(id),
+    previewPlacement: (id: string) => hub.previewPlacement(id),
     clipSizes: (paths: string[]) => clipSizes(paths),
     soundReach: async (id: string, model?: string) => hub.soundReach(String(id), typeof model === 'string' ? model : undefined),
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>

@@ -11,6 +11,7 @@ const METHODS = [
   'bootstrap',
   'switchDemo',
   'updateSettings',
+  'previewPlacement',
   'discoverAccounts',
   'setupStatus',
   'installClaude',

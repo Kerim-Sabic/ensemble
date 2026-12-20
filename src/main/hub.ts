@@ -63,6 +63,7 @@ import { handoverLine } from '@shared/failover'
 import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, newestAstra, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
 import { resetsForRoster } from '@shared/resets'
 import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
+import { placement } from './placement'
 import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
 import { Guard, shellSandboxed } from './guard'
@@ -386,6 +387,9 @@ export class Hub implements SessionHost {
   private reviewAccess = new WeakMap<Chat, AbortController>()
   private onlineReviews = new AbortController()
   private tasks = new Map<string, Task[]>()
+  private placementOrder = 0
+  private lastPlaced = new Map<string, number>()
+  private awaitingBrief = new Map<string, { chatId: string; base: string; by: string; until: number }>()
   private asks = new Map<string, OpenAsk>()
   private chatter = new Map<string, number[]>()
   /** Who is waiting on whom for an answer, by session key. */
@@ -954,6 +958,7 @@ export class Hub implements SessionHost {
     // Who led each chat that follows the usual lead, before the change.
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
+    if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
     if (before.browser && !this.settings.browser) {
       this.hands.cancelVideo()
       this.onlineReviews.abort()
@@ -2603,7 +2608,7 @@ export class Hub implements SessionHost {
    * fine one when the lead is running low. Null when the lead has as much as anyone, or works alone.
    */
   spareFor(chat: Chat, lead: Account): { lead: string; leadLeft: number; mate: string; mateLeft: number; low?: boolean } | null {
-    if (lead.spawned || !this.settings.smartModels) return null
+    if (lead.spawned || !this.settings.smartModels || this.settings.idleAccounts) return null
     const leftOf = (a: Account): number => {
       const b = budgetOf(this.accounts.usage.get(this.accounts.baseId(a.id)))
       return Math.min(b.session?.left ?? 0.5, b.weekly?.left ?? 0.5)
@@ -2627,6 +2632,50 @@ export class Hub implements SessionHost {
   private staleUsage(a: Account, now = Date.now()): boolean {
     const u = this.accounts.usage.get(a.id)
     return !!u?.updatedAt && now - u.updatedAt > STALE_USAGE_MS
+  }
+
+  /** Preview only. Don't open a session, refresh a login, update recency or start a task. */
+  previewPlacement(id: string) {
+    const chat = this.chats.get(id)
+    return chat ? this.placementFor(chat) : null
+  }
+
+  private placementFor(chat: Chat, model?: string, effort?: string) {
+    const provider = this.providerOfModel(model)
+    const lead = this.accounts.baseId(this.lead(chat)?.id || '')
+    const taken = new Set<string>()
+    for (const session of this.sessions.values()) {
+      if (session.busy || session.state.queued) taken.add(this.accounts.baseId(session.account.id))
+    }
+    for (const tasks of this.tasks.values()) for (const task of tasks) {
+      if (task.status === 'queued' || task.status === 'running') taken.add(this.accounts.baseId(task.to))
+    }
+    // A spawn without a brief and its follow-up assignment are two separate
+    // tool calls. Reserve that sign-in briefly, including across chats.
+    for (const r of this.awaitingBrief.values()) if (r.until > Date.now()) taken.add(r.base)
+    const attended = !this.guard.unattended(chat)
+    const seats = this.accounts.accounts.map(a => {
+      const usage = this.accounts.usage.get(a.id)
+      const metered = !!(usage?.session || usage?.weekly)
+      return {
+        account: a, ready: this.accounts.isReady(a.id), lead: lead === a.id,
+        allowed: a.provider !== 'gemini' || attended,
+        compatible: (!provider || provider === a.provider) && (!(model || effort) || typeof this.runFor(a, model, effort) !== 'string'),
+        supply: this.accounts.limitedUntil(a.id) ? 'out' as const : this.accounts.supply(a.id).state,
+        stale: metered && this.staleUsage(a), metered,
+        occupied: taken.has(a.id), last: this.lastPlaced.get(a.id) || 0
+      }
+    })
+    return placement(seats, this.capacity().more > 0)
+  }
+
+  private idleAccount(chat: Chat, model?: string, effort?: string): Account | undefined {
+    const { next } = this.placementFor(chat, model, effort)
+    return next ? this.accounts.get(next) : undefined
+  }
+
+  private placed(id: string): void {
+    this.lastPlaced.set(this.accounts.baseId(id), ++this.placementOrder)
   }
 
   private pick(chat: Chat, opts: { exclude: string[]; provider?: Account['provider']; wantsTop?: boolean; roomy?: boolean; home?: string; spareLead?: boolean }): Account | null {
@@ -3265,6 +3314,9 @@ ${task.brief}`.slice(0, 3000)
       const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
       const spare = big ? this.spareFor(chat, account) : null
       if (spare) body = spareNote(spare) + body
+      if (big && this.settings.idleAccounts && this.teamOf(chat).length > 1) {
+        body = 'Use idle accounts is on. Keep coupled work with one owner. For an independent task use assign_task with to="auto" unless a particular account or model is required. If nobody is free, continue yourself.\n\n' + body
+      }
     }
     if (channel && mode !== 'plan') body = channelNote(mode === 'quick' ? 'analyze' : channel, text) + body
     if (studying) body = studyNote({ topic: topicLine(studying), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, lead: toLead }) + body
@@ -3592,6 +3644,9 @@ ${task.brief}`.slice(0, 3000)
   }
 
   async stop(chatId: string, accountId?: string): Promise<void> {
+    for (const [id, r] of this.awaitingBrief) {
+      if (r.chatId === chatId && (!accountId || id === accountId || r.by === accountId)) this.awaitingBrief.delete(id)
+    }
     const targets = this.sessionsOf(chatId).filter((s) => !accountId || s.account.id === accountId)
     const quiet = Symbol('stop')
     if (!accountId) this.quiet.set(chatId, quiet)
@@ -4084,6 +4139,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   private setTask(task: Task, status: TaskStatus, result?: string): void {
+    this.awaitingBrief.delete(task.to)
     task.status = status
     if (status !== 'running') task.holding = undefined
     if (status === 'running') task.startedAt = Date.now()
@@ -4981,6 +5037,9 @@ ${task.brief}`.slice(0, 3000)
       // Someone who is not the lead hands work to the agents they started themselves.
       if (!mine.length) return 'You have not started any agents of your own yet. Start one with spawn_agent (it can take the task in the same call), or do the work yourself.'
       to = [...mine].sort((a, b) => Number(this.session(chat, a).busy) - Number(this.session(chat, b).busy) || this.session(chat, a).state.queued - this.session(chat, b).state.queued)[0]
+    } else if (auto && this.settings.idleAccounts) {
+      to = this.idleAccount(chat, args.model, args.effort)
+      if (!to) return 'No free sign-in can take this automatic assignment. Keep the work with its owner. Do not retry or start extra agents to bypass the reserve.'
     } else if (auto) {
       // A model named for the task decides which kind of teammate can take it.
       const provider = this.providerOfModel(args.model)
@@ -5037,6 +5096,7 @@ ${task.brief}`.slice(0, 3000)
     list.push(task)
     this.setTask(task, 'queued')
 
+    if (auto && isLead && this.settings.idleAccounts) this.placed(to.id)
     this.session(chat, from).add({ id: uid('d'), kind: 'delegate', ts: Date.now(), taskId: task.id, to: to.id, title: task.title, brief })
     if (this.lead(chat)?.id === from.id) this.floorSoon(chat)
     const who = `${to.name}${auto ? ' (picked as the freest teammate)' : ''}${how.label ? `, running ${how.label}` : ''}`
@@ -5089,6 +5149,7 @@ ${task.brief}`.slice(0, 3000)
       base = named ? this.accounts.get(this.accounts.baseId(named.id)) : undefined
       if (!base || base.spawned || !base.enabled) return `There is no account called "${asked}". Call roster to see the accounts, or leave account out to have the best one picked.`
       if (this.accounts.statuses.get(base.id)?.state !== 'ready') return `${base.name} is not signed in right now. Leave account out to have the best one picked.`
+      if (this.settings.idleAccounts && base.provider === 'gemini' && this.guard.unattended(chat)) return 'Gemini is available in attended chats only.'
       const until = this.accounts.limitedUntil(base.id)
       if (until) return `${base.name} has no usage allowance left until ${clock(until)}. Leave account out to have the best one picked.`
       // A lead that names its own account for every agent would leave the rest of the team idle and
@@ -5098,10 +5159,13 @@ ${task.brief}`.slice(0, 3000)
       const even = this.accounts.accounts
         .filter((a) => a.enabled && a.id !== wanted.id && a.provider === wanted.provider && this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) && this.accounts.supply(a.id).state === 'ok')
         .sort((a, b) => this.agentsOn(chat, a.id) - this.agentsOn(chat, b.id))[0]
-      if (even && this.agentsOn(chat, wanted.id) - this.agentsOn(chat, even.id) >= 2 && typeof this.runFor(even, args.model, args.effort) !== 'string') {
+      if (!this.settings.idleAccounts && even && this.agentsOn(chat, wanted.id) - this.agentsOn(chat, even.id) >= 2 && typeof this.runFor(even, args.model, args.effort) !== 'string') {
         moved = wanted.name
         base = even
       }
+    } else if (this.settings.idleAccounts) {
+      base = this.idleAccount(chat, args.model, args.effort)
+      if (!base) return 'No free sign-in can take another automatic agent. Keep the work with its owner. Do not retry or start extra agents to bypass the reserve.'
     } else {
       // A model named by family ("luna", "astra", "haiku") says which provider's account it needs.
       const m = (args.model || '').trim()
@@ -5147,6 +5211,11 @@ ${task.brief}`.slice(0, 3000)
     }
     chat.agents = [...(chat.agents || []), agent]
     this.accounts.register(agent)
+    if (this.settings.idleAccounts) {
+      if (!asked || /^(auto|any|anyone)$/i.test(asked)) this.placed(base.id)
+      for (const [id, r] of this.awaitingBrief) if (r.until <= Date.now()) this.awaitingBrief.delete(id)
+      this.awaitingBrief.set(agent.id, { chatId: chat.id, base: base.id, by: by.id, until: Date.now() + 60_000 })
+    }
     this.saveChats()
     this.emit({ type: 'chat', chat })
     this.session(chat, by).add({ id: uid('w'), kind: 'spawn', ts: Date.now(), agentId: agent.id, name, role, base: base.id })
@@ -5231,6 +5300,7 @@ ${task.brief}`.slice(0, 3000)
       this.dropWaiting(s.key)
     }
     agent.spawned.gone = true
+    this.awaitingBrief.delete(agent.id)
     this.saveChats()
     this.emit({ type: 'chat', chat })
     return `${agent.name} was sent home.`

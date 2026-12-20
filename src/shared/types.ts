@@ -138,6 +138,11 @@ export interface Supply {
   window?: 'session' | 'weekly'
 }
 
+export interface Placement {
+  next?: string
+  rows: { id: string; reason: string; open: boolean }[]
+}
+
 /**
  * A lead that ran out (or was about to) and the teammate who took over by itself. Kept on the
  * chat until the lead changes again, so the window can say "covered by" and offer to hand back.
@@ -225,6 +230,8 @@ export interface Settings {
    * An account with a model picked by hand is left alone.
    */
   smartModels: boolean
+  /** Opt in to one automatic worker per free sign-in, keeping the lead's sign-in clear. */
+  idleAccounts?: boolean
   /** How many extra agents the team may start in one chat. 0 means none, -1 lets the app decide from the allowance left. */
   maxAgents: number
   /** How many agents any one agent may start. */
@@ -1265,6 +1272,7 @@ export interface EnsembleApi extends OperatorBridge {
   onEvent(cb: (ev: HubEvent) => void): () => void
 
   updateSettings(patch: Partial<Settings>): Promise<Settings>
+  previewPlacement(chatId: string): Promise<Placement | null>
 
   discoverAccounts(): Promise<AccountCandidate[]>
   setupStatus(): Promise<SetupStatus>
