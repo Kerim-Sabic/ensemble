@@ -5,7 +5,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 
-const root = path.resolve(process.env.ENS_LAB, 'public', 'results')
+const root = process.argv.includes('--recorded')
+  ? path.resolve('scripts/replay/observations')
+  : path.resolve(process.env.ENS_LAB, 'public', 'results')
 const split = process.argv[2] ?? 'test'
 assert.ok(['test','dev'].includes(split))
 const n = split === 'test' ? 320 : 80
@@ -75,6 +77,7 @@ for(const model of ['4b','8b']){
   const data = fs.readFileSync(prefix+'.jsonl','utf8')
   assert.equal(hash(data),report.ledger)
   const cases = data.trim().split('\n').map(s=>checked(JSON.parse(s)))
+  for(const {task,family} of cases) assert.match(task,new RegExp('^'+family+'_[0-9]+$'))
   assert.equal(new Set(cases.map(r=>r.task)).size,n)
   assert.equal(cases.length,n)
   const families = [...new Set(cases.map(r=>r.family))]

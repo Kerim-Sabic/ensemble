@@ -63,4 +63,4 @@ foreach ($split in "dev", "test") {
 }
 ```
 
-This is a controlled, local test of structured tool selection. It cannot establish a universal advantage, compare commercial assistants, or certify the price, quality or speed of a live provider. Model-card sources checked on 20 December 2026 are [Qwen3-8B-GGUF](https://huggingface.co/Qwen/Qwen3-8B-GGUF) and [Qwen3-4B-Instruct-2507-GGUF](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507-GGUF).
+This is a controlled, local test of structured tool selection. It cannot establish a universal advantage, compare commercial assistants, or certify the price, quality or speed of a live provider. Model cards checked on 20 December 2026 are [Qwen3-8B-GGUF](https://huggingface.co/Qwen/Qwen3-8B-GGUF) and [Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507). The smaller model used [Unsloth’s Q6_K conversion](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF).
