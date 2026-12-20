@@ -522,6 +522,15 @@ export interface Attachment {
   kind: 'image' | 'file'
 }
 
+/** Clips put back for the message box (resumeClips, reuseClips), in order. Never with an approval. */
+export interface ResumedClips {
+  files: { name: string; path: string; kind: 'file' }[]
+  /** For each file, the clip of the earlier review it is, and where to start again (resumeClips only). */
+  clips: { n: number; start?: { picture?: number; sound?: number } }[]
+  /** Clips that could not be put back, and why, in fixed words. */
+  left: { n: number; why: 'not recorded' | 'changed or missing' | 'not found' | 'ambiguous' }[]
+}
+
 export interface QuestionSpec {
   question: string
   header?: string
@@ -615,6 +624,12 @@ export type Item =
       action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean }
       /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
       handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
+      /**
+       * A native video review's checkpoint: per clip, what came back of pictures and sound, as bounded numbers
+       * (src/shared/review-progress.ts). `text` keeps the 7.0.8 wording for older readers. Read only through
+       * reviewProgress(), which drops anything that is not a number or a known state.
+       */
+      review?: import('./review-progress').ReviewProgress
     })
   | (ItemBase & {
       /**
@@ -1172,6 +1187,11 @@ export interface SendRequest {
    * lead transcript. The engine then gives the lead the app's record of that work with the message.
    */
   work?: { requestId: string }
+  /**
+   * Sent from a native review's Resume action: for attachments of this message (by their place in it), where the
+   * person asked each stream to start again. Used only for clips this message itself approves for the full timeline.
+   */
+  resume?: { clips: { index: number; picture?: number; sound?: number }[] }
   chatId: string
   to: string
   text: string
@@ -1368,6 +1388,13 @@ export interface EnsembleApi extends OperatorBridge {
   resumeChat(id: string): Promise<void>
   /** Leaves what was cut short as it is. */
   dismissRecovery(id: string): Promise<void>
+  /**
+   * A native review's clips put back for the message box, from the checkpoint notice `noticeId` in this chat: each the
+   * very file the person attached then, checked to be unchanged. Unapproved: nothing is sent or approved here.
+   */
+  resumeClips(chatId: string, noticeId: string, clips?: number[]): Promise<ResumedClips>
+  /** The clips attached to one of the person's own messages in this chat, still there and unapproved, to attach again. */
+  reuseClips(chatId: string, accountId: string, itemId: string): Promise<ResumedClips>
   exportChat(id: string): Promise<string | null>
   folderChanges(id: string): Promise<FolderChanges>
   /** First run: a folder's top-level names and whether it is a git repository (read only). */

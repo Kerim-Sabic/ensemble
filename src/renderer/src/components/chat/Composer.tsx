@@ -42,6 +42,29 @@ export const seedComposer = (text: string, attachments?: Attachment[]): void =>
 export const seedWork = (chatId: string, text: string, requestId: string): void =>
   void composerBus.dispatchEvent(new CustomEvent('seed-work', { detail: { chatId, text, requestId } }))
 
+/**
+ * Picking one clip of a native review up again (ReviewCheckpoint): the words go in the box, a draft already there is
+ * set aside above it, and no file or approval comes with them. The box then says what is still needed: the clip
+ * attached again, and Native review and Full timeline + sound chosen for this message.
+ */
+export const seedReview = (chatId: string, text: string, put: ResumeSeed): void =>
+  void composerBus.dispatchEvent(new CustomEvent('seed-review', { detail: { chatId, text, ...put } }))
+
+/** What a resume puts in the box besides its words: the verified files (unapproved), which clips they are, where each restarts, and what was left out. */
+export interface ResumeSeed {
+  clips: number[]
+  files: { name: string; path: string; kind: 'file' }[]
+  starts: Record<string, { picture?: number; sound?: number }>
+  left: { n: number; why: string }[]
+}
+
+/** A resume in each message box, while its words are there (this window only; nothing of it is saved). */
+const resumesKept = new Map<string, ResumeSeed>()
+
+/** Clips from one of the person's earlier messages, added to the box as plain attachments (approved again for the new message). */
+export const reuseFiles = (chatId: string, files: { name: string; path: string; kind: 'file' }[]): void =>
+  void composerBus.dispatchEvent(new CustomEvent('reuse-files', { detail: { chatId, files } }))
+
 // What you were typing in each chat, and for a new chat in each project, survives switching away and back,
 // and a restart, with what goes with it (drafts.ts).
 
@@ -125,6 +148,21 @@ export function Composer() {
   useEffect(() => {
     if (workRef && (workRef.slot !== slot || !text.trim())) setWorkRef(null)
   }, [workRef, slot, text])
+  // The box holds a resumed native review of one clip (seedReview): it shows what the message still needs.
+  // Kept per message box for this window, so coming back to the chat still shows it and still sends its restart times.
+  const [resumeRef, setResumeRef] = useState<(ResumeSeed & { slot: string }) | null>(() => {
+    const kept = resumesKept.get(slot)
+    return kept ? { ...kept, slot } : null
+  })
+  useEffect(() => {
+    if (resumeRef && resumeRef.slot !== slot) {
+      const kept = resumesKept.get(slot)
+      setResumeRef(kept ? { ...kept, slot } : null)
+    } else if (resumeRef && !text.trim()) {
+      resumesKept.delete(slot)
+      setResumeRef(null)
+    } else if (!resumeRef && text.trim() && resumesKept.has(slot)) setResumeRef({ ...resumesKept.get(slot)!, slot })
+  }, [resumeRef, slot, text])
   // While the agent works, a message steers the work under way unless this is on: then it waits for the reply.
   const [afterReply, setAfterReply] = useState(false)
   // The one-time explanation of steering, until it has been seen and put away (or used).
@@ -384,11 +422,40 @@ export function Composer() {
       focusEnd()
     }
     composerBus.addEventListener('seed-work', onWork)
+    const onResume = (e: Event): void => {
+      const d = (e as CustomEvent<ResumeSeed & { chatId: string; text: string }>).detail
+      if (!d || d.chatId !== chatId) return
+      const box = { text: textRef.current, attachments: filesRef.current, extras: extrasRef.current }
+      if (hasBox(box)) {
+        drafts.setAside(slotRef.current, { ...box, why: 'earlier' })
+        toast('Your message is kept above the box.')
+      }
+      setText(d.text)
+      // Only files the engine verified come with it, as plain attachments: each is approved again for this message.
+      setAttachments(d.files.map(({ name, path, kind }) => ({ name, path, kind })))
+      setExtras(NO_EXTRAS)
+      setUndo(null)
+      setWorkRef(null)
+      const seed: ResumeSeed = { clips: d.clips, files: d.files, starts: d.starts, left: d.left }
+      resumesKept.set(slotRef.current, seed)
+      setResumeRef({ ...seed, slot: slotRef.current })
+      focusEnd()
+    }
+    composerBus.addEventListener('seed-review', onResume)
+    const onReuse = (e: Event): void => {
+      const d = (e as CustomEvent<{ chatId: string; files: { name: string; path: string; kind: 'file' }[] }>).detail
+      if (!d || d.chatId !== chatId || !d.files.length) return
+      setAttachments((now) => [...now, ...d.files.filter((f) => !now.some((a) => a.path === f.path)).map(({ name, path, kind }) => ({ name, path, kind }))])
+      focusEnd()
+    }
+    composerBus.addEventListener('reuse-files', onReuse)
     composerBus.addEventListener('seed', onSeed)
     uiBus.addEventListener('focus-composer', focusEnd)
     return () => {
       composerBus.removeEventListener('seed', onSeed)
       composerBus.removeEventListener('seed-work', onWork)
+      composerBus.removeEventListener('seed-review', onResume)
+      composerBus.removeEventListener('reuse-files', onReuse)
       composerBus.removeEventListener('studio-review', onReview)
       uiBus.removeEventListener('focus-composer', focusEnd)
     }
@@ -489,8 +556,15 @@ export function Composer() {
     // A Work follow-up goes as a new message to the lead with the record of that work, never into a reply under way.
     const work = workRef && workRef.slot === sentFrom && chatId && body && !opts.mode && !opts.goal && !opts.loop ? { requestId: workRef.requestId } : undefined
     setWorkRef(null)
+    // A resume says where each of its verified clips starts again, only for clips this message approves for the full timeline.
+    const resumeClips = resumeRef && resumeRef.slot === sentFrom
+      ? outgoing.flatMap((a, index) => ('nativeTimeline' in a && a.nativeTimeline && resumeRef.starts[a.path] ? [{ index, ...resumeRef.starts[a.path] }] : []))
+      : []
+    const resume = resumeClips.length ? { clips: resumeClips } : undefined
+    resumesKept.delete(sentFrom)
+    setResumeRef(null)
     if (work) delete opts.steer
-    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), onCreated: (id) => (created = id) })
+    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), ...(resume ? { resume } : {}), onCreated: (id) => (created = id) })
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
@@ -510,7 +584,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef])
+  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, resumeRef])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -922,6 +996,32 @@ export function Composer() {
           setFocus(a.id)
           setShowReviewers(false)
         }} />}
+        {resumeRef && resumeRef.slot === slot && (() => {
+          const want = resumeRef.clips.length
+          const which = want === 1 ? `clip ${resumeRef.clips[0]}` : `${want} clips`
+          const ready = attachments.filter(a => nativeClip(a.path))
+          const mine = ready.filter(a => resumeRef.files.some(f => f.path === a.path)).length
+          const step = !ready.length ? (want ? `attach ${which} again (MP4 or WebM).` : 'attach the clip again (MP4 or WebM).')
+            : !videoAccount ? 'native review needs a ChatGPT model that takes video and sound, such as GPT-6.3-Astra. Choose one for this message.'
+            : !offerReview ? 'native review is not available for this message right now (see below).'
+            : !reviewing ? (reviewable.length > 1 ? `choose “Review all ${reviewable.length} clips natively”, and keep Full timeline + sound on.` : 'tick Native review for the clip, and keep Full timeline + sound on.')
+            : !timeline ? 'turn on Full timeline + sound, so pictures and sound are both reviewed from the times above.'
+            : null
+          return (
+            <div role="status" data-resume-step={step ? 'todo' : 'ready'} className="px-4 pt-2 text-[12px] leading-relaxed">
+              <p className={step ? 'text-warn' : 'text-ink-2'}>
+                <span className="font-medium">Resuming {which || 'a review'}{mine ? ` (${mine === 1 ? 'the same file is' : `the same ${mine} files are`} back, unapproved)` : ''}: </span>
+                {step ?? 'approved for native review with Full timeline + sound, for this message only.'}
+                {step && ' Earlier approvals are not reused.'}
+              </p>
+              {resumeRef.left.length > 0 && (
+                <p className="text-ink-3">
+                  Not put back: {resumeRef.left.map(l => `clip ${l.n} (${l.why})`).join(', ')}. Attach {resumeRef.left.length === 1 ? 'it' : 'them'} yourself to include {resumeRef.left.length === 1 ? 'it' : 'them'}.
+                </p>
+              )}
+            </div>
+          )
+        })()}
         {hasClips && attachments.some(f => videoFile(f.path) && !geminiFiles.includes(f.path)) && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
           <p role="status" className="min-w-0 flex-[1_1_260px]">
           {reviewing && reviewable.length > 1 && <span className="font-medium text-ink">{approved.length} of {reviewable.length} clips approved. </span>}

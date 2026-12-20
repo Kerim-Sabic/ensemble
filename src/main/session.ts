@@ -25,6 +25,7 @@ export interface Pending {
   /** In-memory consent, tied to one message and its intended account. */
   nativeVideoFor?: string
   nativeTimeline?: string[]
+  nativeClips?: import('@shared/review-progress').NativeClip[]
   nativeVideoNote?: string
   /** Sound files the person approved for this account to hear with this message (src/shared/media.ts). Only on a user turn. */
   audio?: SoundApproval
@@ -646,7 +647,7 @@ export class AgentSession implements RuntimeHost {
       const offline = !!this.chat.videoOffline || !!next.offline
       const video = next.kind === 'user' && next.nativeVideoFor === this.account.id && !offline
       if (next.kind === 'user' && next.nativeVideoFor && offline) {
-        next.nativeVideoFor = next.nativeTimeline = next.nativeVideoNote = undefined
+        next.nativeVideoFor = next.nativeTimeline = next.nativeClips = next.nativeVideoNote = undefined
         this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: 'Native video review was not used: this chat is set to work offline. Nothing was uploaded. Attach the clips again and approve review once online work is allowed.' })
       }
       const sound = next.audio && this.canHear(next.audio) ? next.audio : undefined
@@ -665,6 +666,7 @@ export class AgentSession implements RuntimeHost {
         images: next.images, origin: next.origin,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
+        nativeClips: video ? next.nativeClips : undefined,
         audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
@@ -676,7 +678,8 @@ export class AgentSession implements RuntimeHost {
    * they also join the turn's own text, so a retry of the turn carries them. False when no turn is
    * running or the runtime cannot take words mid-turn: the caller lines them up instead.
    */
-  steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string, nativeTimeline?: string[], audio?: SoundApproval): boolean {
+  steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string, nativeTimeline?: string[], audio?: SoundApproval,
+    nativeClips?: import('@shared/review-progress').NativeClip[]): boolean {
     const cur = this.current
     if (!this.canSteer || !cur || !this.runtime?.steer) return false
     const ids = Array.isArray(itemId) ? itemId : [itemId]
@@ -686,10 +689,11 @@ export class AgentSession implements RuntimeHost {
       audio = undefined
       nativeVideoFor = undefined
       nativeTimeline = undefined
+      nativeClips = undefined
     }
     if ((audio && !this.canHear(audio)) || (nativeVideoFor && nativeVideoFor !== this.account.id)) return false
     if (!this.runtime.steer({ text: (audio?.note || '') + words, images, origin: { kind: 'human' },
-      nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined,
+      nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined, nativeClips: nativeVideoFor ? nativeClips : undefined,
       audio: audio?.paths, audioFor: audio && { accountId: audio.accountId, model: audio.model } })) return false
     // Sound approved with words steered into this turn may be heard in it (and only in it).
     if (audio) {
@@ -817,7 +821,7 @@ export class AgentSession implements RuntimeHost {
     const found = this.waitingFor(itemId)
     if (!found || !this.canSteer || found.pending.mediaReview || found.pending.mediaExpired) return false
     const p = found.pending
-    if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined)) return false
+    if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined, p.kind === 'user' ? p.nativeClips : undefined)) return false
     this.unwait(p, found.parked)
     for (const id of p.itemIds) {
       const it = this.byId.get(id)
@@ -933,7 +937,7 @@ export class AgentSession implements RuntimeHost {
         if (p.mediaReview || p.mediaReport || p.nativeVideoFor) {
           p.mediaReview = undefined
           p.mediaReport = undefined
-          p.nativeVideoFor = p.nativeVideoNote = p.nativeTimeline = undefined
+          p.nativeVideoFor = p.nativeVideoNote = p.nativeTimeline = p.nativeClips = undefined
           p.mediaExpired = true
         }
         if (p.audio) {
@@ -1037,10 +1041,11 @@ export class AgentSession implements RuntimeHost {
     clearTimeout(this.signalTimer)
     this.signalTimer = undefined
     this.abandonPreparation()
-    this.flush()
     if (this.idleTimer) clearTimeout(this.idleTimer)
+    // The program goes first: what it says on the way out (a native review's checkpoint) is then saved with the rest.
     this.runtime?.dispose()
     this.runtime = null
+    this.flush()
     this.builtAt = null
   }
 
@@ -1209,7 +1214,7 @@ export class AgentSession implements RuntimeHost {
         return
 
       case 'notice':
-        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: ev.level, text: ev.text })
+        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: ev.level, text: ev.text, ...(ev.review ? { review: ev.review } : {}) })
         return
 
       case 'context':

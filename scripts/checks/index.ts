@@ -104,6 +104,7 @@ import avrevoke707 from './avrevoke707'
 import playback168 from './playback168'
 import nativeMedia from './native-media'
 import work8 from './work8'
+import resume176 from './resume176'
 import browser652 from './browser652'
 
 export const CHECKS: [string, Checks][] = [
@@ -213,4 +214,5 @@ export const CHECKS: [string, Checks][] = [
   ['YouTube playback after review: offline directions, stopped tools, caption tracks', playback168],
   ['Native media review with Gemini across chat providers', nativeMedia],
   ['Work: where the latest job stands, from the record, and what the model is told when you carry on', work8],
+  ['Resume review: a native review’s checkpoint, kept through Stop and reload, and picking one clip up again', resume176],
 ]

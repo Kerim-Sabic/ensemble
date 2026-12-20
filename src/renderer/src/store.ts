@@ -196,6 +196,8 @@ export interface SendOptions {
   geminiReview?: GeminiReview
   /** Sent from a Work move: the request it follows up (SendRequest.work). */
   work?: { requestId: string }
+  /** Sent from a native review's Resume action: where its verified clips start again (SendRequest.resume). */
+  resume?: import('@shared/types').SendRequest['resume']
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`
@@ -771,6 +773,7 @@ export const useStore = create<State>((set, get) => {
         if (opts?.fromControl) req.fromControl = true
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
+        if (opts?.resume && !req.mode && !req.goal && !req.loop && !req.fromControl) req.resume = opts.resume
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
         if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview) {
           const how = await api.steer(req)

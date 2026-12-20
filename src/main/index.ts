@@ -679,6 +679,8 @@ function registerIpc(): void {
     steer: async (req: Parameters<typeof hub.steer>[0]) => hub.steer(req),
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
+    resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
+    reuseClips: async (chatId: string, accountId: string, itemId: string) => hub.reuseClips(String(chatId), String(accountId), String(itemId)),
     folderChanges: (id: string) => hub.folderChanges(id),
     folderProbe: (dir: string | null) => folderProbe(dir),
     // Demo and test runs never write into the person's real Documents.

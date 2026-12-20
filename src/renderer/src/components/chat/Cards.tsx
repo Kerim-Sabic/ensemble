@@ -11,7 +11,8 @@ import { accentVars, api, baseName, cn, duration, effortLabel, runLabel } from '
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
 import { CopyButton, EditButton } from './MessageActions'
-import { seedComposer } from './Composer'
+import { reuseFiles, seedComposer } from './Composer'
+import { nativeClip } from '@shared/astra'
 import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
 import { Markdown } from '../Markdown'
@@ -21,6 +22,8 @@ import { friendlyError } from '@/lib/friendlyError'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { OperatorAsk } from '../operator/OperatorParts'
 import { SocialReviewCard } from './SocialReviewCard'
+import { ReviewCheckpoint } from './ReviewCheckpoint'
+import { reviewProgress } from '@shared/review-progress'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 
@@ -109,6 +112,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
           )}
         </div>
       )}
+      {chatId && accountId && !waiting && <ReuseClips item={item} chatId={chatId} accountId={accountId} />}
       {item.text && (
         <div className="group/u relative max-w-[82%]">
           {/* Beside the bubble, on hover: they take no room, so nothing moves. */}
@@ -997,8 +1001,31 @@ function HandoverRow({ item, chatId }: { item: Of<'notice'>; chatId: string }) {
   )
 }
 
+/**
+ * The clips of one of the person's own messages, attached again in one click: for picking a review up again in a chat
+ * with no checkpoint (older chats). The engine checks the row is theirs and each file is still there; the files come
+ * back unapproved and are approved again for the new message. Nothing is sent.
+ */
+function ReuseClips({ item, chatId, accountId }: { item: Of<'user'>; chatId: string; accountId: string }) {
+  const toast = useStore((s) => s.toast)
+  const clips = (item.attachments || []).filter((a) => nativeClip(a.path)).length
+  if (!clips) return null
+  return (
+    <button type="button" className="mb-1 rounded-[6px] px-1.5 py-0.5 text-[11.5px] font-medium text-ink-3 hover:bg-hover hover:text-ink"
+      onClick={() => void api.reuseClips(chatId, accountId, item.id).then((got) => {
+        reuseFiles(chatId, got.files)
+        const missing = got.left.length ? ` ${got.left.length === 1 ? 'One file is' : `${got.left.length} files are`} no longer there.` : ''
+        toast(got.files.length ? `${got.files.length === 1 ? 'The clip is' : `${got.files.length} clips are`} in the box, unapproved.${missing}` : `The clips are no longer there.${missing}`, got.files.length ? 'info' : 'warn')
+      }, () => toast('Could not attach the clips again. Attach them yourself.', 'warn'))}>
+      Attach {clips === 1 ? 'this clip' : `these ${clips} clips`} again
+    </button>
+  )
+}
+
 export const NoticeRow = memo(function NoticeRow({ item, chatId, accountId }: { item: Of<'notice'>; chatId: string; accountId?: string }) {
   if (item.handover) return <HandoverRow item={item} chatId={chatId} />
+  // A native review's checkpoint, when its typed numbers read correctly; otherwise the notice as text, as before.
+  if (item.review && reviewProgress(item.review)) return <ReviewCheckpoint item={item} chatId={chatId} />
   return <PlainNotice item={item} chatId={chatId} accountId={accountId} />
 })
 
