@@ -1,0 +1,22 @@
+/* Settings (8.0): scoped to .st so nothing outside this window changes. */
+
+/* The list of sections is a quiet scroller: no bars in a narrow strip, a thin one in the tall list. */
+.st-nav { scrollbar-width: none; }
+.st-nav::-webkit-scrollbar { display: none; }
+@container st (min-width: 720px) {
+  .st-nav { scrollbar-width: thin; }
+}
+.st-item:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--a2, var(--link)); }
+.st-search::-webkit-search-cancel-button { display: none; }
+
+.st-pane { scrollbar-gutter: stable; }
+.st-pane > * { max-width: 640px; }
+.st-pane { --st-measure: 640px; }
+
+/* The phone-and-remote block draws its own small heading; the page already has one while nothing is searched. */
+.st-pane:not([data-searching]) .st-remote > div:first-child:not([class*='divide']) { display: none; }
+.st-pane:not([data-searching]) .st-remote > div:nth-child(2) { margin-top: 0; }
+
+/* Nothing in a page may push the window sideways: long words and paths wrap. */
+.st-pane { overflow-wrap: anywhere; }
+.st-pane input, .st-pane select, .st-pane button { overflow-wrap: normal; }
