@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import {
   ClientApp, RequestError, type ClientConnection, type ContentBlock, type McpServer, type RequestPermissionRequest,
   type RequestPermissionResponse, type SessionConfigOption, type SessionUpdate, type ToolCallUpdate,
@@ -10,6 +11,11 @@ import { clip, mimeOf, uid } from '../util'
 import { connectGemini, geminiAuthError, geminiModels, geminiTeamTools, initializeGemini, selectGemini, setting, values } from './gemini-acp'
 import { findGemini } from './gemini-cli'
 import type { AgentRuntime, RuntimeEvent, RuntimeOptions, TurnInput } from './types'
+
+/** The type of a sound file, for an ACP audio block; undefined for anything that is not one. */
+export function soundMime(file: string): string | undefined {
+  return ({ '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac', '.weba': 'audio/webm' } as Record<string, string>)[path.extname(file).toLowerCase()]
+}
 
 const pairs = (obj: unknown): { name: string; value: string }[] =>
   Object.entries(obj || {}).map(([name, value]) => ({ name, value: String(value) }))
@@ -237,7 +243,7 @@ export class GeminiRuntime implements AgentRuntime {
     return model
   }
 
-  private async prompt(input: TurnInput, imageSupport: boolean, withoutPromisedTools: boolean): Promise<ContentBlock[]> {
+  private async prompt(input: TurnInput, imageSupport: boolean, withoutPromisedTools: boolean, audioSupport: boolean, model: string, signal: AbortSignal): Promise<ContentBlock[]> {
     let text = input.text
     // The briefing was written before the CLI said it cannot reach the team tools. Say so, so it does not plan around them.
     if (withoutPromisedTools) text = '<team-tools>\nThe team tools your briefing describes (roster, assign_task, message, ask, the board, memory and the rest) are not available to you in this session: this version of the Antigravity CLI cannot connect to them. Work alone here. If the request needs a teammate, say so plainly in your answer instead of trying to hand work over.\n</team-tools>\n\n' + text
@@ -250,6 +256,32 @@ export class GeminiRuntime implements AgentRuntime {
       bytes += stat.size
       if (!stat.isFile() || !mimeOf(file).startsWith('image/') || bytes > 20 * 1024 * 1024) throw new Error('Gemini attachments must be image files totalling at most 20 MB.')
       blocks.push({ type: 'image', mimeType: mimeOf(file), data: await fs.promises.readFile(file, 'base64') })
+    }
+    // Sound the person approved for this message goes in as ACP audio blocks, when the agent says it takes them.
+    // When it does not, or a file is too big, the agent is told so in words: it must not describe what it did not get.
+    const unsent: string[] = []
+    const approved = input.origin.kind === 'human' && input.audioFor?.accountId === this.o.account.id && input.audioFor?.model === model
+    for (const file of input.audio || []) {
+      signal.throwIfAborted()
+      const name = path.basename(file)
+      if (!approved || !audioSupport) {
+        unsent.push(`${name} (${!approved ? 'no approval for this account and model' : 'this Gemini agent does not take sound'})`)
+        continue
+      }
+      const stat = await fs.promises.stat(file).catch(() => null)
+      const mime = soundMime(file)
+      if (!stat?.isFile() || !stat.size || !mime || bytes + stat.size > 20 * 1024 * 1024) {
+        unsent.push(`${name} (${!stat?.isFile() || !stat.size ? 'file missing or empty' : !mime ? 'unsupported format' : 'exceeds the 20 MB message limit'})`)
+        continue
+      }
+      bytes += stat.size
+      blocks.push({ type: 'audio', mimeType: mime, data: await fs.promises.readFile(file, { encoding: 'base64', signal }) })
+    }
+    if (unsent.length) {
+      blocks[0] = { type: 'text', text: `${(blocks[0] as { text: string }).text}
+
+(These sound files were not sent with this message, so you cannot hear them; say so if asked how they sound: ${unsent.join('; ')}.)` }
+      this.emit({ type: 'notice', level: 'warn', text: `Sound not sent to Gemini: ${unsent.join('; ')}.` })
     }
     return blocks
   }
@@ -312,8 +344,10 @@ export class GeminiRuntime implements AgentRuntime {
         this.toldAlone = true
         this.emit({ type: 'notice', level: 'warn', text: GEMINI_ALONE })
       }
-      const prompt = await this.prompt(input, !!caps?.promptCapabilities?.image, alone && !!this.o.toolsUrl)
+      this.emit({ type: 'capabilities', audio: !!caps?.promptCapabilities?.audio, image: !!caps?.promptCapabilities?.image })
       const model = await this.configure(active, id, config || [])
+      stop.signal.throwIfAborted()
+      const prompt = await this.prompt(input, !!caps?.promptCapabilities?.image, alone && !!this.o.toolsUrl, !!caps?.promptCapabilities?.audio, model, stop.signal)
       stop.signal.throwIfAborted()
       clearTimeout(setupTimer)
       this.sessionId = id

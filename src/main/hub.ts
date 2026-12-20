@@ -108,6 +108,9 @@ import { probeCodex } from './providers/codex-probe'
 import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
 import { youtubeNote } from '@shared/youtube'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
+import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
+import { ListenError, ListenStopped, listenWindow } from './audio'
+import { clock as secs } from '@shared/youtube'
 import { NEW_USER, installClaude, setupStatus } from './setup'
 import { geminiAlone, GeminiRuntime } from './providers/gemini'
 import { findGemini } from './providers/gemini-cli'
@@ -1100,6 +1103,72 @@ export class Hub implements SessionHost {
 
   private readonly videoChecks = new VideoChecks()
 
+  /** What each Gemini agent said it takes when it last started, by account. Known only after it has run once. */
+  private takes = new Map<string, { audio?: boolean; image?: boolean }>()
+
+  /** How an account's model (its own, or one chosen for this message) can take a sound. */
+  soundReach(id: string, model?: string): SoundReach {
+    const account = this.accounts.get(this.accounts.baseId(id))
+    if (!account) return { route: 'local', why: 'That teammate is no longer on the team.' }
+    const option = this.soundModel(account, model || this.accounts.get(id)?.model || account.model)
+    return { ...soundReach(account.provider, option, this.takes.get(account.id)), model: option?.value }
+  }
+
+  private soundModel(account: Account, selected?: string | null): ModelOption | undefined {
+    const models = this.accounts.statuses.get(this.accounts.baseId(account.id))?.models
+    return selectedModel(models?.filter(m => m.value && m.value !== 'default'), selected)
+  }
+
+  allowsSound(session: AgentSession, grant: SoundApproval): boolean {
+    const a = session.account
+    return a.id === grant.accountId && this.accounts.baseId(a.id) === grant.baseId &&
+      this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id) &&
+      !this.guard.unattended(session.chat) && this.soundModel(a, grant.model)?.value === grant.model &&
+      this.soundReach(a.id, grant.model).route !== 'local'
+  }
+
+  /** A runtime said what it takes (Gemini, when it starts). */
+  onCapabilities(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void {
+    this.takes.set(this.accounts.baseId(session.account.id), caps)
+  }
+
+  /**
+   * The sounds a message may be heard with, on which model, and what the agent is told. An approval is used only
+   * on the account it was given for, by a model that can hear, from a human message; anything else is said, never
+   * quietly dropped (the notice goes in the chat).
+   */
+  private hearing(chat: Chat, account: Account, attachments: Attachment[], text: string, how: { control?: boolean; goal?: boolean; runModel?: string }): { audio?: SoundApproval; note: string; refused?: string } {
+    const sounds = attachments.filter((f) => soundFile(f.path))
+    if (!sounds.length) return { note: '' }
+    const asked = sounds.filter((f) => f.nativeAudioFor)
+    const approved = how.control || how.goal || chat.recovery ? [] : approvedSounds(sounds, text, account.id)
+    const choice = approved.find((f) => f.nativeAudioModel)?.nativeAudioModel
+    const model = this.soundModel(account, choice || account.model)
+    const reach = soundReach(account.provider, model, this.takes.get(this.accounts.baseId(account.id)))
+    const ready = this.accounts.statuses.get(account.id)?.state === 'ready' && !this.accounts.limitedUntil(account.id)
+    const mismatch = !model || (how.runModel && how.runModel !== model.value) ||
+      approved.some(f => f.nativeAudioModel && f.nativeAudioModel !== model.value)
+    const usable = ready && !mismatch && !this.guard.unattended(chat) && reach.route !== 'local' ? approved : []
+    const note = soundContext(sounds, text, reach, usable.length ? account.id : undefined)
+    const why = !asked.length || usable.length === asked.length ? ''
+      : localVideoOnly(text) ? ''
+      : how.control || how.goal ? 'goals, loops and answers from a control do not send sound'
+      : asked.some((f) => f.nativeAudioFor !== account.id) ? `it was approved for another account, and this message went to ${account.name}`
+      : !ready ? `${account.name} is not available right now`
+      : chat.recovery || this.guard.unattended(chat) ? 'this review requires a new message in an attended chat'
+      : mismatch && reach.route !== 'local' ? 'the selected model does not match the sound approval'
+      : reach.why.replace(/\.$/, '')
+    const audio = usable.length && model ? {
+      accountId: account.id, baseId: this.accounts.baseId(account.id), model: model.value,
+      paths: usable.map(f => f.path), note,
+    } : undefined
+    return {
+      audio,
+      note: audio ? '' : note,
+      refused: why ? `The sound was not sent for this message: ${why}. The agent was told it cannot hear it, and nothing was sent.` : undefined,
+    }
+  }
+
   async videoCapability(id: string): Promise<'ready' | 'unavailable' | 'unknown'> {
     const account = this.accounts.get(this.accounts.baseId(id))
     if (!account?.enabled || account.provider !== 'chatgpt') return 'unavailable'
@@ -1905,12 +1974,7 @@ export class Hub implements SessionHost {
       if (this.guard.unattended(chat) || this.guard.gateFor(chat.id, account.id)) throw new Error('Gemini is available in attended chats only.')
       if (!this.accounts.isReady(this.accounts.baseId(account.id))) throw new Error('Connect your Google account under Accounts before using Gemini.')
     }
-    const tools = session.jsonOnly ? [] : this.toolsFor(session)
     const isLead = this.lead(chat)?.id === account.id
-    // A Gemini whose CLI said it cannot reach the team tools gets none, and with that the briefing for an agent working alone.
-    const toolsUrl = !session.jsonOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
-    const hasTools = account.provider === 'claude' || !!toolsUrl
-    this.sessionTools.set(session.key, hasTools)
     // A conversation that starts here has been told nothing yet.
     // The first queued message already carries its method before buildRuntime runs.
     if (!chat.sessions[account.id]?.providerSessionId) this.contextSent.delete(session.key)
@@ -1922,6 +1986,11 @@ export class Hub implements SessionHost {
     const boost = isLead && !run?.model && !pinned ? this.ultraLead(chat, account) : null
     const model = run?.model ?? account.model ?? pinned?.value ?? boost?.model ?? smart?.model
     const effective = selectedModel(this.choices(account), model)
+    // Advertise sound against the actual selection, including a one-message or automatic choice.
+    const tools = session.jsonOnly ? [] : this.toolsFor(session, model || effective?.value)
+    const toolsUrl = !session.jsonOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
+    const hasTools = account.provider === 'claude' || !!toolsUrl
+    this.sessionTools.set(session.key, hasTools)
     // An explicitly selected review model bypasses automatic model selection, but a Max
     // review should still get the same reasoning budget as a Max text turn.
     const reviewEffort = isLead && this.ultraOf(chat) && run?.review ? peakEffort(effective) : undefined
@@ -2582,7 +2651,13 @@ export class Hub implements SessionHost {
     for (const p of queued) {
       for (const id of p.itemIds) old?.patch(id, { queued: false })
       if (old && p.kind === 'user') this.carryAsked(old, target, p.itemIds)
-      target.enqueue({ ...p, text: this.catchUp(chat, to) + p.text, itemIds: [], run: undefined })
+      const warning = p.audio || p.nativeVideoFor
+        ? 'The previous account’s approval for sound or video ended when the lead changed. Attach the files again to approve a review on this account.'
+        : ''
+      if (warning) target.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: warning })
+      target.enqueue({ ...p, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeVideoNote: undefined,
+        text: this.catchUp(chat, to) + (warning ? 'No media was approved for this account. Keep the files local.\n\n' : '') + p.text,
+        itemIds: [], run: undefined })
     }
   }
 
@@ -2806,6 +2881,12 @@ ${task.brief}`.slice(0, 3000)
       this.send(req)
       return 'sent'
     }
+    // Sound to hear goes into the reply under way only when that reply's own model hears it.
+    const heard = this.hearing(chat, account, attachments, text, { runModel: session.runningModel })
+    if (attachments.some(f => f.nativeAudioFor) && (!heard.audio || heard.audio.model !== session.runningModel)) {
+      this.send(req)
+      return 'sent'
+    }
     const files = attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : ''
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
@@ -2813,9 +2894,9 @@ ${task.brief}`.slice(0, 3000)
     const recipient = target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     this.videoAccess(chat, text)
     const channel = !chat.watchId ? channelIntent(text) : undefined
-    const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (channel ? '' : this.videoLinkNote(chat, text))
+    const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
-    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval))) {
+    if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio)) {
       this.send(req)
       return 'sent'
     }
@@ -2867,6 +2948,7 @@ ${task.brief}`.slice(0, 3000)
     if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
     // An approval for native review holds for the account it was given on, while that account can use it.
     if (p.nativeVideoFor && (p.nativeVideoFor !== account.id || this.accounts.limitedUntil(account.id) || status?.state !== 'ready')) return 'edit'
+    if (p.soundExpired || (p.audio && (!this.allowsSound(session, p.audio) || p.run?.model !== p.audio.model))) return 'edit'
     const model = p.run?.model || undefined
     const fits = !p.jsonOnly && !p.project && (!model || model === session.runningModel)
     if (session.busy && fits && session.steerWaiting(itemId)) {
@@ -3020,7 +3102,9 @@ ${task.brief}`.slice(0, 3000)
     }
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, attachments, text) : undefined
     if (!control && !chat.watchId) this.videoAccess(chat, text)
-    let body = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel) + (channel || control ? '' : this.videoLinkNote(chat, text)) + text + files
+    const heard = this.hearing(chat, account, attachments, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
+    const reviewNote = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel)
+    let body = (reviewModel ? '' : reviewNote) + heard.note + (channel || control ? '' : this.videoLinkNote(chat, text)) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -3038,6 +3122,7 @@ ${task.brief}`.slice(0, 3000)
     // Clips the person approved for native review that will not get it: said at once, never downgraded quietly.
     const refused = !reviewModel && attachments.some(f => f.nativeVideoFor) ? this.reviewRefused(chat, account, attachments, text, { control, goal: !!goalIn }) : ''
     if (refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: refused })
+    if (heard.refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: heard.refused })
     // Ultra and Go crazy raise the chat's agent cap for as long as the lead works that way.
     // A quick question in the middle of a run does not cut the room its agents have.
     if (toLead) {
@@ -3132,8 +3217,11 @@ ${task.brief}`.slice(0, 3000)
       project: projectRoot ? { root: projectRoot, read: this.host.projectSignals! } : undefined,
       text: (plan?.hint || '') + leadIn + body,
       nativeVideoFor: reviewModel ? account.id : undefined,
+      nativeVideoNote: reviewModel ? reviewNote : undefined,
       nativeTimeline: reviewModel ? timelinePaths(attachments, text, account.id) : undefined,
-      run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' } : plan?.run,
+      audio: heard.audio,
+      run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' }
+        : heard.audio ? { model: heard.audio.model, review: true, why: 'Listening to the attached sound on the selected model' } : plan?.run,
       jsonOnly: standalone,
       coding: coding && !jsonOnly && !leadIn,
       images,
@@ -5662,7 +5750,7 @@ ${task.brief}`.slice(0, 3000)
       .join('\n')
   }
 
-  private toolsFor(session: AgentSession): TeamTool[] {
+  private toolsFor(session: AgentSession, runModel?: string): TeamTool[] {
     const { chat, account: me } = session
     const isLead = this.lead(chat)?.id === me.id
     const canSpawn = this.maySpawn(chat, me)
@@ -6120,6 +6208,45 @@ ${task.brief}`.slice(0, 3000)
           },
         },
       )
+    }
+    // Hearing an approved sound file: offered to a ChatGPT model whose runtime says it takes audio (Codex forwards MCP
+    // audio blocks only to those). The files are the ones approved with the human message of the turn under way.
+    const runningOn = this.soundModel(me, runModel || session.runningModel || me.model)
+    if (me.provider === 'chatgpt' && soundReach('chatgpt', runningOn).route === 'listen' && !this.guard.unattended(chat)) {
+      tools.push({
+        name: 'listen_audio',
+        description:
+          'Hear a sound file the person attached and approved for this message: it returns the real sound (16 kHz mono WAV, at most 60 seconds a call) as an audio block. In functions.exec pass each returned audio block to audio(block), in order, or you will not hear it. Give the file name; for longer files give from and to in seconds and ask again for the next stretch. Only describe what you actually heard. Other files, and files from earlier messages, cannot be heard.',
+        schema: {
+          file: z.string().describe('The file name as attached, e.g. interview.wav'),
+          from: z.number().optional().describe('Start, in seconds (default 0)'),
+          to: z.number().optional().describe('End, in seconds (at most 60 seconds after from)'),
+        },
+        run: async (a, signal) => {
+          const grant = session.soundGrant
+          const granted = grant?.paths || []
+          if (!granted.length) return { text: 'No sound file was approved with this message, so nothing can be heard. Ask the person to attach it and allow listening.', isError: true }
+          const want = typeof a.file === 'string' ? a.file.trim() : ''
+          const named = granted.filter(p => path.basename(p).toLowerCase() === want.toLowerCase())
+          const file = granted.find(p => p === want) || (named.length === 1 ? named[0] : !want && granted.length === 1 ? granted[0] : undefined)
+          if (!file && named.length > 1) return { text: 'More than one approved file has that name. Use its full attached path.', isError: true }
+          if (!file) return { text: `That is not one of the files approved for this message: ${granted.map((p) => path.basename(p)).join(', ')}.`, isError: true }
+          const name = path.basename(file)
+          try {
+            const from = typeof a.from === 'number' && Number.isFinite(a.from) ? a.from : 0
+            const to = typeof a.to === 'number' && Number.isFinite(a.to) ? a.to : undefined
+            const got = await listenWindow(file, from, to, { signal })
+            // Stopped while it was being read: nothing of it goes back.
+            if (signal?.aborted || session.soundGrant !== grant) return { text: 'Stopped: the approval ended, so nothing was returned.', isError: true }
+            const span = got.to > got.from ? `${secs(got.from)} to ${secs(got.to)}` : 'the whole file'
+            const rest = got.duration !== null && got.to < got.duration - 0.05 ? ` The file is ${secs(got.duration)} long: ask with from=${Math.round(got.to * 10) / 10} for the next part.` : ''
+            return { text: `Sound of ${name}, ${span} (${got.form}). Pass the audio block to audio(block) to hear it.${rest}`, audio: [{ data: got.data, mime: got.mime }] }
+          } catch (e) {
+            if (e instanceof ListenStopped || signal?.aborted) return { text: 'Stopped: the person stopped this work, so nothing was heard.', isError: true }
+            return { text: `Could not hear ${name}: ${e instanceof ListenError ? e.message : 'the file could not be read.'} Nothing was heard, so do not describe how it sounds.`, isError: true }
+          }
+        },
+      })
     }
     // Watching a video reaches YouTube: not in a run nobody is watching, whose network use is limited to approved sites.
     tools.push(...this.hands.toolsFor(session).filter((t) => t.name !== 'watch_video' || !this.guard.unattended(chat)))

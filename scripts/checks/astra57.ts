@@ -128,15 +128,33 @@ export default async function astra57(c: Ctx): Promise<void> {
     same('video: the next message closes access on the same runtime', requests, [true, false])
     check('video: counts reach activity without private references or bytes', events.some(ev => ev.type === 'tool-end' && ev.output === 'Received 1 frame') && !/secret-ref|raw-bytes/.test(JSON.stringify(events)))
     const inputs: Pending[] = []
-    s.enqueue = p => { inputs.push(p) }
+    // A pending message may move to another lead. Positive review guidance is
+    // added at dispatch, so verify what actually reaches the runtime.
+    const delivered: TurnInput[] = []
+    const build = hub.buildRuntime.bind(hub)
+    const enqueue = s.enqueue.bind(s)
+    hub.buildRuntime = () => ({
+      send(input) { delivered.push(input) },
+      async interrupt() {}, async setPermission() {}, dispose() {},
+    })
+    s.enqueue = p => {
+      inputs.push(p)
+      enqueue(p)
+      s.emit({ type: 'turn-end', status: 'done', resultText: 'Fixture', durationMs: 1 })
+    }
     hub.send({ chatId: chat.id, text: 'Check timing', mode: 'direct', to: a.id, attachments: [{ ...full, nativeVideoFor: a.id }] })
     same('full review scope travels alongside human approval', inputs[0]?.nativeTimeline, [clip.path])
-    check('the native request reaches the selected provider', inputs[0]?.text.includes('get_metadata') && inputs[0].text.includes('Check timing') && inputs[0].run?.model === model && inputs[0].nativeVideoFor === a.id)
+    check('the native request reaches the selected provider', delivered[0]?.text.includes('get_metadata') && delivered[0].text.includes('Check timing') && inputs[0].run?.model === model && delivered[0].nativeVideoFor === a.id)
+    same('the selected runtime receives the approved timeline paths', delivered[0]?.nativeTimeline, [clip.path])
+    check('transferable message text cannot advertise old video permissions', !inputs[0].text.includes('get_metadata'))
     hub.send({ chatId: chat.id, text: 'Review offline', mode: 'direct', to: a.id, attachments: [{ ...full, nativeVideoFor: a.id }] })
     check('neither history nor offline prompts retain the full review grant', !inputs[1]?.nativeTimeline && !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeTimeline)))
-    check('offline requests cannot arm the connector even if a checkbox was selected', !inputs[1]?.nativeVideoFor && inputs[1]?.text.includes('Do not upload any clips'))
+    check('offline requests cannot arm the connector even if a checkbox was selected', !inputs[1]?.nativeVideoFor && !delivered[1]?.nativeVideoFor && !delivered[1]?.nativeTimeline && delivered[1]?.text.includes('Do not upload any clips'))
     check('a transcript retry cannot inherit review approval', !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeVideoFor)))
-    check('video review guidance reaches the provider', inputs[0].text.includes('Rank fixes') && inputs[0].text.includes('timestamps'))
+    check('video review guidance reaches the provider', delivered[0]?.text.includes('Rank fixes') && delivered[0]?.text.includes('timestamps'))
+    s.recycle()
+    hub.buildRuntime = build
+    s.enqueue = p => { inputs.push(p) }
     hub.send({ chatId: chat.id, text: 'Make a 30 second launch video', to: a.id })
     check('film production guidance reaches Auto without modifying user words', inputs[2]?.text.includes('actually render') && inputs[2].text.endsWith('Make a 30 second launch video'))
     hub.updateAccount(a.id, { model: 'gpt-6-luna' })
@@ -145,7 +163,7 @@ export default async function astra57(c: Ctx): Promise<void> {
       inputs[3]?.run?.model === model && inputs[3].nativeVideoFor === a.id && hub.accounts.get(a.id)?.model === 'gpt-6-luna')
     hub.send({ chatId: chat.id, text: 'Check motion', mode: 'direct', to: a.id, attachments: [{ ...clip, nativeVideoFor: a.id, nativeVideoModel: 'missing' }] })
     check('a stale reviewer fails closed and never stores a model grant', !inputs[4]?.nativeVideoFor &&
-      !inputs[4]?.text.includes('get_metadata') && !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeVideoModel)))
+      !inputs[4]?.nativeVideoNote && !inputs[4]?.text.includes('get_metadata') && !s.items.some(i => i.kind === 'user' && i.attachments?.some(f => f.nativeVideoModel)))
     same('an unsupported model keeps the preference dormant', hub.accounts.get(a.id)?.effort, 'persistent')
     const inactive = hub.buildRuntime(s)
     const opts = (inactive as unknown as { o: RuntimeOptions }).o

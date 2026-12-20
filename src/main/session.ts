@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
 import { videoToolInput, videoToolKind, videoToolOutput } from '@shared/astra'
+import type { SoundApproval } from '@shared/media'
 import { readJson, Saver, uid } from './util'
 import { cannotRestore, RestoreGuard } from './restore'
 import { readProject, type ReadProject } from './project-context'
@@ -18,6 +19,10 @@ export interface Pending {
   /** In-memory consent, tied to one message and its intended account. */
   nativeVideoFor?: string
   nativeTimeline?: string[]
+  nativeVideoNote?: string
+  /** Sound files the person approved for this account to hear with this message (src/shared/media.ts). Only on a user turn. */
+  audio?: SoundApproval
+  soundExpired?: boolean
   /**
    * 'ask' is a teammate's question: someone is waiting on the answer. 'auto' is something the
    * app sends by itself on the user's standing instruction: the next round of a goal, a loop's run.
@@ -81,6 +86,13 @@ const specKey = (r?: RunSpec): string => (r?.review ? 'review|' : '') + `${r?.mo
  */
 export const STOP_GRACE_MS = 150
 
+/** A listen_audio call as it is kept and shown: the file's name and the window, never a folder. */
+function listenInput(name: string, input: unknown): unknown {
+  if (!/(?:^|__)listen_audio$/.test(name) || !input || typeof input !== 'object') return input
+  const i = input as Record<string, unknown>
+  return { file: typeof i.file === 'string' ? path.basename(i.file) : undefined, from: i.from, to: i.to }
+}
+
 /** What a program says only while a turn is under way. Outside one it is late, and is not shown. */
 const LIVE_EVENTS = new Set<RuntimeEvent['type']>(['progress', 'status', 'steered', 'text-start', 'text-delta', 'text-end', 'thinking-start', 'thinking-delta', 'thinking-end', 'tool-start', 'tool-input', 'tool-end', 'tool-heartbeat', 'image'])
 
@@ -93,6 +105,9 @@ export interface SessionHost {
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): void
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
+  /** What the agent's program said it takes (pictures, sound). */
+  onCapabilities?(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void
+  allowsSound?(session: AgentSession, grant: SoundApproval): boolean
   /** A stopped turn's program was let go: whatever address it was given for the team's tools stops answering. */
   letGo?(session: AgentSession): void
   onSessionId(session: AgentSession, id: string): void
@@ -571,7 +586,6 @@ export class AgentSession implements RuntimeHost {
         this.runtime?.dispose()
         this.runtime = null
       }
-      const said = typeof handover === 'string' && handover ? `${handover}\n\n${next.text}` : next.text
       // A task can ask for its own model and effort; otherwise the conversation carries over.
       // Direct and team turns expose different tools even on the same model.
       const spec = specKey(next.run) + (this.jsonOnly ? '|json' : this.direct ? '|direct' : this.coding ? '|coding' : '')
@@ -592,9 +606,18 @@ export class AgentSession implements RuntimeHost {
       const fresh = hint && (this.priorProject?.root !== this.chat.cwd || this.priorProject.hint !== hint || typeof handover === 'string')
       if (next.project) this.priorProject = hint ? { root: this.chat.cwd, hint } : undefined
       const context = [fresh ? hint : '', now].filter(Boolean).join('\n\n')
+      const video = next.kind === 'user' && next.nativeVideoFor === this.account.id
+      const sound = next.audio && this.canHear(next.audio) ? next.audio : undefined
+      if (next.audio && !sound) {
+        next.audio = undefined
+        this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'Sound stayed local. The original account or model is unavailable. Attach the sound again to approve a new review.' })
+      }
+      const said = (typeof handover === 'string' && handover ? handover + '\n\n' : '') +
+        (video ? next.nativeVideoNote || '' : '') + (sound?.note || '') + next.text
       this.runtime.send({ text: context ? `${said}\n\n${context}` : said, images: next.images, origin: next.origin,
-        nativeVideoFor: next.kind === 'user' ? next.nativeVideoFor : undefined,
-        nativeTimeline: next.kind === 'user' && next.nativeVideoFor ? next.nativeTimeline : undefined })
+        nativeVideoFor: video ? next.nativeVideoFor : undefined,
+        nativeTimeline: video ? next.nativeTimeline : undefined,
+        audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
@@ -605,12 +628,20 @@ export class AgentSession implements RuntimeHost {
    * they also join the turn's own text, so a retry of the turn carries them. False when no turn is
    * running or the runtime cannot take words mid-turn: the caller lines them up instead.
    */
-  steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string, nativeTimeline?: string[]): boolean {
+  steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string, nativeTimeline?: string[], audio?: SoundApproval): boolean {
     const cur = this.current
     if (!this.canSteer || !cur || !this.runtime?.steer) return false
     const ids = Array.isArray(itemId) ? itemId : [itemId]
     const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
-    if (!this.runtime.steer({ text: words, images, origin: { kind: 'human' }, nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined })) return false
+    if ((audio && !this.canHear(audio)) || (nativeVideoFor && nativeVideoFor !== this.account.id)) return false
+    if (!this.runtime.steer({ text: (audio?.note || '') + words, images, origin: { kind: 'human' },
+      nativeVideoFor, nativeTimeline: nativeVideoFor ? nativeTimeline : undefined,
+      audio: audio?.paths, audioFor: audio && { accountId: audio.accountId, model: audio.model } })) return false
+    // Sound approved with words steered into this turn may be heard in it (and only in it).
+    if (audio) {
+      const previous = cur.audio && this.canHear(cur.audio) ? cur.audio.paths : []
+      cur.audio = { ...audio, paths: [...new Set([...previous, ...audio.paths])] }
+    }
     cur.itemIds.push(...ids)
     cur.text += `\n\n${words}`
     if (images?.length) cur.images = [...(cur.images || []), ...images]
@@ -652,6 +683,26 @@ export class AgentSession implements RuntimeHost {
     }
   }
 
+  /**
+   * The sound files the person approved for the turn under way, for the listen tool. Nothing for a turn that is being
+   * stopped, a teammate's turn or no turn: an approval never outlives the message it came with.
+   */
+  private canHear(grant: SoundApproval): boolean {
+    const cur = this.current
+    return !!cur && cur.kind === 'user' && cur.origin.kind === 'human' && !this.refusesWork &&
+      this.account.id === grant.accountId && this.runningModel === grant.model &&
+      (!this.state.model || this.state.model === grant.model) && this.host.allowsSound?.(this, grant) === true
+  }
+
+  get soundGrant(): SoundApproval | undefined {
+    const grant = this.current?.audio
+    return grant && this.canHear(grant) ? grant : undefined
+  }
+
+  get approvedSound(): string[] {
+    return this.soundGrant?.paths || []
+  }
+
   /** The model the turn under way runs on, as far as the app knows. */
   get runningModel(): string | undefined {
     return this.current?.run?.model || this.state.model || this.account.model || undefined
@@ -674,7 +725,7 @@ export class AgentSession implements RuntimeHost {
     const found = this.waitingFor(itemId)
     if (!found || !this.canSteer) return false
     const p = found.pending
-    if (!this.steer(p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline)) return false
+    if (p.soundExpired || !this.steer((p.nativeVideoNote || '') + p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined, p.nativeTimeline, p.kind === 'user' ? p.audio : undefined)) return false
     this.unwait(p, found.parked)
     for (const id of p.itemIds) {
       const it = this.byId.get(id)
@@ -691,7 +742,7 @@ export class AgentSession implements RuntimeHost {
    */
   async runWaitingNext(itemId: string): Promise<boolean> {
     const found = this.waitingFor(itemId)
-    if (!found || this.ended) return false
+    if (!found || this.ended || found.pending.soundExpired) return false
     const p = found.pending
     this.unwait(p, found.parked)
     this.queue.unshift(p)
@@ -787,6 +838,10 @@ export class AgentSession implements RuntimeHost {
         continue
       }
       if (p.kind === 'user') {
+        if (p.audio) {
+          p.audio = undefined
+          p.soundExpired = true
+        }
         // Never read, and never sent again by itself: the row says so, and offers to send it now.
         for (const id of p.itemIds) {
           const it = this.byId.get(id)
@@ -1004,7 +1059,7 @@ export class AgentSession implements RuntimeHost {
         }
         this.started.set(ev.id, Date.now())
         const video = videoToolKind(ev.name)
-        this.add({ id: ev.id, kind: 'tool', ts: Date.now(), name: ev.name, input: video ? videoToolInput(video, ev.input) : trimInput(ev.input), status: 'running', parentId: ev.parentId })
+        this.add({ id: ev.id, kind: 'tool', ts: Date.now(), name: ev.name, input: video ? videoToolInput(video, ev.input) : listenInput(ev.name, trimInput(ev.input)), status: 'running', parentId: ev.parentId })
         if (!ev.parentId) this.setState({ phase: 'tool', activity: toolLine(ev.name, ev.input), steps: (this.state.steps || 0) + 1 })
         return
       }
@@ -1015,7 +1070,7 @@ export class AgentSession implements RuntimeHost {
         const it = this.byId.get(ev.id)
         if (it?.kind !== 'tool') return
         const video = videoToolKind(it.name)
-        this.patch(ev.id, { input: video ? videoToolInput(video, ev.input) : trimInput(ev.input) })
+        this.patch(ev.id, { input: video ? videoToolInput(video, ev.input) : listenInput(it.name, trimInput(ev.input)) })
         if (!it.parentId && it.status === 'running') {
           const activity = toolLine(it.name, ev.input)
           const tool = this.liveTools.get(ev.id)
@@ -1065,6 +1120,10 @@ export class AgentSession implements RuntimeHost {
 
       case 'suggestion':
         if (!this.current) this.setState({ suggestion: ev.text })
+        return
+
+      case 'capabilities':
+        this.host.onCapabilities?.(this, { audio: ev.audio, image: ev.image })
         return
 
       case 'turn-end': {
@@ -1140,6 +1199,11 @@ export class AgentSession implements RuntimeHost {
           // Old callbacks keep their aborted signal. A new tool set can be built even
           // before the next message starts, as soon as the old address is gone.
           if (!this.ended) this.turnAbort = new AbortController()
+        }
+        // Automatic retries, allowance changes and lead handoffs start another turn.
+        if (pending?.audio) {
+          pending.audio = undefined
+          if (ev.status === 'error') pending.text = 'The previous sound approval expired. Keep the file local.\n\n' + pending.text
         }
         if (pending) this.host.onTurnEnd(this, pending, ev)
         if (this.stale) this.recycle()

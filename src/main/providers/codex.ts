@@ -357,9 +357,12 @@ export class CodexRuntime implements AgentRuntime {
             }
             begin(`mcp__${item.server}__${item.tool}`, item.arguments)
             if (phase === 'completed') {
+              const content = item.result?.content || []
+              // Pictures and sound a tool returned are counted, never copied into the activity.
+              const media = content.some((c) => c.type === 'image' || c.type === 'audio') ? `\n${videoReceipt(content as { type: string; data?: string }[])}` : ''
               const out = item.error
                 ? item.error.message
-                : (item.result?.content || []).map((c) => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
+                : content.map((c) => ('text' in c && typeof c.text === 'string' ? c.text : '')).filter(Boolean).join('\n') + media
               finish(out, item.status === 'failed')
             }
             return

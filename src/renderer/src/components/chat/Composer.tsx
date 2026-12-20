@@ -7,6 +7,7 @@ import { VideoReviewers } from './composer/VideoReviewers'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { IMAGE_EXT } from '@shared/tools'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
+import { soundFile, type SoundReach } from '@shared/media'
 import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
 import { LeadHint } from './composer/LeadHint'
@@ -162,6 +163,30 @@ export function Composer() {
     return () => { live = false }
   }, [videoAccount, eligible, videoAccount && statuses[videoAccount]?.checkedAt])
   const offerReview = eligible && (videoState === 'ready' || videoState === 'unknown')
+  // Sound files: how the selected model (or one chosen for this message) can hear them, and which ones may be sent.
+  const sounds = attachments.filter(a => soundFile(a.path))
+  const [heardOk, allowHearing] = useState<string[]>([])
+  const [hearWith, setHearWith] = useState<string | null>(null)
+  const [reach, setReach] = useState<SoundReach | null>(null)
+  // On a ChatGPT account whose own model cannot hear, a model it offers that can (for this message only).
+  const hearer = target?.provider === 'chatgpt' ? statuses[target.id]?.models?.find(m => m.value && m.value !== 'default' && m.inputModalities?.includes('audio')) : undefined
+  const hearingModel = hearWith || oneOff?.value || currentModel?.value
+  const canHear = !!reach?.model && (!hearingModel || reach.model === hearingModel) && reach.route !== 'local' && single && !localVideoOnly(text) && !limited && !gone && !signedOut
+  // A consent is for one model as well: a new target, files or model asks again.
+  useEffect(() => {
+    allowHearing([])
+    setHearWith(null)
+  }, [slot, target?.id, attachments, target?.model, oneOff?.value])
+  useEffect(() => {
+    allowHearing([])
+  }, [hearingModel, canHear])
+  useEffect(() => {
+    if (!sounds.length || !target) return setReach(null)
+    let live = true
+    setReach(null)
+    void api.soundReach(target.id, hearingModel).then(r => { if (live) setReach(r) }, () => { if (live) setReach(null) })
+    return () => { live = false }
+  }, [sounds.length, target?.id, target?.model, hearingModel])
   // Every clip native review can take, for one "review all" choice (10 clips need not be 10 ticks).
   const reviewable = offerReview ? attachments.filter(a => nativeClip(a.path)).map(a => a.path) : []
   const allApproved = reviewable.length > 0 && reviewable.every(p => approved.includes(p))
@@ -172,6 +197,9 @@ export function Composer() {
   const reviewing = offerReview && approved.some(p => reviewable.includes(p))
   const clipList = hasClips && attachments.length > 3
   const reviewJoins = reviewing && busy && !!reviewModel?.value && agentModel === reviewModel.value
+  // Only a running ChatGPT reply on the approved model can accept a listen request.
+  // Gemini needs a fresh prompt because the audio travels with it.
+  const soundWaits = canHear && heardOk.length > 0 && busy && (target?.provider !== 'chatgpt' || reach.model !== agentModel)
   useEffect(() => {
     if (videoState === 'unavailable') approve([])
   }, [videoState])
@@ -389,7 +417,7 @@ export function Composer() {
     setRecalled(false)
     if (!chatId && extras.ultra) opts.ultra = true
     // The agent is at work: plain words reach the work under way, unless they were asked to wait.
-    if (steerable && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
+    if (steerable && !soundWaits && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
       opts.steer = true
       if (steerHint) {
         setSteerHint(false)
@@ -398,7 +426,10 @@ export function Composer() {
     }
     setAfterReply(false)
     const outgoing = sent.attachments.map(({ name, path, kind }) => offerReview && approved.includes(path) && nativeClip(path)
-      ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline } : { name, path, kind })
+      ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline }
+      : canHear && heardOk.includes(path) && soundFile(path) && target
+        ? { name, path, kind, nativeAudioFor: target.id, nativeAudioModel: reach.model }
+        : { name, path, kind })
     // A review joins the reply under way only when that reply already runs on the review model; otherwise it
     // starts fresh on that model after it (the queued message then offers Send now).
     if (outgoing.some(a => a.nativeVideoFor) && !reviewJoins) delete opts.steer
@@ -422,7 +453,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast])
+  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -671,10 +702,11 @@ export function Composer() {
 
   const crazy = !kind && !command && extras.mode === 'gocrazy' && gocrazyAllowed(ultra)
   // Approved clips that cannot join the reply under way wait for it, and the button says so rather than "Steer".
-  const reviewWaits = reviewing && busy && !reviewJoins
+  const reviewWaits = reviewing && busy && !reviewJoins || soundWaits
   const steering = steerable && !afterReply && canSend && !reviewWaits
   const sendLabel = kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy'
     : steering ? (reviewJoins ? 'Steer: adds the approved clips to the review under way now' : 'Steer: reaches the work under way now')
+    : soundWaits ? 'Queue the approved audio for the next reply'
     : reviewWaits ? `Queue: the native review on ${reviewModel?.label || 'the review model'} starts when the current reply ends`
     : busy ? 'Send when the current reply ends' : highEffort ? 'Send in Max' : 'Send'
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
@@ -723,7 +755,7 @@ export function Composer() {
           ))}
         </div>
       )}
-      {steerHint && steerable && canSend && (
+      {steerHint && steerable && canSend && !reviewWaits && (
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface py-2 pr-2 pl-3.5 text-[12.5px] shadow-card">
           <Navigation2 className="size-3.5 shrink-0 rotate-90 text-ink-2" strokeWidth={2} />
           <span className="min-w-0 flex-1 leading-snug text-ink-2">
@@ -804,6 +836,14 @@ export function Composer() {
                     Native review
                   </label>
                 )}
+                {canHear && soundFile(a.path) && (
+                  <label className="flex cursor-pointer items-center gap-1.5 border-l border-line pl-2 font-medium text-ink-2">
+                    <input type="checkbox" className="accent-[var(--link)]" checked={heardOk.includes(a.path)}
+                      aria-label={`Let the model hear ${a.name}`}
+                      onChange={e => allowHearing(e.target.checked ? [...heardOk, a.path] : heardOk.filter(p => p !== a.path))} />
+                    Let it hear
+                  </label>
+                )}
                 <button aria-label={`Remove ${a.name}`} onClick={() => setAttachments((x) => x.filter((y) => y.path !== a.path))} className="text-ink-3 hover:text-ink">
                   <X className="size-3" />
                 </button>
@@ -822,7 +862,7 @@ export function Composer() {
         }} />}
         {hasClips && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2">
           <p role="status" className="min-w-0 flex-[1_1_260px]">
-          {reviewing && reviewable.length > 1 && <span className="font-medium text-ink">{approved.length} of {reviewable.length} approved. </span>}
+          {reviewing && reviewable.length > 1 && <span className="font-medium text-ink">{approved.length} of {reviewable.length} clips approved. </span>}
           {canChoose && oneOff && <span className="font-medium text-ink">{oneOff.label} for this review only. </span>}
           {offline ? 'Native review is off. The agent will be asked to inspect the clips locally.'
             : !supportsClips ? 'Native review accepts MP4 or WebM. The agent will be asked to use local tools.'
@@ -858,10 +898,35 @@ export function Composer() {
                 : 'You asked for a native review, which is not available here (see above). Sent as it is, the agent inspects the clips locally and says so.'}
             </p>
           )}
-          {reviewWaits && (
+          {reviewWaits && !soundWaits && (
             <p role="status" className="basis-full text-ink-3">
               The reply under way runs on another model, so this review starts after it. To start it at once, send it and choose Send now on the queued message.
             </p>
+          )}
+        </div>}
+        {sounds.length > 0 && reach && <div className="flex flex-wrap items-start gap-x-3 gap-y-1 px-4 pt-2 text-[12px] leading-relaxed text-ink-2" data-sound-route={reach.route}>
+          <p role="status" className="min-w-0 flex-[1_1_260px]">
+            {hearWith && hearer && <span className="font-medium text-ink">{hearer.label} for this message only. </span>}
+            {localVideoOnly(text) ? 'Your message keeps the audio on this computer.'
+              : reach.route === 'local' ? `${reach.why} Only local analysis is available.`
+              : !canHear ? 'Choose an available model and send a single message to approve audio.'
+              : heardOk.length ? <><span className="font-medium text-ink">{sounds.length === 1 ? 'Audio approved.' : `${heardOk.length} of ${sounds.length} audio files approved.`} </span>{reach.why}</>
+              : `${reach.why} Select “Let it hear” to allow this.`}
+            {soundWaits && ' Audio review starts with the next reply. Choose Send now on the queued message to start sooner.'}
+          </p>
+          {reach.route === 'local' && hearer && !hearWith && !localVideoOnly(text) && (
+            <button type="button" className="shrink-0 font-medium text-link hover:underline" onClick={() => setHearWith(hearer.value)}>
+              Hear it with {hearer.label}
+            </button>
+          )}
+          {canHear && (sounds.length > 1 || heardOk.length > 0) && (
+            <button type="button" className="shrink-0 font-medium text-link hover:underline"
+              onClick={() => allowHearing(heardOk.length === sounds.length ? [] : sounds.map(f => f.path))}>
+              {heardOk.length === sounds.length ? 'Clear audio' : `Let it hear all ${sounds.length}`}
+            </button>
+          )}
+          {hearWith && (
+            <button type="button" className="shrink-0 font-medium text-ink-3 hover:text-ink" onClick={() => setHearWith(null)}>Use the usual model</button>
           )}
         </div>}
         <div className="relative">

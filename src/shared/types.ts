@@ -513,6 +513,10 @@ export interface Attachment {
   nativeVideoModel?: string
   /** Request sequential native audio and picture pages. Never grants upload permission. */
   nativeTimeline?: boolean
+  /** Explicit per-message permission for this account's model to hear this sound file (src/shared/media.ts). */
+  nativeAudioFor?: string
+  /** Explicit one-message model choice for hearing it. Only used with matching nativeAudioFor. */
+  nativeAudioModel?: string
   path: string
   name: string
   kind: 'image' | 'file'
@@ -1368,6 +1372,8 @@ export interface EnsembleApi extends OperatorBridge {
   previewDeliverable(id: string, path: string): Promise<FilePreview>
   saveDeliverableCopy(id: string, folder: string, name: string, text: string): Promise<{ file: string; relative?: string } | null>
   videoCapability(accountId: string): Promise<'ready' | 'unavailable' | 'unknown'>
+  /** How this account's model (or the one named, for this message only) can take a sound: src/shared/media.ts. */
+  soundReach(accountId: string, model?: string): Promise<import('./media').SoundReach>
   /** Puts files back to how they were before a reply. `apply: false` only previews. */
   rewind(chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string): Promise<RewindPreview>
   listImages(): Promise<LibraryImage[]>

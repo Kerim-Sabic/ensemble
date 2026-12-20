@@ -10,6 +10,14 @@ export interface TurnInput {
   /** Approved files for the full timeline, held for this turn only. */
   nativeTimeline?: string[]
   images?: string[]
+  /**
+   * Sound files the person approved for this account to hear, with this human message only (src/shared/media.ts).
+   * A runtime that can take sound in the message sends their samples (Gemini over ACP); the others ignore it, and
+   * the ChatGPT runtime's models ask for them with the listen_audio tool instead.
+   */
+  audio?: string[]
+  /** The receiving adapter must match both before attaching any audio bytes. */
+  audioFor?: { accountId: string; model: string }
   /** Who is speaking. Agents treat a person and a teammate differently. */
   origin: { kind: 'human' } | { kind: 'peer'; name: string }
   /** For a message steered into a turn under way: the transcript row it belongs to. */
@@ -33,6 +41,8 @@ export interface PermissionAsk {
 /** Provider-neutral events. Both runtimes speak only this to the rest of the app. */
 export type RuntimeEvent =
   | { type: 'session'; sessionId: string; model?: string }
+  /** What the agent said it takes, when it says (Gemini's ACP agent, at start): kept to show how it can take media. */
+  | { type: 'capabilities'; audio?: boolean; image?: boolean }
   | { type: 'status'; text: string }
   | { type: 'progress'; kind: 'accepted' | 'thinking' | 'writing' | 'tool' }
   | { type: 'tool-heartbeat'; id: string }
@@ -99,6 +109,8 @@ export interface RuntimeHost {
 export interface ToolOutput {
   text: string
   images?: { data: string; mime: string }[]
+  /** Real sound, sent as MCP audio blocks (base64 and its type). */
+  audio?: { data: string; mime: string }[]
   isError?: boolean
 }
 
@@ -112,11 +124,15 @@ export interface TeamTool {
 
 export const toolText = (r: string | ToolOutput): string => (typeof r === 'string' ? r : r.text)
 
-/** Tool output in the shape agents expect: text first, then any pictures. */
-export function toolContent(r: string | ToolOutput): { content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]; isError?: boolean } {
+/** Tool output in the shape agents expect: text first, then any pictures, then any sound. */
+export function toolContent(r: string | ToolOutput): { content: ({ type: 'text'; text: string } | { type: 'image' | 'audio'; data: string; mimeType: string })[]; isError?: boolean } {
   if (typeof r === 'string') return { content: [{ type: 'text', text: r }] }
   return {
-    content: [{ type: 'text', text: r.text }, ...(r.images || []).map((i) => ({ type: 'image' as const, data: i.data, mimeType: i.mime }))],
+    content: [
+      { type: 'text', text: r.text },
+      ...(r.images || []).map((i) => ({ type: 'image' as const, data: i.data, mimeType: i.mime })),
+      ...(r.audio || []).map((a) => ({ type: 'audio' as const, data: a.data, mimeType: a.mime })),
+    ],
     ...(r.isError ? { isError: true } : {}),
   }
 }

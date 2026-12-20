@@ -83,7 +83,12 @@ function teamServer(tools: TeamTool[]) {
         async (args, extra) => {
           try {
             const signal = (extra as { signal?: unknown } | undefined)?.signal
-            return toolContent(await t.run(args as Record<string, unknown>, signal instanceof AbortSignal ? signal : undefined))
+            const out = await t.run(args as Record<string, unknown>, signal instanceof AbortSignal ? signal : undefined)
+            // Claude takes no sound (no audio content block in the Messages API): say so rather than send what it would drop.
+            if (typeof out !== 'string' && out.audio?.length) return toolContent({ ...out, audio: undefined, text: `${out.text}
+
+(${out.audio.length} sound clip${out.audio.length === 1 ? ' was' : 's were'} not sent: Claude does not take sound. Do not describe how it sounds.)` })
+            return toolContent(out)
           } catch (e) {
             return { content: [{ type: 'text' as const, text: `Failed: ${(e as Error).message}` }], isError: true }
           }

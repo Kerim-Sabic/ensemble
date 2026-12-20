@@ -199,6 +199,21 @@ The connector returns pages of media. It cannot promise uninterrupted synchroniz
 
 Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. A public YouTube link uses the separate browser tool described below.
 
+### Sound files and what each model can take
+
+Attach a WAV, MP3, M4A, AAC, OGG, Opus, FLAC or WebA file. The message box shows how the selected model can use it. Choose **Let it hear** on individual files or **Let it hear all** for the group. Leave the boxes clear to keep the audio local.
+
+| Model | Pictures | Sound | Video |
+|---|---|---|---|
+| ChatGPT | When supported | Models that list audio input can request up to 60 seconds at a time with **listen_audio** | **Native review** for supported models and approved MP4 or WebM clips |
+| Gemini | When the agent supports images | Approved files go with the message if the agent confirms audio support. Images and audio share a 20 MB limit. | Local tools only |
+| Claude | Yes, and PDFs | Local tools only | Local tools only |
+| Operator | No | No | No |
+
+Approval covers one message on one account and model. Stop, a handoff or a new turn ends permission to retrieve audio. Reopen a stopped message with **Edit** and approve the files again. Asking to keep the work local or offline overrides the checkboxes. If your ChatGPT account offers **Hear it with GPT-6.3-Astra**, you can switch for just that message without changing the account’s usual model.
+
+**listen_audio** normally sends 16 kHz mono WAV. This works well for speech and loses stereo placement and some high frequencies. To check a final mix, use the original recording. Without ffmpeg, the tool accepts supported WAV files and complete MP3s it can verify are at most one minute long. Other formats and MP3 excerpts require ffmpeg. YouTube links supply silent frames and sometimes captions. To review the sound, attach the original audio or video and select the appropriate approval.
+
 ### Watching a YouTube video
 
 With the built-in browser enabled, paste a public YouTube link and ask a teammate to review it. Agents with team tools, including Astra, can use **watch_video** on watch pages, Shorts, `youtu.be` links and live links. A timestamp such as `?t=43` starts the review there.
