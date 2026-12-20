@@ -666,6 +666,10 @@ export function SettingsDialog() {
             hint="Save each new assignment before it starts. If a worker dies or hits its allowance, pause for your review before retrying. Saving can add a delay.">
             <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Protect handoffs" />
           </SRow>
+          <SRow label="Review parallel work" keywords="swarm plan group approval tasks sign-ins branches worktrees"
+            hint="Let the lead propose separate coding tasks in a clean Git project. Review the accounts and files before starting a group. Each worker uses allowance and gets its own checkout and protected handoff.">
+            <Toggle checked={settings.parallelWork === true} onChange={(parallelWork) => set({ parallelWork })} label="Review parallel work" />
+          </SRow>
           <div>
           <SRow label="Extra agents per chat" keywords="subagents helpers parallel spawn how many concurrency limit maximum" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
             <Picker<string>

@@ -1,4 +1,5 @@
 import type { TurnUsage, UsageTotal } from './usage'
+import type { ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
@@ -40,6 +41,8 @@ export interface Account {
 }
 
 export interface SpawnInfo {
+  /** Permanent binding for a person-reviewed parallel assignment. */
+  parallel?: boolean
   chatId: string
   /** The account whose sign-in and allowance it uses. */
   base: string
@@ -236,6 +239,8 @@ export interface Settings {
   quickReplies?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
   protectedHandoffs?: boolean
+  /** Ask before starting one group of independent work in a clean repository. */
+  parallelWork?: boolean
   /** How many extra agents the team may start in one chat. 0 means none, -1 lets the app decide from the allowance left. */
   maxAgents: number
   /** How many agents any one agent may start. */
@@ -626,6 +631,7 @@ export type Item =
       kind: 'question'
       requestId: string
       questions: QuestionSpec[]
+      parallel?: ParallelPreview
       status: 'pending' | 'answered' | 'expired'
       answers?: Record<string, string>
     })
@@ -707,6 +713,7 @@ export type ItemKind = Item['kind']
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface Task {
+  parallel?: ParallelClaim
   /** An idempotency key digest and a per-dispatch generation. Never an account credential. */
   handoff?: {
     key?: string
@@ -806,6 +813,7 @@ export interface WorktreeCommit {
 
 /** What the review pane shows for a task's worktree. */
 export interface WorktreeReview {
+  parallel?: ParallelInspection
   path: string
   branch: string
   base: string
@@ -1570,7 +1578,7 @@ export interface EnsembleApi extends OperatorBridge {
   worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null>
   worktreeDiff(chatId: string, taskId: string, path: string): Promise<string>
   /** Merge a task's branch into its base. Nothing changes when it would conflict. */
-  worktreeMerge(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
+  worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
   /** Send the task back to its teammate with feedback, in the same worktree. */
   worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }>
   /** Remove a task's worktree and branch, and the work in them. */
@@ -1596,6 +1604,7 @@ export interface EnsembleApi extends OperatorBridge {
   respondPermission(requestId: string, decision: PermissionDecision, note?: string): Promise<void>
   respondSocial(requestId: string, approve: boolean): Promise<boolean>
   respondQuestion(requestId: string, answers: Record<string, string> | null): Promise<void>
+  respondParallel(requestId: string, count: number): Promise<boolean>
   cancelTask(chatId: string, taskId: string): Promise<void>
 
   saveMemory(note: { id?: string; title: string; body: string; kind?: import('./memory').NoteKind; scope?: string | null }): Promise<MemoryNote>

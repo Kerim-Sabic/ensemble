@@ -168,6 +168,7 @@ const TEAM: Record<string, ToolClass> = {
   ask: 'team',
   message: 'team',
   assign_task: 'team',
+  plan_parallel_work: 'team',
   cancel_task: 'team',
   task_status: 'team',
   spawn_agent: 'team',

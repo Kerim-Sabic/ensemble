@@ -1,4 +1,5 @@
 import { ActivityLabel } from '../ActivityLabel'
+import { ParallelCard } from './ParallelCard'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldCheck, ShieldQuestion, Undo2, UserPlus, X } from 'lucide-react'
 import { compactNumber } from '@/lib/derive'
@@ -843,6 +844,7 @@ export const QuestionCard = memo(function QuestionCard({ item, accountId }: { it
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [other, setOther] = useState<Record<string, string>>({})
 
+  if (item.parallel) return <ParallelCard key={item.requestId} item={item} plan={item.parallel} />
   if (item.status !== 'pending') {
     return (
       <div className="my-2 rounded-[12px] bg-surface-2 px-3.5 py-2.5 text-[13px] shadow-[inset_0_0_0_1px_var(--line)]">

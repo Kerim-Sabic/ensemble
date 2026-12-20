@@ -1,0 +1,206 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Task, TaskWorktree } from '@shared/types'
+import type { ParallelJob, ParallelInspection } from '@shared/parallel'
+import { claimPath, claimsCollide } from '@shared/parallel-plan'
+import { createWorktree, freeGb, identity, MIN_FREE_GB, repoOf, runGit } from './worktrees'
+
+const hash = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex')
+const real = (dir: string) => fs.realpathSync.native(dir)
+const portable = (p: string) => p.normalize('NFKC').toLowerCase().replaceAll('\\','/')
+
+function inside(folder: string, child: string) {
+  const base = portable(folder)
+  const name = portable(child)
+  return name === base || name.startsWith(base + '/')
+}
+
+/** A write names an exact Git file. No directory grants, alternate short names
+ * or display tricks. Keep the original spelling to check against object names. */
+export function exactName(name: string) {
+  const key = claimPath(name)
+  if (name.length > 256 || name !== name.normalize('NFKC') || name.includes('\\') ||
+    /[~\u0080-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufffd]/u.test(name) ||
+    name.split('/').some(s => s.startsWith('-') || s.normalize('NFKC').toLowerCase() === '.gitmodules')) {
+    throw Error('Name exact project files with forward slashes. Remove aliases or special characters.')
+  }
+  return key
+}
+
+async function read(cwd: string, args: string[]) {
+  const result = await runGit(cwd, args, 30_000)
+  if (!result.ok) throw Error('Git could not confirm this checkout. Check the project and try again.')
+  return result.out
+}
+
+async function inRepo(cwd: string) {
+  const r = await repoOf(cwd)
+  if (!r || !r.branch || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(r.head)) {
+    throw Error('Use a Git project with a commit and a checked-out branch.')
+  }
+  const common = (await read(r.root, ['rev-parse','--path-format=absolute','--git-common-dir'])).trim()
+  if (!common) throw Error('Could not identify the Git project.')
+  return { root: real(r.root), branch:r.branch, commit:r.head, repo:hash(portable(real(common))) }
+}
+
+async function clean(root: string) {
+  const status = await read(root, ['--no-optional-locks','status','--porcelain=v1','-z','--untracked-files=normal','--ignore-submodules=none'])
+  if (status.length) throw Error('Commit or set aside local changes and untracked files before working in parallel.')
+}
+
+/** Compare claims against the committed tree as well as the host filesystem.
+ * A case-insensitive disk and a case-sensitive Git index can disagree. */
+async function inventory(root: string, commit: string, jobs: ParallelJob[]) {
+  const requested = new Map<string, string>()
+  const reads = new Set<string>()
+  const parents = new Set<string>()
+  for (const job of jobs) {
+    for (const name of [...job.reads,...job.writes]) {
+      const key = exactName(name)
+      if (requested.has(key) && requested.get(key) !== name) throw Error('Use one exact spelling for ' + name)
+      requested.set(key, name)
+      if (job.reads.includes(name)) reads.add(key)
+      for (let i = key.indexOf('/'); i >= 0; i = key.indexOf('/', i+1)) parents.add(key.slice(0,i))
+    }
+  }
+  const index = await read(root, ['ls-tree','-rlzt','--full-tree',commit])
+  const seen = new Set<string>()
+  let size = 0
+  for (const entry of index.split('\0')) {
+    if (!entry) continue
+    const tab = entry.indexOf('\t')
+    if (tab <= 0) throw Error('Cannot read the Git file list.')
+    const [mode, , , bytes] = entry.slice(0,tab).split(/\s+/)
+    size += (Number(bytes) || 0) + 4096
+    const name = entry.slice(tab + 1)
+    const key = portable(name)
+    if (parents.has(key) && mode !== '040000') throw Error('A parent is a file, link or submodule. Check ' + name)
+    if (requested.has(key)) {
+      if (seen.has(key) || requested.get(key) !== name || !/^100(?:644|755)$/.test(mode)) {
+        throw Error('Choose an ordinary file with its exact spelling. Check ' + name)
+      }
+      seen.add(key)
+    }
+  }
+  const outputs = new Set(jobs.flatMap(j => j.writes.map(exactName)))
+  for (const key of reads) if (!seen.has(key) && !outputs.has(key)) throw Error('Input missing from this commit. Check ' + requested.get(key))
+  for (const [key,name] of requested) {
+    if (parents.has(key)) throw Error('A file is also named as a directory. Check ' + name)
+    let at = root
+    for (const part of name.split('/')) {
+      at = path.join(at,part)
+      const st = fs.lstatSync(at,{throwIfNoEntry:false})
+      if (!st) break
+      if (st.isSymbolicLink() || !inside(root,real(at)) || (at === path.join(root,name) && (!st.isFile() || !seen.has(key)))) {
+        throw Error('Check links and ignored files at ' + name)
+      }
+    }
+  }
+  return size
+}
+
+export type Baseline = Awaited<ReturnType<typeof baseline>>
+export async function baseline(cwd: string, workRoot: string | null | undefined, jobs: ParallelJob[]) {
+  const project = await inRepo(cwd)
+  const directory = path.resolve(workRoot?.trim() || path.dirname(project.root))
+  let ancestor = directory
+  while (!fs.existsSync(ancestor) && path.dirname(ancestor) !== ancestor) ancestor = path.dirname(ancestor)
+  const target = path.resolve(real(ancestor), path.relative(ancestor,directory))
+  if (inside(project.root,target)) throw Error('Choose a worktree folder outside the project in Settings.')
+  const [,bytes] = await Promise.all([clean(project.root), inventory(project.root,project.commit,jobs)])
+  // Leave the ordinary floor plus slack for metadata, Git and rounding.
+  const free = freeGb(target)
+  if (free === null) throw Error('Cannot check free space on the worktree drive.')
+  const diskSlots = Math.floor((free - MIN_FREE_GB - 0.25) / Math.max(0.25, 1.5*bytes/(1024**3)))
+  if (diskSlots < 1) throw Error('There is too little room on the worktree drive.')
+  return { ...project, target, diskSlots }
+}
+
+export async function stillAt(before: Baseline) {
+  const current = await inRepo(before.root)
+  if (current.repo !== before.repo || current.branch !== before.branch || current.commit !== before.commit) {
+    throw Error('The project moved. Review a fresh plan.')
+  }
+  await clean(before.root)
+}
+
+export async function stageJob(before: Baseline, id: string, title: string) {
+  if ((freeGb(before.target) ?? 0) <= MIN_FREE_GB) throw Error('Check available disk space before starting.')
+  const wt = await createWorktree({cwd:before.root,root:before.target,taskId:id,title})
+  return wt
+}
+
+export async function validateStage(wt: TaskWorktree, before: Baseline) {
+  const r = await inRepo(wt.path)
+  if (wt.baseSha !== before.commit || wt.base !== before.branch || r.branch !== wt.branch || r.repo !== before.repo ||
+      r.commit !== before.commit || !inside(before.target,r.root) || inside(before.root,r.root) || r.root !== real(wt.path)) {
+    throw Error('The new checkout does not match the approved project.')
+  }
+  await clean(wt.path)
+}
+
+/** Never force-remove work, even if a person or hook wrote it before launch. */
+export async function tidyStage(wt: TaskWorktree, expected: string): Promise<boolean> {
+  const r = await inRepo(wt.path).catch(() => undefined)
+  if (!r || r.branch !== wt.branch || r.commit !== expected || r.root !== real(wt.path)) return false
+  if (!(await runGit(wt.repo, ['worktree','remove',wt.path])).ok) return false
+  // Compare-and-delete only the exact temporary ref. A new commit keeps it.
+  return (await runGit(wt.repo, ['update-ref','-d','refs/heads/'+wt.branch,expected])).ok
+}
+
+type Check = ParallelInspection & { tip?: string; base?: string }
+export async function inspectParallel(task: Task): Promise<Check> {
+  const claim = task.parallel!, wt = task.worktree!
+  const check = claim.check
+  try {
+    if (task.status !== 'done' || wt.state !== 'active' || task.to !== claim.worker) throw Error('Wait for a complete report from the assigned worker.')
+    const [base, branch] = await Promise.all([inRepo(wt.repo),inRepo(wt.path)])
+    if (base.repo !== claim.repo || branch.repo !== claim.repo || base.branch !== wt.base || branch.branch !== wt.branch ||
+        base.root !== real(wt.repo) || branch.root !== real(wt.path)) throw Error('The project or its branches changed.')
+    await Promise.all([clean(wt.repo), clean(wt.path),
+      read(wt.repo,['merge-base','--is-ancestor',wt.baseSha,base.commit]),
+      read(wt.repo,['merge-base','--is-ancestor',wt.baseSha,branch.commit])])
+    const diff = ['diff','--no-ext-diff','--no-textconv','--no-renames','-z']
+    const [files,moved] = await Promise.all([
+      read(wt.repo,[...diff,'--raw',wt.baseSha,branch.commit,'--']),
+      read(wt.repo,[...diff,'--name-only',wt.baseSha,base.commit,'--']),
+    ])
+    const writes = new Set(claim.writes)
+    if (!files) throw Error('No committed changes to review.')
+    const parts = files.split('\0')
+    for (let i=0; i<parts.length-1; i+=2) {
+      const file = parts[i+1]
+      if (!file || !/^:(?:000000|100644|100755) (?:000000|100644|100755) /.test(parts[i])) throw Error('A change includes a link or special file.')
+      exactName(file)
+      if (!writes.has(file)) throw Error('Outside the agreed files — ' + file)
+    }
+    if (moved && claimsCollide(claim, {reads:[],writes:moved.split('\0').filter(Boolean)})) {
+      throw Error('A file this task uses changed on the original branch. Recheck the work on the new version.')
+    }
+    return { check, stamp:hash([task.id,claim,base.commit,branch.commit]),tip:branch.commit,base:base.commit }
+  } catch (error) {
+    return { check, reason:(error as Error).message }
+  }
+}
+
+/** Merge only a reviewed commit into the reviewed base. No implicit add,
+ * commit, branch lookup as a substitute for the tip, or automatic retry. */
+export async function mergeParallel(task: Task, expected?: string) {
+  if (!expected) return { ok:false, error:'Review the exact proposed changes before merging.' }
+  const wt = task.worktree!
+  const who = await identity(wt.repo)
+  const verified = await inspectParallel(task)
+  if (!verified.stamp || verified.stamp !== expected || !verified.tip || !verified.base ||
+      task.status !== 'done' || wt.state !== 'active') {
+    return { ok:false, error:verified.reason || 'The review changed. Check the files again.' }
+  }
+  const result = await runGit(wt.repo,[...who,'merge','--no-ff','-m','Merge '+wt.branch+' ('+task.id+')',verified.tip])
+  if (!result.ok) return { ok:false, error:'Git did not confirm the merge. Inspect the project and its merge status before continuing.' }
+  const now = await repoOf(wt.repo)
+  if (!now || now.branch !== wt.base || now.head === verified.base ||
+      !(await runGit(wt.repo,['merge-base','--is-ancestor',verified.tip,now.head])).ok) {
+    return { ok:false, error:'Inspect the Git history before continuing. The merge outcome is uncertain.' }
+  }
+  return { ok:true,sha:now.head,tip:verified.tip }
+}

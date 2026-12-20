@@ -423,7 +423,18 @@ export class DemoRuntime implements AgentRuntime {
     try {
       try {
         const socialDemo = input.origin.kind === 'human' && /\b(?:(?:try|preview|demo) (?:a )?|list my )(Buffer (?:post|channels)|Meta ad(?: accounts)?)\b/i.exec(input.text)
-        if (socialDemo) {
+        if (this.o.account.spawned?.parallel) {
+          await this.think('Checking the assigned checkout in this demo.', 18_000)
+          last = await this.said('Demo finished. No changes or test results to merge.')
+        } else if (this.isLead && input.origin.kind === 'human' && /preview the parallel work demo/i.test(input.text) &&
+            this.o.tools.some(t=>t.name==='plan_parallel_work')) {
+          const result = await this.call('plan_parallel_work', { requestKey:'checkout-demo',jobs:[
+            { id:'dates', title:'Keep delivery dates local', brief:'Handle orders placed near midnight in the customer’s time zone.', check:'Check both sides of midnight in three time zones.', reads:['order.ts'],writes:['dates.ts'],size:3 },
+            { id:'totals', title:'Format order totals', brief:'Keep the currency visible on a fully discounted order.', check:'Confirm a zero balance still shows the currency.', reads:['order.ts'],writes:['totals.ts'],size:2 },
+            { id:'receipt', title:'Check the final receipt', brief:'Confirm the receipt uses the corrected local time and amount.', check:'Compare the printed receipt against an order.', reads:['dates.ts','totals.ts'],writes:['receipt.ts'],after:['dates','totals'] },
+          ]})
+          last = await this.said(result.startsWith('Accepted ') ? 'The approved tasks are in separate checkouts. The receipt still waits for your review.' : result)
+        } else if (socialDemo) {
           const reading = /^list my /i.test(socialDemo[0])
           const ads = /^meta/i.test(socialDemo[1])
           const service = ads ? 'Meta Ads' : 'Buffer'

@@ -776,7 +776,7 @@ function registerIpc(): void {
     setChatWorktrees: (chatId: string, on: boolean) => hub.setChatWorktrees(String(chatId), !!on),
     worktreeReview: (chatId: string, taskId: string) => hub.worktreeReview(String(chatId), String(taskId)),
     worktreeDiff: (chatId: string, taskId: string, rel: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || '')),
-    worktreeMerge: (chatId: string, taskId: string) => hub.worktreeMerge(String(chatId), String(taskId)),
+    worktreeMerge: (chatId: string, taskId: string, stamp?: string) => hub.worktreeMerge(String(chatId), String(taskId), stamp),
     worktreeChanges: (chatId: string, taskId: string, feedback: string) => hub.worktreeChanges(String(chatId), String(taskId), String(feedback || '')),
     worktreeDiscard: (chatId: string, taskId: string) => hub.worktreeDiscard(String(chatId), String(taskId)),
     worktreeSummary: () => hub.worktreeSummary(),
@@ -807,6 +807,7 @@ function registerIpc(): void {
       if (brave && exists(brave.folder)) shell.showItemInFolder(brave.folder)
     },
     respondQuestion: (id: string, answers: Record<string, string> | null) => hub.respondQuestion(id, answers),
+    respondParallel: (id: string, count: number) => hub.respondParallel(String(id), count),
     cancelTask: (chatId: string, id: string) => hub.cancelTask(chatId, id, true).then(() => undefined),
 
     saveMemory: (note: { id?: string; title: string; body: string; kind?: 'preference' | 'fact' | 'decision' | 'lesson'; scope?: string | null }) =>

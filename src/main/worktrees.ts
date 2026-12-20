@@ -39,7 +39,7 @@ export function runGit(cwd: string, args: string[], timeout = 120_000): Promise<
 }
 
 /** Commits made by the app carry an identity even on a machine where git has none set up. */
-async function identity(cwd: string): Promise<string[]> {
+export async function identity(cwd: string): Promise<string[]> {
   const name = (await runGit(cwd, ['config', 'user.name'])).out.trim()
   const email = (await runGit(cwd, ['config', 'user.email'])).out.trim()
   return name && email ? [] : ['-c', `user.name=${name || 'Ensemble'}`, '-c', `user.email=${email || 'ensemble@localhost'}`]

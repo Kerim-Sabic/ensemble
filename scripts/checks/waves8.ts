@@ -1,0 +1,257 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { WorkGraph, claimPath, claimsCollide, type WorkUnit } from '../../src/shared/parallel-plan'
+import type { Chat, Item, Task } from '../../src/shared/types'
+import type { ParallelJob } from '../../src/shared/parallel'
+import type { RuntimeOptions, TurnInput } from '../../src/main/providers/types'
+import { toolText } from '../../src/main/providers/types'
+import { offerParallel, claimsOpen } from '../../src/main/parallel-work'
+import { exactName, inspectParallel } from '../../src/main/parallel-git'
+import type { Checks } from './ctx'
+
+const fixtures: ParallelJob[] = [
+  {id:'dates',title:'Calendar dates',brief:'Correct displayed due dates around midnight.',check:'Three local midnight cases pass',reads:['schema.txt'],writes:['dates.txt'],size:3},
+  {id:'money',title:'Money',brief:'Handle a zero balance without dropping currency.',check:'Zero balance keeps its currency',reads:['schema.txt'],writes:['money.txt'],size:2},
+  {id:'report',title:'Statement',brief:'Produce a statement from the corrected inputs.',check:'Compare the statement to the verified example',reads:['money.txt','dates.txt'],writes:['report.txt'],after:['dates','money']},
+]
+
+const git = (at:string, ...args:string[])=>execFileSync('git',['-c','user.email=check@example.org','-c','user.name=Test',...args],{cwd:at,encoding:'utf8',windowsHide:true}).trim()
+function put(root:string,file:string,contents:string) {
+  fs.writeFileSync(path.join(root,file),contents+'\n')
+}
+function commit(root:string) {
+  git(root,'add','-A')
+  git(root,'commit','-qm','Apply one change')
+}
+function throws(f:()=>unknown) {
+  try { f(); return false } catch { return true }
+}
+
+const graphCases: Checks = async c=>{
+  const rejects=['.', '..','X:/c','/x','a/b/.','a//b','foo/../bar','foo\\..\\bar','\\temp', 'Some/CON.something','.Git/config',
+    'name ','filename.', 'nul','p:stream','a/*','\n','\\server\\test','i?','/tmp/x','Ａ/．．/p']
+  c.check('Unsafe work claims refused',rejects.every(x=>throws(()=>claimPath(x))))
+  c.check('Git claim cannot use aliases or hidden directions', ['bin~1/pkg','a\\b','x\u202ey','.gitmodules','Å'].every(x=>throws(()=>exactName(x))))
+  const names = ['src','src/a','Src\\a','Src/a/leaf','src/A-old','SRC2','a/leaf','Ａ/leaf','a/leaf/path','note']
+  const pair = names.flatMap(n=>['reads','writes'].map(side=>({reads:side==='reads'?[n]:[],writes:side==='writes'?[n]:[]})))
+  let differences=0
+  function touches(a:string,b:string) {
+    const parts = (v:string)=>v.toUpperCase().normalize('NFKC').split(/[\\/]/)
+    const p=parts(a), q=parts(b)
+    return p.slice(0,Math.min(p.length,q.length)).every((s,i)=>s===q[i])
+  }
+  for (const a of pair) for (const b of pair) {
+    const same = touches(a.reads[0] || a.writes[0],b.reads[0] || b.writes[0])
+    if (claimsCollide(a,b)!==(same && !!(a.writes.length || b.writes.length))) differences++
+  }
+  c.same('All 400 combinations of ancestry, reading, writing and case match a component walk',differences,0)
+  const bad = (patch:Partial<WorkUnit>)=>throws(()=>new WorkGraph([{...fixtures[0],...patch},fixtures[1]]))
+  c.check('IDs, sizes, cycles and empty jobs fail before scheduling',[{id:'money'},{id:'Bad'},{reads:[],writes:[]},{size:0},{size:NaN},{size:11},{after:['none']},{after:['dates']},{check:'  ZERO  balance keeps its CURRENCY  '}].every(bad))
+  c.check('Multiple-edge cycle rejected',throws(()=>new WorkGraph([{...fixtures[0],after:['money']},{...fixtures[1],after:['dates']}])))
+  let n=0, wrong=0
+  for (let code=0;code<64;code++) {
+    const units:WorkUnit[]=[]
+    for(let i=0,edge=0;i<4;i++){
+      const after:string[]=[]
+      for(let j=0;j<i;j++)if(code&(1<<edge++))after.push('job'+j)
+      units.push({id:'job'+i,check:'proof '+i,reads:['input'],writes:[i===2?'out1':'out'+i],after,size:1+i})
+    }
+    for(const order of [units,[...units].reverse()]) {
+      const g = new WorkGraph(order)
+      const plan = g.plan(4)
+      if (plan.curve[0].finish!==10 || plan.selected.finish>1.05*Math.min(...plan.curve.map(r=>r.finish))) wrong++
+      for (let assignment=0;assignment<256;assignment++) {
+        const passed=new Set<string>(), held=new Set<string>(), retired=new Set<string>()
+        units.forEach((u,i)=>[undefined,passed,held,retired][(assignment>>(i*2))&3]?.add(u.id))
+        const open = (job:WorkUnit)=>![passed,held,retired].some(s=>s.has(job.id)) && job.after!.every(k=>passed.has(k))
+        for(const cap of [0,1,2,3,4]) {
+          const picked=g.ready(passed,held,cap,'path',retired)
+          const occupied=new Set(units.filter(u=>held.has(u.id)).map(u=>u.writes[0]))
+          for(const job of picked) {
+            const u=units.find(x=>x.id===job.id)!
+            if(!open(u) || occupied.has(u.writes[0])) wrong++
+            occupied.add(u.writes[0])
+          }
+          if(picked.length>cap || (picked.length<cap && units.some(u=>open(u)&& !occupied.has(u.writes[0]))))wrong++
+          n++
+        }
+      }
+    }
+  }
+  c.same('Exhaustive four-job availability states',n,163840)
+  c.same('No held or retired restarts, colliding outputs, incomplete prerequisites or missed capacity',wrong,0)
+}
+
+async function integration(c:Parameters<Checks>[0]) {
+  const {hub:h,dataDir} = await c.freshHub('waves8')
+  try {
+    if(!h['host'].demo) throw Error('The parallel test must use the demo')
+    const root=path.join(dataDir,'project')
+    fs.mkdirSync(root)
+    git(root,'init','-qb','main')
+    for(const file of ['schema','dates','money','draft'])put(root,file+'.txt','clean')
+    commit(root)
+    const base=git(root,'rev-parse','HEAD')
+    const lead=h.accounts.accounts.find(a=>a.provider==='chatgpt')!
+    const second=h.accounts.accounts.find(a=>a.provider==='claude')!
+    const gem=h.accounts.accounts.find(a=>a.provider==='gemini') || h.accounts.add({provider:'gemini',name:'Google test'})
+    h.accounts.login(gem.id)
+    await h.accounts.refresh(gem.id)
+    for(const account of h.accounts.accounts) {
+      account.enabled = [lead.id,second.id,gem.id].includes(account.id)
+      h.accounts.usage.delete(account.id)
+    }
+    second.model='sonnet'
+    second.effort=null
+    gem.model='gemini-pro-demo'
+    h.updateSettings({worktrees:true,maxAgents:4,maxPerAgent:4,worktreeRoot:path.join(dataDir,'checkout')})
+    let slots=6
+    const capacity=h.capacity.bind(h)
+    h.capacity=()=>({...capacity(),more:slots})
+    const turns:{o:RuntimeOptions;input:TurnInput}[]=[]
+    const runtime=h.buildRuntime.bind(h)
+    h.buildRuntime=(s,run)=>{
+      const process=runtime(s,run)
+      const o=(process as unknown as {o:RuntimeOptions}).o
+      process.send=input=>{
+        turns.push({o,input})
+        o.host.emit({type:'session',sessionId:'fixture-'+s.account.id,model:o.model})
+        o.host.emit({type:'progress',kind:'thinking'})
+      }
+      process.interrupt=async()=>{o.host.emit({type:'turn-end',status:'interrupted',durationMs:0,resultText:''})}
+      return process
+    }
+    const work = ()=>turns.filter(r=>r.o.account.spawned?.parallel)
+    const start = () => {
+      const ch=h.createChat({cwd:root,title:'Local parallel project'})
+      ch.leadId=lead.id
+      h.setChatWorktrees(ch.id,true)
+      h.send({chatId:ch.id,to:lead.id,text:'Make independent changes to the date and budget code and test both.'})
+      return ch
+    }
+    const owner=(ch:Chat)=>h['session'](ch,lead)
+    const tool=(ch:Chat)=>h['toolsFor'](owner(ch)).find(t=>t.name==='plan_parallel_work')
+    const payload={requestKey:'p1',jobs:fixtures}
+    const begin=(ch:Chat,args:unknown=payload,signal?:AbortSignal)=>tool(ch)!.run(args as Record<string,unknown>,signal).then(toolText)
+    const pending=(ch:Chat)=>owner(ch).items.find(i=>i.kind==='question' && i.parallel && i.status==='pending') as Extract<Item,{kind:'question'}>|undefined
+    const waitPlan=async(ch:Chat,promise:Promise<string>)=>{
+      let result=''
+      const done=promise.then(a=>{result=a;return true})
+      await Promise.race([done,c.until('parallel proposal',()=>!!pending(ch) || !!result,10000)])
+      if(!pending(ch))throw Error('Missing local review. '+result)
+      return pending(ch)!
+    }
+    const first=start()
+    c.check('No parallel option or tool on a fresh installation',!h.settings.parallelWork && !tool(first))
+    await h.stop(first.id)
+    h.updateSettings({parallelWork:true})
+    const ch=start()
+    const ct=tool(ch)!
+    c.check('Only enabled in the attended team',!!ct && !h['toolsFor'](h['session'](ch,second)).some(t=>t.name===ct.name))
+    c.check('Refuse a program-supplied account', (await begin(ch,{...payload,account:'more'})).startsWith('No parallel'))
+    c.check('Refuse duplicate criteria before presentation', (await begin(ch,{...payload,jobs:[fixtures[0],{...fixtures[1],check:fixtures[0].check}]})).includes('same check'))
+    c.check('Refuse duplicate briefs', (await begin(ch,{...payload,jobs:[fixtures[0],{...fixtures[1],brief:fixtures[0].brief}]})).includes('distinct brief'))
+    slots=2
+    c.check('Reserve the lead and reject an insufficient computer ceiling',(await begin(ch)).includes('limits leave room'))
+    slots=6
+    const f=fixtures[0],m=fixtures[1]
+    c.check('A chain does not justify another worker',(await begin(ch,{...payload,jobs:[f,{...m,after:['dates']}]})).includes('Only one'))
+    c.check('A common file does not justify another worker',(await begin(ch,{...payload,jobs:[f,{...m,writes:f.writes}]})).includes('Only one'))
+    put(root,'dates.txt','outside')
+    c.check('Dirty base refused',(await begin(ch)).includes('local changes'))
+    put(root,'dates.txt','clean')
+    const firstPlan=begin(ch)
+    const q=await waitPlan(ch,firstPlan)
+    const proposed=q.parallel!
+    c.check('Only necessary roots are offered, join is waiting', proposed.first.join(',')==='dates,money' && proposed.jobs.length===3)
+    c.check('Two distinct idle accounts include the signed-in Gemini model',new Set(proposed.owners.map(o=>o.base)).size===2 && proposed.owners.some(o=>o.base===gem.id))
+    c.check('Unknown allowances disclosed before proceeding',proposed.owners.some(o=>o.unknown) && proposed.held.some(o=>o.name===lead.name))
+    c.check('A proposal consumes no worker and cannot race another proposal',!work().length && (await begin(ch)).includes('already a proposal'))
+    h.respondQuestion(q.requestId,{[q.questions[0].question]:'Approved 2'})
+    c.check('Generic answers cannot approve',pending(ch)===q)
+    h.respondParallel(q.requestId,0)
+    c.check('Declining spends no starts and a double-click cannot be used', (await firstPlan).includes('No group') && !h.respondParallel(q.requestId,2) && !work().length)
+    const cancelled=begin(ch)
+    const qc=await waitPlan(ch,cancelled)
+    await h.stop(ch.id)
+    c.check('Stop cancels approval and blocks late delivery',!h.respondParallel(qc.requestId,1) && !!(await cancelled) && work().length===0)
+    const b=start()
+    const changed=begin(b)
+    const qm=await waitPlan(b,changed)
+    slots=2
+    h.respondParallel(qm.requestId,2)
+    c.check('Recheck machine capacity at approval', (await changed).includes('limits leave room') && !work().length)
+    slots=6
+    const moved=begin(b)
+    const q2=await waitPlan(b,moved)
+    put(root,'schema.txt','new source')
+    commit(root)
+    h.respondParallel(q2.requestId,2)
+    c.check('Changing branches or the committed source invalidates the review',(await moved).includes('project moved') && !work().length)
+    c.check('Original approved commit really did change',base!==git(root,'rev-parse','HEAD'))
+    const refused=begin(b)
+    const q3=await waitPlan(b,refused)
+    const save=h['saveHandoff'].bind(h)
+    h['saveHandoff']=()=>false
+    h.respondParallel(q3.requestId,2)
+    const refusedReply=await refused
+    h['saveHandoff']=save
+    c.check('A failed group write starts nobody and leaves no assignment',refusedReply.includes('Cannot save') && !work().length && !h.tasksOf(b.id).length,refusedReply)
+    c.check('No unused unmodified checkouts remain',git(root,'worktree','list','--porcelain').split('worktree ').length===2)
+    const launched=begin(b)
+    const q4=await waitPlan(b,launched)
+    c.check('Only the first local decision can consume a preview',h.respondParallel(q4.requestId,2) && !h.respondParallel(q4.requestId,2))
+    const message=await launched
+    c.check('A single protected group was accepted',message.startsWith('Accepted') && message.includes('report'),message)
+    await c.until('two local workers',()=>work().length===2,5000)
+    const tasks=h.tasksOf(b.id)
+    c.check('Two protected handoffs, never the dependent one',tasks.length===2 && tasks.every(t=>t.status==='running' && t.handoff?.attempt===1 && t.parallel))
+    c.same('Each assigned worker has a different directory',new Set(work().map(r=>r.o.cwd)).size,2)
+    for(const t of tasks) {
+      const w=work().find(r=>r.o.account.id===t.to)!
+      c.check(t.id+' uses the previewed branch and account without additional workers or directories',
+        w.o.cwd===t.worktree?.path && w.o.cwd!==root && git(w.o.cwd,'branch','--show-current')===t.worktree!.branch &&
+        !w.o.tools.length && !w.o.extraDirs?.length && w.o.account.spawned?.base===t.parallel!.owner && w.o.model===t.model)
+      c.check(t.id+' can never be moved automatically',!h['rehome'](b,w.o.account))
+      c.check(t.id+' check and ownership reach the worker without automatically attached files',
+        w.input.text.includes(t.parallel!.check) && !w.input.images?.length)
+    }
+    c.check('Held files and repeated identities refuse reuse',throws(()=>claimsOpen(tasks,fixtures,tasks[0].parallel!.repo,'new')) &&
+      throws(()=>claimsOpen(tasks,fixtures,tasks[0].parallel!.repo,tasks[0].parallel!.batch)))
+    const [one,two]=tasks
+    const wt=one.worktree!
+    put(wt.path,'dates.txt','midnight fixed')
+    put(wt.path,'extra.txt','outside')
+    commit(wt.path)
+    const finish=(t:Task)=>work().find(r=>r.o.account.id===t.to)!.o.host.emit({type:'turn-end',status:'done',resultText:'Ready for inspection.',durationMs:100})
+    finish(one)
+    await c.until('one result',()=>one.status==='done')
+    const rejected=await inspectParallel(one)
+    c.check('Unclaimed file blocks merge even after the worker reports success',!rejected.stamp && rejected.reason?.includes('extra.txt'),rejected.reason)
+    git(wt.path,'rm','--quiet','extra.txt')
+    git(wt.path,'commit','-qm','Stay within assigned files')
+    const p=await h.worktreeReview(b.id,one.id)
+    c.check('A reviewed commit gets a stamp only after checking its whole diff',!!p?.parallel?.stamp,p?.parallel?.reason)
+    c.check('A merge with no receipt is refused',!(await h.worktreeMerge(b.id,one.id)).ok)
+    put(wt.path,'dates.txt','another correction')
+    commit(wt.path)
+    c.check('A stale review cannot authorize new changes',!(await h.worktreeMerge(b.id,one.id,p?.parallel?.stamp)).ok)
+    const ready = await h.worktreeReview(b.id,one.id)
+    const merged = await h.worktreeMerge(b.id,one.id,ready?.parallel?.stamp)
+    c.check('Only the newly reviewed commit enters the project',merged.ok && fs.readFileSync(path.join(root,'dates.txt'),'utf8').trim()==='another correction' && !fs.existsSync(path.join(root,'extra.txt')),merged.error)
+    c.check('No second merge after a stale click',!(await h.worktreeMerge(b.id,one.id,ready?.parallel?.stamp)).ok)
+    const checkout=two.worktree!.path
+    git(checkout,'mv','draft.txt','money-new.txt')
+    commit(checkout)
+    finish(two)
+    await c.until('two results',()=>two.status==='done')
+    c.check('An out-of-scope rename is detected',!!(await inspectParallel(two)).reason?.includes('Outside'))
+    c.check('Neither reports nor a merge issued the successor',tasks.length===2 && work().length===2)
+    await h.stop(b.id)
+    c.check('No changes leaked from the sibling',fs.existsSync(path.join(root,'draft.txt')) && !fs.existsSync(path.join(root,'money-new.txt')))
+  } finally { await h.dispose() }
+}
+
+const check:Checks=async c=>{ await graphCases(c); await integration(c) }
+export default check

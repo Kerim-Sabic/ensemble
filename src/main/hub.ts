@@ -66,6 +66,8 @@ import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, newestAstr
 import { resetsForRoster } from '@shared/resets'
 import { familyOf, kindLabel, kindOf, Learning, stakesOf, stakesPlain, type Verdict } from './learning'
 import { placement } from './placement'
+import { offerParallel, parallelTool, type ParallelBatch, type ParallelState } from './parallel-work'
+import { inspectParallel, mergeParallel, tidyStage } from './parallel-git'
 import { picturePathsIn } from '@shared/links'
 import { Tracer } from './trace'
 import { Guard, shellSandboxed } from './guard'
@@ -397,6 +399,8 @@ export class Hub implements SessionHost {
   private lastPlaced = new Map<string, number>()
   private awaitingBrief = new Map<string, { chatId: string; base: string; by: string; until: number }>()
   private asks = new Map<string, OpenAsk>()
+  private parallelOffers = new Map<string, AbortController>()
+  private parallelReviews = new Set<string>()
   private chatter = new Map<string, number[]>()
   /** Who is waiting on whom for an answer, by session key. */
   private asking = new Map<string, string>()
@@ -968,6 +972,9 @@ export class Hub implements SessionHost {
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
+    if (before.parallelWork && !this.settings.parallelWork) {
+      for (const offer of this.parallelOffers.values()) offer.abort()
+    }
     if (before.browser && !this.settings.browser) {
       this.hands.cancelVideo()
       this.onlineReviews.abort()
@@ -984,7 +991,7 @@ export class Hub implements SessionHost {
       this.emit({ type: 'vault', vault: this.vaultInfo() })
     }
     // Anything that changes what agents are told or which tools they hold means a fresh start for them.
-    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'smartModels', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
+    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
     // The person's own browser: only switching it off or back on changes the tools ("ask" and "on" hold the same one).
     const yours = (this.settings.yourBrowser === 'off') !== (before.yourBrowser === 'off')
     if (yours || (before.yourBrowser === 'on' && this.settings.yourBrowser === 'ask')) this.hands.revokeBrowser()
@@ -1661,7 +1668,7 @@ export class Hub implements SessionHost {
 
   /** Whether `a` may start agents of its own at all in this chat (depth and settings, not room). */
   private maySpawn(chat: Chat, a: Account): boolean {
-    return this.agentCap(chat) > 0 && this.depthOf(chat, a) < this.maxDepth(chat)
+    return !a.spawned?.parallel && this.agentCap(chat) > 0 && this.depthOf(chat, a) < this.maxDepth(chat)
   }
 
   /** How many agents `a` may start of its own: the whole cap for a lead in Ultra, a few for everyone else. */
@@ -1902,6 +1909,7 @@ export class Hub implements SessionHost {
    * itself never has to change and the provider's cached prefix survives restarts.
    */
   turnContext(session: AgentSession): string | undefined {
+    if (session.account.spawned?.parallel) return undefined
     if (session.jsonOnly || session.briefReply) return undefined
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
@@ -1998,6 +2006,12 @@ export class Hub implements SessionHost {
 
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime {
     const { chat, account } = session
+    const group = account.spawned?.parallel ? this.tasksOf(chat.id).find(t => t.parallel?.worker === account.id) : undefined
+    if (account.spawned?.parallel && (!group?.worktree || !group.parallel || group.to !== account.id ||
+        group.worktree.state !== 'active' || !fs.existsSync(group.worktree.path) || account.spawned.base !== group.parallel.owner ||
+        !this.parallelOwnerReady(group,account) || (run?.model && run.model !== group.model))) {
+      throw Error('The approved checkout or account is unavailable. Inspect the assignment before continuing.')
+    }
     // The Operator runs errands on its own engine; a chat nobody is watching never gets it (the runtime refuses).
     const host = session.runtimeHost()
     if (account.provider === 'operator') return new OperatorRuntime({ service: this.operator, host, chatId: chat.id, accountId: account.id, unattended: !!this.guard.gateFor(chat.id, account.id) })
@@ -2019,9 +2033,9 @@ export class Hub implements SessionHost {
     const effective = selectedModel(this.choices(account), model)
     // Advertise sound against the actual selection, including a one-message or automatic choice.
     const textOnly = session.jsonOnly || session.briefReply
-    const tools = textOnly ? [] : this.toolsFor(session, model || effective?.value)
-    const toolsUrl = !textOnly && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
-    const hasTools = !textOnly && (account.provider === 'claude' || !!toolsUrl)
+    const tools = textOnly || group ? [] : this.toolsFor(session, model || effective?.value)
+    const toolsUrl = !textOnly && !group && account.provider !== 'claude' && !(account.provider === 'gemini' && geminiAlone(this.dataDir, this.host.geminiRelay)) ? this.toolServer.register(session.key, tools) : undefined
+    const hasTools = !textOnly && !group && (account.provider === 'claude' || !!toolsUrl)
     this.sessionTools.set(session.key, hasTools)
     // An explicitly selected review model bypasses automatic model selection, but a Max
     // review should still get the same reasoning budget as a Max text turn.
@@ -2037,10 +2051,11 @@ export class Hub implements SessionHost {
     const kept = chat.sessions[account.id]
     // Connectors go to the account an agent works on; ones that account already has of its own are not given twice.
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
-    const connectors = this.host.demo || textOnly ? {}
+    const connectors = this.host.demo || textOnly || group ? {}
       : account.provider === 'chatgpt' ? this.connectors.forCodex(base)
       : this.connectors.forClaude(base, account.provider === 'claude' ? ownConnectors(base) : undefined)
-    const briefing = textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
+    const briefing = group ? 'Work only inside the approved Git checkout. Respect the project rules and file list. Never delegate or use other accounts. Report changes, checks actually run, their output and any uncertainty.' :
+      textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
       (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message in a sentence or two. Use only the conversation. Take no action and never claim unverified progress.' : '')
       : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
@@ -2054,13 +2069,13 @@ export class Hub implements SessionHost {
     const options = {
       account,
       configDir: account.configDir,
-      cwd: chat.cwd,
+      cwd: group?.worktree?.path || chat.cwd,
       permission: chat.permission,
       model,
       effort: unsupported ? undefined : requested,
       defaultModel: this.accounts.statuses.get(account.id)?.models?.find((m) => m.isDefault)?.value || undefined,
       // The vault is somewhere agents may read and write without being in it.
-      extraDirs: [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
+      extraDirs: group ? [] : [...(vault && path.resolve(chat.cwd).toLowerCase() !== vault.root.toLowerCase() ? [vault.root] : []), ...this.worktreeDirs(chat, account)],
       resumeId: kept?.providerSessionId,
       // A conversation brought in from Claude Code is carried on in a copy, so the original is never written to.
       forkSession: !!kept?.fork,
@@ -2983,6 +2998,14 @@ ${task.brief}`.slice(0, 3000)
     ask.resolve(answers)
   }
 
+  respondParallel(requestId: string, count: number): boolean {
+    const ask = this.asks.get(requestId)
+    if (ask?.kind !== 'parallel' || !Number.isSafeInteger(count) || count < 0) return false
+    this.asks.delete(requestId)
+    ask.resolve(count)
+    return true
+  }
+
   // ----- talking to agents -----
 
   /**
@@ -3372,9 +3395,13 @@ ${task.brief}`.slice(0, 3000)
     // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
     if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
       const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
-      const spare = big ? this.spareFor(chat, account) : null
+      const plan = big && this.settings.parallelWork === true && !account.spawned && !this.ultraOf(chat) && !session.direct &&
+        !this.guard.unattended(chat) && chat.worktrees !== false && this.settings.worktrees !== false && this.inRepo(chat.cwd)
+      const spare = big && !plan ? this.spareFor(chat, account) : null
       if (spare) body = spareNote(spare) + body
-      if (big && this.settings.idleAccounts && this.teamOf(chat).length > 1) {
+      if (plan) {
+        body = 'For separate coding tasks in this repository use plan_parallel_work to let the person review ownership and sign-ins before any parallel assignment. Give each task distinct files and an acceptance check. Keep coupled work together. Never bypass a refusal with another method.\n\n' + body
+      } else if (big && this.settings.idleAccounts && this.teamOf(chat).length > 1) {
         body = 'Use idle accounts is on. Keep coupled work with one owner. For an independent task use assign_task with to="auto" unless a particular account or model is required. If nobody is free, continue yourself.\n\n' + body
       }
     }
@@ -4411,11 +4438,25 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Puts a task in front of the teammate it is for, with the reports of anything it waited on. */
+  private parallelOwnerReady(task: Task, worker: Account) {
+    const p = task.parallel
+    if (!p || !worker.spawned?.parallel || worker.spawned.gone || p.worker !== worker.id || worker.spawned.base !== p.owner) return false
+    const a = this.accounts.get(p.owner)
+    if (!a?.enabled || this.parallelProfile(a) !== p.profile || !this.accounts.isReady(a.id) ||
+        this.accounts.limitedUntil(a.id) || this.accounts.supply(a.id).state !== 'ok' || this.staleUsage(a)) return false
+    return !!task.model && this.choices(a).some(m => m.value === task.model) &&
+      typeof this.runFor(a, task.model, task.effort) !== 'string'
+  }
+
   private begin(task: Task, note?: string): void {
     const chat = this.chats.get(task.chatId)
     const from = this.accounts.get(task.from)
     let to = this.accounts.get(task.to)
     if (!chat || !from || !to) return
+    if (task.parallel && (!this.parallelOwnerReady(task,to) || task.worktree?.state !== 'active' || !fs.existsSync(task.worktree.path))) {
+      this.holdHandoff(task,'The approved worker or checkout is unavailable. No substitute was started.')
+      return
+    }
     // A coding task in a repository first gets a worktree of its own, then starts (src/main/worktrees.ts).
     if (this.wantsWorktree(chat, task)) {
       void this.prepareWorktree(chat, task, note)
@@ -4461,7 +4502,8 @@ ${task.brief}`.slice(0, 3000)
     }
     const how = this.runFor(to, task.model, task.effort)
     const target = this.session(chat, to)
-    const run = typeof how === 'string' ? undefined : { ...this.fits(to, target, how.run), why: task.modelWhy }
+    const run = task.parallel ? { model:task.model, effort:task.effort } :
+      typeof how === 'string' ? undefined : { ...this.fits(to, target, how.run), why: task.modelWhy }
     // In Ultra and Go crazy a teammate leads its branch: it is told that it can, and should, run it with agents of its own.
     const mode = this.ultraOf(chat)
     // Once per owner: a task started again (after a refill, a restart, a stronger model) was told already.
@@ -4472,11 +4514,11 @@ ${task.brief}`.slice(0, 3000)
     const pre = this.takeWaiting(chat, to)
     // A ChatGPT agent makes pictures from what it can see: the pictures the brief names go with it as
     // images, so its image tool can use them as references. Named by path alone, they were never looked at.
-    const refs = to.provider === 'chatgpt' ? this.picturesFor(`${task.brief}\n${reports}`) : []
+    const refs = !task.parallel && to.provider === 'chatgpt' ? this.picturesFor(`${task.brief}\n${reports}`) : []
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${this.boardHint(chat)}`,
+      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
@@ -4791,6 +4833,10 @@ ${task.brief}`.slice(0, 3000)
 
   onTurnStart(session: AgentSession, pending: Pending): false | void {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
+    if (task?.parallel && !this.parallelOwnerReady(task,session.account)) {
+      this.holdHandoff(task,'The approved sign-in changed. Check this task before continuing.')
+      return false
+    }
     if (task?.handoff && (task.to !== session.account.id || (task.status !== 'queued' && !(task.status === 'running' && task.holding)))) return false
     const set = this.running.get(session.chat.id) || new Set<string>()
     set.add(session.account.id)
@@ -5235,7 +5281,7 @@ ${task.brief}`.slice(0, 3000)
    */
   private rehome(chat: Chat, agent: Account, opts: { to?: Account; quiet?: boolean } = {}): { from: Account; to: Account; memory: string } | null {
     const sp = agent.spawned
-    if (!sp || sp.gone) return null
+    if (!sp || sp.gone || sp.parallel) return null
     const from = this.accounts.get(sp.base)
     if (!from) return null
     const to = opts.to || this.pick(chat, { exclude: [from.id], provider: agent.provider }) || this.pick(chat, { exclude: [from.id] })
@@ -5415,6 +5461,153 @@ ${task.brief}`.slice(0, 3000)
   /** The agents someone started in a chat and that are still here. */
   private agentsOf(chat: Chat, by: Account): Account[] {
     return (chat.agents || []).filter((a) => a.spawned?.by === by.id && !a.spawned.gone)
+  }
+
+  // One human-reviewed group. Resolve all sign-ins from cached state, never
+  // from a tool request, and re-check the exact choices just before admission.
+  private parallelProfile(a: Account): string {
+    return createHash('sha256').update(JSON.stringify([a.id, a.provider, a.configDir,
+      this.accounts.statuses.get(a.id)?.email])).digest('hex')
+  }
+
+  private parallelState(session: AgentSession, turn: string): ParallelState {
+    const { chat, account } = session
+    if (this.settings.parallelWork !== true || !session.canPlanParallel || !turn || session.state.runId !== turn ||
+        this.chats.get(chat.id) !== chat || this.sessions.get(session.key) !== session ||
+        this.lead(chat)?.id !== account.id || account.spawned || this.guard.unattended(chat) ||
+        this.guard.gateFor(chat.id,account.id) || this.ultraOf(chat) || chat.goal?.status === 'active') {
+      throw Error('Use an ordinary attended chat and enable Review parallel work in Settings.')
+    }
+    if (this.settings.worktrees === false || chat.worktrees === false) throw Error('Turn on separate worktrees for this chat and in Settings first.')
+    for (const c of this.chats.values()) {
+      if (!c.protectedHistory && c.id !== chat.id) continue
+      this.tasksOf(c.id)
+      if (this.blockedHandoff(c.id)) throw Error(this.handoffWarning)
+    }
+    const tasks = [...this.tasks.values()].flat()
+    if (tasks.some(t => t.chatId === chat.id && (t.status === 'running' || t.status === 'queued'))) {
+      throw Error('Wait for the current assignments in this chat to settle.')
+    }
+    const capacity = this.capacity()
+    const other = [...this.sessions.values()].filter(s => !s.account.spawned && (s.busy || s.state.queued)).length
+    const limit = Math.min(this.spawnRoom(chat, account), Math.max(0, capacity.more - other))
+    if (limit < 2) throw Error('Keep the work together. Computer and agent limits leave room for '+limit+' more workers.')
+    const owners: ParallelState['owners'] = []
+    const held: ParallelState['held'] = []
+    const profiles = new Set<string>()
+    for (const { id, open, reason } of this.placementFor(chat).rows) {
+      const a = this.accounts.get(id)
+      if (!a) continue
+      if (!open) { held.push({name:a.name,reason}); continue }
+      const match = selectedModel(this.choices(a),a.model)
+      const how = match ? this.runFor(a,match.value,a.effort || undefined) : undefined
+      if (!match || !how || typeof how === 'string' || how.run.model !== match.value || how.run.effort === 'persistent') {
+        held.push({name:a.name, reason:'Choose an available model and ordinary effort in Accounts'})
+        continue
+      }
+      const u = this.accounts.usage.get(id)
+      profiles.add(this.parallelProfile(a))
+      owners.push({base:id, name:a.name, provider:PROVIDER_NAMES[a.provider], model:match.value, label:match.label,
+        effort:how.run.effort || undefined, unknown:!(u?.session || u?.weekly)})
+    }
+    return { chatId:chat.id, lead:account.id, cwd:chat.cwd, permission:chat.permission, target:this.settings.worktreeRoot,
+      limit, owners, held, binding:[...profiles].join(':'), tasks }
+  }
+
+  private async proposeParallel(session: AgentSession, input: unknown, signal?: AbortSignal) {
+    const turn = session.state.runId
+    const id = session.chat.id
+    if (!turn || !session.canPlanParallel || signal?.aborted) return 'There is no active, attended request for a plan.'
+    if (this.parallelOffers.has(id)) return 'There is already a proposal here. Wait for its decision.'
+    const offer = new AbortController()
+    this.parallelOffers.set(id, offer)
+    try {
+      return await offerParallel({
+        state: () => this.parallelState(session,turn),
+        ask: (preview,stop) => session.reviewParallel(preview,stop),
+        commit: batch => this.startParallel(session,batch),
+        notice: text => session.add({id:uid('n'),kind:'notice',level:'warn',ts:Date.now(),text}),
+      },input,AbortSignal.any([offer.signal,signal || session.turnSignal]))
+    } finally {
+      if (this.parallelOffers.get(id) === offer) this.parallelOffers.delete(id)
+    }
+  }
+
+  /** New helpers are visible, scoped to this group and bound to the exact
+   * accounts on the card. No scheduler can move them onto the lead. */
+  private startParallel(session: AgentSession, group: ParallelBatch): string {
+    const { chat, account } = session
+    const roster = chat.agents
+    const rows = this.tasksOf(chat.id)
+    const agents: Account[] = []
+    const added: Task[] = []
+    const stamp = Date.now()
+    const titles = new Set(this.teamOf(chat).map(a=>a.name.toLowerCase()))
+    const used = new Set(this.teamOf(chat).map(a=>a.accent))
+    for (const [i,job] of group.jobs.entries()) {
+      const owner = group.owners[i]
+      const base = this.accounts.get(owner.base)!
+      const start = job.id.slice(0,23)
+      let name = start
+      for (let n=2; titles.has(name.toLowerCase()); n++) name = start+' '+n
+      titles.add(name.toLowerCase())
+      const worker: Account = {
+        id:uid('worker'), name, provider:base.provider, configDir:base.configDir,
+        accent:ACCENTS.find(c=>!used.has(c)) || ACCENTS[i%ACCENTS.length],
+        role:job.title, model:owner.model, effort:owner.effort || null, enabled:true,createdAt:stamp,
+        spawned:{ chatId:chat.id,base:base.id,by:account.id,depth:1,at:stamp,parallel:true },
+      }
+      used.add(worker.accent)
+      const brief = [job.brief, 'Inputs: '+(job.reads.join(', ') || 'no other declared files'),
+        'Change only: '+job.writes.join(', '), 'Return evidence for: '+job.check,
+        'Run the relevant checks here. Include actual results and unresolved risks. Stay in this checkout. No additional workers, publishing, media sharing or external actions.'].join('\n')
+      const handoff = admitAssignment({ to:base.id, title:job.title, model:owner.model, effort:owner.effort, brief,
+        worktree:true,requestKey:'group.'+group.batch+'.'+i },account.id,rows)
+      if (typeof handoff === 'string') throw Error(handoff)
+      const task: Task = {
+        id:'t'+(rows.length+i+1),chatId:chat.id,from:account.id,to:worker.id,brief,title:job.title,
+        createdAt:stamp,status:'queued',kind:'code',model:owner.model,modelLabel:owner.label,effort:owner.effort,
+        worktreeWanted:true,worktree:group.trees[i],handoff,
+        parallel:{ batch:group.batch, job:job.id, repo:group.before.repo, check:job.check,
+          reads:job.reads,writes:job.writes,owner:owner.base,worker:worker.id,profile:this.parallelProfile(base) },
+      }
+      agents.push(worker)
+      added.push(task)
+    }
+    chat.agents = [...(roster || []),...agents]
+    const file = path.join(this.dataDir,'chats',chat.id,'tasks.json')
+    const length = rows.length
+    rows.push(...added)
+    if (!this.registerProtected(chat) || !this.saveHandoff(file,rows,added)) {
+      rows.length = length
+      chat.agents = roster
+      this.saveChats()
+      this.saveChats.flush()
+      throw Error('Cannot save the complete group. Check the chat storage.')
+    }
+    // Past this point ownership is durable. Never tell the planner to clean
+    // these checkouts even if the window or a specific worker fails.
+    const list = added.map((t,i)=>t.id+' ('+agents[i].name+')').join(', ')
+    try {
+      for (const a of agents) {
+        this.accounts.register(a)
+        this.placed(a.spawned!.base)
+      }
+      this.emit({type:'chat',chat})
+      for (const [i,task] of added.entries()) {
+        const a = agents[i]
+        session.add({ id:uid('w'),kind:'spawn',ts:stamp,agentId:a.id,name:a.name,role:task.title,base:a.spawned!.base })
+        session.add({ id:uid('d'),kind:'delegate',ts:stamp,taskId:task.id,to:task.to,title:task.title,brief:task.brief })
+        this.emit({ type:'task',task })
+      }
+      for (const task of added) if (task.status === 'queued') this.begin(task)
+      return 'Accepted '+list+'. Each worker has its own checkout and returns a report when finished.'
+    } catch {
+      for (const task of added) if (task.status === 'queued') {
+        try { this.holdHandoff(task,'The group stopped during dispatch. Check which tasks actually started.') } catch { /* retained on disk */ }
+      }
+      return 'Saved '+list+'. Dispatch was interrupted. Inspect these tasks and branches before continuing.'
+    }
   }
 
   /** Existing operation keys survive switching the option off. This never opts
@@ -6459,6 +6652,7 @@ ${task.brief}`.slice(0, 3000)
   }
 
   private toolsFor(session: AgentSession, runModel?: string): TeamTool[] {
+    if (session.account.spawned?.parallel) return []
     const { chat, account: me } = session
     const isLead = this.lead(chat)?.id === me.id
     const canSpawn = this.maySpawn(chat, me)
@@ -6979,6 +7173,10 @@ ${task.brief}`.slice(0, 3000)
       }))
     }
     tools.push(...this.rooms.tools(session.chat, session.account))
+    if (isLead && !session.direct && !me.spawned && this.settings.parallelWork === true &&
+        chat.worktrees !== false && this.settings.worktrees !== false && !this.guard.unattended(chat) && !this.ultraOf(chat)) {
+      tools.push(parallelTool((payload,signal) => this.proposeParallel(session,payload,signal)))
+    }
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
     return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => stoppable(session, tool))
@@ -7135,7 +7333,7 @@ ${task.brief}`.slice(0, 3000)
     if (!wt) return
     task.result = `${task.result || ''}\n\nNote from the app: this work is on branch \`${wt.branch}\` in its own worktree (${wt.path}). The user reviews it and merges it into \`${wt.base}\`, so do not merge it yourself.`
     // The scripted team edits nothing: in the demo, its work is written into the worktree here, so the review has something real to show.
-    if (this.host.demo) void demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
+    if (this.host.demo && !task.parallel) void demoWorktreeWork(wt.path, task.title).then(() => this.commitTask(task))
   }
 
   setChatWorktrees(chatId: string, on: boolean): Chat {
@@ -7154,7 +7352,14 @@ ${task.brief}`.slice(0, 3000)
 
   async worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null> {
     const task = this.worktreeTask(chatId, taskId)
-    return task ? reviewWorktree(task.worktree) : null
+    if (!task) return null
+    if (!task.parallel || task.worktree.state !== 'active') return reviewWorktree(task.worktree)
+    const before = await inspectParallel(task)
+    const view = await reviewWorktree(task.worktree)
+    const result = before.stamp ? await inspectParallel(task) : before
+    view.parallel = { check:before.check, reason:result.reason || (before.stamp !== result.stamp ? 'The branch changed. Reopen this review.' : undefined),
+      stamp:before.stamp === result.stamp ? result.stamp : undefined }
+    return view
   }
 
   async worktreeDiff(chatId: string, taskId: string, rel: string): Promise<string> {
@@ -7169,12 +7374,30 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
-  async worktreeMerge(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }> {
+  async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     const wt = task.worktree
     if (wt.state !== 'active') return { ok: false, error: `It was ${wt.state} already.` }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: `${this.accounts.get(task.to)?.name || 'The teammate'} is still working on it.` }
+    if (task.parallel) {
+      const key = task.parallel.repo
+      if (this.parallelReviews.has(key)) return { ok:false,error:'Another review is changing this project. Check again when it finishes.' }
+      this.parallelReviews.add(key)
+      try {
+        const r = await mergeParallel(task,stamp)
+        if (!r.ok || !r.tip) return { ok:false,error:r.error }
+        wt.state = 'merged'
+        wt.closedAt = Date.now()
+        wt.mergeSha = r.sha
+        if (!this.commitTask(task)) return { ok:false,error:'Git merged the reviewed commit. Keep the worktree and check storage before continuing.' }
+        const removed = await tidyStage(wt,r.tip).catch(()=>false)
+        this.worktreeTold(task,'Merged the reviewed changes into '+wt.base+'.'+(removed ? '' : ' Check the remaining worktree or branch '+wt.branch+'.'))
+        return { ok:true }
+      } finally {
+        this.parallelReviews.delete(key)
+      }
+    }
     const r = await mergeWorktree(wt, `Merge ${wt.branch}: ${task.title} (${task.id})`)
     if (!r.ok) return { ok: false, error: r.error, conflicts: r.conflicts }
     wt.state = 'merged'
@@ -7188,6 +7411,7 @@ ${task.brief}`.slice(0, 3000)
 
   async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
     const task = this.worktreeTask(chatId, taskId)
+    if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     const words = String(feedback || '').trim()
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (!words) return { ok: false, error: 'Say what should change.' }
@@ -7202,6 +7426,7 @@ ${task.brief}`.slice(0, 3000)
 
   async worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }> {
     const task = this.worktreeTask(chatId, taskId)
+    if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     if (task.status === 'running' || task.status === 'queued') return { ok: false, error: 'Stop the task first.' }
     if (task.worktree.state !== 'active') return { ok: true }

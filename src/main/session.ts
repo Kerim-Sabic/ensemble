@@ -3,6 +3,7 @@ import type { Account, AgentState, Chat, HubEvent, Item, PermissionDecision, Per
 import type { TurnUsage } from '@shared/usage'
 import { SOCIAL_DEADLINE, SOCIAL_NAMES, socialAction, type SocialReview } from '@shared/social'
 import type { SocialHost } from './social'
+import type { ParallelPreview } from '@shared/parallel'
 import { LoopWatch, type TaskLimits } from '@shared/runaway'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -177,6 +178,7 @@ export interface SessionHost {
 export type OpenAsk = { session: AgentSession; itemId: string; expire(): void } & (
   | { kind: 'permission'; resolve(r: { decision: PermissionDecision; note?: string }): void }
   | { kind: 'social'; resolve(approve: boolean): void }
+  | { kind: 'parallel'; resolve(count: number): void }
   | { kind: 'question'; resolve(r: Record<string, string> | null): void }
 )
 
@@ -431,6 +433,10 @@ export class AgentSession implements RuntimeHost {
 
   get currentTaskId(): string | undefined {
     return this.current?.taskId
+  }
+
+  get canPlanParallel(): boolean {
+    return this.current?.kind === 'user' && !this.refusesWork && !this.jsonOnly && !this.briefReply && !this.direct
   }
 
   // ----- transcript -----
@@ -1576,6 +1582,42 @@ export class AgentSession implements RuntimeHost {
         resolve: (answers) => done(!!answers, answers ? 'done' : 'skipped'),
         expire: () => done(false, 'expired'),
       })
+    })
+  }
+
+  /** A dedicated, one-use decision on the desktop. Generic question replies,
+   * full access, and approvals for other tools cannot answer it. */
+  reviewParallel(parallel: ParallelPreview, signal: AbortSignal): Promise<number> {
+    if (signal.aborted || !this.canPlanParallel || Date.now() >= parallel.expiresAt) return Promise.resolve(0)
+    const requestId = uid('p')
+    const itemId = uid('q')
+    const question = 'Review parallel work in Ensemble on your computer'
+    this.add({
+      id: itemId, kind: 'question', ts: Date.now(), requestId, parallel, status: 'pending',
+      questions: [{ question, options: [] }],
+    })
+    this.openAsks.set(requestId, { itemId, activity: 'Waiting for you to review parallel work' })
+    this.setState({})
+    this.host.onAttention(this, 'Check which teammates may start')
+    return new Promise((resolve) => {
+      const cancel = () => this.host.dropAsk(requestId)
+      const timeout = setTimeout(cancel, Math.max(0, parallel.expiresAt - Date.now()))
+      const finish = (count?: number) => {
+        if (!this.openAsks.delete(requestId)) return
+        clearTimeout(timeout)
+        signal.removeEventListener('abort', cancel)
+        if (signal.aborted || !this.canPlanParallel || Date.now() >= parallel.expiresAt ||
+          !Number.isInteger(count) || count! < 0 || count! > parallel.first.length) count = undefined
+        this.patch(itemId, count === undefined ? { status: 'expired' } :
+          { status: 'answered', answers: { [question]: count ? 'Approved ' + count : 'Kept together' } })
+        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
+        resolve(count || 0)
+      }
+      this.host.registerAsk(requestId, {
+        kind: 'parallel', session: this, itemId, resolve: finish, expire: () => finish(),
+      })
+      signal.addEventListener('abort', cancel, { once: true })
+      if (signal.aborted || !this.canPlanParallel) cancel()
     })
   }
 

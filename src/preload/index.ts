@@ -182,6 +182,7 @@ const METHODS = [
   'braveUnpair',
   'braveOpenFolder',
   'respondQuestion',
+  'respondParallel',
   'cancelTask',
   'saveMemory',
   'deleteMemory',

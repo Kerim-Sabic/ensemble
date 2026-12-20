@@ -87,7 +87,7 @@ export function ReviewDialog() {
     try {
       const r: { ok: boolean; error?: string; conflicts?: string[] } =
         kind === 'merge'
-          ? await api.worktreeMerge(target.chatId, target.taskId)
+          ? await api.worktreeMerge(target.chatId, target.taskId, review?.parallel?.stamp)
           : kind === 'changes'
             ? await api.worktreeChanges(target.chatId, target.taskId, feedback)
             : await api.worktreeDiscard(target.chatId, target.taskId)
@@ -155,6 +155,8 @@ export function ReviewDialog() {
               <>
                 <Spinner className="size-3" /> {to?.name || 'The teammate'} is working on it
               </>
+            ) : review.parallel?.reason ? (
+              <><CircleAlert className="size-3.5 text-bad" /> Merge paused</>
             ) : conflicts.length ? (
               <>
                 <CircleAlert className="size-3.5" /> Conflicts with {wt.base} in {conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}
@@ -171,7 +173,14 @@ export function ReviewDialog() {
         )}
       </div>
 
-      <div className="flex min-h-[360px] flex-1 overflow-hidden">
+      {review?.parallel && (
+        <div className="max-h-24 overflow-y-auto border-b border-line px-5 py-2 text-[12px] break-words">
+          <span className="font-medium">Check the evidence before merging</span>
+          <div className="text-ink-2">{review.parallel.check}</div>
+          {review.parallel.reason && <div className="mt-1 text-bad">{review.parallel.reason}</div>}
+        </div>
+      )}
+      <div className="flex min-h-[300px] flex-1 overflow-hidden">
         {review === undefined ? (
           <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-ink-3">
             <Spinner /> Reading the worktree…
@@ -189,7 +198,7 @@ export function ReviewDialog() {
                 {review.files.map((f) => (
                   <FileRow key={f.path} file={f} who={[]} active={f.path === file} onOpen={() => setFile(f.path)} />
                 ))}
-                {review.uncommitted > 0 && open && (
+                {review.uncommitted > 0 && open && !task.parallel && (
                   <p className="px-2 pt-3 text-[11.5px] leading-relaxed text-ink-3">
                     {review.uncommitted === 1 ? '1 file is' : `${review.uncommitted} files are`} not committed yet. Merging commits {review.uncommitted === 1 ? 'it' : 'them'} first.
                   </p>
@@ -287,7 +296,7 @@ export function ReviewDialog() {
               <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
                 Ask for changes
               </Button>
-              <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length} onClick={() => void act('merge')}>
+              <Button variant="primary" disabled={working || !!busy || !review || conflicts.length > 0 || review.conflicts === null || !review.files.length || (!!task.parallel && !review.parallel?.stamp)} onClick={() => void act('merge')}>
                 {busy === 'merge' ? <Spinner className="size-3.5" /> : null} Merge into {wt.base}
               </Button>
             </div>
