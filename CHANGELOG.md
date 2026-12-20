@@ -6,6 +6,7 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 - **Astra keeps reviewing large video pages.** Ensemble could mistake three shortened activity records in a row for empty results, even when the model received pictures and sound. Full timeline reviews now keep going and flag uncertain counts. Actual repeated cursors, empty results and rate limits still stop a loop.
 - **Resume picture and sound separately.** When a review is incomplete, the report shows the latest picture and audio timestamps available from the connector. These labels can help you resume a review. They cannot confirm uninterrupted playback.
+- **Check sound against the picture.** Astra is asked to review both together, then inspect overlapping timestamps around a sound cue or cut. A 30-second request that returns only a few seconds of labeled frames no longer hides the rest of the interval.
 - **Keep media out of activity text.** Shortened audio and image results appear as summaries. Encoded media stays out of the chat.
 
 ## 7.0.7 (2026-12-20)

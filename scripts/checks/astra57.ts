@@ -38,6 +38,30 @@ export default async function astra57(c: Ctx): Promise<void> {
   const page = { source_ref: 'private-reference', start: 0, end: 30, fps: 30, modalities: ['frames', 'audio'] }
   const frame = { type: 'image', data: 'private-pixels' }
   const sound = { type: 'audio', data: 'private-sound' }
+  check('both native modes request matching sound and pictures before making sync claims',
+    [note, guidance].every(s => s.includes('["frames","audio"]') && s.includes('overlapping interval')))
+  const sync = new NativeTimeline(async () => ({ duration: 59.974, videoEnd: 59.9, audioEnd: 59.974, frames: 1797, fps: 30, hasAudio: true }))
+  await sync.prepare([clip.path], signal)
+  sync.metadata({ path: clip.path }, [], { source_ref: page.source_ref })
+  for (let i = 0; i < 6; i++) {
+    const frames = Array.from({ length: 12 }, (_, j) =>
+      [{ type: 'text', text: 'Frame at ' + ((i * 12 + j) / 30).toFixed(9) + ' seconds.' }, frame]).flat()
+    sync.view({ ...page, cursor: i ? 'p' + i : undefined }, frames, { next_cursor: 'p' + (i + 1) })
+  }
+  const block = (t: number) => [{ type: 'text', text: 'Audio [' + t + '.000s, ' + (t + 10) + '.000s]' }, sound]
+  sync.view({ ...page, modalities: ['audio'] }, [...block(0), ...block(20)], {})
+  const partial = sync.receipt()?.text || ''
+  check('72 labeled frames at 30 fps do not account for the whole requested 30 seconds',
+    partial.includes('picture gap 2.4–59.9s') && partial.includes('latest picture label 2.367s'))
+  check('sound after a missing middle block cannot fill the gap', partial.includes('audio gap 10–20s'))
+  sync.view({ ...page, start: 10, end: 20, modalities: ['audio'] }, block(10), {})
+  check('a closer listen resolves just the missing interval', sync.receipt()?.text.includes('audio gap 30–59.974s'))
+  const trimmedSound = new NativeTimeline(async () => ({ duration: 30, fps: 30, hasAudio: true }))
+  await trimmedSound.prepare([clip.path], signal)
+  trimmedSound.metadata({ path: clip.path }, [], { source_ref: page.source_ref })
+  const wrapped = [...block(0), block(10)[0], { type: 'audio', data: 'a…123 chars truncated…z' }, ...block(20)]
+  trimmedSound.view({ ...page, modalities: ['audio'] }, [{ type: 'text', text: JSON.stringify({ content: wrapped }) }], {})
+  check('a shortened activity record does not fabricate an audio gap', !trimmedSound.receipt()?.text.includes('audio gap'))
   same('a 12 frame result is a page', timeline.view(page, Array(12).fill(frame), { next_cursor: 'first' }), {})
   const warning = timeline.receipt()
   check('frames alone warn about pending sound and pages', warning?.level === 'warn' && /no sound returned/.test(warning.text) && /more pages pending/.test(warning.text))

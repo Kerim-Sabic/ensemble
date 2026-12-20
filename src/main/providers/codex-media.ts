@@ -10,8 +10,8 @@ export type MediaRecord = {
   failed?: boolean
   header?: string
   partialImages?: boolean
-  frameAt?: number
-  audioEnd?: number
+  pictureTimes?: number[]
+  soundTimes?: [number, number][]
 }
 
 const trimmed = /…\d+ chars truncated…/
@@ -31,11 +31,13 @@ function countBlocks(result: MediaRecord, blocks: readonly Block[]): void {
       if (b.type === 'image') {
         result.images++
         const t = /^Frame at (\d+(?:\.\d+)?) seconds\.$/.exec(label)
-        if (t && (!result.shortened || !trimmed.test(b.data))) result.frameAt = Math.max(result.frameAt ?? 0, Number(t[1]))
+        if (t && (!result.shortened || !trimmed.test(b.data))) (result.pictureTimes ??= []).push(Number(t[1]))
       } else if (b.type === 'audio') {
         result.sound++
         const t = /^Audio \[(\d+(?:\.\d+)?)s, (\d+(?:\.\d+)?)s\]$/.exec(label)
-        if (t && Number(t[2]) > Number(t[1]) && (!result.shortened || !trimmed.test(b.data))) result.audioEnd = Math.max(result.audioEnd ?? 0, Number(t[2]))
+        if (t && Number(t[2]) > Number(t[1]) && (!result.shortened || !trimmed.test(b.data))) {
+          (result.soundTimes ??= []).push([Number(t[1]), Number(t[2])])
+        }
       }
     }
     label = ''

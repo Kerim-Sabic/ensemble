@@ -58,16 +58,40 @@ export function timelineBudget(facts?: TimelineFacts): number {
   return Math.min(2048, Math.max(32, Math.ceil(frames / 6) + Math.ceil(facts.duration / 30) * 3 + 12))
 }
 
-/** A gap in the windows that returned media disproves full coverage. Their union cannot prove it. */
+const seconds = (s: number): number => Math.round(s * 1000) / 1000
+
+/** Ranges are upper bounds on coverage. Their union cannot prove playback. */
 function firstGap(windows: [number, number][], end?: number): string | undefined {
   if (!windows.length || !end || end <= 0) return
   let until = 0
   for (const [start, stop] of windows.slice().sort((a, b) => a[0] - b[0])) {
-    if (start > until + 0.001) return until + '–' + Math.min(end, start) + 's'
+    if (start > until + 0.001) return seconds(until) + '–' + seconds(Math.min(end, start)) + 's'
     until = Math.max(until, stop)
     if (until >= end - 0.001) return
   }
-  return until + '–' + end + 's'
+  return seconds(until) + '–' + seconds(end) + 's'
+}
+
+// Prefer the times paired with media. For shortened records the missing middle may
+// contain real media, so its absence in the log must not create a gap. No labels
+// means we can only rule out time outside the requested window, as before.
+function recordTimes(clip: Clip, record: MediaRecord, start: number, end: number): void {
+  const pictures = record.pictureTimes?.filter(t => t >= start && t <= end) || []
+  const audio = record.soundTimes?.filter(([a, b]) => a >= start - 0.001 && b <= end + 0.001) || []
+  const fps = clip.facts?.fps
+  if (record.images) {
+    for (const t of pictures) clip.frameAt = Math.max(clip.frameAt ?? 0, t)
+    if (fps && fps > 0 && pictures.length === record.images && !record.partialImages) {
+      for (const t of pictures) clip.pictures.push([t, Math.min(end, t + 1 / fps)])
+    } else if (fps && fps > 0 && record.shortened && pictures.length > 1) {
+      clip.pictures.push([Math.min(...pictures), Math.min(end, Math.max(...pictures) + 1 / fps)])
+    } else clip.pictures.push([start, end])
+  }
+  if (record.sound) {
+    for (const [, t] of audio) clip.audioEnd = Math.max(clip.audioEnd ?? 0, t)
+    if (!record.shortened && audio.length === record.sound) clip.audio.push(...audio)
+    else clip.audio.push([start, end])
+  }
 }
 
 /** One instance per human turn, including its steered messages. Only receipts count, never requested media. */
@@ -154,10 +178,7 @@ export class NativeTimeline {
     let range: string | undefined
     if (typeof start === 'number' && start >= 0 && typeof args.end === 'number' && Number.isFinite(args.end) && args.end > start) {
       range = start + '–' + args.end + 's'
-      if (images) clip.pictures.push([start, args.end])
-      if (sound) clip.audio.push([start, args.end])
-      if (record.frameAt != null && record.frameAt >= start && record.frameAt <= args.end) clip.frameAt = Math.max(clip.frameAt ?? 0, record.frameAt)
-      if (record.audioEnd != null && record.audioEnd > start && record.audioEnd <= args.end) clip.audioEnd = Math.max(clip.audioEnd ?? 0, record.audioEnd)
+      recordTimes(clip, record, start, args.end)
     }
     if (next) clip.pending.set(window, { cursor: next, range })
     else clip.pending.delete(window)
@@ -180,7 +201,7 @@ export class NativeTimeline {
       if (clip.unknown) missing.push('some page counts are unavailable')
       else if (!clip.images) missing.push('no pictures returned')
       else if (f?.frames && clip.images < f.frames && !clip.partialImages) missing.push('fewer pictures than source frames')
-      if (!clip.unknown && videoGap) missing.push('picture gap ' + videoGap)
+      if (!clip.unknown && videoGap) missing.push('possible picture gap ' + videoGap)
       if (!clip.unknown && f?.hasAudio !== false) {
         if (!clip.sound) missing.push('no sound returned')
         else if (audioGap) missing.push('audio gap ' + audioGap)
