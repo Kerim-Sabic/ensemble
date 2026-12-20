@@ -2,7 +2,7 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
-## Unreleased
+## 7.0.6 (2026-12-20)
 
 - **Full timeline + sound.** On a compatible Astra account, approve an MP4 or WebM for native review and choose this option for a closer pass. Ensemble asks for consecutive sections and flags missing pictures, audio gaps and unfinished pages. The connector returns sections, so uninterrupted playback is unavailable. Full reviews can use significantly more allowance.
 - **Choose which audio a model receives.** Use **Let it hear** for each sound file on supported models. Approval is tied to the message, account and model. A handoff or Stop ends that access.
