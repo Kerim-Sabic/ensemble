@@ -194,6 +194,8 @@ export interface SendOptions {
   onCreated?: (chatId: string) => void
   /** The person picked media for Gemini review on this message. Sent once with it; never steers the reply under way. */
   geminiReview?: GeminiReview
+  /** Sent from a Work move: the request it follows up (SendRequest.work). */
+  work?: { requestId: string }
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`
@@ -768,6 +770,7 @@ export const useStore = create<State>((set, get) => {
         else if (opts?.loop) req.loop = opts.loop
         if (opts?.fromControl) req.fromControl = true
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
+        if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
         if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview) {
           const how = await api.steer(req)

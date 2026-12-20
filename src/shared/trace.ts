@@ -116,6 +116,8 @@ export type EvidenceRef =
   | { kind: 'task'; taskId: string }
   /** The chat's goal: from when it was set until now, or until it ended. */
   | { kind: 'goal' }
+  /** Everything the team did in the chat since a moment (the person's request, for Work). */
+  | { kind: 'since'; from: number }
 
 export interface Evidence {
   /** The stretch of time it covers. */
@@ -148,6 +150,8 @@ export interface Evidence {
   /** Who worked on it, for the record. */
   agents: string[]
   models: string[]
+  /** The record does not reach back to the start: older trace files were trimmed. */
+  partial?: boolean
 }
 
 export const NO_EVIDENCE: Evidence = { from: 0, to: 0, changed: [], ran: [], runs: [], passed: [], uncertain: [], reviewed: [], agents: [], models: [] }

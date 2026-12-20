@@ -537,7 +537,7 @@ interface ItemBase {
 export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself. */
-  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; unsent?: boolean })
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; unsent?: boolean; work?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -1166,6 +1166,11 @@ export type HubEvent =
 export interface SendRequest {
   /** One optional, user-approved Google media request. Never part of the saved message. */
   geminiReview?: import('./gemini-review').GeminiReview
+  /**
+   * Sent from a Work move (src/shared/work.ts): the request it follows up, by its row id in this chat's
+   * lead transcript. The engine then gives the lead the app's record of that work with the message.
+   */
+  work?: { requestId: string }
   chatId: string
   to: string
   text: string
