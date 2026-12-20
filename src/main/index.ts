@@ -22,6 +22,7 @@ import { Vault } from './vault'
 import { debounce, exists, readJson, writeJson } from './util'
 import { openLocal } from './links'
 import { electronBrowsers } from './hands/browser'
+import { electronVideo } from './hands/video'
 import { findHands, WindowsDesktop } from './hands/desktop'
 import { DemoDesktop } from './hands/demo-desktop'
 import { createBraveBridge, type BraveBridge } from './hands/brave/bridge'
@@ -30,7 +31,7 @@ import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { Github } from './github'
 import { firstFolders, folderProbe, makeAppFolder } from './firstrun'
-import { guiPath, here, iconFile, loginShellPath, windowChrome } from './platform'
+import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
 import { roomShort, startUpdateChecks } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
@@ -47,6 +48,9 @@ const DEMO = process.env.ENSEMBLE_DEMO === '1' || TRIAL
 /** From GitHub reads only; in the demo it answers from fixtures. */
 const github = new Github(DEMO)
 const isDev = !app.isPackaged
+// A single-launch recovery option. This must run before Electron is ready.
+const softwareGraphics = process.argv.includes('--disable-gpu')
+if (softwareGraphics) app.disableHardwareAcceleration()
 
 // Windows 11 22H2 and later can draw the Mica material behind the window.
 const build = Number(os.release().split('.')[2] || 0)
@@ -267,6 +271,52 @@ function createWindow(): void {
   guardFrames(win.webContents)
 
   const owner = win
+  owner.webContents.on('preload-error', () => note('window', 'workspace preload failed'))
+  owner.webContents.on('console-message', (event) => {
+    // Avoid logging error messages or component props that may contain user text.
+    if (event.level === 'error' && event.message.startsWith('Workspace render failed')) {
+      note('window', { event: 'workspace-render-failed', platform: process.platform, arch: process.arch })
+    }
+  })
+  owner.webContents.on('did-fail-load', (_e, code, _reason, _url, mainFrame) => {
+    if (mainFrame && code !== -3) note('window', { event: 'workspace-load-failed', code })
+  })
+  // A native dialog still works when the renderer cannot draw. No page
+  // pixels leave the process or get stored. Do this only at first display.
+  if (process.platform === 'darwin' && !HIDDEN && !process.env.ENSEMBLE_SCRIPT) {
+    owner.once('show', () => {
+      const visible = () => !quitting && !owner.isDestroyed() && owner.isVisible() && !owner.isMinimized()
+      const checkDisplay = async (retried = false) => {
+        if (!visible()) return
+        const blank = async () => {
+          const frame = await owner.webContents.capturePage()
+          return frame.isEmpty() || blankFrame(frame.resize({ width: 160, height: 100 }).toBitmap())
+        }
+        if (!(await blank()) || !visible()) return
+        owner.webContents.invalidate()
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+        if (!visible() || !(await blank()) || !visible()) return
+        note('window', { event: 'blank-first-paint', arch: process.arch, softwareGraphics })
+        const restart = 'Restart with software graphics'
+        const buttons = softwareGraphics ? ['Reload window', 'Cancel'] : ['Reload window', restart, 'Cancel']
+        const { response } = await dialog.showMessageBox(owner, {
+          type: 'warning', message: 'Ensemble opened a blank window.',
+          detail: softwareGraphics || retried ? 'Reload the window to try again. Restarting interrupts active work.' :
+            'Try reloading first. If the screen stays blank, restarting without graphics acceleration may help. Restarting interrupts active work.',
+          buttons, defaultId: 0, cancelId: buttons.length - 1,
+        })
+        if (!visible()) return
+        if (buttons[response] === restart) {
+          app.relaunch({ args: [...process.argv.slice(1).filter(a => a !== '--hidden'), '--disable-gpu'] })
+          app.quit()
+        } else if (response === 0) {
+          owner.webContents.reload()
+          if (!retried) setTimeout(() => void checkDisplay(true).catch(() => note('window', 'display check unavailable')), 3200)
+        }
+      }
+      setTimeout(() => void checkDisplay().catch(() => note('window', 'display check unavailable')), 3200)
+    })
+  }
   let presenting = false
   let deadline: ReturnType<typeof setTimeout> | undefined
   const leave = () => {
@@ -436,6 +486,7 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
       if (s.wait) await new Promise((r) => setTimeout(r, s.wait))
       if (s.shot) {
         const img = await w.webContents.capturePage()
+        if (img.isEmpty() || blankFrame(img.resize({ width: 160, height: 100 }).toBitmap())) console.log('[blank frame]', s.shot)
         fs.writeFileSync(path.join(outDir, s.shot), img.toPNG())
         console.log('[shot]', s.shot)
       }
@@ -607,6 +658,7 @@ function registerIpc(): void {
 
     setChatLead: (id: string, accountId: string, retry?: boolean) => hub.setChatLead(id, accountId, !!retry),
     dequeue: async (chatId: string, accountId: string, itemId: string) => hub.dequeue(String(chatId), String(accountId), String(itemId)),
+    sendNow: async (chatId: string, accountId: string, itemId: string, allowStop?: boolean) => hub.sendNow(String(chatId), String(accountId), String(itemId), allowStop === true),
     remoteInfo: async () => hub.remote.info(),
     remotePair: async () => hub.remote.pair(),
     remoteRemove: async (deviceId: string) => hub.remote.remove(String(deviceId)),
@@ -848,7 +900,9 @@ let updateStatus: UpdateStatus | undefined
 function startUpdates(): void {
   const policy = updatePolicy(process.platform, UPDATE_PUBLIC_KEY, MAC_SELF_UPDATE)
   if (!app.isPackaged || TESTING || DEMO || process.env.ENSEMBLE_NO_UPDATES === '1' || !policy.run) {
-    updateStatus = { state: 'unavailable' }
+    updateStatus = process.platform === 'darwin' && !policy.run
+      ? { state: 'unavailable', macInstaller: macInstaller(process.arch, app.runningUnderARM64Translation) }
+      : { state: 'unavailable' }
     send({ type: 'update', ...updateStatus })
     return
   }
@@ -1011,6 +1065,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
         desktop: DEMO ? new DemoDesktop() : desktop,
         control: DEMO ? undefined : new ScreenHud(() => win),
         brave: brave || undefined,
+        video: electronVideo,
       },
       frame: (f) => {
         if (!win || win.isDestroyed()) return

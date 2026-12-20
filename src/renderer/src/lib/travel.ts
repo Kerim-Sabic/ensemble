@@ -29,58 +29,109 @@ export function stepChat(order: string[], chatId: string | null, dir: 1 | -1): s
   return order[(at + dir + order.length) % order.length]
 }
 
-/** Somewhere the user is wanted. */
-export type Want = { kind: 'chat'; chatId: string; accountId?: string; why: 'ok' | 'asked' | 'reply' } | { kind: 'inbox' }
+/**
+ * Why the user is wanted somewhere, most pressing first:
+ * 'ok' a teammate waits for an OK or an answer · 'asked' the Inbox holds a question tied to this chat ·
+ * 'goal' the chat's goal stopped and asks for a decision · 'resume' work was cut short and waits for Continue ·
+ * 'failed' the lead's last reply ended with a problem not yet seen · 'reply' the lead replied while the user was elsewhere.
+ */
+export type WantWhy = 'ok' | 'asked' | 'goal' | 'resume' | 'failed' | 'reply'
+
+/** Somewhere the user is wanted. Every field comes from what the window already holds; nothing is guessed. */
+export type Want =
+  | {
+      kind: 'chat'
+      chatId: string
+      accountId?: string
+      why: WantWhy
+      /** The exact row to show, when it is known (the question a teammate is waiting on). */
+      itemId?: string
+      /** What is asked, in the app's own words (the waiting teammate's activity line). */
+      text?: string
+      /** When it happened, only where that is recorded (an interruption, the chat's last change). */
+      at?: number
+      /** Other teammates in the same chat who also wait for an OK. */
+      more?: number
+    }
+  | { kind: 'inbox'; count?: number }
 
 export interface WantInput {
   order: string[]
-  agents: Record<string, Pick<AgentState, 'chatId' | 'accountId' | 'phase'>>
+  agents: Record<string, Pick<AgentState, 'chatId' | 'accountId' | 'phase'> & Partial<Pick<AgentState, 'activity' | 'pendingItemId'>>>
   inbox: InboxItem[] | null
   /** Chats whose lead has replied while the user was elsewhere. */
   unread: Set<string>
+  /** The chats themselves, for a goal that needs a decision and work that was cut short. Optional: without them only agents, the Inbox and replies count. */
+  chats?: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt'>[]
+  /** Who leads each chat, so a failed reply and a stopped goal open on the lead. */
+  leads?: Record<string, string | undefined>
   now?: number
 }
 
+const ORDER: WantWhy[] = ['ok', 'asked', 'goal', 'resume', 'failed', 'reply']
+
 /**
- * Everywhere the user is wanted, most pressing first: a teammate waiting for an OK, then what the Inbox holds for the
- * user (an approval, a goal with a question), then a chat with a reply not yet seen. One entry per chat.
+ * Everywhere the user is wanted, most pressing first: a teammate waiting for an OK, what the Inbox holds for a chat,
+ * a goal that stopped to ask, then (the Inbox's other questions), work cut short, a failed reply, and a reply not yet
+ * seen. One entry per chat, for its most pressing reason.
  */
 export function wants(i: WantInput): Want[] {
   const now = i.now ?? Date.now()
-  const rank = (id: string): number => {
-    const at = i.order.indexOf(id)
-    return at < 0 ? i.order.length : at
-  }
-  const out: Want[] = []
-  const seen = new Set<string>()
-  const add = (w: Want): void => {
-    if (w.kind === 'chat') {
-      if (seen.has(w.chatId)) return
-      seen.add(w.chatId)
-    } else if (out.some((x) => x.kind === 'inbox')) return
-    out.push(w)
+  const positions = new Map(i.order.map((id, index) => [id, index]))
+  const rank = (id: string): number => positions.get(id) ?? i.order.length
+  const known = i.chats && new Set(i.chats.map((c) => c.id))
+  const byChat = new Map<string, Extract<Want, { kind: 'chat' }>>()
+  const add = (w: Extract<Want, { kind: 'chat' }>): void => {
+    const had = byChat.get(w.chatId)
+    if (!had || ORDER.indexOf(w.why) < ORDER.indexOf(had.why)) byChat.set(w.chatId, w)
   }
   const waiting = Object.values(i.agents)
-    .filter((a) => a.phase === 'waiting')
+    .filter((a) => a.phase === 'waiting' && (!known || known.has(a.chatId)))
     .sort((a, b) => rank(a.chatId) - rank(b.chatId))
-  for (const a of waiting) add({ kind: 'chat', chatId: a.chatId, accountId: a.accountId, why: 'ok' })
+  const waitingIn = new Map<string, number>()
+  for (const a of waiting) waitingIn.set(a.chatId, (waitingIn.get(a.chatId) || 0) + 1)
+  for (const a of waiting) {
+    if (byChat.get(a.chatId)?.why === 'ok') continue
+    const more = (waitingIn.get(a.chatId) || 1) - 1
+    add({ kind: 'chat', chatId: a.chatId, accountId: a.accountId, why: 'ok', ...(a.pendingItemId ? { itemId: a.pendingItemId } : {}), ...(a.activity ? { text: a.activity } : {}), ...(more ? { more } : {}) })
+  }
   const open = (i.inbox || []).filter((x) => !x.done && x.kind === 'needs-you' && !(x.approval?.expiresAt && x.approval.expiresAt <= now))
   // The soonest to lapse first, as the Inbox lists them.
   open.sort((a, b) => (a.approval?.expiresAt ?? Infinity) - (b.approval?.expiresAt ?? Infinity) || b.at - a.at)
+  let loose = 0
   for (const x of open) {
     const chatId = x.approval?.chatId || x.chatId
-    add(chatId ? { kind: 'chat', chatId, why: 'asked' } : { kind: 'inbox' })
+    if (chatId && (!known || known.has(chatId))) add({ kind: 'chat', chatId, why: 'asked', text: x.title })
+    else loose++
   }
-  for (const id of [...i.unread].sort((a, b) => rank(a) - rank(b))) add({ kind: 'chat', chatId: id, why: 'reply' })
-  return out
+  for (const c of i.chats ?? []) {
+    if (c.goal?.status === 'blocked') add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'goal', text: c.goal.note || c.goal.text })
+    if (c.recovery) add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'resume', at: c.recovery.at })
+  }
+  const updated = new Map(i.chats?.map((c) => [c.id, c.updatedAt]) ?? [])
+  for (const id of i.unread) {
+    if (known && !known.has(id)) continue
+    const lead = i.leads?.[id]
+    const failed = !!lead && i.agents[`${id}:${lead}`]?.phase === 'error'
+    add({ kind: 'chat', chatId: id, ...(lead ? { accountId: lead } : {}), why: failed ? 'failed' : 'reply', ...(updated.has(id) ? { at: updated.get(id) } : {}) })
+  }
+  const chats = [...byChat.values()].sort((a, b) => ORDER.indexOf(a.why) - ORDER.indexOf(b.why) || rank(a.chatId) - rank(b.chatId))
+  // The Inbox's own questions come after the decisions a chat waits on, and before what can wait a moment.
+  const split = chats.findIndex((w) => ORDER.indexOf(w.why) > ORDER.indexOf('goal'))
+  const head = split < 0 ? chats : chats.slice(0, split)
+  const tail = split < 0 ? [] : chats.slice(split)
+  return [...head, ...(loose ? [{ kind: 'inbox' as const, count: loose }] : []), ...tail]
 }
 
-/** Where "go to what needs me" goes: the first place that is not where the user already is, or null. */
+/** The count of things that hold someone up until the user acts: an OK, an Inbox question, a stopped goal, cut-short work. */
+export const blocking = (list: Want[]): number => list.reduce((n, w) => n + (w.kind === 'inbox' ? w.count || 1 : w.why === 'failed' || w.why === 'reply' ? 0 : 1), 0)
+
+/** Move in displayed order, wrapping at the end. From outside the list, start at the first item. */
 export function nextWant(list: Want[], here: { chatId: string | null; view: View }): Want | null {
-  return (
-    list.find((w) => (w.kind === 'chat' ? !(w.chatId === here.chatId && !isOtherView(here.view)) : here.view !== 'inbox')) ||
-    null
-  )
+  if (!list.length) return null
+  const at = list.findIndex((w) => (w.kind === 'chat' ? w.chatId === here.chatId && !isOtherView(here.view) : here.view === 'inbox'))
+  if (at === 0 && list.length === 1) return null
+  return list[(at + 1) % list.length]
 }
 
 /** A view that is not the chat itself: "already here" only holds when the chat is what is on screen. */
@@ -88,5 +139,67 @@ const isOtherView = (v: View): boolean => v === 'memory' || v === 'library' || v
 
 export function wantWords(w: Want): string {
   if (w.kind === 'inbox') return 'The Inbox has something for you.'
-  return w.why === 'ok' ? 'A teammate here is waiting for your OK.' : w.why === 'asked' ? 'This chat has something for you in the Inbox.' : 'A reply here is waiting for you.'
+  switch (w.why) {
+    case 'ok':
+      return 'A teammate here is waiting for your OK.'
+    case 'asked':
+      return 'This chat has something for you in the Inbox.'
+    case 'goal':
+      return 'The goal here stopped and needs a decision from you.'
+    case 'resume':
+      return 'Work here was cut short. Continue picks it up when you are ready.'
+    case 'failed':
+      return 'The last reply here ended with a problem.'
+    default:
+      return 'A reply here is waiting for you.'
+  }
+}
+
+/** How a want reads in a list: what it is about, the step it leads to, and how loud it is. `who` names the teammate concerned. */
+export function wantDetail(w: Want, who?: string): { reason: string; action: string; tone: 'warn' | 'bad' | 'quiet' } {
+  if (w.kind === 'inbox') {
+    const n = w.count || 1
+    return { reason: `${n} ${n === 1 ? 'question waits' : 'questions wait'} in the Inbox`, action: 'Open Inbox', tone: 'warn' }
+  }
+  const name = who || 'A teammate'
+  switch (w.why) {
+    case 'ok':
+      return { reason: `${name}: ${w.text || 'Needs your OK'}${w.more ? ` · ${w.more} more waiting` : ''}`, action: 'Review', tone: 'warn' }
+    case 'asked':
+      return { reason: `In the Inbox: ${w.text || 'a question for you'}`, action: 'Open', tone: 'warn' }
+    case 'goal':
+      return { reason: `Goal stopped${w.text ? `: ${w.text}` : ', it needs a decision'}`, action: 'Decide', tone: 'warn' }
+    case 'resume':
+      return { reason: 'Cut short. Continue picks it up when you choose', action: 'See what stopped', tone: 'warn' }
+    case 'failed':
+      return { reason: `${name}'s last reply ended with a problem`, action: 'See why', tone: 'bad' }
+    default:
+      return { reason: `${name} replied`, action: 'Read', tone: 'quiet' }
+  }
+}
+
+const SEP = '\u0001'
+const ROW = '\u0002'
+
+/**
+ * What the attention list depends on, as text that changes only when one of its parts does: who waits and on what,
+ * which lead replied or failed unseen, which chats were cut short or have a stopped goal. The agents' map changes with
+ * every word an agent writes; this does not, so nothing that lists wants redraws while text streams in.
+ */
+export function wantSignature(
+  s: { agents: WantInput['agents']; unread: Record<string, number>; chats: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt'>[] },
+  leadOf: (chatId: string) => string | undefined,
+): string {
+  const out: string[] = []
+  for (const st of Object.values(s.agents)) {
+    if (st.phase === 'waiting') out.push(['w', st.chatId, st.accountId, st.pendingItemId || '', st.activity || ''].join(SEP))
+    else if (st.phase === 'error') out.push(['e', st.chatId, st.accountId].join(SEP))
+  }
+  for (const c of s.chats) {
+    const lead = leadOf(c.id) || ''
+    const unseen = lead && (s.unread[`${c.id}:${lead}`] || 0) > 0 ? 1 : 0
+    const goal = c.goal?.status === 'blocked' ? c.goal.note || c.goal.text : ''
+    if (unseen || goal || c.recovery) out.push(['c', c.id, lead, unseen, goal, c.recovery?.at || '', c.updatedAt].join(SEP))
+  }
+  return out.join(ROW)
 }

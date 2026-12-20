@@ -60,14 +60,39 @@ function Clamp({ text, lines = 5, compact, replyTo }: { text: string; lines?: nu
 export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: { item: Of<'user'>; chatId?: string; accountId?: string }) {
   rendered('UserBubble')
   const [taking, setTaking] = useState(false)
-  // A message still waiting its turn can be taken back, or taken back into the box to change.
+  // Send now found that the reply under way has to stop first: asked here, never done unasked.
+  const [confirmStop, setConfirmStop] = useState(false)
+  const name = useStore((s) => (accountId ? s.members[accountId]?.name : undefined)) || 'The agent'
+  // A message still waiting its turn can be taken back, or taken back into the box to change (with its files).
   const takeBack = async (edit: boolean): Promise<void> => {
     if (!chatId || !accountId) return
     setTaking(true)
     const got = await useStore.getState().dequeue(chatId, accountId, item.id)
     setTaking(false)
-    if (got && edit) seedComposer(got.text)
+    if (got && edit) seedComposer(got.text, got.attachments)
   }
+  // The way out of a long wait: this message goes now, into the work under way when it can take it.
+  const sendNow = async (allowStop: boolean): Promise<void> => {
+    if (!chatId || !accountId) return
+    const st = useStore.getState()
+    setTaking(true)
+    try {
+      const how = await api.sendNow(chatId, accountId, item.id, allowStop)
+      setConfirmStop(how === 'needs-stop')
+      if (how === 'steered') st.toast(`Sent into ${name}'s work under way.`)
+      else if (how === 'next') st.toast(`Stopped ${name}'s reply under way. Your message starts now.`)
+      else if (how === 'edit') {
+        const got = await st.dequeue(chatId, accountId, item.id, true)
+        if (got) seedComposer(got.text, got.attachments)
+        st.toast(got ? 'It can no longer go as it was (a native review approval holds only for one message, on one account, until a restart). It is back in the message box: approve the clips again and send.' : 'It has already started.', 'warn')
+      } else if (how === 'gone') st.toast('It has already started, or is no longer waiting.')
+    } catch (e) {
+      st.toast(e instanceof Error ? e.message : String(e), 'error')
+    } finally {
+      setTaking(false)
+    }
+  }
+  const waiting = item.queued || item.unsent
   return (
     <div className="flex animate-rise flex-col items-end py-2">
       {item.attachments && item.attachments.length > 0 && (
@@ -90,28 +115,46 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
           <div className="pointer-events-none absolute right-full bottom-0.5 flex gap-0.5 pr-1 opacity-0 transition-opacity duration-150 group-hover/u:pointer-events-auto group-hover/u:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
             <CopyButton text={item.text} />
             {/* A queued message is changed with "Edit" under it, which also takes it out of the queue. */}
-            {!item.queued && <EditButton text={item.text} />}
+            {!item.queued && !item.unsent && <EditButton text={item.text} />}
           </div>
           <div className="selectable rounded-[18px] rounded-br-[6px] bg-surface-2 px-4 py-2.5 text-[14.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] shadow-[inset_0_0_0_1px_var(--line)]">
             {item.text}
           </div>
         </div>
       )}
-      {item.queued && (
-        <div className="mt-1 flex items-center gap-1 text-[11.5px] text-ink-3">
-          <Clock className="size-3" /> Waiting for the current reply to finish
+      {waiting && (
+        <div className="mt-1 flex max-w-[82%] flex-wrap items-center justify-end gap-1 text-[11.5px] text-ink-3" data-waiting={item.unsent ? 'unsent' : 'queued'}>
+          {item.unsent ? <CircleAlert className="size-3 text-warn" /> : <Clock className="size-3" />}
+          {item.unsent ? `Not sent: the work was stopped before ${name} read this` : 'Waiting for the current reply to finish'}
           {chatId && accountId && (
             <>
+              <span className="text-ink-4">·</span>
+              <Tip label={item.unsent ? 'Sends it now, as it was, with its files' : 'Reaches the work under way now with its files. If that reply cannot take it, you are asked before it is stopped'} side="top">
+                <button disabled={taking} onClick={() => void sendNow(false)} className="font-medium text-link hover:underline disabled:opacity-40">
+                  Send now
+                </button>
+              </Tip>
               <span className="text-ink-4">·</span>
               <button disabled={taking} onClick={() => void takeBack(true)} className="font-medium text-ink-2 hover:text-ink disabled:opacity-40">
                 Edit
               </button>
               <span className="text-ink-4">·</span>
               <button disabled={taking} onClick={() => void takeBack(false)} className="font-medium text-ink-2 hover:text-ink disabled:opacity-40">
-                Take back
+                {item.unsent ? 'Remove' : 'Take back'}
               </button>
             </>
           )}
+        </div>
+      )}
+      {waiting && confirmStop && chatId && accountId && (
+        <div role="alert" className="mt-1.5 flex max-w-[82%] animate-rise flex-wrap items-center justify-end gap-x-2 gap-y-1 rounded-[10px] bg-warn-soft px-2.5 py-1.5 text-[12px] text-ink-2 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
+          <span>{name}'s reply under way cannot take this message (it runs another model, or cannot read messages mid-reply). Its work so far is kept.</span>
+          <button disabled={taking} onClick={() => void sendNow(true)} className="font-semibold text-ink hover:underline disabled:opacity-40">
+            Stop the reply and send
+          </button>
+          <button disabled={taking} onClick={() => setConfirmStop(false)} className="font-medium text-ink-3 hover:text-ink">
+            Cancel
+          </button>
         </div>
       )}
     </div>

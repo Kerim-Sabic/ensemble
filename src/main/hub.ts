@@ -105,7 +105,8 @@ import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
-import { approvedVideos, effortAvailable, peakEffort, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
+import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, peakEffort, selectedModel, supportsPersistent, videoContext, videoModel } from '@shared/astra'
+import { youtubeNote } from '@shared/youtube'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { NEW_USER, installClaude, setupStatus } from './setup'
 import { geminiAlone, GeminiRuntime } from './providers/gemini'
@@ -2411,6 +2412,11 @@ export class Hub implements SessionHost {
    * busy, and then whichever has the most allowance that would otherwise go unused (a lot
    * left, and a refill coming soon).
    */
+  /** Ahead of a message that links a YouTube video: the agent can watch it (watch_video), or why it cannot. Empty otherwise. */
+  private videoLinkNote(chat: Chat, text: string): string {
+    return youtubeNote(text, { canWatch: this.hands.canWatch && !this.guard.unattended(chat), offline: localSourcesOnly(text) }) || ''
+  }
+
   /**
    * The teammate the lead should hand substantial work to so that the accounts drain evenly: one whose
    * allowance left (the tighter of its session and its week) is clearly more than the lead's own, or any
@@ -2741,7 +2747,16 @@ ${task.brief}`.slice(0, 3000)
     const attachments = req.attachments || []
     const plain = !!account && !account.spawned?.gone && (!!text || attachments.length > 0) && !text.startsWith('/') && !req.mode && !req.goal && !req.loop && !req.fromControl
     const session = plain && account ? this.session(chat, account) : null
-    if (!session?.busy || attachments.some(f => f.nativeVideoModel)) {
+    if (!session?.busy || !account) {
+      this.send(req)
+      return 'sent'
+    }
+    // Clips approved for native review join the work under way only when that turn already runs on the
+    // model they were approved for, on this account. Otherwise they wait for a fresh turn on that model
+    // (the message box says so), and an approval that no longer holds is told, never used quietly.
+    const asked = attachments.some(f => f.nativeVideoFor)
+    const target = asked ? this.reviewFor(chat, account, attachments, text) : undefined
+    if (asked && (!target || !session.canSteer || session.runningModel !== target.value)) {
       this.send(req)
       return 'sent'
     }
@@ -2749,9 +2764,9 @@ ${task.brief}`.slice(0, 3000)
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
-    const recipient = account?.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
+    const recipient = target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
-    const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel)
+    const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
     if (!session.steer(extra + review + text + files, images, item.id, approval)) {
       this.send(req)
@@ -2760,6 +2775,62 @@ ${task.brief}`.slice(0, 3000)
     session.add(item)
     this.touch(chat, text)
     return 'steered'
+  }
+
+  /** The model a message's approved clips are reviewed on, resolved again now; undefined when the approval no longer holds. */
+  private reviewFor(chat: Chat, account: Account, attachments: Attachment[], text: string): ModelOption | undefined {
+    const ready = !chat.recovery && !this.accounts.limitedUntil(account.id) && this.accounts.statuses.get(account.id)?.state === 'ready'
+    return ready ? reviewTarget(attachments, text, account, this.choices(account)) : undefined
+  }
+
+  /** Why clips the person approved for native review will not get it, in words for the chat. */
+  private reviewRefused(chat: Chat, account: Account, attachments: Attachment[], text: string, how: { control?: boolean; goal?: boolean }): string {
+    const status = this.accounts.statuses.get(account.id)
+    const why = localVideoOnly(text) ? ''
+      : how.control || how.goal ? 'goals, loops and answers from a control review clips locally'
+      : !attachments.some(f => f.nativeVideoFor === account.id) ? `the approval was given for another account, and this message went to ${account.name}`
+      : chat.recovery ? 'the team is picking up interrupted work first'
+      : this.accounts.limitedUntil(account.id) ? `${account.name} has used up its allowance`
+      : status?.state !== 'ready' ? `${account.name} is not ready (${status?.state === 'signed-out' ? 'signed out' : 'still being checked'})`
+      : 'the model chosen for the review is not offered for video on this account any more'
+    return why ? `Native video review was not used for this message: ${why}. The agent was asked to inspect the clips with local tools, and nothing was uploaded. Attach them again and approve review to try natively.` : ''
+  }
+
+  /**
+   * A message of the user's that is waiting (queued, or stopped before it was read) goes now. It joins
+   * the turn under way when that turn can take it; otherwise, with `allowStop`, the turn under way is
+   * stopped and this one starts at once. Its queued copy goes only once it has been taken, so it is never
+   * delivered twice. 'needs-stop': the turn under way has to stop first and the person has not said so.
+   * 'edit': it can no longer go as it was (an approval that does not hold, or a restart since); the
+   * person gets it back in the message box.
+   */
+  async sendNow(chatId: string, accountId: string, itemId: string, allowStop = false): Promise<'steered' | 'next' | 'needs-stop' | 'edit' | 'gone'> {
+    const chat = this.need(chatId)
+    const account = this.accounts.get(accountId)
+    const session = this.sessions.get(`${chatId}:${accountId}`)
+    if (!account || !session) return 'gone'
+    const found = session.waitingFor(itemId)
+    if (!found) {
+      const row = session.items.find(i => i.id === itemId)
+      return row?.kind === 'user' && row.unsent && !row.withdrawn ? 'edit' : 'gone'
+    }
+    const p = found.pending
+    const status = this.accounts.statuses.get(account.id)
+    if (account.spawned?.gone) throw new Error(`${account.name} was sent home and no longer takes messages.`)
+    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
+    // An approval for native review holds for the account it was given on, while that account can use it.
+    if (p.nativeVideoFor && (p.nativeVideoFor !== account.id || this.accounts.limitedUntil(account.id) || status?.state !== 'ready')) return 'edit'
+    const model = p.run?.model || undefined
+    const fits = !p.jsonOnly && !p.project && (!model || model === session.runningModel)
+    if (session.busy && fits && session.steerWaiting(itemId)) {
+      session.flush()
+      return 'steered'
+    }
+    if (session.busy && !allowStop) return 'needs-stop'
+    if (!(await session.runWaitingNext(itemId))) return 'gone'
+    session.flush()
+    this.touch(chat, '')
+    return 'next'
   }
 
   send(req: SendRequest): void {
@@ -2896,9 +2967,8 @@ ${task.brief}`.slice(0, 3000)
       attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
       queued: session.busy,
     }
-    const reviewModel = !control && !goalIn && !chat.recovery && !this.accounts.limitedUntil(account.id) && status?.state === 'ready'
-      ? reviewTarget(attachments, text, account, this.choices(account)) : undefined
-    let body = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel) + text + files
+    const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, attachments, text) : undefined
+    let body = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel) + (channel || control ? '' : this.videoLinkNote(chat, text)) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -2913,6 +2983,9 @@ ${task.brief}`.slice(0, 3000)
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     session.add(item)
+    // Clips the person approved for native review that will not get it: said at once, never downgraded quietly.
+    const refused = !reviewModel && attachments.some(f => f.nativeVideoFor) ? this.reviewRefused(chat, account, attachments, text, { control, goal: !!goalIn }) : ''
+    if (refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: refused })
     // Ultra and Go crazy raise the chat's agent cap for as long as the lead works that way.
     // A quick question in the middle of a run does not cut the room its agents have.
     if (toLead) {
@@ -5965,7 +6038,8 @@ ${task.brief}`.slice(0, 3000)
         },
       )
     }
-    tools.push(...this.hands.toolsFor(session))
+    // Watching a video reaches YouTube: not in a run nobody is watching, whose network use is limited to approved sites.
+    tools.push(...this.hands.toolsFor(session).filter((t) => t.name !== 'watch_video' || !this.guard.unattended(chat)))
     if (!this.guard.unattended(chat)) tools.push(...this.connectors.serviceTools(this.accounts.baseId(me.id)))
     if (!this.guard.unattended(chat) && this.connectors.socialLinks(this.accounts.baseId(me.id)).length) {
       tools.push(...this.social.tools({

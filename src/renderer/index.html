@@ -31,6 +31,8 @@
       #opening a { display: inline-block; font-size: 13px; background: var(--text); color: var(--paper);
         border-radius: 9px; padding: 8px 18px; margin-top: 14px; font-weight: 550; text-decoration: none }
       #opening a:focus-visible { outline: 2px solid var(--text); outline-offset: 4px }
+      #opening a[hidden] { display: none }
+      #opening #open-empty { background: transparent; color: var(--text); text-decoration: underline }
       #opening[data-failed] .trouble { animation: none; visibility: visible }
       #opening[data-failed] .signature { margin-top: -14vh }
       #opening[data-failed] .state { color: var(--text); font-size: 15px; font-weight: 500 }
@@ -52,8 +54,9 @@
         <p class="state slow" role="status">Opening your workspace…</p>
         <div class="trouble">
           <p class="state slow">This is taking longer than usual.</p>
-          <p class="state failure" role="alert">Your workspace couldn’t open.</p>
+          <p class="state failure" role="alert">Ensemble couldn’t display your workspace.</p>
           <a href="">Reload window</a>
+          <a id="open-empty" href="#open-empty" hidden>Open without restoring a chat</a>
         </div>
       </div>
     </div>

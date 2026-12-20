@@ -68,7 +68,10 @@ export function useUpdate(): { view: UpdateView; run(a: UpdateAction): void; lab
     setLater(null)
     void api.checkUpdates()
   }
-  const labelOf = (a: UpdateAction): string => (a === 'check' && view.tone !== 'problem' ? 'Check for updates' : ACTION_LABEL[a])
+  const labelOf = (a: UpdateAction): string => {
+    if (a === 'releases' && view.releaseLabel) return view.releaseLabel
+    return a === 'check' && view.tone !== 'problem' ? 'Check for updates' : ACTION_LABEL[a]
+  }
   return { view, run, labelOf, version }
 }
 
@@ -77,6 +80,6 @@ export function useUpdateControls(): { label: string; action?: () => void; hint:
   const { view, run, labelOf } = useUpdate()
   const main = view.actions[0]
   if (!main) return { label: view.title + (typeof view.percent === 'number' ? ` · ${view.percent}%` : ''), action: undefined, hint: view.detail }
-  const label = main === 'restart' ? 'Restart to update' : main === 'releases' ? 'View releases' : labelOf(main)
+  const label = main === 'restart' ? 'Restart to update' : main === 'releases' ? view.releaseLabel || 'View releases' : labelOf(main)
   return { label, action: () => run(main), hint: view.tone === 'quiet' ? (view.title === 'Ensemble is up to date' ? '' : view.detail || view.title) : `${view.title}. ${view.detail}` }
 }

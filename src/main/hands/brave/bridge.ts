@@ -18,7 +18,7 @@ export interface BraveBridgeOptions {
   source?: string
   sealer?: { seal(s: string): string; open(s: string): string }
   log(kind: string, detail: unknown): void
-  /** The ports to try, in order. Tests may pass their own. */
+  /** The ports to try, in order. Tests can request an OS-assigned loopback port with [0]. */
   ports?: number[]
   appVersion?: string
 }
@@ -360,7 +360,8 @@ export function createBraveBridge(opts: BraveBridgeOptions): BraveBridge {
         const srv = await listen(p)
         if (srv) {
           server = srv
-          port = p
+          const address = srv.address()
+          port = address && typeof address === 'object' ? address.port : p
           break
         }
       }

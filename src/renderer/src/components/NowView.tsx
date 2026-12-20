@@ -1,14 +1,14 @@
 import { PROVIDER_NAMES } from '@shared/types'
 import { ActivityLabel } from './ActivityLabel'
-import { memo, useEffect, useMemo, useState } from 'react'
-import { Activity, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, ListChecks, Maximize2, Pause, Play, Repeat, ShieldQuestion, Sparkles, Square, SquarePen, Target } from 'lucide-react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Activity, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, ListChecks, Maximize2, MessageSquareText, Pause, Play, Repeat, RotateCcw, Search, ShieldQuestion, Sparkles, Square, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
 import type { Account, AgentState, Chat, Item, Task } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, modelForTier, type WindowBudget } from '@shared/budget'
 import { agentKey, isBusy, leadOf, teamOf, useAccounts, useStore, type Step } from '@/store'
 import { accentVars, api, cn, duration, folderLabel, prettyModel, relative } from '@/lib/util'
 import { compactNumber, planFrom } from '@/lib/derive'
-import { Button, IconButton, Segmented, Tip } from './ui'
+import { Button, IconButton, Kbd, Segmented, Tip } from './ui'
 import { UsageView } from './UsageView'
 import { Orb, OrbStack, PaceChip } from './Orb'
 import { useElapsed } from './chat/Cards'
@@ -20,6 +20,10 @@ import { UltraGlyph, UltraWord } from './ultra/Ultra'
 import { groupAgents, type AgentGroup } from './ultra/groups'
 import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
+import { NeedsYouList } from './NeedsYou'
+import { goWant, onWaitingAsk, takeWaitingAsk, useWants } from '@/lib/goto'
+import { blocking, wantDetail, type Want } from '@/lib/travel'
+import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
 
 const EMPTY: Item[] = []
 const NO_TASKS: Task[] = []
@@ -229,7 +233,7 @@ function NetworkCard({ chatId, ultra, onOpen }: { chatId: string; ultra: boolean
 }
 
 /** A chat the team is working in: its plan, and everyone who is busy there. */
-function ChatCard({ chat, accounts, leadId }: { chat: Chat; accounts: Account[]; leadId: string | undefined }) {
+function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Account[]; leadId: string | undefined; want?: Want }) {
   const openChat = useStore((s) => s.openChat)
   const setView = useStore((s) => s.setView)
   const ensureLoaded = useStore((s) => s.ensureLoaded)
@@ -284,6 +288,8 @@ function ChatCard({ chat, accounts, leadId }: { chat: Chat; accounts: Account[];
   }, [working, lead])
 
   const go = (accountId?: string, view: 'chat' | 'flow' = 'chat'): void => {
+    // The teammate who waits for an OK opens with that very question in view.
+    if (view === 'chat' && want?.kind === 'chat' && want.why === 'ok' && want.accountId === accountId) return goWant(want)
     void openChat(chat.id, accountId).then(() => setView(view))
   }
 
@@ -324,6 +330,8 @@ function ChatCard({ chat, accounts, leadId }: { chat: Chat; accounts: Account[];
           </Tip>
         )}
       </header>
+
+      {want && !(want.kind === 'chat' && want.why === 'ok' && working.some((a) => a.id === want.accountId)) && <NextStep want={want} />}
 
       {(chat.ultra || tasks.length > 0 || (chat.agents?.length ?? 0) > 0) && (
         // The team as a network: who works with whom, and the work under way between them.
@@ -387,6 +395,92 @@ function ChatCard({ chat, accounts, leadId }: { chat: Chat; accounts: Account[];
     </section>
   )
 }
+
+const WHY_ICON = { ok: ShieldQuestion, asked: ShieldQuestion, goal: Target, resume: RotateCcw, failed: TriangleAlert, reply: MessageSquareText }
+
+/** What this chat waits on from the user, as the first thing in its card: one click opens it at the very row. */
+function NextStep({ want }: { want: Want }) {
+  const who = useStore((s) => (want.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
+  if (want.kind !== 'chat') return null
+  const d = wantDetail(want, who)
+  const Icon = WHY_ICON[want.why]
+  return (
+    <button
+      type="button"
+      onClick={() => goWant(want)}
+      className={cn(
+        'mt-2.5 flex w-full items-center gap-2 rounded-[11px] px-2.5 py-2 text-left text-[12px] transition-colors',
+        d.tone === 'warn' ? 'bg-warn-soft text-warn hover:brightness-[0.98]' : d.tone === 'bad' ? 'bg-bad-soft text-bad hover:brightness-[0.98]' : 'text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover',
+      )}
+    >
+      <Icon aria-hidden className="size-3.5 shrink-0" strokeWidth={2} />
+      <span className="min-w-0 flex-1 truncate font-medium">{d.reason}</span>
+      <span className="flex shrink-0 items-center gap-1 font-semibold">
+        {d.action}
+        <ArrowUpRight aria-hidden className="size-3" />
+      </span>
+    </button>
+  )
+}
+
+/** One chat in a search: where it is, how it stands, when it last changed. Read from the chat list only: no transcript is opened. */
+function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: number }) {
+  const openChat = useStore((s) => s.openChat)
+  const home = useStore((s) => s.env.home)
+  const folder = useStore((s) => s.folders.find((f) => f.id === chat.folderId)?.name)
+  const who = useStore((s) => (want?.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
+  const d = want ? wantDetail(want, who) : null
+  const state = d ? d.reason : working ? `${working} ${working === 1 ? 'agent' : 'agents'} working` : chat.snippet ? plain(chat.snippet) : ''
+  return (
+    <button
+      type="button"
+      data-found-row={chat.id}
+      onClick={() => (want ? goWant(want) : void openChat(chat.id).then(() => useStore.getState().setView('chat')))}
+      className="group/row grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-[10px] px-3 py-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]"
+    >
+      <span className="min-w-0">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate text-[13px] font-medium">{chat.title}</span>
+          <span className="hidden min-w-0 shrink truncate text-[11.5px] text-ink-3 sm:inline">{[folder, folderLabel(chat.cwd, home)].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className={cn('block truncate text-[12px]', d?.tone === 'warn' ? 'text-warn' : d?.tone === 'bad' ? 'text-bad' : working ? 'shimmer-text' : 'text-ink-3')}>{state || 'No messages yet'}</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-4">
+        <span className="tabular">{relative(chat.updatedAt)}</span>
+        <ArrowUpRight aria-hidden className="size-3.5 opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-visible/row:opacity-100" />
+      </span>
+    </button>
+  )
+}
+
+/** The clock Mission control judges "recent" against: once a minute is enough, and nothing redraws in between. */
+function useMinute(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(t)
+  }, [])
+  return now
+}
+
+/** The tab Mission control was left on, for this window. Storage that cannot be used simply forgets it. */
+const TAB_KEY = 'ensemble.now.tab'
+function readTab(): 'now' | 'usage' {
+  try {
+    return sessionStorage.getItem(TAB_KEY) === 'usage' ? 'usage' : 'now'
+  } catch {
+    return 'now'
+  }
+}
+function writeTab(tab: 'now' | 'usage'): void {
+  try {
+    sessionStorage.setItem(TAB_KEY, tab)
+  } catch {
+    /* Remembered only while the page is open. */
+  }
+}
+
+const FOUND_MAX = 40
 
 /** One chat that is working towards a goal or running loops by itself, with a quick pause. */
 function AutopilotRow({ chat, now }: { chat: Chat; now: number }) {
@@ -485,99 +579,207 @@ function Autopilot({ chats }: { chats: Chat[] }) {
   )
 }
 
-/** Mission control: every chat the team is working in right now, and how each account's allowance stands. */
+/** Mission control: what waits for you, every chat the team is working in right now, and how each account's allowance stands. */
 export function NowView() {
   const chats = useStore((s) => s.chats)
+  const folders = useStore((s) => s.folders)
   const accounts = useStore((s) => s.accounts)
   const team = useAccounts()
   const leadId = useStore((s) => leadOf(s, null, true)?.id)
   const newChat = useStore((s) => s.newChat)
-  // Which chats have anyone at work, as a string: the page redraws when that set changes.
-  const liveSig = useStore((s) => {
-    const ids = new Set<string>()
-    for (const a of Object.values(s.agents)) if (isBusy(a)) ids.add(a.chatId)
-    return [...ids].sort().join('|')
+  // Who is at work in which chat, as a string: the page redraws when that changes, not with each word written.
+  const workSig = useStore((s) => {
+    const by: Record<string, number> = {}
+    for (const a of Object.values(s.agents)) if (isBusy(a)) by[a.chatId] = (by[a.chatId] || 0) + 1
+    return Object.keys(by)
+      .sort()
+      .map((id) => `${id}\u0001${by[id]}`)
+      .join('\u0002')
   })
-  const counts = useStore((s) => {
-    let working = 0
-    let waiting = 0
-    for (const a of Object.values(s.agents)) {
-      if (!isBusy(a)) continue
-      working++
-      if (a.phase === 'waiting') waiting++
-    }
-    return `${working}:${waiting}`
-  })
-  const [working, waiting] = counts.split(':').map(Number)
-  // A chat stays on the board for a while after it goes quiet, so a finished one does not vanish from under you.
-  const [seen, setSeen] = useState<Record<string, number>>({})
+  const workingIn = useMemo(() => new Map(workSig ? workSig.split('\u0002').map((row) => [row.split('\u0001')[0], Number(row.split('\u0001')[1])] as const) : []), [workSig])
+  const liveIds = useMemo(() => new Set(workingIn.keys()), [workingIn])
+  const working = useMemo(() => [...workingIn.values()].reduce((a, b) => a + b, 0), [workingIn])
+  const wants = useWants()
+  const waiting = blocking(wants)
+  const wanted = useMemo(() => wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])), [wants])
+  const wantOf = useMemo(() => new Map(wants.flatMap((w) => (w.kind === 'chat' ? [[w.chatId, w] as const] : []))), [wants])
+
+  // A chat stays on the board for a while after it goes quiet, so a finished one does not vanish from under you:
+  // remembered from the moment it stops, and judged against a clock that moves on.
+  const now = useMinute()
+  const [quietAt, setQuietAt] = useState<Record<string, number>>({})
+  const wasLive = useRef<Set<string>>(new Set())
   useEffect(() => {
-    if (!liveSig) return
-    const now = Date.now()
-    setSeen((s) => ({ ...s, ...Object.fromEntries(liveSig.split('|').map((id) => [id, now])) }))
-  }, [liveSig])
+    const stopped = [...wasLive.current].filter((id) => !liveIds.has(id))
+    wasLive.current = liveIds
+    if (!stopped.length) return
+    const at = Date.now()
+    setQuietAt((q) => pruneQuiet({ ...q, ...Object.fromEntries(stopped.map((id) => [id, at])) }, at))
+  }, [liveIds])
+  const { live, recent } = useMemo(() => boardOf({ chats, live: liveIds, quietAt, now: Math.max(now, Date.now() - RECENT_MS / 2) }, wanted), [chats, liveIds, quietAt, now, wanted])
 
-  const { live, recent } = useMemo(() => {
-    const on = new Set(liveSig.split('|').filter(Boolean))
-    const live = chats.filter((c) => on.has(c.id))
-    const recent = chats.filter((c) => !on.has(c.id) && (seen[c.id] || Date.now() - c.updatedAt < 45 * 60 * 1000)).slice(0, 6)
-    return { live, recent }
-  }, [chats, liveSig, seen])
+  // "See all in Mission control" opens Now with everything waiting shown, whatever tab was left open; the tab the
+  // person picks themselves is the only one remembered.
+  const asked = useRef(takeWaitingAsk())
+  const [tab, setTabState] = useState<'now' | 'usage'>(() => (asked.current ? 'now' : readTab()))
+  const setTab = (t: 'now' | 'usage'): void => {
+    setTabState(t)
+    writeTab(t)
+  }
+  const [allWants, setAllWants] = useState(asked.current)
+  const wantsRef = useRef<HTMLElement>(null)
+  const [scrollTo, setScrollTo] = useState(asked.current ? 1 : 0)
+  useEffect(
+    () =>
+      onWaitingAsk(() => {
+        if (!takeWaitingAsk()) return
+        setTabState('now')
+        setAllWants(true)
+        setQuery('')
+        setScrollTo((n) => n + 1)
+      }),
+    [],
+  )
+  useEffect(() => {
+    if (!scrollTo) return
+    const t = requestAnimationFrame(() => wantsRef.current?.scrollIntoView({ block: 'start' }))
+    return () => cancelAnimationFrame(t)
+  }, [scrollTo])
 
-  const [tab, setTab] = useState<'now' | 'usage'>(() => (sessionStorage.getItem('ensemble.now.tab') === 'usage' ? 'usage' : 'now'))
-  useEffect(() => sessionStorage.setItem('ensemble.now.tab', tab), [tab])
+  const [query, setQuery] = useState('')
+  const searching = query.trim().length > 0
+  const found = useMemo(() => (searching ? findChats(chats, query, { folders, wanted, live: liveIds }) : []), [searching, chats, query, folders, wanted, liveIds])
 
   return (
     <div className="h-full overflow-y-auto bg-surface-2">
-      <div className="mx-auto w-full max-w-[1240px] px-6 pt-6 pb-10">
-        <div className="flex items-end gap-4">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">{tab === 'usage' ? 'What the team has used' : working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'}</h1>
+      <div className="mx-auto w-full max-w-[1240px] px-4 pt-6 pb-10 sm:px-6">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+          <div className="min-w-[240px] flex-1">
+            <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">
+              {tab === 'usage' ? 'What the team has used' : working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'}
+            </h1>
             <p className="mt-1 text-[13px] text-ink-2">
               {tab === 'usage'
                 ? 'Cost and tokens by day, teammate, model and task, with where the month is heading.'
                 : working
-                  ? `Across ${live.length} ${live.length === 1 ? 'chat' : 'chats'}${waiting ? `. ${waiting} ${waiting === 1 ? 'is' : 'are'} waiting for your OK` : ''}. Every chat runs on its own, so you can start another while these carry on.`
-                  : 'Start a chat and it shows up here. Several chats can run at the same time, each with its own team.'}
+                  ? `Across ${live.length} ${live.length === 1 ? 'chat' : 'chats'}${waiting ? `. ${waiting} ${waiting === 1 ? 'is' : 'are'} held up until you decide` : ''}. Every chat runs on its own, so you can start another while these carry on.`
+                  : waiting
+                    ? `${waiting} ${waiting === 1 ? 'chat is' : 'chats are'} held up until you decide.`
+                    : 'Start a chat and it shows up here. Several chats can run at the same time, each with its own team.'}
             </p>
           </div>
-          <Segmented<'now' | 'usage'> value={tab} onChange={setTab} options={[{ value: 'now', label: 'Now' }, { value: 'usage', label: 'Usage' }]} />
-          <Button variant="primary" onClick={() => newChat()}>
-            <SquarePen className="size-3.5" /> New chat
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Segmented<'now' | 'usage'> value={tab} onChange={setTab} options={[{ value: 'now', label: 'Now' }, { value: 'usage', label: 'Usage' }]} />
+            <Button variant="primary" onClick={() => newChat()}>
+              <SquarePen className="size-3.5" /> New chat
+            </Button>
+          </div>
         </div>
 
         {tab === 'usage' ? (
           <UsageView />
         ) : (
           <>
+            {chats.length > 3 && (
+              // Within reach at the top: what it finds shows straight under it.
+              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <label className="relative flex h-8 min-w-[220px] flex-1 items-center sm:max-w-[420px]">
+                  <Search aria-hidden className="pointer-events-none absolute left-2.5 size-3.5 text-ink-4" />
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && query) {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setQuery('')
+                      }
+                    }}
+                    placeholder="Find a chat by name, project or folder"
+                    aria-label="Find a chat by name, project or folder"
+                    aria-controls={searching ? 'now-found' : undefined}
+                    className="selectable h-8 w-full rounded-[9px] bg-surface pr-8 pl-8 text-[12.5px] shadow-[inset_0_0_0_1px_var(--line-2)] outline-none placeholder:text-ink-4 focus:shadow-[inset_0_0_0_1.5px_var(--link)] [&::-webkit-search-cancel-button]:hidden"
+                  />
+                  {query && (
+                    <button type="button" aria-label="Clear the search" onClick={() => setQuery('')} className="absolute right-1.5 flex size-5 items-center justify-center rounded-[5px] text-ink-4 hover:bg-hover hover:text-ink">
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </label>
+                <span className="tabular text-[12px] text-ink-3" aria-live="polite">
+                  {searching ? `${found.length} of ${chats.length} chats · Esc clears` : `${live.length} at work · ${recent.length} recent · ${chats.length} in all`}
+                </span>
+              </div>
+            )}
 
-        <div className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-2.5">
-          {team.map((a) => (isOperator(a) ? <OperatorCard key={a.id} account={a} /> : <AllowanceCard key={a.id} account={a} lead={a.id === leadId} />))}
-        </div>
+            {searching ? (
+              <div id="now-found" data-found className="mt-3 rounded-[14px] bg-surface p-1.5 shadow-card">
+                {found.length ? (
+                  <ul aria-label="Chats found">
+                    {found.slice(0, FOUND_MAX).map((c) => (
+                      <li key={c.id}>
+                        <ChatRow chat={c} want={wantOf.get(c.id)} working={workingIn.get(c.id) || 0} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="px-3 py-3 text-[12.5px] text-ink-3">No chat matches “{query.trim()}”.</p>
+                )}
+                {found.length > FOUND_MAX && <p className="px-3 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
+              </div>
+            ) : (
+              <>
+                {wants.length > 0 && (
+                  <section ref={wantsRef} aria-labelledby="now-wants" data-waiting className="mt-5 scroll-mt-4">
+                    <div className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
+                      <ShieldQuestion aria-hidden className="size-3.5" strokeWidth={1.9} />
+                      <h2 id="now-wants">Waiting for you</h2>
+                      <span className="tabular font-normal text-ink-4">{wants.length}</span>
+                      <span className="ml-auto hidden items-center gap-1 font-normal text-ink-4 sm:flex">
+                        <Kbd>Alt</Kbd>
+                        <Kbd>J</Kbd> goes to the next one
+                      </span>
+                    </div>
+                    <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
+                      <NeedsYouList wants={wants} limit={allWants ? undefined : 6} more={{ label: `Show all ${wants.length}`, onClick: () => setAllWants(true) }} />
+                      {allWants && wants.length > 6 && (
+                        <button type="button" onClick={() => setAllWants(false)} className="mt-1 ml-[34px] h-7 rounded-[7px] px-1.5 text-[12px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
+                          Show fewer
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
 
-        <Autopilot chats={chats} />
+                <div className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-2.5">
+                  {team.map((a) => (isOperator(a) ? <OperatorCard key={a.id} account={a} /> : <AllowanceCard key={a.id} account={a} lead={a.id === leadId} />))}
+                </div>
 
-        {live.length > 0 && (
-          <div className={cn('mt-6 grid gap-3', live.length > 1 ? 'xl:grid-cols-2' : 'grid-cols-1')}>
-            {live.map((c) => (
-              <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} />
-            ))}
-          </div>
-        )}
+                <Autopilot chats={chats} />
 
-        {recent.length > 0 && (
-          <>
-            <div className="mt-7 mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
-              <Activity className="size-3.5" strokeWidth={1.9} /> Recently
-            </div>
-            <div className="grid gap-3 xl:grid-cols-2">
-              {recent.map((c) => (
-                <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} />
-              ))}
-            </div>
-          </>
-        )}
+                {live.length > 0 && (
+                  <div className={cn('mt-6 grid gap-3', live.length > 1 ? 'xl:grid-cols-2' : 'grid-cols-1')}>
+                    {live.map((c) => (
+                      <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} />
+                    ))}
+                  </div>
+                )}
+
+                {recent.length > 0 && (
+                  <>
+                    <div className="mt-7 mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
+                      <Activity className="size-3.5" strokeWidth={1.9} /> Recently
+                    </div>
+                    <div className="grid gap-3 xl:grid-cols-2">
+                      {recent.map((c) => (
+                        <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} />
+                      ))}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
           </>
         )}
       </div>

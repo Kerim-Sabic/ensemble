@@ -55,6 +55,7 @@ const METHODS = [
 
   'setChatLead',
   'dequeue',
+  'sendNow',
   'remoteInfo',
   'remotePair',
   'remoteRemove',

@@ -26,5 +26,11 @@ export default async function updateUiChecks(c: Ctx): Promise<void> {
   same('update: failures offer try again and the download page', [failure.actions, retry.actions], [['check', 'releases'], ['check', 'releases']])
   check('update: a failure in the background does not interrupt', !v({ state: 'failed', reason: 'check', background: true }).card && v({ state: 'failed', reason: 'check', background: true }).mark === 'none')
   same('update: off in this build points to the release page', [v({ state: 'unavailable' }).actions, v({ state: 'unavailable' }).card], [['releases'], false])
+  for (const arch of ['arm64', 'x64'] as const) {
+    const manual = v({ state: 'unavailable', macInstaller: arch })
+    check(`update: Mac ${arch} names its DMG and offers only manual downloads`,
+      manual.detail.includes(`-${arch}.dmg`) && manual.detail.includes(arch === 'arm64' ? 'Apple silicon' : 'Intel') &&
+      manual.actions.join() === 'releases' && manual.releaseLabel === 'Mac downloads' && !manual.card && manual.mark === 'none')
+  }
   same('update: the logo button says what is going on', [markLabel(v({ state: 'downloading', version: '6.1.0', percent: 42 }), '6.0.0'), markLabel(ready, '6.0.0'), markLabel(v({ state: 'current' }), '6.0.0')], ['Ensemble 6.0.0, version and updates. Downloading Ensemble 6.1.0, 42%', 'Ensemble 6.0.0, version and updates. Ensemble 6.1.0 is ready', 'Ensemble 6.0.0, version and updates'])
 }

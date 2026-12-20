@@ -527,8 +527,9 @@ interface ItemBase {
 }
 
 export type Item =
-  /** withdrawn: the user took it back before it started; it is not shown and was never sent. */
-  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean })
+  /** withdrawn: the user took it back before it started; it is not shown and was never sent.
+   * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself. */
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; unsent?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -1025,7 +1026,8 @@ export interface SearchHit {
 
 export type UpdateStatus =
   | { state: 'checking'; manual: boolean }
-  | { state: 'current' | 'unavailable' }
+  | { state: 'current' }
+  | { state: 'unavailable'; macInstaller?: 'arm64' | 'x64' }
   | { state: 'retry'; reason: UpdateFailure; minutes: number; background?: boolean }
   | { state: 'failed'; reason: UpdateFailure; background?: boolean; /** reason 'space' before a restart: the drive, its free bytes and the bytes the update needs. */ drive?: string; free?: number; needed?: number }
   | { state: 'downloading'; version: string; percent?: number }
@@ -1302,6 +1304,12 @@ export interface EnsembleApi extends OperatorBridge {
   setChatLead(id: string, accountId: string, retry?: boolean): Promise<Chat>
   /** Takes back a message of yours that is waiting and has not started. False when it already started or is gone. */
   dequeue(chatId: string, accountId: string, itemId: string): Promise<boolean>
+  /**
+   * A message of yours that is waiting (queued, or stopped before it was read) goes now: into the work under
+   * way when it can take it ('steered'), or first after stopping the reply under way, only with allowStop
+   * ('next'; without it, 'needs-stop'). 'edit': it cannot go as it was and belongs back in the message box.
+   */
+  sendNow(chatId: string, accountId: string, itemId: string, allowStop?: boolean): Promise<'steered' | 'next' | 'needs-stop' | 'edit' | 'gone'>
   /** Phone and remote: whether it is on, where a phone can reach it, the paired devices, and a pairing under way. */
   remoteInfo(): Promise<RemoteInfo>
   /** Makes a fresh one-time code for pairing a device. The one before it stops working. */

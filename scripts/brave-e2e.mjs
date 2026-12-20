@@ -12,7 +12,6 @@
 import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
-import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -20,7 +19,6 @@ import { pathToFileURL } from 'node:url'
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..')
 const outDir = path.join(root, 'out', 'test', 'brave-e2e')
 const ID = 'djihclokmkgapikibgidbpaolllnpdic'
-const BRIDGE_PORTS = [47118, 47119, 47120, 47121] // the extension tries exactly these, in this order
 
 // ───────────── what to run ─────────────
 const argv = process.argv.slice(2)
@@ -50,12 +48,6 @@ async function until(fn, ms, step = 150) {
   return null
 }
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} did not finish in ${ms / 1000}s`)), ms))])
-const portFree = (port) =>
-  new Promise((resolve) => {
-    const s = net.createServer()
-    s.once('error', () => resolve(false))
-    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)))
-  })
 function jpegSize(b) {
   for (let i = 2; i < b.length; ) {
     if (b[i] !== 0xff) return null
@@ -73,10 +65,10 @@ function pngSize(b) {
 // ───────────── build the bridge and the agents' side, once ─────────────
 fs.mkdirSync(outDir, { recursive: true })
 const entry = path.join(outDir, 'entry.ts')
-fs.writeFileSync(entry, `export { createBraveBridge } from '../../../src/main/hands/brave/bridge'\nexport { Hands } from '../../../src/main/hands/hands'\n`)
+fs.writeFileSync(entry, `export { createBraveBridge } from '../../../src/main/hands/brave/bridge'\nexport { PORTS } from '../../../src/main/hands/brave/protocol'\nexport { Hands } from '../../../src/main/hands/hands'\n`)
 const bundle = path.join(outDir, 'bundle.mjs')
 execFileSync(path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'rolldown.cmd' : 'rolldown'), [entry, '--platform', 'node', '--format', 'esm', '--file', bundle, '--external', 'zod'], { cwd: root, stdio: 'pipe', shell: process.platform === 'win32' })
-const { createBraveBridge, Hands } = await import(pathToFileURL(bundle).href)
+const { createBraveBridge, Hands, PORTS } = await import(pathToFileURL(bundle).href)
 
 // ───────────── a page to work on ─────────────
 const FORM = `<!doctype html><html><head><title>Northwind order form</title></head><body style="font-family:sans-serif;margin:24px">
@@ -125,16 +117,6 @@ async function runTarget(t) {
     finishLog()
     return result()
   }
-  const busy = []
-  for (const p of BRIDGE_PORTS) if (!(await portFree(p))) busy.push(p)
-  if (busy.length) {
-    // The extension offers its pairing code to every one of these ports in turn: do not let it reach a program that is not this test.
-    check('the extension\'s bridge ports are free', false, `in use: ${busy.join(', ')} (is Ensemble running? close it and run again)`)
-    fs.rmSync(work, { recursive: true, force: true })
-    finishLog()
-    return result()
-  }
-
   const pages = http
     .createServer((req, res) => {
       res.setHeader('content-type', 'text/html')
@@ -148,7 +130,7 @@ async function runTarget(t) {
   const otherBase = `http://localhost:${pagePort}` // a second "site" for the questions about sites
 
   const logs = []
-  const bridge = createBraveBridge({ dataDir, source: path.join(root, 'extension'), log: (k, d) => logs.push(`${k}: ${d}`), ports: BRIDGE_PORTS, appVersion: 'test' })
+  const bridge = createBraveBridge({ dataDir, source: path.join(root, 'extension'), log: (k, d) => logs.push(`${k}: ${d}`), ports: [0], appVersion: 'test' })
   let browser
   let cdpWs
   let cdpId = 0
@@ -183,7 +165,16 @@ async function runTarget(t) {
     // ───────────── the real popup and icons are there ─────────────
     await bridge.start()
     const st0 = bridge.status()
-    check('bridge listens on 127.0.0.1', st0.state === 'waiting' && st0.port >= 47118, JSON.stringify(st0))
+    // Keep the socket bound throughout. Only the throwaway copy may talk to this test's
+    // port, and it must never try a running Ensemble instance, even after reconnecting.
+    if (st0.state !== 'waiting' || !st0.port || PORTS.includes(st0.port)) throw new Error('Could not isolate the test bridge')
+    const workerFile = path.join(bridge.folder, 'background.js')
+    const worker = fs.readFileSync(workerFile, 'utf8')
+    const declaration = /^const PORTS = (\[[\d, ]+\])/m
+    const ports = worker.match(declaration)?.[1]
+    if (!ports || JSON.stringify(JSON.parse(ports)) !== JSON.stringify(PORTS)) throw new Error('Extension and app disagree about bridge ports')
+    fs.writeFileSync(workerFile, worker.replace(declaration, `const PORTS = [${st0.port}]`))
+    check('production ports match and the test extension uses only the isolated bridge', fs.readFileSync(workerFile, 'utf8').match(declaration)?.[1] === `[${st0.port}]`)
     check('extension copied to the stable folder', fs.existsSync(path.join(bridge.folder, 'manifest.json')))
     const bundledVersion = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manifest.json'), 'utf8')).version
     const needed = ['popup.html', 'popup.css', 'popup.js', 'background.js', 'mark.js', 'icons/mark.svg']

@@ -9,7 +9,27 @@ import { useStore } from './store'
 // Handy from the developer console, and used by the screenshot harness.
 ;(window as unknown as { __ensemble: typeof useStore }).__ensemble = useStore
 
-createRoot(document.getElementById('root') as HTMLElement).render(
+// React unmounts the entire tree on an uncaught render error. The opening
+// screen lives outside that tree and must remain usable after first paint.
+const opening = document.getElementById('opening')!
+const root = document.getElementById('root')!
+const fresh = document.getElementById('open-empty')!
+fresh.addEventListener('click', (event) => {
+  event.preventDefault()
+  // Only this navigation skips restoring the last conversation. Storage can
+  // itself be unavailable, so keep this independent of localStorage.
+  history.replaceState(null, '', '#open-empty')
+  location.reload()
+})
+createRoot(root, {
+  onUncaughtError(error, info) {
+    console.error('Workspace render failed', error, info.componentStack)
+    opening.setAttribute('data-failed', '')
+    if (!opening.isConnected) document.body.prepend(opening)
+    fresh.removeAttribute('hidden')
+    opening.querySelector('a')?.focus()
+  },
+}).render(
   <StrictMode>
     <App />
   </StrictMode>,

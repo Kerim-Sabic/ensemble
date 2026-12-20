@@ -108,7 +108,7 @@ export function UpdateRowControls() {
         <div className="flex flex-wrap justify-end gap-1">
           {view.actions.map((a, i) => (
             <Button key={a} size="sm" variant={i === 0 ? (view.tone === 'ready' ? 'primary' : 'secondary') : 'ghost'} onClick={() => run(a)}>
-              {a === 'releases' ? 'Release notes' : labelOf(a)}
+              {labelOf(a)}
             </Button>
           ))}
         </div>

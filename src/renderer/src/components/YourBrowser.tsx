@@ -3,7 +3,7 @@
 // States, from BraveStatus: waiting (never paired: three steps), paired (open Brave to connect), connected
 // (browser, tabs, agents), connected but outdated (reload the extension), off (the bridge is not running).
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AppWindow, Check, Copy, FolderOpen, KeyRound, Link2Off, Pause, RefreshCw, TriangleAlert } from 'lucide-react'
 import type { BraveStatus, Settings } from '@shared/types'
 import { useStore } from '@/store'
@@ -32,7 +32,7 @@ export function braveChip(s: BraveStatus | null, setting: Settings['yourBrowser'
 
 /** "9:42" until a time, never below zero. */
 const left = (at: number, now: number): string => {
-  const s = Math.max(0, Math.round((at - now) / 1000))
+  const s = Math.max(0, Math.ceil((at - now) / 1000))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
@@ -95,25 +95,33 @@ function Step({ n, title, done, children }: { n: number; title: string; done?: b
   )
 }
 
-/** The pairing code: large, spaced in two halves for reading aloud, with Copy and how long it lasts. */
-function PairingCode({ onDone, browser }: { browser: Browser; onDone?(): void }) {
+/** The one-time pairing code replaces the button that requested it. */
+function PairingCode({ browser }: { browser: Browser }) {
   const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState(false)
   const [issue, setIssue] = useState('')
   const [now, setNow] = useState(Date.now())
+  const expired = !!code && now >= code.expiresAt
+  useLayoutEffect(() => {
+    // The new panel is taller than the button. Keep it inside the dialog
+    // and preserve the keyboard user's place without moving on each tick.
+    const el = panel.current
+    if (!el || !code) return
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (document.activeElement === document.body) el.querySelector('button')?.focus({ preventScroll: true })
+  }, [code])
   useEffect(() => {
-    if (!code) return
+    if (!code || expired) return
     const t = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(t)
-  }, [code])
-  const expired = !!code && now >= code.expiresAt
+  }, [code, expired])
   const get = async (): Promise<void> => {
     setBusy(true)
     setIssue('')
     try {
       setCode(await api.bravePair())
       setNow(Date.now())
-      onDone?.()
     } catch (e) {
       setIssue(errorText(e))
     } finally {
@@ -133,7 +141,7 @@ function PairingCode({ onDone, browser }: { browser: Browser; onDone?(): void })
   }
   const shown = code.code.match(/.{1,4}/g)?.join(' ')
   return (
-    <div className="mt-2 rounded-[12px] bg-surface px-3.5 py-3 shadow-card" data-brave-code>
+    <div ref={panel} className="mt-2 scroll-mb-3 rounded-[12px] bg-surface px-3.5 py-3 shadow-card" data-brave-code>
       <div className="flex items-center gap-3">
         <span aria-label={`Pairing code ${code.code.split('').join(' ')}`} className="selectable font-mono text-[15px] leading-snug font-semibold tracking-[0.03em] text-ink tabular-nums">
           {shown}

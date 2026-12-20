@@ -123,3 +123,12 @@
   .launchpad.calm .welcome { padding-bottom: 18px; }
   .launchpad.calm:has(.lp-starters) .overture-mark { display: none; }
 }
+
+/* What waits for the person comes before the recent chats, and is never folded away. */
+.continue-needs { margin-bottom: 10px }
+.continue-static { cursor: default }
+.continue-static:hover { color: inherit }
+.continue-work .continue-needs ul button { min-height: 42px }
+@media (max-height: 680px) {
+  .continue-needs { margin-bottom: 4px }
+}

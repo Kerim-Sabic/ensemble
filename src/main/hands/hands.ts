@@ -7,6 +7,7 @@ import type { AgentSession } from '../session'
 import type { TeamTool, ToolOutput } from '../providers/types'
 import { truncate, uid } from '../util'
 import { ACCENT } from '@shared/accents'
+import { clock, parseClock, parseYouTube, PROBLEM_WORDS, WatchError, watchText } from '@shared/youtube'
 import type { BraveDriver, BrowserSurface, DesktopShot, HandsDrivers, PagePoint, PageSnapshot } from './types'
 
 // Gives agents hands: a web browser of their own, the person's own browser when they
@@ -168,6 +169,11 @@ export class Hands {
 
   get canBrowse(): boolean {
     return !!this.drivers.browser
+  }
+
+  /** YouTube videos can be watched (src/main/hands/video.ts). */
+  get canWatch(): boolean {
+    return !!this.drivers.video
   }
 
   get canControl(): boolean {
@@ -1154,6 +1160,36 @@ export class Hands {
     }
   }
 
+  // ───────────── watching a video ─────────────
+
+  /** A YouTube video, watched in a separate signed-out browser: real frames at exact moments, and the captions. */
+  private async watchVideo(session: AgentSession, a: Record<string, unknown>): Promise<string | ToolOutput> {
+    const video = this.drivers.video
+    if (!video) return 'Watching videos is not available in this install.'
+    const link = parseYouTube(typeof a.url === 'string' ? a.url : '')
+    if (!link) return 'watch_video takes a link to one YouTube video: youtube.com/watch?v=…, youtube.com/shorts/…, youtu.be/…, or youtube.com/live/…. A channel or playlist link is not a video. For other sites, use the browser.'
+    const times = (v: unknown): number | undefined => parseClock(v)
+    const at = Array.isArray(a.at) ? (a.at as unknown[]).map(times).filter((t): t is number => t !== undefined) : undefined
+    const ask = { at, from: times(a.from), to: times(a.to), frames: typeof a.frames === 'number' ? a.frames : undefined }
+    const where = at?.length ? ` at ${at.slice(0, 4).map((t) => clock(t)).join(', ')}` : ask.from !== undefined ? ` from ${clock(ask.from)}` : link.start ? ` from ${clock(link.start)}` : ''
+    session.emit({ type: 'status', text: `Watching a YouTube video${where}` })
+    try {
+      const w = await video.watch({ link, ask, captions: a.captions !== false, page: typeof a.page === 'string' && process.env.ENSEMBLE_VIDEO_FIXTURE === '1' ? a.page : undefined })
+      // The frames side by side, each with its moment, as a picture in the chat: the person sees what the agent saw.
+      if (w.sheet) {
+        const file = path.join(this.host.dataDir, 'chats', session.chat.id, 'screens', `youtube-${link.id}-${uid('w')}.jpg`)
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, Buffer.from(w.sheet, 'base64'))
+        const span = w.live ? 'the live picture' : w.how === 'overview' ? `across ${clock(w.duration)}` : `from ${clock(w.frames[0].t)} to ${clock(w.frames.at(-1)!.t)}`
+        session.add({ id: uid('i'), kind: 'image', ts: Date.now(), path: file, caption: `Watched "${truncate(w.title, 80)}": ${w.frames.length} frame${w.frames.length === 1 ? '' : 's'} ${span}` })
+      }
+      return { text: watchText(w), images: w.frames.map((f) => ({ data: f.data, mime: 'image/jpeg' })) }
+    } catch (e) {
+      const why = e instanceof WatchError ? e.message : `${PROBLEM_WORDS.unplayable} (${(e as Error).message})`
+      return { text: `Could not watch ${link.watch}: ${why} Nothing of the video was seen, so do not describe its footage. Say what failed; the user can attach the video file instead, or send another link.`, isError: true }
+    }
+  }
+
   // ───────────── what agents are offered ─────────────
 
   toolsFor(session: AgentSession): TeamTool[] {
@@ -1182,6 +1218,22 @@ export class Hands {
           accept: z.boolean().optional().describe('Answer OK if the page asks "are you sure?" during this action. Without it, such a question is answered Cancel'),
         },
         run: (a) => this.useBrowser(session, a),
+      })
+    }
+    if (this.drivers.video) {
+      tools.push({
+        name: 'watch_video',
+        description:
+          "Watch a YouTube video: give the link (youtube.com/watch, /shorts, youtu.be, /live). It plays the public video in a separate, signed-out, muted browser and returns real frames at exact timestamps, plus the captions YouTube's player loads (written or auto-generated) for those moments. With no times it gives an overview across the whole video (or 15 seconds from the link's own timestamp); then look closer with from and to around what matters, or at with exact moments. Up to 16 frames a call. The sound itself is not heard. Private, age-restricted, sign-in-only, protected or region-blocked videos cannot be watched, and the result says so: then do not describe their footage. Use it whenever the user wants a YouTube video watched, reviewed or described, before saying you cannot.",
+        schema: {
+          url: z.string().describe('The YouTube video link, as the user gave it'),
+          at: z.array(z.union([z.number(), z.string()])).optional().describe('Exact moments to look at: seconds, or m:ss / h:mm:ss'),
+          from: z.union([z.number(), z.string()]).optional().describe('Start of a stretch to look at closely: seconds or m:ss'),
+          to: z.union([z.number(), z.string()]).optional().describe('End of that stretch: seconds or m:ss'),
+          frames: z.number().optional().describe('How many frames across the video or the stretch (default 8, at most 16)'),
+          captions: z.boolean().optional().describe('Include the captions for these moments (default true)'),
+        },
+        run: (a) => this.watchVideo(session, a),
       })
     }
     if (can.yourBrowser) {

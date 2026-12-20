@@ -81,7 +81,7 @@ export interface Toast {
   text: string
 }
 
-interface State {
+export interface State {
   ready: boolean
   env: Bootstrap['env']
   settings: Settings
@@ -129,6 +129,8 @@ interface State {
   draftCwd: string | null
   /** The folder a chat that has not been started yet will be filed under. */
   draftFolder: string | null
+  /** The last folder the person picked for a new chat's message: that message moves with it (drafts.ts). */
+  draftCarry: { seq: number; from: string | null; to: string | null } | null
   /** Who will lead the chat that has not been started yet, when it is not the usual lead. */
   draftLead: string | null
   view: View
@@ -153,7 +155,10 @@ interface State {
   setModal(m: Modal): void
   openViewer(paths: string[], index: number): void
   closeViewer(): void
+  /** The person picked a folder for the new chat: the message being written goes with it. */
   setDraftCwd(cwd: string | null): void
+  /** Back to a new chat's unsent draft for a project, without carrying the one in the box there. */
+  openDraft(cwd: string | null): void
   setDraftLead(accountId: string | null): void
   /** `opts` makes the message a goal or a loop, or asks for a way of working other than the usual. */
   send(text: string, attachments?: Attachment[], to?: string, opts?: SendOptions): Promise<boolean>
@@ -184,6 +189,8 @@ export interface SendOptions {
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
   steer?: boolean
+  /** Told the id of the chat this message started, as soon as it exists (before the message itself is sent). */
+  onCreated?: (chatId: string) => void
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`
@@ -545,6 +552,7 @@ export const useStore = create<State>((set, get) => {
     draftTo: null,
     draftCwd: null,
     draftFolder: null,
+    draftCarry: null,
     draftLead: null,
     update: null,
     setup: null,
@@ -553,7 +561,8 @@ export const useStore = create<State>((set, get) => {
     modal: null,
     viewer: null,
     toasts: [],
-    dark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+    // The store is also loaded outside a window (scripts/checks import modules that use ui.tsx), where there is no theme to read.
+    dark: typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches,
 
     receive,
 
@@ -587,6 +596,11 @@ export const useStore = create<State>((set, get) => {
       // Come back to where things were. A chat that was cut short comes first, so the offer
       // to continue is the first thing on screen; otherwise the chat that was open, when the
       // window is coming back from a reload or the team is still at work in it.
+      if (location.hash === '#open-empty') {
+        history.replaceState(null, '', location.href.split('#')[0])
+        remember()
+        return
+      }
       const last = recall()
       const cut = sortChats(b.chats.filter((c) => c.recovery))[0]
       const busy = (id: string): boolean => b.states.some((st) => st.chatId === id && st.phase !== 'idle' && st.phase !== 'error')
@@ -698,7 +712,14 @@ export const useStore = create<State>((set, get) => {
     },
 
     setDraftCwd(draftCwd) {
-      set({ draftCwd })
+      const s = get()
+      // A pick on the new-chat screen carries the message being written; anywhere else there is no message to carry.
+      set(s.chatId === null ? { draftCwd, draftCarry: { seq: (s.draftCarry?.seq || 0) + 1, from: s.draftCwd, to: draftCwd } } : { draftCwd })
+    },
+
+    openDraft(draftCwd) {
+      set({ chatId: null, view: 'chat', draftTo: null, draftLead: null, draftFolder: null, draftCwd })
+      uiBus.dispatchEvent(new Event('focus-composer'))
     },
 
     setDraftLead(draftLead) {
@@ -716,20 +737,25 @@ export const useStore = create<State>((set, get) => {
       try {
         let chatId = s.chatId
         if (!chatId) {
+          const startedIn = s.draftCwd
           const chat = await api.createChat({ cwd: s.draftCwd, folderId: s.draftFolder })
           chatId = chat.id
+          opts?.onCreated?.(chat.id)
           // Someone other than the usual lead was picked to lead this one.
           if (s.draftLead && s.draftLead === target) await api.setChatLead(chat.id, target).then((c) => Object.assign(chat, c))
           if (opts?.ultra) await api.setUltra(chat.id, true).then((c) => Object.assign(chat, c))
-          set((st) => ({
-            chatId,
-            draftFolder: null,
-            draftLead: null,
-            loaded: { ...st.loaded, [chat.id]: true },
-            focus: { ...st.focus, [chat.id]: target },
-            chats: sortChats([...st.chats.filter((c) => c.id !== chat.id), chat]),
-            tasks: { ...st.tasks, [chat.id]: [] },
-          }))
+          set((st) => {
+            // The person may have moved on while the chat was being made (another chat, another project, another
+            // view): the new chat is added where it belongs, and the screen stays where they are.
+            const still = st.chatId === null && st.view === 'chat' && st.draftCwd === startedIn
+            return {
+              ...(still ? { chatId, draftFolder: null, draftLead: null } : {}),
+              loaded: { ...st.loaded, [chat.id]: true },
+              focus: { ...st.focus, [chat.id]: target },
+              chats: sortChats([...st.chats.filter((c) => c.id !== chat.id), chat]),
+              tasks: { ...st.tasks, [chat.id]: [] },
+            }
+          })
         } else if (to && s.focus[chatId] !== to) {
           set((st) => ({ focus: { ...st.focus, [chatId as string]: to } }))
         }
@@ -739,8 +765,12 @@ export const useStore = create<State>((set, get) => {
         else if (opts?.loop) req.loop = opts.loop
         if (opts?.fromControl) req.fromControl = true
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
-        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl) await api.steer(req)
-        else await api.send(req)
+        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl) {
+          const how = await api.steer(req)
+          // Approved clips that could not join the reply under way wait for it: said, so "Steer" never misleads.
+          if (how === 'sent' && attachments?.some((a) => a.nativeVideoFor) && isBusy(get().agents[key(chatId, target)]))
+            get().toast('The native review waits for the current reply. Choose Send now on the queued message to start it at once.')
+        } else await api.send(req)
         return true
       } catch (e) {
         s.toast(errorText(e), 'error')
@@ -780,7 +810,7 @@ export const useStore = create<State>((set, get) => {
 
     async dequeue(chatId, accountId, itemId, quiet = false) {
       const item = (get().items[key(chatId, accountId)] || []).find((i) => i.id === itemId)
-      if (!item || item.kind !== 'user' || !item.queued) return null
+      if (!item || item.kind !== 'user' || !(item.queued || item.unsent)) return null
       try {
         if (!(await api.dequeue(chatId, accountId, itemId))) {
           if (!quiet) get().toast('It has already started, so it can no longer be taken back.')

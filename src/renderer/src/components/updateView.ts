@@ -16,6 +16,8 @@ export interface UpdateView {
   percent?: number | null
   /** The main choice first. */
   actions: UpdateAction[]
+  /** Help Mac users find the right file on the release page. */
+  releaseLabel?: string
   /** Whether the sidebar card shows at all (quiet states and background retries stay out of the way). */
   card: boolean
   /** The logo's own mark: a ring while busy, a dot when ready or when a manual attempt failed. */
@@ -38,6 +40,13 @@ export function updateView(u: UpdateStatus | null | undefined, opts: { later?: s
   if (!u || u.state === 'current') return quiet
   switch (u.state) {
     case 'unavailable':
+      if (u.macInstaller) {
+        const chip = u.macInstaller === 'arm64' ? 'Apple silicon' : 'Intel'
+        return {
+          ...quiet, title: 'Update Ensemble manually', actions: ['releases'], releaseLabel: 'Mac downloads',
+          detail: `For this Mac (${chip}), download the file ending in -${u.macInstaller}.dmg. Quit Ensemble, open the file and drag Ensemble into Applications. Choose Replace.`,
+        }
+      }
       return { ...quiet, title: 'Automatic updates are off in this build', detail: 'New versions are on the release page.', actions: ['releases'] }
     case 'checking':
       return { tone: 'busy', title: 'Checking for updates…', detail: '', actions: [], card: u.manual, mark: u.manual ? 'ring' : 'none', percent: u.manual ? null : undefined }

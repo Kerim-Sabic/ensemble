@@ -51,9 +51,20 @@ return ${JSON.stringify(label)} + ' | ' + card().innerText.replace(/\\s+/g, ' ')
 
 const waiting = state('waiting', `setBrave({ state: 'waiting' })`, `card().dataset.braveState === 'waiting' && /Show the folder/.test(card().innerText) && /brave:\\/\\/extensions/.test(card().innerText) && /Get a pairing code/.test(card().innerText)`)
 const code = `
-[...card().querySelectorAll('button')].find(b => /Get a pairing code/.test(b.innerText)).click();
+const getCode = [...card().querySelectorAll('button')].find(b => /Get a pairing code/.test(b.innerText));
+getCode.scrollIntoView({block:'end'});
+getCode.focus();
+getCode.click();
 for (let i = 0; i < 30 && !card().querySelector('[data-brave-code]'); i++) await sl(100);
-await show();
+await sl(300);
+const panel = card().querySelector('[data-brave-code]');
+const copy = panel?.querySelector('button');
+ok(panel && copy, 'code or Copy missing');
+for (const el of [panel, copy]) {
+  const r = el.getBoundingClientRect();
+  ok([r.top+2,r.bottom-2].every(y => el.contains(document.elementFromPoint(r.x+r.width/2, y))), 'code or Copy is clipped');
+}
+ok(document.activeElement === copy, 'keyboard focus lost when the pairing code appeared');
 fits('code');
 ok(/K7M2 QX4D/.test(card().innerText) && /Expires in \\d+:\\d\\d/.test(card().innerText), 'code: no code or countdown');
 return 'code | ' + card().querySelector('[data-brave-code]').innerText.replace(/\\s+/g, ' ');`
@@ -72,7 +83,7 @@ const unavailable = state('unavailable', `await window.ensemble.updateSettings({
 const shots = (tag) => [
   { theme: 'light', wait: 400, shot: `${tag}-1440-light.png` },
   { theme: 'dark', wait: 500, shot: `${tag}-1440-dark.png` },
-  { size: [960, 720], wait: 500, js: 'await show(); fits("960"); return "960 fits"', shot: `${tag}-960-dark.png` },
+  { size: [960, 720], wait: 500, js: tag === 'code' ? 'fits("960"); return "960 fits"' : 'await show(); fits("960"); return "960 fits"', shot: `${tag}-960-dark.png` },
   { theme: 'light', wait: 500, shot: `${tag}-960-light.png` },
   { size: [1440, 900], wait: 400, js: 'await show(); return "1440"' },
 ]
@@ -111,7 +122,9 @@ const steps = [
     S().setModal({kind:'settings'}); await sl(700); await show();return 'settings'` },
   { js: waiting, wait: 300 }, ...shots('waiting'),
   { js: state('chrome', `[...card().querySelectorAll('button')].find(b => b.textContent.trim() === 'Chrome').click()`, `card().innerText.includes('chrome://extensions') && !card().innerText.includes('brave://extensions')`), wait: 300 }, ...shots('chrome'),
-  { js: code, wait: 300 }, ...shots('code'),
+  { size: [960, 690], theme: 'dark', wait: 500 },
+  { js: code, wait: 300, shot: 'code-settings-960-dark.png' },
+  { size: [1440, 900], wait: 500 }, ...shots('code'),
   { js: state('chrome reconnect', `setBrave({ state: 'paired', browser: 'Chrome 145' })`, `card().innerText.includes('Open Chrome to connect')`) },
   { js: paired, wait: 300 }, ...shots('paired'),
   { js: connected, wait: 300 }, ...shots('connected'),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Navigation2, Paperclip, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
 import type { Attachment, WorkMode } from '@shared/types'
@@ -6,7 +6,7 @@ import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-acc
 import { VideoReviewers } from './composer/VideoReviewers'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { IMAGE_EXT } from '@shared/tools'
-import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel } from '@shared/astra'
+import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview } from '@shared/astra'
 import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
 import { LeadHint } from './composer/LeadHint'
@@ -22,61 +22,35 @@ import { openGithub } from '../github/FromGithub'
 import { openWatchEditor } from '../watches/state'
 import './composer/ultra'
 import { VoiceButton } from './composer/VoiceButton'
+import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, type Draft } from './drafts'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
 
 /** Lets other parts of the screen put text into the message box. */
 export const composerBus = new EventTarget()
-export const seedComposer = (text: string): void => void composerBus.dispatchEvent(new CustomEvent('seed', { detail: text }))
+/** Puts words (and the files that went with them) into the message box. Files come back without any review approval: that is given again for each message. */
+export const seedComposer = (text: string, attachments?: Attachment[]): void =>
+  void composerBus.dispatchEvent(new CustomEvent('seed', { detail: attachments?.length ? { text, attachments } : text }))
 
-// What you were typing in each chat survives switching away and back, and a restart, with what goes with it.
-type Draft = { text: string; attachments: Attachment[]; extras: Extras; undo: string | null }
-const DRAFTS_KEY = 'ensemble.drafts'
-/** Enough for every chat anyone is in the middle of; the oldest go first. */
-const DRAFTS_KEPT = 60
-
-function readDrafts(): Map<string, Draft> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(DRAFTS_KEY) || '{}') as Record<string, Partial<Draft>>
-    return new Map(
-      Object.entries(raw).map(([slot, d]) => [slot, { text: d.text || '', attachments: d.attachments || [], extras: { ...NO_EXTRAS, ...d.extras }, undo: null }]),
-    )
-  } catch {
-    return new Map()
-  }
-}
-const drafts = readDrafts()
-
-/** Something worth keeping: words, files, or a goal, loop or way of working that was set up. */
-const worthKeeping = (d: Draft): boolean => !!d.text.trim() || d.attachments.length > 0 || d.extras.kind !== null || d.extras.mode !== 'chat' || d.extras.ultra
-let saving: ReturnType<typeof setTimeout> | null = null
-function saveDrafts(now = false): void {
-  if (saving) clearTimeout(saving)
-  saving = null
-  const write = (): void => {
-    saving = null
-    // A Map keeps the order things were last set in, so the newest are at the end.
-    const kept = [...drafts].filter(([, d]) => worthKeeping(d)).slice(-DRAFTS_KEPT)
-    try {
-      localStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(kept.map(([slot, d]) => [slot, { text: d.text, attachments: d.attachments, extras: d.extras }]))))
-    } catch {
-      // Storage full or unavailable: drafts still last until the window closes.
-    }
-  }
-  if (now) write()
-  else saving = setTimeout(write, 400)
-}
-window.addEventListener('beforeunload', () => saveDrafts(true))
-
-/** A draft goes to the end of the order when it changes, so the ones touched last are kept. */
-function setDraft(slot: string, d: Draft): void {
-  drafts.delete(slot)
-  drafts.set(slot, d)
-  saveDrafts()
-}
+// What you were typing in each chat, and for a new chat in each project, survives switching away and back,
+// and a restart, with what goes with it (drafts.ts).
 
 /** Set once the person has seen how steering works. */
 const STEER_HINT_KEY = 'ensemble.steer.hint'
+const steerHintSeen = (): boolean => {
+  try {
+    return localStorage.getItem(STEER_HINT_KEY) === 'done'
+  } catch {
+    return false
+  }
+}
+const markSteerHintSeen = (): void => {
+  try {
+    localStorage.setItem(STEER_HINT_KEY, 'done')
+  } catch {
+    /* Storage unavailable: the hint stays put away for this window only. */
+  }
+}
 
 /** A message needs about this much to it before it is worth improving. */
 const ENHANCE_MIN = 12
@@ -116,8 +90,13 @@ export function Composer() {
   const run = useStore((s) => s.run)
   const toast = useStore((s) => s.toast)
 
-  const slot = chatId || 'new'
-  const [text, setText] = useState(() => drafts.get(slot)?.text || '')
+  // A chat keeps its own draft; a new chat keeps one per project, so words and files written for one project
+  // never wait, ready to send, in a new chat that opens on another.
+  const windows = useStore((s) => s.env.platform === 'win32')
+  const draftCwd = useStore((s) => s.draftCwd)
+  const carry = useStore((s) => s.draftCarry)
+  const slot = chatId || newSlot(draftCwd, windows)
+  const [text, setText] = useState(() => drafts.load(slot, chatId ? undefined : draftCwd)?.text || '')
   const [attachments, setAttachments] = useState<Attachment[]>(() => drafts.get(slot)?.attachments || [])
   const [extras, setExtras] = useState<Extras>(() => drafts.get(slot)?.extras || NO_EXTRAS)
   // Ultra belongs to the chat and stays on until turned off. Before the chat exists, the draft keeps it.
@@ -133,7 +112,7 @@ export function Composer() {
   // While the agent works, a message steers the work under way unless this is on: then it waits for the reply.
   const [afterReply, setAfterReply] = useState(false)
   // The one-time explanation of steering, until it has been seen and put away (or used).
-  const [steerHint, setSteerHint] = useState(() => localStorage.getItem(STEER_HINT_KEY) !== 'done')
+  const [steerHint, setSteerHint] = useState(() => !steerHintSeen())
   // Esc put away the list of commands or teammates for what is typed now.
   const [popupOff, setPopupOff] = useState<string | null>(null)
   const [at, setAt] = useState(0)
@@ -180,6 +159,15 @@ export function Composer() {
     return () => { live = false }
   }, [videoAccount, eligible, videoAccount && statuses[videoAccount]?.checkedAt])
   const offerReview = eligible && (videoState === 'ready' || videoState === 'unknown')
+  // Every clip native review can take, for one "review all" choice (10 clips need not be 10 ticks).
+  const reviewable = offerReview ? attachments.filter(a => nativeClip(a.path)).map(a => a.path) : []
+  const allApproved = reviewable.length > 0 && reviewable.every(p => approved.includes(p))
+  // The words ask for a native review: say so plainly while nothing is approved, so it is never quietly done with local tools.
+  const askedNative = hasClips && asksNativeReview(text)
+  // The model the agent's reply under way runs on. Approved clips join that reply only when it is already the review model.
+  const agentModel = useStore((s) => (s.chatId && focusId ? s.agents[agentKey(s.chatId, focusId)]?.model : undefined))
+  const reviewing = offerReview && approved.some(p => reviewable.includes(p))
+  const reviewJoins = reviewing && busy && !!reviewModel?.value && agentModel === reviewModel.value
   useEffect(() => {
     if (videoState === 'unavailable') approve([])
   }, [videoState])
@@ -199,12 +187,56 @@ export function Composer() {
     return able.find((a) => a.provider === 'claude') || able[0]
   }, [limited, target, accounts, statuses, usage])
 
-  // Swap drafts when the chat changes.
+  // Messages kept beside the box in this slot: one that did not send, or a folder's earlier draft.
+  const draftSig = useSyncExternalStore(drafts.subscribe, drafts.signature)
+  const aside = useMemo(() => (void draftSig, drafts.get(slot)?.aside || []), [draftSig, slot])
+  const putBack = (i: number): void => {
+    const one = drafts.takeAside(slot, i)
+    if (!one) return
+    // Whatever is in the box now is set aside in its place: putting back never drops or joins anything.
+    if (hasBox({ text, attachments, extras })) drafts.setAside(slot, { text, attachments, extras, why: 'earlier' })
+    setText(one.text)
+    setAttachments(one.attachments)
+    setExtras(one.extras)
+    setUndo(null)
+    focusEnd()
+  }
+
+  /**
+   * A slot whose box is empty and that holds a message that did not send: the newest such message goes back into
+   * the box it was written in (with its own files and options), and the person is told. It is never sent by itself,
+   * and never lands on words typed since.
+   */
+  const backInBox = useCallback(
+    (at: string, d: Draft | undefined): Draft | undefined => {
+      if (!d || hasBox(d) || !d.aside?.length) return d
+      let i = -1
+      for (let j = d.aside.length - 1; j >= 0 && i < 0; j--) if (d.aside[j].why === 'failed') i = j
+      if (i < 0) return d
+      const one = drafts.takeAside(at, i)
+      if (!one) return d
+      drafts.set(at, { ...d, text: one.text, attachments: one.attachments, extras: one.extras, undo: null, aside: drafts.get(at)?.aside || [] })
+      toast('A message you wrote here did not send. It is back in the box, unsent.', 'warn')
+      return drafts.get(at)
+    },
+    [toast],
+  )
+
+  // Swap drafts when the chat changes, or the project of a new chat. A folder picked for the message being
+  // written takes the message along; a new chat opened on another project shows that project's own draft.
   const prevSlot = useRef(slot)
+  const carried = useRef(carry?.seq ?? 0)
+  // In the first drawing after a swap the box still holds the old draft: it must not be saved under the new slot.
+  const swapping = prevSlot.current !== slot
   useEffect(() => {
     if (prevSlot.current === slot) return
+    const from = prevSlot.current
     prevSlot.current = slot
-    const d = drafts.get(slot)
+    const action = onSlotChange(from, slot, carry, carried.current, windows)
+    carried.current = carry?.seq ?? 0
+    if (action === 'carry' && drafts.carry(from, slot, carry!.to) === 'kept-both')
+      toast('Your message moved to this folder. The draft it already had is kept just above the box: put it back whenever you like.')
+    const d = backInBox(slot, drafts.load(slot, isNewSlot(slot) ? draftCwd : undefined))
     setText(d?.text || '')
     setAttachments(d?.attachments || [])
     setExtras(d?.extras || NO_EXTRAS)
@@ -212,12 +244,25 @@ export function Composer() {
     setRecalled(false)
     setPopupOff(null)
     ref.current?.focus()
-  }, [slot])
+  }, [slot, carry, windows, toast, draftCwd, backInBox])
+  // Opened on a slot whose box is empty and that holds a message that did not send: it comes back into the box.
   useEffect(() => {
+    if (hasBox({ text, attachments, extras })) return
+    const d = backInBox(slot, drafts.get(slot))
+    if (!d || !hasBox(d)) return
+    setText(d.text)
+    setAttachments(d.attachments)
+    setExtras(d.extras)
+    // Once, when the box first shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    if (swapping) return
     const was = drafts.get(slot)
     if (was && was.text === text && was.attachments === attachments && was.extras === extras && was.undo === undo) return
-    setDraft(slot, { text, attachments, extras, undo })
-  }, [slot, text, attachments, extras, undo])
+    if (!was && !text && !attachments.length && extras === NO_EXTRAS && !undo) return
+    drafts.set(slot, { text, attachments, extras, undo, ...(isNewSlot(slot) ? { cwd: draftCwd } : {}) })
+  }, [slot, text, attachments, extras, undo, swapping, draftCwd])
 
   const focusEnd = useCallback((): void => {
     requestAnimationFrame(() => {
@@ -230,7 +275,10 @@ export function Composer() {
 
   useEffect(() => {
     const onSeed = (e: Event): void => {
-      const seed = (e as CustomEvent<string>).detail
+      const detail = (e as CustomEvent<string | { text: string; attachments: Attachment[] }>).detail
+      const seed = typeof detail === 'string' ? detail : detail.text
+      // A message taken back from the queue brings its files; a native review is approved again before it goes.
+      if (typeof detail !== 'string') setAttachments(detail.attachments.map(({ name, path, kind }) => ({ name, path, kind })))
       // A bare "/goal ", "/loop 15m " or "/plan " from a starter turns the switch on instead,
       // so the options are there to see and the message is written in plain words.
       const bare = /^\/(goal|loop|plan|quick|direct|thorough|council|research)(?:\s+(\S+))?\s*$/i.exec(seed)
@@ -330,8 +378,10 @@ export function Composer() {
     setAttachments([])
     setExtras(NO_EXTRAS)
     setUndo(null)
-    drafts.delete(slot)
-    saveDrafts()
+    // Messages set aside in this slot stay; only what was in the box went.
+    drafts.clearBox(slot)
+    const sentFrom = slot
+    let created: string | null = null
     setRecalled(false)
     if (!chatId && extras.ultra) opts.ultra = true
     // The agent is at work: plain words reach the work under way, unless they were asked to wait.
@@ -339,22 +389,36 @@ export function Composer() {
       opts.steer = true
       if (steerHint) {
         setSteerHint(false)
-        localStorage.setItem(STEER_HINT_KEY, 'done')
+        markSteerHintSeen()
       }
     }
     setAfterReply(false)
     const outgoing = sent.attachments.map(({ name, path, kind }) => offerReview && approved.includes(path) && nativeClip(path)
       ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value } : { name, path, kind })
-    // A review runs in a fresh turn on the chosen model, never in a different model's live turn.
-    if (outgoing.some(a => a.nativeVideoFor)) delete opts.steer
-    const ok = await send(body, outgoing, to, opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : undefined)
+    // A review joins the reply under way only when that reply already runs on the review model; otherwise it
+    // starts fresh on that model after it (the queued message then offers Send now).
+    if (outgoing.some(a => a.nativeVideoFor) && !reviewJoins) delete opts.steer
+    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), onCreated: (id) => (created = id) })
     if (!ok) {
-      setText(sent.text)
-      setAttachments(sent.attachments)
-      setExtras(sent.extras)
-      setUndo(sent.undo)
+      // It goes back where it was written (or to the chat made for it): into the box only if the person is still
+      // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
+      const target = failedTarget(sentFrom, created)
+      // Navigation to Mission control unmounts this composer. Its last slot still has a name,
+      // but updating local React state there would lose the message.
+      const showing = ref.current ? slotRef.current : null
+      const box = showing ? drafts.get(showing) : undefined
+      if (restoreMode(target, showing, hasBox(box)) === 'box') {
+        setText(sent.text)
+        setAttachments(sent.attachments)
+        setExtras(sent.extras)
+        setUndo(sent.undo)
+      } else {
+        // Keep the folder from the send, including for the link in Continue working.
+        drafts.setAside(target, { text: sent.text, attachments: sent.attachments, extras: sent.extras, why: 'failed' }, isNewSlot(target) ? draftCwd : undefined)
+        if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
+      }
     }
-  }, [text, attachments, extras, undo, team, send, slot, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, videoAccount, reviewModel?.value])
+  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, videoAccount, reviewModel?.value, reviewJoins, toast])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -403,7 +467,7 @@ export function Composer() {
       } else {
         // The chat was switched while it worked: the result waits in that chat's draft.
         const d = drafts.get(from)
-        if (d && d.text === original) setDraft(from, { ...d, text: better, undo: original })
+        if (d && d.text === original) drafts.set(from, { ...d, text: better, undo: original })
       }
     } catch (e) {
       const why = errorText(e)
@@ -602,8 +666,13 @@ export function Composer() {
   ) : null
 
   const crazy = !kind && !command && extras.mode === 'gocrazy' && gocrazyAllowed(ultra)
-  const steering = steerable && !afterReply && canSend
-  const sendLabel = kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy' : steering ? 'Steer: reaches the work under way now' : busy ? 'Send when the current reply ends' : highEffort ? 'Send in Max' : 'Send'
+  // Approved clips that cannot join the reply under way wait for it, and the button says so rather than "Steer".
+  const reviewWaits = reviewing && busy && !reviewJoins
+  const steering = steerable && !afterReply && canSend && !reviewWaits
+  const sendLabel = kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy'
+    : steering ? (reviewJoins ? 'Steer: adds the approved clips to the review under way now' : 'Steer: reaches the work under way now')
+    : reviewWaits ? `Queue: the native review on ${reviewModel?.label || 'the review model'} starts when the current reply ends`
+    : busy ? 'Send when the current reply ends' : highEffort ? 'Send in Max' : 'Send'
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
 
   return (
@@ -631,6 +700,25 @@ export function Composer() {
           )}
         </div>
       )}
+      {aside.length > 0 && (
+        <div data-aside className="mb-2 animate-rise rounded-[14px] bg-surface py-1.5 pr-1.5 pl-3.5 text-[12.5px] shadow-card">
+          {aside.map((a, i) => (
+            <div key={`${a.at}-${i}`} className="flex min-w-0 items-center gap-2.5 py-0.5">
+              {a.why === 'failed' ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warn" strokeWidth={2} /> : <FileText aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />}
+              <span className="min-w-0 flex-1 truncate text-ink-2">
+                <span className="font-medium text-ink">{a.why === 'failed' ? 'Did not send:' : 'Kept aside:'}</span> {draftLine({ ...a, aside: undefined }, 70)}
+                {a.attachments.length > 0 && <span className="text-ink-3"> · {a.attachments.length} {a.attachments.length === 1 ? 'file' : 'files'}</span>}
+              </span>
+              <button type="button" onClick={() => putBack(i)} className="h-7 shrink-0 rounded-[8px] px-2.5 font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink">
+                {hasBox({ text, attachments, extras }) ? 'Swap with the box' : 'Put it back'}
+              </button>
+              <button type="button" aria-label="Discard this message" onClick={() => void drafts.takeAside(slot, i)} className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-4 transition-colors hover:bg-hover hover:text-ink">
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {steerHint && steerable && canSend && (
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface py-2 pr-2 pl-3.5 text-[12.5px] shadow-card">
           <Navigation2 className="size-3.5 shrink-0 rotate-90 text-ink-2" strokeWidth={2} />
@@ -641,7 +729,7 @@ export function Composer() {
             type="button"
             onClick={() => {
               setSteerHint(false)
-              localStorage.setItem(STEER_HINT_KEY, 'done')
+              markSteerHintSeen()
               ref.current?.focus()
             }}
             className="h-7 shrink-0 rounded-[8px] px-2.5 font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
@@ -736,7 +824,25 @@ export function Composer() {
             : <>{videoState === 'checking' ? 'Checking video access… ' : videoState === 'unknown' ? 'Video access unconfirmed. ' : ''}
               {approved.length ? 'OpenAI may receive video and audio. The agent is instructed to upload only the selected clips.' : 'Native review is off. Selecting a clip allows review by OpenAI for this message.'}</>}
           </p>
+          {reviewable.length > 1 && (
+            <button type="button" aria-pressed={allApproved} className="shrink-0 font-medium text-link hover:underline"
+              onClick={() => approve(allApproved ? [] : reviewable)}>
+              {allApproved ? 'Clear approvals' : `Review all ${reviewable.length} clips natively`}
+            </button>
+          )}
           {canChoose && <button type="button" className="shrink-0 font-medium text-link hover:underline" onClick={() => setShowReviewers(true)}>Choose reviewer</button>}
+          {askedNative && !reviewing && (
+            <p role="alert" className="basis-full text-warn">
+              {offerReview
+                ? `You asked for a native review, and no clip is approved yet. ${reviewable.length > 1 ? `Choose “Review all ${reviewable.length} clips natively”` : 'Tick Native review'} to let OpenAI receive them for this message only; sent as it is, the agent inspects them locally.`
+                : 'You asked for a native review, which is not available here (see above). Sent as it is, the agent inspects the clips locally and says so.'}
+            </p>
+          )}
+          {reviewWaits && (
+            <p role="status" className="basis-full text-ink-3">
+              The reply under way runs on another model, so this review starts after it. To start it at once, send it and choose Send now on the queued message.
+            </p>
+          )}
         </div>}
         <div className="relative">
           <textarea
@@ -881,7 +987,7 @@ export function Composer() {
 
           {/* The model pill gives way first (down to its icon and a few letters), then this. */}
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>
-          {busy && canSend && !status && steerable && (
+          {busy && canSend && !status && steerable && !reviewWaits && (
             <Tip label={afterReply ? 'Sends when the reply ends. Click to steer the work under way instead' : 'Reaches the work under way at its next step. Click to wait for the reply instead'} kbd={afterReply ? undefined : 'Alt+Enter waits'} side="top">
               <button
                 type="button"
@@ -897,8 +1003,8 @@ export function Composer() {
               </button>
             </Tip>
           )}
-          {busy && canSend && !status && !steerable && (
-            <Tip label="Sends when the current reply ends" side="top">
+          {busy && canSend && !status && (!steerable || reviewWaits) && (
+            <Tip label={reviewWaits ? 'The review starts on its own model when the current reply ends. Send now on the queued message starts it at once' : 'Sends when the current reply ends'} side="top">
               <span className="ml-1.5 flex shrink-0 items-center gap-1 text-[11.5px] text-ink-4">
                 <CornerDownLeft className="size-3" /> queues
               </span>

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { Codex, type CodexOptions, type Input, type Thread, type ThreadItem, type ThreadOptions } from '@openai/codex-sdk'
 import type { PermissionLevel } from '@shared/types'
-import { videoReceipt } from '@shared/astra'
+import { rateLimited, VIDEO_BOUNDS, videoBudget, videoFailure, videoReceipt, videoToolInput, videoToolKind, type VideoToolKind } from '@shared/astra'
 import { isLimitText } from '@shared/limits'
 import { IMAGE_EXT } from '@shared/tools'
 import { cleanEnv, clip, uid } from '../util'
@@ -142,6 +142,11 @@ function prettyCommand(cmd: string): string {
   return inner.replace(/\\"/g, '"')
 }
 
+/** The SDK's event stream one step at a time, so a wait on it can be raced and given up (a scripted stream may be a plain list). */
+function stepsOf<T>(events: AsyncIterable<T> | Iterable<T>): AsyncIterator<T> | Iterator<T> {
+  return Symbol.asyncIterator in events ? (events as AsyncIterable<T>)[Symbol.asyncIterator]() : (events as Iterable<T>)[Symbol.iterator]()
+}
+
 export class CodexRuntime implements AgentRuntime {
   private nativeVideo = false
   private thread: Thread
@@ -156,6 +161,16 @@ export class CodexRuntime implements AgentRuntime {
   private steerQueue: TurnInput[] = []
   /** The run under way was stopped to take in steered words, not by the person. */
   private steering = false
+  /**
+   * Ends the wait on a run that was asked to stop and did not (stopRun). Without it a run whose SDK
+   * ignores the abort leaves the agent "working" for good, and steered words never arrive.
+   */
+  private release: (() => void) | null = null
+  private graceTimer: ReturnType<typeof setTimeout> | undefined
+  /** Native video was switched off for the rest of this turn, and why (watchVideo). */
+  private videoCut: string | null = null
+  /** How long a run that was asked to stop gets to do so before the app moves on without it. Never applies to a run nobody asked to stop. */
+  static abortGraceMs = 15_000
   private briefed: boolean
   private level: PermissionLevel
   private threadId: string | null
@@ -196,10 +211,63 @@ export class CodexRuntime implements AgentRuntime {
     void this.run(input)
   }
 
+  /**
+   * Asks the run under way to stop, and gives it a bounded time to do so. Slow thinking or a long
+   * silence never comes here: only an explicit stop, steer or video cut does.
+   */
+  private stopRun(): void {
+    try {
+      this.abort?.abort()
+    } catch {
+      /* nothing left to stop */
+    }
+    if (this.graceTimer || !this.release) return
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = undefined
+      this.release?.()
+    }, CodexRuntime.abortGraceMs)
+  }
+
+  /** Native video goes off for the rest of the turn; the agent is told why and answers from what it has. */
+  private cutVideo(why: string): void {
+    if (this.videoCut || !this.nativeVideo) return
+    this.videoCut = why
+    this.emit({ type: 'notice', level: 'info', text: `Native video review paused for the rest of this reply: ${why}. The agent was asked to answer from what it has already seen.` })
+    if (this.abort && !this.steering && !this.interrupted) {
+      this.steering = true
+      this.stopRun()
+    }
+  }
+
   private async run(first: TurnInput): Promise<void> {
     const started = Date.now()
     this.interrupted = false
     this.steering = false
+    this.videoCut = null
+    let cutTold = false
+    // Native video calls this turn: clips described, windows asked for, rate limits in a row.
+    let clips = 0
+    let views = 0
+    let limitsInRow = 0
+    const windows = new Map<string, number>()
+    const watchVideo = (kind: VideoToolKind, args: Record<string, unknown> | undefined, failed: boolean, message?: string): void => {
+      if (kind === 'metadata') {
+        if (!failed) clips++
+        return
+      }
+      views++
+      limitsInRow = failed && rateLimited(message) ? limitsInRow + 1 : 0
+      // Kept in memory as a fingerprint only: the reference and cursor never leave this function.
+      const key = createHash('sha1').update(JSON.stringify([args?.source_ref, args?.start, args?.end, args?.fps, args?.modalities, args?.cursor])).digest('hex')
+      const seen = (windows.get(key) || 0) + 1
+      windows.set(key, seen)
+      const budget = videoBudget(clips)
+      const why = limitsInRow >= VIDEO_BOUNDS.limitsInRow ? `OpenAI rate-limited ${limitsInRow} video calls in a row`
+        : seen >= VIDEO_BOUNDS.repeats ? `the same video window was requested ${seen} times`
+        : views >= budget ? `this reply reached its limit of ${budget} video calls`
+        : null
+      if (why) this.cutVideo(why)
+    }
     this.abort = new AbortController()
     let input: TurnInput = first
     const ids = new Map<string, string>()
@@ -237,10 +305,11 @@ export class CodexRuntime implements AgentRuntime {
             this.emit({ type: 'tool-start', id, name, input: inp })
           }
         }
-        const finish = (output: string, isError: boolean): void => {
-          if (!open.has(id)) return
+        const finish = (output: string, isError: boolean): boolean => {
+          if (!open.has(id)) return false
           open.delete(id)
           this.emit({ type: 'tool-end', id, output: clip(output, 16000), isError })
+          return true
         }
         switch (item.type) {
           case 'agent_message':
@@ -268,17 +337,22 @@ export class CodexRuntime implements AgentRuntime {
             return
           }
           case 'mcp_tool_call': {
-            const video = /(?:^|__)video_understanding_video_view$/.test(item.tool) || (item.tool === 'video_view' && /video/.test(item.server))
-            const metadata = /(?:^|__)video_understanding_get_metadata$/.test(item.tool) || (item.tool === 'get_metadata' && /video/.test(item.server))
+            // Native Video Understanding arrives as "video_understanding.video_view" (a dot) or with an underscore.
+            // One name for both, and nothing of its reference, cursor, folders or returned bytes is passed on.
+            const kind = videoToolKind(item.tool, item.server)
             const args = item.arguments as Record<string, unknown> | undefined
-            begin(`mcp__${item.server}__${item.tool}`, video ? { start: args?.start, end: args?.end, fps: args?.fps, modalities: args?.modalities }
-              : metadata ? { path: typeof args?.path === 'string' ? path.basename(args.path) : '' } : item.arguments)
+            if (kind) {
+              begin(`mcp__${item.server}__video_understanding_${kind === 'view' ? 'video_view' : 'get_metadata'}`, videoToolInput(kind, args))
+              if (phase !== 'completed') return
+              const failed = item.status === 'failed' || !!item.error
+              const out = failed ? videoFailure(item.error?.message) : kind === 'metadata' ? 'Requested video details.' : videoReceipt(item.result?.content || [])
+              if (finish(out, failed)) watchVideo(kind, args, failed, item.error?.message)
+              return
+            }
+            begin(`mcp__${item.server}__${item.tool}`, item.arguments)
             if (phase === 'completed') {
-              const out = (video || metadata) && (item.error || item.status === 'failed') ? 'Video review failed.'
-                : metadata ? 'Requested video details.'
-                : item.error
+              const out = item.error
                 ? item.error.message
-                : video ? videoReceipt(item.result?.content || [])
                 : (item.result?.content || []).map((c) => ('text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
               finish(out, item.status === 'failed')
             }
@@ -299,6 +373,11 @@ export class CodexRuntime implements AgentRuntime {
         }
       }
 
+      // Resolves only if this run was asked to stop and did not within the grace (stopRun).
+      const gone = new Promise<null>((resolve) => {
+        this.release = () => resolve(null)
+      })
+      let abandoned = false
       try {
         const allowed = allowNativeVideo(this.o, input)
         if (allowed !== this.nativeVideo) {
@@ -306,8 +385,23 @@ export class CodexRuntime implements AgentRuntime {
           this.thread = this.makeThread(allowed)
           this.nativeVideo = allowed
         }
-        const { events } = await this.thread.runStreamed(payload, { signal: this.abort.signal })
-        for await (const ev of events) {
+        const run = await Promise.race([this.thread.runStreamed(payload, { signal: this.abort.signal }), gone])
+        const events = run ? stepsOf(run.events) : null
+        if (!events) abandoned = true
+        let drained = false
+        while (events) {
+          const next = await Promise.race([events.next(), gone])
+          if (!next) {
+            // Left behind, not awaited: whatever it still says is never read.
+            abandoned = true
+            void Promise.resolve().then(() => events.return?.(undefined)).catch(() => {})
+            break
+          }
+          if (next.done) {
+            drained = true
+            break
+          }
+          const ev = next.value
           if (ev.type === 'thread.started') {
             this.threadId = ev.thread_id
             this.emit({ type: 'session', sessionId: ev.thread_id, model: this.o.model || this.o.defaultModel || undefined })
@@ -333,9 +427,14 @@ export class CodexRuntime implements AgentRuntime {
             break
           }
         }
+        // Leaving the stream early lets the SDK clean up its process, as a for-await break would (not awaited: it may be the stuck part).
+        if (events && !drained && !abandoned) void Promise.resolve().then(() => events.return?.(undefined)).catch(() => {})
       } catch (e) {
         if (!this.interrupted && !this.steering) error = (e as Error).message
       } finally {
+        clearTimeout(this.graceTimer)
+        this.graceTimer = undefined
+        this.release = null
         try {
           this.abort?.abort()
         } catch {
@@ -344,18 +443,31 @@ export class CodexRuntime implements AgentRuntime {
         this.abort = null
       }
       if (this.disposed) return
-      // Stopped to take in what the person just said: the same conversation carries on at once.
+      if (abandoned) {
+        // The SDK did not let go when asked. A fresh client carries the conversation on; the old one is not listened to again.
+        this.thread = this.makeThread(this.nativeVideo)
+        if (!this.interrupted) this.emit({ type: 'notice', level: 'warn', text: `The run did not stop within ${Math.round(CodexRuntime.abortGraceMs / 1000)} seconds of being asked, so the app carried on without waiting for it.` })
+      }
+      // Stopped to take in what the person just said, or to put native video away: the same conversation carries on at once.
       const more = this.steerQueue.splice(0)
-      if (!more.length || this.interrupted || (error && !this.steering)) break
-      for (const id of open) this.emit({ type: 'tool-end', id, output: 'Stopped here to read your new message.', isError: false })
+      const cutNow = !!this.videoCut && !cutTold && !(ended && !error)
+      if ((!more.length && !cutNow) || this.interrupted || (error && !this.steering)) break
+      for (const id of open) this.emit({ type: 'tool-end', id, output: more.length ? 'Stopped here to read your new message.' : 'Stopped here: native video review was paused.', isError: false })
       open.clear()
       error = undefined
       ended = false
       this.steering = false
       this.abort = new AbortController()
+      // The approval this turn started with stays for its own work when the person adds words; a cut ends it for the turn.
+      const keep = allowNativeVideo(this.o, input) || more.some(m => allowNativeVideo(this.o, m))
+      const said = more.length ? [`${more.map((m) => m.text).join('\n\n')}\n\n(The person sent this while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`] : []
+      if (this.videoCut && !cutTold) {
+        cutTold = true
+        said.push(`(Ensemble: native video review is off for the rest of this reply because ${this.videoCut}. Do not call video_view or get_metadata again now. Answer from the frames and sound you already received, and list the clips and times you did not inspect so the person can ask again later.)`)
+      }
       input = {
-        nativeVideoFor: more.every(m => allowNativeVideo(this.o, m)) ? this.o.account.id : undefined,
-        text: `${more.map((m) => m.text).join('\n\n')}\n\n(The person sent this while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`,
+        nativeVideoFor: keep && !this.videoCut ? this.o.account.id : undefined,
+        text: said.join('\n\n'),
         images: more.flatMap((m) => m.images || []),
         origin: { kind: 'human' },
       }
@@ -404,7 +516,7 @@ export class CodexRuntime implements AgentRuntime {
     // short; files already written stay written) and carry on with the new words.
     if (!this.steering) {
       this.steering = true
-      this.abort.abort()
+      this.stopRun()
     }
     return true
   }
@@ -414,7 +526,7 @@ export class CodexRuntime implements AgentRuntime {
     this.interrupted = true
     // What was steered in and not yet read goes with the stopped work.
     this.steerQueue = []
-    this.abort.abort()
+    this.stopRun()
   }
 
   async setPermission(level: PermissionLevel): Promise<void> {
@@ -433,6 +545,10 @@ export class CodexRuntime implements AgentRuntime {
     } catch {
       /* nothing running */
     }
+    // A run still waiting on an SDK that ignored its abort is let go at once.
+    clearTimeout(this.graceTimer)
+    this.graceTimer = undefined
+    this.release?.()
   }
 }
 

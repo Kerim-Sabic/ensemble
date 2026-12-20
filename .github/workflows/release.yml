@@ -104,6 +104,14 @@ jobs:
             unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
           fi
           pnpm exec electron-builder "${args[@]}"
+      - name: Check Windows setup against this installer and exercise repair and restart
+        shell: pwsh
+        run: |
+          node scripts/check-windows-payload.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-windows-room.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-windows-restart.mjs
       # The packed app checks its own Cortex and Operator parts (src/main/selftest.ts): it indexes and
       # searches a sample vault by words and by meaning, starts the Operator engine, checks its health and
       # stops it. A build that fails here is never published.
@@ -163,6 +171,14 @@ jobs:
           pnpm exec electron-vite build
           pnpm exec electron-builder --mac "--$ARCH" --publish never
           mv dist/latest-mac.yml "dist/latest-mac-$ARCH.yml"
+      - name: Open the packaged Mac workspace and verify recovery
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          ditto -x -k dist/Ensemble-*-"$ARCH"-mac.zip "$dir"
+          node scripts/visual/window-smoke.mjs "$dir/Ensemble.app/Contents/MacOS/Ensemble"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-${{ matrix.arch }}

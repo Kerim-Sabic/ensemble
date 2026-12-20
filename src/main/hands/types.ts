@@ -1,5 +1,6 @@
 import type { BraveStatus, BraveTabInfo } from '@shared/types'
 import type { AccentKey, ScreenInput } from '@shared/types'
+import type { WatchAsk, Watched, YouTubeLink } from '@shared/youtube'
 
 // The contracts between the hub and the things that actually touch a browser or
 // the computer. They are kept free of Electron so the hub can be driven from a
@@ -132,6 +133,21 @@ export interface HandsDrivers {
   control?: ControlUi
   /** The person's own browser through the Ensemble extension (src/main/hands/brave). */
   brave?: BraveDriver
+  /** Watches a YouTube video in a separate signed-out browser (src/main/hands/video.ts). */
+  video?: VideoDriver
+}
+
+export interface VideoWatchRequest {
+  link: YouTubeLink
+  ask: WatchAsk
+  captions: boolean
+  /** Tests only: a local page standing in for YouTube's, served on this computer. */
+  page?: string
+}
+
+/** Rejects with a WatchError (src/shared/youtube.ts) when the video cannot be watched. */
+export interface VideoDriver {
+  watch(req: VideoWatchRequest): Promise<Watched & { sheet?: string }>
 }
 
 /**

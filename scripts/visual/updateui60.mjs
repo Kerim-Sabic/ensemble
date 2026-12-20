@@ -36,7 +36,24 @@ function steps(w, h) {
   shot('05-space', "await window.__set({ state: 'failed', reason: 'space' }); const text = window.__say(); if (!text.includes('Not enough disk space') || text.includes('Trying again in')) throw Error(text); return text")
   shot('06-settings', "await window.__set({ state: 'downloading', version: '6.1.0', percent: 67 }); window.__S().setModal({ kind: 'settings' }); await window.__sl(900); const row = [...document.querySelectorAll('[role=dialog] *')].find(x => x.textContent.trim() === 'Software updates'); if (row) row.scrollIntoView({ block: 'center' }); await window.__sl(500); return 'settings row: ' + (row ? row.closest('div').parentElement.innerText.replace(/\\s+/g, ' ').slice(0, 140) : 'none')")
   shot('07-settings-ready', "await window.__set({ state: 'ready', version: '6.1.0' }); await window.__sl(300); const row = [...document.querySelectorAll('[role=dialog] *')].find(x => x.textContent.trim() === 'Software updates'); return 'settings ready: ' + (row ? row.closest('div').parentElement.innerText.replace(/\\s+/g, ' ').slice(0, 160) : 'none')")
-  S.push({ js: "window.__S().setModal(null); await window.__set({ state: 'current' }); return 'quiet: ' + window.__say()", wait: 300 })
+  const arch = w === 960 ? 'arm64' : 'x64'
+  shot('08-mac-' + arch, `window.__desktopEnv = window.__S().env
+    const dialog = document.querySelector('[role=dialog]')
+    if (window.__desktopEnv.platform === 'win32' && !dialog.innerText.includes('sign in to Windows')) throw Error('Windows login label missing')
+    window.__ensemble.setState({env: {...window.__desktopEnv, platform:'darwin', canControl:false}})
+    await window.__set({ state: 'unavailable', macInstaller: '${arch}' })
+    const row = [...document.querySelectorAll('[role=dialog] .srow')].find(x => x.innerText.includes('Software updates'))
+    if (!row || !row.innerText.includes('-${arch}.dmg') || !row.innerText.includes('Mac downloads') ||
+        row.scrollWidth > row.clientWidth + 1 || /Restart now|Check for updates/.test(row.innerText)) throw Error('Mac update instructions missing or clipped')
+    if (!dialog.innerText.includes('log in to my Mac') || !dialog.innerText.includes('Option + Shift + Space') ||
+        !dialog.innerText.includes('menu bar') || /sign in to Windows|system tray/.test(dialog.innerText)) throw Error('Windows settings on Mac')
+    row.scrollIntoView({block:'center'})
+    return row.innerText`)
+  S.push({ js: `window.__S().setModal({kind:'shortcuts'}); await window.__sl(450)
+    const keys = document.querySelector('[role=dialog]').innerText
+    if (!keys.includes('⌘') || !keys.includes('⌥') || /Ctrl|Alt|who has the mouse/.test(keys)) throw Error('Wrong shortcuts on Mac')
+    window.__S().setModal(null); window.__ensemble.setState({env:window.__desktopEnv})
+    await window.__set({ state: 'current' }); return 'quiet: ' + window.__say()`, wait: 300 })
   return S
 }
 

@@ -15,7 +15,7 @@ Some older screenshots show Max mode under its previous name, Ultra.
 
 **An answer you can check.** In the demo, the lead explains which version won and what the team verified.
 
-**Mission control** shows all your active chats, the agents working in each, and the remaining allowance for each account.
+**Mission control** shows what waits for you first, then all your active chats, the agents working in each, and the remaining allowance for each account.
 
 <p align="center">
   <img width="49%" src="screenshots/voices.png" alt="Choosing between voice samples inside a question" />
@@ -60,7 +60,11 @@ The macOS build is available for Apple silicon and Intel. It has less testing th
 2. Open the disk image and drag Ensemble into Applications. The build is ad-hoc signed and lacks Apple notarization. macOS may ask you to approve it.
 3. Sign in and ask, as above. The shortcut is <kbd>Option</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> and Max is <kbd>Option</kbd>+<kbd>U</kbd>.
 
-Computer control is available only on Windows. On a Mac, download each update manually from the releases page.
+Computer control is available only on Windows. On a Mac, open **Settings → On this computer → Software updates**. **Mac downloads** opens the latest release. Choose the file ending shown for your Mac, quit Ensemble with **Command+Q**, open the disk image and drag Ensemble into Applications. Choose **Replace**, then reopen Ensemble. In older versions, use **Release notes** to reach the same page.
+
+If the window stays grey, try **Reload window**. If a conversation keeps crashing the view, choose **Open without restoring a chat**. Your conversations stay in the sidebar.
+
+If even the controls are missing, quit Ensemble with **Command+Q**. From Terminal, run `open -a Ensemble --args --disable-gpu` to try software graphics for one launch. If the window still stays blank, include your macOS version, Mac chip and any recent `window` or `child` errors from `~/Library/Application Support/Ensemble/data/ensemble.log` in your report. Remove personal information before sharing.
 
 ## Ways to work
 
@@ -83,6 +87,8 @@ Computer control is available only on Windows. On a Mac, download each update ma
 **Plan first** shows the proposed work and assignments for approval before the team carries them out.
 
 **Steer while it works.** You don't have to wait for a reply to change course. A message you send while an agent is working reaches that work at its next step, and the agent carries on with it in mind. To wait for the reply instead, press <kbd>Alt</kbd>+<kbd>Enter</kbd>.
+
+**A message that is waiting.** Under a queued message, **Send now** puts it into the work under way, with its files. If that work cannot take it, Ensemble asks first. This happens when the work runs another model, or when the agent cannot read messages mid-reply. Then **Stop the reply and send** stops that work and starts your message at once. Files already written are kept. If you stop an agent while a message waits, the message is marked **Not sent**. It is never sent again on its own: choose **Send now**, **Edit** (its files come back too) or **Remove**.
 
 Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
 
@@ -178,6 +184,20 @@ In a chat with a ChatGPT lead, open the model menu beside the message box. The *
 | A team can help | Choose **Max** in the work mode menu. Use **Alt+U** to pin it on Windows. |
 
 The first two choices apply to that account across chats and can consume more allowance. A choice can stay saved when you select another model. If you see *default effort* on the pill, the current model does not offer that choice. The reply footer shows the effort requested. Check the output and evidence before relying on an answer.
+
+### Reviewing clips with Astra
+
+Attach MP4 or WebM clips and pick a ChatGPT model with video support, such as GPT-6.3-Astra. With several clips, **Review all N clips natively** approves every clip in one click. You can also tick **Native review** on each clip. The approval covers this one message on this account. Until you approve, nothing is uploaded and the agent inspects the clips with local tools. If your message asks for a native review and no clip is approved, the message box says so before you send. If an approval no longer holds when the message goes, the chat says why. This happens when the message went to another account, when the account ran out of allowance or signed out, or when the model is no longer offered.
+
+Clips approved while Astra is already reviewing on the same model reach that review at once. Otherwise the review starts after the current reply, and **Send now** on the queued message starts it right away. Ensemble limits a review to a sparse overview and a few close looks per clip. It stops calling for video if OpenAI rate-limits twice in a row, or if the same stretch is asked for three times. The agent then answers from what it saw and names what it did not inspect.
+
+### Watching a YouTube video
+
+Paste a YouTube link into a message and ask for the video to be watched, reviewed or described. Watch links, Shorts, `youtu.be` links and live links all work, and a link's own timestamp (`?t=43`) is where the agent looks first. Any agent can do this, Astra included: it calls the **watch_video** tool.
+
+- **What it does.** The public video plays in a separate, hidden, muted browser that is signed out, keeps nothing afterwards and can only reach YouTube. The agent gets real frames at exact moments (an overview first, then closer looks around what matters) and the captions YouTube's player loads for those moments. The chat shows the frames side by side, each with its time.
+- **What it does not do.** Sound is not heard: only captions, when YouTube provides them, and YouTube sometimes withholds them from a signed-out player. Nothing is downloaded, no sign-in or cookie choice is made, and no button on the page is pressed. Private, age-restricted, sign-in-only, copy-protected or region-blocked videos cannot be watched: the agent says so and does not describe footage it did not see.
+- **Keeping it local.** Say *offline*, *local only* or *don't use the internet* and the link is not opened. A run nobody is watching (a watch) does not get the tool. To have a clip reviewed by OpenAI's own video understanding, with sound, attach the file instead (MP4 or WebM).
 
 ### Run details
 
@@ -342,6 +362,18 @@ Review the flagged moments yourself. A static shot or silence can be intentional
 
 - **Long chats.** Ensemble draws visible messages and can collapse tool details. The activity bar stays available when you scroll back.
 - **A goal is checked when the whole team's work is in,** and waiting for the team no longer uses up rounds. A task nobody is working on is closed and reported after two minutes, and changing the lead no longer pauses a goal.
+
+## Pick up where you left off
+
+**Waiting for you** on the new-chat screen brings together decisions, interrupted work and unread replies across projects. Click a row to review it. You decide whether to approve a request, resume work or send a reply. **See all in Mission control** opens the full list on **Now** and preserves your usual tab. Press **Alt+J** to move through the list.
+
+**Find a chat.** Once you have four chats, you can search Mission control by chat name, project path, sidebar folder or the last message preview. Chats that need you appear first. Press **Esc** to clear the search.
+
+**Resume a draft.** Each chat has its own draft. Before you start a chat, the draft belongs to the project folder. **Continue working** lets you return to recent drafts from other projects. If you pick a different folder while writing, the current message moves with you. Any draft already there stays separate above the box.
+
+**Recover a failed send.** Return to the original project or, if the send created a chat, open that chat in the sidebar. An empty box can restore the message automatically. If you've already typed something else, choose **Swap with the box** to switch between the two drafts. Files and options stay with each message. Review it and press Send when you're ready.
+
+Ensemble saves drafts locally for up to 60 chats and projects. Each can keep up to five messages aside in addition to the current draft. If local storage is full or disabled, copy important drafts before closing the window.
 
 ## Where your data goes
 

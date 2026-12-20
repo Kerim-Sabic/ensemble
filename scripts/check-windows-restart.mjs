@@ -12,9 +12,9 @@ const require = createRequire(import.meta.url)
 const { NsisScriptGenerator } = require('app-builder-lib/out/targets/nsis/nsisScriptGenerator')
 const root = process.cwd()
 const templates = path.join(root, 'node_modules/app-builder-lib/templates/nsis')
-const cache = path.join(process.env.LOCALAPPDATA, 'electron-builder/Cache/nsis')
-const compiler = path.join(cache, 'nsis-3.0.4.1/makensis.exe')
-const plugins = path.join(cache, 'nsis-resources-3.4.1/plugins/x86-unicode')
+const { getMakeNsisPath, getNsisPluginsPath } = require('app-builder-lib/out/toolsets/windows')
+const compiler = await getMakeNsisPath()
+const plugins = path.join(await getNsisPluginsPath(), 'x86-unicode')
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'Ensemble restart test '))
 const read = file => fs.readFileSync(path.join(templates, file), 'utf8')
 const macro = name => read('common.nsh').split('!macro ' + name)[1].split('!macroend')[0]
@@ -27,7 +27,7 @@ function compile(name, body) {
     'Unicode true', 'RequestExecutionLevel user', 'Name "Test fixture"',
     'OutFile "' + name + '.exe"', 'SilentInstall silent', 'AutoCloseWindow true', body,
   ].join('\n'))
-  execFileSync(compiler, ['/V2', name + '.nsi'], { cwd: temp, windowsHide: true, stdio: 'inherit' })
+  execFileSync(compiler.path, ['/V2', name + '.nsi'], { cwd: temp, env: { ...process.env, ...compiler.env }, windowsHide: true, stdio: 'inherit' })
 }
 try {
   for (const name of ['new app', 'old app']) compile(name, [

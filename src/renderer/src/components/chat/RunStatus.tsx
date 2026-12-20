@@ -129,6 +129,7 @@ function ActivityBar({ runs }: { runs: AgentState[] }) {
   const [choice, setChoice] = useState<string>()
   const first = runs[0]
   const person = useStore(s => s.members[first.accountId])
+  const queuedId = useStore(s => first.queued ? (s.items[agentKey(first.chatId, first.accountId)] || []).find(i => i.kind === 'user' && i.queued)?.id : undefined)
   const setFocus = useStore(s => s.setFocus)
   useEffect(() => {
     const tick = (): void => setNow(Date.now())
@@ -174,6 +175,13 @@ function ActivityBar({ runs }: { runs: AgentState[] }) {
         </Popover.Portal>
       </Popover.Root>
       {info.waiting && <button type="button" className="run-action shrink-0 text-warn" onClick={() => show(first)}>Review <ArrowUpRight className="size-3.5" /></button>}
+      {/* A message waiting behind a quiet run: straight to it, where Send now, Edit and Take back are. */}
+      {!info.waiting && queuedId && (
+        <button type="button" className="run-action shrink-0" title="Your waiting message: send it now, change it or take it back"
+          onClick={() => { setFocus(first.accountId); revealItem(first.chatId, first.accountId, queuedId) }}>
+          Waiting message <ArrowUpRight className="size-3.5" />
+        </button>
+      )}
     </div>
   )
 }

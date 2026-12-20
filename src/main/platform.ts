@@ -136,6 +136,21 @@ export function iconFile(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'icon.ico' : 'icon.png'
 }
 
+/** An Intel build running through Rosetta should offer the native Apple silicon DMG. */
+export function macInstaller(arch: string, translated: boolean): 'arm64' | 'x64' | undefined {
+  if (translated || arch === 'arm64') return 'arm64'
+  return arch === 'x64' ? 'x64' : undefined
+}
+
+/** Chromium can report a loaded page even if the compositor only presents
+ * a flat background. Compare channels, ignoring alpha and byte order. */
+export function blankFrame(pixels: Uint8Array): boolean {
+  for (let i = 4; i < pixels.length; i += 4) {
+    for (let c = 0; c < 3; c++) if (Math.abs(pixels[i + c] - pixels[c]) > 8) return false
+  }
+  return true
+}
+
 function dedupe(list: string[]): string[] {
   return [...new Set(list)]
 }

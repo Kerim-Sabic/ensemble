@@ -7,6 +7,7 @@ import { LoopWatch, type TaskLimits } from '@shared/runaway'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
+import { videoToolInput, videoToolKind, videoToolOutput } from '@shared/astra'
 import { readJson, Saver, uid } from './util'
 import { cannotRestore, RestoreGuard } from './restore'
 import { readProject, type ReadProject } from './project-context'
@@ -71,6 +72,13 @@ export interface RunSpec {
 }
 
 const specKey = (r?: RunSpec): string => (r?.review ? 'review|' : '') + `${r?.model || ''}|${r?.effort || ''}`
+
+/**
+ * After the person stops a reply (or the app halts it), how long the agent's program gets to say it
+ * stopped before the turn is settled as stopped without it. Only an explicit stop starts this clock:
+ * a long silence in a turn nobody stopped is never cut short.
+ */
+export const STOP_GRACE_MS = 150
 
 export type TurnEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
 
@@ -172,6 +180,15 @@ export class AgentSession implements RuntimeHost {
   state: AgentState
   private queue: Pending[] = []
   private current: Pending | null = null
+  /**
+   * Messages of the user's that were waiting their turn when the work was stopped, by row id. Nothing
+   * sends them by itself; the person can send one now (resend) or take it back. Lost on restart, when
+   * the row can still be edited and sent again.
+   */
+  private parked = new Map<string, Pending>()
+  /** The turn the person (or the app) asked to stop, until it has ended. */
+  private stopping: Pending | null = null
+  private settleTimer: ReturnType<typeof setTimeout> | undefined
   private preparing: Pending | null = null
   private priorProject?: { root: string; hint: string }
   /** This turn's tool calls, watched for a loop (src/shared/runaway.ts). */
@@ -246,6 +263,14 @@ export class AgentSession implements RuntimeHost {
       // that fact across another restart, even though the live queue is gone.
       if (it.kind === 'user' && it.queued && !it.withdrawn) it.awaitingReply = true
       if ('queued' in it && it.queued) it.queued = false
+      // Native video calls saved before their names were read right kept the clip's reference, cursor and folder: shown no more.
+      if (it.kind === 'tool') {
+        const video = videoToolKind(it.name)
+        if (video) {
+          it.input = videoToolInput(video, it.input)
+          it.output = videoToolOutput(video, it.output, it.status === 'error')
+        }
+      }
       if (it.kind === 'tool' && it.status === 'running') {
         it.status = 'error'
         it.output = [it.output, 'Ensemble closed before the result arrived. The outcome is unknown. Check before retrying.'].filter(Boolean).join('\n')
@@ -435,6 +460,12 @@ export class AgentSession implements RuntimeHost {
    * whatever came along with it can be put back; null when it already started or is not there.
    */
   dequeueItem(itemId: string): { back?: TurnPart[] } | null {
+    const parked = this.parked.get(itemId)
+    if (parked) {
+      for (const id of parked.itemIds) this.parked.delete(id)
+      this.patch(itemId, { unsent: false, withdrawn: true })
+      return { back: parked.parts?.filter((x) => !x.user && !x.itemIds.includes(itemId)) }
+    }
     const i = this.queue.findIndex((q) => (q.kind === 'user' || q.kind === 'team') && q.itemIds.includes(itemId))
     if (i < 0) return null
     const p = this.queue[i]
@@ -557,16 +588,109 @@ export class AgentSession implements RuntimeHost {
    * they also join the turn's own text, so a retry of the turn carries them. False when no turn is
    * running or the runtime cannot take words mid-turn: the caller lines them up instead.
    */
-  steer(text: string, images: string[] | undefined, itemId: string, nativeVideoFor?: string): boolean {
+  steer(text: string, images: string[] | undefined, itemId: string | string[], nativeVideoFor?: string): boolean {
     const cur = this.current
-    if (this.ended || this.preparing || !cur || !this.runtime?.steer) return false
+    if (!this.canSteer || !cur || !this.runtime?.steer) return false
+    const ids = Array.isArray(itemId) ? itemId : [itemId]
     const words = `(Sent while you were working. Take it into account now; if it changes what you should do, change course.)\n\n${text}`
     if (!this.runtime.steer({ text: words, images, origin: { kind: 'human' }, nativeVideoFor })) return false
-    cur.itemIds.push(itemId)
+    cur.itemIds.push(...ids)
     cur.text += `\n\n${words}`
     if (images?.length) cur.images = [...(cur.images || []), ...images]
-    if (cur.parts) cur.parts.push({ text: words, itemIds: [itemId], user: true, images })
+    if (cur.parts) cur.parts.push({ text: words, itemIds: ids, user: true, images })
     return true
+  }
+
+  /** A turn is under way that can take the person's words now (not one being stopped, not one still reading the project). */
+  get canSteer(): boolean {
+    return !this.ended && !this.preparing && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
+  }
+
+  /** The model the turn under way runs on, as far as the app knows. */
+  get runningModel(): string | undefined {
+    return this.current?.run?.model || this.state.model || this.account.model || undefined
+  }
+
+  /** A message of the user's that is waiting here: in the queue, or stopped before it was read. */
+  waitingFor(itemId: string): { pending: Pending; parked: boolean } | null {
+    const parked = this.parked.get(itemId)
+    if (parked) return { pending: parked, parked: true }
+    const pending = this.queue.find((q) => q.kind === 'user' && q.itemIds.includes(itemId))
+    return pending ? { pending, parked: false } : null
+  }
+
+  /**
+   * The person wants a waiting message read now: it joins the turn under way. Only its own copy goes
+   * (the queued one is taken out once the runtime has it), so it is never delivered twice. False when
+   * the turn cannot take it; then it stays exactly where it was.
+   */
+  steerWaiting(itemId: string): boolean {
+    const found = this.waitingFor(itemId)
+    if (!found || !this.canSteer) return false
+    const p = found.pending
+    if (!this.steer(p.text, p.images, p.itemIds, p.kind === 'user' ? p.nativeVideoFor : undefined)) return false
+    this.unwait(p, found.parked)
+    for (const id of p.itemIds) {
+      const it = this.byId.get(id)
+      this.patch(id, it?.kind === 'user' ? { queued: false, unsent: false, steered: true } : { queued: false })
+    }
+    this.setState({})
+    return true
+  }
+
+  /**
+   * The person wants a waiting message to start now, and the turn under way cannot take it (another
+   * model, a provider that takes nothing mid-turn): it goes first in line and the turn under way is
+   * stopped. Whatever else waited keeps its place behind it.
+   */
+  async runWaitingNext(itemId: string): Promise<boolean> {
+    const found = this.waitingFor(itemId)
+    if (!found || this.ended) return false
+    const p = found.pending
+    this.unwait(p, found.parked)
+    this.queue.unshift(p)
+    for (const id of p.itemIds) this.patch(id, { queued: true, unsent: false })
+    this.setState({})
+    if (this.current) await this.interruptCurrent()
+    else this.pump()
+    return true
+  }
+
+  private unwait(p: Pending, parked: boolean): void {
+    if (parked) for (const id of p.itemIds) this.parked.delete(id)
+    else this.queue.splice(this.queue.indexOf(p), 1)
+  }
+
+  /**
+   * Stops the turn under way and makes sure it ends: if the agent's program has not said so within
+   * STOP_GRACE_MS, the turn is settled as stopped and the program is let go (anything it says later
+   * is not listened to; the next turn starts a fresh one that resumes the conversation).
+   */
+  private async interruptCurrent(): Promise<void> {
+    const cur = this.current
+    if (!cur) return
+    this.stopping = cur
+    if (this.preparing) {
+      this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
+      return
+    }
+    const runtime = this.runtime
+    try {
+      await runtime?.interrupt()
+    } catch {
+      /* settled below either way */
+    }
+    if (this.current !== cur) return
+    clearTimeout(this.settleTimer)
+    this.settleTimer = setTimeout(() => this.settleStopped(cur), STOP_GRACE_MS)
+  }
+
+  private settleStopped(cur: Pending): void {
+    this.settleTimer = undefined
+    if (this.current !== cur || this.ended) return
+    this.runtime?.dispose()
+    this.runtime = null
+    this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: Date.now() - (this.state.turnStartedAt || Date.now()) })
   }
 
   /** A line under the agent's name while it waits on something that is not its own work. */
@@ -596,8 +720,7 @@ export class AgentSession implements RuntimeHost {
     if (!this.current || this.haltWhy) return
     this.haltWhy = why
     this.host.onHalt?.(this, this.current, why)
-    if (this.preparing) this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
-    else if (this.runtime) await this.runtime.interrupt()
+    await this.interruptCurrent()
   }
 
   async stop(): Promise<void> {
@@ -608,14 +731,22 @@ export class AgentSession implements RuntimeHost {
         this.host.keepUnread(this, p)
         continue
       }
-      for (const id of p.itemIds) this.patch(id, { queued: false })
+      if (p.kind === 'user') {
+        // Never read, and never sent again by itself: the row says so, and offers to send it now.
+        for (const id of p.itemIds) {
+          const it = this.byId.get(id)
+          if (it?.kind === 'user' && !it.withdrawn) {
+            this.parked.set(id, p)
+            this.patch(id, { queued: false, unsent: true })
+          } else this.patch(id, { queued: false })
+        }
+      } else for (const id of p.itemIds) this.patch(id, { queued: false })
       // Whoever was waiting on this turn learns that it is not going to happen.
       p.onDone?.({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
     }
     this.setState({})
     for (const id of [...this.openAsks.keys()]) this.host.dropAsk(id)
-    if (this.preparing) this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
-    else if (this.current && this.runtime) await this.runtime.interrupt()
+    if (this.current) await this.interruptCurrent()
   }
 
   /**
@@ -812,7 +943,8 @@ export class AgentSession implements RuntimeHost {
           return
         }
         this.started.set(ev.id, Date.now())
-        this.add({ id: ev.id, kind: 'tool', ts: Date.now(), name: ev.name, input: trimInput(ev.input), status: 'running', parentId: ev.parentId })
+        const video = videoToolKind(ev.name)
+        this.add({ id: ev.id, kind: 'tool', ts: Date.now(), name: ev.name, input: video ? videoToolInput(video, ev.input) : trimInput(ev.input), status: 'running', parentId: ev.parentId })
         if (!ev.parentId) this.setState({ phase: 'tool', activity: toolLine(ev.name, ev.input), steps: (this.state.steps || 0) + 1 })
         return
       }
@@ -822,7 +954,8 @@ export class AgentSession implements RuntimeHost {
         if (this.hidden.has(ev.id)) return
         const it = this.byId.get(ev.id)
         if (it?.kind !== 'tool') return
-        this.patch(ev.id, { input: trimInput(ev.input) })
+        const video = videoToolKind(it.name)
+        this.patch(ev.id, { input: video ? videoToolInput(video, ev.input) : trimInput(ev.input) })
         if (!it.parentId && it.status === 'running') {
           const activity = toolLine(it.name, ev.input)
           const tool = this.liveTools.get(ev.id)
@@ -841,7 +974,8 @@ export class AgentSession implements RuntimeHost {
         const t0 = this.started.get(ev.id)
         this.started.delete(ev.id)
         const it = this.byId.get(ev.id)
-        this.patch(ev.id, { status: ev.isError ? 'error' : 'done', output: ev.output, durationMs: t0 ? Date.now() - t0 : undefined })
+        const video = it?.kind === 'tool' ? videoToolKind(it.name) : null
+        this.patch(ev.id, { status: ev.isError ? 'error' : 'done', output: video ? videoToolOutput(video, ev.output, ev.isError) : ev.output, durationMs: t0 ? Date.now() - t0 : undefined })
         if (!ev.isError && it?.kind === 'tool') this.showMade(it.name, it.input, ev.output)
         if (it?.kind === 'tool' && !it.parentId) this.toolDone(ev.id)
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
@@ -874,6 +1008,10 @@ export class AgentSession implements RuntimeHost {
         return
 
       case 'turn-end': {
+        if (!this.current) return
+        clearTimeout(this.settleTimer)
+        this.settleTimer = undefined
+        this.stopping = null
         this.preparing = null
         if (ev.status !== 'done' && this.current?.project) this.priorProject = undefined
         this.flushDeltas()
@@ -939,10 +1077,16 @@ export class AgentSession implements RuntimeHost {
         return
       }
 
-      case 'exit':
+      case 'exit': {
         this.runtime?.dispose()
         this.runtime = null
+        // The program ended with a turn still open: the turn ends too, or the agent would look busy for good.
+        if (!this.current) return
+        const stopped = this.stopping === this.current
+        this.emit(stopped ? { type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 }
+          : { type: 'turn-end', status: 'error', resultText: '', durationMs: Date.now() - (this.state.turnStartedAt || Date.now()), reason: 'other', error: 'The agent process stopped unexpectedly.' })
         return
+      }
     }
   }
 

@@ -1,6 +1,9 @@
-import { memo, useEffect, useMemo, useState } from 'react'
-import { ArrowUpRight, Clapperboard, History } from 'lucide-react'
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { ArrowUpRight, Clapperboard, History, PenLine } from 'lucide-react'
 import { recentWork } from './continue'
+import { draftLine, drafts, isNewSlot, newSlot } from './drafts'
+import { NeedsYouList } from '../NeedsYou'
+import { openWaiting, useWants } from '@/lib/goto'
 import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
 import { RunStatus } from './RunStatus'
 import { agentKey, focusOf, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
@@ -286,37 +289,74 @@ function EmptyState() {
   )
 }
 
+/** Whether the section of recent chats is folded away. Unreadable storage keeps it open. */
+function readCollapsed(): boolean {
+  try { return localStorage.getItem('ensemble.continue.collapsed') === '1' } catch { return false }
+}
+
 function ContinueWork() {
   const chats = useStore(s => s.chats)
   const cwd = useStore(s => s.draftCwd)
   const folder = useStore(s => s.draftFolder)
   const env = useStore(s => s.env)
   const open = useStore(s => s.openChat)
+  const openDraft = useStore(s => s.openDraft)
   const live = useLiveByChat()
-  const recent = useMemo(() => recentWork(chats, cwd, folder, env.platform === 'win32'), [chats, cwd, folder, env.platform])
-  const [expanded, show] = useState(() => {
-    try { return localStorage.getItem('ensemble.continue.collapsed') !== '1' } catch { return true }
-  })
+  const wants = useWants()
+  // Which chats and projects hold an unsent draft; changes only when that set does, not with each key typed.
+  const draftSig = useSyncExternalStore(drafts.subscribe, drafts.signature)
+  const windows = env.platform === 'win32'
+  // Time-sensitive work first, from every project; the recent chats below leave out what is already listed above.
+  const wanted = useMemo(() => new Set(wants.flatMap(w => w.kind === 'chat' ? [w.chatId] : [])), [wants])
+  const recent = useMemo(() => recentWork(chats.filter(c => !wanted.has(c.id)), cwd, folder, windows).slice(0, wanted.size ? 2 : 3), [chats, wanted, cwd, folder, windows])
+  const { chatDrafts, elsewhere } = useMemo(() => {
+    void draftSig
+    const here = newSlot(cwd, windows)
+    const list = drafts.list()
+    return {
+      chatDrafts: new Set(list.flatMap(([slot]) => isNewSlot(slot) ? [] : [slot])),
+      // A new chat's unsent words for another project: kept there, not carried into this one.
+      elsewhere: list.filter(([slot, d]) => isNewSlot(slot) && slot !== here && slot !== 'new:' && !!d.cwd).slice(0, 2),
+    }
+  }, [draftSig, cwd, windows])
+  const [collapsed, setCollapsed] = useState(readCollapsed)
   const sidebar = useStore(s => !s.settings.sidebarCollapsed)
-  if (!recent.length || (sidebar && chats.length <= 3 && !folder)) return null
+  // With the sidebar open and only a few chats, the sidebar already lists them: no second list. Pending work still shows.
+  const showRecent = recent.length > 0 && !(sidebar && chats.length <= 3 && !folder)
+  if (!wants.length && !showRecent && !elsewhere.length) return null
   return <section className="continue-work" aria-label="Recent work">
-    <button className="continue-label" aria-expanded={expanded} onClick={() => {
-      show(!expanded)
-      try { localStorage.setItem('ensemble.continue.collapsed', expanded ? '1' : '0') } catch { /* In-memory only. */ }
-    }}>
-      Continue working <ChevronDown size={13} />
-    </button>
-    {expanded && recent.map(c => {
-      const activity = live.get(c.id)
-      const status = activity?.waiting ? 'Needs you' : activity?.live.length ? 'Working' : c.recovery ? 'Interrupted' : ''
-      return <button key={c.id} className="continue-row" title={c.title + '\n' + tildify(c.cwd, env.home)} onClick={() => void open(c.id)}>
-        <History size={15} strokeWidth={1.7} />
-        <span className="truncate text-ink">{c.title}</span>
-        <span className="truncate">{folderLabel(c.cwd, env.home)}</span>
-        <span className={cn('text-right tabular-nums', status && (activity?.waiting || c.recovery ? 'text-warn' : 'text-ok'))}>{status || relative(c.updatedAt)}</span>
-        <ArrowUpRight size={14} />
+    {wants.length > 0 && <div className="continue-needs">
+      <h2 className="continue-label continue-static">Waiting for you <span className="tabular font-normal text-ink-4">{wants.length}</span></h2>
+      <NeedsYouList wants={wants} limit={3} dense more={{ label: `See all ${wants.length} in Mission control`, onClick: openWaiting }} />
+    </div>}
+    {(showRecent || elsewhere.length > 0) && <>
+      <button className="continue-label" aria-expanded={!collapsed} onClick={() => {
+        setCollapsed(!collapsed)
+        try { localStorage.setItem('ensemble.continue.collapsed', collapsed ? '0' : '1') } catch { /* In-memory only. */ }
+      }}>
+        Continue working <ChevronDown size={13} />
       </button>
-    })}
+      {!collapsed && elsewhere.map(([slot, d]) => (
+        <button key={slot} className="continue-row" data-draft={slot} title={'An unsent message for a new chat in ' + tildify(d.cwd!, env.home)} onClick={() => openDraft(d.cwd!)}>
+          <PenLine size={15} strokeWidth={1.7} />
+          <span className="truncate text-ink">{draftLine(d)}</span>
+          <span className="truncate">{folderLabel(d.cwd!, env.home)}</span>
+          <span className="text-right text-link">{d.at ? 'Draft · ' + relative(d.at) : 'Draft'}</span>
+          <ArrowUpRight size={14} />
+        </button>
+      ))}
+      {!collapsed && showRecent && recent.map(c => {
+        const activity = live.get(c.id)
+        const status = activity?.waiting ? 'Needs you' : activity?.live.length ? 'Working' : c.recovery ? 'Interrupted' : chatDrafts.has(c.id) ? 'Unsent draft' : ''
+        return <button key={c.id} className="continue-row" title={c.title + '\n' + tildify(c.cwd, env.home)} onClick={() => void open(c.id)}>
+          <History size={15} strokeWidth={1.7} />
+          <span className="truncate text-ink">{c.title}</span>
+          <span className="truncate">{folderLabel(c.cwd, env.home)}</span>
+          <span className={cn('text-right tabular-nums', status && (activity?.waiting || c.recovery ? 'text-warn' : status === 'Unsent draft' ? 'text-link' : 'text-ok'))}>{status || relative(c.updatedAt)}</span>
+          <ArrowUpRight size={14} />
+        </button>
+      })}
+    </>}
   </section>
 }
 

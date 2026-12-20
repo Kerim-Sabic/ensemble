@@ -73,6 +73,7 @@ import images from './images'
 import skills from './skills'
 import intel from './intel'
 import travel from './travel'
+import continuity from './continuity'
 import readable from './readable'
 import cortex from './cortex'
 import operator from './operator'
@@ -94,6 +95,8 @@ import cortexmcp from './cortexmcp'
 import spend from './spend'
 import brave from './brave'
 import yourbrowser from './yourbrowser'
+import youtubewatch from './youtubewatch'
+import astrasteer from './astrasteer'
 import browser652 from './browser652'
 
 export const CHECKS: [string, Checks][] = [
@@ -170,6 +173,7 @@ export const CHECKS: [string, Checks][] = [
   ['skills the team has learned', skills],
   ['cheaper and steadier turns (cost audit L0 to L3)', intel],
   ['keyboard travel between chats', travel],
+  ['picking work up again: what waits for you, Mission control search, drafts per project', continuity],
   ['readable previews and plain errors', readable],
   ['Cortex: vault tools, locking, words-only fallback, chat index', cortex],
   ['the Operator engine (no n8n strings, live start and stop, client contract)', operator],
@@ -193,4 +197,6 @@ export const CHECKS: [string, Checks][] = [
   ['your own browser: the Ensemble extension, its protocol and the bridge door', brave],
   ['your own browser: one pairing on Claude, ChatGPT and Gemini', browser652],
   ['your own browser: what agents are offered, what the person is asked, tabs and results', yourbrowser],
+  ['watching YouTube links: watch_video, what the agent is told, what stays the same', youtubewatch],
+  ['a busy Astra takes a message: steering approved clips, Send now, Stop, stuck runs, native video bounds', astrasteer],
 ]

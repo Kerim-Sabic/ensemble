@@ -7,36 +7,23 @@
 # vulkan-1.dll, so Ensemble.exe was in place without its V8 startup snapshot, and every start died at once with
 # "FATAL:gin\v8_initializer.cc:664 Error loading V8 startup snapshot file" until the installer was run again.
 #
-# Two guards:
-#  1. ensembleRoomCheck, before anything of the installed version is touched (inserted in customCheckAppRunning,
-#     right after the old app has exited): enough free space for the update, or stop with the installed version as it was,
-#     say why, and on "Restart now" open it again.
-#  2. customFiles_x64, right after the files are copied: the files Electron cannot start without are there and not
-#     cut short, and the folder holds every file of the app at its full total size (recorded at build time). If not, the temporary copy is deleted (which frees its space)
-#     and the archive is unpacked again straight into the folder. If that fails too, say so plainly instead of
-#     leaving a program that cannot start.
-#
-# A message box without /SD shows even in a silent install (NSIS's own Examples/silent.nsi), which is what a person
-# who pressed Restart needs. scripts/check-windows-room.mjs compiles these macros with the builder's makensis and
-# runs every case in a scratch folder (ENSEMBLE_ROOM_TEST writes the messages to a file instead of showing them).
-
+# Check free space before the previous version is touched. After copying, compare each file
+# with the final archive. A different file or extra data in the folder cannot mask a short copy.
+# scripts/check-windows-room.mjs exercises these hooks without installing or launching Ensemble.
 !include FileFunc.nsh
 
-# What a complete install holds, recorded while the app was packed (scripts/after-pack.cjs): its number of files and
-# their total size. Skipped when this build has none, and ignored when it was recorded for another version (a later
-# build with --prepackaged does not run the hook).
-!ifndef ENSEMBLE_APP_FILES
-  # Not !include /NONFATAL: a missing file is warning 7000, and the builder's -WX makes that an error.
-  !if /FileExists "${BUILD_RESOURCES_DIR}\app-files.nsh"
-    !include "${BUILD_RESOURCES_DIR}\app-files.nsh"
+# APP_64 is the actual 7z selected by electron-builder. The temporary file belongs to this
+# makensis invocation only. A missing archive or a failed listing must stop the build.
+!macro ensembleEmbedChecklist
+  !ifndef APP_64
+    !error "The Windows installer requires an x64 payload"
   !endif
-!endif
-!ifdef ENSEMBLE_APP_VERSION & VERSION
-  !if "${ENSEMBLE_APP_VERSION}" != "${VERSION}"
-    !undef ENSEMBLE_APP_FILES
-    !undef ENSEMBLE_APP_KB
-  !endif
-!endif
+  !tempfile ENSEMBLE_CHECKLIST
+  !system 'node "${BUILD_RESOURCES_DIR}\..\scripts\windows-payload.cjs" "${APP_64}" "${ENSEMBLE_CHECKLIST}"' = 0
+  File "/oname=$PLUGINSDIR\ensemble-files.txt" "${ENSEMBLE_CHECKLIST}"
+  !delfile "${ENSEMBLE_CHECKLIST}"
+  !undef ENSEMBLE_CHECKLIST
+!macroend
 
 !ifdef ENSEMBLE_ROOM_TEST
   Var ensLog
@@ -164,32 +151,71 @@
   !insertmacro ensembleHas "v8_context_snapshot.bin" 100000
   # The last file of the archive.
   !insertmacro ensembleHas "vulkan-1.dll" 100000
-  # Every file, by count and total size: Nsis7z skips a file it cannot write and carries on, so a present last file
-  # proves nothing about the ones before it, and a file cut short keeps its name.
-  !ifdef ENSEMBLE_APP_FILES
-    ${if} $ensMissing == ""
-      ${GetSize} "$INSTDIR" "/S=0K /G=1" $ensKB $ensFiles $ensDirs
-      IntOp $ensMinKB ${ENSEMBLE_APP_KB} - 1
-      ${if} $ensFiles < ${ENSEMBLE_APP_FILES}
-        IntOp $ensFiles ${ENSEMBLE_APP_FILES} - $ensFiles
-        StrCpy $ensMissing "$ensFiles of its ${ENSEMBLE_APP_FILES} files are missing"
-      ${elseif} $ensKB < $ensMinKB
-        StrCpy $ensMissing "some of its files are incomplete"
-      ${endIf}
+  ${if} $ensMissing == ""
+    !insertmacro ensembleCheckList
+  ${endIf}
+!macroend
+
+# Read names as data, never as installer commands. GetFileAttributesExW checks the real
+# size without opening the file for reading. An unrelated extra file is harmless.
+!macro ensembleCheckList
+  System::Store S
+  ClearErrors
+  FileOpen $0 "$PLUGINSDIR\ensemble-files.txt" r
+  ${if} ${Errors}
+    StrCpy $ensMissing "Setup could not read its file list"
+  ${else}
+    System::Alloc 36
+    Pop $3
+    ${if} $3 == 0
+      StrCpy $ensMissing "Setup could not allocate memory to check the files"
+    ${else}
+      ${Do}
+        ClearErrors
+        FileReadUTF16LE $0 $1
+        ${if} ${Errors}
+          StrCpy $ensMissing "Setup could not read its complete file list"
+          ${ExitDo}
+        ${endIf}
+        ${if} $1 == "END$\r$\n"
+          ${ExitDo}
+        ${endIf}
+        # 0x12345678, a space, a relative path, then CRLF.
+        StrCpy $2 $1 10
+        StrCpy $1 $1 -2 11
+        System::Call 'kernel32::GetFileAttributesExW(w "$INSTDIR\$1", i 0, p r3)i.r4'
+        ${if} $4 == 0
+          StrCpy $ensMissing "Setup could not find or read $1"
+          ${ExitDo}
+        ${endIf}
+        # WIN32_FILE_ATTRIBUTE_DATA: attributes, three FILETIMEs, high and low size.
+        System::Call '*$3(i.r4, l, l, l, i.r5, i.r6)'
+        IntOp $4 $4 & 0x10
+        ${if} $4 != 0
+          StrCpy $ensMissing "A folder is blocking the file $1"
+          ${ExitDo}
+        ${endIf}
+        # Compare bits, since the list uses hex and System returns decimal.
+        IntOp $6 $6 ^ $2
+        ${if} $5 != 0
+        ${orIf} $6 != 0
+          StrCpy $ensMissing "$1 has an unexpected size"
+          ${ExitDo}
+        ${endIf}
+      ${Loop}
+      System::Free $3
     ${endIf}
-  !endif
+    FileClose $0
+  ${endIf}
+  System::Store L
+  ClearErrors
 !macroend
 
 !macro customFiles_x64
   Var /GLOBAL ensMissing
   Var /GLOBAL ensHandle
   Var /GLOBAL ensSize
-  !ifdef ENSEMBLE_APP_FILES
-    Var /GLOBAL ensKB
-    Var /GLOBAL ensMinKB
-    Var /GLOBAL ensFiles
-    Var /GLOBAL ensDirs
-  !endif
+  !insertmacro ensembleEmbedChecklist
   !insertmacro ensembleComplete
   ${if} $ensMissing != ""
     DetailPrint `After copying, $ensMissing. Unpacking again in place.`
@@ -199,7 +225,7 @@
     Nsis7z::Extract "$PLUGINSDIR\app-$packageArch.7z"
     !insertmacro ensembleComplete
     ${if} $ensMissing != ""
-      !insertmacro ensembleTell "Ensemble could not finish installing: $ensMissing, usually because the disk is full.$\r$\n$\r$\nFree up a few GB, then run the installer again:$\r$\n$EXEPATH"
+      !insertmacro ensembleTell "Ensemble could not finish installing.$\r$\n$\r$\n$ensMissing.$\r$\n$\r$\nCheck your free space and close apps using that folder. Then run the installer again.$\r$\n$EXEPATH"
       SetErrorLevel 3
       Quit
     ${endIf}

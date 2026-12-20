@@ -2,6 +2,7 @@ import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Dialog, DropdownMenu, Switch, Tooltip } from 'radix-ui'
 import { Check, X } from 'lucide-react'
 import { cn } from '@/lib/util'
+import { useStore } from '@/store'
 
 // ───────────── buttons ─────────────
 
@@ -69,10 +70,17 @@ export function IconButton({
 
 // ───────────── small pieces ─────────────
 
+/** Use the Mac names for the same shortcuts in the sidebar, palette and tooltips. */
+function KeyText({ children }: { children: ReactNode }) {
+  const mac = useStore((s) => s.env.platform === 'darwin')
+  if (!mac || typeof children !== 'string') return children
+  return children.replace(/\bCtrl\b/g, '⌘').replace(/\bAlt\b/g, '⌥')
+}
+
 export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <kbd className={cn('rounded-[5px] border border-line bg-surface-2 px-1.5 py-px font-sans text-[10.5px] font-medium text-ink-3', className)}>
-      {children}
+      <KeyText>{children}</KeyText>
     </kbd>
   )
 }
@@ -88,7 +96,7 @@ export function Tip({ label, kbd, side = 'bottom', children }: { label: ReactNod
           className="z-[80] flex max-w-[280px] animate-fade-in items-center gap-2 rounded-[7px] bg-ink px-2 py-1 text-[11.5px] font-medium text-inverse shadow-[0_4px_14px_rgba(0,0,0,0.22)]"
         >
           {label}
-          {kbd && <span className="opacity-55">{kbd}</span>}
+          {kbd && <span className="opacity-55"><KeyText>{kbd}</KeyText></span>}
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>

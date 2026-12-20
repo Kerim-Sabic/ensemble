@@ -1,3 +1,5 @@
+import { videoToolKind } from './astra'
+
 // Turns a raw tool call into a short human sentence. Used by the main process
 // (live status lines) and by the renderer (activity rows).
 
@@ -188,8 +190,9 @@ export function describeTool(name: string, input: unknown): ToolSummary {
     }
   }
 
-  if (/^mcp__.*video_understanding_(get_metadata|video_view)$/.test(name)) {
-    if (name.endsWith('get_metadata')) return { icon: 'screen', doing: 'Checking clip details', done: 'Requested clip details', target: baseName(file) }
+  const video = videoToolKind(name)
+  if (video) {
+    if (video === 'metadata') return { icon: 'screen', doing: 'Checking clip details', done: 'Requested clip details', target: baseName(file) }
     const range = [i.start, i.end].filter((n): n is number => typeof n === 'number' && Number.isFinite(n)).map(s => s + 's').join('–')
     const streams = Array.isArray(i.modalities) ? i.modalities.filter(m => m === 'frames' || m === 'audio').join(' + ') : ''
     return { icon: 'screen', doing: 'Requesting video', done: 'Requested video', target: [range, streams].filter(Boolean).join(' · ') }

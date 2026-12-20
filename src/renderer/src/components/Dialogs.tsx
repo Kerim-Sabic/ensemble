@@ -402,6 +402,8 @@ export function SettingsDialog() {
   const accounts = useStore((s) => s.accounts)
   const lead = useStore((s) => leadOf(s))
   const env = useStore((s) => s.env)
+  const mac = env.platform === 'darwin'
+  const loginLabel = mac ? 'Open when I log in to my Mac' : 'Open when I sign in to Windows'
   const capacity = useStore((s) => s.capacity)
   const setModal = useStore((s) => s.setModal)
   const run = useStore((s) => s.run)
@@ -683,17 +685,17 @@ export function SettingsDialog() {
         </Found>
 
         <Section title="On this computer">
-          <SRow label="Software updates" keywords="check for updates download install restart version later release notes" hint={updateHint}>
+          <SRow label="Software updates" keywords={`check for updates download install restart version later release notes${mac ? ' mac downloads apple silicon intel dmg' : ''}`} hint={updateHint}>
             <UpdateRowControls />
           </SRow>
-          <SRow label="Keep working when the window is closed" hint="Ensemble stays in the system tray so the team can finish. Quit from the tray icon.">
+          <SRow label="Keep working when the window is closed" hint={mac ? 'Ensemble stays in the menu bar so the team can finish. Press Command+Q to quit.' : 'Ensemble stays in the system tray so the team can finish. Quit from the tray icon.'}>
             <Toggle checked={settings.keepRunning} onChange={(keepRunning) => set({ keepRunning })} label="Keep working when the window is closed" />
           </SRow>
-          <SRow label="Bring Ensemble up from anywhere" hint="Alt + Shift + Space shows the window, ready to type.">
+          <SRow label="Bring Ensemble up from anywhere" hint={`${mac ? 'Option' : 'Alt'} + Shift + Space shows the window, ready to type.`}>
             <Toggle checked={settings.globalHotkey} onChange={(globalHotkey) => set({ globalHotkey })} label="Bring Ensemble up from anywhere" />
           </SRow>
-          <SRow label="Open when I sign in to Windows" hint="Starts with your computer.">
-            <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label="Open when I sign in to Windows" />
+          <SRow label={loginLabel} hint="Starts with your computer.">
+            <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label={loginLabel} />
           </SRow>
         </Section>
 
@@ -721,7 +723,7 @@ export function SettingsDialog() {
   )
 }
 
-const SHORTCUTS: { keys: string[]; what: string }[] = [
+const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = [
   { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
   { keys: ['Ctrl', 'N'], what: 'New chat' },
   { keys: ['Ctrl', 'B'], what: 'Show or hide the sidebar' },
@@ -747,7 +749,7 @@ const SHORTCUTS: { keys: string[]; what: string }[] = [
   { keys: ['@'], what: 'Message one teammate directly' },
   { keys: ['/'], what: 'Run a command the teammate knows' },
   { keys: ['Alt', 'Shift', 'Space'], what: 'Bring Ensemble up from anywhere' },
-  { keys: ['Esc'], what: 'Anywhere on the computer: stop a teammate who has the mouse' },
+  { keys: ['Esc'], what: 'Anywhere on the computer: stop a teammate who has the mouse', desktopControl: true },
 ]
 
 /** The keys beside a command in the palette. */
@@ -765,12 +767,13 @@ function Hint({ keys }: { keys: string[] }) {
 
 export function ShortcutsDialog() {
   const open = useStore((s) => s.modal?.kind === 'shortcuts')
+  const canControl = useStore((s) => s.env.canControl)
   const setModal = useStore((s) => s.setModal)
   return (
     <Modal open={open} onClose={() => setModal(null)} title="Keyboard shortcuts" width={440}>
       <div className="overflow-y-auto px-6 pt-2 pb-5">
         <div className="divide-y divide-line">
-          {SHORTCUTS.map((s) => (
+          {SHORTCUTS.filter((s) => !s.desktopControl || canControl).map((s) => (
             <div key={s.what} className="flex items-center gap-4 py-2 text-[13px]">
               <span className="flex-1 text-ink-2">{s.what}</span>
               <span className="flex gap-1">

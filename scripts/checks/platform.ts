@@ -6,7 +6,7 @@ import path from 'node:path'
 import yaml from 'js-yaml'
 import { checkDownloaded, sha256File, signatureFor, updateMessage, updatePolicy, verifyUpdate } from '../../src/main/updatesig'
 import { UPDATE_PUBLIC_KEY } from '../../src/main/release-key'
-import { claudePlaces, codexPackage, codexPlaces, exeName, guiPath, iconFile, obsidianPlaces, parseShellPath, windowChrome, type Plat } from '../../src/main/platform'
+import { blankFrame, claudePlaces, codexPackage, codexPlaces, exeName, guiPath, iconFile, macInstaller, obsidianPlaces, parseShellPath, windowChrome, type Plat } from '../../src/main/platform'
 import { embeddedKey, readPrivateKey, signOne, signRelease, updateMessage as scriptMessage, withSignatures } from '../update-sign.mjs'
 import { embedKey, makeKeys } from '../update-keys.mjs'
 import updates from './updates'
@@ -14,6 +14,13 @@ import { mergeMacFeeds } from '../mac-feed.mjs'
 
 // Signed distribution, update verification, CI and macOS support (Launch, t71).
 export default async function (c: Ctx): Promise<void> {
+  c.check('Mac display recognises an empty capture', blankFrame(new Uint8Array()))
+  c.check('Mac display recognises a uniform grey window', blankFrame(Uint8Array.of(139, 139, 139, 255, 139, 139, 139, 255)))
+  c.check('Mac display ignores alpha and slight colour variations', blankFrame(Uint8Array.of(9, 11, 16, 255, 13, 12, 16, 250)))
+  c.check('Mac display leaves visible content alone', !blankFrame(Uint8Array.of(244, 243, 241, 255, 23, 25, 31, 255)))
+  c.same('Mac updates recommend the hardware architecture even when the current app is translated',
+    [macInstaller('arm64', false), macInstaller('x64', true), macInstaller('x64', false), macInstaller('unknown', false)],
+    ['arm64', 'arm64', 'x64', undefined])
   // The checks run from the repository root (pnpm auto-test); bundled, __dirname would point at out/test.
   const root = process.cwd()
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-platform-'))
