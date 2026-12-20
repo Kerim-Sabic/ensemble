@@ -109,6 +109,10 @@ jobs:
             unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
           fi
           pnpm exec electron-builder "${args[@]}"
+      - name: Check the Operator engine's production dependencies
+        run: pnpm --dir vendor/operator audit --prod --audit-level high
+      - name: Check the Operator's two DOM readers after the production install
+        run: node --test scripts/operator/selector-deps.test.mjs
       - name: Verify media delivery with the Windows build's Codex client on localhost
         timeout-minutes: 3
         run: pnpm av:loopback --packed
