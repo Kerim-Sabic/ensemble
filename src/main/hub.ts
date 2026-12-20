@@ -70,6 +70,7 @@ import { OPERATOR_TOOL } from '@shared/operator-ui'
 import type { PermissionAsk } from './providers/types'
 import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -3195,6 +3196,13 @@ ${task.brief}`.slice(0, 3000)
     }
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
+    // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
+    // app's record of that job (src/shared/work.ts): this chat's only, read now, never sent by itself.
+    const record = toLead && !control && !goalIn && !loopIn && !cmd && !words ? this.workRecord(chat, session, req.work?.requestId, text) : ''
+    if (record) {
+      body = `${record}\n\n${body}`
+      if (req.work) item.work = true
+    }
     session.add(item)
     if (access) session.add(access)
     // Clips the person approved for native review that will not get it: said at once, never downgraded quietly.
@@ -3756,6 +3764,37 @@ ${task.brief}`.slice(0, 3000)
       }
     }
     writeJson(this.file('running.json'), {})
+  }
+
+  /** What Work is worked out from, for a chat, as the engine has it (the window has the same from its store). */
+  private workInput(chat: Chat, lead: AgentSession, evidence: Evidence | null): WorkInput {
+    const sessions = this.sessionsOf(chat.id)
+    const tasks = this.tasksOf(chat.id)
+    const names: Record<string, string> = {}
+    for (const id of new Set([...sessions.map((x) => x.account.id), ...tasks.flatMap((t) => [t.to, t.from])])) {
+      const a = this.accounts.get(id)
+      if (a) names[id] = a.name
+    }
+    return {
+      cwd: chat.cwd, names, leadId: lead.account.id, lead: lead.items, tasks,
+      agents: sessions.map((x) => ({ accountId: x.account.id, phase: x.state.phase })),
+      goal: chat.goal, recovery: chat.recovery, evidence, busy: sessions.some((x) => x.busy),
+    }
+  }
+
+  /**
+   * The app's record of the latest job, for a message that carries on with it: from a Work move (the request it
+   * follows up must be this chat's current one, or nothing is added) or a typed "continue" while that job still
+   * has something open. Read at the moment of sending, from this chat only.
+   */
+  private workRecord(chat: Chat, lead: AgentSession, requestId: string | undefined, text: string): string {
+    if (!requestId && !CONTINUE_WORDS.test(text)) return ''
+    const base = this.workInput(chat, lead, null)
+    const first = workState(base)
+    if (!first.request || (requestId && first.request.itemId !== requestId)) return ''
+    const state = workState({ ...base, evidence: this.tracer.evidenceSinceNow(chat.id, first.request.ts) })
+    if (!requestId && !state.gaps.length) return ''
+    return workBrief(state)
   }
 
   /** What the lead is told about an interruption. `restarted` is whether the work has been started again. */

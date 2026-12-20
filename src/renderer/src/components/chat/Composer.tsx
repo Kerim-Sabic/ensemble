@@ -34,6 +34,14 @@ export const composerBus = new EventTarget()
 export const seedComposer = (text: string, attachments?: Attachment[]): void =>
   void composerBus.dispatchEvent(new CustomEvent('seed', { detail: attachments?.length ? { text, attachments } : text }))
 
+/**
+ * A Work move (src/shared/work.ts) into the message box, for the person to read, change and send. Whatever was
+ * in the box is set aside above it first, never overwritten; files, a way of working or a goal are not carried.
+ * `requestId` is the request it follows up: sent with the message, the lead then gets the app's record of it.
+ */
+export const seedWork = (chatId: string, text: string, requestId: string): void =>
+  void composerBus.dispatchEvent(new CustomEvent('seed-work', { detail: { chatId, text, requestId } }))
+
 // What you were typing in each chat, and for a new chat in each project, survives switching away and back,
 // and a restart, with what goes with it (drafts.ts).
 
@@ -111,6 +119,12 @@ export function Composer() {
   const [dragging, setDragging] = useState(false)
   // The message in the box was taken back from the queue to be changed.
   const [recalled, setRecalled] = useState(false)
+  // The box holds a Work move for this request (seedWork): sent with it, the lead gets the record of that work.
+  const [workRef, setWorkRef] = useState<{ slot: string; requestId: string } | null>(null)
+  // Emptied, or another chat shown: it is no longer that follow-up.
+  useEffect(() => {
+    if (workRef && (workRef.slot !== slot || !text.trim())) setWorkRef(null)
+  }, [workRef, slot, text])
   // While the agent works, a message steers the work under way unless this is on: then it waits for the reply.
   const [afterReply, setAfterReply] = useState(false)
   // The one-time explanation of steering, until it has been seen and put away (or used).
@@ -120,6 +134,13 @@ export function Composer() {
   const [at, setAt] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const slotRef = useRef(slot)
+  // What the box holds right now, for a Work move arriving from outside (it never overwrites what is there).
+  const textRef = useRef(text)
+  textRef.current = text
+  const filesRef = useRef(attachments)
+  filesRef.current = attachments
+  const extrasRef = useRef(extras)
+  extrasRef.current = extras
   slotRef.current = slot
 
   const patch = useCallback((p: Partial<Extras>) => setExtras((x) => ({ ...x, ...p })), [])
@@ -347,10 +368,27 @@ export function Composer() {
       focusEnd()
     }
     composerBus.addEventListener('studio-review', onReview)
+    const onWork = (e: Event): void => {
+      const d = (e as CustomEvent<{ chatId: string; text: string; requestId: string }>).detail
+      if (!d || d.chatId !== chatId) return
+      const box = { text: textRef.current, attachments: filesRef.current, extras: extrasRef.current }
+      if (hasBox(box)) {
+        drafts.setAside(slotRef.current, { ...box, why: 'earlier' })
+        toast('Your message is kept above the box.')
+      }
+      setText(d.text)
+      setAttachments([])
+      setExtras(NO_EXTRAS)
+      setUndo(null)
+      setWorkRef({ slot: slotRef.current, requestId: d.requestId })
+      focusEnd()
+    }
+    composerBus.addEventListener('seed-work', onWork)
     composerBus.addEventListener('seed', onSeed)
     uiBus.addEventListener('focus-composer', focusEnd)
     return () => {
       composerBus.removeEventListener('seed', onSeed)
+      composerBus.removeEventListener('seed-work', onWork)
       composerBus.removeEventListener('studio-review', onReview)
       uiBus.removeEventListener('focus-composer', focusEnd)
     }
@@ -448,7 +486,11 @@ export function Composer() {
     // it waits for a new turn. The choice is used once and dropped.
     const geminiReview = !commandOf(body) && !opts.mode && !opts.goal && !opts.loop ? sentGemini : undefined
     if (geminiReview) delete opts.steer
-    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), onCreated: (id) => (created = id) })
+    // A Work follow-up goes as a new message to the lead with the record of that work, never into a reply under way.
+    const work = workRef && workRef.slot === sentFrom && chatId && body && !opts.mode && !opts.goal && !opts.loop ? { requestId: workRef.requestId } : undefined
+    setWorkRef(null)
+    if (work) delete opts.steer
+    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), onCreated: (id) => (created = id) })
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
@@ -468,7 +510,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini])
+  }, [text, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {

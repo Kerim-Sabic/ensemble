@@ -1,0 +1,303 @@
+import { memo, useMemo, useState } from 'react'
+import { Popover } from 'radix-ui'
+import { ArrowUpRight, Check, ChevronUp, CircleAlert, CircleDashed, CornerDownRight, FileText, ListChecks, MessageSquareQuote, RotateCcw, ShieldQuestion, SquareTerminal, UserCheck, X } from 'lucide-react'
+import type { Item, Task } from '@shared/types'
+import { evidenceStamp, type CheckRun } from '@shared/trace'
+import { workState, type Gap, type Move, type Target, type WorkState } from '@shared/work'
+import { agentKey, isBusy, leadOf, useStore } from '@/store'
+import { cn } from '@/lib/util'
+import { EvidenceDetail, useEvidence } from '../evidence/Evidence'
+import { revealItem } from './Transcript'
+import { seedWork } from './Composer'
+import './work-bar.css'
+
+// Work: where the latest substantial job in this chat stands, for the person coming back to it. One quiet line
+// above the message box while nobody works and something is still open or unverified (the run bar has that
+// place while work runs); it opens a panel with the request, what changed since, who did what, what the reply
+// says next to what the record shows, what is open, and a few next moves. A move only fills the message box.
+
+const NO_ITEMS: Item[] = []
+const NO_TASKS: Task[] = []
+
+/** Hidden until the job changes: per chat, the request and what is open, in this window's storage. */
+const hiddenKey = (chatId: string): string => `ensemble.work.hidden.${chatId}`
+const signature = (w: WorkState): string => `${w.request?.itemId}|${w.gaps.map((g) => g.kind + g.text).join(',')}`
+
+function useWorkState(chatId: string): { state: WorkState; leadId?: string } {
+  const lead = useStore((s) => leadOf(s, chatId))
+  const leadId = lead?.id
+  const items = useStore((s) => (leadId ? s.items[agentKey(chatId, leadId)] : undefined) ?? NO_ITEMS)
+  const tasks = useStore((s) => s.tasks[chatId] ?? NO_TASKS)
+  const chat = useStore((s) => s.chats.find((c) => c.id === chatId))
+  const members = useStore((s) => s.members)
+  // Who is at work and who stopped with a problem, as one string, so streaming text does not redraw this.
+  const agentSig = useStore((s) => {
+    let out = ''
+    for (const st of Object.values(s.agents)) if (st.chatId === chatId) out += `${st.accountId}:${isBusy(st) ? 'busy' : st.phase};`
+    return out
+  })
+  const busy = agentSig.includes(':busy;')
+  const base = useMemo(() => {
+    const names: Record<string, string> = {}
+    for (const [id, a] of Object.entries(members)) names[id] = a.name
+    const agents = agentSig.split(';').filter(Boolean).map((x) => {
+      const [accountId, phase] = x.split(':')
+      return { accountId, phase: phase === 'busy' ? ('thinking' as const) : (phase as 'idle') }
+    })
+    return { cwd: chat?.cwd, names, leadId, lead: items, tasks, agents, goal: chat?.goal, recovery: chat?.recovery, busy }
+  }, [chat?.cwd, chat?.goal, chat?.recovery, members, leadId, items, tasks, agentSig, busy])
+  // First what was asked (no evidence needed), then the record since then.
+  const first = useMemo(() => (busy ? null : workState({ ...base, evidence: null })), [base, busy])
+  const from = first?.request?.ts
+  const stamp = evidenceStamp({ goal: chat?.goal, tasks, records: items.length })
+  const ev = useEvidence(chatId, from ? { kind: 'since', from } : null, !!from && !busy, stamp)
+  const state = useMemo(() => (busy || !first?.request ? workState({ ...base, evidence: null }) : workState({ ...base, evidence: ev })), [base, busy, first, ev])
+  return { state, leadId }
+}
+
+const GAP_ICON: Record<Gap['kind'], { icon: typeof Check; tone: string }> = {
+  'check-failed': { icon: CircleAlert, tone: 'text-bad' },
+  'task-failed': { icon: CircleAlert, tone: 'text-bad' },
+  'reply-failed': { icon: CircleAlert, tone: 'text-bad' },
+  'task-interrupted': { icon: RotateCcw, tone: 'text-warn' },
+  stopped: { icon: RotateCcw, tone: 'text-warn' },
+  unsent: { icon: CornerDownRight, tone: 'text-warn' },
+  'task-open': { icon: CircleDashed, tone: 'text-warn' },
+  'goal-open': { icon: CircleDashed, tone: 'text-warn' },
+  'check-stale': { icon: ShieldQuestion, tone: 'text-warn' },
+  'check-unknown': { icon: ShieldQuestion, tone: 'text-ink-3' },
+  untested: { icon: ShieldQuestion, tone: 'text-warn' },
+  uncertain: { icon: ShieldQuestion, tone: 'text-ink-3' },
+  partial: { icon: CircleDashed, tone: 'text-ink-3' },
+}
+
+const CHECK_MARK: Record<CheckRun['state'], { label: string; tone: string }> = {
+  passed: { label: 'passed', tone: 'text-ok' },
+  failed: { label: 'failed', tone: 'text-bad' },
+  stale: { label: 'not run again after changes', tone: 'text-warn' },
+  unknown: { label: 'no clear result', tone: 'text-ink-3' },
+  'not-run': { label: 'not run', tone: 'text-ink-3' },
+}
+
+const time = (ts: number): string => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+function Heading({ children }: { children: React.ReactNode }) {
+  return <h4 className="work-heading">{children}</h4>
+}
+
+/** The panel's contents. */
+function WorkDetail({ chatId, leadId, state, close }: { chatId: string; leadId?: string; state: WorkState; close(): void }) {
+  const setModal = useStore((s) => s.setModal)
+  const [evidenceOpen, setEvidenceOpen] = useState(false)
+  const ev = useEvidence(chatId, state.request ? { kind: 'since', from: state.request.ts } : null, evidenceOpen)
+  const go = (t?: Target): void => {
+    if (!t) return
+    if (t.kind === 'task') setModal({ kind: 'task', taskId: t.id })
+    else if (t.kind === 'item') {
+      close()
+      revealItem(chatId, t.accountId, t.itemId)
+    } else if (t.kind === 'file') setModal({ kind: 'diff', chatId, path: t.path })
+    else setEvidenceOpen(true)
+  }
+  const move = (m: Move): void => {
+    if (m.id === 'send-waiting' || !m.prompt) return go(m.target)
+    if (!state.request) return
+    seedWork(chatId, m.prompt, state.request.itemId)
+    close()
+  }
+  const shownFiles = state.changed.slice(0, 6)
+  return (
+    <div className="work-detail">
+      <div className="flex items-start gap-2 px-4 pt-3.5 pb-2">
+        <ListChecks aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-2" />
+        <div className="min-w-0 flex-1">
+          <div className="text-[13.5px] font-semibold text-ink">Work in this chat</div>
+          <div className="text-[11.5px] text-ink-3">Since your request at {state.request ? time(state.request.ts) : '…'} · from Ensemble’s record of this chat</div>
+        </div>
+        <Popover.Close aria-label="Close" className="rounded-[7px] p-1 text-ink-3 hover:bg-hover hover:text-ink">
+          <X className="size-3.5" />
+        </Popover.Close>
+      </div>
+
+      {state.request && (
+        <section className="px-4 pb-2" aria-label="Your request">
+          <Heading>You asked</Heading>
+          <button className="work-quote" onClick={() => leadId && go({ kind: 'item', accountId: leadId, itemId: state.request!.itemId })} title="Show it in the chat">
+            <MessageSquareQuote aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ink-3" />
+            <span className="line-clamp-3">{state.request.text}</span>
+          </button>
+          {state.since.length > 0 && (
+            <ul className="mt-1 space-y-0.5">
+              {state.since.slice(-3).map((x) => (
+                <li key={x.itemId}>
+                  <button className="work-row" onClick={() => leadId && go({ kind: 'item', accountId: leadId, itemId: x.itemId })}>
+                    <CornerDownRight aria-hidden className="size-3 shrink-0 text-ink-4" />
+                    <span className="shrink-0 text-ink-3">{x.how === 'steered' ? 'Added while working' : x.how === 'continue' ? 'Continue' : 'Follow-up'}</span>
+                    <span className="min-w-0 truncate text-ink-2">{x.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {state.gaps.length > 0 && (
+        <section className="px-4 pb-2" aria-label="Still open">
+          <Heading>Still open</Heading>
+          <ul className="space-y-px">
+            {state.gaps.slice(0, 8).map((g, i) => {
+              const { icon: Icon, tone } = GAP_ICON[g.kind]
+              return (
+                <li key={`${g.kind}-${i}`}>
+                  <button className="work-row items-start" disabled={!g.target} onClick={() => go(g.target)}>
+                    <Icon aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', tone)} strokeWidth={2} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-ink">{g.text}</span>
+                      {g.detail && <span className="block line-clamp-2 text-[11.5px] text-ink-3">{g.detail}</span>}
+                    </span>
+                    {g.target && <ArrowUpRight aria-hidden className="mt-0.5 size-3 shrink-0 text-ink-4" />}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
+      {(state.reported || state.checks.length > 0 || state.reviews.length > 0) && (
+        <section className="px-4 pb-2" aria-label="Said and shown">
+          <Heading>Said and shown</Heading>
+          {state.reported && (
+            <div className="work-said">
+              <span className="text-[11px] font-medium text-ink-3">{state.reported.by} said{state.reported.status === 'interrupted' ? ', before it was stopped' : state.reported.status === 'error' ? ', before an error' : ''} · a claim, not a check</span>
+              <span className="line-clamp-3 text-ink-2">{state.reported.text}</span>
+            </div>
+          )}
+          <ul className="mt-1 space-y-px">
+            {state.checks.map((r) => (
+              <li key={r.command} className="work-row cursor-default">
+                <SquareTerminal aria-hidden className={cn('mt-px size-3.5 shrink-0', CHECK_MARK[r.state].tone)} />
+                <span className="shrink-0 font-medium text-ink">{r.what}</span>
+                <span className={cn('shrink-0', CHECK_MARK[r.state].tone)}>{CHECK_MARK[r.state].label}</span>
+                {r.summary && <span className="min-w-0 truncate text-ink-3">{r.summary}</span>}
+              </li>
+            ))}
+            {state.reviews.slice(-3).map((r) => (
+              <li key={`${r.by}-${r.ts}`} className="work-row cursor-default">
+                <UserCheck aria-hidden className="mt-px size-3.5 shrink-0 text-ink-3" />
+                <span className="shrink-0 font-medium text-ink">Review by {r.by}</span>
+                <span className="min-w-0 truncate text-ink-3">{r.verdict} · an opinion, not a test run</span>
+              </li>
+            ))}
+            {!state.checks.length && state.changed.length > 0 && (
+              <li className="work-row cursor-default text-ink-3">
+                <ShieldQuestion aria-hidden className="mt-px size-3.5 shrink-0" />
+                No test, build or type check ran after the changes
+              </li>
+            )}
+          </ul>
+          <button className="work-link" aria-expanded={evidenceOpen} onClick={() => setEvidenceOpen((o) => !o)}>
+            {evidenceOpen ? 'Hide the full record' : 'See the full record'}
+          </button>
+          {evidenceOpen && ev && <div className="work-evidence"><EvidenceDetail chatId={chatId} ev={ev} /></div>}
+        </section>
+      )}
+
+      {(state.who.length > 0 || shownFiles.length > 0) && (
+        <section className="px-4 pb-2" aria-label="Who did what">
+          <Heading>Who did what</Heading>
+          <ul className="space-y-px">
+            {state.who.slice(0, 5).map((x) => (
+              <li key={x.id} className="work-row cursor-default">
+                <span className="shrink-0 font-medium text-ink">{x.name}</span>
+                <span className="min-w-0 truncate text-ink-3">{x.did}</span>
+              </li>
+            ))}
+            {shownFiles.map((f) => (
+              <li key={f.path}>
+                <button className="work-row" disabled={!f.inProject} onClick={() => go({ kind: 'file', path: f.shown })} title={f.inProject ? 'Show what changed in this file' : 'Outside the chat’s folder'}>
+                  <FileText aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+                  <span className="min-w-0 truncate font-mono text-[11.5px] text-ink-2">{f.shown}</span>
+                </button>
+              </li>
+            ))}
+            {state.changed.length > shownFiles.length && <li className="px-2 text-[11.5px] text-ink-4">and {state.changed.length - shownFiles.length} more files</li>}
+          </ul>
+        </section>
+      )}
+
+      {state.next.length > 0 && (
+        <section className="work-next" aria-label="Next">
+          <Heading>Next</Heading>
+          <div className="flex flex-col gap-1.5">
+            {state.next.map((m, i) => (
+              <button key={m.id} className={cn('work-move', i === 0 && 'work-move-first')} onClick={() => move(m)}>
+                <span className="font-medium">{m.label}</span>
+                <span className="min-w-0 truncate text-[11.5px] opacity-75">{m.why}</span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] text-ink-4">A move fills the message box with the record of this work attached. Nothing is sent until you press Send.</p>
+        </section>
+      )}
+      {state.partial && <p className="px-4 pb-3 text-[11px] text-ink-4">Older steps were trimmed from the record, so it may not show everything that was done.</p>}
+    </div>
+  )
+}
+
+/** The line above the message box, and its panel. Nothing at all while there is nothing to say. */
+export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
+  const { state, leadId } = useWorkState(chatId)
+  const [open, setOpen] = useState(false)
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(hiddenKey(chatId)) || ''
+    } catch {
+      return ''
+    }
+  })
+  if (!state.show || state.reading) return null
+  const sig = signature(state)
+  if (hidden === sig) return null
+  const hide = (): void => {
+    setHidden(sig)
+    try {
+      localStorage.setItem(hiddenKey(chatId), sig)
+    } catch {
+      /* this window only */
+    }
+  }
+  const first = state.next[0]
+  const Icon = state.tone === 'attention' ? CircleAlert : ShieldQuestion
+  return (
+    <div className="work-wrap mx-auto flex w-full max-w-[820px] shrink-0 items-center gap-1 px-7 pb-1.5" data-work={state.tone}>
+      <span role="status" className="sr-only">Work in this chat: {state.headline}</span>
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button type="button" className="work-trigger" aria-label={`Work: ${state.headline}. Open details`}>
+            <Icon aria-hidden className={cn('size-4 shrink-0', state.tone === 'attention' ? 'text-warn' : 'text-ink-3')} strokeWidth={2} />
+            <span className="shrink-0 font-medium text-ink">Work</span>
+            <span className="min-w-0 flex-1 truncate text-ink-2" title={state.headline}>{state.headline}</span>
+            <ChevronUp aria-hidden className={cn('size-3.5 shrink-0 text-ink-3', open && 'rotate-180')} />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content aria-label="Work in this chat" side="top" align="start" sideOffset={6} collisionPadding={14}
+            className="work-panel no-drag z-[70] w-[460px] max-w-[92vw] overflow-y-auto rounded-[16px] bg-raised text-[12.5px] text-ink shadow-pop outline-none">
+            <WorkDetail chatId={chatId} leadId={leadId} state={state} close={() => setOpen(false)} />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      {first && first.prompt && state.request && (
+        <button type="button" className="work-action shrink-0" title={`${first.label}: fills the message box for you to review`}
+          onClick={() => seedWork(chatId, first.prompt, state.request!.itemId)}>
+          {first.label}
+        </button>
+      )}
+      <button type="button" className="work-hide shrink-0" aria-label="Hide until the work changes" title="Hide until the work changes" onClick={hide}>
+        <X className="size-3.5" />
+      </button>
+    </div>
+  )
+})

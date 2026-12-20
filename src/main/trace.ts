@@ -443,6 +443,47 @@ export class Tracer {
     return q.limit && out.length > q.limit ? out.slice(-q.limit) : out
   }
 
+  /**
+   * Everything the team did since a moment (Work: since the person's request). `reached`: the records kept
+   * go back that far. When they do not and older files were trimmed, the evidence says it is partial.
+   */
+  private since(chatId: string, recs: TraceRecord[], from: number, reached: boolean): Evidence {
+    const nameOf = (id: string): string => this.host.who(id)?.name || id
+    const e = evidenceOf(recs, from, Date.now(), nameOf)
+    return !reached && fs.existsSync(this.file(chatId, TRACE_KEEP_FILES)) ? { ...e, partial: true } : e
+  }
+
+  /**
+   * The same, read now and in one go, for a message being sent (Work's record goes with it). Only the files
+   * that reach back to `from` are read, newest first; writes still on their way are not in it.
+   */
+  evidenceSinceNow(chatId: string, from: number): Evidence {
+    const chunks: TraceRecord[][] = []
+    let reached = false
+    for (let n = 0; n <= TRACE_KEEP_FILES && !reached; n++) {
+      let text = ''
+      try {
+        text = fs.readFileSync(n ? this.file(chatId, n) : this.file(chatId), 'utf8')
+      } catch {
+        continue
+      }
+      const recs: TraceRecord[] = []
+      for (const line of text.split('\n')) {
+        if (!line) continue
+        try {
+          recs.push(JSON.parse(line) as TraceRecord)
+        } catch {
+          /* a line cut short by a crash */
+        }
+      }
+      chunks.unshift(recs)
+      if (recs.length && recs[0].ts <= from) reached = true
+    }
+    const recs = chunks.flat()
+    if (!recs.length) return NO_EVIDENCE
+    return this.since(chatId, recs, from, reached)
+  }
+
   /** An agent and whoever it started (and they started) in a stretch of the trace. */
   private family(recs: TraceRecord[], owner: string, from: number, to: number): Set<string> {
     const agents = new Set<string>([owner])
@@ -463,6 +504,7 @@ export class Tracer {
     const recs = await this.read(chatId)
     if (!recs.length) return NO_EVIDENCE
     const nameOf = (id: string): string => this.host.who(id)?.name || id
+    if (ref.kind === 'since') return this.since(chatId, recs, ref.from, recs.length > 0 && recs[0].ts <= ref.from)
     if (ref.kind === 'turn') {
       const span = replySpan(recs, ref.accountId, ref.itemId)
       if (!span) return NO_EVIDENCE
