@@ -15,3 +15,9 @@ A narrow optional path for ordinary conversation will help more than a blanket r
 5. Compare the paths through the composer in the isolated demo, with a small and a large window in both themes. Keep Quick easy to find. Flag the exact circumstances where it can take effect and when the original setting wins.
 
 Reference on 20 December 2026 — [Google's Antigravity ACP server](https://antigravity.google/docs/ide/extensions/acp/) describes an extra prompt while one is active as steering. This is provider-specific. The [ACP prompt-turn contract](https://agentclientprotocol.com/protocol/prompt-turn) covers cancellation and terminal replies. [ACP content types](https://agentclientprotocol.com/protocol/content) have distinct capabilities for images, audio and embedded resources. Platform support for an attachment does not prove a particular model received its content.
+
+## Public exclusion test
+
+Freeze the implementation and score once on [CLINC150](https://aclanthology.org/D19-1131/) (November 2019, [dataset revision](https://github.com/clinc/oos-eval/tree/828f8093932c8fe6ca7936c3d2e52903b1c523de) 1 June 2021) and the reserved BFCL v4 single-turn inputs already pinned for the model study. The first developer-written examples remain a regression suite only. Neither public test is evidence that a reply is good. No model is run here.
+
+For CLINC150, all 4,500 in-scope test messages should bypass local status. Only intents greeting, thank_you and calculator are acceptable matches for a lighter answer. Count and separately report matches among 1,000 out-of-scope messages because their intents are unknown. For BFCL use only the reserved replication inputs and reject both routes for every request. Any clear misdirected action blocks the automatic switch. Scoring the fixed rule on raw questions does not use any tool definitions or answers, and must not influence the independent sampling or scoring of function calls.
