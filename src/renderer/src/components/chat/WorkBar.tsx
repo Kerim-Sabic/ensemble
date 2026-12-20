@@ -1,8 +1,8 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useMemo, useRef, useState } from 'react'
 import { Popover } from 'radix-ui'
 import { ArrowUpRight, Check, ChevronUp, CircleAlert, CircleDashed, CornerDownRight, FileText, ListChecks, MessageSquareQuote, RotateCcw, ShieldQuestion, SquareTerminal, UserCheck, X } from 'lucide-react'
 import type { Item, Task } from '@shared/types'
-import { evidenceStamp, type CheckRun } from '@shared/trace'
+import { evidenceStamp, type CheckRun, type Evidence } from '@shared/trace'
 import { workState, type Gap, type Move, type Target, type WorkState } from '@shared/work'
 import { useShallow } from 'zustand/react/shallow'
 import { agentKey, isBusy, leadOf, useStore } from '@/store'
@@ -25,7 +25,7 @@ const NO_LISTS: Item[][] = []
 const hiddenKey = (chatId: string): string => `ensemble.work.hidden.${chatId}`
 const signature = (w: WorkState): string => `${w.request?.itemId}|${w.gaps.map((g) => g.kind + g.text).join(',')}`
 
-function useWorkState(chatId: string): WorkState {
+function useWorkState(chatId: string): { state: WorkState; ev: Evidence | null } {
   const lead = useStore((s) => leadOf(s, chatId))
   const leadId = lead?.id
   const items = useStore((s) => (leadId ? s.items[agentKey(chatId, leadId)] : undefined) ?? NO_ITEMS)
@@ -63,7 +63,7 @@ function useWorkState(chatId: string): WorkState {
   // A read that comes back for an earlier request (the job changed meanwhile) is not this job's record.
   const ev = read && read.from === from ? read : null
   const state = useMemo(() => (busy || !first?.request ? workState({ ...base, evidence: null }) : workState({ ...base, evidence: ev })), [base, busy, first, ev])
-  return state
+  return { state, ev }
 }
 
 const GAP_ICON: Record<Gap['kind'], { icon: typeof Check; tone: string }> = {
@@ -98,18 +98,26 @@ function Heading({ children }: { children: React.ReactNode }) {
 }
 
 /** The panel's contents. */
-function WorkDetail({ chatId, state, close }: { chatId: string; state: WorkState; close(): void }) {
+function WorkDetail({ chatId, state, ev, close }: { chatId: string; state: WorkState; ev: Evidence; close(): void }) {
   const setModal = useStore((s) => s.setModal)
   const [evidenceOpen, setEvidenceOpen] = useState(false)
-  const ev = useEvidence(chatId, state.request ? { kind: 'since', from: state.request.ts } : null, evidenceOpen)
+  const [allGaps, setAllGaps] = useState(false)
+  const details = useRef<HTMLDivElement>(null)
+  const openRecord = (): void => {
+    setEvidenceOpen(true)
+    requestAnimationFrame(() => {
+      details.current?.focus({ preventScroll: true })
+      details.current?.scrollIntoView({ block: 'start' })
+    })
+  }
   const go = (t?: Target): void => {
     if (!t) return
+    if (t.kind === 'evidence') return openRecord()
+    close()
     if (t.kind === 'task') setModal({ kind: 'task', taskId: t.id })
     else if (t.kind === 'item') {
-      close()
       revealItem(chatId, t.accountId, t.itemId)
     } else if (t.kind === 'file') setModal({ kind: 'diff', chatId, path: t.path })
-    else setEvidenceOpen(true)
   }
   const move = (m: Move): void => {
     if (m.id === 'send-waiting' || !m.prompt) return go(m.target)
@@ -121,71 +129,76 @@ function WorkDetail({ chatId, state, close }: { chatId: string; state: WorkState
   const owner = state.owner
   return (
     <div className="work-detail">
-      <div className="flex items-start gap-2 px-4 pt-3.5 pb-2">
+      <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-3">
         <ListChecks aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-2" />
         <div className="min-w-0 flex-1">
           <div className="text-[13.5px] font-semibold text-ink">Work in this chat</div>
-          <div className="text-[11.5px] text-ink-3">Since your request at {state.request ? time(state.request.ts) : '…'} · from Ensemble’s record of this chat</div>
+          <div className="text-[11.5px] text-ink-3">Since your request at {state.request ? time(state.request.ts) : '…'}</div>
         </div>
         <Popover.Close aria-label="Close" className="rounded-[7px] p-1 text-ink-3 hover:bg-hover hover:text-ink">
           <X className="size-3.5" />
         </Popover.Close>
       </div>
 
-      {state.request && (
-        <section className="px-4 pb-2" aria-label="Your request">
-          <Heading>You asked</Heading>
-          <button className="work-quote" onClick={() => owner && go({ kind: 'item', accountId: owner, itemId: state.request!.itemId })} title="Show it in the chat">
-            <MessageSquareQuote aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ink-3" />
-            <span className="line-clamp-3">{state.request.text}</span>
-          </button>
-          {state.since.length > 0 && (
-            <ul className="mt-1 space-y-0.5">
-              {state.since.slice(-3).map((x) => (
-                <li key={x.itemId}>
-                  <button className="work-row" onClick={() => owner && go({ kind: 'item', accountId: owner, itemId: x.itemId })}>
-                    <CornerDownRight aria-hidden className="size-3 shrink-0 text-ink-4" />
-                    <span className="shrink-0 text-ink-3">{x.how === 'steered' ? 'Added while working' : x.how === 'continue' ? 'Continue' : x.how === 'answer' ? 'Your answer' : 'Follow-up'}</span>
-                    <span className="min-w-0 truncate text-ink-2">{x.text}</span>
-                  </button>
-                </li>
-              ))}
+      <div className="work-body">
+        {state.request && (
+          <section className="px-4 pb-2" aria-label="Your request">
+            <Heading>You asked</Heading>
+            <button className="work-quote" onClick={() => owner && go({ kind: 'item', accountId: owner, itemId: state.request!.itemId })} title="Show it in the chat">
+              <MessageSquareQuote aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ink-3" />
+              <span className="line-clamp-3">{state.request.text}</span>
+            </button>
+            {state.since.length > 0 && (
+              <ul className="mt-1 space-y-0.5">
+                {state.since.slice(-3).map((x) => (
+                  <li key={x.itemId}>
+                    <button className="work-row" onClick={() => owner && go({ kind: 'item', accountId: owner, itemId: x.itemId })}>
+                      <CornerDownRight aria-hidden className="size-3 shrink-0 text-ink-4" />
+                      <span className="shrink-0 text-ink-3">{x.how === 'steered' ? 'Added while working' : x.how === 'continue' ? 'Continue' : x.how === 'answer' ? 'Your answer' : 'Follow-up'}</span>
+                      <span className="min-w-0 truncate text-ink-2">{x.text}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {state.readOnly && <p className="mt-1 px-1.5 text-[11.5px] text-ink-3">Your request was read-only. Suggested follow-ups keep that constraint.</p>}
+            {state.laterRequest && <p className="mt-1 px-1.5 text-[11.5px] text-ink-3">You’ve asked another question since then. Choose an action below to return to this request.</p>}
+          </section>
+        )}
+
+        {state.gaps.length > 0 && (
+          <section className="px-4 pb-2" aria-label="Still open">
+            <Heading>Still open</Heading>
+            <ul className="space-y-px">
+              {state.gaps.slice(0, allGaps ? undefined : 8).map((g, i) => {
+                const { icon: Icon, tone } = GAP_ICON[g.kind]
+                return (
+                  <li key={`${g.kind}-${i}`}>
+                    <button className="work-row items-start" disabled={!g.target} onClick={() => go(g.target)}>
+                      <Icon aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', tone)} strokeWidth={2} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-ink">{g.text}</span>
+                        {g.detail && <span className="block line-clamp-2 text-[11.5px] text-ink-3">{g.detail}</span>}
+                      </span>
+                      {g.target && <ArrowUpRight aria-hidden className="mt-0.5 size-3 shrink-0 text-ink-4" />}
+                    </button>
+                  </li>
+                )
+              })}
             </ul>
-          )}
-          {state.readOnly && <p className="mt-1 px-1.5 text-[11.5px] text-ink-3">You asked for this to only look, without changing files. The moves below keep to that.</p>}
-          {state.laterRequest && <p className="mt-1 px-1.5 text-[11.5px] text-ink-3">You asked something else since. A move below carries this work on; “continue” alone does not.</p>}
-        </section>
-      )}
+            {state.gaps.length > 8 && (
+              <button className="work-link" aria-expanded={allGaps} onClick={() => setAllGaps(!allGaps)}>
+                {allGaps ? 'Show fewer' : `Show ${state.gaps.length - 8} more`}
+              </button>
+            )}
+          </section>
+        )}
 
-      {state.gaps.length > 0 && (
-        <section className="px-4 pb-2" aria-label="Still open">
-          <Heading>Still open</Heading>
-          <ul className="space-y-px">
-            {state.gaps.slice(0, 8).map((g, i) => {
-              const { icon: Icon, tone } = GAP_ICON[g.kind]
-              return (
-                <li key={`${g.kind}-${i}`}>
-                  <button className="work-row items-start" disabled={!g.target} onClick={() => go(g.target)}>
-                    <Icon aria-hidden className={cn('mt-0.5 size-3.5 shrink-0', tone)} strokeWidth={2} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-ink">{g.text}</span>
-                      {g.detail && <span className="block line-clamp-2 text-[11.5px] text-ink-3">{g.detail}</span>}
-                    </span>
-                    {g.target && <ArrowUpRight aria-hidden className="mt-0.5 size-3 shrink-0 text-ink-4" />}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
-
-      {(state.reported || state.checks.length > 0 || state.reviews.length > 0) && (
-        <section className="px-4 pb-2" aria-label="Said and shown">
-          <Heading>Said and shown</Heading>
+        <section className="px-4 pb-2" aria-label="Reply and checks">
+          <Heading>Reply and checks</Heading>
           {state.reported && (
             <div className="work-said">
-              <span className="text-[11px] font-medium text-ink-3">{state.reported.by} said{state.reported.status === 'interrupted' ? ', before it was stopped' : state.reported.status === 'error' ? ', before an error' : ''} · a claim, not a check</span>
+              <span className="text-[11.5px] font-medium text-ink-3">{state.reported.by}{state.reported.status === 'interrupted' ? ' · Interrupted reply' : state.reported.status === 'error' ? ' · Reply before error' : ' · Reported result'}</span>
               <span className="line-clamp-3 text-ink-2">{state.reported.text}</span>
             </div>
           )}
@@ -202,69 +215,69 @@ function WorkDetail({ chatId, state, close }: { chatId: string; state: WorkState
               <li key={`${r.by}-${r.ts}`} className="work-row cursor-default">
                 <UserCheck aria-hidden className="mt-px size-3.5 shrink-0 text-ink-3" />
                 <span className="shrink-0 font-medium text-ink">Review by {r.by}</span>
-                <span className="min-w-0 truncate text-ink-3">{r.verdict} · an opinion, not a test run</span>
+                <span className="min-w-0 truncate text-ink-3" title={r.verdict}>{r.verdict}</span>
               </li>
             ))}
             {!state.checks.length && state.changed.length > 0 && (
               <li className="work-row cursor-default text-ink-3">
                 <ShieldQuestion aria-hidden className="mt-px size-3.5 shrink-0" />
-                No test, build or type check ran after the changes
+                No checks recorded after the changes
               </li>
             )}
           </ul>
-          <button className="work-link" aria-expanded={evidenceOpen} onClick={() => setEvidenceOpen((o) => !o)}>
-            {evidenceOpen ? 'Hide the full record' : 'See the full record'}
+          <button className="work-link" aria-expanded={evidenceOpen} onClick={() => evidenceOpen ? setEvidenceOpen(false) : openRecord()}>
+            {evidenceOpen ? 'Hide details' : 'Show recorded steps'}
           </button>
-          {evidenceOpen && ev && <div className="work-evidence"><EvidenceDetail chatId={chatId} ev={ev} /></div>}
+          {evidenceOpen && <div ref={details} tabIndex={-1} role="region" aria-label="Recorded steps" className="work-evidence"><EvidenceDetail chatId={chatId} ev={ev} /></div>}
         </section>
-      )}
 
-      {(state.who.length > 0 || shownFiles.length > 0) && (
-        <section className="px-4 pb-2" aria-label="Who did what">
-          <Heading>Who did what</Heading>
-          <ul className="space-y-px">
-            {state.who.slice(0, 5).map((x) => (
-              <li key={x.id} className="work-row cursor-default">
-                <span className="shrink-0 font-medium text-ink">{x.name}</span>
-                <span className="min-w-0 truncate text-ink-3">{x.did}</span>
-              </li>
-            ))}
-            {shownFiles.map((f) => (
-              <li key={f.path}>
-                <button className="work-row" disabled={!f.inProject} onClick={() => go({ kind: 'file', path: f.shown })} title={f.inProject ? 'Show what changed in this file' : 'Outside the chat’s folder'}>
-                  <FileText aria-hidden className="size-3.5 shrink-0 text-ink-3" />
-                  <span className="min-w-0 truncate font-mono text-[11.5px] text-ink-2">{f.shown}</span>
-                </button>
-              </li>
-            ))}
-            {state.changed.length > shownFiles.length && <li className="px-2 text-[11.5px] text-ink-4">and {state.changed.length - shownFiles.length} more files</li>}
-          </ul>
-        </section>
-      )}
+        {(state.who.length > 0 || shownFiles.length > 0) && (
+          <section className="px-4 pb-2" aria-label="Who did what">
+            <Heading>Who did what</Heading>
+            <ul className="space-y-px">
+              {state.who.slice(0, 5).map((x) => (
+                <li key={x.id} className="work-row cursor-default">
+                  <span className="shrink-0 font-medium text-ink">{x.name}</span>
+                  <span className="min-w-0 truncate text-ink-3">{x.did}</span>
+                </li>
+              ))}
+              {shownFiles.map((f) => (
+                <li key={f.path}>
+                  <button className="work-row" disabled={!f.inProject} onClick={() => go({ kind: 'file', path: f.shown })} title={f.inProject ? 'Show what changed in this file' : 'Outside the chat’s folder'}>
+                    <FileText aria-hidden className="size-3.5 shrink-0 text-ink-3" />
+                    <span className="min-w-0 truncate font-mono text-[11.5px] text-ink-2">{f.shown}</span>
+                  </button>
+                </li>
+              ))}
+              {state.changed.length > shownFiles.length && <li className="px-2 text-[11.5px] text-ink-4">and {state.changed.length - shownFiles.length} more files</li>}
+            </ul>
+          </section>
+        )}
 
+      </div>
       {state.next.length > 0 && (
         <section className="work-next" aria-label="Next">
-          <Heading>Next</Heading>
           <div className="flex flex-col gap-1.5">
             {state.next.map((m, i) => (
-              <button key={m.id} className={cn('work-move', i === 0 && 'work-move-first')} onClick={() => move(m)}>
-                <span className="font-medium">{m.label}</span>
-                <span className="min-w-0 truncate text-[11.5px] opacity-75">{m.why}</span>
+              <button key={m.id} className={cn('work-move', i === 0 && 'work-move-first')} onClick={() => move(m)} title={m.why}>
+                <span className="font-medium">{m.id === 'send-waiting' ? 'Show unsent message' : m.label}</span>
+                <ArrowUpRight className="size-3.5 shrink-0" aria-hidden />
               </button>
             ))}
           </div>
-          <p className="mt-1.5 text-[11px] text-ink-4">A move fills the message box with the record of this work attached. Nothing is sent until you press Send.</p>
+          {state.next.some(m => m.prompt) && <p className="mt-2 text-[11.5px] text-ink-3">Review the draft before sending. It includes this chat’s work record.</p>}
         </section>
       )}
-      {state.partial && <p className="px-4 pb-3 text-[11px] text-ink-4">The record does not reach back to your request, so it may not show everything that was done.</p>}
     </div>
   )
 }
 
 /** The line above the message box, and its panel. Nothing at all while there is nothing to say. */
 export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
-  const state = useWorkState(chatId)
-  const [open, setOpen] = useState(false)
+  const { state, ev } = useWorkState(chatId)
+  const [opened, setOpened] = useState<string | null>(null)
+  const open = !!opened && opened === state.request?.itemId
+  const setOpen = (value: boolean): void => setOpened(value ? state.request?.itemId ?? null : null)
   const [hidden, setHidden] = useState(() => {
     try {
       return localStorage.getItem(hiddenKey(chatId)) || ''
@@ -272,7 +285,7 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
       return ''
     }
   })
-  if (!state.show || state.reading) return null
+  if (!state.show || state.reading || !ev) return null
   const sig = signature(state)
   if (hidden === sig) return null
   const hide = (): void => {
@@ -300,7 +313,7 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
         <Popover.Portal>
           <Popover.Content aria-label="Work in this chat" side="top" align="start" sideOffset={6} collisionPadding={14}
             className="work-panel no-drag z-[70] w-[460px] max-w-[92vw] overflow-y-auto rounded-[16px] bg-raised text-[12.5px] text-ink shadow-pop outline-none">
-            <WorkDetail chatId={chatId} state={state} close={() => setOpen(false)} />
+            <WorkDetail chatId={chatId} state={state} ev={ev} close={() => setOpen(false)} />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

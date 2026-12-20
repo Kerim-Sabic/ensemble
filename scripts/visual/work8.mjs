@@ -23,6 +23,8 @@ const steps = [
     js: `${prelude}
 for (let i = 0; i < 6; i++) { const x = [...document.querySelectorAll('button')].find(x => /^(Continue|Start with an empty chat|Skip)/.test(x.textContent.trim())); if (!x) break; x.click(); await sleep(800) }
 const chat = await ensemble.createChat({ cwd: 'scripts/visual/northwind57', title: 'Northwind storefront' })
+// The demo folder is inside the developer's checkout. Scripted work should never create real task branches there.
+await ensemble.setChatWorktrees(chat.id, false)
 localStorage.setItem('shot.chat', chat.id)
 await S().openChat(chat.id); await sleep(600)
 const lead = S().accounts.find(a => a.enabled)

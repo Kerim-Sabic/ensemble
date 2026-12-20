@@ -10,6 +10,26 @@ const dir = resolve('.shots', name)
 mkdirSync(dir, { recursive: true })
 const steps = JSON.parse(readFileSync('.shots/work8/visual-steps.json', 'utf8'))
 
+async function inspectRecord() {
+  const panel = document.querySelector('.work-panel')
+  const scroller = panel?.querySelector('.work-body')
+  const actions = panel?.querySelector('.work-next')
+  const show = [...(panel?.querySelectorAll('button') || [])].find(b => b.textContent === 'Show recorded steps')
+  if (!scroller || !actions || !show) throw Error('Missing record controls')
+  show.click()
+  await new Promise(r => setTimeout(r, 320))
+  const detail = panel.querySelector('.work-evidence')
+  if (!detail || document.activeElement !== detail) throw Error('Opening the record lost focus')
+  const area = scroller.getBoundingClientRect()
+  const footer = actions.getBoundingClientRect()
+  const top = detail.getBoundingClientRect().top
+  if (area.bottom > footer.top + 1 || footer.bottom > innerHeight || top < area.top - 1 || top >= area.bottom)
+    throw Error('The recorded steps or the actions are covered')
+  if (panel.scrollWidth > panel.clientWidth + 1 || scroller.scrollWidth > scroller.clientWidth + 1)
+    throw Error('Work scrolls sideways')
+  return 'The compact record is in view with focus and unobstructed actions'
+}
+
 // Install a second completed request with the old evidence still in the renderer.
 // A settled screenshot alone misses the stale task shown during the evidence debounce.
 async function changeRequest() {
@@ -45,6 +65,7 @@ async function changeRequest() {
   return 'Changed requests without carrying over stale work'
 }
 
+steps.push({ js: 'return await (' + inspectRecord + ')()', shot: 'work-record-small-dark.png', wait: 250 })
 steps.push({ js: 'return await (' + changeRequest + ')()', shot: 'new-request.png', wait: 250 })
 const file = resolve(dir, 'steps.json')
 writeFileSync(file, JSON.stringify(steps))
@@ -56,5 +77,6 @@ assert.doesNotMatch(output, /\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled
 assert.match(output, /messages sent before (\d+), after \1\b/)
 assert.match(output, /aside shown: true/)
 assert.match(output, /small panel open: true/)
+assert.match(output, /The compact record is in view with focus and unobstructed actions/)
 assert.match(output, /Changed requests without carrying over stale work/)
 console.log('Work passed the draft, send, compact window and request isolation checks.')

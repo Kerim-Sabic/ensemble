@@ -279,7 +279,7 @@ export function workState(w: WorkInput): WorkState {
   const raised = reviews.filter((r) => !r.ok)
   if (raised.length) gaps.push({ kind: 'review-raised', text: `${raised.length === 1 ? 'A review' : `${raised.length} reviews`} raised problems (an opinion, not a check)`, detail: clip(raised[raised.length - 1].verdict, 200), target: { kind: 'evidence' } })
   const partial = !!ev?.partial
-  if (partial) gaps.push({ kind: 'partial', text: 'The record does not reach back to the request; only its later steps are in it' })
+  if (partial) gaps.push({ kind: 'partial', text: 'The earliest steps are missing from this record.' })
 
   // ── who did what (as marked: a task "done" is its owner's word, not proof) ──
   const did = new Map<string, { files: number; cmds: number; tasks: string[] }>()
