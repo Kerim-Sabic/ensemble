@@ -1,0 +1,50 @@
+{
+  "by_score": [
+    "claude-4-6-opus",
+    "claude-4-5-opus-high",
+    "gemini-3-flash-high",
+    "minimax-2-5-high",
+    "glm-5-high",
+    "gpt-5-2-high",
+    "kimi-k2-5-high",
+    "deepseek-3-2-high",
+    "claude-4-5-sonnet-high",
+    "claude-4-5-haiku-high",
+    "gpt-5-mini"
+  ],
+  "by_novelty": [
+    "claude-4-6-opus",
+    "claude-4-5-opus-high",
+    "gemini-3-flash-high",
+    "glm-5-high",
+    "claude-4-5-haiku-high",
+    "claude-4-5-sonnet-high",
+    "deepseek-3-2-high",
+    "gpt-5-2-high",
+    "gpt-5-mini",
+    "kimi-k2-5-high",
+    "minimax-2-5-high"
+  ],
+  "by_project": {
+    "astropy__astropy": "claude-4-5-opus-high",
+    "django__django": "minimax-2-5-high",
+    "matplotlib__matplotlib": "minimax-2-5-high",
+    "mwaskom__seaborn": "minimax-2-5-high",
+    "pallets__flask": "claude-4-6-opus",
+    "psf__requests": "claude-4-6-opus",
+    "pydata__xarray": "minimax-2-5-high",
+    "pylint-dev__pylint": "claude-4-6-opus",
+    "pytest-dev__pytest": "claude-4-5-opus-high",
+    "scikit-learn__scikit-learn": "gemini-3-flash-high",
+    "sphinx-doc__sphinx": "gpt-5-2-high",
+    "sympy__sympy": "claude-4-6-opus"
+  },
+  "dev": 105,
+  "development_hash": "958ce0d121069c8c3909e7a52316995765d9446b28520fd855d2ae2967bd9f39",
+  "files": {
+    "sw-info.json": "ace3fc23471a45e40efe023fdfe53aa3ef786e2f59344e13e8eb8b655c16dc5a",
+    "sw-pins.json": "1436043681a3d70a6272727d371c66a84a1fe26c6095e9c9387815709268abaf",
+    "software.py": "5389f9159dd2fbe4f919105acc6ef25be569010232ec4776f1858cdcf857a27e",
+    "statistics8.py": "652b2315b327c6c9a5221923869cce42e25b4771652efbaf26173adfe7c2b50b"
+  }
+}
