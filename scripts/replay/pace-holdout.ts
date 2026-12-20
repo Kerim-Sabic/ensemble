@@ -8,7 +8,7 @@ let blocked = 0
 for (const [source, list] of Object.entries(doc)) {
   // No intent on either benchmark is known to mean Ensemble progress.
   // In CLINC only a greeting, thanks or arithmetic can clearly use Quick.
-  const light = (label:string) => source === 'clinc' && ['greeting','thank_you','calculator'].includes(label)
+  const light = (label:string) => source.startsWith('clinc') && ['greeting','thank_you','calculator'].includes(label)
   const counts: Record<string, number> = {}
   let positives = 0, quick = 0, local = 0, excluded = 0
   for (const [text, label] of list) {

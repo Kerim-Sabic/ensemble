@@ -21,7 +21,8 @@ export function conversational(text: string): boolean {
   if (!p) return false
   if (/^(?:(?:hi|hey|hello|hey there|hi there|zdravo|ćao|pozdrav|good (?:morning|afternoon|evening))(?: 👋)?|(?:are )?(?:you|u) there|(?:got it,? )?(?:thank you|thanks|thank u|thx|tnx|ty|hvala)(?: so much| a lot| puno)?|cheers|what do (?:you|u) mean|(?:can|could) (?:you|u) (?:explain that simply|say that again)|shorter(?: please)?)$/iu.test(p)) return true
   if (/^(?:[Ww]hat (?:is (?:an? )?|does ))[A-Z][A-Z0-9]{1,6}(?: mean| stand for)?$/.test(p)) return true
-  return /^(?:(?:what is|how much is) )?-?\d{1,9}(?:\.\d{1,6})? *(?:\+|\-|\*|×|÷|\/) *-?\d{1,9}(?:\.\d{1,6})?$/i.test(p)
+  // A bare number pair can be a reply, a date, a score, a ratio or a range.
+  return /^(?:what is|how much is) -?\d{1,9}(?:\.\d{1,6})? *(?:\+|\-|\*|×|÷|\/) *-?\d{1,9}(?:\.\d{1,6})?$/i.test(p)
 }
 
 export function soloText(req: SendRequest): boolean {
