@@ -1,12 +1,19 @@
-// Run: node scripts/visual/resume176.mjs, then scripts/shoot-own.ps1 -Name resume176 -Script .shots/resume176/visual-steps.json -Fresh -Speed 0.5
-// visual-steps.json for the Resume review checkpoint in a demo chat. The checkpoint itself (.shots/resume176/fixture.json)
-// is made by the real NativeTimeline from scripted pages (.shots/resume176/make-fixture.ts): 16 clips, stopped part way.
-// It is placed in the window's transcript as a demo; no model, account, file or network is used, and nothing is sent.
+// Run from the project root with node scripts/visual/resume176.mjs --check
+// Generates a real checkpoint from scripted pages and puts it in the demo transcript.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.shots/resume176')
-const fixture = JSON.parse(fs.readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+import { pathToFileURL } from 'node:url'
+import { rolldown } from 'rolldown'
+const name = 'ReviewCheck' + Date.now()
+const dir = path.resolve('.shots', name)
+fs.mkdirSync(dir, { recursive: true })
+const file = path.join(dir, 'fixture.mjs')
+const bundle = await rolldown({ input: 'scripts/visual/review-fixture.ts', platform: 'node', external: ['electron'] })
+try { await bundle.write({ file, format: 'esm' }) } finally { await bundle.close() }
+const fixture = await (await import(pathToFileURL(file).href)).fixture()
+assert.equal(fixture.review.clips.length, 16)
 // Two stand-in clips for the older-chat path (Attach these clips again): tiny local files, never uploaded.
 const clipDir = path.join(dir, 'clips')
 fs.mkdirSync(clipDir, { recursive: true })
@@ -75,6 +82,7 @@ return 'box now: ' + (box()?.value || '').slice(0, 90) + ' | draft kept: ' + doc
     js: `${prelude}
 // An older chat with no checkpoint: the person's own message row attaches its clips again, unapproved.
 const chat = await ensemble.createChat({ cwd: 'scripts/visual/northwind57', title: 'Atlas and birch (older chat)' })
+await ensemble.setChatWorktrees(chat.id, false)
 await S().openChat(chat.id); await sleep(800)
 const lead = S().accounts.find(a => a.enabled)
 await ensemble.send({ chatId: chat.id, to: lead.id, text: 'Review both cuts in full, picture and sound.', attachments: ${JSON.stringify(clips)}.map(p => ({ kind: 'file', name: p.split('/').pop().split(String.fromCharCode(92)).pop(), path: p })) })
@@ -95,4 +103,18 @@ return 'small card width ' + Math.round(card().getBoundingClientRect().width)`,
   },
 ]
 fs.writeFileSync(path.join(dir, 'visual-steps.json'), JSON.stringify(steps, null, 1))
-console.log('wrote', steps.length, 'steps')
+console.log(dir)
+if (process.argv.includes('--check')) {
+  const output = execFileSync('powershell.exe', ['-NoProfile', '-File', 'scripts/shoot-own.ps1',
+    '-Name', name, '-Script', path.join(dir, 'visual-steps.json'), '-Speed', '0.5', '-TimeoutSec', '150'], { encoding: 'utf8', windowsHide: true })
+  console.log(output)
+  assert.doesNotMatch(output, /\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled/i)
+  assert.match(output, /clips shown: 16\b/)
+  assert.match(output, /box: Resume the full timeline review.*clip 3\b/)
+  assert.match(output, /messages sent before (\d+), after \1\b/)
+  assert.match(output, /draft kept: true/)
+  assert.match(output, /button: Attach these 2 clips again.*atlas-intro\.mp4.*birch-demo\.mp4.*approved boxes ticked: 0/)
+  assert.match(output, /small card width [1-9]\d{2}/)
+  for (const step of steps) if (step.shot) assert.ok(fs.statSync(path.join(dir, step.shot)).size > 4096)
+  console.log('Review passed the 16-clip, resume, draft, legacy order and no-approval checks.')
+}
