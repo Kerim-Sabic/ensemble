@@ -114,7 +114,8 @@
 }
 .study-dot:hover .study-dot-title, .study-dot:focus-visible .study-dot-title, .study-dot[aria-pressed=true] .study-dot-title { color: var(--tone) }
 .study-dot:hover .study-core, .study-dot:focus-visible .study-core { transform: scale(1.13) }
-.study-muted { opacity: .57 }
+.study-muted .study-core { opacity: .67 }
+.study-muted .study-dot-title { color: var(--ink-2) }
 .study-link { stroke: var(--tone) }
 .study-inspector .study-neuron-icon { background: color-mix(in srgb, var(--tone) 10%, transparent); color: var(--tone) }
 @media (prefers-reduced-motion:no-preference) {

@@ -9,6 +9,9 @@ const name = 'Studies8-' + Date.now()
 const dir = path.resolve('.shots', name)
 const file = path.join(dir, 'steps.json')
 fs.mkdirSync(dir, { recursive: true })
+const links = path.join(dir,'Second library')
+fs.mkdirSync(links)
+for (let i=1;i<=520;i++) fs.writeFileSync(path.join(links, 'Field '+String(i).padStart(3,'0')+'.md'), 'A shared source\n<https://example.com/guide>\n')
 console.log(dir)
 const steps = [
   { size:[1480,940],theme:'light',wait:1400 },
@@ -18,7 +21,7 @@ const steps = [
     window.c = () => window.__cortex.getState()
     window.find = s => document.querySelector(s)
     window.until = async (fn, msg) => {
-      for(let i=0; i<130; i++) { if (fn()) return; await sl(100) }
+      for(let i=0; i<75; i++) { if (fn()) return; await sl(100) }
       throw Error(msg+' · '+(find('[data-cortex-studies]')?.innerText || 'no study view').slice(0,300))
     }
     if (!st().env.demo) throw Error('Demo only')
@@ -49,6 +52,27 @@ const steps = [
     if (!data.neighbors.some(n=>n.ref==='Projects/Payment testing.md' && n.urls.includes('https://example.com/guide'))) throw Error('URL link missing')
     return 'Study passed and appeared live'
   `,wait:600,shot:'study-live-light.png' },
+  { js:`
+    st().setView('chat')
+    await until(()=>find('[data-open-study=test-checkout-flows]'),'Missing route from chat')
+    await sl(700)
+    const direct = find('[data-open-study=test-checkout-flows]')
+    if(!direct.innerText.includes('In use') || !direct.innerText.includes('3 sources')) throw Error('Wrong study state')
+    if (document.querySelectorAll('[data-open-study=test-checkout-flows]').length !== 1) throw Error('Duplicate link')
+    direct.focus()
+    await sl(100)
+    if (document.activeElement!==direct) throw Error('Focus lost to '+document.activeElement.tagName)
+    return 'Study accessible from chat'
+  `,wait:330,shot:'chat-light.png'},
+  { keys:['Enter'], js:`
+    await until(()=>find('[data-neuron=s0]') && c().studyName==='test-checkout-flows','Study did not open from chat '+st().view+' '+c().tab+' '+c().studyName+' '+document.activeElement.tagName)
+    find('[data-neuron=s0]').focus()
+    return 'Map opened by keyboard'
+  `,wait:200},
+  { keys:['Space'], js:`
+    await until(()=>find('[data-evidence=s0]'),'Source did not open by keyboard')
+    return 'Keyboard opened source'
+  `},
   { js:`
     await learn('/learn how to inspect payment forms','inspect-payment-forms')
     c().study('test-checkout-flows')
@@ -115,6 +139,38 @@ const steps = [
     if (!note.links.some(n=>n.path===other.path) || !other.backlinks.some(n=>n.path===note.path) || !graph.edges.some(e=>e.source===note.path && e.target===other.path && !e.suggested)) throw Error('Missing real graph edge')
     return 'Note, backlink and graph confirmed'
   `,wait:650,shot:'created-note-light.png' },
+  { js:`
+    if (!st().env.demo) throw Error('Demo only')
+    await ensemble.updateSettings({vaultPath:${JSON.stringify(links)}})
+    await sl(800)
+    c().bump()
+    c().study('test-checkout-flows')
+    await until(()=>find('[aria-label="Library connections"]')?.innerText.includes('Page 1 of 2'),'Missing first page')
+    window.nav = () => find('[aria-label="Library connections"]')
+    const next = nav().querySelectorAll('button')[1]
+    next.focus()
+    return 'Large library first page '+bounds()
+  `,theme:'dark',size:[960,720],wait:300},
+  { keys:['Space'],js:`
+    await until(()=>nav()?.innerText.includes('Page 2 of 2'),'Second page missing')
+    const summary = [...document.querySelectorAll('summary')].find(b=>b.textContent.includes('Related studies'))
+    summary.click()
+    const item = [...summary.parentElement.querySelectorAll('button')].find(b=>b.textContent.includes('Field 520.md'))
+    if(!item) throw Error('Last note missing')
+    item.click()
+    await until(()=>find('[data-evidence]')?.innerText.includes('Field 520.md'),'Focus not retained')
+    find('.study-page').scrollTop=0
+    return 'Large library last note '+bounds()
+  `,size:[1300,840],wait:425,shot:'last-note-dark.png'},
+  {js:`
+    nav().querySelector('button').click()
+    await until(()=>nav()?.innerText.includes('Page 1 of 2'),'Previous page missing')
+    if(!find('[data-evidence=study]')) throw Error('Selection moved to an unrelated note')
+    click('[data-study-preview]')
+    await until(()=>find('[data-study-copy]'),'No preview on this page')
+    if(find('[data-study-copy]').innerText.includes('Projects/Payment testing')) throw Error('Earlier library leaked')
+    return 'Changed libraries without stale links'
+  `},
   {js:`
     await ensemble.updateSettings({vaultPath:null})
     await sl(700)
@@ -129,6 +185,6 @@ const output = execFileSync('powershell.exe', ['-NoProfile','-File','scripts/sho
   '-Name',name,'-Script',file,'-Speed','5','-TimeoutSec','160'], {encoding:'utf8',windowsHide:true})
 console.log(output)
 assert.doesNotMatch(output,/\[script error\]|TIMED OUT|BUILD FAILED|\[unhandled/i)
-for (const marker of ['Study passed and appeared live','Source and two kinds','Replay and link','Earlier version inspected','Linked preview writes nothing','Note, backlink and graph confirmed','No library needed']) assert.ok(output.includes(marker),marker)
+for (const marker of ['Study passed and appeared live','Study accessible from chat','Map opened by keyboard','Keyboard opened source','Source and two kinds','Replay and link','Earlier version inspected','Linked preview writes nothing','Note, backlink and graph confirmed','Large library first page','Large library last note','Changed libraries without stale links','No library needed']) assert.ok(output.includes(marker),marker)
 for (const {shot} of steps) if (shot) assert.ok(fs.statSync(path.join(dir,shot)).size>4096)
 console.log('Learning map passed.')

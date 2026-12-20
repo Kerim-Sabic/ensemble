@@ -41,12 +41,29 @@ try {
   const lib = new Library(root, {now: () => 10_000})
   lib.refresh()
   const indexMs = elapsed(then)
+  // Measure the period during which a request to stop or type can't run.
+  // The cold index is separate and predates the study view.
+  const slices: number[] = []
+  let last = performance.now()
+  let ended = false
+  function tick() {
+    if (ended) return
+    slices.push(elapsed(last))
+    last = performance.now()
+    setImmediate(tick)
+  }
+  setImmediate(tick)
+  if (!process.argv.includes('--sync')) await lib.prepareStudyLinks()
   const time: number[] = []
   const projections: number[] = []
   for (let i = 0; i < 31; i++) {
     const t = performance.now()
     const study = studySnapshot(skills,lib,names[i])!
     time.push(elapsed(t))
+    if (i === 0) {
+      ended = true
+      slices.push(elapsed(last))
+    }
     const expected = new Set(Array.from({ length:N },(_,j)=>j).filter(j=>j%401>=i && j%401<i+20).map(j=>'Fact '+j))
     assert.equal(study.extra,0)
     assert.deepEqual(new Set(study.neighbors.filter(n=>n.kind==='note').map(n=>n.title)), expected)
@@ -65,5 +82,6 @@ try {
   }
   const firstMs = time.shift()
   const stats = (v:number[]) => { const a = v.toSorted((x,y)=>x-y); return { n:a.length, median:a[Math.floor(a.length/2)], p95:a[Math.ceil(.95*a.length)-1],max:a.at(-1) } }
-  console.log(JSON.stringify({notes:N,studies:records.length,seededMs,indexMs,firstMs,warmLookupMs:stats(time),buildAndProject24Ms:stats(projections),validatedSelections:projections.length*24}))
+  const coldStudyMs = Math.round(slices.reduce((a,b)=>a+b)*100)/100
+  console.log(JSON.stringify({notes:N,studies:records.length,seededMs,indexMs,coldStudyMs,slices:stats(slices),firstMs,warmLookupMs:stats(time),buildAndProject24Ms:stats(projections),validatedSelections:projections.length*24}))
 } finally { fs.rmSync(root, {recursive:true,force:true}) }

@@ -100,7 +100,13 @@ export function cortexApi(ctx: CortexCtx) {
   }
   return {
     cortexLibrary: (): CortexLibraryInfo | null => lib()?.info() ?? null,
-    cortexStudy: (name: string) => ctx.skills ? studySnapshot(ctx.skills, lib(), String(name)) : null,
+    cortexStudy: async (name: string, page?: number) => {
+      if (!ctx.skills) return null
+      const library = lib()
+      await library?.prepareStudyLinks()
+      if (library !== lib()) return null
+      return studySnapshot(ctx.skills, library, String(name), page)
+    },
     cortexSaveStudy: (name: string, fingerprint: string): import('../../shared/study-map').StudySaved => {
       if (!ctx.skills) return { ok: false, error: 'Learning is unavailable.' }
       const result = saveStudy(ctx.skills, lib(), String(name), String(fingerprint))

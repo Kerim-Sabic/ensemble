@@ -5,7 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { proseLines, studyAddresses, type StudyNeighbor } from '../../shared/study-map'
+import { noteAddresses, type StudyNeighbor } from '../../shared/study-map'
 import type { CortexPropertyIndexRow } from '../../shared/cortex-types'
 import type {
   CortexFlag,
@@ -190,6 +190,8 @@ export interface LibraryOptions {
 export class Library {
   /** Constructed only for a person looking at a study. Replacing a parsed note drops its old URLs. */
   private studyLinks = new WeakMap<Parsed, Map<string, number>>()
+  private preparingLinks?: Promise<void>
+  private linksReady = false
   private notes = new Map<string, Parsed>()
   private byName = new Map<string, string[]>()
   private inlinks = new Map<string, Set<string>>()
@@ -247,6 +249,7 @@ export class Library {
   }
 
   private link(): void {
+    this.linksReady = false
     this.byName.clear()
     this.inlinks.clear()
     const byPath = new Map<string, string>()
@@ -277,19 +280,36 @@ export class Library {
     return this.byName.get(clean.split('/').pop()!.toLowerCase())?.[0] || null
   }
 
+  /** Share the first, lazy scan between requests. Let Stop, user input and the
+   * other agents run between batches of Markdown. A warm view needs no repeat. */
+  prepareStudyLinks(): Promise<void> {
+    this.refresh()
+    if (this.preparingLinks) return this.preparingLinks
+    if (this.linksReady) return Promise.resolve()
+    this.preparingLinks = this.warmLinks().finally(() => { this.preparingLinks = undefined })
+    return this.preparingLinks
+  }
+
+  private async warmLinks(): Promise<void> {
+    let start = performance.now()
+    for (const note of this.notes.values()) {
+      if (!this.studyLinks.has(note)) this.studyLinks.set(note, noteAddresses(note.text))
+      if (performance.now() - start >= 6) {
+        await new Promise<void>(done => setImmediate(done))
+        start = performance.now()
+      }
+    }
+    this.linksReady = true
+  }
+
   *studyNotes(name: string, sought: ReadonlySet<string>): Iterable<StudyNeighbor> {
     this.refresh()
     for (const note of this.notes.values()) {
       const copy = note.props.ensemble_skill === name
-      if (!copy && (!sought.size || !/https?:\/\//i.test(note.text))) continue
+      if (!copy && !sought.size) continue
       let addresses = this.studyLinks.get(note)
       if (!addresses) {
-        const found = new Map<string, number>()
-        proseLines(note.text, (s, line) => {
-          if (!/https?:\/\//i.test(s)) return
-          for (const url of studyAddresses(s)) if (!found.has(url)) found.set(url, line)
-        })
-        this.studyLinks.set(note, addresses = found)
+        this.studyLinks.set(note, addresses = noteAddresses(note.text))
       }
       const urls = [...addresses.keys()].filter(url => sought.has(url))
       if (urls.length || copy) yield {

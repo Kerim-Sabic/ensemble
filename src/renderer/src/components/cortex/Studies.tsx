@@ -39,18 +39,21 @@ export default function Studies({ library }: { library?: string }) {
   const name = pin || learned.find(s => s.name === latest)?.name || learned[0]?.name
   const info = learned.find(s => s.name === name)
   const [data, load] = useState<StudySnapshot | null>()
+  const [page, go] = useState<{ name: string; library?: string; number: number }>()
+  const requested = page && page.name === name && page.library === library ? page.number : 1
   const [error, say] = useState('')
+  useEffect(() => { go(undefined) }, [name, library])
   useEffect(() => {
     if (!name || !info) { load(null); return }
     let alive = true
     say('')
-    void api.cortexStudy(name).then(value => {
+    void api.cortexStudy(name, requested).then(value => {
       if (!alive) return
       if (!value || value.library !== library) { load(null); say('The study or library has changed.') }
       else load(value)
     }, () => { if (alive) { load(null); say('Could not read this study from disk.') } })
     return () => { alive = false }
-  }, [info, name, rev, index, library])
+  }, [info, name, rev, index, library, requested])
   const retry = () => refresh(v => v + 1)
   const selected = info && data?.skill.name === name && data?.library === library ? data : null
   return <div className="study-layout" data-cortex-studies>
@@ -99,7 +102,8 @@ export default function Studies({ library }: { library?: string }) {
             <h2 className="text-[18px] font-semibold">{!learned.length ? 'See how your team learns' : 'This study is unavailable'}</h2>
             <p className="mt-2 text-sm text-ink-2">Try <code className="selectable">/learn how to test page layouts</code> in a chat. When the team saves a skill, you can follow its sources and see what changed each time.</p>
             {!!learned.length && <Button className="mt-4" onClick={() => select(null)}>View latest study</Button>}
-          </div> : selected ? <StudyDetail snapshot={selected} refresh={retry} />
+          </div> : selected ? <StudyDetail snapshot={selected} refresh={retry}
+            changePage={number => go({ name: selected.skill.name, library, number })}/>
           : error ? <p role="alert" className="text-sm">{error} <Button onClick={retry}>Refresh</Button></p> : <Spinner />}
         </div>
       </main>
@@ -107,8 +111,8 @@ export default function Studies({ library }: { library?: string }) {
   </div>
 }
 
-function StudyDetail({ snapshot, refresh }: { snapshot: StudySnapshot; refresh(): void }) {
-  const { skill, revisions, preview } = snapshot
+function StudyDetail({ snapshot, refresh, changePage }: { snapshot: StudySnapshot; refresh(): void; changePage(n: number): void }) {
+  const { skill, revisions, preview, page } = snapshot
   const [chosen, pick] = useState<number>()
   const shown = revisions.find(r => r.n === chosen) || revisions.find(r => r.role === 'current') || revisions[revisions.length - 1]
   const before = revisions[revisions.indexOf(shown) - 1]
@@ -159,17 +163,25 @@ function StudyDetail({ snapshot, refresh }: { snapshot: StudySnapshot; refresh()
       {skill.check?.fix?.map((item, i) => <p key={i}>{item}</p>)}
     </div>}
     {snapshot.missing > 0 && <p className="mb-3 text-xs text-ink-3">Some earlier versions are no longer on disk.</p>}
-    <Revision key={shown.n + shown.role} snapshot={snapshot} shown={shown} before={before} />
+    {page && <nav className="mb-3 flex flex-wrap items-center gap-2 text-[13px]" aria-label="Library connections">
+      <span className="mr-auto text-ink-2" role="status">{page.total} matches across all versions · Page {page.number} of {page.pages}</span>
+      <Button size="sm" disabled={page.number <= 1} onClick={() => changePage(page.number - 1)}>Previous</Button>
+      <Button size="sm" disabled={page.number >= page.pages} onClick={() => changePage(page.number + 1)}>Next</Button>
+    </nav>}
+    <Revision key={shown.n + shown.role + (page?.number || 1)} snapshot={snapshot} shown={shown} before={before} />
   </>
 }
 
 function Revision({ snapshot, shown, before }: { snapshot: StudySnapshot; shown: StudyRevision; before?: StudyRevision }) {
-  const [selected, select] = useState('study')
+  const [selected, select] = useState<Neuron>()
   const diff = useMemo(() => studyDelta(shown.file, before?.file), [shown, before])
   const matches = useMemo(() => relatedStudies(shown, snapshot.neighbors), [shown, snapshot])
   const net = useMemo(() => learningNetwork(shown, diff.lines, matches, diff.added, diff.sourcesAdded), [shown, diff, matches])
-  const node = net.all.find(n => n.id === selected) || net.root
-  const focus = (n: Neuron) => select(n.id)
+  const node = selected && (selected.neighbor
+    ? net.connected.find(n => n.kind === selected.kind && n.neighbor?.ref === selected.neighbor?.ref)
+    : net.all.find(n => n.id === selected.id && n.detail === selected.detail)) || net.root
+  const focus = (n: Neuron) => select(n)
+  useEffect(() => { if (selected && node === net.root) select(undefined) }, [node, net, selected])
   const invalid = diff.lines.filter(l => l.invalid.length)
   return <>
     <div className="study-grid">
@@ -186,7 +198,6 @@ function Revision({ snapshot, shown, before }: { snapshot: StudySnapshot; shown:
       </div>
     </details>}
     {!!invalid.length && <p role="status" className="mt-3 rounded-md bg-warn-soft p-3 text-[13px]">No listed source for the citation on {invalid.length === 1 ? 'line' : 'lines'} {invalid.map(l => l.line).join(', ')}.</p>}
-    {snapshot.extra > 0 && <p className="mt-3 text-xs text-ink-2">{snapshot.extra} more matches across all versions are outside the 500-item limit.</p>}
     <div className="mt-4 divide-y divide-line rounded-xl bg-surface px-4 text-[13px] shadow-card">
       {([['All sources', net.sources], ['Method', net.lines], ['Related studies and notes', net.connected]] as const).map(([title, list]) =>
         <details key={title} className="py-3"><summary className="cursor-pointer font-medium">{title} · {list.length}</summary>
@@ -198,7 +209,7 @@ function Revision({ snapshot, shown, before }: { snapshot: StudySnapshot; shown:
               <span className="mr-2 text-xs text-ink-3">{n.eyebrow}</span>{n.detail}
             </span>
           </button>)}
-          {list.length === 0 && <p className="mt-2 text-ink-3">{title.startsWith('Related') ? 'No shared source links or study notes found.' : 'None recorded.'}</p>}
+          {list.length === 0 && <p className="mt-2 text-ink-3">{title.startsWith('Related') ? snapshot.page ? 'No matches for this version on this page.' : 'No shared source links or study notes found.' : 'None recorded.'}</p>}
         </details>)}
       <details className="py-3"><summary className="cursor-pointer font-medium">Read saved method</summary>
         <pre className="selectable mt-2 font-sans leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{shown.file.body}</pre>
@@ -241,7 +252,7 @@ function Evidence({ snapshot, shown, net, node, focus }: { snapshot: StudySnapsh
     </>}
     <div className="mt-4 border-t border-line pt-3">
       <h3 className="mb-1.5 text-[12px] font-semibold">{node === net.root ? 'Connected here' : node.kind === 'source' ? 'Mentions in this map' : n ? 'Shared sources' : 'Cited sources'} · {connections.length}</h3>
-      {!connections.length && <p className="text-[12px] leading-relaxed text-ink-3">{node === net.root ? 'No other study or note shares these links.' : 'No direct link recorded.'}</p>}
+        {!connections.length && <p className="text-[12px] leading-relaxed text-ink-3">{snapshot.page ? 'No matching connections on this page.' : node === net.root ? 'No other study or note shares these links.' : 'No direct link recorded.'}</p>}
       {connections.map(other => {
         const Mark = glyph[other.kind]
         return <button key={other.id} className="flex w-full items-start gap-2 rounded-lg px-1.5 py-2 text-left text-[12.5px] hover:bg-hover" onClick={() => focus(other)}>

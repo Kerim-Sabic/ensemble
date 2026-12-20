@@ -38,34 +38,38 @@ export function studyNoteText(revision: StudyRevision, neighbors: StudyNeighbor[
 
 // The only input from the window is the name of a skill. Recreate the snapshot
 // from local records. The renderer cannot supply a path, text or links to write.
-export function studySnapshot(skills: StudyLibrary, library: Library | null, name: string): StudySnapshot | null {
+export function studySnapshot(skills: StudyLibrary, library: Library | null, name: string, pageNumber = 1): StudySnapshot | null {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 48) return null
   const history = skills.studyRevisions(name)
   const all = skills.list()
   const skill = all.find(s => !s.curated && s.name === name)
   if (!history || !skill) return null
   const wanted = new Set(history.revisions.flatMap(r => r.file.meta.sources.flatMap(studyAddresses)))
-  const neighbors: StudyNeighbor[] = []
+  const found: StudyNeighbor[] = []
   for (const other of all) {
     if (other.name === name || other.status !== 'active' || other.curated) continue
     const urls = [...new Set(other.sources.flatMap(studyAddresses).filter(u => wanted.has(u)))]
-    if (urls.length) neighbors.push({ kind: 'skill', ref: other.name, title: skillTitle(other.name), urls })
+    if (urls.length) found.push({ kind: 'skill', ref: other.name, title: skillTitle(other.name), urls })
   }
-  let extra = 0
-  if (library) {
-    for (const n of library.studyNotes(name, wanted)) {
-      if (neighbors.length >= MAX_NEIGHBORS) extra++
-      else neighbors.push(n)
-    }
-  }
+  if (library) for (const n of library.studyNotes(name, wanted)) found.push(n)
+  // Preserve explicit study copies even in a large library. Filesystem iteration
+  // order can change on refresh. Use a stable order for both paging and export.
+  const rank = (n: StudyNeighbor) => n.copy ? 0 : n.kind === 'skill' ? 1 : 2
+  const pages = Math.max(1, Math.ceil(found.length / MAX_NEIGHBORS))
+  const number = Number.isSafeInteger(pageNumber) ? Math.min(pages, Math.max(1, pageNumber)) : 1
+  if (pages > 1) found.sort((a,b) => rank(a) - rank(b) || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))
+  const neighbors = found.slice((number - 1) * MAX_NEIGHBORS, number * MAX_NEIGHBORS)
+  const extra = found.length - neighbors.length
+  const page = pages > 1 ? { number, pages, total: found.length } : undefined
   let preview: StudySnapshot['preview']
   const current = history.revisions.find(r => r.role === 'current')
   if (library && current && skill.status === 'active' && current.file.meta.checked) {
-    const content = studyNoteText(current, neighbors)
+    // A preview never depends on the visible page or links back to its own copy.
+    const content = studyNoteText(current, found.filter(n => n.kind === 'note' && !n.copy))
     const file = 'Study - ' + skillTitle(skill.name) + ' (v' + current.n + ').md'
     preview = { path: file, content, fingerprint: digest(JSON.stringify([fs.realpathSync(library.root), file, content])) }
   }
-  return { ...history, skill, library: library?.root, neighbors, extra, preview }
+  return { ...history, skill, library: library?.root, neighbors, extra, page, preview }
 }
 
 export function saveStudy(skills: StudyLibrary, library: Library | null, name: string, fingerprint: string): StudySaved {

@@ -39,12 +39,14 @@ export function StudyNetwork({ net, selected, select }: { net: LearningNet; sele
         <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full overflow-visible">
           {lines.map(({ a, b, kind }) => {
             const across = kind === 'cites'
-            const down = kind === 'shared' || kind === 'copy'
             const active = hot !== net.root && (a.node === hot || b.node === hot)
             const bend = (a.y + b.y) / 2 < 42 ? 6 : 86
             const x = (a.x + b.x) / 2
-            const d = 'M' + a.x + ',' + a.y + ' C' + (down ? a.x + 9 : x) + ',' + (down ? a.y + 4 : across ? bend : a.y) +
-              ' ' + (down ? (a.x + b.x) / 2 + 9 : x) + ',' + (across ? bend : down ? b.y - 4 : b.y) + ' ' + b.x + ',' + b.y
+            // Bend down the source column before crossing underneath the study's label.
+            const controls = kind === 'shared' ? [a.x + 6, a.y + 5, 30, b.y - 1]
+              : kind === 'copy' ? [b.x < 50 ? 24 : 76, a.y + 3, b.x < 50 ? 31 : 69, b.y - 8]
+              : [x, across ? bend : a.y, x, across ? bend : b.y]
+            const d = 'M' + a.x + ',' + a.y + ' C' + controls.join(' ') + ' ' + b.x + ',' + b.y
             return <path key={a.node.id + b.node.id} d={d} vectorEffect="non-scaling-stroke" fill="none"
               className={'study-link study-' + (kind === 'listed' || across ? 'source' : b.node.kind)}
               strokeWidth={active ? 2.8 : across ? 1.15 : 1.8} strokeDasharray={across ? '3 4' : undefined}

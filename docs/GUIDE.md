@@ -382,6 +382,14 @@ Everything the team keeps between chats says where it came from, so you can chec
 - **A small memory for each chat.** Each chat starts with at most 300 words chosen for it. Everything else, including the real messages of earlier chats, is searched when needed.
 - **A look back after a chat goes quiet.** The fastest model keeps only what a quote in the chat backs, up to 12 times a day, with a switch in Settings.
 
+### Follow a study in Cortex
+
+Try `/learn how to test checkout flows`. Once a study is saved, choose **Open learning map** in the conversation or open **Cortex → Learning map**. You can see the study without creating a folder. Check its status first. A proposal needs review, and a pending update leaves the earlier checked method in use.
+
+Use **Trace links** to reveal the sources, the steps that cite them and the connections to other studies and notes. Select a dot or use the lists below the diagram. The map shows a selection to keep labels readable. In a large library, use **Next** or **Previous** for more matches. Dotted lines follow explicit citations. A shared URL explains a connection. It does not establish that the claim is true. The sequence shows how the links fit together. Use the version menu to see actual saved changes.
+
+**Preview as note** shows the exact Markdown and destination. **Create note** makes a separate copy of the current checked method, including links to up to 20 notes with a common source. If another note already uses the name, it stays untouched. Later edits to the skill leave your copy alone. Viewing the map itself runs locally and does not fetch the sources.
+
 ### Studying a YouTube channel
 
 Type `/learn https://www.youtube.com/@HANDLE` with the actual channel link. For a one-off report, use **Analyze this YouTube channel** followed by the link. Give the team a dated export if exact dates or counts are unavailable. Add authorized clips for close review. Native video review requires separate approval for the selected attachments.

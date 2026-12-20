@@ -33,6 +33,7 @@ import { ScreenRow } from '../screen/ScreenCard'
 import { rendered } from '@/lib/perf'
 import { useCortex } from '../cortex/cortexStore'
 import { useStore } from '@/store'
+import { skillTitle } from '@shared/study-map'
 
 type ToolItem = Extract<Item, { kind: 'tool' }>
 type ThinkingItem = Extract<Item, { kind: 'thinking' }>
@@ -177,12 +178,6 @@ export const ToolRow = memo(function ToolRow({ item, childCount }: { item: ToolI
         )}
         <ChevronRight className={cn('size-3.5 shrink-0 text-ink-4 opacity-0 transition-transform group-hover/row:opacity-100', open && 'rotate-90 opacity-100')} />
       </button>
-      {item.name === 'mcp__team__skill_propose' && !running && s.target && (
-        <button className="ml-[24px] rounded px-1 py-1 text-[12px] font-medium text-link hover:bg-hover"
-          onClick={() => { useCortex.getState().study(s.target || null); useStore.getState().setView('memory') }}>
-          See in the learning map
-        </button>
-      )}
       {(open || (todos && running)) && <ToolDetail item={item} />}
     </div>
   )
@@ -248,6 +243,24 @@ function summarize(items: ActivityItem[]): string {
 /** Runs someone opened or folded by hand, by their first row. */
 const opened = new Map<string, boolean | null>()
 
+// A study remains reachable when its tool steps are folded. Read the saved
+// state separately. A completed proposal alone need not have passed review.
+function StudyLink({ name }: { name: string }) {
+  const skill = useStore(s => s.skills.find(item => !item.curated && item.name === name))
+  if (!skill) return null
+  const state = skill.status === 'proposed' ? 'Proposal' : skill.status === 'off' ? 'Off' : skill.update ? 'Update pending' : 'In use'
+  return <button type="button" data-open-study={name}
+    className="mt-1 flex max-w-full items-center gap-2 rounded-lg bg-surface-2 px-2.5 py-2 text-left text-[13px] hover:bg-hover"
+    onClick={() => { useCortex.getState().study(name); useStore.getState().setView('memory') }}>
+    <Brain size={16} className="shrink-0 text-link"/>
+    <span className="min-w-0">
+      <span className="block truncate font-medium">{skillTitle(name)}</span>
+      <span className="text-[12px] text-ink-2">{state} · {skill.sources.length} {skill.sources.length === 1 ? 'source' : 'sources'} · <span className="text-link">Open learning map</span></span>
+    </span>
+    <ChevronRight size={14} className="shrink-0 text-ink-3"/>
+  </button>
+}
+
 /** A run of thinking and tool use, folded into one line once it is over. */
 export const ActivityGroup = memo(function ActivityGroup({
   items,
@@ -279,6 +292,12 @@ export const ActivityGroup = memo(function ActivityGroup({
   const failed = history.filter(i => i.kind !== 'thinking' && i.status === 'error').length
   const total = history.reduce((ms, i) => ms + (i.durationMs || 0), 0)
   const visible = expanded ? items : recapped ? [] : items.filter(live)
+  const studies = new Set<string>()
+  for (const it of history) {
+    if (it.kind !== 'tool' || it.status !== 'done' || it.name !== 'mcp__team__skill_propose') continue
+    const name = describeTool(it.name, it.input).target
+    if (name) studies.add(name)
+  }
 
   return (
     <div className="my-1.5">
@@ -310,6 +329,7 @@ export const ActivityGroup = memo(function ActivityGroup({
           ))}
         </div>
       )}
+      {[...studies].map(name => <StudyLink key={name} name={name}/>)}
     </div>
   )
 })

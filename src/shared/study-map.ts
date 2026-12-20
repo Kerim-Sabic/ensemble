@@ -1,4 +1,5 @@
 // A view of records that already exist. Nothing here calls a model, fetches a link or infers a relationship.
+import { parser } from '@lezer/markdown'
 import type { SkillFile, SkillInfo } from './skills'
 
 export interface StudyRevision {
@@ -28,6 +29,7 @@ export interface StudySnapshot {
   missing: number
   neighbors: StudyNeighbor[]
   extra: number
+  page?: { number: number; pages: number; total: number }
   library?: string
   /** Preview generated alongside the evidence. The main process must compare it again before writing. */
   preview?: { path: string; content: string; fingerprint: string }
@@ -46,12 +48,11 @@ export function skillTitle(name: string): string {
   return name.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())
 }
 
-/** A citation is a link, not proof of the claim. Preserve protocol, query, path case and fragment.
- * Trim only prose punctuation. Do not connect malformed URLs, embedded credentials or links in code. */
-export function studyAddresses(raw: string): string[] {
-  const found = new Set<string>()
-  for (const m of raw.matchAll(/(?:^|[\s(<\[])(https?:\/\/[^\s<>"'\x60\]]{1,1024})(?=$|[\s<>"'\x60\]])/gi)) {
-    const s = m[1].replace(/[.,;:!?]+$/, '').replace(/\)+$/, p => {
+/** Preserve protocol, query, path case, fragment and punctuation inside explicit links. */
+function collect(line: string, found: Set<string>): void {
+  for (const m of line.matchAll(/(?:^|[\s(<\[])(https?:\/\/[^\s<>"'\x60\]]{1,1024})(?=$|[\s<>"'\x60\]])/gi)) {
+    const exact = m[0].startsWith('<') && line[m.index + m[0].length] === '>'
+    const s = exact ? m[1] : m[1].replace(/[.,;:!?]+$/, '').replace(/\)+$/, p => {
       const opens = m[1].split('(').length - 1
       const closes = m[1].split(')').length - 1
       return p.slice(0, Math.max(0, p.length - Math.max(0, closes - opens)))
@@ -62,7 +63,73 @@ export function studyAddresses(raw: string): string[] {
       if (u.hostname && !u.username && !u.password && /^https?:$/.test(u.protocol)) found.add(u.href)
     } catch { /* The source still appears as recorded, without an inferred link. */ }
   }
+}
+
+/** Interpret citations in the same Markdown dialect as the editor. A link's label,
+ * hover title and example code cannot connect a study to a different source.
+ * A range replacement retains every newline so Open note goes to the right line. */
+function prose(body: string, urls: boolean): string {
+  if (!/[<\x60\[*]|~{3}|%%|(?:^|\n)(?: {4}|\t|>)|(?:^|\s)_/.test(body)) return body
+  const result: string[] = []
+  let start = 0
+  const hide = (from: number, to: number, text = ' ') => {
+    result.push(body.slice(start, from), text, body.slice(from, to).replace(/[^\n]/g, ''))
+    start = to
+    return false
+  }
+  parser.parse(body).iterate({enter(n) {
+    const { name, from, to } = n
+    switch (name) {
+      case 'FencedCode': case 'CodeBlock': case 'InlineCode':
+      case 'HTMLBlock': case 'HTMLTag': case 'Comment':
+        return hide(from, to)
+      case 'CommentBlock': {
+        const end = body.indexOf('-->', from)
+        return hide(from, end >= from && end < to ? end + 3 : to)
+      }
+      case 'EmphasisMark':
+        if (urls) return hide(from, to)
+        break
+      case 'Image':
+        if (urls) return hide(from, to)
+        return false
+      case 'Link': case 'LinkReference': {
+        const link = n.node.getChild('URL')
+        if (urls && link) {
+          hide(from, link.from)
+          return hide(link.from, to, '<' + body.slice(link.from, link.to).replace(/^<|>$/g, '') + '>')
+        }
+        if (urls && n.node.getChild('LinkLabel')) return hide(from, to)
+        if (!urls && !link && n.node.getChild('LinkLabel') && !/^\[[\d,\s]+\]\[[\d,\s]+\]$/.test(body.slice(from, to))) {
+          const label = n.node.getChild('LinkLabel')!
+          return hide(label.from, label.to)
+        }
+        break
+      }
+    }
+  }})
+  result.push(body.slice(start))
+  const visible = result.join('')
+  return visible.includes('%%') ? visible.replace(/(?<!\\)%%[\s\S]*?(?<!\\)%%/g, s => s.replace(/[^\n]/g, ' ')) : visible
+}
+
+export function studyAddresses(raw: string): string[] {
+  const found = new Set<string>()
+  collect(prose(raw, true), found)
   return [...found]
+}
+
+export function noteAddresses(body: string): Map<string, number> {
+  const found = new Map<string, number>()
+  if (!/https?:\/\//i.test(body)) return found
+  const urls = new Set<string>()
+  prose(body, true).split(/\r?\n/).forEach((line, i) => {
+    if (!/https?:\/\//i.test(line)) return
+    urls.clear()
+    collect(line, urls)
+    for (const url of urls) if (!found.has(url)) found.set(url, i + 1)
+  })
+  return found
 }
 
 export function sourceName(raw: string): string {
@@ -71,31 +138,9 @@ export function sourceName(raw: string): string {
   return prefix || (href ? new URL(href).hostname.replace(/^www\./, '') : raw)
 }
 
-/** Ignore examples in fenced and inline code, including a shorter nested fence. */
-export function proseLines(body: string, visit: (s: string, line: number) => void): void {
-  let fence = ''
-  let comment = false
-  body.split(/\r?\n/).forEach((line, i) => {
-    if (fence) {
-      if (line.trim().startsWith(fence) && /^(\x60+|~+)$/.test(line.trim())) fence = ''
-      return
-    }
-    const start = /^\s*(\x60{3,}|~{3,})/.exec(line)
-    if (start && !comment) {
-      fence = start[1]
-      return
-    }
-    let rest = line.replace(/(\x60+)[^\x60]*?\1/g, ' ')
-    let out = ''
-    while (rest) {
-      const mark = comment ? '-->' : '<!--'
-      const at = rest.indexOf(mark)
-      if (!comment) out += at < 0 ? rest : rest.slice(0, at)
-      if (at < 0) break
-      rest = rest.slice(at + mark.length)
-      comment = !comment
-    }
-    if (out.trim()) visit(out, i + 1)
+function proseLines(body: string, visit: (s: string, line: number) => void): void {
+  prose(body, false).split(/\r?\n/).forEach((line, i) => {
+    if (line.trim()) visit(line, i + 1)
   })
 }
 
@@ -113,7 +158,7 @@ export function studyLines(file: SkillFile): StudyLine[] {
     if (bibliography || /^\s*\[\d+\]\s*[:(]/.test(s)) return
     const refs = new Set<number>()
     const invalid = new Set<number>()
-    for (const ref of s.matchAll(/(?<![!\\])\[(\d{1,4}(?:\s*,\s*\d{1,4})*)\](?!\()/g)) {
+    for (const ref of s.matchAll(/(?<![!\[\\])\[(\d{1,4}(?:\s*,\s*\d{1,4})*)\](?![\](])/g)) {
       for (const r of ref[1].split(',').map(Number)) (r > 0 && r <= file.meta.sources.length ? refs : invalid).add(r)
     }
     const text = s.trim().replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')

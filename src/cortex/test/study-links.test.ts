@@ -4,6 +4,7 @@ import os from 'node:os'
 import { expect, test, beforeAll, afterAll } from 'vitest'
 import { studyAddresses, studyLines, relatedStudies } from '../../shared/study-map'
 import { Library } from '../../main/cortex/library'
+import { cortexApi } from '../../main/cortex/ipc'
 import { saveStudy, studySnapshot } from '../../main/cortex/study'
 import type { SkillInfo } from '../../shared/skills'
 
@@ -84,11 +85,15 @@ test.each<[string,string,number[]]>([
   expect(studyLines({...file,body}).flatMap(l=>l.refs)).toEqual(expected)
 })
 
-test('An explicit later copy remains reachable in a saturated neighborhood and no duplicate is written', () => {
+test('An explicit later copy remains reachable in a saturated neighborhood and no duplicate is written', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(),'ens-study-links-'))
   try {
     for (let i=0;i<520;i++) fs.writeFileSync(path.join(d,'Fact-'+i+'.md'),source)
     const lib = new Library(d)
+    const a = lib.prepareStudyLinks()
+    const b = lib.prepareStudyLinks()
+    expect(a).toBe(b)
+    await Promise.all([a,b])
     const before = studySnapshot(skills,lib,study)!
     const p = before.preview!
     expect(before.neighbors.length + before.extra).toBe(520)
@@ -97,9 +102,25 @@ test('An explicit later copy remains reachable in a saturated neighborhood and n
     const connected = relatedStudies(current,after.neighbors)
     expect(connected.find(n=>n.copy)?.ref).toBe(p.path)
     expect(after.neighbors.length + after.extra).toBe(521)
+    expect(after.page).toEqual({number:1,pages:2,total:521})
+    const second = studySnapshot(skills,lib,study,2)!
+    expect(second.neighbors.length).toBe(21)
+    expect(second.preview).toEqual(p)
+    expect(new Set(after.neighbors.concat(second.neighbors).map(n=>n.ref)).size).toBe(521)
+    expect(studySnapshot(skills,lib,study,-9)?.page?.number).toBe(1)
+    expect(studySnapshot(skills,lib,study,42)?.page?.number).toBe(2)
     expect(saveStudy(skills,lib,study,p.fingerprint)).toEqual({ok:true,existing:true,path:p.path})
     expect(fs.readFileSync(path.join(d,p.path),'utf8')).toBe(p.content)
   } finally { fs.rmSync(d,{recursive:true,force:true}) }
+})
+
+test('Changing folders while the view is loading cannot show a stale note', async () => {
+  let dir: string | null = root
+  const api = cortexApi({skills, vaultPath: () => dir, stateDir: root, send: () => {}})
+  const earlier = api.cortexStudy(study)
+  dir = null
+  expect(await earlier).toBeNull()
+  expect((await api.cortexStudy(study))?.neighbors).toEqual([])
 })
 
 test('Bracketed URL punctuation is part of its address, unlike sentence punctuation', () => {

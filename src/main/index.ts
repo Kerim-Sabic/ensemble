@@ -474,7 +474,10 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
           const mods = parts.map((m) => ({ ctrl: 'control', cmd: 'meta' } as Record<string, string>)[m.toLowerCase()] || m.toLowerCase()) as ('control' | 'shift' | 'alt' | 'meta')[]
           w.webContents.focus()
           w.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: mods })
-          if (keyCode.length === 1 && !mods.some((m) => m === 'control' || m === 'alt' || m === 'meta')) w.webContents.sendInputEvent({ type: 'char', keyCode, modifiers: mods })
+          // Chromium activates a focused native button on the return character.
+          // A synthetic down/up pair alone misses this part of an Enter press.
+          const character = keyCode === 'Enter' || keyCode === 'Return' ? '\r' : keyCode
+          if (character.length === 1 && !mods.some((m) => m === 'control' || m === 'alt' || m === 'meta')) w.webContents.sendInputEvent({ type: 'char', keyCode: character, modifiers: mods })
           w.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: mods })
           await new Promise((r) => setTimeout(r, 450))
         }
