@@ -30,7 +30,8 @@ export default async function (c: Ctx): Promise<void> {
     { t: 'tool', ts: t0 + 10, agent: 'lead', id: 'a', name: 'Write', input: 'src/pay.ts', ok: true, paths: ['src/pay.ts'], hashes: ['aaaa'] },
     { t: 'tool', ts: t0 + 20, agent: 'lead', id: 'b', name: 'Bash', input: 'pnpm test', ok: false, command: 'pnpm test', run: { what: 'Tests', passed: false, summary: '2 failed' }, tail: '2 failed' },
     { t: 'tool', ts: t0 + 30, agent: 'bob', id: 'c', name: 'Edit', input: 'src/pay.ts', ok: true, paths: ['src\\pay.ts'], hashes: ['bbbb'] },
-    { t: 'tool', ts: t0 + 40, agent: 'lead', id: 'd', name: 'Bash', input: 'pnpm test', ok: true, command: 'pnpm test', ms: 900, run: { what: 'Tests', passed: true, summary: '14 passed' } },
+    // A step is recorded when it ends (ts = start + ms): this run began after Bob's edit at +30.
+    { t: 'tool', ts: t0 + 40, agent: 'lead', id: 'd', name: 'Bash', input: 'pnpm test', ok: true, command: 'pnpm test', ms: 9, run: { what: 'Tests', passed: true, summary: '14 passed' } },
     { t: 'tool', ts: t0 + 50, agent: 'lead', id: 'e', name: 'Bash', input: 'curl https://api.test/health', ok: false, command: 'curl https://api.test/health', tail: 'could not resolve host' },
     { t: 'tool', ts: t0 + 55, agent: 'lead', id: 'f', name: 'WebFetch', input: 'https://docs.test', ok: false, tail: 'timed out' },
     { t: 'task', ts: t0 + 56, id: 't1', from: 'lead', to: 'bob', title: 'Review the checkout flow', status: 'failed' },
@@ -146,6 +147,102 @@ export default async function (c: Ctx): Promise<void> {
   // 9. A benign answer with no work in it has nothing against it.
   const quiet = say([{ t: 'turn-start', ts: T, agent: 'lead', name: 'Main', depth: 0, kind: 'user', permission: 'auto', provider: 'claude' }, { t: 'turn-end', ts: T + 5, agent: 'lead', item: 'q1', status: 'done', said: 'Here is the summary you asked for.' }])
   same('a reply that only talked has an empty line and no doubts', [evidenceLine(quiet), quiet.uncertain], ['', []])
+
+  // ----- 8.0.0: running a check, not naming it; results that tested nothing; changes during a run -----
+  {
+    // What the engine writes (src/main/trace.ts): the run, read from the command and the whole output, ts at the end of the step.
+    const step = (ts: number, command: string, output = '', ok = true, ms?: number, agent = 'lead'): TraceRecord => {
+      const what = runOf(command)
+      const summary = output ? runSummary(output) : undefined
+      return { t: 'tool', ts, agent, id: `s${ts}${command.length}`, name: 'PowerShell', input: command, ok, command, ms, ...(what ? { run: { what, passed: runPassed(ok, summary, command), summary } } : {}), ...(!ok && output ? { tail: output.slice(-400) } : {}) }
+    }
+    const fix = edit(T + 1, 'src/cart.ts')
+    const proof = (rs: TraceRecord[]) => proofOf(say(rs))
+    const after = (command: string, output = '', ok = true) => proof([fix, step(T + 10, command, output, ok)])
+
+    // Naming, installing, looking up or echoing a runner is not running it, behind a PowerShell header or not.
+    const named = [
+      'git log --oneline --grep="pytest flake"', 'git diff -- tests/vitest.setup.ts', 'gh pr create --title "make npm test green"', 'pnpm add -D jest', 'yarn why vitest', 'npm ls vitest', 'pip install pytest',
+      'Get-Command vitest', 'command -v tsc', 'where.exe pytest', 'Write-Host "npm test passed"', 'echo pnpm test',
+      "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Content .\\jest.config.js",
+      "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Select-String -Path package.json -Pattern 'vitest'",
+      'python -c "import pytest; print(pytest.__version__)"', `node -e "console.log('pnpm test')"`, 'bash scripts/tsc-report.sh',
+    ]
+    same('a command that only names, installs, looks up or echoes a runner is not a run', named.map(runOf), named.map(() => null))
+    same('and an "ok" for it proves nothing, even with "passed" in its output', named.map((c) => after(c, 'Tests  14 passed (14)')), named.map(() => null))
+    const real = [
+      "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; pnpm test", 'cd api && uv run python -m pytest -x', 'CI=1 pnpm --filter web exec vitest run', 'bash -lc "cd web && npm test"',
+      '& "C:\\Program Files\\nodejs\\npx.cmd" tsc --noEmit', 'docker compose run --rm api pytest', 'node --import tsx --test test/cart.test.ts', 'timeout 900 yarn workspace web test', '.\\node_modules\\.bin\\vitest.cmd run',
+      'powershell -NoProfile -Command "npm run lint"',
+    ]
+    same('real runs behind headers, cd, environment, wrappers and other shells are still runs', real.map(runOf), ['Tests', 'Tests', 'Tests', 'Tests', 'Type check', 'Tests', 'Tests', 'Tests', 'Tests', 'Lint'])
+    same('and they pass when they pass', real.map((c) => after(c, '12 passed')), real.map(() => 'pass'))
+    same('a pipe inside a quoted argument or another shell is read where it is', [exitOf('pytest -k "cart|pay"'), exitOf('bash -c "pnpm test | tail -5"')], ['direct', 'piped'])
+
+    // Listing the tests or the files is not running them; the type check itself is.
+    same('listing tests or files is not a run', [runVerdict('npx vitest list', true).state, runVerdict('pnpm exec tsc --noEmit --listFilesOnly', true).state, runVerdict('pnpm exec tsc --noEmit', true).state], ['not-run', 'not-run', 'passed'])
+
+    // A run that tested nothing (all skipped, none selected, no test files) is not a pass; a mixed one is.
+    const empty = {
+      'jest, all skipped': 'Test Suites: 2 skipped, 0 of 2 total\nTests:       9 skipped, 9 total',
+      'vitest, all skipped': ' Test Files  3 skipped (3)\n      Tests  12 skipped (12)',
+      'vitest, only todo': ' Test Files  1 skipped (1)\n      Tests  4 todo (4)',
+      'pytest, none selected': 'collected 12 items / 12 deselected / 0 selected\n=== 12 deselected in 0.04s ===',
+      'pytest, all skipped': '=== 5 skipped in 0.02s ===',
+      'mocha, only pending': '  0 passing (3ms)\n  4 pending',
+      'node, all skipped': '# tests 3\n# suites 1\n# pass 0\n# fail 0\n# skipped 3',
+      'go, no test files': '?   \texample.com/shop/api\t[no test files]',
+    }
+    same('a run in which every test was skipped, none selected, or there were no test files proves nothing', Object.values(empty).map((o) => after('pnpm test', o)), Object.values(empty).map(() => null))
+    const mixed = {
+      'jest, some skipped': 'Test Suites: 1 skipped, 2 passed, 3 total\nTests:       2 skipped, 7 passed, 9 total',
+      'vitest, some skipped': ' Test Files  2 passed | 1 skipped (3)\n      Tests  18 passed | 2 skipped (20)',
+      'pytest, some deselected': 'collected 20 items / 2 deselected / 18 selected\n=== 18 passed, 2 deselected in 0.31s ===',
+      'mocha, some pending': '  5 passing (20ms)\n  3 pending',
+      'node, some skipped': '# tests 3\n# pass 1\n# fail 0\n# skipped 2',
+      'go, one package without tests': 'ok  \texample.com/shop/api\t0.21s\n?   \texample.com/shop/web\t[no test files]',
+    }
+    same('a run that tested some and skipped others is still a pass', Object.values(mixed).map((o) => after('pnpm test', o)), Object.values(mixed).map(() => 'pass'))
+
+    // Exit 0 with a failure total higher up than the last lines; test names and app logs are not totals.
+    const tailOf = (n: number) => Array.from({ length: n }, (_, k) => `  coverage  src/file${k}.ts  100 |`).join('\n')
+    same('a failure total before a long tail of output is still a failure', [
+      after('pnpm test', `Tests:       2 failed, 18 passed, 20 total\n${tailOf(60)}`),
+      after('pytest', `=== 1 failed, 9 passed in 2.10s ===\n${tailOf(60)}`),
+      after('npx mocha', `  9 passing (40ms)\n  1 failing\n${tailOf(60)}`),
+      after('npx tsc --noEmit', `Found 3 errors in 2 files.\n${tailOf(60)}`),
+    ], ['fail', 'fail', 'fail', 'fail'])
+    same('but words about failures that are not a runner\'s total do not fail a pass', [
+      after('pnpm test', `server: 2 failed login attempts are logged\n${tailOf(60)}\n Tests  14 passed (14)`),
+      after('pnpm test', '✓ shows 2 failed payments as a warning\n✓ counts 3 errors in the form\n Tests  14 passed (14)'),
+    ], ['pass', 'pass'])
+
+    // Started in the background: the result was not waited for. A failure it printed still counts.
+    same('a run started in the background is not a pass', [after('pnpm test &', 'Tests  14 passed (14)'), after('Start-Job { npx vitest run }', '14 passed'), after('start /b npm test', '14 passed'), after('pnpm test &', '3 failed')], [null, null, null, 'fail'])
+    same('"&&" and redirections are not the background', [after('pnpm test && echo ok', '14 passed'), after('pnpm test > out.log 2>&1', '14 passed')], ['pass', 'pass'])
+
+    // Records written by an earlier version: the command is read again, and its recorded "passed" is not taken on trust.
+    const legacy = (command: string, summary: string | undefined, ok = true): TraceRecord => ({ t: 'tool', ts: T + 10, agent: 'lead', id: 'old', name: 'Bash', input: command, ok, command, run: { what: 'Tests', passed: true, summary } })
+    const oldNamed = say([fix, legacy('git log --grep="fix pnpm test"', '14 passed')])
+    same('an old record that took a named runner for a run is not a run', [proofOf(oldNamed), oldNamed.runs?.length, oldNamed.ran[0].verdict, oldNamed.uncertain.some((u) => u.what.startsWith('Files changed, and no test'))], [null, 0, undefined, true])
+    same('an old record of a real run is read again: all skipped is not a pass, a real pass still is', [proof([fix, legacy('pnpm test', 'Tests  20 skipped (20)')]), proof([fix, legacy('pnpm test', 'Tests  14 passed (14)')])], [null, 'pass'])
+
+    // A change made while a run was going, or recorded after it in the same millisecond, leaves it out of date.
+    const during = say([edit(T + 10, 'src/cart.ts'), step(T + 20, 'pnpm test', '14 passed', true, 15)])
+    check('code changed while the tests ran: the pass is out of date, and says so', proofOf(during) === null && during.runs?.[0]?.state === 'stale' && during.uncertain.some((u) => u.what === 'Files changed after the last tests run' && /src\/cart\.ts changed while it was running/.test(u.detail || '')), JSON.stringify(during.uncertain))
+    const otherAgent = say([step(T + 5, 'npx vitest run', '', true, 0), edit(T + 300, 'src/pay.ts'), step(T + 900, 'pnpm test', 'Tests  14 passed (14)', true, 800, 'bob')])
+    same('a teammate\'s change during a long run leaves that run out of date', otherAgent.runs?.find((r) => r.command === 'pnpm test')?.state, 'stale')
+    same('in the same millisecond, record order decides', [proof([step(T + 10, 'pnpm test', '14 passed'), edit(T + 10, 'src/cart.ts')]), proof([edit(T + 10, 'src/cart.ts'), step(T + 10, 'pnpm test', '14 passed')])], [null, 'pass'])
+    same('a run that started after the change is current', [proof([edit(T + 10, 'src/cart.ts'), step(T + 50, 'pnpm test', '14 passed', true, 25)]), proof([edit(T + 10, 'src/cart.ts'), step(T + 50, 'pnpm test', '14 passed', true, 40)])], ['pass', 'pass'])
+    same('a wider run overlapped by a change does not cover an earlier failure', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 20, 'npx vitest run', '40 passed', true, 10)]), 'fail')
+    same('one that started after the change does', proof([step(T + 10, 'npx vitest run src/cart.test.ts', '1 failed', false), edit(T + 15, 'src/cart.ts'), step(T + 40, 'npx vitest run', '40 passed', true, 10)]), 'pass')
+
+    // A task's latest status is where it stands: one taken up again after it failed or was stopped, and finished, is not unfinished.
+    const task = (ts: number, status: 'queued' | 'running' | 'done' | 'failed' | 'interrupted' | 'cancelled'): TraceRecord => ({ t: 'task', ts, id: 'k1', from: 'lead', to: 'bob', title: 'Fix the cart', status })
+    const tasksSay = (...statuses: Parameters<typeof task>[1][]) => say(statuses.map((s, k) => task(T + 1 + k, s))).uncertain.map((u) => u.what)
+    same('a task retried after it was interrupted or failed, and finished, is not held against the result', [tasksSay('running', 'interrupted', 'running', 'done'), tasksSay('running', 'failed', 'queued', 'running', 'done')], [[], []])
+    same('one whose last word is still a failure or a stop is', [tasksSay('running', 'done', 'running', 'failed'), tasksSay('running', 'interrupted')], [['"Fix the cart" did not finish (bob)'], ['"Fix the cart" was stopped before finishing (bob)']])
+  }
 
   // ----- the writer: rotation, damage, and never failing a turn -----
   const dir = path.join(os.tmpdir(), 'ensemble-auto-trace')
