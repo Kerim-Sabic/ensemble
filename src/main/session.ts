@@ -23,6 +23,8 @@ export interface Pending {
   /** Sound files the person approved for this account to hear with this message (src/shared/media.ts). Only on a user turn. */
   audio?: SoundApproval
   soundExpired?: boolean
+  /** This request rules out online video, even if the chat allows it. */
+  offline?: boolean
   /**
    * 'ask' is a teammate's question: someone is waiting on the answer. 'auto' is something the
    * app sends by itself on the user's standing instruction: the next round of a goal, a loop's run.
@@ -660,6 +662,14 @@ export class AgentSession implements RuntimeHost {
    */
   get refusesWork(): boolean {
     return this.ended || this.afterStop || (!!this.stopping && this.stopping === this.current)
+  }
+
+  get offlineTurn(): boolean {
+    return !!this.current?.offline
+  }
+
+  markOffline(): void {
+    if (this.current) this.current.offline = true
   }
 
   /** Shared by a program's replies until Stop. A replacement program gets a new signal. */

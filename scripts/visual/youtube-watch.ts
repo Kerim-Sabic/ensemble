@@ -6,7 +6,8 @@
 //     must fail plainly, in the driver's own signed-out profile. Needs the internet; results are written down.
 // Build and run:
 //   node_modules/.bin/rolldown scripts/visual/youtube-watch.ts --platform node --format esm --file out/test/youtube-watch.mjs --external electron
-//   node_modules/electron/dist/electron.exe out/test/youtube-watch.mjs [--public] [--out .shots/YouTubeAstra]
+//   node_modules/electron/dist/electron.exe out/test/youtube-watch.mjs [--edge] [--public] [--out .shots/YouTubeAstra]
+//   --edge adds local playback failures, cancellation and recovery checks. It does not require YouTube.
 import { app, BrowserWindow, nativeImage } from 'electron'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -83,6 +84,26 @@ v.addEventListener('loadedmetadata', () => { if (v.duration === Infinity) { v.cu
 
 const BAD_PAGE = `<!doctype html><title>Gone - YouTube</title><script>window.ytInitialPlayerResponse = { playabilityStatus: { status: 'ERROR', reason: 'This video is unavailable' } }</script>`
 
+// Change the player while the production driver is reading it. Simulate a clock which advances without
+// a new picture, a change during the actual draw, and a renderer which stops responding during capture.
+const FAULTS = `<script>
+const fault = location.search.slice(1)
+if (fault === 'stale') v.requestVideoFrameCallback = () => 0
+if (fault === 'no-callback') v.requestVideoFrameCallback = undefined
+if (fault === 'redirect') setTimeout(() => location.href = 'http://www.youtube.com/watch?v=FixtureClip', 50)
+const draw = CanvasRenderingContext2D.prototype.drawImage
+CanvasRenderingContext2D.prototype.drawImage = function(...args) {
+  if (fault === 'advert') document.body.classList.add('ad-showing')
+  if (fault === 'changed') window.ytInitialPlayerResponse.videoDetails.videoId = 'OtherFilm01'
+  if (fault === 'busy') {
+    navigator.sendBeacon('/drawing')
+    const end = performance.now() + 5000
+    while (performance.now() < end) {}
+  }
+  return draw.apply(this, args)
+}
+</script>`
+
 /** The average colour of the middle of a JPEG frame. */
 function middleColour(b64: string): number[] {
   const img = nativeImage.createFromBuffer(Buffer.from(b64, 'base64'))
@@ -122,6 +143,8 @@ app.whenReady().then(async () => {
     // ----- 1. the deterministic fixture -----
     const clip = await makeClip()
     check('a fixture clip was made', clip.length > 10_000, String(clip.length))
+    let drawing: (() => void) | undefined
+    let queuedOpened = false
     const server = http.createServer((req, res) => {
       if (req.url === '/clip.webm') {
         // Byte ranges, as any video host serves them: without them a browser cannot seek in a plain file.
@@ -136,8 +159,12 @@ app.whenReady().then(async () => {
           res.end(clip)
         }
       } else if (req.url?.startsWith('/watch')) {
+        if (req.url === '/watch?queued') queuedOpened = true
         res.writeHead(200, { 'content-type': 'text/html' })
-        res.end(FIXTURE_PAGE)
+        res.end(req.url.startsWith('/watch?') ? FIXTURE_PAGE + FAULTS : FIXTURE_PAGE)
+      } else if (req.url === '/drawing') {
+        res.writeHead(204).end()
+        drawing?.()
       } else if (req.url?.startsWith('/gone')) {
         res.writeHead(200, { 'content-type': 'text/html' })
         res.end(BAD_PAGE)
@@ -175,6 +202,32 @@ app.whenReady().then(async () => {
       check('fixture: a page that tries to leave YouTube is stopped', false, 'it was watched')
     } catch (e) {
       check('fixture: a page that tries to leave YouTube is stopped', e instanceof WatchError && e.problem === 'blocked', String(e))
+    }
+    if (args.includes('--edge')) {
+      const watch = (fault: string, signal?: AbortSignal) => electronVideo.watch({
+        link, ask: { at: [2.5] }, captions: false, page: `http://127.0.0.1:${port}/watch?${fault}`, signal,
+      })
+      for (const [fault, reason] of [['stale', 'unplayable'], ['no-callback', 'unplayable'], ['advert', 'ad'], ['changed', 'unplayable']]) {
+        const result = await watch(fault).then(() => 'accepted', e => e instanceof WatchError ? e.problem : String(e))
+        check(`fixture: refuse ${fault} pictures`, result === reason, result)
+      }
+      const stop = new AbortController()
+      const waiting = new AbortController()
+      let stoppedAt = 0
+      drawing = () => {
+        stoppedAt = Date.now()
+        stop.abort()
+      }
+      const hung = watch('busy', stop.signal).then(() => false, e => e === stop.signal.reason)
+      const queued = watch('queued', waiting.signal).then(() => false, e => e === waiting.signal.reason)
+      waiting.abort()
+      const aborted = await hung
+      const elapsed = Date.now() - stoppedAt
+      check('fixture: Stop interrupts a busy renderer', aborted && stoppedAt > 0 && elapsed < 1500, String(elapsed))
+      const next = await watch('redirect')
+      check('fixture: a cancelled wait never loaded its watch page', (await queued) && !queuedOpened)
+      check('fixture: the next watch survives a blocked plain HTTP redirect and shows the requested picture',
+        next.frames.length === 1 && Math.abs(next.frames[0].t - 2.5) <= 0.1 && near(middleColour(next.frames[0].data), PALETTE[2]))
     }
     server.close()
 

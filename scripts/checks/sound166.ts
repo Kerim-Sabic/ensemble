@@ -275,10 +275,11 @@ export default async function sound166(c: Ctx): Promise<void> {
     await c.until('the turn runs', () => s.busy)
     check('an approval for another account sends nothing, and the chat says why', !live().sent.at(-1)?.audio && notices().some((n) => /sound was not sent/.test(n) && /another account/.test(n)))
     await settle()
-    const before = notices().length
+    const soundNotices = (): number => notices().filter((n) => /sound was not sent/.test(n)).length
+    const before = soundNotices()
     hub.send({ chatId: chat.id, to: g.id, text: 'Keep this offline and describe the file', attachments: [wav('harbor-take.wav', g.id)] })
     await c.until('the turn runs', () => s.busy)
-    check('offline words keep the sound local without a warning', !live().sent.at(-1)?.audio && notices().length === before)
+    check('offline words keep the sound local without a sound warning', !live().sent.at(-1)?.audio && soundNotices() === before)
     await settle()
 
     // A model that cannot hear: no tool, the agent is told, the person is told; one click hears with a model that can.

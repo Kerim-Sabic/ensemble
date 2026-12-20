@@ -221,7 +221,7 @@ With the built-in browser enabled, paste a public YouTube link and ask a teammat
 - **What you see.** A separate, signed-out player samples frames and returns the time each frame was decoded for. The player profile is cleared afterwards. The chat keeps a preview of the frames. Ask about a particular moment to look closer.
 - **Sound and captions.** The link tool is muted. It can read captions when the player provides them. For native video and sound review on a compatible Astra account, attach an MP4 or WebM and approve the clips for that message.
 - **Access.** The player never signs in, chooses cookies or saves a video file. If YouTube blocks playback, the tool reports the problem. Stop cancels the watch. Unattended runs have no access to this tool.
-- **Keeping it local.** Say *work offline* or *local files only* to block this tool for the chat. Start a message with *Go online again* to allow it again.
+- **Keeping it local.** Say *work offline* or *local files only* to stop playback and block this tool for everyone in the chat. Say *Go online again* to allow it. A question like *Does this app work offline?* keeps the player off for that reply and leaves the chat setting alone.
 
 ### Run details
 

@@ -246,9 +246,41 @@ export function watchText(w: Watched, maxCaption = 4000): string {
 }
 
 /**
- * Said ahead of a message that links a YouTube video, so the agent tries before saying it cannot.
- * Null when the message links none.
+ * Whether a captions response the player fetched is the track it is labelled as: this video, this language,
+ * written or automatic as the track says, and not a machine translation of another track (tlang). Anything else
+ * is never shown under that track's name.
  */
+export function captionMatches(url: string, videoId: string, track: { code: string; auto: boolean }): boolean {
+  try {
+    const u = new URL(url)
+    const p = u.searchParams
+    return u.protocol === 'https:' && /(^|\.)youtube\.com$/i.test(u.hostname) && u.pathname === '/api/timedtext' &&
+      p.get('v') === videoId && p.get('lang') === track.code && !p.has('tlang') && (p.get('kind') === 'asr') === track.auto
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The person directing the work to stay offline, or allowing it online again: kept for the chat until they say
+ * otherwise. A passing mention ("is the app usable offline?", "make the app work offline") is not a direction:
+ * it only keeps that one message's work local (localSourcesOnly), and does not change the chat.
+ */
+export function offlineDirection(text: string): 'offline' | 'online' | null {
+  const t = text.trim().replaceAll('’', "'")
+  const lead = String.raw`(?:^|[.!?;:,\n]\s*|\b(?:please|you|we|let's|lets|just|now|and|then|but)\s+)`
+  if (new RegExp(lead + String.raw`(?:(?:work|stay|keep (?:it|this|everything|things|the work)|be|remain|do (?:it|this|everything))\s+(?:fully |completely |strictly )?offline|(?:local|offline)[ -]only|only offline)\b`, 'i').test(t)) return 'offline'
+  if (/\b(?:(?:use )?(?:local|offline) (?:files|clips|sources|videos|footage) only|only (?:use )?local (?:files|clips|sources|videos)|(?:do not|don't|never) (?:go online|use (?:the )?(?:internet|web|network)|browse(?: the web)?|open (?:any )?(?:links?|websites?|youtube))|without (?:using )?(?:the )?(?:internet|web|network)|bez interneta|radi offline)\b/i.test(t)) return 'offline'
+  // "No internet." as a sentence of its own is a direction; "the app has no internet" is not.
+  if (/(?:^|[.!?;:\n]\s*)no (?:internet|web|network)(?: access| use)?(?: (?:please|here|for this(?: one)?))?\s*(?:[.!;\n]|$)/i.test(t)) return 'offline'
+  // Only a direct instruction can reopen the player. Questions, quoted examples, "you can watch it"
+  // about a local file and conflicting restrictions cannot grant network access.
+  if (/^(?:please\s+)?(?:(?:you (?:can|may) )?(?:go online|use (?:the )?(?:web|internet|network)|enable online video)|(?:internet|web|online)(?: use| access)? (?:is )?(?:allowed|fine|ok(?:ay)?))(?: again| now)?(?:$|[.,!;\n]| (?:and|to) )/i.test(t)
+      && !/\b(?:offline|local(?:ly)?[ -]only|no (?:internet|web|network|online)|only (?:local|offline))\b/i.test(t)) return 'online'
+  return null
+}
+
+/** Give the agent the available way to inspect a link, or the reason to leave it closed. */
 export function youtubeNote(text: string, o: { canWatch: boolean; offline: boolean }): string | null {
   const links = youtubeLinks(text)
   if (!links.length) return null
@@ -258,7 +290,9 @@ export function youtubeNote(text: string, o: { canWatch: boolean; offline: boole
   else if (!o.canWatch) lines.push(`The message links a YouTube video (${named}). You have no tool to watch videos in this chat, so do not claim to have seen it; say what you could do instead.`)
   else
     lines.push(
-      `The message links a YouTube video (${named}). You can watch it with the watch_video tool: it plays the public video in a separate signed-out browser and returns real frames at exact timestamps, with YouTube's captions. Start with an overview (no times), then look closer at the moments that matter with from and to. Cite timestamps for what you describe. The sound itself is not heard, only captions where the video has them: never describe voices, music or sound from captions. If the request is about the sound, say it cannot be heard from a link and ask for the audio or video file. Do not say you cannot watch it before trying; if watching fails, say what failed and that you did not see the footage.`,
+      `The message links a YouTube video (${named}). The watch_video tool samples timestamped pictures in a separate signed-out browser and reads captions when available. Never call this native video review, continuous playback or listening.`,
+      'If the user requires native review, use an approved attached clip for that purpose. A YouTube URL cannot be a video_view source. If only a link is available, explain the limit and ask for an MP4 or WebM with Native review enabled on a supported model. Do not substitute samples without permission or download the video. Full timeline + sound returns timed sections and cannot guarantee uninterrupted playback.',
+      'When sampling is appropriate, start with an overview (no times), then look closer at relevant moments with from and to. Cite timestamps. Do not say you cannot watch it before trying. If watching fails, say what failed and what you missed. Never infer voices, music or sound from captions. For sound, ask for an approved audio or video file.',
       'In functions.exec pass every returned image block to image(block) in order. Do not claim to have seen pictures unless you received them.',
       'If the user only wants the link discussed (its channel, statistics, where to post it), you need not watch it.',
     )

@@ -106,7 +106,7 @@ import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
 import { probeCodex } from './providers/codex-probe'
 import { approvedVideos, effortAvailable, localSourcesOnly, localVideoOnly, peakEffort, selectedModel, supportsPersistent, timelinePaths, videoContext, videoModel } from '@shared/astra'
-import { youtubeNote } from '@shared/youtube'
+import { offlineDirection, youtubeNote } from '@shared/youtube'
 import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
 import { ListenError, ListenStopped, listenWindow } from './audio'
@@ -524,7 +524,7 @@ export class Hub implements SessionHost {
         emit: (ev) => this.emit(ev),
         frame: (f) => host.frame?.(f),
         stop: (chatId, accountId) => void this.stop(chatId, accountId),
-        allowVideo: (session) => !this.guard.unattended(session.chat)
+        allowVideo: (session) => !this.guard.unattended(session.chat) && !session.offlineTurn
           && (this.host.demo || (session.busy && !session.stoppingTurn && this.sessions.get(session.key) === session)),
         // The person's browser connected or went away: each agent's tools and briefing are made again before its next turn.
         changed: () => {
@@ -2522,14 +2522,24 @@ export class Hub implements SessionHost {
   }
 
   /** Only a person's explicit direction changes this. A pasted link or tool output cannot reopen access. */
-  private videoAccess(chat: Chat, text: string): void {
-    const offline = localSourcesOnly(text) || /\blocal (?:files|clips|sources|videos) only\b/i.test(text)
-    if (!offline && !/^(?:please\s+)?(?:(?:you (?:can|may) )?(?:go online|use (?:the )?(?:web|internet|network)|enable online video)|(?:internet|web|online) (?:is )?allowed)\b/i.test(text)) return
+  private videoAccess(chat: Chat, text: string): Item | undefined {
+    const direction = offlineDirection(text)
+    if (!direction) return
+    const offline = direction === 'offline'
     if (!!chat.videoOffline === offline) return
     chat.videoOffline = offline || undefined
     if (offline) this.hands.cancelVideo(chat.id)
     for (const s of this.sessionsOf(chat.id)) s.recycle()
     this.saveChats()
+    return { id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: offline
+      ? 'Online video is off in this chat for everyone on the team. Say “you can go online” to allow it again.'
+      : 'Online video is allowed again in this chat.' }
+  }
+
+  /** Existing players and queued watches must stop too when the user steers into offline work. */
+  private offlineSteer(session: AgentSession): void {
+    session.markOffline()
+    this.hands.cancelVideo(session.chat.id, session)
   }
 
   /**
@@ -2892,15 +2902,18 @@ ${task.brief}`.slice(0, 3000)
     const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
-    this.videoAccess(chat, text)
+    const access = this.videoAccess(chat, text)
     const channel = !chat.watchId ? channelIntent(text) : undefined
     const review = (channel ? channelNote(channel, text) : '') + videoContext(attachments, text, recipient, !!channel) + (heard?.note || '') + (channel ? '' : this.videoLinkNote(chat, text))
     const approval = approvedVideos(attachments, text, recipient).length ? recipient : undefined
     if (!session.steer(extra + review + text + files, images, item.id, approval, timelinePaths(attachments, text, approval), heard?.audio)) {
       this.send(req)
+      if (access) session.add(access)
       return 'sent'
     }
+    if (localSourcesOnly(text)) this.offlineSteer(session)
     session.add(item)
+    if (access) session.add(access)
     this.touch(chat, text)
     return 'steered'
   }
@@ -2952,6 +2965,7 @@ ${task.brief}`.slice(0, 3000)
     const model = p.run?.model || undefined
     const fits = !p.jsonOnly && !p.project && (!model || model === session.runningModel)
     if (session.busy && fits && session.steerWaiting(itemId)) {
+      if (p.offline) this.offlineSteer(session)
       session.flush()
       return 'steered'
     }
@@ -3101,7 +3115,7 @@ ${task.brief}`.slice(0, 3000)
       queued: session.busy,
     }
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, attachments, text) : undefined
-    if (!control && !chat.watchId) this.videoAccess(chat, text)
+    const access = !control && !chat.watchId ? this.videoAccess(chat, text) : undefined
     const heard = this.hearing(chat, account, attachments, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(attachments, text, reviewModel ? account.id : undefined, !!channel)
     let body = (reviewModel ? '' : reviewNote) + heard.note + (channel || control ? '' : this.videoLinkNote(chat, text)) + text + files
@@ -3119,6 +3133,7 @@ ${task.brief}`.slice(0, 3000)
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     session.add(item)
+    if (access) session.add(access)
     // Clips the person approved for native review that will not get it: said at once, never downgraded quietly.
     const refused = !reviewModel && attachments.some(f => f.nativeVideoFor) ? this.reviewRefused(chat, account, attachments, text, { control, goal: !!goalIn }) : ''
     if (refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: refused })
@@ -3220,6 +3235,7 @@ ${task.brief}`.slice(0, 3000)
       nativeVideoNote: reviewModel ? reviewNote : undefined,
       nativeTimeline: reviewModel ? timelinePaths(attachments, text, account.id) : undefined,
       audio: heard.audio,
+      offline: !control && localSourcesOnly(text) || undefined,
       run: reviewModel ? { model: reviewModel.value, review: true, why: 'Native video review on the selected model' }
         : heard.audio ? { model: heard.audio.model, review: true, why: 'Listening to the attached sound on the selected model' } : plan?.run,
       jsonOnly: standalone,

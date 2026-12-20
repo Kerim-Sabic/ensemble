@@ -81,6 +81,9 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
   const note = youtubeNote('watch this https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43 and tell me what happens', { canWatch: true, offline: false }) || ''
   check('a message with a video link tells the agent to try watch_video before saying it cannot', /watch_video/.test(note) && /Do not say you cannot watch it before trying/.test(note) && /from 0:43/.test(note), note)
   check('and that a link only to be discussed need not be watched', /need not watch it/.test(note))
+  const native = youtubeNote('Watch https://youtu.be/dQw4w9WgXcQ natively with sound', { canWatch: true, offline: false }) || ''
+  check('a YouTube link cannot silently replace required native review with samples',
+    native.includes('approved attached clip') && native.includes('Do not substitute samples') && native.includes('cannot guarantee uninterrupted playback'))
   check('offline or local-only: the link is not opened', /do not open it/.test(youtubeNote('offline only, no internet: what is https://youtu.be/dQw4w9WgXcQ', { canWatch: true, offline: true }) || ''))
   check('without the tool, nothing is claimed to be seen', /do not claim to have seen it/.test(youtubeNote('https://youtu.be/dQw4w9WgXcQ', { canWatch: false, offline: false }) || ''))
   same('a channel link or no link gets no note', [youtubeNote('study https://www.youtube.com/@SomeChannel', { canWatch: true, offline: false }), youtubeNote('hello', { canWatch: true, offline: false })], [null, null])

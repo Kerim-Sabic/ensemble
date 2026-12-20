@@ -99,6 +99,7 @@ import youtubewatch from './youtubewatch'
 import astrasteer from './astrasteer'
 import stopall from './stopall'
 import sound166 from './sound166'
+import playback168 from './playback168'
 import browser652 from './browser652'
 
 export const CHECKS: [string, Checks][] = [
@@ -203,4 +204,5 @@ export const CHECKS: [string, Checks][] = [
   ['a busy Astra takes a message: steering approved clips, Send now, Stop, stuck runs, native video bounds', astrasteer],
   ['Stop all ends the work in a chat and every working indicator, whatever the programs do', stopall],
   ['models take sound, pictures and video by what their own runtime carries: listen_audio, Gemini audio, honest refusals', sound166],
+  ['YouTube playback after review: offline directions, stopped tools, caption tracks', playback168],
 ]

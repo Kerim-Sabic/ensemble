@@ -4,26 +4,30 @@
 // itself. Nothing is downloaded, no control on the page is pressed, no sign-in or cookie choice is made,
 // and the page cannot leave YouTube: anything it cannot play is said plainly instead.
 import { BrowserWindow, session, type Session } from 'electron'
-import { captionLines, planTimes, problemOf, WatchError, type CaptionLine, type SeenFrame, type Watched } from '@shared/youtube'
+import { captionLines, captionMatches, planTimes, problemOf, WatchError, type CaptionLine, type SeenFrame, type Watched } from '@shared/youtube'
 import type { VideoDriver, VideoWatchRequest } from './types'
 
 /** In memory only: never written to disk, and emptied after every watch. Not the agents' shared browser. */
 const PARTITION = 'ensemble-video'
 const DEADLINE_MS = 90_000
-/** How long an advertisement may hold the video before watching gives up. */
-const AD_WAIT_MS = 45_000
+/** How long advertisements may hold the video before watching gives up (two unskippable ones back to back can run
+ * past 45 s; nothing on the page is pressed to skip them). The whole watch still ends at DEADLINE_MS. */
+const AD_WAIT_MS = 60_000
 const FRAME_WIDTH = 768
+/** Retire the profile if clearing it takes too long. */
+const CLEAR_MS = 3000
 /** Sites the watch page may load from: YouTube and the Google services its player uses. */
 const ALLOWED = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|ytimg\.com|googlevideo\.com|ggpht\.com|googleapis\.com|gstatic\.com|googleusercontent\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|google\.com|google\.[a-z]{2,3}(\.[a-z]{2})?)$/i
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 let prepared: Session | null = null
+let generation = 0
 let fixtureHost: string | null = null
 
 function profile(): Session {
   if (prepared) return prepared
-  const ses = session.fromPartition(PARTITION)
+  const ses = session.fromPartition(`${PARTITION}-${generation}`)
   ses.setUserAgent(ses.getUserAgent().replace(/\s(Electron|ensemble|Ensemble)\/\S+/g, '').trim())
   // No camera, microphone, location, notifications or anything else a page may ask for.
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
@@ -214,6 +218,11 @@ async function watchOnce(req: VideoWatchRequest, signal: AbortSignal): Promise<W
     try {
       const u = new URL(url)
       if ((u.protocol === 'https:' && /(^|\.)youtube\.com$/i.test(u.hostname)) || (fixtureHost && u.host === fixtureHost)) return
+      // YouTube itself asking for its app (vnd.youtube:, intent:) or plain http: not followed, and not a reason to stop.
+      if (/(^|\.)youtube\.com$/i.test(u.hostname)) {
+        e.preventDefault()
+        return
+      }
       left = u.hostname
     } catch {
       left = 'an unknown address'
@@ -273,16 +282,7 @@ async function watchOnce(req: VideoWatchRequest, signal: AbortSignal): Promise<W
     await run(`(() => { try { const p = document.querySelector('#movie_player'); p && p.setPlaybackQualityRange && p.setPlaybackQualityRange('hd720', 'hd720') } catch (e) {} })()`).catch(() => undefined)
     // Captions: asked of the player itself, which fetches them as it would for a viewer.
     let track: { code: string; auto: boolean; name: string } | undefined
-    const matchingCaptions = (): string | undefined => captions.find(c => {
-      if (!c.body || !track) return false
-      try {
-        const u = new URL(c.url)
-        const p = u.searchParams
-        return /(^|\.)youtube\.com$/i.test(u.hostname) && u.pathname === '/api/timedtext' &&
-          p.get('v') === req.link.id && p.get('lang') === track.code && !p.has('tlang') &&
-          (p.get('kind') === 'asr') === track.auto
-      } catch { return false }
-    })?.body
+    const matchingCaptions = (): string | undefined => captions.find(c => !!c.body && !!track && captionMatches(c.url, req.link.id, track))?.body
     if (req.captions && !st.live && st.tracks.length) {
       track = st.tracks.find((t) => !t.auto && /^en\b/i.test(t.code)) || st.tracks.find((t) => !t.auto) || st.tracks[0]
       const code = JSON.stringify(track.code)
@@ -370,10 +370,16 @@ async function watchOnce(req: VideoWatchRequest, signal: AbortSignal): Promise<W
     }
     signal.removeEventListener('abort', abort)
     abort()
-    // Nothing of the visit stays: cookies, storage and cache go with it.
-    await ses.clearStorageData().catch(() => undefined)
-    await ses.clearCache().catch(() => undefined)
     fixtureHost = null
+    // Never let the next watch inherit a profile whose storage or cache may still contain this visit.
+    const cleared = await Promise.race([
+      Promise.all([ses.clearStorageData(), ses.clearCache()]).then(() => true, () => false),
+      sleep(CLEAR_MS).then(() => false),
+    ])
+    if (!cleared) {
+      prepared = null
+      generation++
+    }
   }
 }
 
