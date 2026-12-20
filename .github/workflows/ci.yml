@@ -34,7 +34,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - name: Check release staging and update feeds
-        run: node --test scripts/release-check.test.mjs scripts/packaging-deps.test.mjs
+        run: node --test scripts/release-check.test.mjs
+      - name: Check the frozen installation and update packages
+        run: node --test scripts/packaging-deps.test.mjs
       - name: Exercise stalled and corrupt Windows downloads on localhost
         timeout-minutes: 3
         run: pnpm update:loopback
