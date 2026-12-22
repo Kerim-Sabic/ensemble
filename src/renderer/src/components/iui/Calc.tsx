@@ -6,7 +6,7 @@ import { formatValue, runCalc, type CalcBlock, type CalcInput, type ChartBlock }
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
 import { ChartPlot, useWidth } from './Chart'
-import { Card } from './kit'
+import { Notes, Sheet } from './kit'
 
 const SWEEP = 40
 
@@ -89,7 +89,7 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
   )
 }
 
-export function Calc({ block }: { block: CalcBlock }) {
+export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
   const id = useId()
   const start = useMemo(() => Object.fromEntries(block.inputs.map((i) => [i.name, String(i.default)])), [block])
   const [raw, setRaw] = useState<Record<string, string>>(start)
@@ -132,7 +132,7 @@ export function Calc({ block }: { block: CalcBlock }) {
 
   const main = block.outputs.findIndex((o) => o.main)
   return (
-    <Card
+    <Sheet
       title={block.title}
       label="Calculator"
       aside={
@@ -151,11 +151,11 @@ export function Calc({ block }: { block: CalcBlock }) {
           ))}
         </div>
         <div className="min-w-0">
-          <div className="rounded-[10px] bg-surface-2 p-3.5 shadow-[inset_0_0_0_1px_var(--line)]" aria-live="polite" role="group" aria-label="Results">
+          <div className="" aria-live="polite" role="group" aria-label="Results">
             {main >= 0 && (
               <div className="mb-2">
                 <div className="text-[12px] text-ink-3">{block.outputs[main].label}</div>
-                <div className="tabular mt-0.5 text-[28px] leading-tight font-semibold tracking-[-0.025em] text-ink">{formatValue(results[main], block.outputs[main].format, block.outputs[main].unit, block.outputs[main].digits)}</div>
+                <div className="tabular mt-0.5 text-[34px] leading-tight font-semibold tracking-[-0.032em] text-ink">{formatValue(results[main], block.outputs[main].format, block.outputs[main].unit, block.outputs[main].digits)}</div>
               </div>
             )}
             <div className="space-y-0">
@@ -179,7 +179,8 @@ export function Calc({ block }: { block: CalcBlock }) {
           )}
         </div>
       </div>
-    </Card>
+      <Notes facts={notes} />
+    </Sheet>
   )
 }
 

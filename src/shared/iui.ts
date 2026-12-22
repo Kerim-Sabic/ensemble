@@ -72,12 +72,16 @@ export interface CompareOption {
   pros: string[]
   cons: string[]
   score?: number
+  /** One figure per criterion, in the order of the block's `criteria`; null where none was given. */
+  scores?: (number | null)[]
   pick?: boolean
 }
 export interface CompareBlock {
   type: 'compare'
   title?: string
   options: CompareOption[]
+  /** What the options are judged by. `weight` 0 to 3 is how much each matters to begin with; the reader can change it. */
+  criteria?: { name: string; weight: number }[]
   /** The highest score seen, so scores can be drawn as a share of it. */
   scale?: number
 }
@@ -754,7 +758,7 @@ const need = (ok: unknown, reason: string): void => {
   if (!ok) throw new Unreadable(reason)
 }
 
-const KIND_ALIASES: Record<string, Partial<ChartBlock>> = {
+export const KIND_ALIASES: Record<string, Partial<ChartBlock>> = {
   bar: { kind: 'bar' },
   bars: { kind: 'bar' },
   column: { kind: 'bar' },
@@ -948,6 +952,13 @@ function readStats(o: Obj): StatsBlock {
 
 function readCompare(o: Obj): CompareBlock {
   const options: CompareOption[] = []
+  const criteria: { name: string; weight: number }[] = []
+  for (const c of list(o.criteria ?? o.priorities).slice(0, 8)) {
+    const name = text(isObj(c) ? c.name ?? c.label ?? c.title : c, 60)
+    if (!name || criteria.some((x) => x.name === name)) continue
+    const w = isObj(c) ? num(c.weight ?? c.importance) : null
+    criteria.push({ name, weight: w == null ? 2 : Math.max(0, Math.min(3, Math.round(w))) })
+  }
   for (const it of list(o.options ?? o.items).slice(0, 6)) {
     if (!isObj(it)) continue
     const name = text(it.name ?? it.label ?? it.title, 80)
@@ -958,7 +969,7 @@ function readCompare(o: Obj): CompareBlock {
       const m = /^\s*([\d.]+)\s*\/\s*([\d.]+)/.exec(s)
       score = m ? (Number(m[1]) / Number(m[2])) * 10 : num(it.score) ?? undefined
     }
-    options.push({ name, summary: opt(it.summary ?? it.description ?? it.detail, 400), pros: strings(it.pros ?? it.good), cons: strings(it.cons ?? it.bad), score, pick: bool(it.pick ?? it.recommended ?? it.best) })
+    options.push({ name, summary: opt(it.summary ?? it.description ?? it.detail, 400), pros: strings(it.pros ?? it.good), cons: strings(it.cons ?? it.bad), score, scores: criteria.length ? scoresOf(it.scores ?? it.ratings, criteria.map((c) => c.name)) : undefined, pick: bool(it.pick ?? it.recommended ?? it.best) })
   }
   need(options.length >= 1, 'Compare needs options with a name')
   // At most one pick: the first one marked.
@@ -967,9 +978,24 @@ function readCompare(o: Obj): CompareBlock {
     if (op.pick && picked) op.pick = false
     if (op.pick) picked = true
   }
-  const scores = options.map((x) => x.score).filter((x): x is number => x != null)
+  // Criteria nobody was judged by say nothing: the comparison is then drawn without them.
+  const judged = options.some((x) => x.scores?.some((v) => v != null))
+  if (!judged) for (const op of options) delete op.scores
+  const scores = (judged ? options.flatMap((x) => x.scores || []) : options.map((x) => x.score)).filter((x): x is number => x != null)
   const top = scores.length ? Math.max(...scores) : undefined
-  return { type: 'compare', title: opt(o.title, 160), options, scale: top == null ? undefined : top <= 1 ? 1 : top <= 5 ? 5 : top <= 10 ? 10 : 100 }
+  return { type: 'compare', title: opt(o.title, 160), options, criteria: judged ? criteria : undefined, scale: top == null ? undefined : top <= 1 ? 1 : top <= 5 ? 5 : top <= 10 ? 10 : 100 }
+}
+
+/** Figures by criterion, written as a list in order or as names with figures. Below zero is not a score. */
+function scoresOf(v: unknown, names: string[]): (number | null)[] {
+  const at = (x: unknown): number | null => {
+    const n = num(x)
+    return n == null || n < 0 ? null : n
+  }
+  if (Array.isArray(v)) return names.map((_, i) => at(v[i]))
+  if (!isObj(v)) return names.map(() => null)
+  const keys = Object.keys(v)
+  return names.map((n) => at(v[n] ?? v[keys.find((k) => k.trim().toLowerCase() === n.toLowerCase()) || '']))
 }
 
 function stepStatus(v: unknown): StepStatus {
@@ -1181,7 +1207,7 @@ const READERS: Record<BlockType, (o: Obj, notes: string[]) => Block> = {
   form: readForm,
   calc: readCalc,
 }
-const TYPE_ALIASES: Record<string, BlockType> = { graph: 'chart', plot: 'chart', grid: 'table', metrics: 'stats', kpi: 'stats', kpis: 'stats', comparison: 'compare', options: 'compare', plan: 'steps', timeline: 'steps', progress: 'steps', flow: 'diagram', flowchart: 'diagram', tree: 'diagram', graphviz: 'diagram', todo: 'checklist', todos: 'checklist', choice: 'choices', buttons: 'choices', question: 'choices', calculator: 'calc' }
+export const TYPE_ALIASES: Record<string, BlockType> = { graph: 'chart', plot: 'chart', grid: 'table', metrics: 'stats', kpi: 'stats', kpis: 'stats', comparison: 'compare', options: 'compare', plan: 'steps', timeline: 'steps', progress: 'steps', flow: 'diagram', flowchart: 'diagram', tree: 'diagram', graphviz: 'diagram', todo: 'checklist', todos: 'checklist', choice: 'choices', buttons: 'choices', question: 'choices', calculator: 'calc' }
 
 /**
  * Read the inside of a ```ui fence. A model's slips (trailing commas, numbers as text, a

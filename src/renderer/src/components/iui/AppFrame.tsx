@@ -24,8 +24,9 @@ const TOKENS: [string, string][] = [
   ['--warn', '--warn'],
   ['--bad', '--bad'],
 ]
-const SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
-const SERIES_DARK = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767']
+// The same eight as the charts (iui.css), so a mini app beside a chart speaks the same colours.
+const SERIES = ['#3b5bdb', '#e2673f', '#12a08a', '#c98a12', '#8b5cd6', '#4c8f2f', '#d45a90', '#1f8fbf']
+const SERIES_DARK = ['#6d8dff', '#e0714a', '#1fa892', '#c08a1e', '#a87be8', '#5a9c3e', '#d8689a', '#3a9fcb']
 
 /** The app's colours, as the CSS variables a mini app is promised. */
 function themeVars(dark: boolean): Record<string, string> {

@@ -3,7 +3,7 @@
 // soft curves with a small arrow.
 import { useMemo, useState } from 'react'
 import type { DiagramBlock } from '@shared/iui'
-import { Card } from './kit'
+import { Notes, Sheet } from './kit'
 import { fit, seriesColor, textWidth, useWidth } from './Chart'
 
 const NODE_H = 34
@@ -103,7 +103,7 @@ export function layout(b: DiagramBlock, direction: 'right' | 'down' = b.directio
   return { nodes, width: Math.max(width, 1), height: Math.max(height, NODE_H), back }
 }
 
-export function Diagram({ block }: { block: DiagramBlock }) {
+export function Diagram({ block, notes }: { block: DiagramBlock; notes?: string[] }) {
   const [box, avail] = useWidth<HTMLDivElement>()
   // The way the model asked for, unless the other way fits the space much better.
   const { nodes, width, height, back, direction } = useMemo(() => {
@@ -163,7 +163,7 @@ export function Diagram({ block }: { block: DiagramBlock }) {
   const scale = avail ? Math.max(0.75, Math.min(1, avail / W)) : 1
   const story = block.edges.map((e) => `${byId.get(e.from)?.label} to ${byId.get(e.to)?.label}${e.label ? ` (${e.label})` : ''}`).join('; ')
   return (
-    <Card title={block.title} label="Diagram">
+    <Sheet title={block.title} label="Diagram">
       <div ref={box} className="-mx-1 overflow-x-auto px-1 pb-1">
         <svg width={W * scale} height={H * scale} viewBox={`${-pad} ${-pad} ${W} ${H}`} role="img" aria-label={`${block.kind === 'tree' ? 'Tree' : 'Flow'} diagram${block.title ? `: ${block.title}` : ''}. ${nodes.length} nodes. ${story}`} className="mx-auto block">
           <defs>
@@ -210,6 +210,7 @@ export function Diagram({ block }: { block: DiagramBlock }) {
           ))}
         </div>
       )}
-    </Card>
+      <Notes facts={notes} />
+    </Sheet>
   )
 }

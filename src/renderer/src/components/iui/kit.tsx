@@ -1,8 +1,12 @@
 // The pieces every Live answers block shares: its card, remembered state, the way it answers
 // the agent, lazy drawing and the guard that keeps one bad block from taking the chat down.
-import { Component, createContext, useCallback, useContext, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Copy, Download, Ellipsis } from 'lucide-react'
+import { outline } from '@shared/iui-live'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
+import { Menu, MenuItem } from '../ui'
+import { createKeep, keepKey } from './keep'
 
 /** Who wrote the text the blocks are in, so an answer goes back to them. */
 export const IuiContext = createContext<{ replyTo?: string }>({})
@@ -29,9 +33,23 @@ export function hash(s: string): string {
   return (h >>> 0).toString(36)
 }
 
-// What a block remembers (ticks, what a form sent) for as long as the app is open, even when
-// the chat scrolls it out of the drawn part and back.
-const kept = new Map<string, unknown>()
+// What a block remembers (ticks, what was typed in a form or sent from it), even when the chat scrolls it out
+// of the drawn part and back, and through a restart (keep.ts).
+const kept = createKeep(typeof localStorage === 'undefined' ? null : localStorage)
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => kept.save())
+  // Answers go with their chat: once the list of chats is known, what belongs to a deleted one is forgotten.
+  useStore.subscribe((s, was) => {
+    if (s.chats !== was.chats && s.chats.length && s.chats.length < was.chats.length) kept.prune(new Set(s.chats.map((c) => c.id)))
+  })
+}
+
+/** Where this block's answers are kept: under the chat on screen and the agent who wrote it. */
+export function useKeepKey(kind: string, source: string): string {
+  const { replyTo } = useContext(IuiContext)
+  const chat = useStore((s) => s.chatId)
+  return keepKey(chat, `${kind}:${replyTo || ''}:${hash(source)}`)
+}
 
 export function useKept<T>(key: string, init: T | (() => T)): [T, (v: T | ((p: T) => T)) => void] {
   const [v, setV] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : typeof init === 'function' ? (init as () => T)() : init))
@@ -63,10 +81,47 @@ export function useAnswer(): { send(text: string): Promise<boolean>; to: string 
   return { send, to: replyTo, name }
 }
 
+/**
+ * Puts a question into the message box, after whatever is already being written there, for the person to finish
+ * and send. Nothing is sent. Without a message box on screen the words go to the clipboard instead.
+ */
+export async function offer(text: string): Promise<void> {
+  const { composerBus } = await import('../chat/Composer')
+  const e = new CustomEvent('studio-review', { cancelable: true, detail: { chatId: useStore.getState().chatId, text } })
+  composerBus.dispatchEvent(e)
+  if (e.defaultPrevented) return
+  await copyText(text, 'Copied. Paste it into a message to ask.')
+}
+
+export async function copyText(text: string, said: string): Promise<void> {
+  const { toast } = useStore.getState()
+  try {
+    await navigator.clipboard.writeText(text)
+    toast(said)
+  } catch {
+    toast('Copying did not work. Try again with the window in front.', 'error')
+  }
+}
+
+/** Hands the person a file: the system asks them where to put it. */
+export function saveFile(name: string, data: Blob): void {
+  const url = URL.createObjectURL(data)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
 /** True once the element has come near the view; stays true. */
 export function useNear<T extends HTMLElement>(margin = 600): [React.RefObject<T | null>, boolean] {
   const ref = useRef<T>(null)
   const [near, setNear] = useState(false)
+  // Already in view: drawn at once, so nothing gives way to a stand-in first.
+  useLayoutEffect(() => {
+    const r = ref.current?.getBoundingClientRect()
+    if (r && r.top < window.innerHeight + margin && r.bottom > -margin && (r.width || r.height)) setNear(true)
+  }, [margin])
   useEffect(() => {
     if (near) return
     const el = ref.current
@@ -90,7 +145,80 @@ export function useNear<T extends HTMLElement>(margin = 600): [React.RefObject<T
   return [ref, near]
 }
 
-/** The frame every block sits in. */
+/**
+ * How a live answer sits in a reply: on the page itself, under one strong rule, with its name and the few things
+ * that can be done with it on the same line. No box: the figures belong to the text around them.
+ */
+export function Sheet({ title, unit, aside, children, label, className }: { title?: string; unit?: string; aside?: ReactNode; children: ReactNode; label: string; className?: string }) {
+  return (
+    <section aria-label={title || label} className={cn('iui iui-sheet group/sheet min-w-0 select-text', className)}>
+      {(title || unit || aside) && (
+        <header className="flex min-h-7 items-start gap-3 pb-2.5">
+          <div role="heading" aria-level={4} className="m-0 min-w-0 flex-1 pt-[3px] text-[14px] leading-snug font-semibold tracking-[-0.008em] text-pretty text-ink">
+            {title}
+            {unit && <span className="font-normal text-ink-3">{title ? `, ${unit}` : unit}</span>}
+          </div>
+          {aside && <div className="-mr-1.5 flex shrink-0 items-center gap-0.5">{aside}</div>}
+        </header>
+      )}
+      {children}
+    </section>
+  )
+}
+
+/** The line under a block: what it says on the left, the one thing to do next on the right. Its height never changes. */
+export function Foot({ children, action, className }: { children?: ReactNode; action?: ReactNode; className?: string }) {
+  return (
+    <div className={cn('mt-2.5 flex min-h-10 items-center gap-x-4 border-t border-line pt-1.5 text-[12.5px] leading-snug text-ink-3', className)}>
+      <div className="min-w-0 flex-1">{children}</div>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
+  )
+}
+
+/** A quiet word that does something. */
+export function Do({ children, onClick, disabled, title }: { children: ReactNode; onClick(): void; disabled?: boolean; title?: string }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} title={title} className="-mx-1.5 max-w-[260px] truncate rounded-[7px] px-1.5 py-1 text-[12.5px] font-medium text-link transition-colors hover:bg-hover disabled:opacity-40">
+      {children}
+    </button>
+  )
+}
+
+/** What a reader should know about the figures: what is missing, cut or cropped, then where they come from. */
+export function Notes({ facts, note }: { facts?: (string | undefined)[]; note?: string }) {
+  const said = (facts || []).filter(Boolean) as string[]
+  if (!said.length && !note) return null
+  return (
+    <div className="mt-1.5 space-y-0.5 text-[12px] leading-snug text-ink-3">
+      {said.length > 0 && <div className="text-ink-2">{said.map((s) => (/[.!?]$/.test(s) ? s : `${s}.`)).join(' ')}</div>}
+      {note && <div>{note}</div>}
+    </div>
+  )
+}
+
+/** Copy and save, folded away until wanted. */
+export function Take({ what, items }: { what: string; items: { label: string; save?: boolean; run(): void }[] }) {
+  return (
+    <Menu
+      align="end"
+      width={210}
+      trigger={
+        <button type="button" aria-label={`Copy or save ${what}`} title="Copy or save" className="flex size-7 items-center justify-center rounded-[7px] text-ink-3 transition-colors hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink">
+          <Ellipsis className="size-4" aria-hidden />
+        </button>
+      }
+    >
+      {items.map((i) => (
+        <MenuItem key={i.label} icon={i.save ? <Download className="size-3.5" /> : <Copy className="size-3.5" />} onSelect={i.run}>
+          {i.label}
+        </MenuItem>
+      ))}
+    </Menu>
+  )
+}
+
+/** The frame other screens use for a panel of their own (usage, limits). Live answers sit in a Sheet. */
 export function Card({ title, aside, children, className, pad = true, label }: { title?: string; aside?: ReactNode; children: ReactNode; className?: string; pad?: boolean; label?: string }) {
   return (
     <section aria-label={title || label} className={cn('iui my-3 min-w-0 animate-fade-in rounded-[12px] bg-surface shadow-card select-text', pad && 'px-4 py-3.5', className)}>
@@ -120,22 +248,50 @@ const WAIT: Record<string, string> = {
   app: 'Building a mini app',
 }
 
-/** What a block looks like while it is still being written. */
-export function Waiting({ kind, height = 120 }: { kind?: string; height?: number }) {
+/** What is being written, in a few moving words. */
+export const Writing = ({ kind }: { kind?: string }): ReactNode => <span className="shimmer-text text-[12.5px] text-ink-3">{(kind && WAIT[kind]) || 'Preparing a live answer'}</span>
+
+/** A block whose parts cannot be shown yet: its rule, its name once known, and what it will be. It grows from here, never shrinks. */
+export function Waiting({ kind, title }: { kind?: string; title?: string }) {
   return (
-    <div className="iui my-3 overflow-hidden rounded-[12px] bg-surface shadow-card" role="status" aria-live="polite" style={{ height }}>
-      <div className="flex h-full flex-col gap-2.5 px-4 py-3.5">
-        <div className="text-[12.5px] font-medium text-ink-3">
-          <span className="shimmer-text">{(kind && WAIT[kind]) || 'Preparing a live answer'}</span>
+    <Sheet title={title} label="A live answer, still being written" aside={title ? <Writing kind={kind} /> : undefined}>
+      {!title && (
+        <div className="flex min-h-7 items-start pt-[3px]" role="status">
+          <Writing kind={kind} />
         </div>
-        <div className="iui-wait min-h-0 flex-1 rounded-[8px]" />
-      </div>
-    </div>
+      )}
+    </Sheet>
   )
 }
 
-/** A block that cannot be drawn: its source as ordinary code, and one line saying why. */
+/** A block that cannot be drawn: what could be read of it as plain lines, why, and its source for whoever wants it. */
 export function Fallback({ source, lang, reason }: { source: string; lang: string; reason: string }) {
+  const [code, setCode] = useState(false)
+  const lines = lang === 'ui' ? outline(source) : []
+  if (lines.length)
+    return (
+      <Sheet label="A live answer that could not be drawn">
+        <div className="pb-1 text-[13px] leading-relaxed text-ink-2">
+          {lines.map((l, i) => (
+            <div key={i} style={{ paddingLeft: l.depth * 16 }} className="break-words">
+              {l.label && <span className="text-ink-3 first-letter:uppercase">{l.label}{l.value ? ': ' : ''}</span>}
+              {l.value}
+            </div>
+          ))}
+        </div>
+        <Foot action={<Do onClick={() => setCode((c) => !c)}>{code ? 'Hide the source' : 'Show the source'}</Do>}>
+          <span className="inline-flex items-baseline gap-2">
+            <span className="inline-block size-1.5 shrink-0 -translate-y-px rounded-full bg-warn" aria-hidden />
+            <span>{unfinished(reason) ? 'This was cut off before it was finished, so only what arrived is listed.' : `This could not be drawn, so it is listed instead: ${reason}`}</span>
+          </span>
+        </Foot>
+        {code && (
+          <pre className="m-0 mt-2 max-h-[320px] overflow-auto rounded-[11px] bg-[var(--code-bg)] !py-3 text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] select-text">
+            <code>{source}</code>
+          </pre>
+        )}
+      </Sheet>
+    )
   return (
     <div className="my-3">
       <div className="mb-1 flex items-center gap-1.5 text-[12px] text-ink-3">
@@ -148,6 +304,8 @@ export function Fallback({ source, lang, reason }: { source: string; lang: strin
     </div>
   )
 }
+
+const unfinished = (reason: string): boolean => /ends too early|never (closed|ends)|Expected ","/.test(reason)
 
 /** One block failing to draw shows its source instead; the rest of the reply carries on. */
 export class Guard extends Component<{ source: string; lang: string; children: ReactNode }, { error: string | null }> {

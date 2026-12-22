@@ -1,0 +1,267 @@
+// Options side by side, row by row, so each can be held against the others. When the agent says what it
+// judged them by, the reader can say how much each of those matters to them, and the order follows.
+import { useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import type { CompareBlock } from '@shared/iui'
+import { blockCsv, prioritiesText, rankCompare, toTsv, WEIGHT_WORDS } from '@shared/iui-live'
+import { useStore } from '@/store'
+import { cn } from '@/lib/util'
+import { useWidth } from './Chart'
+import { copyText, Do, Foot, offer, Sheet, Take, useKept, useKeepKey, Writing } from './kit'
+import { pictureOf } from './picture'
+
+const LABEL = 136
+
+/** How much one criterion matters: three marks. Click one, or use the arrow keys. */
+function Weight({ name, value, onChange }: { name: string; value: number; onChange(v: number): void }) {
+  const onKey = (e: KeyboardEvent): void => {
+    const to = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? value + 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? value - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? 3 : null
+    if (to == null) return
+    e.preventDefault()
+    onChange(Math.max(0, Math.min(3, to)))
+  }
+  return (
+    <div role="slider" tabIndex={0} aria-label={`How much ${name} matters to you`} aria-valuemin={0} aria-valuemax={3} aria-valuenow={value} aria-valuetext={WEIGHT_WORDS[value]} onKeyDown={onKey} className="group/w -ml-1 inline-flex h-6 items-center rounded-[6px] pr-1.5 pl-1 outline-none hover:bg-hover focus-visible:shadow-[0_0_0_2px_color-mix(in_oklab,var(--link)_60%,transparent)]">
+      {[1, 2, 3].map((k) => (
+        <span key={k} onClick={() => onChange(value === k ? k - 1 : k)} title={WEIGHT_WORDS[value === k ? k - 1 : k]} className="flex h-6 cursor-pointer items-center px-px">
+          <span className={cn('h-[5px] w-[15px] rounded-full transition-colors', k <= value ? 'bg-ink' : 'bg-line-2')} />
+        </span>
+      ))}
+      <span className="pl-1.5 text-[11.5px] text-ink-3">{WEIGHT_WORDS[value]}</span>
+    </div>
+  )
+}
+
+/** One figure: dots where they can be counted, a line where they cannot, and always the number. */
+function Score({ v, scale, best, lead }: { v: number | null; scale: number; best: boolean; lead: boolean }) {
+  if (v == null) return <span className="text-[12px] text-ink-3">no figure</span>
+  const tone = lead ? 'var(--s1)' : 'var(--ink-3)'
+  return (
+    <span className="inline-flex items-center gap-2">
+      {scale <= 10 && scale > 1 ? (
+        <span className="inline-flex gap-[3px]" aria-hidden>
+          {Array.from({ length: scale }, (_, i) => (
+            <span key={i} className={cn('rounded-full', scale > 5 ? 'size-[6px]' : 'size-[7px]')} style={{ background: i < Math.round(v) ? tone : 'var(--line-2)' }} />
+          ))}
+        </span>
+      ) : (
+        <span className="h-[5px] w-20 overflow-hidden rounded-full bg-line-2" aria-hidden>
+          <span className="block h-full rounded-full" style={{ width: `${Math.min(1, v / scale) * 100}%`, background: tone }} />
+        </span>
+      )}
+      <span className={cn('tabular text-[12.5px]', best ? 'font-semibold text-ink' : 'text-ink-2')}>{Number(v.toFixed(1))}</span>
+    </span>
+  )
+}
+
+const Points = ({ list, against }: { list: string[]; against?: boolean }): ReactNode =>
+  list.length > 0 && (
+    <ul className="space-y-1">
+      {list.map((p, i) => (
+        <li key={i} className={cn('flex gap-2 text-[13px] leading-snug', against ? 'text-ink-3' : 'text-ink-2')}>
+          <span className={cn('w-2 shrink-0 font-medium', against ? 'text-bad' : 'text-ok')} aria-label={against ? 'Against' : 'For'}>
+            {against ? '−' : '+'}
+          </span>
+          <span className="min-w-0 break-words">{p}</span>
+        </li>
+      ))}
+    </ul>
+  )
+
+export function Compare({ block, source, arriving }: { block: CompareBlock; source: string; arriving?: boolean }) {
+  const [ref, width] = useWidth<HTMLDivElement>()
+  const id = useId()
+  const crit = block.criteria || []
+  const start = useMemo(() => crit.map((c) => c.weight), [block]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [mine, setMine] = useKept<number[] | null>(useKeepKey('compare', source), null)
+  const weights = mine && mine.length === crit.length ? mine : start
+  const touched = weights.some((w, i) => w !== start[i])
+  const rank = useMemo(() => rankCompare(block, weights), [block, weights])
+  // Until the reader says otherwise the agent's own order stands.
+  const order = touched ? rank.order : block.options.map((_, i) => i)
+  const n = block.options.length
+  const scale = block.scale || 10
+  const columns = width >= (crit.length ? LABEL + n * 146 : n * 176)
+  const lead = order[0]
+  const judged = crit.length > 0
+
+  // An option that changes place slides there.
+  const was = useRef(new Map<string, { x: number; y: number }>())
+  const key = order.join()
+  useLayoutEffect(() => {
+    const now = new Map<string, { x: number; y: number }>()
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    ref.current?.querySelectorAll<HTMLElement>('[data-opt]').forEach((el, i) => {
+      const k = `${el.dataset.opt}`
+      const at = { x: el.offsetLeft, y: el.offsetTop }
+      now.set(k, at)
+      const old = was.current.get(k)
+      if (!still && old && (old.x !== at.x || old.y !== at.y)) el.animate([{ transform: `translate(${old.x - at.x}px, ${old.y - at.y}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', delay: Math.min(i, 3) * 8, fill: 'backwards' })
+    })
+    was.current = now
+  }, [key, width]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const total = (i: number): ReactNode => {
+    const v = judged ? rank.totals[i] : block.options[i].score
+    return v == null ? null : (
+      <span className="tabular text-[13px] text-ink-3">
+        <span className={cn('font-semibold', i === lead ? 'text-ink' : 'text-ink-2')}>{v.toFixed(scale > 10 ? 0 : 1)}</span> of {scale}
+      </span>
+    )
+  }
+  const head = (i: number): ReactNode => {
+    const o = block.options[i]
+    return (
+      <>
+        <div className="text-[15px] leading-snug font-semibold tracking-[-0.012em] text-pretty text-ink">{o.name}</div>
+        <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2.5">
+          {!arriving && total(i)}
+          {o.pick && <span className="text-[12.5px] font-medium text-link">Recommended</span>}
+        </div>
+        {o.summary && <div className="mt-1 text-[13px] leading-snug text-ink-2">{o.summary}</div>}
+      </>
+    )
+  }
+  const choose = (i: number): ReactNode =>
+    !arriving && (
+      <span data-nopic>
+        <Do onClick={() => void offer(`${block.title ? `${block.title}: ` : ''}let’s go with ${block.options[i].name}.`)} title="Puts this in the message box. You send it.">
+          Go with {block.options[i].name}
+        </Do>
+      </span>
+    )
+  const best = crit.map((_, j) => Math.max(...block.options.map((o) => o.scores?.[j] ?? -1)))
+  const setWeight = (j: number, v: number): void => setMine(weights.map((w, q) => (q === j ? v : w)))
+  const rowOf = 2
+  const last = rowOf + crit.length
+  const hair = 'border-t border-line pt-2.5'
+
+  const picture = (): void => {
+    const el = document.getElementById(id)?.closest<HTMLElement>('.iui-sheet')
+    if (el)
+      void pictureOf(el)
+        .then((b) => navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]))
+        .then(() => useStore.getState().toast('Copied as a picture.'), () => useStore.getState().toast('The picture could not be made.', 'error'))
+  }
+
+  return (
+    <Sheet
+      title={block.title}
+      label="Options compared"
+      aside={
+        !arriving && (
+          <span data-nopic>
+            <Take what={block.title || 'this comparison'} items={[{ label: 'Copy as a picture', run: picture }, { label: 'Copy as a table', run: () => void copyText(toTsv(blockCsv(block) || ''), 'Copied. Paste into a sheet or a message.') }]} />
+          </span>
+        )
+      }
+    >
+      <div ref={ref} id={id} className="relative">
+        {width > 0 &&
+          (columns ? (
+            <div className="grid gap-x-6" style={{ gridTemplateColumns: `${judged ? `${LABEL - 24}px ` : ''}repeat(${n}, minmax(0, 1fr))` }}>
+              {crit.map((c, j) => (
+                <div key={c.name} className={cn(hair, 'pb-2')} style={{ gridColumn: 1, gridRow: rowOf + j }}>
+                  <div className="text-[13px] leading-snug text-ink">{c.name}</div>
+                  {!arriving && <Weight name={c.name} value={weights[j]} onChange={(v) => setWeight(j, v)} />}
+                </div>
+              ))}
+              {judged && <div aria-hidden className={hair} style={{ gridColumn: 1, gridRow: last }} />}
+              {order.flatMap((i, at) => {
+                const o = block.options[i]
+                const col = at + (judged ? 2 : 1)
+                return [
+                  <div key={`h${i}`} data-opt={`h${i}`} className="min-w-0 pb-3" style={{ gridColumn: col, gridRow: 1 }}>
+                    {head(i)}
+                  </div>,
+                  ...crit.map((c, j) => (
+                    <div key={`${i}-${j}`} data-opt={`${i}-${j}`} aria-label={`${o.name}, ${c.name}`} className={cn(hair, 'min-w-0 transition-opacity', weights[j] === 0 && 'opacity-35')} style={{ gridColumn: col, gridRow: rowOf + j }}>
+                      <Score v={o.scores?.[j] ?? null} scale={scale} best={o.scores?.[j] != null && o.scores[j] === best[j]} lead={i === lead} />
+                    </div>
+                  )),
+                  <div key={`p${i}`} data-opt={`p${i}`} className={cn(hair, 'min-w-0 space-y-1')} style={{ gridColumn: col, gridRow: last }}>
+                    <Points list={o.pros} />
+                    <Points list={o.cons} against />
+                  </div>,
+                  <div key={`g${i}`} data-opt={`g${i}`} className="min-w-0 pt-2.5" style={{ gridColumn: col, gridRow: last + 1 }}>
+                    {choose(i)}
+                  </div>,
+                ]
+              })}
+            </div>
+          ) : (
+            <div>
+              {judged && !arriving && (
+                <div className="flex flex-wrap gap-x-6 gap-y-1.5 border-t border-line py-2.5">
+                  {crit.map((c, j) => (
+                    <div key={c.name}>
+                      <div className="text-[12.5px] text-ink">{c.name}</div>
+                      <Weight name={c.name} value={weights[j]} onChange={(v) => setWeight(j, v)} />
+                    </div>
+                  ))}
+                </div>
+              )}
+              {order.map((i) => {
+                const o = block.options[i]
+                return (
+                  <div key={i} data-opt={`r${i}`} className="grid gap-x-6 gap-y-2 border-t border-line py-3" style={{ gridTemplateColumns: width >= 520 ? 'minmax(0,1fr) minmax(0,1.15fr)' : 'minmax(0,1fr)' }}>
+                    <div className="min-w-0">
+                      {head(i)}
+                      {judged && (
+                        <div className="tabular mt-1.5 flex flex-wrap gap-x-3 text-[12.5px] text-ink-3">
+                          {crit.map((c, j) => (
+                            <span key={c.name} className={cn(weights[j] === 0 && 'opacity-45')}>
+                              {c.name} <span className={cn(o.scores?.[j] != null && o.scores[j] === best[j] ? 'font-semibold text-ink' : 'text-ink-2')}>{o.scores?.[j] ?? 'no figure'}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-1">{choose(i)}</div>
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <Points list={o.pros} />
+                      <Points list={o.cons} against />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ))}
+      </div>
+      {arriving ? (
+        <Foot>
+          <span role="status">
+            <Writing kind="compare" />
+          </span>
+        </Foot>
+      ) : (
+        judged && (
+          <Foot
+            action={
+              touched && (
+                <span data-nopic className="flex items-center gap-4">
+                  <Do onClick={() => setMine(null)}>Undo</Do>
+                  <Do onClick={() => void offer(prioritiesText(block, weights))} title="Puts your priorities in the message box. You send them.">
+                    Ask with my priorities
+                  </Do>
+                </span>
+              )
+            }
+          >
+            <span aria-live="polite">
+              {!touched ? (
+                <span data-nopic>Say what matters to you with the marks beside each row, and the order follows.</span>
+              ) : rank.totals[lead] == null ? (
+                'Nothing counts at the moment, so the order is as it was.'
+              ) : (
+                <>
+                  For you <span className="font-semibold text-ink">{block.options[lead].name}</span> comes first
+                  {rank.missing.some((m, i) => m && i === lead) ? ', though a figure for it is missing' : ''}.
+                </>
+              )}
+            </span>
+          </Foot>
+        )
+      )}
+    </Sheet>
+  )
+}

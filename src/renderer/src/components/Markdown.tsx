@@ -1,4 +1,4 @@
-import { Children, isValidElement, memo, useMemo, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -53,22 +53,24 @@ type Hast = { type: string; tagName?: string; value?: string; children?: Hast[];
 const hastText = (n: Hast): string => (n.type === 'text' ? n.value || '' : (n.children || []).map(hastText).join(''))
 
 /**
- * A fence whose language is `ui` or `app` is a Live answers block; anything
- * else is code. `open` is given while the text is still arriving and its last fence has not
- * been closed: the block reaching the end of the text is then still being written.
+ * Given while the text is still arriving and its last fence has not been closed: where the text ends so far.
+ * It reaches the block through a context, so the block stays the same one from its first word to its last
+ * instead of being thrown away and drawn anew on every update.
  */
-function pre(open?: { end: number }): NonNullable<Components['pre']> {
-  return function Pre({ children, node }) {
-    const code = (node as Hast | undefined)?.children?.find((c) => c.type === 'element' && c.tagName === 'code')
-    const cls = code?.properties?.className
-    const lang = (Array.isArray(cls) ? cls : [cls]).map(String).find((c) => c.startsWith('language-'))?.slice(9).toLowerCase()
-    if (code && lang && IUI_LANGS.has(lang)) {
-      const source = hastText(code).replace(/\n$/, '')
-      const writing = !!open && ((node as Hast).position?.end?.offset ?? 0) >= open.end
-      return lang === 'ui' ? <UiFence source={source} open={writing} /> : <AppFence source={source} meta={code.data?.meta || undefined} open={writing} />
-    }
-    return <CodeBlock>{children}</CodeBlock>
+const WritingEnd = createContext<number | null>(null)
+
+/** A fence whose language is `ui` or `app` is a Live answers block; anything else is code. The block reaching the end of a text still arriving is itself still being written. */
+const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
+  const end = useContext(WritingEnd)
+  const code = (node as Hast | undefined)?.children?.find((c) => c.type === 'element' && c.tagName === 'code')
+  const cls = code?.properties?.className
+  const lang = (Array.isArray(cls) ? cls : [cls]).map(String).find((c) => c.startsWith('language-'))?.slice(9).toLowerCase()
+  if (code && lang && IUI_LANGS.has(lang)) {
+    const source = hastText(code).replace(/\n$/, '')
+    const writing = end != null && ((node as Hast).position?.end?.offset ?? 0) >= end
+    return lang === 'ui' ? <UiFence source={source} open={writing} /> : <AppFence source={source} meta={code.data?.meta || undefined} open={writing} />
   }
+  return <CodeBlock>{children}</CodeBlock>
 }
 
 /** A task list item ([ ] or [x]): its box can be ticked. */
@@ -121,7 +123,7 @@ function Link({ href, children, onNote }: { href?: string; children?: ReactNode;
 }
 
 const components: Components = {
-  pre: pre(),
+  pre: Pre,
   // Every table is sortable, and one of labels and figures can be flipped to a chart.
   table: ({ children }) => <MdTable>{children}</MdTable>,
   li,
@@ -233,12 +235,13 @@ const Part = memo(function Part({ text, parts, writing }: { text: string; parts:
   // The last stretch of a text still being written may end inside an interactive block.
   const open = writing && endsOpen(text)
   const end = text.trimEnd().length
-  const own = useMemo<Components>(() => (open ? { ...parts, pre: pre({ end }) } : parts), [open, end, parts])
-  if (own === components && !writing) return parsedOnce(text)
+  if (parts === components && !writing) return parsedOnce(text)
   return (
-    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={own} urlTransform={keepLinks}>
-      {text}
-    </ReactMarkdown>
+    <WritingEnd.Provider value={open ? end : null}>
+      <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={parts} urlTransform={keepLinks}>
+        {text}
+      </ReactMarkdown>
+    </WritingEnd.Provider>
   )
 })
 
