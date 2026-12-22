@@ -170,6 +170,16 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
     const t = setTimeout(() => search.current?.focus(), 30)
     return () => clearTimeout(t)
   }, [])
+  // Closed by keyboard, the keys go back to where they were. After a click nothing takes the focus: that would leave a
+  // tooltip standing there.
+  const opener = useRef(document.activeElement as HTMLElement | null)
+  const byKey = useRef(false)
+  useEffect(() => {
+    const from = opener.current
+    return () => {
+      if (byKey.current) setTimeout(() => document.activeElement === document.body && from?.isConnected && from.focus({ preventScroll: true }), 40)
+    }
+  }, [])
   // How much of the work is done already, from the record: said before anything is stopped.
   useEffect(() => {
     if (!item || item.queued || item.unsent) return
@@ -231,7 +241,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
 
   return (
     <Modal open onClose={() => !going && setModal(null)} title="Move to another chat" description="It becomes a draft there. Nothing is sent until you send it." width={560}>
-      <div className="flex min-h-0 flex-col px-6 pt-3 pb-5" data-move-dialog>
+      <div className="flex min-h-0 flex-col px-6 pt-3 pb-5" data-move-dialog onKeyDownCapture={() => void (byKey.current = true)} onPointerDownCapture={() => void (byKey.current = false)}>
         <blockquote className="rounded-[12px] bg-surface-2 px-3.5 py-2.5 text-[13px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
           <span className="line-clamp-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text.trim() || 'No words, only files'}</span>
           {files > 0 && (

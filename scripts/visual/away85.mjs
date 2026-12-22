@@ -1,5 +1,5 @@
 // "While you were away" and moving a message, in the scripted demo:
-//   node scripts/visual/away85.mjs [busy|quiet|broke|offer|move|all] [--no-build] [--only=re]
+//   node scripts/visual/away85.mjs [busy|quiet|broke|offer|move|keys|all] [--no-build] [--only=re]
 // The night on screen is invented here and written into a demo data folder of its own, then the app reads it the way
 // it reads a real one. No account, provider or page is used.
 import { execFileSync, spawn } from 'node:child_process'
@@ -290,7 +290,7 @@ const scenes = {
       { theme: 'dark', wait: 400, shot: 'move-pick-dark-1440.png' },
       { size: sizes.small, wait: 500, shot: 'move-pick-dark-small.png' },
       { size: sizes.wide, wait: 400 },
-      { js: `button(/^Stop here and move|^Move to /, find('[data-move-dialog]')).click(); await until(() => st().chatId === 'pricing', 'the other chat'); await sl(1600); const box = find('textarea'); const g = find('[role=group][aria-label=Attachments]'); let up = g; const sc = []; while (up && sc.length < 5) { sc.push(Math.round(up.getBoundingClientRect().top) + '/' + up.scrollTop + '/' + getComputedStyle(up).marginTop + '/' + getComputedStyle(up).overflow); up = up.parentElement }; return 'chips ' + sc.join(' ') + ' · in the box: ' + JSON.stringify(box.value === say) + ' · focus: ' + document.activeElement.tagName + ' · sent there: ' + Object.entries(st().items).filter(([k]) => k.startsWith('pricing:')).flatMap(([, v]) => v).filter(i => i.kind === 'user' && i.text === say).length`, shot: 'move-there-dark-1440.png' },
+      { js: `button(/^Stop here and move|^Move to /, find('[data-move-dialog]')).click(); await until(() => st().chatId === 'pricing', 'the other chat'); await sl(1600); const box = find('textarea'); return 'in the box: ' + JSON.stringify(box.value === say) + ' · focus: ' + document.activeElement.tagName + ' · sent there: ' + Object.entries(st().items).filter(([k]) => k.startsWith('pricing:')).flatMap(([, v]) => v).filter(i => i.kind === 'user' && i.text === say).length`, shot: 'move-there-dark-1440.png' },
       { theme: 'light', wait: 400, shot: 'move-there-light-1440.png' },
       { js: `await st().openChat('cover'); await until(() => find('[data-moved]'), 'the note'); await sl(700); return find('[data-moved]').innerText.replace(/\\n+/g, ' | ')`, shot: 'move-note-light-1440.png' },
       { theme: 'dark', wait: 400, shot: 'move-note-dark-1440.png' },
@@ -300,6 +300,33 @@ const scenes = {
         await until(() => find('[data-move-dialog]'), 'the dialog'); await sl(300); [...document.querySelectorAll('[data-place]')].find(e => /Pricing page/.test(e.textContent)).click(); await sl(150); button(/^Stop here and move|^Move to /, find('[data-move-dialog]')).click(); await until(() => st().chatId === 'pricing', 'the other chat'); await sl(1200)
         return 'box kept: ' + (find('textarea').value === say)`, shot: 'move-beside-dark-1440.png' },
       { theme: 'light', size: sizes.small, wait: 600, shot: 'move-beside-light-small.png' },
+    ],
+  },
+  // Everything by keyboard, with animations turned off in the system: nothing may move, and focus is never lost.
+  keys: {
+    seed: (n) => busy(n), offered: true, reduced: true,
+    steps: [
+      { size: sizes.wide, theme: 'light', wait: 600 }, { js: setup },
+      { js: `window.at = () => { const e = document.activeElement; return e.tagName + ' ' + (e.getAttribute('aria-label') || e.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 44) }
+        window.moving = () => document.getAnimations().filter(a => a.playState === 'running' && a.effect.getComputedTiming().duration > 1 && (a.effect.target?.closest?.('[data-away-page],[data-away-offer],[data-move-dialog],[data-moved]'))).length
+        await until(() => st().chats.length > 0, 'the chats'); await st().openChat('cover'); await until(() => find('[data-away-offer]'), 'the offer'); await sl(100); find('textarea').focus(); return 'reduced motion: ' + matchMedia('(prefers-reduced-motion: reduce)').matches + ' · moving: ' + moving()` },
+      { keys: ['h', 'i', 'Enter'] },
+      { js: `await sl(300); return 'typing goes to the chat, not the card: sent ' + (st().items['cover:' + st().settings.leadId] || Object.entries(st().items).filter(([k]) => k.startsWith('cover:')).flatMap(([, v]) => v)).filter(i => i.kind === 'user' && i.text === 'hi').length + ' · view ' + st().view + ' · offer ' + (find('[data-away-offer]') ? 'still offered' : 'gone')` },
+      { js: `await until(() => find('[data-move-hint]') || true, 'x'); button(/See what happened/)?.focus(); return 'on: ' + at()` },
+      { keys: ['Enter'] },
+      { js: `await until(() => page() && find('.away-sky h1'), 'the page'); await sl(60); return 'page open, moving: ' + moving() + ' · focus: ' + at()` },
+      { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()', shot: 'keys-focus-light-1440.png' },
+      { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' },
+      { js: `const all = [...page().querySelectorAll('button,a[href],input,textarea,[tabindex="0"]')].filter(e => !e.disabled && e.offsetParent); const bare = []; for (const e of all) { e.focus({ focusVisible: true }); await sl(20); const c = getComputedStyle(e), k = getComputedStyle(e.closest('[class*=focus-within]') || e); if (c.outlineStyle === 'none' && c.boxShadow === 'none' && k.boxShadow === 'none' && k.borderColor === '') bare.push((e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30)) } return all.length + ' stops, without a visible focus: ' + JSON.stringify(bare)` },
+      { js: `st().setView('chat'); await st().openChat('refunds').catch(() => 0); await st().openChat('cover'); await sl(300); await ensemble.send({ chatId: 'cover', to: st().settings.leadId, text: 'Which plan do most people pick?' }); const mine = () => [...document.querySelectorAll('[data-move-hint]')].find(h => /Which plan do/.test(h.parentElement.textContent)); await until(mine, 'the hint'); await sl(400); mine().focus(); return 'on: ' + at()` },
+      { keys: ['Enter'] },
+      { js: `await until(() => find('[data-move-dialog]'), 'the dialog'); await sl(60); return 'dialog, moving: ' + moving() + ' · focus: ' + at() + ' · picked: ' + find('[data-place][aria-selected=true]').innerText.split('\\n')[0]` },
+      { keys: ['Down', 'Down', 'Up'] },
+      { js: `return 'picked: ' + find('[data-place][aria-selected=true]').innerText.split('\\n')[0] + ' · focus: ' + at()` },
+      { keys: ['Escape'] },
+      { js: `await sl(200); return 'closed: ' + !find('[data-move-dialog]') + ' · focus back on: ' + at() + ' · moved: ' + !!find('[data-moved]')` },
+      { keys: ['Enter'] }, { keys: ['p', 'r', 'i', 'c'] }, { js: `return 'picked: ' + find('[data-place][aria-selected=true]')?.innerText.split('\\n')[0]` }, { keys: ['Enter'] },
+      { js: `await sl(1200); return 'now in: ' + st().chats.find(c => c.id === st().chatId)?.title + ' · focus: ' + at() + ' · box: ' + JSON.stringify(find('textarea').value)`, shot: 'keys-moved-light-1440.png' },
     ],
   },
 }

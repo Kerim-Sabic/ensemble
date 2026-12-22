@@ -79,6 +79,13 @@ export function AwayView() {
     return isNew
   }, [night])
 
+  // The button that opened the page is gone by now. Its keys go on here: Tab to the first action, Page Down to read.
+  const page = useRef<HTMLDivElement>(null)
+  const shown = !!digest
+  useEffect(() => {
+    if (shown && (!document.activeElement || document.activeElement === document.body)) page.current?.focus({ preventScroll: true })
+  }, [shown])
+
   if (!digest) {
     return (
       <div className="flex h-full items-center justify-center bg-surface px-6 text-center text-[13px] text-ink-3">
@@ -114,7 +121,7 @@ export function AwayView() {
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-surface" data-away-page data-view-scope>
+    <div ref={page} tabIndex={-1} role="region" aria-label="While you were away" className="h-full overflow-y-auto bg-surface outline-none" data-away-page data-view-scope>
       <div className="@container mx-auto w-full max-w-[1120px] px-4 pt-3 pb-16 sm:px-6">
         <Night digest={digest} title={title} note={note} ends={ends} sweep={sweep} onRow={go} corner={<ScopePick scope={scope} onPick={(v) => void load(v)} />} />
 
@@ -588,8 +595,10 @@ function Parts({ story, names }: { story: AwayStory; names: Names }) {
     <div className="mt-3">
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="-ml-1.5 inline-flex h-7 items-center gap-1 rounded-[7px] px-1.5 text-[12.5px] font-medium text-ink-2 outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--link)]">
         <ChevronDown className={cn('size-3.5 transition-transform', !open && '-rotate-90')} />
-        {done ? several(done, 'part finished', 'parts finished') : ''}
-        {rest > 0 && <span className="text-bad">{done ? ', ' : ''}{several(rest, 'part did not', 'parts did not')}{done ? '' : ' finish'}</span>}
+        <span>
+          {done ? several(done, 'part finished', 'parts finished') : ''}
+          {rest > 0 && <>{done ? ', ' : ''}<span className="text-bad">{several(rest, 'part did not', 'parts did not')}{done ? '' : ' finish'}</span></>}
+        </span>
       </button>
       {open && (
         <ul className="mt-1 animate-fade-in">
