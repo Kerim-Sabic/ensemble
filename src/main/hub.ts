@@ -373,9 +373,14 @@ export function boundedReport(text: string, limit: number): string {
 
 // Only an explicit first-line outcome controls scheduling. Older agents send free text. Bold, a heading or
 // words after it ("Outcome: partial. 4 pages left") do not make unfinished work done.
+const outcomeLine = (text: string): string => (text.trim().split(/\r?\n/, 1)[0] || '').replace(/[*_`]/g, '').replace(/^[\s>#-]+/, '')
 export function incompleteReport(text: string): boolean {
-  const first = (text.trim().split(/\r?\n/, 1)[0] || '').replace(/[*_`]/g, '').replace(/^[\s>#-]+/, '')
+  const first = outcomeLine(text)
   return !text.trim() || /^outcome\s*[:\u2013\u2014-]\s*(?:partial(?:ly)?|blocked|incomplete|unfinished|not (?:done|finished|complete))\b/i.test(first)
+}
+/** Told to stop and report because its task was past a limit: only a report that says it is done counts as done. */
+export function saysDone(text: string): boolean {
+  return /^outcome\s*[:\u2013\u2014-]\s*(?:done|complete[d]?|finished)\b/i.test(outcomeLine(text))
 }
 
 export class Hub implements SessionHost {
@@ -2189,22 +2194,25 @@ export class Hub implements SessionHost {
   }
 
   /** Whether the task a turn belongs to has gone past its limits on steps, time or cost. */
-  overLimit(session: AgentSession, pending: Pending): string | null {
+  overLimit(session: AgentSession, pending: Pending, inner = false): string | null {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
     const used = this.usedOf(task, session)
     const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
     // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
-    if (told?.past && used.steps - told.steps < WRAP_UP_STEPS) return null
+    // A helper's own steps are not the task's: they are counted here, so one long helper cannot go on without end.
+    const wait = (): boolean => (pending.pastSteps = (pending.pastSteps || 0) + 1) <= WRAP_UP_STEPS
+    if (told?.past && used.steps - told.steps < WRAP_UP_STEPS && (!inner || wait())) return null
     const over = overLimits(used, this.taskLimits())
     if (!over || told) return over
     // Never told: a task that waited for the person can be past its limit the moment work goes on. It is told now, and has the same steps to report.
     if (session.nudge(pastLimitNote(over))) {
       this.toldNear(session, task, over, true)
+      pending.pastSteps = 0
       return null
     }
-    // A step still running would be cut short by the words: they go in after that one.
-    return session.takesNotes && session.stepRunning ? null : over
+    // A step still running would be cut short by the words: they go in after that one, unless it goes on and on.
+    return session.takesNotes && session.stepRunning && wait() ? null : over
   }
 
   private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
@@ -5299,7 +5307,7 @@ ${task.brief}`.slice(0, 3000)
       if (task && (task.status === 'running' || task.status === 'queued')) {
         // A finished task, or one that failed at its work, says something about the model. A stop or a limit does not.
         const waiting = ev.status === 'done' && this.outFrom(chat, session.account).length > 0
-        const incomplete = ev.status === 'done' && incompleteReport(ev.resultText)
+        const incomplete = ev.status === 'done' && (incompleteReport(ev.resultText) || (!!task.nearLimit?.past && task.nearLimit.to === session.account.id && !saysDone(ev.resultText)))
         if (ev.status === 'done' && !waiting && !incomplete) {
           this.learning.outcome(session.state.model, true, task)
           // Finishing is not evidence of good work: a test or build its own work ran (from the trace) is.

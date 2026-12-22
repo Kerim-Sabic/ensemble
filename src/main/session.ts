@@ -21,6 +21,8 @@ import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput 
 
 /** A turn waiting to run (or running). */
 export interface Pending {
+  /** Steps that ended past the task's limit while the agent could not be told, or inside a helper's step. In memory only. */
+  pastSteps?: number
   /** One approved pass before this chat receives the message. Never persisted, steered or retried. */
   mediaReview?: PreparedReview
   /** In-memory result for a same-account retry. Contains no credential or callable approval. */
@@ -179,7 +181,7 @@ export interface SessionHost {
   /** The limits a task is held to (src/shared/runaway.ts). */
   taskLimits?(): TaskLimits
   /** Whether the task this turn belongs to has gone past its limits on steps, time or cost: the reason, or null. */
-  overLimit?(session: AgentSession, pending: Pending): string | null
+  overLimit?(session: AgentSession, pending: Pending, inner?: boolean): string | null
   /** The app is stopping this turn because it stopped getting anywhere (a loop, or a task past its limits). */
   onHalt?(session: AgentSession, pending: Pending, why: string, limit: boolean): void
   /** Between two steps, with no limit reached: the moment to tell the agent that one is close. */
@@ -1386,7 +1388,7 @@ export class AgentSession implements RuntimeHost {
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
         if (it?.kind === 'tool' && this.current && !this.haltWhy) {
           const loop = this.loops.record(it.name, it.input, ev.isError)
-          const over = loop ? null : this.host.overLimit?.(this, this.current) || null
+          const over = loop ? null : this.host.overLimit?.(this, this.current, !!it.parentId) || null
           if (loop || over) void this.halt((loop || over)!, !loop)
           else if (!this.stopping) this.host.nearLimit?.(this, this.current)
         }

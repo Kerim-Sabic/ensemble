@@ -16,7 +16,7 @@ export const wrapUpNote = (near: string): string =>
 /** For a turn that starts with the task already past its limit. */
 export const pastLimitNote = (over: string): string =>
   `(From Ensemble, not from the person.) This task is past its limit: ${over}. Do not start new work: it is stopped after about ${WRAP_UP_STEPS} more tool steps.\n` +
-  'Write your report now from what you already have: what is done and how you checked it, what is not done, and the next step. Begin it with "Outcome: partial" if anything is left.'
+  'Write your report now from what you already have: what is done and how you checked it, what is not done, and the next step. Begin it with "Outcome: done" if all of it is finished and checked, and with "Outcome: partial" if anything is left.'
 
 /** The tool rows of a transcript as the trace keeps them, so they are judged by the same rules as everywhere else. */
 function recordsOf(agent: string, items: Item[]): TraceRecord[] {
@@ -55,13 +55,22 @@ function short(p: string, cwd: string): string {
   return root && f.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? f.slice(root.length + 1) : f
 }
 
+/** A command in full, with keys hidden before anything is cut. */
+const whole = (name: string, input: unknown): string | undefined => (commandOf(name, input) ? redact((input as { command: string }).command).trim() : undefined)
+
+/** On one line. What matters most is often last (build && deploy), so a long one loses its middle. */
+const line = (t: string): string => {
+  const one = t.replace(/\s+/g, ' ')
+  return one.length > 160 ? `${one.slice(0, 79)}…${one.slice(-80)}` : one
+}
+
 /**
  * What it did besides running checks, newest last: the last few, and everything the person had to approve.
  * Whoever takes the work over must not do a deploy, or anything like it, a second time without knowing.
  */
 function done(items: Item[]): { lines: string[]; left: number } {
   const approved = items.filter((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission' && (i.status === 'allowed' || i.status === 'always'))
-  const key = (name: string, input: unknown): string => commandOf(name, input) ?? `${name} ${inputLine(name, input)}`
+  const key = (name: string, input: unknown): string => whole(name, input) ?? `${name} ${inputLine(name, input)}`
   const asked = new Set(approved.map((a) => key(a.toolName, a.input)))
   const seen = new Set<string>()
   const steps = items.flatMap((i) => {
@@ -70,18 +79,18 @@ function done(items: Item[]): { lines: string[]; left: number } {
     const k = key(i.name, i.input)
     seen.add(k)
     const needed = asked.has(k)
-    // Checks have their own list; other tools are told only when the person had to say yes to them.
-    if (command ? !!runOf(command) : !needed || FILE_TOOLS.has(i.name)) return []
+    // Checks have their own list, unless the person had to say yes: a deploy can hang on the end of one (build && deploy).
+    // Other tools are told only when the person had to say yes to them.
+    if (command ? !needed && !!runOf(command) : !needed || FILE_TOOLS.has(i.name)) return []
     // A step cut off by the stop is closed with no time and no output: what it did is not known.
     const cut = i.status === 'running' || (i.status === 'error' && i.durationMs === undefined && !i.output)
-    return [{ text: command ?? k, needed, result: cut ? 'had not finished when the task was stopped, so what it did is not known' : i.status === 'done' ? 'succeeded' : 'failed' }]
+    return [{ text: k, needed, result: cut ? 'had not finished when the task was stopped, so what it did is not known' : i.status === 'done' ? 'succeeded' : 'failed' }]
   })
   for (const a of approved) {
     const k = key(a.toolName, a.input)
-    if (!seen.has(k) && !FILE_TOOLS.has(a.toolName)) { seen.add(k); steps.push({ text: commandOf(a.toolName, a.input) ?? k, needed: true, result: 'the app saw no result for it' }) }
+    if (!seen.has(k) && !FILE_TOOLS.has(a.toolName)) { seen.add(k); steps.push({ text: k, needed: true, result: 'the app saw no result for it' }) }
   }
   const shown = steps.filter((x, n) => x.needed || n >= steps.length - COMMANDS_SHOWN)
-  const line = (t: string): string => { const one = t.replace(/\s+/g, ' '); return one.length > 160 ? `${one.slice(0, 159)}…` : one }
   return { lines: shown.map((x) => `- \`${line(x.text)}\`: ${x.result}${x.needed ? ' (the person approved it)' : ''}`), left: steps.length - shown.length }
 }
 
@@ -122,7 +131,7 @@ export function stoppedReport(f: StoppedFacts): string {
     parts.push(`**Files changed (${e.changed.length})**\n${files.length > 5 ? files.join(', ') : files.map((x) => `- ${x}`).join('\n')}${f.copy ? `\n\nThey are in its own copy of the project: \`${f.copy.path}\`, branch \`${f.copy.branch}\`. Nothing was merged.` : ''}`)
   }
   const runs = e.runs || []
-  if (runs.length) parts.push(`**Checks it ran**\n${runs.map((r) => `- ${r.what}, \`${r.command.length > 160 ? `${r.command.slice(0, 159)}…` : r.command}\`: ${STATE[r.state]}${r.summary && r.state !== 'not-run' ? ` (${r.summary})` : ''}`).join('\n')}`)
+  if (runs.length) parts.push(`**Checks it ran**\n${runs.map((r) => `- ${r.what}, \`${line(r.command)}\`: ${STATE[r.state]}${r.summary && r.state !== 'not-run' ? ` (${r.summary})` : ''}`).join('\n')}`)
   else if (e.changed.length) parts.push('**Checks it ran**\nNone were seen, so the changes are untested.')
   const did = done(f.items)
   if (!said && !e.changed.length && !runs.length) parts.push('**What it left**\nNothing was said, no file was changed with its editing tools and no check was run.')

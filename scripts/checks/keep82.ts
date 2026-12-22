@@ -9,7 +9,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { Hub, incompleteReport } from '../../src/main/hub'
+import { Hub, incompleteReport, saysDone } from '../../src/main/hub'
 import type { AgentSession, Pending } from '../../src/main/session'
 import { saveIo } from '../../src/main/util'
 import type { TurnInput } from '../../src/main/providers/types'
@@ -387,8 +387,29 @@ async function limits(c: Ctx): Promise<void> {
     const before = steered.length
     hub.respondPermission(waiting()!.requestId, 'allow')
     await c.until('the task to end', over(x.task), 20_000)
-    check('a task past its limit when the person answers is told to report, not stopped unwarned', x.task().status === 'done' && !x.task().stopped && x.task().nearLimit?.past === true && steered.slice(before).some((m) => /past its limit: it ran for 12\d minutes/.test(m.text)) && ran(x.s.items, 'npm run deploy'), `${x.task().status} ${x.task().stopped || ''} ${x.task().result?.slice(0, 200)}`)
+    check('a task past its limit when the person answers is told to report, not stopped unwarned', x.task().status === 'failed' && !x.task().stopped && /Deployed\. The new pricing page is live/.test(x.task().result || '') && x.task().nearLimit?.past === true && steered.slice(before).some((m) => /past its limit: it ran for 12\d minutes/.test(m.text)) && ran(x.s.items, 'npm run deploy'), `${x.task().status} ${x.task().stopped || ''} ${x.task().result?.slice(0, 200)}`)
   }
+
+  // Past its limit while a helper of its own is at work: the helper's steps cannot be told anything, and must not go on without end.
+  for (const told of [false, true]) {
+    const x = await give(mate, 'Put the pricing page live. Ask me before you deploy.', 'Deploy the page')
+    await c.until('the request', () => x.s.items.some((i) => i.kind === 'permission' && i.status === 'pending'), 20_000)
+    const emit = (e: unknown): void => x.s.emit(e as Parameters<AgentSession['emit']>[0])
+    emit({ type: 'tool-start', id: 'helper', name: 'Agent', input: { description: 'sweep the site' } })
+    x.task().startedAt = Date.now() - 125 * 60_000
+    if (told) x.task().nearLimit = { to: mate.id, at: Date.now(), what: 'it ran for 125 minutes', steps: x.s.state.steps || 0, past: true }
+    let steps = 0
+    const halted = (): boolean => !!(x.s as unknown as { haltWhy?: string | null }).haltWhy
+    while (steps < 60 && !halted()) {
+      steps++
+      emit({ type: 'tool-start', id: `in-${steps}`, name: 'Read', input: { file_path: `C:/x/${steps}.md` }, parentId: 'helper' })
+      emit({ type: 'tool-end', id: `in-${steps}`, isError: false, output: 'ok' })
+    }
+    check(`a helper’s steps past the limit are bounded (${told ? 'told before' : 'never told'})`, halted() && steps === 11, `${steps} steps, stopped ${halted()}`)
+    await c.until('the task to end', over(x.task), 20_000)
+    check(`and the task ends with the app’s report (${told ? 'told before' : 'never told'})`, x.task().stopped === 'limit' && /The app stopped this task because it ran for 12\d minutes/.test(x.task().result || ''), `${x.task().status} ${x.task().result?.slice(0, 200)}`)
+  }
+  same('told it is past its limit, only a report that says done is done', ['Outcome: done', '**Outcome: done.** All live.', 'Outcome: complete', 'Deployed.', 'Outcome: partial', 'I could not finish.', ''].map(saysDone), [true, true, true, false, false, false, false])
 
   // Unfinished must never read as done, however its first line is dressed.
   same('unfinished work is never read as done', ['Outcome: partial', 'Outcome: partial. Pages 1 to 10 are done, 11 to 14 are not.', 'Outcome: partial - 4 pages left', '**Outcome: partial**', 'Outcome: Partial (ran out of room)', '## Outcome: blocked on a sign-in', '**Outcome:** partially done', 'Outcome: not finished'].map(incompleteReport), Array(8).fill(true))
@@ -472,6 +493,13 @@ async function limits(c: Ctx): Promise<void> {
   check('the last few other commands are listed, newest last, older ones counted, a refused one not at all', /earlier ones are not listed/.test(did) && !/step-5\.js/.test(did) && did.indexOf('step-11.js') > 0 && did.indexOf('step-11.js') < did.indexOf('step-12.js') && !/push --force/.test(did), did)
   check('a command cut off by the stop is not called failed or done', /- `npm run migrate`: had not finished when the task was stopped/.test(did), did)
   check('no key from a command line or test output reaches the report', !did.includes('ZZtopSecretValue'), did)
+  // A deploy on the end of a check, and on the end of a very long command.
+  const chain = 'npm run build && npm run deploy -- --prod'
+  const long = `node build.js ${Array.from({ length: 90 }, (_, n) => `--page=p${n}`).join(' ')} && git push origin main`
+  const chained = stoppedReport({ name: 'Bo', agent: 'bo', taskId: 't7', why: 'it took 20 tool steps', limit: true, cwd: 'C:/shop', items: [yes(1, 'Bash', { command: chain }), tool(2, 'Bash', { command: chain }, 'Deployed'), yes(3, 'Bash', { command: long }), tool(4, 'Bash', { command: long }, 'ok'), tool(5, 'Bash', { command: 'npm test' }, 'Tests 9 passed (9)')] })
+  check('an approved deploy chained after a check is named as approved and run', chained.includes(`- \`${chain}\`: succeeded (the person approved it)`), chained)
+  check('a long command keeps its end, where the push is', /- `node build\.js [^`]*…[^`]*&& git push origin main`: succeeded \(the person approved it\)/.test(chained), chained)
+  check('and an ordinary check stays in its own list only', chained.split('`npm test`').length === 2, chained)
   // A long output line is cut to its telling part: cut after a key was hidden, never through one.
   const cutKey = stoppedReport({ name: 'Bo', agent: 'bo', taskId: 't6', why: 'it took 20 tool steps', limit: true, cwd: 'C:/shop', items: [tool(1, 'Bash', { command: 'npm test' }, `x ${key} -- expected the header, got 1 failed`, 'error')] })
   check('nor the end of one, where the output line was cut through it', !/mnop|6789abc/.test(cutKey) && /npm test`: failed/.test(cutKey), cutKey)
