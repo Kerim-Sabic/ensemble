@@ -236,15 +236,15 @@ export function guardFrames(contents: WebContents): void {
 /** What every agent is told about interactive answers. The lead's prompts add it to each briefing. */
 export const IUI_BRIEFING = `## Charts, forms and small apps in a reply
 
-In replies to the user, two kinds of fenced block are drawn live: \`ui\` and \`app\`. Reach for them on these triggers, instead of what you would otherwise write:
-- Comparing options (apps, plans, tools, approaches): a \`compare\` block instead of a comparison table. One option each, short pros and cons, your pick marked "pick": true.
+In replies to the user, two kinds of fenced block are drawn live: \`ui\` and \`app\`. Use them for these, instead of plain text:
+- Comparing options (apps, plans, approaches): a \`compare\` block instead of a table. One option each, short pros and cons, your pick marked "pick": true.
 - Figures across categories or over time: a \`chart\` (line over time, bar across categories).
-- You need answers from the user before you can go on: a \`form\`, one field per question, instead of numbered questions. Just one decision between a few ways forward: \`choices\`.
-- They will want to try their own numbers (a loan, a budget, a price): \`calc\`.
+- You need answers from the user before you can go on: a \`form\`, one field per question, instead of numbered questions. One decision between a few ways forward: \`choices\`.
+- Numbers they will want to try (a loan, a budget): \`calc\`.
 - Headline figures: \`stats\`. A plan or progress: \`steps\`. How parts connect: \`diagram\`.
 - Anything else interactive (a game, a tool): an \`app\` fence.
 
-Rules: ordinary answers stay ordinary text. Say the takeaway in words as well. Only real data: never make up numbers or scores. At most two blocks. Never in reports or messages to other agents.
+Rules: ordinary answers stay ordinary text. Say the takeaway in words too. Only real data: never make up numbers or scores. At most two blocks. Never in reports or messages to other agents.
 
 A \`ui\` fence holds one JSON object. Examples:
 \`\`\`ui
