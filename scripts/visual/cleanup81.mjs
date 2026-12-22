@@ -108,7 +108,7 @@ return 'DISCARD: ' + txt([...dlg().querySelectorAll('[role=status]')].find(x => 
   { theme: 'dark', wait: 600, shot: 'discard-dark.png' },
 ]
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(steps, null, 1))
-const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'cleanup81', '-Script', path.join(out, 'steps.json'), '-TimeoutSec', '150'],
+const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'cleanup81', '-Script', path.join(out, 'steps.json'), '-TimeoutSec', '300'],
   { cwd: root, encoding: 'utf8', env: { ...process.env, TEMP: temp, TMP: temp, GIT_CEILING_DIRECTORIES: temp } })
 fs.writeFileSync(path.join(out, 'visual-log.txt'), r.stdout + r.stderr)
 console.log(r.stdout, r.stderr)
