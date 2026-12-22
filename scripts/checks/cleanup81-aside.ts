@@ -17,9 +17,9 @@ import { install } from './cleanup81-loss'
 const DAY = 86_400_000
 const win = process.platform === 'win32'
 const env = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?!CEILING)/.test(k)))
-const sh = (cwd: string, ...args: string[]): string =>
+export const sh = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-c', 'user.name=Check', '-c', 'user.email=check@localhost', '-c', 'core.longpaths=true', ...args], { cwd, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: env() }).trim()
-const put = (dir: string, rel: string, text: string | Buffer): string => {
+export const put = (dir: string, rel: string, text: string | Buffer): string => {
   const at = path.join(dir, rel)
   fs.mkdirSync(path.dirname(at), { recursive: true })
   fs.writeFileSync(at, text)
@@ -33,7 +33,7 @@ const attrib = (...args: string[]): string => (win ? execFileSync('attrib.exe', 
 const HOLD = '.ensemble-set-aside'
 
 /** A project as git for Windows makes one: line endings are changed on the way in and out. */
-function project(root: string, name: string, crlf = false): string {
+export function project(root: string, name: string, crlf = false): string {
   const dir = path.join(root, name)
   fs.mkdirSync(dir, { recursive: true })
   sh(dir, 'init', '-q', '-b', 'main')
@@ -53,7 +53,7 @@ function project(root: string, name: string, crlf = false): string {
 }
 
 /** Every file, folder and link below a folder: bytes, times of what git does not have, marks and hidden notes. */
-function picture(dir: string, tracked: Set<string>, noted: string[]): Record<string, string> {
+export function picture(dir: string, tracked: Set<string>, noted: string[]): Record<string, string> {
   const out: Record<string, string> = {}
   const walk = (at: string, rel: string): void => {
     for (const d of fs.readdirSync(at, { withFileTypes: true })) {
@@ -74,11 +74,11 @@ function picture(dir: string, tracked: Set<string>, noted: string[]): Record<str
   if (win) for (const n of noted) out[`note ${n}`] = fs.existsSync(path.join(dir, n)) ? fs.readFileSync(path.join(dir, n), 'utf8') : 'missing'
   return out
 }
-const differences = (a: Record<string, string>, b: Record<string, string>): string[] => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).map((k) => `${k}: ${a[k] ?? 'not there'} / ${b[k] ?? 'not there'}`)
+export const differences = (a: Record<string, string>, b: Record<string, string>): string[] => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).map((k) => `${k}: ${a[k] ?? 'not there'} / ${b[k] ?? 'not there'}`)
 
-type Made = { at: string; branch: string; wt: TaskWorktree; sha: string }
+export type Made = { at: string; branch: string; wt: TaskWorktree; sha: string }
 
-function yard(prefix: string) {
+export function yard(prefix: string) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
   let n = 0
   const copy = async (from: string, id = `t${++n}`): Promise<Made> => {
@@ -105,7 +105,7 @@ function yard(prefix: string) {
 }
 
 /** One of everything a copy can hold that git does not have. */
-function furnish(at: string, root: string): string[] {
+export function furnish(at: string, root: string): string[] {
   const shared = path.join(root, 'shared')
   if (!fs.existsSync(shared)) put(shared, 'left-pad/index.js', 'module.exports = 1\n')
   install(at, Object.fromEntries(Array.from({ length: 40 }, (_, i) => [i % 4 ? `package-${i}` : `@acme/part-${i}`, { 'index.js': `module.exports = ${i}\n`, 'dist/x.css': 'a{}', 'README.md': '#' }])))
@@ -137,7 +137,7 @@ function furnish(at: string, root: string): string[] {
   return ['../' + path.basename(at) + ':todo', 'notes.md:todo', 'src/deep:todo', 'out/repair-orders.js:Zone.Identifier']
 }
 const marks = (at: string): string => ['art/logo.bin', 'node_modules/my-engine', '.env', 'src/app.js', 'art'].map((f) => attrib(path.join(at, f)).slice(0, 13)).join('|')
-const listed = (at: string): Set<string> => new Set(sh(at, 'ls-files', '-z').split('\0'))
+export const listed = (at: string): Set<string> => new Set(sh(at, 'ls-files', '-z').split('\0'))
 
 export async function roundTrips(c: Ctx): Promise<void> {
   const { check, same } = c

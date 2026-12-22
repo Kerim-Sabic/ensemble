@@ -301,6 +301,8 @@ export async function look(root: string, stop?: () => boolean, tracked?: Tracked
     }
   }
   await walk(root, '', null)
+  // Read side by side, so they come in any order.
+  for (const x of t.items.values()) x.names.sort()
   t.mark = `${t.files}:${sum.toString('hex')}`
   return t
 }

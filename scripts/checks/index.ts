@@ -121,6 +121,7 @@ import keep82 from './keep82'
 import { going, staying } from './cleanup81'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
+import backAgain from './cleanup82-back'
 import browser652 from './browser652'
 import modelRefresh from './model-refresh'
 
@@ -255,4 +256,5 @@ export const CHECKS: [string, Checks][] = [
   ['Cleaning up old work copies, 30 days: never early, whatever the clock says, and Delete now', days30],
   ['Cleaning up old work copies, killed: ended by the system at every step, nothing lost', killed],
   ['Cleaning up old work copies, no room: a full disk and a second drive, everything stays where it is', fullDisk],
+  ['Cleaning up old work copies, back again: staged work, a cut-off return, the same answer twice, a renamed project', backAgain],
 ]

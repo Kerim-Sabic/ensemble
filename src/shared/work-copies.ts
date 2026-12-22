@@ -203,7 +203,7 @@ export function copyName(c: { title?: string; branch: string | null; path: strin
 
 /** Where the rest of a copy is, right after it went. Nothing when there was no rest. */
 export function asideWords(h: HeldFiles | undefined, due: number | undefined): string | undefined {
-  return h ? `Its files that are not in git are kept until at least ${dayWords(due ?? Date.now() + HELD_DAYS * 86_400_000)}, in Settings, Work copies.` : undefined
+  return h ? `What was only there is kept until at least ${dayWords(due ?? Date.now() + HELD_DAYS * 86_400_000)}, in Settings, Work copies.` : undefined
 }
 
 /** What Discard does, and what of it is only there, for the person to read before confirming. */

@@ -539,10 +539,10 @@ async function lossLook(wt: TaskWorktree): Promise<{ loss: Loss; w?: Listed; rep
   const looked = await inspect(w, repo, stateless, { asker: 'merge' })
   const f = looked.facts
   const tracked: Tracked = looked.tracked ?? new Map()
-  if (looked.admin && !f.error) f.uncommitted = [...new Set([...f.uncommitted, ...f.hidden, ...(await reread(w.path, w.path, looked.admin))])]
+  if (looked.admin && !f.error) f.uncommitted = [...new Set([...f.uncommitted, ...f.hidden, ...(await reread(w.path, w.path, looked.admin))])].sort()
   looked.tree ??= await look(w.path, undefined, tracked)
   const unsaved = new Set(f.uncommitted)
-  const files = [...looked.tree.items].filter(([name, x]) => x.files && !unsaved.has(name)).sort((a, b) => b[1].bytes - a[1].bytes).map(([name, x]) => (x.files <= x.names.length && !/(^|\/)node_modules$/.test(name) ? x.names : [`${name} (${x.files} files)`])).flat()
+  const files = [...looked.tree.items].filter(([name, x]) => x.files && !unsaved.has(name)).sort((a, b) => b[1].bytes - a[1].bytes || (a[0] < b[0] ? -1 : 1)).map(([name, x]) => (x.files <= x.names.length && !/(^|\/)node_modules$/.test(name) ? x.names : [`${name} (${x.files} files)`])).flat()
   if (looked.admin && tip) looked.extras = await onlyLogged(repo, wt.branch, looked.admin, tip)
   const blocked = f.locked ? 'Someone locked it.' : f.error ? `It could not be checked: ${f.error}` : !f.sound || !looked.admin ? 'Git’s records and this folder do not match.' : f.branch !== wt.branch ? 'It is on another branch now.'
     : !tip || tip !== f.head ? 'Its branch does not hold its latest commit.' : f.nested.length || looked.tree.nested.length ? `Another repository is inside it: ${some([...f.nested, ...looked.tree.nested])}` : f.submodules.length ? 'It holds a submodule.' : f.operation ? `A git ${f.operation} is half done in it.` : undefined

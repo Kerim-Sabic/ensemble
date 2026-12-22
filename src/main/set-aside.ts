@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { kindOf, type HeldFiles } from '@shared/work-copies'
 import {
-  ask, breathe, cleanEnv, contents, deleteTree, finish, foldersOf, git, heldOpen, listedByGit, look, myTurn, ordinary, realFolders, reread, sideStep, there, tipOf, win, within,
+  ask, breathe, cleanEnv, contents, deleteTree, finish, foldersOf, git, heldOpen, lines, listedByGit, look, myTurn, ordinary, realFolders, reread, sideStep, there, tipOf, win, within,
   type Tracked, type Tree,
 } from './copy-base'
 
@@ -27,6 +27,7 @@ export interface Journal {
   step: 'moving' | 'emptying' | 'returning' | 'dropping'
   key: string
   path: string
+  /** Empty while a copy comes back that had nothing set aside. */
   held: string
   repo: string
   branch: string
@@ -63,6 +64,9 @@ export interface MoveHooks {
   spare?: string
 }
 
+/** Names for the list, and how many more there are. */
+interface Changed { names: string[]; more: number }
+
 /** Written beside each folder set aside: enough to bring it back when the app's own list is lost. */
 interface About {
   v: 1
@@ -78,6 +82,10 @@ interface About {
   missing?: string[]
   /** What was staged and not committed, as a tree. */
   index?: string
+  /** Files git was only told of (`git add -N`): no tree holds them. */
+  added?: string[]
+  /** What was not committed and is in none of the files set aside: what was staged, and what was deleted. */
+  changed?: Changed
   /** The copy counts as removed. */
   done?: boolean
 }
@@ -299,6 +307,30 @@ async function feed(cwd: string, args: string[], input: string, extra: Record<st
   })
 }
 
+/** What a commit or a tree holds: each path with its kind and its content. */
+async function heldBy(repo: string, tree: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  let n = 0
+  for (const l of lines(await ask(repo, ['ls-tree', '-r', '-z', '--full-tree', tree]))) {
+    if (++n % 2000 === 0) await breathe()
+    const m = /^(\d+) \w+ (\S+)\t(.+)$/s.exec(l)
+    if (m) out.set(m[3], `${m[1]} ${m[2]}`)
+  }
+  return out
+}
+
+/**
+ * The files that bringing back can take from there: the same content and kind under the same name in the very tree it
+ * reads. That git lists a file, or has its content somewhere, is not enough.
+ */
+const given = (tracked: Tracked, has: Map<string, string>): Tracked => new Map([...tracked].filter(([f, e]) => has.get(f) === `${e.mode} ${e.oid}`))
+
+/** What was staged in a removed copy, as a tree: under a mark of its own, so it is there without the note beside its files. */
+async function stagedIn(repo: string, key: string | undefined): Promise<string | null> {
+  if (!key || !/^[0-9a-f]{10}$/.test(key)) return null
+  return (await ask(repo, ['for-each-ref', '--format=%(objectname)', `${PIN}${key}-index`])).trim() || null
+}
+
 // ───────────── away ─────────────
 
 export interface Copy {
@@ -320,20 +352,21 @@ export interface Copy {
 
 const FEW = 12
 
-/** What stays of a copy, for the list: the largest pieces first. */
-function heldFrom(dir: string, tree: Tree, proven: string[]): HeldFiles | undefined {
+/** What stays of a copy, for the list: work that was not committed, then the largest pieces first. */
+function heldFrom(dir: string, tree: Tree, proven: string[], changed?: Changed): HeldFiles | undefined {
   const gone = new Set(proven)
   // One file in a folder of its own is called by its own name.
   const items = [...tree.items].map(([name, x]) => ({ name: x.files === 1 ? x.names[0] : name, bytes: x.bytes, files: x.files }))
   for (const [name, s] of tree.seen) if (!gone.has(name)) items.push({ name, bytes: s.bytes, files: 1 })
-  if (!items.length && !tree.links.length) return undefined
+  const work = (changed?.names || []).filter((name) => !items.some((x) => x.name === name)).map((name) => ({ name, bytes: 0 }))
+  if (!items.length && !work.length && !tree.links.length) return undefined
   const larger = (a: { name: string; bytes: number }, b: { name: string; bytes: number }): number => b.bytes - a.bytes || a.name.localeCompare(b.name)
   items.sort(larger)
   // A small file of a person's own is named before one more folder of packages.
   const named = [...items.filter((x) => !kindOf(x.name)).slice(0, FEW), ...items.filter((x) => kindOf(x.name)).slice(0, 2)].sort(larger)
   return {
     dir, bytes: items.reduce((n, x) => n + x.bytes, 0), files: items.reduce((n, x) => n + x.files, 0) + tree.links.length,
-    items: named.map((x) => ({ name: x.name, bytes: x.bytes })), more: items.length - named.length,
+    items: [...work, ...named.map((x) => ({ name: x.name, bytes: x.bytes }))], more: items.length - named.length + (changed?.more || 0),
   }
 }
 
@@ -435,17 +468,27 @@ export async function setAside(c: Copy, hooks: MoveHooks, still: () => string | 
     const head = (await ask(c.repo, ['rev-parse', '--verify', 'HEAD^{commit}'], env)).trim()
     const branch = (await ask(c.repo, ['rev-parse', '--verify', `refs/heads/${c.branch}^{commit}`])).trim()
     if (changed.some((x) => !c.changed?.includes(x)) || again.mark !== c.tree.mark || head !== c.sha || branch !== c.sha || fs.existsSync(path.join(c.admin, 'locked'))) return await putBack('It changed just now, so it was left as it is.')
+    // Changes that only git's own list of the copy knows: as a tree, which is then what is brought back.
+    if (changed.length) {
+      const staged = (await ask(c.repo, ['write-tree'], env)).trim()
+      if (staged !== (await ask(c.repo, ['rev-parse', '--verify', `${c.sha}^{tree}`])).trim()) about.index = staged
+    }
+    const has = await heldBy(c.repo, about.index || c.sha)
     const marked: string[] = []
-    proven = await provenInGit(held, c.admin, c.tracked, again, marked)
+    proven = await provenInGit(held, c.admin, given(c.tracked, has), again, marked)
     const linked = new Set(again.links.map((l) => l.at))
-    about.missing = [...c.tracked].filter(([f, e]) => !e.skip && e.mode !== '160000' && !again.seen.has(f) && !linked.has(f)).map(([f]) => f)
-    if (!about.missing.length) delete about.missing
-    if (changed.length && (await ask(c.repo, ['diff', '--cached', '--name-only', '-z'], env))) about.index = (await ask(c.repo, ['write-tree'], env)).trim()
+    const missing = [...c.tracked].filter(([f, e]) => !e.skip && e.mode !== '160000' && !again.seen.has(f) && !linked.has(f)).map(([f]) => f)
+    if (missing.length) about.missing = missing
+    const added = changed.length ? [...c.tracked.keys()].filter((f) => !has.has(f)) : []
+    if (added.length) about.added = added
+    const staged = about.index ? lines(await ask(c.repo, ['diff', '--cached', '--name-only', '--no-renames', '-z'], env)) : []
+    const work = [...new Set([...staged, ...missing])].sort().map((f) => (again.seen.has(f) || linked.has(f) ? f : `${f} (deleted)`))
+    if (work.length) about.changed = { names: work.slice(0, FEW), more: Math.max(0, work.length - FEW) }
     // Its last commit, and whatever else only this copy kept from git's housekeeping, each under a mark of this removal's own.
     const marks = [[PIN + key, c.sha], ...(about.index ? [[`${PIN + key}-index`, about.index]] : []), ...(c.extras || []).map((s, i) => [`${PIN + key}-log-${i + 1}`, s])]
     await feed(c.repo, ['update-ref', '--stdin'], marks.map(([ref, sha]) => `create ${ref} ${sha}\n`).join(''))
     await writeAbout(held, { ...about, done: true })
-    gone = { key, sha: c.sha, branch: c.branch, bytes: freed(again, proven), held: heldFrom(held, again, proven) }
+    gone = { key, sha: c.sha, branch: c.branch, bytes: freed(again, proven), held: heldFrom(held, again, proven, about.changed) }
     if (!gone.held && (marked.length || !(await unmarked(held)))) gone.held = { dir: held, bytes: 0, files: 0, items: [], more: 0 }
     await hooks.between?.('verified', held)
     // Once more, now that nothing can change in the folder: a task may have been started in it meanwhile.
@@ -499,6 +542,18 @@ const pointer = async (at: string): Promise<string | null> => {
   return to ? path.resolve(at, to) : null
 }
 
+/** A scanner may hold a new file for a moment. */
+async function patiently(f: () => Promise<void>): Promise<void> {
+  for (let k = 0; ; k++) {
+    try {
+      return await f()
+    } catch (e) {
+      if (k >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code || '')) throw e
+      await new Promise((r) => setTimeout(r, 40 * (k + 1)))
+    }
+  }
+}
+
 /** Where git writes them first, inside the copy. What is in here is never anything but that. */
 export const WRITING = '.ensemble-bringing-back'
 
@@ -513,24 +568,34 @@ async function place(at: string, f: string): Promise<void> {
     const h = await fs.promises.open(from, 'r+')
     await h.sync().finally(() => h.close())
   }
-  for (let k = 0; ; k++) {
-    if (await fs.promises.lstat(to).catch(() => null)) return
-    try {
-      return await fs.promises.rename(from, to)
-    } catch (e) {
-      // A scanner may hold a new file for a moment.
-      if (k >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code || '')) throw e
-      await new Promise((r) => setTimeout(r, 40 * (k + 1)))
-    }
-  }
+  await patiently(async () => {
+    if (!(await fs.promises.lstat(to).catch(() => null))) await fs.promises.rename(from, to)
+  })
+}
+
+/**
+ * Git's list of the copy's files, until all of them are back. It has a name of its own, so a lock on it that is lying
+ * there was left by this and by nothing else, and git's own list appears only when the copy is whole.
+ */
+const LIST = 'ensemble-index'
+
+/** Begins that list, or goes on with the one that is there. False: the copy is whole already. */
+async function listing(at: string, admin: string, repo: string, key: string, about: About | null): Promise<boolean> {
+  const mine = path.join(admin, LIST)
+  await fs.promises.unlink(`${mine}.lock`).catch(() => undefined)
+  if (await there(mine)) return true
+  if (await there(path.join(admin, 'index'))) return false
+  await ask(at, ['read-tree', about?.index || (await stagedIn(repo, key)) || 'HEAD'], { GIT_INDEX_FILE: mine })
+  return true
 }
 
 /** Writes the files git has into a folder that has the others. A file that is there is never written over. */
-async function fill(at: string, about: About | null, between?: MoveHooks['between']): Promise<void> {
+async function fill(at: string, repo: string, key: string, about: About | null, between?: MoveHooks['between']): Promise<void> {
   const admin = await pointer(at)
   if (!admin) throw new Error('git does not know the folder')
-  if (!(await there(path.join(admin, 'index')))) await ask(at, ['read-tree', about?.index || 'HEAD'])
-  const tracked = await listedByGit(at)
+  const env = { GIT_INDEX_FILE: path.join(admin, LIST) }
+  if (!(await listing(at, admin, repo, key, about))) return
+  const tracked = await listedByGit(at, env)
   const gone = new Set(about?.missing || [])
   const need: string[] = []
   let n = 0
@@ -542,7 +607,7 @@ async function fill(at: string, about: About | null, between?: MoveHooks['betwee
   // From a time before that was cut off.
   if (await there(aside)) await deleteTree(aside)
   if (need.length) {
-    await feed(at, ['checkout-index', '-z', '--stdin', `--prefix=${WRITING}/`], need.join('\0') + '\0')
+    await feed(at, ['checkout-index', '-z', '--stdin', `--prefix=${WRITING}/`], need.join('\0') + '\0', env)
     await between?.('written', at)
     // Its folders, the upper ones first, and never through a link that has a folder's place.
     const real = new Set(['.'])
@@ -561,12 +626,17 @@ async function fill(at: string, about: About | null, between?: MoveHooks['betwee
     }
     await deleteTree(aside)
   }
-  await git(at, ['update-index', '-q', '--refresh'])
+  const told: string[] = []
+  for (const f of about?.added || []) if (await fs.promises.lstat(path.join(at, f)).catch(() => null)) told.push(f)
+  // Only what git is told of them: the files themselves are back already.
+  if (told.length) await feed(at, ['--literal-pathspecs', 'add', '-f', '-N', '--pathspec-from-file=-', '--pathspec-file-nul'], told.join('\0') + '\0', env).catch(() => undefined)
+  await git(at, ['update-index', '-q', '--refresh'], env)
+  await patiently(() => fs.promises.rename(env.GIT_INDEX_FILE, path.join(admin, 'index')))
 }
 
-/** Takes back what bringing back had begun, while the set-aside folder is still in its place. */
+/** Takes back what bringing back had begun, while the set-aside folder is still in its place, or when there is none. */
 async function undoReturn(j: Journal): Promise<void> {
-  await fs.promises.unlink(path.join(j.held, '.git')).catch(() => undefined)
+  if (j.held) await fs.promises.unlink(path.join(j.held, '.git')).catch(() => undefined)
   const inside = await contents(j.path)
   if (inside && (!inside.length || (inside.length === 1 && inside[0] === '.git'))) {
     await fs.promises.unlink(path.join(j.path, '.git')).catch(() => undefined)
@@ -581,7 +651,10 @@ async function undoReturn(j: Journal): Promise<void> {
  * on a new branch, when its own has moved on or is in use. The place of another folder is never taken.
  */
 export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<MoveHooks, 'journal' | 'between'>> = {}): Promise<Back> {
-  if (!(await there(r.repo))) return { ok: false, error: `The project folder ${r.repo} is not there.` }
+  if (!(await there(r.repo))) {
+    const at = r.held && !r.held.goneAt && (await there(r.held.dir)) ? ` The files that were set aside are at ${r.held.dir}, and stay there.` : ''
+    return { ok: false, error: `The project folder ${r.repo} is not there. If it has another name or place now, put it back for a moment and try again.${at}` }
+  }
   const wanted = r.held && !r.held.goneAt && HELD.test(r.held.dir) ? r.held.dir : null
   if (wanted && !(await there(path.dirname(path.dirname(path.dirname(wanted)))))) return { ok: false, error: `The drive or folder ${path.dirname(path.dirname(path.dirname(wanted)))}, where its files are set aside, is not there now.` }
   const held = wanted && (await there(wanted)) ? wanted : null
@@ -602,13 +675,11 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   }
   if (!anew && tip && tip !== r.sha) return { ok: false, moved: true, error: `The branch ${r.branch} has moved on since. It holds ${tip.slice(0, 10)} now, and the copy had ${r.sha.slice(0, 10)}.` }
   const old = !!tip && !anew
-  const j: Journal | null = held ? { step: 'returning', key: r.key || '', path: at, held, repo: r.repo, branch, sha: r.sha, made: !old } : null
-  if (j && hooks.journal && !hooks.journal(j)) return { ok: false, error: 'Nothing can be written to disk.' }
+  const j: Journal = { step: 'returning', key: r.key || '', path: at, held: held || '', repo: r.repo, branch, sha: r.sha, made: !old }
+  if (hooks.journal && !hooks.journal(j)) return { ok: false, error: 'Nothing can be written to disk.' }
   const none = async (said: { error: string; moved?: boolean }): Promise<Back> => {
-    if (j) {
-      await undoReturn(j)
-      hooks.journal?.(null)
-    }
+    await undoReturn(j)
+    hooks.journal?.(null)
     return { ok: false, ...said }
   }
   // The folder is made without its files: what was set aside goes in first, and git then adds only what is not there.
@@ -616,13 +687,17 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   if (made.code !== 0) {
     const why = made.err.trim().split('\n').pop() || ''
     // A branch that was not made by this must not be taken away by it.
-    if (j) j.made = false
+    j.made = false
     if (/already (?:used|checked out)/.test(why)) return none({ moved: true, error: `The branch ${r.branch} is open in another folder now.` })
     return none({ error: why || 'Git could not make the folder.' })
   }
   try {
     await hooks.between?.('added', at)
     const about = held ? await readAbout(held) : null
+    const admin = await pointer(at)
+    if (!admin) throw new Error('git did not make the folder')
+    // Begun before anything is in the folder, so from here on it can be told from one that is whole.
+    await listing(at, admin, r.repo, j.key, about)
     if (held) {
       await fs.promises.copyFile(path.join(at, '.git'), path.join(held, '.git'), fs.constants.COPYFILE_EXCL)
       await fs.promises.unlink(path.join(at, '.git'))
@@ -632,7 +707,7 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
       if (no) return await none({ error: `A program has something open in ${held}, where its files are set aside.` })
       await hooks.between?.('returned', at)
     }
-    await fill(at, about, hooks.between)
+    await fill(at, r.repo, j.key, about, hooks.between)
     await hooks.between?.('filled', at)
   } catch (e) {
     if (held && (await there(held))) return none({ error: `It could not be brought back: ${(e as Error).message}` })
@@ -700,6 +775,7 @@ export interface Recovered {
  * removed already is finished; one on its way back is finished or taken back to where it was set aside.
  */
 export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Recovered> {
+  if (j.step === 'returning' && !j.held) return returnBare(j)
   if (!HELD.test(j.held)) return {}
   const base = path.dirname(path.dirname(path.dirname(j.held)))
   try {
@@ -724,7 +800,7 @@ export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Rec
         return {}
       }
       if (!(await there(j.path))) return { open: `The files of a work copy were on their way from ${j.held} to ${j.path}, and are at neither place now.` }
-      await fill(j.path, await readAbout(j.held))
+      await fill(j.path, j.repo, j.key, await readAbout(j.held))
       return { back: { path: j.path, branch: j.branch } }
     }
     if (!lies) {
@@ -732,13 +808,14 @@ export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Rec
       await clearPlace(j.held)
       return { gone: { bytes: 0 } }
     }
+    const about = await readAbout(j.held)
     const admin = await pointer(j.held)
     let bytes = 0
     if (admin && (await there(path.join(admin, 'HEAD')))) {
       const env = { GIT_DIR: admin, GIT_WORK_TREE: j.held }
       const tracked = await listedByGit(j.held, env)
       const tree = await look(j.held, undefined, tracked)
-      const proven = await provenInGit(j.held, admin, tracked, tree)
+      const proven = await provenInGit(j.held, admin, given(tracked, await heldBy(j.repo, about?.index || (await stagedIn(j.repo, j.key)) || j.sha)), tree)
       bytes = freed(tree, proven)
       await empty(j, tree, tracked, proven, {})
     } else {
@@ -746,14 +823,31 @@ export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Rec
       if (j.discard) await git(j.repo, ['update-ref', '-d', `refs/heads/${j.branch}`, j.sha])
       await fs.promises.unlink(path.join(j.held, '.git')).catch(() => undefined)
     }
-    if (await bare(j.held)) {
+    // Its note is needed as long as it says something no file does.
+    if (!about?.changed && !about?.added && (await bare(j.held))) {
       await fs.promises.rmdir(j.held)
       await clearPlace(j.held)
       return { gone: { bytes } }
     }
-    return { gone: { bytes, held: heldFrom(j.held, await look(j.held, undefined, new Map()), []) ?? { dir: j.held, bytes: 0, files: 0, items: [], more: 0 } } }
+    return { gone: { bytes, held: heldFrom(j.held, await look(j.held, undefined, new Map()), [], about?.changed) ?? { dir: j.held, bytes: 0, files: 0, items: [], more: 0 } } }
   } catch (e) {
-    return { open: `A work copy at ${j.held} could not be put right: ${(e as Error).message}` }
+    return { open: `A work copy at ${j.step === 'returning' && !(await there(j.held)) ? j.path : j.held} could not be put right: ${(e as Error).message}` }
+  }
+}
+
+/** The same for a copy that had nothing set aside: it is finished, or taken back while nothing but git's own file is in it. */
+async function returnBare(j: Journal): Promise<Recovered> {
+  try {
+    if (!(await there(path.dirname(j.path)))) return { open: `The drive or folder ${path.dirname(j.path)} is not there now. A work copy that was coming back on it is put right when it is back.` }
+    const admin = await pointer(j.path)
+    if (!admin || !((await there(path.join(admin, LIST))) || (await there(path.join(admin, 'index'))))) {
+      await undoReturn(j)
+      return {}
+    }
+    await fill(j.path, j.repo, j.key, null)
+    return { back: { path: j.path, branch: j.branch } }
+  } catch (e) {
+    return { open: `The work copy at ${j.path} is not whole yet: ${(e as Error).message}` }
   }
 }
 

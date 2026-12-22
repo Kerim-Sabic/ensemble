@@ -83,6 +83,8 @@ export class WorkCopies {
   private last: Promise<unknown> = Promise.resolve()
   private scannedAt: number | null = null
   private open: string[] = []
+  /** Why each one that was cut off is not put right yet. */
+  private stuck = new Map<string, string>()
   private trouble?: string
   private free: number | null = null
   private timer?: ReturnType<typeof setTimeout>
@@ -155,8 +157,10 @@ export class WorkCopies {
       const got = await recoverStep(j, () => this.closed)
       if (got.open) {
         left.push(got.open)
+        this.stuck.set(j.key, got.open)
         continue
       }
+      this.stuck.delete(j.key)
       const r = this.saved.history.find((x) => x.key === j.key)
       this.saved.journals = this.saved.journals.filter((x) => x !== j)
       if (r && got.gone) r.held = got.gone.held
@@ -227,6 +231,8 @@ export class WorkCopies {
     const said = hold()
     if (said) return said
     if (this.saved.journals.some((j) => j.key === r.key)) return 'It is still being put right.'
+    // Its project may only have another name for a while. Without it nothing could be brought back, so no time runs out.
+    if (by === 'time' && !(await fsp.access(r.repo).then(() => true, () => false))) return `The project folder ${r.repo} is not there now.`
     const h = r.held
     if (h && !h.goneAt && !r.backAt) {
       const base = path.dirname(path.dirname(path.dirname(h.dir)))
@@ -595,7 +601,17 @@ export class WorkCopies {
       if (r.backAt && r.backPath && (await fsp.access(r.backPath).then(() => true, () => false))) return { ok: false, error: `It is back already, at ${r.backPath}.` }
       const free = await freeOn(path.parse(path.resolve(r.path)).root)
       if (free !== null && free < MIN_FREE_GB) return { ok: false, error: `Only ${free} GB is free on that drive.` }
-      if (this.saved.journals.some((j) => j.key && j.key === r.key)) return { ok: false, error: 'It is still being put right. Try again in a few minutes.' }
+      const cut = this.saved.journals.find((j) => j.key && j.key === r.key)
+      if (cut) {
+        // It was cut off before. Pressing it again is asking for the rest of it.
+        await this.recoverNow()
+        if (cut.step === 'returning' && r.backAt && r.backPath && (await fsp.access(r.backPath).then(() => true, () => false))) {
+          this.scannedAt = null
+          this.changed(true)
+          return { ok: true, path: r.backPath, branch: r.backBranch || r.branch, files: cut.held ? 'back' : r.held ? 'gone' : 'none' }
+        }
+        if (this.saved.journals.some((j) => j.key === r.key)) return { ok: false, error: this.stuck.get(r.key!) || 'It is still being put right. Try again in a few minutes.' }
+      }
       const made = await bringBack(r, anew, { journal: this.book({} as RemovedCopy), between: this.between })
       if (!made.ok) return made
       // The way back is over in the same write that says so.
