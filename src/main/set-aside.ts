@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { HeldFiles } from '@shared/work-copies'
+import { kindOf, type HeldFiles } from '@shared/work-copies'
 import {
   ask, breathe, cleanEnv, contents, deleteTree, finish, foldersOf, git, heldOpen, listedByGit, look, myTurn, ordinary, realFolders, reread, sideStep, there, tipOf, win, within,
   type Tracked, type Tree,
@@ -45,7 +45,7 @@ export type Removal =
   /** Nothing was removed. `stop`: something unexpected, so no more copies should be tried. */
   | { ok: false; why: string; stop?: boolean }
 
-export type Step = 'checked' | 'moved' | 'verified' | 'noted' | 'emptying' | 'emptied' | 'deleted' | 'added' | 'cleared' | 'returned' | 'filled' | 'dropping' | 'dropped'
+export type Step = 'checked' | 'moved' | 'verified' | 'noted' | 'emptying' | 'emptied' | 'deleted' | 'added' | 'cleared' | 'returned' | 'written' | 'placing' | 'filled' | 'dropping' | 'dropped'
 
 export interface MoveHooks {
   /** Null when the run may go on, or why it may not (someone started working). */
@@ -318,7 +318,7 @@ export interface Copy {
   discard?: boolean
 }
 
-const FEW = 6
+const FEW = 12
 
 /** What stays of a copy, for the list: the largest pieces first. */
 function heldFrom(dir: string, tree: Tree, proven: string[]): HeldFiles | undefined {
@@ -327,10 +327,13 @@ function heldFrom(dir: string, tree: Tree, proven: string[]): HeldFiles | undefi
   const items = [...tree.items].map(([name, x]) => ({ name: x.files === 1 ? x.names[0] : name, bytes: x.bytes, files: x.files }))
   for (const [name, s] of tree.seen) if (!gone.has(name)) items.push({ name, bytes: s.bytes, files: 1 })
   if (!items.length && !tree.links.length) return undefined
-  items.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
+  const larger = (a: { name: string; bytes: number }, b: { name: string; bytes: number }): number => b.bytes - a.bytes || a.name.localeCompare(b.name)
+  items.sort(larger)
+  // A small file of a person's own is named before one more folder of packages.
+  const named = [...items.filter((x) => !kindOf(x.name)).slice(0, FEW), ...items.filter((x) => kindOf(x.name)).slice(0, 2)].sort(larger)
   return {
     dir, bytes: items.reduce((n, x) => n + x.bytes, 0), files: items.reduce((n, x) => n + x.files, 0) + tree.links.length,
-    items: items.slice(0, FEW).map((x) => ({ name: x.name, bytes: x.bytes })), more: Math.max(0, items.length - FEW),
+    items: named.map((x) => ({ name: x.name, bytes: x.bytes })), more: items.length - named.length,
   }
 }
 
@@ -496,8 +499,34 @@ const pointer = async (at: string): Promise<string | null> => {
   return to ? path.resolve(at, to) : null
 }
 
+/** Where git writes them first, inside the copy. What is in here is never anything but that. */
+export const WRITING = '.ensemble-bringing-back'
+
+/**
+ * Puts one file that git has written in its place: whole and on the disk first, then by its name alone. Whenever the
+ * computer stops, a file is there as git has it, or it is not there. One that is there is never written over.
+ */
+async function place(at: string, f: string): Promise<void> {
+  const from = path.join(at, WRITING, f)
+  const to = path.join(at, f)
+  if (!(await fs.promises.lstat(from)).isSymbolicLink()) {
+    const h = await fs.promises.open(from, 'r+')
+    await h.sync().finally(() => h.close())
+  }
+  for (let k = 0; ; k++) {
+    if (await fs.promises.lstat(to).catch(() => null)) return
+    try {
+      return await fs.promises.rename(from, to)
+    } catch (e) {
+      // A scanner may hold a new file for a moment.
+      if (k >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes((e as NodeJS.ErrnoException).code || '')) throw e
+      await new Promise((r) => setTimeout(r, 40 * (k + 1)))
+    }
+  }
+}
+
 /** Writes the files git has into a folder that has the others. A file that is there is never written over. */
-async function fill(at: string, about: About | null): Promise<void> {
+async function fill(at: string, about: About | null, between?: MoveHooks['between']): Promise<void> {
   const admin = await pointer(at)
   if (!admin) throw new Error('git does not know the folder')
   if (!(await there(path.join(admin, 'index')))) await ask(at, ['read-tree', about?.index || 'HEAD'])
@@ -509,7 +538,28 @@ async function fill(at: string, about: About | null): Promise<void> {
     if (++n % 500 === 0) await breathe()
     if (e.mode !== '160000' && !gone.has(f) && !(await fs.promises.lstat(path.join(at, f)).catch(() => null))) need.push(f)
   }
-  if (need.length) await feed(at, ['checkout-index', '-u', '-z', '--stdin'], need.join('\0') + '\0')
+  const aside = path.join(at, WRITING)
+  // From a time before that was cut off.
+  if (await there(aside)) await deleteTree(aside)
+  if (need.length) {
+    await feed(at, ['checkout-index', '-z', '--stdin', `--prefix=${WRITING}/`], need.join('\0') + '\0')
+    await between?.('written', at)
+    // Its folders, the upper ones first, and never through a link that has a folder's place.
+    const real = new Set(['.'])
+    for (const d of [...foldersOf(need)].sort((a, b) => a.length - b.length)) {
+      if (!real.has(path.posix.dirname(d))) continue
+      await fs.promises.mkdir(path.join(at, d)).catch(() => undefined)
+      const st = await fs.promises.lstat(path.join(at, d)).catch(() => null)
+      if (st?.isDirectory() && !st.isSymbolicLink()) real.add(d)
+    }
+    const odd = need.find((f) => !real.has(path.posix.dirname(f)))
+    if (odd) throw new Error(`something else is in the place of the folder of ${odd}`)
+    for (let i = 0; i < need.length; i += 32) {
+      await Promise.all(need.slice(i, i + 32).map((f) => place(at, f)))
+      if (i === 0) await between?.('placing', at)
+    }
+    await deleteTree(aside)
+  }
   await git(at, ['update-index', '-q', '--refresh'])
 }
 
@@ -581,7 +631,7 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
       if (no) return await none({ error: `A program has something open in ${held}, where its files are set aside.` })
       await hooks.between?.('returned', at)
     }
-    await fill(at, about)
+    await fill(at, about, hooks.between)
     await hooks.between?.('filled', at)
   } catch (e) {
     if (held && (await there(held))) return none({ error: `It could not be brought back: ${(e as Error).message}` })

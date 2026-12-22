@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, FolderOpen, RotateCcw, Sparkles, Trash2 } from 'lucide-react'
-import { dayWords, heldWords, sizeWords, type CopiesView, type CopyCode, type RemovedCopy, type WorkCopy } from '@shared/work-copies'
+import { copyName, dayWords, heldParts, heldWords, kindOf, sizeWords, type CopiesView, type CopyCode, type RemovedCopy, type WorkCopy } from '@shared/work-copies'
 import { useStore } from '@/store'
 import { api, baseName, cn, relative } from '@/lib/util'
 import { Button, Spinner } from '../ui'
@@ -52,11 +52,11 @@ function KeptRow({ c, quiet }: { c: WorkCopy; quiet?: boolean }) {
     <li className="flex items-start gap-3 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-baseline gap-2 text-[12.5px]">
-          <span className="min-w-0 truncate font-medium text-ink" title={c.path}>{c.title || name}</span>
+          <span className="min-w-0 truncate font-medium text-ink" title={c.path}>{c.ours ? copyName(c) : name}</span>
           <span className="tabular shrink-0 text-[11.5px] text-ink-3">{c.bytes === null ? '' : sizeWords(c.bytes)}</span>
         </div>
-        {c.title && <div className="truncate text-[11.5px] text-ink-3" title={c.path}>{name}</div>}
-        <div className={cn('mt-0.5 text-[12px] leading-[1.5] [overflow-wrap:anywhere]', c.verdict === 'ask' && !quiet ? 'text-ink' : 'text-ink-2')}>{quiet ? c.branch : c.why}</div>
+        {!quiet && <div className={cn('mt-0.5 text-[12px] leading-[1.5] [overflow-wrap:anywhere]', c.verdict === 'ask' ? 'text-ink' : 'text-ink-2')}>{c.why}</div>}
+        {c.ours && <div className="mt-0.5 truncate text-[11px] text-ink-3" title={c.path}>{name}{quiet && c.branch ? ` · ${c.branch}` : ''}</div>}
       </div>
       <Button size="sm" variant="ghost" aria-label={`Open the folder ${name}`} onClick={() => void api.openPath(c.path)}>
         <FolderOpen aria-hidden className="size-3.5" /> <span className="hidden @min-[540px]/pane:inline">Open folder</span>
@@ -72,7 +72,9 @@ function GoneRow({ r }: { r: RemovedCopy }) {
   const [moved, setMoved] = useState<string | null>(null)
   const [sure, setSure] = useState(false)
   const name = baseName(r.path)
+  const called = copyName(r)
   const held = setAside(r) ? r.held! : null
+  const kept = held && heldParts(held)
   const over = !!r.discarded && !!r.endedAt
   const drop = async (): Promise<void> => {
     setBusy(true)
@@ -105,18 +107,21 @@ function GoneRow({ r }: { r: RemovedCopy }) {
   return (
     <li className="flex items-start gap-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[12.5px] font-medium text-ink" title={r.path}>{r.title || name}</div>
-        <div className="mt-0.5 text-[12px] text-ink-3 [overflow-wrap:anywhere]">
-          {r.backAt ? `Brought back ${ago(r.backAt)}` : `${r.discarded ? 'Discarded' : 'Removed'} ${ago(r.at)}${r.discarded ? ' by you' : r.merged ? ' after you merged it' : r.auto ? '' : ' by you'}, ${sizeWords(r.bytes)} freed`} · {r.backBranch || r.branch} · {r.sha.slice(0, 7)}
-        </div>
-        {held && (
-          <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">
-            {heldWords(held)}. {r.due ? `Goes on ${dayWords(r.due)} or later.` : ''}
+        <div className="truncate text-[12.5px] font-medium text-ink" title={r.path}>{called}</div>
+        {kept && (
+          <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]" data-kept>
+            {kept.own && <span className="font-medium text-ink">{kept.own}</span>}{kept.own && kept.rest ? ', plus ' : ''}{kept.rest}
           </div>
         )}
+        <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-3 [overflow-wrap:anywhere]">
+          {r.backAt ? `Brought back ${ago(r.backAt)}.` : `${r.discarded ? 'Discarded' : 'Removed'} ${ago(r.at)}${r.discarded ? ' by you' : r.merged ? ' after you merged it' : r.auto ? '' : ' by you'}.`}{held && r.due ? ` Kept until ${dayWords(r.due)} or later.` : ''}
+        </div>
         {r.held?.goneAt && !r.backAt && <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-3">{over ? 'Its 30 days are over: the rest and its commit are gone.' : `Its files that were not in git were deleted ${ago(r.held.goneAt)}${r.held.goneBy === 'person' ? ' by you' : ''}.`}</div>}
+        <div className="mt-0.5 text-[11px] leading-[1.5] text-ink-3 [overflow-wrap:anywhere]" title={r.path}>
+          {name} · {r.backBranch || r.branch} · {r.sha.slice(0, 7)}{r.backAt ? '' : ` · ${sizeWords(r.bytes)} freed`}
+        </div>
         {sure && held && (
-          <div role="group" aria-label={`Delete what was set aside from ${name}`} className="mt-2 flex flex-wrap items-center gap-2 text-[12px] leading-[1.5] text-ink">
+          <div role="group" aria-label={`Delete what was set aside from ${called}`} className="mt-2 flex flex-wrap items-center gap-2 text-[12px] leading-[1.5] text-ink">
             <span role="status" className="min-w-0 basis-full [overflow-wrap:anywhere]">Delete for good: {heldWords(held, 5)}? Bring back then only makes what is in git.</span>
             <Button size="sm" variant="danger" disabled={busy} onClick={() => void drop()}>{busy ? <Spinner className="size-3" /> : null} Delete for good</Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSure(false)}>Keep</Button>
@@ -125,17 +130,17 @@ function GoneRow({ r }: { r: RemovedCopy }) {
         {moved && !r.backAt && (
           <div role="status" className="mt-1.5 text-[12px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">
             {moved}{' '}
-            <button type="button" disabled={busy} className="rounded-[4px] font-medium text-link hover:underline" onClick={() => void back(true)}>Bring back {r.sha.slice(0, 7)} on a new branch</button>
+            <button type="button" disabled={busy} className="rounded-[4px] font-medium text-link hover:underline" title={r.sha} onClick={() => void back(true)}>Bring it back on a new branch</button>
           </div>
         )}
       </div>
       {held && !sure && (
-        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Delete now what was set aside from ${name}`} onClick={() => setSure(true)}>
+        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Delete now what was set aside from ${called}`} onClick={() => setSure(true)}>
           <Trash2 aria-hidden className="size-3.5" /> <span className="hidden @min-[540px]/pane:inline">Delete now</span>
         </Button>
       )}
       {!r.backAt && !over && (
-        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Bring back ${name}`}
+        <Button size="sm" variant="ghost" disabled={busy} aria-label={`Bring back ${called}`}
           onClick={() => void back(false)}>
           {busy ? <Spinner className="size-3" /> : <RotateCcw aria-hidden className="size-3.5" />} Bring back
         </Button>
@@ -179,7 +184,11 @@ function DropAll({ list }: { list: RemovedCopy[] }) {
   const [sure, setSure] = useState(false)
   const [busy, setBusy] = useState(false)
   const bytes = list.reduce((n, r) => n + (r.held?.bytes || 0), 0)
-  const largest = list.flatMap((r) => (r.held?.items || []).map((x) => ({ from: baseName(r.path), ...x }))).sort((a, b) => b.bytes - a.bytes).slice(0, 4)
+  const pieces = list.flatMap((r) => (r.held?.items || []).map((x) => ({ from: copyName(r), ...x }))).sort((a, b) => b.bytes - a.bytes)
+  // Files with names of their own are what a person would miss: all of them are counted, the largest are named.
+  const own = pieces.filter((x) => !kindOf(x.name))
+  const largest = pieces.filter((x) => kindOf(x.name)).slice(0, 3)
+  const more = Math.max(0, own.length - 5) + list.reduce((n, r) => n + (r.held?.more || 0), 0)
   if (!sure) return <Button size="sm" className="my-1.5" onClick={() => setSure(true)}>Delete all now, {sizeWords(bytes)}</Button>
   const drop = async (): Promise<void> => {
     setBusy(true)
@@ -196,7 +205,10 @@ function DropAll({ list }: { list: RemovedCopy[] }) {
   return (
     <div role="group" aria-label="Delete everything that is set aside" className="my-1.5 flex flex-wrap items-center gap-2 rounded-[10px] bg-surface-2 px-3 py-2.5 text-[12px] leading-[1.5] text-ink">
       <span role="status" className="min-w-0 basis-full [overflow-wrap:anywhere]">
-        Delete for good what is set aside from {copies(list.length)}, {sizeWords(bytes)}? The largest: {largest.map((x) => `${x.name} from ${x.from} (${sizeWords(x.bytes)})`).join(', ')}. Bring back then only makes what is in git.
+        Delete for good what is set aside from {copies(list.length)}, {sizeWords(bytes)}?{' '}
+        {own.length > 0 && <>Look at these first: <span className="font-medium">{own.slice(0, 5).map((x) => `${x.name} from “${x.from}”${x.bytes >= 1024 ** 2 ? ` (${sizeWords(x.bytes)})` : ''}`).join(', ')}{more ? ` and ${more} more` : ''}</span>.{' '}</>}
+        {largest.length > 0 && `The largest of the rest: ${largest.map((x) => `${kindOf(x.name)} from “${x.from}” (${sizeWords(x.bytes)})`).join(', ')}. `}
+        Bring back then only makes what is in git.
       </span>
       <Button size="sm" variant="danger" disabled={busy} onClick={() => void drop()}>{busy ? <Spinner className="size-3" /> : null} Delete for good</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSure(false)}>Keep</Button>
@@ -259,9 +271,9 @@ export function CopiesPanel({ view }: { view: CopiesView | null }) {
         } detail={frees(loose)} />
       <Fold title="Kept, and why" items={kept} row={(c) => <KeptRow key={c.path} c={c} />} />
       <Fold title="Made by you or other programs" note="Ensemble never removes these." items={others} row={(c) => <KeptRow key={c.path} c={c} />} />
-      <Fold title="Set aside" note="Files from removed copies that are not in git, untouched, on the same drive. Bring back puts them where they were, with the commit the copy had." items={view.history.filter(setAside)} row={(r) => <GoneRow key={r.id} r={r} />}
+      <Fold title="Set aside" note="What removed copies held and your project’s history does not have, untouched, on the same drive. Bring back puts it where it was, with the work of the task." items={view.history.filter(setAside)} row={(r) => <GoneRow key={r.id} r={r} />}
         action={<DropAll list={view.history.filter(setAside)} />} />
-      <Fold title="Removed" note="Bring back makes the folder again with exactly the commit it had." items={view.history.filter((r) => !setAside(r))} row={(r) => <GoneRow key={r.id} r={r} />} />
+      <Fold title="Removed" note="Bring back makes the folder again, with the work of the task as it was." items={view.history.filter((r) => !setAside(r))} row={(r) => <GoneRow key={r.id} r={r} />} />
     </div>
   )
 }

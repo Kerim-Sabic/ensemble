@@ -8,7 +8,7 @@ import { WorkCopies, type CopiesHost } from '../../src/main/copies'
 import { createWorktree, mergeWorktree } from '../../src/main/worktrees'
 import { recoverStep } from '../../src/main/set-aside'
 import { bringBack as putBack, decide, deleteTree, inspect, look, parseList, removeCopy, repositories, type Facts, type Journal, type Known, type RemoveHooks, type TaskNote } from '../../src/main/worktree-clean'
-import { cleanDays, lossWords, sizeWords, type RemovedCopy } from '../../src/shared/work-copies'
+import { copyName, heldWords, cleanDays, lossWords, sizeWords, type RemovedCopy } from '../../src/shared/work-copies'
 import type { TaskWorktree } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 import { install } from './cleanup81-loss'
@@ -434,6 +434,12 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         const l = { exists: true, uncommitted: ['idea.txt'], files: ['.env', 'a', 'b', 'c', 'd'], commits: 2, stamp: '' }
         same('Discard says what is only there, and that it is kept', lossWords(l), 'The folder and its branch go. Only here: 2 commits on no other branch; changes that are not committed: idea.txt; files that are not in git: .env, a, b, c and 1 more. All of it is kept for 30 days, in Settings, Work copies.')
         check('says when nothing is, and when it cannot be done', /^The folder and its branch go\. It can be brought back for 30 days, in Settings/.test(lossWords({ ...l, uncommitted: [], files: [], commits: 0 })) && /^Someone locked it\. It cannot/.test(lossWords({ ...l, blocked: 'Someone locked it.' })))
+        const MB = 1024 ** 2
+        const held = (items: [string, number][], more = 0) => ({ dir: '', bytes: 0, files: 0, items: items.map(([name, bytes]) => ({ name, bytes })), more })
+        same('what was kept names a person’s own files first, and packages in one word', [heldWords(held([['node_modules', 90 * MB], ['out', 9 * MB], ['intro.mp4', 8 * MB], ['.env', 20], ['web/node_modules', 10 * MB]])), heldWords(held([['node_modules', 5 * MB]])), heldWords(held([])), heldWords(held([['.env', 20]], 3))],
+          ['intro.mp4 (8 MB), .env, plus installed packages (node_modules, web/node_modules, 100 MB) and build output (out, 9 MB)', 'installed packages (node_modules, 5 MB)', 'a folder with a hidden note or mark on it', '.env and 3 more'])
+        check('and so does Discard', /not in git: \.env, notes, node_modules \(900 files\), out/.test(lossWords({ ...l, files: ['node_modules (900 files)', 'out', '.env', 'notes'] })))
+        same('a copy is called by its task', [{ title: 'Gift cards', branch: 'task/t1-x', path: 'C:\\a\\shop-wt-t1' }, { branch: 'task/t12-blog-index', path: '/a/shop-wt-t12' }, { branch: 'redesign', path: 'C:\\a\\shop-new' }].map(copyName), ['Gift cards', 'Blog index', 'shop-new'])
         same('sizes', [0, 5, 3 * 1024 ** 2, 1.5 * 1024 ** 3, 14 * 1024 ** 3].map(sizeWords), ['0 MB', 'under 1 MB', '3 MB', '1.5 GB', '14 GB'])
         const settings = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/Dialogs.tsx'), 'utf8')
         const words = /const COPIES_WORDS = '([^']+)'/.exec(settings)?.[1] || ''

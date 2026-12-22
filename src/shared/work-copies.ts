@@ -35,7 +35,7 @@ export interface HeldFiles {
   dir: string
   bytes: number
   files: number
-  /** The largest pieces, and how many more there are. */
+  /** The largest pieces, files with names of their own before what is installed or built, and how many more there are. */
   items: { name: string; bytes: number }[]
   more: number
   /** Changes when anything in it does. */
@@ -174,11 +174,31 @@ export function kindOf(name: string): string {
   return last === 'node_modules' ? 'installed packages' : /^(?:out|dist|build|\.next|\.nuxt|\.svelte-kit|\.turbo|\.vite|\.parcel-cache|\.cache|__pycache__)$/.test(last) ? 'build output' : ''
 }
 
-/** The largest pieces of what was set aside, by name. */
-export function heldWords(h: HeldFiles, max = 3): string {
-  const said = h.items.slice(0, max).map((x) => `${x.name}${kindOf(x.name) ? ` (${kindOf(x.name)}, ${sizeWords(x.bytes)})` : ` (${sizeWords(x.bytes)})`}`)
-  const more = h.more + Math.max(0, h.items.length - max)
-  return said.length ? said.join(', ') + (more ? ` and ${more} more` : '') : 'a folder with a hidden note or mark on it'
+/**
+ * What was set aside, in two parts: files by their own names, which a person may want to look at, and what usually is
+ * installed or built, in one word each with the names of its folders.
+ */
+export function heldParts(h: HeldFiles, max = 4): { own: string; rest: string } {
+  const own = h.items.filter((x) => !kindOf(x.name)).map((x) => (x.bytes >= 1024 ** 2 ? `${x.name} (${sizeWords(x.bytes)})` : x.name))
+  const rest = ['installed packages', 'build output'].flatMap((kind) => {
+    const of = h.items.filter((x) => kindOf(x.name) === kind)
+    return of.length ? [`${kind} (${few(of.map((x) => x.name), 2)}, ${sizeWords(of.reduce((n, x) => n + x.bytes, 0))})`] : []
+  }).join(' and ')
+  const more = h.more + Math.max(0, own.length - max)
+  if (!own.length) return { own: '', rest: rest ? rest + (more ? ` and ${more} more` : '') : 'a folder with a hidden note or mark on it' }
+  return { own: own.slice(0, max).join(', ') + (more ? ` and ${more} more` : ''), rest }
+}
+
+export function heldWords(h: HeldFiles, max?: number): string {
+  const { own, rest } = heldParts(h, max)
+  return own && rest ? `${own}, plus ${rest}` : own || rest
+}
+
+/** What a copy is called for a person: its task, or what its branch was named after. Its folder's name only when nothing else is known. */
+export function copyName(c: { title?: string; branch: string | null; path: string }): string {
+  if (c.title) return c.title
+  const said = /^task\/t\d+-(.+)$/.exec(c.branch || '')?.[1].replace(/-+/g, ' ')
+  return said ? said[0].toUpperCase() + said.slice(1) : c.path.split(/[\\/]/).filter(Boolean).pop() || c.path
 }
 
 /** Where the rest of a copy is, right after it went. Nothing when there was no rest. */
@@ -192,7 +212,8 @@ export function lossWords(l: Loss): string {
   const only = [
     l.commits ? `${l.commits === 1 ? '1 commit' : `${l.commits} commits`} on no other branch` : '',
     l.uncommitted.length ? `changes that are not committed: ${few(l.uncommitted)}` : '',
-    l.files.length ? `files that are not in git: ${few(l.files)}` : '',
+    // Files with names of their own first: what is installed or built must not hide them.
+    l.files.length ? `files that are not in git: ${few([...l.files].sort((a, b) => Number(!!kindOf(a.replace(/ \(\d+ files\)$/, ''))) - Number(!!kindOf(b.replace(/ \(\d+ files\)$/, '')))))}` : '',
   ].filter(Boolean)
   return `${l.exists ? 'The folder and its branch go.' : 'The branch goes; its folder is not there.'} ${only.length ? `Only here: ${only.join('; ')}. All of it is kept for ${HELD_DAYS} days` : `It can be brought back for ${HELD_DAYS} days`}, in Settings, Work copies.`
 }

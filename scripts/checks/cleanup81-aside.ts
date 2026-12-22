@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { WorkCopies, type CopiesHost } from '../../src/main/copies'
 import { folderKey, inspect, decide, repositories, type Known, type TaskNote } from '../../src/main/worktree-clean'
+import { WRITING } from '../../src/main/set-aside'
 import { createWorktree, mergeWorktree } from '../../src/main/worktrees'
 import { cleanDays, dayWords, heldWords, type RemovedCopy } from '../../src/shared/work-copies'
 import type { TaskWorktree } from '../../src/shared/types'
@@ -176,7 +177,7 @@ export async function roundTrips(c: Ctx): Promise<void> {
       const own = Object.keys(held).filter((k) => tracked.has(k)).sort()
       const wanted = [...(crlf ? ['src/app.js'] : []), ...(win ? ['art/logo.bin', 'notes.md'] : []), 'tools/run.txt', ...(how === 'discarded' ? ['src/app.js'] : [])].sort()
       same(`${how}: of the files git has, only those stay that git would not give back exactly (${wanted.length} of ${tracked.size})`, own, wanted)
-      check(`${how}: what is freed now and what later is said`, r.bytes > 1_000_000 && r.held!.bytes > 0 && r.held!.items.some((x) => x.name === 'node_modules') && /node_modules \(installed packages, /.test(heldWords(r.held!, 9)), JSON.stringify([r.bytes, r.held]))
+      check(`${how}: what is freed now and what later is said`, r.bytes > 1_000_000 && r.held!.bytes > 0 && r.held!.items.some((x) => x.name === 'node_modules') && /installed packages \(node_modules, /.test(heldWords(r.held!, 9)) && r.held!.items.some((x) => x.name === '.env'), JSON.stringify([r.bytes, r.held]))
       if (how !== 'cleaned up') sh(p, 'reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all')
       if (how !== 'cleaned up') sh(p, 'gc', '-q', '--prune=now')
       if (how === 'discarded') check('discarded: the branch went too', sh(p, 'branch', '--list', a.branch) === '')
@@ -609,7 +610,7 @@ export async function killed(c: Ctx): Promise<void> {
     type Kill = [act: 'clean' | 'back' | 'drop' | 'discard', step: string, after?: number]
     const kills: Kill[] = [
       ['clean', 'checked'], ['clean', 'moved'], ['clean', 'verified'], ['clean', 'noted'], ['clean', 'emptying'], ['clean', 'emptied'], ['clean', 'deleted'], ['clean', 'noted', 4], ['clean', 'moved', 60],
-      ['back', 'added'], ['back', 'cleared'], ['back', 'returned'], ['back', 'filled'], ['back', 'added', 6], ['discard', 'noted'], ['discard', 'emptied'], ['drop', 'dropping'], ['drop', 'dropping', 5],
+      ['back', 'added'], ['back', 'cleared'], ['back', 'returned'], ['back', 'written'], ['back', 'placing'], ['back', 'placing', 3], ['back', 'filled'], ['back', 'added', 6], ['discard', 'noted'], ['discard', 'emptied'], ['drop', 'dropping'], ['drop', 'dropping', 5],
     ]
     let done = 0
     let next = 0
@@ -767,8 +768,23 @@ export async function fullDisk(c: Ctx): Promise<void> {
       w = app('after-app', p, () => [note(a)])
       await w.recover()
       check('nor is anything lost when the room runs out while it comes back', !mid.ok && !fs.existsSync(path.join(a.at, '.git')) && fs.existsSync(path.join(r.held!.dir, '.env')), JSON.stringify(mid))
-      const back = await w.back(r.id)
-      same('and with room again every file is back', back.ok ? differences(was, picture(a.at, files, noted)) : [back], [])
+      // The worst: it ends in the middle of a file. That one is cut short where git writes it, never where it belongs.
+      const cut: string[] = []
+      w.between = (s) => {
+        if (s !== 'written') return
+        const half = path.join(a.at, WRITING, 'art/big.bin')
+        fs.truncateSync(half, 1000)
+        for (const f of files) if (fs.existsSync(path.join(a.at, f)) && differences({ [f]: was[f] }, { [f]: picture(a.at, files, [])[f] }).length) cut.push(f)
+        throw new Error('the power is cut')
+      }
+      const cutOff = await w.back(r.id)
+      const early = fs.existsSync(path.join(a.at, 'art/big.bin'))
+      w.between = undefined
+      await w.dispose()
+      w = app('after-app', p, () => [note(a)])
+      await w.recover()
+      check('a file cut short while git writes it is never seen in its place', !cutOff.ok && !early && !cut.length, JSON.stringify([cutOff, early, cut]))
+      same('and the next start brings every file back whole, with nothing left over', [w.view().history[0]?.backPath, differences(was, picture(a.at, files, noted)), fs.existsSync(path.join(a.at, WRITING))], [a.at, [], false])
       await w.dispose()
     }
 
