@@ -651,3 +651,155 @@ export async function killed(c: Ctx): Promise<void> {
     clear()
   }
 }
+
+/** No room on the drive, pretended: every write fails from a chosen moment on, in the app and for git. Nothing real is filled. */
+function fullFrom(p: string): { now(): void; over(): void } {
+  const sync = { openSync: fs.openSync, writeSync: fs.writeSync, writeFileSync: fs.writeFileSync, mkdirSync: fs.mkdirSync, copyFileSync: fs.copyFileSync }
+  const later = { writeFile: fs.promises.writeFile, mkdir: fs.promises.mkdir, copyFile: fs.promises.copyFile }
+  const no = (): never => {
+    throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+  }
+  // Git cannot write a mark while something else has the name of its folder.
+  const marks = path.join(p, '.git', 'refs', 'ensemble')
+  return {
+    now: () => {
+      if (!fs.existsSync(marks)) sync.writeFileSync(marks, '')
+      Object.assign(fs, { writeSync: no, writeFileSync: no, mkdirSync: no, copyFileSync: no })
+      Object.assign(fs.promises, { writeFile: async () => no(), mkdir: async () => no(), copyFile: async () => no() })
+    },
+    over: () => {
+      Object.assign(fs, sync)
+      Object.assign(fs.promises, later)
+      if (fs.existsSync(marks) && fs.statSync(marks).isFile()) fs.unlinkSync(marks)
+    },
+  }
+}
+
+/** No room, and more than one drive: it refuses and leaves everything in place; what is set aside never changes drives. */
+export async function fullDisk(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const { root, copy, note, app, clear } = yard('ensemble-full81-')
+  const held = (at: string): string[] => (fs.existsSync(path.join(path.dirname(at), HOLD)) ? fs.readdirSync(path.join(path.dirname(at), HOLD)).filter((x) => /^[0-9a-f]{10}/.test(x)) : [])
+  try {
+    // ───── before the copy counts as removed: it is back where it was, whole ─────
+    for (const when of ['checked', 'moved', 'verified'] as const) {
+      for (const how of ['clean', 'merge', 'discard'] as const) {
+        const p = project(path.join(root, `${how}-${when}`), 'shop')
+        const a = await copy(p)
+        const noted = furnish(a.at, root)
+        // What a merge leaves behind has no changes of its own; the others keep the marks a person set.
+        const files = new Set(sh(a.at, 'ls-files', '-z').split('\0').filter(Boolean))
+        if (how === 'merge') a.wt = { ...a.wt, state: 'merged', mergeSha: (await mergeWorktree(a.wt, 'Merge') as { sha?: string }).sha } as TaskWorktree
+        const was = picture(a.at, files, noted)
+        const w = app(`${how}-${when}-app`, p, () => [note(a, how === 'merge' ? 'done' : 'failed')])
+        const disk = fullFrom(p)
+        const stamp = how === 'discard' ? (await w.loss(a.wt)).stamp : ''
+        w.between = (s) => {
+          if (s === when) disk.now()
+        }
+        let said: unknown
+        try {
+          said = how === 'clean' ? await w.clean('button') : how === 'merge' ? await w.settle(a.wt) : await w.discard(a.wt, stamp)
+        } finally {
+          disk.over()
+          w.between = undefined
+        }
+        await w.dispose()
+        // The next start tidies what could not even be written down.
+        const w2 = app(`${how}-${when}-app`, p, () => [note(a, how === 'merge' ? 'done' : 'failed')])
+        await w2.recover()
+        const lost = fs.existsSync(a.at) ? differences(was, picture(a.at, files, noted)) : ['the folder']
+        const ok = how === 'clean' ? (said as { removed: number }).removed === 0 : !(said as { ok: boolean }).ok
+        check(`no room on the drive from "${when}" on: ${how} refuses and everything is where it was`, ok && !lost.length && !held(a.at).length && !w2.view().history.some((r) => !r.backAt) && sh(p, 'rev-parse', a.branch) === a.sha && sh(p, 'worktree', 'list').includes(path.basename(a.at)), JSON.stringify([said, lost.slice(0, 5), held(a.at), w2.view().history]))
+        await w2.dispose()
+      }
+    }
+
+    // ───── after that it only frees space, and Bring back waits for room ─────
+    {
+      const p = project(path.join(root, 'after'), 'shop')
+      const a = await copy(p)
+      const noted = furnish(a.at, root)
+      const files = new Set(sh(a.at, 'ls-files', '-z').split('\0').filter(Boolean))
+      const was = picture(a.at, files, noted)
+      let w = app('after-app', p, () => [note(a)])
+      const disk = fullFrom(p)
+      w.between = (s) => {
+        if (s === 'noted') disk.now()
+      }
+      const said = await w.clean('button').finally(disk.over)
+      await w.dispose()
+      w = app('after-app', p, () => [note(a)])
+      await w.recover()
+      const r = w.view().history[0]
+      check('no room after it was written down: the copy counts as removed and its files are set aside', !fs.existsSync(a.at) && !!r?.held && fs.existsSync(path.join(r.held.dir, '.env')), JSON.stringify([said, r]))
+      const [one, two] = [fs.statfsSync, fs.promises.statfs]
+      const small = { type: 0, bsize: 4096, blocks: 1e9, bfree: 1000, bavail: 1000, files: 0, ffree: 0 }
+      Object.assign(fs, { statfsSync: () => small })
+      Object.assign(fs.promises, { statfs: async () => small })
+      let no
+      try {
+        no = await w.back(r.id)
+      } finally {
+        Object.assign(fs, { statfsSync: one })
+        Object.assign(fs.promises, { statfs: two })
+      }
+      check('Bring back refuses while there is no room, and what is set aside stays', !no.ok && /GB is free/.test(no.error) && !fs.existsSync(a.at) && fs.existsSync(path.join(r.held!.dir, '.env')), JSON.stringify(no))
+      // Room when it is asked, none any more when it starts to write.
+      w.between = (s) => {
+        if (s === 'added') disk.now()
+      }
+      const mid = await w.back(r.id).finally(disk.over)
+      w.between = undefined
+      await w.dispose()
+      w = app('after-app', p, () => [note(a)])
+      await w.recover()
+      check('nor is anything lost when the room runs out while it comes back', !mid.ok && !fs.existsSync(path.join(a.at, '.git')) && fs.existsSync(path.join(r.held!.dir, '.env')), JSON.stringify(mid))
+      const back = await w.back(r.id)
+      same('and with room again every file is back', back.ok ? differences(was, picture(a.at, files, noted)) : [back], [])
+      await w.dispose()
+    }
+
+    // ───── two drives: what is set aside stays on the drive of its copy ─────
+    // A real second drive when the run is given one (a folder of its own there); otherwise the drives' numbers are pretended.
+    {
+      const other = process.env.ENSEMBLE_CHECK_OTHER_DRIVE
+      const far = other ? fs.realpathSync.native(fs.mkdtempSync(path.join(other, 'full81-far-'))) : path.join(root, 'far')
+      fs.mkdirSync(far, { recursive: true })
+      const real = fs.promises.stat
+      if (!other) Object.assign(fs.promises, { stat: async (at: string, o: never) => {
+        const st = await real(at, o) as unknown as { dev: bigint | number }
+        if (folderKey(String(at)).startsWith(folderKey(far))) st.dev = typeof st.dev === 'bigint' ? st.dev + 1n : st.dev + 1
+        return st
+      } })
+      try {
+        const p = project(path.join(root, 'near'), 'shop')
+        const a = await copy(p)
+        const at = path.join(far, 'shop-wt-far')
+        sh(p, 'worktree', 'move', a.at, at)
+        const b: Made = { ...a, at, wt: { ...a.wt, path: at, createdAt: Date.now() } }
+        const noted = furnish(at, other ? far : root)
+        const files = new Set(sh(at, 'ls-files', '-z').split('\0').filter(Boolean))
+        const was = picture(at, files, noted)
+        const w = app('near-app', p, () => [note(b)])
+        const said = await w.clean('button')
+        const r = w.view().history[0]
+        check(`${other ? 'two real drives' : 'two drives'}: a copy on the other drive than its project is set aside on its own drive`, said.removed === 1 && !!r?.held && folderKey(r.held.dir).startsWith(folderKey(path.join(far, HOLD))) && !fs.existsSync(path.join(root, HOLD)) && !fs.existsSync(path.join(root, 'near', HOLD)), JSON.stringify([said, r?.held?.dir]))
+        const back = r ? await w.back(r.id) : { ok: false as const, error: 'not removed' }
+        same('and comes back there, every file', back.ok ? differences(was, picture(at, files, noted)) : [back], [])
+        // The only place left for it is on another drive: it is not copied there.
+        fs.rmSync(path.join(far, HOLD), { recursive: true, force: true })
+        put(far, HOLD, 'a file somebody has by that name')
+        b.wt = { ...b.wt, createdAt: Date.now() }
+        const no = await w.clean('button')
+        check('with room only on another drive it stays, and it is said why', no.removed === 0 && /same drive to set its files aside in/.test(no.skipped[0]?.why || '') && !differences(was, picture(at, files, noted)).length, JSON.stringify(no))
+        await w.dispose()
+      } finally {
+        Object.assign(fs.promises, { stat: real })
+        if (other) fs.rmSync(far, { recursive: true, force: true, maxRetries: 5 })
+      }
+    }
+  } finally {
+    clear()
+  }
+}
