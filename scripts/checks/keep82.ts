@@ -387,7 +387,7 @@ async function limits(c: Ctx): Promise<void> {
     const before = steered.length
     hub.respondPermission(waiting()!.requestId, 'allow')
     await c.until('the task to end', over(x.task), 20_000)
-    check('a task past its limit when the person answers is told to report, not stopped unwarned', x.task().status === 'failed' && !x.task().stopped && /Deployed\. The new pricing page is live/.test(x.task().result || '') && x.task().nearLimit?.past === true && steered.slice(before).some((m) => /past its limit: it ran for 12\d minutes/.test(m.text)) && ran(x.s.items, 'npm run deploy'), `${x.task().status} ${x.task().stopped || ''} ${x.task().result?.slice(0, 200)}`)
+    check('a task past its limit when the person answers is told to report, not stopped unwarned', x.task().status === 'failed' && !x.task().stopped && /^Got your message while I was working/.test(x.task().result || '') && x.task().nearLimit?.past === true && steered.slice(before).some((m) => /past its limit: it ran for 12\d minutes/.test(m.text)) && ran(x.s.items, 'npm run deploy'), `${x.task().status} ${x.task().stopped || ''} ${x.task().result?.slice(0, 200)}`)
   }
 
   // Past its limit while a helper of its own is at work: the helper's steps cannot be told anything, and must not go on without end.
