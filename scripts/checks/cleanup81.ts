@@ -23,6 +23,8 @@ const put = (dir: string, rel: string, text: string): void => {
   fs.writeFileSync(path.join(dir, rel), text)
 }
 const link = (target: string, at: string): void => fs.symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir')
+/** Only the link: a junction is removed as a folder, a link elsewhere as a file. */
+const unlink = (at: string): void => (process.platform === 'win32' ? fs.rmdirSync(at) : fs.unlinkSync(at))
 
 function project(root: string, name: string): string {
   const dir = path.join(root, name)
@@ -300,7 +302,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         link(shared, lone)
         const refused = await deleteTree(lone).then(() => '', (e: Error) => e.message)
         check('asked to delete a link as if it were a folder, it refuses', /not a folder/.test(refused) && files(shared).length === 1)
-        fs.rmdirSync(lone)
+        unlink(lone)
         // The copy's own folder replaced by a link to the project.
         const b = await copy()
         const real = path.join(root, 'moved-away')
@@ -308,7 +310,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         link(shop, b.at)
         const s2 = await see(b.at)
         check('a copy whose folder became a link to the project is not touched', s2.verdict !== 'safe' && !(await remove(b.at)).ok && fs.existsSync(path.join(shop, 'src/app.js')), s2.code)
-        fs.rmdirSync(b.at)
+        unlink(b.at)
       }
 
       // ───── races: something changes after the check ─────

@@ -1,5 +1,6 @@
 // 8.3 "fast": which messages go light, and the program that is started while the person types.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { Checks, Ctx } from './ctx'
 import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, LONG_TALK, simpleKind, THINK_NOTE, type SimpleKind } from '../../src/shared/simple'
@@ -7,7 +8,7 @@ import { conversational } from '../../src/shared/conversation'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
 import { IDLE } from '../../src/main/session'
 import { signedInAs } from '../../src/main/startup'
-import { SPARE } from '../../src/main/spare'
+import { roomFor, SPARE } from '../../src/main/spare'
 import type { RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 
 const SIMPLE: [string, SimpleKind][] = [
@@ -61,6 +62,8 @@ type Seen = { o: RuntimeOptions; sent: TurnInput[]; prepared: number; disposed: 
 async function team(c: Ctx, name: string) {
   const { hub: h } = await c.freshHub(name)
   h.contextInDemo = true
+  // Whatever this computer has free just now; how that is read is checked on its own.
+  h['spare'].freeMemory = () => 8 * 2 ** 30
   h.updateSettings({ smartTitles: false, worktrees: false, smartModels: false })
   const seen: Seen[] = []
   const real = h.buildRuntime.bind(h)
@@ -254,6 +257,7 @@ async function checkPrepared(c: Ctx): Promise<void> {
   const { h, claude } = t
   const used = () => t.seen.filter((s) => s.sent.length)
   try {
+    c.check('The memory there is can be read', roomFor() >= 0 && (process.platform !== 'darwin' || roomFor() === 0 || roomFor() === os.totalmem()), String(roomFor()))
     const a = t.chatIn('warm-a', 'A')
     c.check('Typing starts the program', h.prepare(a.id, claude.id, 'Add a unit test for the date parser'))
     const warm = t.last()
