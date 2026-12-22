@@ -1,5 +1,5 @@
 import type { Ctx } from './ctx'
-import { plain } from '../../src/renderer/src/components/auto/plain'
+import { lately, plain } from '../../src/renderer/src/components/auto/plain'
 import { friendlyError } from '../../src/renderer/src/lib/friendlyError'
 
 // Previews that read as words, and errors that read as sentences. The cards that use them are in the window.
@@ -11,6 +11,13 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('readable: list marks and bold go', plain('Done.\n- Created **src/pages/Pricing.tsx** with the `three` tiers\n- Registered the route'), 'Done. · Created src/pages/Pricing.tsx with the three tiers · Registered the route')
   c.same('readable: a link keeps its words', plain('See [the brief](https://x.test/a) now'), 'See the brief now')
   c.same('readable: a heading and a quote lose their marks', plain('## Result\n> fine'), 'Result fine')
+
+  // The end of a long message starts wherever the cut fell.
+  c.same('readable: the last words of a long message start at a sentence', lately('ew layout is in. The tests pass. Nothing is left open.', true), 'The tests pass. Nothing is left open.')
+  c.same('readable: or at the next point of a list', lately('he new layout\n- src/api/checkout.ts creates the session\n- a picture was saved', true), 'src/api/checkout.ts creates the session · a picture was saved')
+  c.same('readable: or at the next word, with a mark that something came before', lately('ayout and the session and the picture and the tests', true), '…and the session and the picture and the tests')
+  c.same('readable: code is left out of the last words, also when the text starts inside it', [lately('It is in.\n```ts\nexport const a = 1\n```\nThe tests pass.', false), lately('nst a = 1\n```\nIt is in. The tests pass.', true)], ['It is in. The tests pass.', 'It is in. The tests pass.'])
+  c.same('readable: a whole message keeps its first sentence', lately('It is in. The tests pass.', false), 'It is in. The tests pass.')
 
   const vault = friendlyError('Projects/Storefront.md does not exist yet. Use mode "create", and search first in case the note lives under another name.')
   c.check('errors: the vault\'s agent-facing refusal becomes a sentence, and the raw text is kept', /not in the vault yet/.test(vault.text) && !/mode "create"/.test(vault.text) && /Use mode "create"/.test(vault.details || ''), JSON.stringify(vault))

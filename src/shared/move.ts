@@ -1,5 +1,6 @@
 // "Move to another chat": what a message sent to the wrong chat set off, when moving it is offered, which chats it
 // may have been meant for, and what the person is told. Pure, for scripts/checks/away85.ts.
+import { plainFile } from './tools'
 import type { Attachment, Chat, Item, MovedMessage, Task } from './types'
 
 type UserItem = Extract<Item, { kind: 'user' }>
@@ -77,7 +78,7 @@ export function canMove(item: Item, list: Item[], busy: boolean, now: number): i
 }
 
 /** A file as itself: every approval that was given for the message it came with stays behind. */
-export const plainFiles = (files: Attachment[] | undefined): Attachment[] => (files || []).map((a) => ({ path: a.path, name: a.name, kind: a.kind }))
+export const plainFiles = (files: Attachment[] | undefined): Attachment[] => (files || []).map(plainFile)
 
 const words = (s: string): string[] => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3)
 const EVERY = new Set('this that with from have what when where which there their then them they your yours will would could should about into over some more make made please also just like want need work working chat page file files code'.split(' '))

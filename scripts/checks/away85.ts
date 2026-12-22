@@ -384,6 +384,7 @@ function words(c: Ctx): void {
   c.same('away85: how long it was', [awayFor(35 * MIN), awayFor(462 * MIN), awayFor(120 * MIN), awayFor(24 * H), awayFor(51 * H), awayFor(10)], ['35 min', '7 h 42 min', '2 h', '1 day', '2 days 3 h', '1 min'])
   c.same('away85: a report is opened past its first line for the app', opening('Outcome: done\n\nThe checkout works.\n\n- Card declined is handled'), { text: 'The checkout works. Card declined is handled', cut: false })
   c.same('away85: headings, code and tables are not mistaken for words', opening('## Summary\n\n```ts\nconst a = 1\n```\n\n| a | b |\n|---|---|\n\nDone and checked.'), { text: 'Done and checked.', cut: false })
+  c.same('away85: a bold line is a heading too, and points without a full stop are kept apart', opening('It is in.\n\n**What changed**\n- The page has three tiers\n- The session is created'), { text: 'It is in. The page has three tiers · The session is created', cut: false })
   const long = opening(`${'This sentence says one thing. '.repeat(30)}`, 200)
   c.check('away85: a long answer is cut where a sentence ends, and says so', long.cut && long.text.endsWith('.') && long.text.length <= 200)
   c.check('away85: a wall of text without a full stop is cut at a word', opening('word '.repeat(200), 100).text.endsWith('word…'))

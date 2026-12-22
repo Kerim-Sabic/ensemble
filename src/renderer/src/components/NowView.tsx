@@ -659,7 +659,7 @@ export function NowView() {
     <div className="page-ground h-full overflow-y-auto bg-surface-2">
       <div className="mx-auto w-full max-w-[1240px] px-4 pt-6 pb-10 sm:px-6">
         <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-          <div className="min-w-[240px] flex-1">
+          <div className="min-w-[340px] flex-1">
             <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">
               {tab === 'usage' ? 'What the team has used' : working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'}
             </h1>

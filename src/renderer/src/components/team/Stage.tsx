@@ -6,7 +6,6 @@ import { Check, ChevronDown, ChevronRight, CornerDownRight } from 'lucide-react'
 import type { Account, Task } from '@shared/types'
 import type { BeatKind } from '@/lib/teamflow'
 import { ACCENT, accentVars, cn, duration } from '@/lib/util'
-import { plain } from '../auto/plain'
 import { OrbStack } from '../Orb'
 import { LABEL, RANK, isFinished, type Status } from './model'
 import { castOf, lengthOf, pathOf, placeOf, planStage, settleIn, wayBetween, type Box, type CardBox, type PanelBox, type Plan, type Size } from './place'
@@ -43,12 +42,6 @@ function Now({ fact, className }: { fact: Fact; className?: string }) {
       {fact.now}
     </span>
   )
-}
-
-/** The last sentence or two an agent wrote. */
-const lately = (text: string): string => {
-  const parts = plain(text).split(/(?<=[.!?])\s+/)
-  return parts.slice(text.length >= 420 && parts.length > 2 ? 1 : 0).slice(-3).join(' ')
 }
 
 function ReviewButton({ name, onClick, className }: { name: string; onClick(): void; className?: string }) {
@@ -90,7 +83,7 @@ const hit = (p: NodeProps, by?: string, lead = false): ReactNode => (
 
 const Lead = memo(function Lead(p: NodeProps & { box: Box; size: Size; latest: string }) {
   const { account, fact, box, size } = p
-  const said = lately(useSaid(p.chatId, account.id, size !== 'group'))
+  const said = useSaid(p.chatId, account.id, size !== 'group')
   const ball = size === 'group' ? 56 : 72
   return (
     <div className="ts-node" style={at(box)} data-stage-box={account.id}>
@@ -120,7 +113,7 @@ const AgentCard = memo(function AgentCard(p: NodeProps & { box: CardBox; size: S
   const { account, fact, box, size } = p
   const kid = box.kind === 'kid'
   const large = size === 'large' && !kid
-  const said = lately(useSaid(p.chatId, account.id, large))
+  const said = useSaid(p.chatId, account.id, large)
   const calm = !BUSY(fact.status) && fact.status !== 'problem'
   const time = fact.status === 'needs' ? <ReviewButton name={account.name} onClick={() => p.onOpen(account.id)} className="-my-1 !h-6" /> : fact.since > 0 ? <Since at={fact.since} className="text-[11.5px] text-ink-3" /> : fact.status === 'done' ? <Check aria-hidden className="size-3.5 shrink-0 text-ok" strokeWidth={2.6} /> : fact.status === 'queued' || fact.status === 'problem' ? <StatusMark status={fact.status} /> : null
   return (

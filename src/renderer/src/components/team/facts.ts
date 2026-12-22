@@ -8,7 +8,7 @@ import { supplyNow } from '@shared/failover'
 import { agentKey, isBusy, useStore } from '@/store'
 import { useLazyStore } from '@/lib/lazy'
 import { friendlyError } from '@/lib/friendlyError'
-import { plain } from '../auto/plain'
+import { lately, plain } from '../auto/plain'
 import { effortLabel, prettyModel } from '@/lib/util'
 import { nameList, statusOf, waitsFor, type Status } from './model'
 
@@ -136,7 +136,7 @@ export function useSaid(chatId: string, id: string, on: boolean): string {
     for (let i = items.length - 1, n = 0; i >= 0 && n < 40; i--, n++) {
       const it = items[i]
       if (it.kind === 'user' || (it.kind === 'peer' && it.tag === 'task')) return ''
-      if (it.kind === 'assistant' && it.text.trim()) return it.text.slice(-420)
+      if (it.kind === 'assistant' && it.text.trim()) return lately(it.text.slice(-420), it.text.length > 420)
     }
     return ''
   }, `${chatId}|${id}|${on}`)

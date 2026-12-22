@@ -658,11 +658,12 @@ export function opening(text: string, max = 280): { text: string; cut: boolean }
   const paras = body
     .split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.)\s)|\n(?=\s*#{1,6}\s)/)
     .map((p) => p.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').trim())
-    // A heading alone is a label for text that is not there.
-    .filter((p) => p && !/^#{1,6}\s[^\n]*$/.test(p))
+    // A heading alone is a label for text that is not there. So is a line that is all bold.
+    .filter((p) => p && !/^#{1,6}\s[^\n]*$/.test(p) && !/^(\*\*|__)[^\n*_]+\1:?$/.test(p))
   let out = ''
   for (const [n, p] of paras.entries()) {
-    const next = out ? `${out} ${p}` : p
+    // Points without a full stop of their own get a dot between them.
+    const next = out ? `${out}${/[.!?:…]$/.test(out) ? ' ' : ' · '}${p}` : p
     if (next.length > max && out) return { text: out, cut: true }
     if (next.length > max) {
       const head = next.slice(0, max)

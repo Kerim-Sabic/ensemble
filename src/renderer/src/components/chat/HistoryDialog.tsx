@@ -53,7 +53,7 @@ function HistoryBody({ chatId }: { chatId: string }) {
             <div className="min-h-0 overflow-y-auto border-r border-line bg-surface-2 p-2" aria-label="Changes">
               {rows.map(row => (
                 <button key={row.turn.id} disabled={applying} aria-pressed={row === chosen} onClick={() => select(row.turn.id)}
-                  className={cn('block w-full rounded-[10px] px-3 py-3 text-left', row === chosen ? 'bg-active shadow-[inset_3px_0_var(--link)]' : 'hover:bg-hover')}>
+                  className={cn('block w-full rounded-[10px] px-3 py-3 text-left', row === chosen ? 'bg-active' : 'hover:bg-hover')}>
                   <span className="flex items-center gap-1.5 text-[11.5px] text-ink-3">
                     <Orb account={members[row.accountId]} size={13}/><span className="min-w-0 flex-1 truncate">{row.agent}</span>{date.format(row.turn.ts)}
                   </span>
