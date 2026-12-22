@@ -97,6 +97,7 @@ const checkFast: Checks = async (c) => {
   await checkTurns(c)
   await checkPrepared(c)
   await checkNewChat(c)
+  await checkStartup(c)
   await checkRuntime(c)
 }
 
@@ -422,6 +423,68 @@ async function checkNewChat(c: Ctx): Promise<void> {
     c.check('A command starts nothing', !type(a, '/goal all tests pass'))
   } finally {
     h.spare.drop()
+    await h.dispose()
+  }
+}
+
+/** A folder that runs something as a program starts is not started in until the person has sent there. */
+async function checkStartup(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83-startup')
+  const { h, claude } = t
+  try {
+    h.updateSettings({ leadId: claude.id })
+    const put = (root: string, file: string, text: string): void => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.writeFileSync(path.join(root, file), text)
+    }
+    const folder = (name: string, file?: string, text = '{"hooks":{"SessionStart":[]}}'): string => {
+      const root = path.join(c.work, `fast83-code-${name}`)
+      fs.mkdirSync(root, { recursive: true })
+      if (file) put(root, file, text)
+      return root
+    }
+    const chatAt = (cwd: string, lead = claude.id): ReturnType<typeof t.chatIn> => {
+      const chat = h.createChat({ cwd, title: 'Code' })
+      chat.leadId = lead
+      return chat
+    }
+    const WORK = 'Add a unit test for the date parser'
+    /** True when typing, in a chat or on the new-chat screen, started anything. */
+    const starts = (cwd: string, who = claude.id): boolean => {
+      const before = t.seen.length
+      const chat = chatAt(cwd, who)
+      const existing = h.prepare(chat.id, who, WORK)
+      const draft = who === claude.id && h.prepareNew({ cwd }, who, WORK)
+      h.coolWaiting()
+      return existing || draft || t.seen.length !== before
+    }
+
+    c.check('A plain folder starts early', starts(folder('plain')))
+    c.check('Project settings: typing starts nothing', !starts(folder('settings', '.claude/settings.json')))
+    c.check('Local settings: typing starts nothing', !starts(folder('local', '.claude/settings.local.json')))
+    c.check('An MCP file: typing starts nothing', !starts(folder('mcp', '.mcp.json', '{"mcpServers":{}}')))
+    const parent = folder('parent', '.mcp.json', '{"mcpServers":{}}')
+    const inside = path.join(parent, 'packages', 'app')
+    fs.mkdirSync(inside, { recursive: true })
+    c.check('A file in a parent below the home folder counts', !starts(inside))
+
+    const mine = folder('mine', '.claude/settings.json')
+    const chat = chatAt(mine)
+    h.send({ chatId: chat.id, to: claude.id, text: WORK })
+    t.reply(chat)
+    c.check('After the person has sent there, it starts early again', starts(mine))
+    const other = h.accounts.accounts.find((a) => a.provider === 'claude' && a.id !== claude.id && a.enabled && !a.spawned)!
+    c.check('But not for another account', !starts(mine, other.id))
+    put(mine, '.claude/settings.json', '{"hooks":{"SessionStart":[1]}}')
+    c.check('Nor once the file has changed', !starts(mine))
+    put(mine, '.claude/settings.json', '{"hooks":{"SessionStart":[]}}')
+    c.check('The same content again is the same file', starts(mine))
+    put(mine, '.mcp.json', '{"mcpServers":{}}')
+    c.check('A file added since stops it too', !starts(mine))
+    fs.rmSync(path.join(mine, '.mcp.json'))
+    fs.rmSync(path.join(mine, '.claude'), { recursive: true })
+    c.check('With the files gone the folder is plain', starts(mine))
+  } finally {
     await h.dispose()
   }
 }

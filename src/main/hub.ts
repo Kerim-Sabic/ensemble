@@ -82,6 +82,7 @@ import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from 
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
+import { StartupSeen } from './startup'
 import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
@@ -735,6 +736,7 @@ export class Hub implements SessionHost {
       for (const a of c.agents || []) this.accounts.register(a)
     }
     this.folders = readJson<Folder[]>(this.file('folders.json'), []).sort((a, b) => a.order - b.order)
+    this.startup = new StartupSeen(this.file('startup-seen.json'))
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
       demo: host.demo,
@@ -3242,6 +3244,9 @@ ${task.brief}`.slice(0, 3000)
     }
   }
 
+  /** Which folders' start-up files the person has already sent a message with (src/main/startup.ts). */
+  private startup!: StartupSeen
+
   /** The program waiting for a chat that does not exist yet (src/main/spare.ts). */
   readonly spare = new SpareSlot<{ chat: Chat; session: AgentSession; stamp: string }>((held) => held.session.dispose())
   /** Ids of chats drafted for the spare: nothing about them reaches the window until one is made. */
@@ -3344,6 +3349,8 @@ ${task.brief}`.slice(0, 3000)
     if (!this.accounts.isReady(account.id) || this.accounts.limitedUntil(account.id)) return false
     if (chat.watchId || chat.shared || chat.imported || chat.recovery || chat.goal || chat.sessions[account.id]?.fork ||
       this.guard.gateFor(chat.id, account.id) || !exists(chat.cwd)) return false
+    // Starting it runs the folder's own hooks and MCP servers: not before a message, unless sent once already.
+    if (!this.startup.early(account.id, chat.cwd)) return false
     // An effort the model does not have is said in the chat when the program is built: not while someone types.
     return !account.effort || effortAvailable(selectedModel(this.choices(account), account.model), account.effort)
   }
@@ -3503,6 +3510,8 @@ ${task.brief}`.slice(0, 3000)
     if (goalLead && goalLead.id !== account.id && this.accounts.statuses.get(goalLead.id)?.state !== 'signed-out') return this.send({ ...req, to: goalLead.id, text, mode, goal: goalIn })
 
     const session = this.session(chat, account)
+    // From here the folder's start-up files run for a message of the person's.
+    if (account.provider === 'claude' && !goalIn && !loopIn && !chat.watchId) this.startup.sent(account.id, chat.cwd)
     // A program started before this chat existed was built for its lead in Auto. Anything else: not used.
     if (this.adopted === chat.id) {
       this.adopted = null
