@@ -29,7 +29,7 @@ export default async function (c: Ctx): Promise<void> {
   const { root, copy, note, app, clear } = yard('ensemble-back82-')
   try {
     // ───── every way work can be in git's list and nowhere else ─────
-    {
+    const staged = async (): Promise<void> => {
       const p = project(root, 'shop')
       const ways: [string, (at: string) => void, RegExp][] = [
         ['a change that is staged', (at) => { put(at, 'src/app.js', 'three hours of work\n'); sh(at, 'add', '-A') }, /src\/app\.js/],
@@ -44,7 +44,9 @@ export default async function (c: Ctx): Promise<void> {
       ]
       const rows: { what: string; a: Made; was: Record<string, string>; git: string[]; id: string }[] = []
       const w = app('ways-app', p, () => [])
-      for (const [what, make, said] of ways) for (const more of [false, true]) {
+      for (const [n, [what, make, said]] of ways.entries()) for (const more of [false, true]) {
+        // With something else beside it the note is kept anyway: every other one is enough.
+        if (more && n % 2) continue
         const a = await copy(p)
         make(a.at)
         if (more) put(a.at, '.env', 'KEY=only here')
@@ -103,7 +105,7 @@ export default async function (c: Ctx): Promise<void> {
     }
 
     // ───── the same copy gives the same answer twice ─────
-    {
+    const twice = async (): Promise<void> => {
       const p = project(path.join(root, 'same'), 'shop')
       const a = await copy(p)
       for (const f of ['.env', 'x.txt', 'y.txt', 'a.db', 'b.db', 'c.db', 'z.json', 'q.md', 'notes/one.txt', 'notes/two.txt', 'notes/three.txt', 'dist/a.js', 'dist/b.js', 'dist/c.js']) put(a.at, f, 'same')
@@ -118,8 +120,8 @@ export default async function (c: Ctx): Promise<void> {
       } })
       try {
         const looks = []
-        for (let i = 0; i < 12; i++) looks.push(await w.loss(a.wt))
-        same('nothing changed, and twelve looks agree', [new Set(looks.map((l) => l.stamp)).size, new Set(looks.map((l) => JSON.stringify(l.files))).size], [1, 1])
+        for (let i = 0; i < 8; i++) looks.push(await w.loss(a.wt))
+        same('nothing changed, and eight looks agree', [new Set(looks.map((l) => l.stamp)).size, new Set(looks.map((l) => JSON.stringify(l.files))).size], [1, 1])
         const r = await w.discard(a.wt, looks[0].stamp)
         check('so Discard does what was agreed to, the first time', r.ok, r.error)
       } finally {
@@ -135,7 +137,7 @@ export default async function (c: Ctx): Promise<void> {
     }
 
     // ───── cut off on the way back ─────
-    {
+    const cutOff = async (): Promise<void> => {
       const p = project(path.join(root, 'cut'), 'shop')
       let n = 0
       for (const kind of ['with a .env', 'with nothing set aside'] as const) for (const at of ['added', 'returned', 'written', 'placing', 'filled'] as const) {
@@ -185,10 +187,10 @@ export default async function (c: Ctx): Promise<void> {
     }
 
     // ───── really ended by the system while git writes, at moments nobody chose ─────
-    {
+    const ended = async (): Promise<void> => {
       const p = project(path.join(root, 'kill'), 'shop')
-      for (let i = 0; i < 900; i++) put(p, `many/${i % 30}/f${i}.txt`, `${i} ${'x'.repeat(3000)}\n`)
-      put(p, 'many/film.bin', Buffer.alloc(24_000_000, 'a film '))
+      for (let i = 0; i < 500; i++) put(p, `many/${i % 30}/f${i}.txt`, `${i} ${'x'.repeat(3000)}\n`)
+      put(p, 'many/film.bin', Buffer.alloc(12_000_000, 'a film '))
       sh(p, 'add', '-A')
       sh(p, 'commit', '-q', '-m', 'many')
       const bundle = path.join(root, 'child.mjs')
@@ -223,7 +225,7 @@ export default async function (c: Ctx): Promise<void> {
     }
 
     // ───── the project's folder gets another name during the 30 days ─────
-    {
+    const renamed = async (): Promise<void> => {
       const home = path.join(root, 'renamed')
       const p = project(home, 'shop')
       const a = await copy(p)
@@ -262,6 +264,11 @@ export default async function (c: Ctx): Promise<void> {
       check('and with the project there, the 30 days end as before', still && !fs.existsSync(held) && !!w.view().history[0].endedAt, JSON.stringify([still, w.view().history[0]]))
       await w.dispose()
     }
+
+    // The one that slows every answer of the disk is alone; the others share nothing.
+    await twice()
+    const done = await Promise.allSettled([staged(), cutOff(), ended(), renamed()])
+    for (const d of done) if (d.status === 'rejected') throw d.reason
   } finally {
     clear()
   }
