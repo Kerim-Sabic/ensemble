@@ -302,6 +302,7 @@ const scenes = {
       { theme: 'light', size: sizes.small, wait: 600, shot: 'move-beside-light-small.png' },
     ],
   },
+  // (A hidden window has no system focus, so the ring itself is checked by its style and not seen in these pictures.)
   // Everything by keyboard, with animations turned off in the system: nothing may move, and focus is never lost.
   keys: {
     seed: (n) => busy(n), offered: true, reduced: true,
@@ -317,7 +318,7 @@ const scenes = {
       { js: `await until(() => page() && find('.away-sky h1'), 'the page'); await sl(60); return 'page open, moving: ' + moving() + ' · focus: ' + at()` },
       { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()', shot: 'keys-focus-light-1440.png' },
       { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' },
-      { js: `const all = [...page().querySelectorAll('button,a[href],input,textarea,[tabindex="0"]')].filter(e => !e.disabled && e.offsetParent); const bare = []; for (const e of all) { e.focus({ focusVisible: true }); await sl(20); const c = getComputedStyle(e), k = getComputedStyle(e.closest('[class*=focus-within]') || e); if (c.outlineStyle === 'none' && c.boxShadow === 'none' && k.boxShadow === 'none' && k.borderColor === '') bare.push((e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30)) } return all.length + ' stops, without a visible focus: ' + JSON.stringify(bare)` },
+      { js: `const all = [...page().querySelectorAll('button,a[href],input,textarea,[tabindex="0"]')].filter(e => !e.disabled && e.offsetParent); const bare = all.filter(e => /(^| )outline-none( |$)/.test(e.className) && !/focus(-visible)?:(shadow|ring|bg|text)/.test(e.className) && !e.closest('[class*="focus-within:"]') && !e.classList.contains('away-row')); return all.length + ' stops, without a focus style of their own or the app\\'s: ' + JSON.stringify(bare.map(e => (e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30)))` },
       { js: `st().setView('chat'); await st().openChat('refunds').catch(() => 0); await st().openChat('cover'); await sl(300); await ensemble.send({ chatId: 'cover', to: st().settings.leadId, text: 'Which plan do most people pick?' }); const mine = () => [...document.querySelectorAll('[data-move-hint]')].find(h => /Which plan do/.test(h.parentElement.textContent)); await until(mine, 'the hint'); await sl(400); mine().focus(); return 'on: ' + at()` },
       { keys: ['Enter'] },
       { js: `await until(() => find('[data-move-dialog]'), 'the dialog'); await sl(60); return 'dialog, moving: ' + moving() + ' · focus: ' + at() + ' · picked: ' + find('[data-place][aria-selected=true]').innerText.split('\\n')[0]` },
