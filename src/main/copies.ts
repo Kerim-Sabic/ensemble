@@ -212,9 +212,12 @@ export class WorkCopies {
   private async expire(): Promise<void> {
     const free = (): boolean => !this.closed && !this.host.busy() && !this.run
     for (const r of this.saved.history.filter(running)) {
-      if (!free()) return
+      if (this.closed) return
+      // That it is away is seen while somebody works too. It takes a look at two folders.
+      const away = await this.apart(r)
+      if (!free()) continue
       if (r.held && !r.held.goneAt && !r.held.mark) await this.alone(() => this.note(r).then(() => void this.save(), () => undefined))
-      if (await this.apart(r)) continue
+      if (away) continue
       if (r.apart) {
         r.apart = undefined
         r.aged = Math.min(r.aged || 0, HELD_DAYS * DAY + (r.trusted || 0) - AGAIN_MS)

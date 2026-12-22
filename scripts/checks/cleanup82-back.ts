@@ -38,6 +38,7 @@ export default async function (c: Ctx): Promise<void> {
         ['a change that is staged', (at) => { put(at, 'src/app.js', 'three hours of work\n'); sh(at, 'add', '-A') }, /src\/app\.js/],
         ['a new file that is staged', (at) => { put(at, 'src/new.js', 'a new module\n'); sh(at, 'add', '-A') }, /src\/new\.js/],
         ['a file that was deleted', (at) => fs.rmSync(path.join(at, 'notes.md')), /notes\.md \(deleted\)/],
+        ['a folder left empty, its files deleted', (at) => { fs.rmSync(path.join(at, 'tools/run.txt')); fs.mkdirSync(path.join(at, 'tools'), { recursive: true }) }, /tools\/run\.txt \(deleted\)/],
         ['a file that was deleted, staged', (at) => sh(at, 'rm', '-q', 'notes.md'), /notes\.md \(deleted\)/],
         ['a file with a new name, staged', (at) => sh(at, 'mv', 'notes.md', 'words.md'), /words\.md/],
         ['an empty file with git add -N', (at) => { put(at, 'pkg/__init__.py', ''); sh(at, 'add', '-N', 'pkg/__init__.py') }, /pkg\/__init__\.py/],
@@ -332,7 +333,8 @@ export default async function (c: Ctx): Promise<void> {
         let wall = Date.now()
         let up = 5 * DAY
         const begin = (): WorkCopies => {
-          const x: WorkCopies = app(`returned-app-${i}`, p, () => [], { days: () => null })
+          // Somebody works in some chat for as long as the project is away: that it is away is seen all the same.
+          const x: WorkCopies = app(`returned-app-${i}`, p, () => [], { days: () => null, busy: () => i === 0 && fs.existsSync(`${p}-away`) })
           x.now = () => wall
           x.up = () => up
           return x

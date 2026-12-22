@@ -372,8 +372,8 @@ function heldFrom(dir: string, tree: Tree, proven: string[], changed?: Changed):
 
 const freed = (tree: Tree, proven: string[]): number => proven.reduce((n, f) => n + (tree.seen.get(f)?.bytes || 0), 0)
 
-/** Deletes the proven files, then the folders that held nothing else, then takes the copy off git's list. */
-async function empty(j: Journal, tree: Tree, tracked: Tracked, proven: string[], hooks: Pick<MoveHooks, 'between'>): Promise<void> {
+/** Deletes the proven files, then the folders that held nothing else, then takes the copy off git's list. `missing`: files that were deleted in the copy. */
+async function empty(j: Journal, tree: Tree, tracked: Tracked, proven: string[], missing: string[] | undefined, hooks: Pick<MoveHooks, 'between'>): Promise<void> {
   for (let i = 0; i < proven.length; i += 32) {
     await Promise.all(proven.slice(i, i + 32).map(async (f) => {
       const at = path.join(j.held, f)
@@ -392,7 +392,9 @@ async function empty(j: Journal, tree: Tree, tracked: Tracked, proven: string[],
     }))
     if (i === 0) await hooks.between?.('emptying', j.held)
   }
-  const dirs = (await realFolders(j.held, foldersOf(tracked.keys()))).reverse()
+  // A folder whose files had all been deleted was empty before: nothing makes that one again, so it stays.
+  const deleted = new Set(missing)
+  const dirs = (await realFolders(j.held, foldersOf([...tracked.keys()].filter((f) => !deleted.has(f))))).reverse()
   const plainOnes = win ? await ordinary(j.held, ['', ...dirs]) : null
   // Only ever an empty one, and only the folders git makes again.
   for (const d of dirs) if (!plainOnes || plainOnes.has(d)) await fs.promises.rmdir(path.join(j.held, d)).catch(() => undefined)
@@ -523,7 +525,7 @@ export async function setAside(c: Copy, hooks: MoveHooks, still: () => string | 
   // Removed. What follows only frees space; whatever stops it, nothing is lost and the next start goes on with it.
   await hooks.between?.('noted', held)
   try {
-    await empty(j, c.tree, c.tracked, proven, hooks)
+    await empty(j, c.tree, c.tracked, proven, about.missing, hooks)
     if (!gone.held && (await bare(held))) {
       await fs.promises.rmdir(held)
       await clearPlace(held)
@@ -871,7 +873,7 @@ export async function recoverStep(j: Journal, stop?: () => boolean): Promise<Rec
       const tree = await look(j.held, undefined, tracked)
       const proven = await provenInGit(j.held, admin, given(tracked, await heldBy(j.repo, about?.index || (await stagedIn(j.repo, j.key)) || j.sha)), tree)
       bytes = freed(tree, proven)
-      await empty(j, tree, tracked, proven, {})
+      await empty(j, tree, tracked, proven, about?.missing, {})
     } else {
       await forget(j.repo, j.path)
       if (j.discard) await git(j.repo, ['update-ref', '-d', `refs/heads/${j.branch}`, j.sha])
