@@ -6,6 +6,7 @@ import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, LONG_TALK, simpleKind, t
 import { conversational } from '../../src/shared/conversation'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
 import { IDLE } from '../../src/main/session'
+import { SPARE } from '../../src/main/spare'
 import type { RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 
 const SIMPLE: [string, SimpleKind][] = [
@@ -95,6 +96,7 @@ const checkFast: Checks = async (c) => {
 
   await checkTurns(c)
   await checkPrepared(c)
+  await checkNewChat(c)
   await checkRuntime(c)
 }
 
@@ -315,6 +317,111 @@ async function checkPrepared(c: Ctx): Promise<void> {
     c.check('A program never sent to is put away', unused.disposed && !t.session(z).prepared)
     IDLE.prepareMs = was
   } finally {
+    await h.dispose()
+  }
+}
+
+/** A program started for a chat that does not exist yet goes to that chat, asked for exactly so, or to nobody. */
+async function checkNewChat(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83-new')
+  const { h, claude } = t
+  try {
+    const events: string[] = []
+    const host = (h as unknown as { host: { emit: (e: unknown) => void; dataDir: string } }).host
+    host.emit = (e) => void events.push(JSON.stringify(e))
+    const dataDir = (h as unknown as { dataDir: string }).dataDir
+    h.updateSettings({ leadId: claude.id, defaultPermission: 'auto' })
+    const dir = (name: string): string => {
+      const to = path.join(c.work, `fast83-${name}`)
+      fs.mkdirSync(to, { recursive: true })
+      return to
+    }
+    const [a, b] = [dir('new-a'), dir('new-b')]
+    const text = 'Add a unit test for the date parser'
+    const type = (cwd = a, draft = text) => h.prepareNew({ cwd }, claude.id, draft)
+
+    const listed = (): string[] => [...(h as unknown as { chats: Map<string, unknown> }).chats.keys()]
+    const count = listed().length
+    c.check('Typing in a new chat starts a program', type())
+    const warm = t.last()
+    const id = h.spare.value!.chat.id
+    c.same('No chat is listed, nothing reaches the window, nothing is written, nothing is sent',
+      [listed().length - count, events.filter((e) => e.includes(id)).length, fs.existsSync(path.join(dataDir, 'chats', id)), warm.sent.length, warm.prepared], [0, 0, false, 0, 1])
+    type(a, text + ' please')
+    c.same('Typing on does not start another', t.seen.length, 1)
+    const chat = h.createChat({ cwd: a }, { adopt: true })
+    c.check('Send makes that very chat', chat.id === id && !h.spare.value && listed().includes(id))
+    h.send({ chatId: chat.id, to: claude.id, text })
+    c.same('And goes to the program that was ready', [t.seen.length, warm.sent.length, warm.o.cwd, warm.disposed], [1, 1, a, false])
+
+    /** Types in folder a, changes one thing, sends: the waiting program must be closed and never written to. */
+    const never = async (name: string, change: () => void, proof: (ran: Seen) => boolean, at: { cwd?: string; to?: string; mode?: 'plan' | 'quick' } = {}): Promise<void> => {
+      h.coolWaiting()
+      if (!type()) return void c.check(`${name}: a program was started to begin with`, false)
+      const before = t.last()
+      change()
+      const made = h.createChat({ cwd: at.cwd ?? a }, { adopt: true })
+      h.send({ chatId: made.id, to: at.to ?? claude.id, text, mode: at.mode })
+      const ran = t.seen.filter((s) => s.sent.length).at(-1)!
+      c.check(`${name}: the waiting program is closed and gets nothing`, ran !== before && before.disposed && !before.sent.length && proof(ran),
+        `same=${ran === before} closed=${before.disposed} sent=${before.sent.length} cwd=${ran.o.cwd} permission=${ran.o.permission} effort=${ran.o.effort}`)
+    }
+    await never('another folder', () => {}, (s) => s.o.cwd === b, { cwd: b })
+    await never('permission raised', () => void h.updateSettings({ defaultPermission: 'full' }), (s) => s.o.permission === 'full')
+    await never('permission lowered', () => void h.updateSettings({ defaultPermission: 'ask' }), (s) => s.o.permission === 'ask')
+    h.updateSettings({ defaultPermission: 'auto' })
+    await never('effort', () => void h.updateAccount(claude.id, { effort: 'high' }), (s) => s.o.effort === 'high')
+    h.updateAccount(claude.id, { effort: null })
+    const other = h.accounts.statuses.get(claude.id)!.models!.find((m) => m.value && m.value !== t.model.value)!
+    await never('model', () => void h.updateAccount(claude.id, { model: other.value }), (s) => s.o.model === other.value)
+    h.updateAccount(claude.id, { model: t.model.value })
+    // Changed with no notice to the hub: what the program was built from is compared again at Send.
+    const record = h.accounts.accounts.find((x) => x.id === claude.id)!
+    const signIn = record.configDir
+    await never('another sign-in folder', () => void (record.configDir = dir('other-sign-in')), (s) => s.o.configDir === record.configDir)
+    record.configDir = signIn
+    await never('any setting', () => void (h.settings = { ...h.settings, recall: !h.settings.recall }), () => true)
+    await never('a way of working chosen at Send', () => {}, () => true, { mode: 'plan' })
+    const second = h.accounts.accounts.find((x) => x.provider !== 'claude' && x.enabled && !x.spawned)!
+    await never('another account', () => {}, (s) => s.o.account.id === second.id, { to: second.id })
+
+    h.coolWaiting()
+    type()
+    const waiting = t.last()
+    const background = h.createChat({ cwd: a })
+    c.check('A chat the window did not ask for leaves it alone', background.id !== h.spare.value?.chat.id && !waiting.disposed)
+    type(b)
+    c.check('At most one waits: typing elsewhere closes the first', waiting.disposed && h.spare.value?.chat.cwd === b)
+    const forB = t.last()
+    const folder = h.createFolder('Invented project')
+    h.prepareNew({ cwd: b, folderId: folder.id }, claude.id, text)
+    c.check('Another project is another program', forB.disposed && h.spare.value?.chat.folderId === folder.id)
+
+    const idle = t.last()
+    h.spare.sweep(Date.now() + SPARE.ms - 1000)
+    c.check('It waits while the person is typing', !idle.disposed)
+    h.spare.sweep(Date.now() + SPARE.ms + 1000)
+    c.check('Unused, it closes after a short time', idle.disposed && !h.spare.value)
+    type()
+    const short = t.last()
+    h.spare.freeMemory = () => SPARE.keepFree - 1
+    h.spare.sweep()
+    c.check('Short of memory it closes', short.disposed && !h.spare.value)
+    const builds = t.seen.length
+    c.check('And none is started', !type() && t.seen.length === builds)
+    h.spare.freeMemory = () => SPARE.startFree * 4
+    type()
+    const shown = t.last()
+    h.coolWaiting()
+    c.check('Closing or hiding the window closes it', shown.disposed && !h.spare.value)
+    type()
+    const beforeChat = t.last()
+    h.prepare(background.id, claude.id, text)
+    c.check('One waiting program in all: typing in an existing chat closes it', beforeChat.disposed && !h.spare.value)
+    c.check('A teammate who is not the lead starts nothing', !h.prepareNew({ cwd: a }, second.id, text))
+    c.check('A command starts nothing', !type(a, '/goal all tests pass'))
+  } finally {
+    h.spare.drop()
     await h.dispose()
   }
 }

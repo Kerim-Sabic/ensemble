@@ -201,7 +201,8 @@ export function Composer() {
   // An agent that was sent home is no longer on the team, but what it did can still be read.
   const former = useStore((s) => (focusId ? s.members[focusId] : undefined))
   const target = team.find((a) => a.id === focusId) || former
-  usePrepare(chatId, target?.id, text)
+  const draftFolder = useStore((s) => s.draftFolder)
+  usePrepare(chatId, target?.id, text, !chatId && extras.mode === 'chat' && !extras.kind && !ultra && !attachments.length ? { cwd: draftCwd, folderId: draftFolder } : null)
   const reply = useStore(s => chatId && focusId ? s.agents[agentKey(chatId, focusId)]?.runId : undefined)
   const timingKey = JSON.stringify([slot, focusId, target?.provider, busy, reply])
   const afterReply = timing?.key === timingKey ? timing.after : target?.provider === 'gemini'

@@ -351,8 +351,11 @@ function createWindow(): void {
   }, 500)
   win.on('resize', remember)
   win.on('move', remember)
+  // A program started ahead of typing is not kept for a window that is gone or put away.
+  win.on('hide', () => hub?.coolWaiting())
   win.on('close', (e) => {
     remember.flush()
+    hub?.coolWaiting()
     // With "keep running" on, closing the window leaves the team working in the tray.
     if (!quitting && tray && hub?.settings.keepRunning) {
       e.preventDefault()
@@ -609,7 +612,7 @@ function registerIpc(): void {
     cancelLogin: (id: string) => hub.accounts.cancelLogin(id),
     logout: (id: string) => hub.accounts.logout(id),
 
-    createChat: (input: { cwd?: string | null; title?: string; folderId?: string | null }) => hub.createChat(input || {}),
+    createChat: (input: { cwd?: string | null; title?: string; folderId?: string | null }) => hub.createChat(input || {}, { adopt: true }),
     createFolder: (name: string) => hub.createFolder(String(name || '')),
     updateFolder: (id: string, patch: Parameters<typeof hub.updateFolder>[1]) => hub.updateFolder(id, patch || {}),
     deleteFolder: (id: string) => hub.deleteFolder(id),
@@ -774,7 +777,10 @@ function registerIpc(): void {
     },
 
     send: (req: Parameters<typeof hub.send>[0]) => hub.send(req),
-    prepareChat: (chatId: string, to: string, draft: string) => hub.prepare(String(chatId), String(to), String(draft || '')),
+    // No chat yet: the program is started for the one Send will make (hub prepareNew).
+    prepareChat: (chatId: string, to: string, draft: string, fresh?: { cwd?: string | null; folderId?: string | null }) =>
+      chatId ? hub.prepare(String(chatId), String(to), String(draft || ''))
+        : hub.prepareNew({ cwd: fresh?.cwd ? String(fresh.cwd) : null, folderId: fresh?.folderId ? String(fresh.folderId) : null }, String(to), String(draft || '')),
     stop: (chatId: string, accountId?: string) => hub.stop(chatId, accountId),
     setGoal: (chatId: string, input: Parameters<typeof hub.setGoal>[1]) => hub.setGoal(chatId, input || null),
     goalAction: (chatId: string, action: Parameters<typeof hub.goalAction>[1]) => hub.goalAction(chatId, action),

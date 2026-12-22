@@ -1577,7 +1577,7 @@ export interface EnsembleApi extends OperatorBridge {
 
   send(req: SendRequest): Promise<void>
   /** The person is typing in a chat: start what their message will go to, ahead of Send. No model is called. */
-  prepareChat(chatId: string, to: string, draft: string): Promise<boolean>
+  prepareChat(chatId: string, to: string, draft: string, fresh?: { cwd?: string | null; folderId?: string | null }): Promise<boolean>
   stop(chatId: string, accountId?: string): Promise<void>
 
   /** Sets the chat's goal and puts the lead to work on it. null takes the goal off the chat (it stops if it was running). */
