@@ -89,7 +89,7 @@ import { readMark, signedInAs, StartupSeen } from './startup'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService, teamServed } from '@shared/connectors'
-import { CLOSED, colabTools, type Leave } from './colab'
+import { CLOSED, colabTools, OFF, type Leave } from './colab'
 import { SocialBroker } from './social'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
 import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
@@ -6984,7 +6984,7 @@ ${task.brief}`.slice(0, 3000)
     if (!asked) this.colabOk.set(key, ok)
     if (await ok.catch(() => false)) {
       // The question may have waited for hours.
-      if (!this.connectors.colabFor(this.accounts.baseId(session.account.id)) || this.guard.unattended(session.chat)) return 'Google Colab is no longer available here. The user can check it in Connectors.'
+      if (!this.connectors.colabFor(this.accounts.baseId(session.account.id)) || this.guard.unattended(session.chat)) return OFF
       if (!others) return null
       if (await colab.join(chat, others)) return others
       this.colabOk.delete(key)
@@ -8045,7 +8045,8 @@ ${task.brief}`.slice(0, 3000)
     tools.push(...this.hands.toolsFor(session).filter((t) => t.name !== 'watch_video' || !this.guard.unattended(chat)))
     if (!this.guard.unattended(chat)) tools.push(...this.connectors.serviceTools(this.accounts.baseId(me.id)))
     if (!this.guard.unattended(chat) && this.connectors.colabFor(this.accounts.baseId(me.id)))
-      tools.push(...colabTools(this.connectors.colab, chat.id, (signal) => this.allowColab(session, signal)))
+      tools.push(...colabTools(this.connectors.colab, chat.id, (signal) => this.allowColab(session, signal),
+        () => this.connectors.colabFor(this.accounts.baseId(session.account.id)) && !this.guard.unattended(session.chat)))
     if (!this.guard.unattended(chat) && this.connectors.socialLinks(this.accounts.baseId(me.id)).length) {
       tools.push(...this.social.tools({
         active: () => {

@@ -26,6 +26,7 @@ export const OPEN_TOOL = 'open_colab_browser_connection'
 export const COLAB_TOOLS = ['colab_open', 'colab_run'] as const
 
 export const CLOSED = 'That notebook was closed meanwhile. Call colab_open again.'
+export const OFF = 'Google Colab is no longer available here. The user can check it in Connectors.'
 const MINUTE = 60_000
 const late = (e: unknown): boolean => /timed? ?out|-32001/i.test(String((e as Error)?.message || e))
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) + ' …' : s)
@@ -84,21 +85,26 @@ export class ColabBridge {
   /**
    * Opens a page for a chat unless one is connected. Agents that ask at the same moment wait for the same page.
    * `only`: the chat may use this one notebook, which another chat opened, and nothing else: no page is ever opened for it.
+   * `still`: whether the chat may use Colab at this moment. Looked at after every wait: access can be taken away meanwhile.
    */
-  async open(chat: string, only?: number): Promise<NotebookTool[]> {
+  async open(chat: string, only?: number, still: () => boolean = () => true): Promise<NotebookTool[]> {
+    const checked = (tools: NotebookTool[]): NotebookTool[] => {
+      if (!still()) throw new Error(OFF)
+      return tools
+    }
     if (only !== undefined) {
       const there = await (this.opening ?? this.live())
       if (!there || only !== this.round || !this.users.has(chat)) throw new Error(CLOSED)
-      return there
+      return checked(there)
     }
-    if (this.opening) return this.opening
+    if (this.opening) return checked(await this.opening)
     const was = await this.live()
-    if (was) return was
-    this.opening ||= this.start(chat).finally(() => { this.opening = undefined })
-    return this.opening
+    if (checked(was || []).length) return was!
+    this.opening ||= this.start(chat, still).finally(() => { this.opening = undefined })
+    return checked(await this.opening)
   }
 
-  private async start(chat: string): Promise<NotebookTool[]> {
+  private async start(chat: string, still: () => boolean): Promise<NotebookTool[]> {
     // Always a new one: Google's program takes no second page once the first has gone or never came.
     const closed = this.close()
     const round = this.round
@@ -106,6 +112,10 @@ export class ColabBridge {
     this.owner = chat
     await closed
     if (round !== this.round) throw new Error('Colab was switched off while it was starting.')
+    if (!still()) {
+      await this.close()
+      throw new Error(OFF)
+    }
     const peer = await this.connect().catch(async (e) => {
       if (round === this.round) await this.close()
       throw e
@@ -132,10 +142,11 @@ export class ColabBridge {
     throw new Error('No Colab page connected within a minute. The user has to be signed in to Google in the browser and let the page connect. Tell them, and call colab_open again when they are ready: it opens a new page.')
   }
 
-  async run(chat: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutput> {
+  async run(chat: string, name: string, args: Record<string, unknown>, signal?: AbortSignal, still: () => boolean = () => true): Promise<ToolOutput> {
     const tools = await this.live()
     // Looked at last, with nothing awaited in between: the notebook may have become another chat's meanwhile.
     if (!tools || !this.users.has(chat)) return { isError: true, text: 'No Colab page is connected. Call colab_open first.' }
+    if (!still()) return { isError: true, text: OFF }
     if (!tools.some((t) => t.name === name)) return { isError: true, text: `The notebook has no tool "${clip(name, 80)}". It has: ${tools.map((t) => t.name).join(', ')}.` }
     try {
       return shown(await (this.peer as ColabPeer).call(name, args, { signal, timeout: this.wait.call }))
@@ -171,8 +182,8 @@ export function shown(raw: unknown): ToolOutput {
  */
 export type Leave = string | number | null
 
-/** The two tools. `allow` asks the person, once in a chat and once for a notebook of another chat. */
-export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: AbortSignal) => Promise<Leave>): TeamTool[] {
+/** The two tools. `allow` asks the person, once in a chat and once for a notebook of another chat. `still`: whether it may use Colab right now. */
+export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: AbortSignal) => Promise<Leave>, still?: () => boolean): TeamTool[] {
   const list = (tools: NotebookTool[]): string => tools.map((t) => `- ${t.name}: ${clip((t.description || '').replace(/\s+/g, ' ').trim(), 500)}\n  input: ${clip(JSON.stringify(t.inputSchema || {}), 1800)}`).join('\n')
   return [
     {
@@ -183,13 +194,13 @@ export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: A
         const may = await allow(signal)
         if (typeof may === 'string') return { isError: true, text: may }
         try {
-          let tools = await bridge.open(chat, may ?? undefined)
+          let tools = await bridge.open(chat, may ?? undefined, still)
           // Another chat's page came first. Nothing of it is used or shown before the person has said yes to that.
           if (!bridge.has(chat)) {
             const then = await allow(signal)
             if (typeof then === 'string') return { isError: true, text: then }
             if (then === null) return { isError: true, text: CLOSED }
-            tools = await bridge.open(chat, then)
+            tools = await bridge.open(chat, then, still)
           }
           const others = bridge.count > 1 ? '\n- Another chat works in this notebook too. Add cells of your own and leave the others as they are.' : ''
           return `Connected to the Colab notebook. Use colab_run with one of these tools:\n${list(tools)}\n\n${ADVICE}${others}`
@@ -209,7 +220,7 @@ export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: A
         const may = await allow(signal)
         if (typeof may === 'string') return { isError: true, text: may }
         const input = args.input && typeof args.input === 'object' && !Array.isArray(args.input) ? (args.input as Record<string, unknown>) : {}
-        return bridge.run(chat, String(args.tool || ''), input, signal)
+        return bridge.run(chat, String(args.tool || ''), input, signal, still)
       },
     },
   ]

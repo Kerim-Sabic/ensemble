@@ -119,6 +119,25 @@ const checks: Checks = async (c) => {
     same('colab: closed while a page is opening, it does not stay connected', [await going, await b.live()], ['failed', null])
   }
 
+  // Access is taken away while the notebook is looked at, and its tab is closed: no new page, nothing run, nothing shown.
+  for (const [what, tab] of [['with its tab closed', false], ['with its tab open', true]] as const) {
+    const g = google({ pages: [true] })
+    let may = true, slow = false
+    const b = new ColabBridge(async () => {
+      const p = await g.connect()
+      return { ...p, tools: async () => { if (slow) await new Promise((r) => setTimeout(r, 30)); return p.tools() } }
+    }, QUICK)
+    const [open, run] = colabTools(b, 'chat-a', yes, () => may)
+    await open.run({})
+    slow = true
+    const both = [open.run({}), run.run({ tool: 'run_code_cell' })]
+    may = false
+    g.log.page = tab
+    const said = await Promise.all(both)
+    check(`colab: access taken away during the look at the notebook, ${what}: no page opens and nothing runs`, said.every((x) => typeof x === 'object' && !!x.isError) && g.log.starts === 1 && !g.log.calls.length, JSON.stringify([said, g.log]))
+    await b.close()
+  }
+
   // No OK, no page.
   {
     const g = google({ pages: [true] })
@@ -262,6 +281,15 @@ const checks: Checks = async (c) => {
       same('colab: then it asks the ordinary question', pending(third)!.title, `${team[0].name} wants to use Google Colab`)
       hub.respondPermission(pending(third)!.requestId, 'deny')
       await next
+      // The account of the chat that opened it loses Colab, another one keeps it, while its own notebook is being looked at.
+      const opened = g.log.starts
+      const owner = tools(a)[0].run({})
+      hub.connectorSave({ ...k, id: k.id, spec: entry.spec, accounts: [team[1].id] })
+      g.log.page = false
+      const lostIt = await owner
+      same('colab: an account that loses Colab while it opens gets no page', [typeof lostIt === 'object' && !!lostIt.isError, g.log.starts], [true, opened])
+      hub.connectorSave({ ...k, id: k.id, spec: entry.spec, accounts: 'all' })
+      if (!store.colabFor(team[0].id)) await hub.connectorTest(k.id)
       // The page goes. The first chat opens a new notebook; the yes of the other one was for the old.
       await store.colab.close()
       await tools(a)[0].run({})

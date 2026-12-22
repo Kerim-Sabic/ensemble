@@ -17,7 +17,7 @@ const HOUR = 3_600_000
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
 /** Plain text of one line: no colours, no table lines, no bold. */
-const plain = (line: string): string => line.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/^\s*>+/, ' ').replace(/[|│┃*`_#]+/g, ' ').replace(/[█▓▒░▏▎▍▌▋▊▉■□─-╿]+/g, ' ').replace(/\s+/g, ' ').trim()
+const plain = (line: string): string => line.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/^\s*>+(?!\s*\d)/, ' ').replace(/[|│┃*`_#]+/g, ' ').replace(/[█▓▒░▏▎▍▌▋▊▉■□─-╿]+/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** When a limit refills, from "in 3h 12m", "Dec 28, 3:15 PM", "15:30" or an ISO time. Null when it does not say. */
 export function resetTime(text: string, now: number): number | null {
@@ -59,6 +59,11 @@ const SHARE = /(?<![\d.,])(100|\d{1,2})(?:[.,](\d{1,2}))?\s*%/
 const BEFORE = /(?:^|[:=()[\]]|\b(?:limit|quota|allowance|usage|window|left|remaining|available|used|consumed|week|weekly|days?|hrs?|hours?|\d+h))\s*$/i
 /** A figure that goes on after the share: "65% - 70", "65% to 70". */
 const GOES_ON = /^\s*(?:[-–—−~±+/]|to\b|or\b|of\b)\s*[~<>≤≥]?\s*\d/i
+/** What may follow it: the direction, the name of the limit, and when it resets. Any other word may change what it means. */
+const AFTER = /^(?:left|remaining|available|used|consumed|of|the|your|this|in|at|on|and|gemini|limit|quota|allowance|usage|window|week|weekly|today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|five|days?|hours?|hrs?|minutes?|mins?|[ap]\.?m|utc|gmt|\d[\d:.]*(?:st|nd|rd|th|d|h|m|s|z|am|pm)?|\d+t[\d:.]+z?)$/i
+/** Words and signs that make a figure a bound or an estimate, wherever they stand in the line: "65% or less", "at most: 65%". */
+const LOOSE = /[~≈<>≤≥±+]|\b(?:at (?:most|least)|or (?:less|more|fewer|so)|up to|(?:less|more|fewer) than|under|over|below|above|about|around|approx\w*|roughly|almost|nearly|between|maximum|minimum|max|estimated?)\b/i
+const plainAfter = (s: string): boolean => s.split(/[\s()[\],;:·•–—-]+/).map((w) => w.replace(/\.$/, '')).every((w) => !w || AFTER.test(w))
 
 /** The Gemini limits in Google's answer. A group of other models (Claude, GPT) in the same list is not this account's. */
 export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
@@ -82,6 +87,7 @@ export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
     const kind = weekly === short ? null : weekly ? 'weekly' : 'session'
     // "35% used, 65% remaining", or two limits in one line: which number is which is not for us to say.
     if (what.split('%').length !== 2 || !BEFORE.test(what.slice(0, pct.index)) || GOES_ON.test(line.slice(pct.index + pct[0].length))) continue
+    if (LOOSE.test(what) || !plainAfter(what.slice(pct.index + pct[0].length))) continue
     const way = left.test(what) && used.test(what) ? null : left.test(what) ? 'left' : used.test(what) ? 'used' : overall
     const value = Number(`${pct[1]}.${pct[2] || 0}`) / 100
     if (!kind || !way || !(value >= 0 && value <= 1) || out[kind]) continue
