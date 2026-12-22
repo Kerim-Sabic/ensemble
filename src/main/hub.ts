@@ -64,7 +64,7 @@ import { HandoffStore } from './handoff-store'
 /** Agents lined up waiting for other work may be this many, or twice the tasks that can run now if more. */
 const AHEAD_MIN = 8
 import { Failover } from './failover'
-import { describeTool } from '@shared/tools'
+import { describeTool, plainFile } from '@shared/tools'
 import { handoverLine } from '@shared/failover'
 import { adviseModel, budgetLine, budgetOf, isTopModel, modelForTier, newestAstra, spendScore, TIER_ORDER, tierOfModel, type Tier } from '@shared/budget'
 import { resetsForRoster } from '@shared/resets'
@@ -3542,7 +3542,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const files = attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : ''
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
@@ -3992,7 +3992,7 @@ ${task.brief}`.slice(0, 3000)
       text,
       direct: mode === 'direct' || quick || answer || scope?.solo || undefined,
       ...(scope ? { scope } : {}),
-      attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
+      attachments: attachments.length ? attachments.map(plainFile) : undefined,
       ...(req.moves?.length ? { movedIn: req.moves } : {}),
       queued: session.busy,
       control: control || undefined,

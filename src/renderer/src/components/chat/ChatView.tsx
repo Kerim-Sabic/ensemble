@@ -274,7 +274,7 @@ function EmptyState() {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-8 text-center">
         <h1 className="text-[26px] font-semibold tracking-[-0.025em]">Bring your accounts together</h1>
-        <p className="mt-2 max-w-[400px] text-[14px] leading-relaxed text-ink-2">Add the accounts you already use. One leads, the rest pitch in.</p>
+        <p className="mt-2 max-w-[400px] text-[14px] leading-relaxed text-balance text-ink-2">Add the accounts you already use. One leads, the rest pitch in.</p>
         <button onClick={() => setModal({ kind: 'add-account' })} className="mt-6 h-10 rounded-[11px] bg-ink px-5 text-[14px] font-medium text-inverse hover:opacity-90">
           Add an account
         </button>

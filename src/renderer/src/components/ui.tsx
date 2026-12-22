@@ -93,7 +93,7 @@ export function Tip({ label, kbd, side = 'bottom', children }: { label: ReactNod
         <Tooltip.Content
           side={side}
           sideOffset={6}
-          className="z-[80] flex max-w-[280px] animate-fade-in items-center gap-2 rounded-[7px] bg-ink px-2 py-1 text-[11.5px] font-medium text-inverse shadow-[0_4px_14px_rgba(0,0,0,0.22)]"
+          className="z-[80] flex max-w-[280px] animate-fade-in items-center gap-2 rounded-[7px] bg-ink px-2 py-1 text-[11.5px] font-medium text-inverse shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12),0_4px_14px_rgba(0,0,0,0.22)]"
         >
           {label}
           {kbd && <span className="opacity-55"><KeyText>{kbd}</KeyText></span>}

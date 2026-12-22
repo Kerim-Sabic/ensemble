@@ -68,7 +68,7 @@ export function LibraryView() {
           <Images className="size-5" strokeWidth={1.75} />
         </span>
         <h2 className="mt-4 text-[15px] font-semibold">No pictures yet</h2>
-        <p className="mt-1.5 max-w-[360px] text-[13px] leading-relaxed text-ink-3">
+        <p className="mt-1.5 max-w-[360px] text-[13px] leading-relaxed text-balance text-ink-3">
           {hasGpt ? 'Ask for an image in any chat and the lead hands it to a ChatGPT teammate. Everything they make is collected here.' : 'Pictures are made by ChatGPT teammates. Add a ChatGPT account and everything it draws is collected here.'}
         </p>
         {!hasGpt && (
@@ -81,7 +81,7 @@ export function LibraryView() {
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-surface-2">
+    <div className="page-ground h-full overflow-y-auto bg-surface-2">
       <div className="mx-auto max-w-[1100px] px-7 py-6">
         <div className="mb-4 flex items-baseline gap-2">
           <h2 className="text-[15px] font-semibold">Pictures the team made</h2>

@@ -40,11 +40,11 @@
 }
 
 /* The message box: porcelain on porcelain, one hairline and a long soft shadow. */
-.launchpad.calm .composer:not([data-ultra]):not([data-dragging]) {
+.launchpad.calm .composer:not([data-ultra]) {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(24, 20, 12, 0.04), 0 22px 56px -28px rgba(36, 26, 12, 0.28);
 }
-.dark .launchpad.calm .composer:not([data-ultra]):not([data-dragging]) {
+.dark .launchpad.calm .composer:not([data-ultra]) {
   background: #121419;
   box-shadow: 0 0 0 1px var(--line-2), 0 22px 60px -26px rgba(0, 0, 0, 0.8);
 }

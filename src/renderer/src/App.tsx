@@ -34,6 +34,7 @@ import { StudioDialog } from './components/studio/StudioDialog'
 import { FilmPlanner } from './components/studio/FilmPlanner'
 import { Onboarding } from './components/Onboarding'
 import { Viewer } from './components/Viewer'
+import { DropFiles } from './components/DropFiles'
 import { rendered } from '@/lib/perf'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { LaunchScene } from './components/ultra/LaunchScene'
@@ -188,6 +189,7 @@ export function App() {
       <FilmPlanner />
       <Palette />
       <Viewer />
+      <DropFiles />
       <AwayOffer />
       <Toasts />
       <LaunchScene />

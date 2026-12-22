@@ -41,11 +41,14 @@ function AllowanceCard({ account, lead }: { account: Account; lead: boolean }) {
   const budget = useMemo(() => budgetOf(usage), [usage])
   const advice = smart && account.provider === 'claude' && !account.model ? adviseModel(budget, lead ? 'lead' : 'worker') : null
   const out = status?.state === 'signed-out'
-  const bar = (label: string, w: WindowBudget | undefined) => (
+  const bar = (label: string, w: WindowBudget | undefined, resets = true) => (
     <div>
       <div className="flex items-baseline justify-between gap-2 text-[11px]">
-        <span className="truncate text-ink-3">{label}</span>
-        <span className="tabular shrink-0 text-ink-2">{w ? `${Math.round(w.left * 100)}%${w.hours !== null ? ` · ${hoursLabel(w.hours)}` : ''}` : '–'}</span>
+        <span className="min-w-0 truncate text-ink-3">
+          {label}
+          {w && w.hours !== null && resets && <span className="text-ink-4"> · refills in {hoursLabel(w.hours)}</span>}
+        </span>
+        <span className="tabular shrink-0 text-ink-2">{w ? `${Math.round(w.left * 100)}% left` : 'Not known'}</span>
       </div>
       <div className="mt-1 h-[4px] overflow-hidden rounded-full bg-line">
         {w && (
@@ -78,7 +81,8 @@ function AllowanceCard({ account, lead }: { account: Account; lead: boolean }) {
           <div className="mt-2.5 space-y-2">
             {bar('This session', budget.session)}
             {bar('This week', budget.weekly)}
-            {budget.top && bar(`${budget.top.label} this week`, budget.top)}
+            {/* It comes back with the week, whose time is on the line above. */}
+            {budget.top && bar(`${budget.top.label} this week`, budget.top, budget.top.hours !== budget.weekly?.hours)}
           </div>
           <div className="mt-2.5 flex min-h-[18px] items-center gap-1.5 text-[11px]">
             {budget.weekly && <PaceChip pace={budget.top && budget.top.pace !== 'steady' ? budget.top.pace : budget.weekly.pace} />}
@@ -652,7 +656,7 @@ export function NowView() {
   const found = useMemo(() => (searching ? findChats(chats, query, { folders, wanted, live: liveIds }) : []), [searching, chats, query, folders, wanted, liveIds])
 
   return (
-    <div className="h-full overflow-y-auto bg-surface-2">
+    <div className="page-ground h-full overflow-y-auto bg-surface-2">
       <div className="mx-auto w-full max-w-[1240px] px-4 pt-6 pb-10 sm:px-6">
         <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
           <div className="min-w-[240px] flex-1">
@@ -756,7 +760,7 @@ export function NowView() {
                   </section>
                 )}
 
-                <div className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(216px,1fr))] gap-2.5">
+                <div className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-2.5">
                   {team.map((a) => (isOperator(a) ? <OperatorCard key={a.id} account={a} /> : <AllowanceCard key={a.id} account={a} lead={a.id === leadId} />))}
                 </div>
 

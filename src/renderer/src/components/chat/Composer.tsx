@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Navigation2, Paperclip, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, Navigation2, Paperclip, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
 import type { Attachment, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
@@ -8,7 +8,6 @@ import { ReviewEstimate } from './composer/ReviewEstimate'
 import { ResultLine, ResultPicker, useRequestResult } from './composer/RequestResult'
 import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
-import { IMAGE_EXT } from '@shared/tools'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { soundFile, type SoundReach } from '@shared/media'
 import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
@@ -29,6 +28,9 @@ import './composer/ultra'
 import { VoiceButton } from './composer/VoiceButton'
 import { useClipSizes } from './composer/useClipSizes'
 import { usePrepare } from './composer/usePrepare'
+import { attachmentsFrom } from './composer/files'
+import { plainFile } from '@shared/tools'
+import { viewFrom } from '../Viewer'
 import { NATIVE_VIDEO_BYTES, distinctNames, readiness, readinessLines, sizeLabel } from '@shared/clip-readiness'
 import { olderWords, resumeWords } from '@shared/review-progress'
 import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, type Draft } from './drafts'
@@ -164,7 +166,6 @@ export function Composer() {
   // The chat whose message is being improved right now. The result goes back to that chat's draft.
   const [improving, setImproving] = useState<string | null>(null)
   const enhancing = improving === slot
-  const [dragging, setDragging] = useState(false)
   // The message in the box was taken back from the queue to be changed.
   const [recalled, setRecalled] = useState(false)
   // The box holds a Work move for this request (seedWork): sent with it, the lead gets the record of that work.
@@ -456,7 +457,7 @@ export function Composer() {
       const seed = typeof detail === 'string' ? detail : detail.text
       keepMoved()
       // A message taken back from the queue brings its files; a native review is approved again before it goes.
-      if (typeof detail !== 'string') setAttachments(detail.attachments.map(({ name, path, kind }) => ({ name, path, kind })))
+      if (typeof detail !== 'string') setAttachments(detail.attachments.map(plainFile))
       // A bare "/goal ", "/loop 15m " or "/plan " from a starter turns the switch on instead,
       // so the options are there to see and the message is written in plain words.
       const bare = /^\/(goal|loop|plan|quick|direct|thorough|council|research)(?:\s+(\S+))?\s*$/i.exec(seed)
@@ -515,7 +516,7 @@ export function Composer() {
       }
       setText(d.text)
       // Only files the engine verified come with it, as plain attachments: each is approved again for this message.
-      setAttachments(d.files.map(({ name, path, kind }) => ({ name, path, kind })))
+      setAttachments(d.files.map(plainFile))
       setExtras(NO_EXTRAS)
       setUndo(null)
       setWorkRef(null)
@@ -528,10 +529,19 @@ export function Composer() {
     const onReuse = (e: Event): void => {
       const d = (e as CustomEvent<{ chatId: string; files: { name: string; path: string; kind: 'file' }[] }>).detail
       if (!d || d.chatId !== chatId || !d.files.length) return
-      setAttachments((now) => [...now, ...d.files.filter((f) => !now.some((a) => a.path === f.path)).map(({ name, path, kind }) => ({ name, path, kind }))])
+      setAttachments((now) => [...now, ...d.files.filter((f) => !now.some((a) => a.path === f.path)).map(plainFile)])
       focusEnd()
     }
     composerBus.addEventListener('reuse-files', onReuse)
+    // Files dropped anywhere in the window (DropFiles).
+    const onFiles = (e: Event): void => {
+      const files = (e as CustomEvent<Attachment[]>).detail
+      if (!files?.length || e.defaultPrevented) return
+      e.preventDefault()
+      setAttachments((now) => [...now, ...files.filter((f) => !now.some((a) => a.path === f.path))])
+      focusEnd()
+    }
+    composerBus.addEventListener('add-files', onFiles)
     composerBus.addEventListener('seed', onSeed)
     uiBus.addEventListener('focus-composer', focusEnd)
     return () => {
@@ -539,6 +549,7 @@ export function Composer() {
       composerBus.removeEventListener('seed-work', onWork)
       composerBus.removeEventListener('seed-review', onResume)
       composerBus.removeEventListener('reuse-files', onReuse)
+      composerBus.removeEventListener('add-files', onFiles)
       composerBus.removeEventListener('studio-review', onReview)
       uiBus.removeEventListener('focus-composer', focusEnd)
     }
@@ -635,11 +646,11 @@ export function Composer() {
       }
     }
     setTiming(null)
-    const outgoing = sent.attachments.map(({ name, path, kind }) => offerReview && approved.includes(path) && nativeClip(path)
-      ? { name, path, kind, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline }
-      : canHear && heardOk.includes(path) && soundFile(path) && target
-        ? { name, path, kind, nativeAudioFor: target.id, nativeAudioModel: reach.model }
-        : { name, path, kind })
+    const outgoing = sent.attachments.map(plainFile).map((a): Attachment => offerReview && approved.includes(a.path) && nativeClip(a.path)
+      ? { ...a, nativeVideoFor: videoAccount, nativeVideoModel: reviewModel?.value, nativeTimeline: timeline }
+      : canHear && heardOk.includes(a.path) && soundFile(a.path) && target
+        ? { ...a, nativeAudioFor: target.id, nativeAudioModel: reach.model }
+        : a)
     // A review joins the reply under way only when that reply already runs on the review model; otherwise it
     // starts fresh on that model after it (the queued message then offers Send now).
     if (outgoing.some(a => a.nativeVideoFor) && !reviewJoins) delete opts.steer
@@ -685,6 +696,20 @@ export function Composer() {
     else if (leadId && leadBusy) void api.stop(chatId, leadId)
     else if (working) void api.stop(chatId)
   }, [chatId, focusId, busy, leadId, leadBusy, working])
+  // Esc is easy to press by accident, and stopping the lead takes back all the work it handed out. So when a stop
+  // would end more than one agent's work, the first Esc only says so and the second one, soon after, does it.
+  const stopsMore = working > 1 && (busy ? focusId === leadId : true)
+  const [askStop, setAskStop] = useState(false)
+  useEffect(() => {
+    if (!askStop) return
+    const t = setTimeout(() => setAskStop(false), 3500)
+    return () => clearTimeout(t)
+  }, [askStop])
+  useEffect(() => setAskStop(false), [chatId, stopsMore])
+  const escape = (): void => {
+    setAskStop(stopsMore && !askStop)
+    if (!stopsMore || askStop) stop()
+  }
   const stopLabel = busy && target ? `Stop ${target.name}` : leadBusy && lead ? `Stop ${lead.name}` : working > 1 ? 'Stop everyone at work here' : 'Stop'
 
   /** Up in an empty box: your last message back, to change it if it has not started, or to send again. */
@@ -783,8 +808,8 @@ export function Composer() {
   }, [ultra, extras.mode, patch])
 
   // Alt+G, Alt+L, Alt+U and Ctrl+Shift+E work wherever the focus is, as long as nothing is open on top.
-  const keys = useRef({ toggle, enhance, ultra: () => flipUltra(!ultra), stop, working, choosing: result.open })
-  keys.current = { toggle, enhance, ultra: () => flipUltra(!ultra), stop, working, choosing: result.open }
+  const keys = useRef({ toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing: result.open })
+  keys.current = { toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing: result.open }
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const s = useStore.getState()
@@ -799,7 +824,8 @@ export function Composer() {
         if (t && t !== ref.current && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
         if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return
         e.preventDefault()
-        keys.current.stop()
+        // A key held down is one press.
+        if (!e.repeat) keys.current.escape()
         return
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyG' || e.code === 'KeyL')) {
@@ -821,16 +847,7 @@ export function Composer() {
     if (next.length) setAttachments((a) => [...a, ...next.filter((n) => !a.some((x) => x.path === n.path))])
   }
 
-  const addFiles = (files: FileList | File[]): void => {
-    const next: Attachment[] = []
-    for (const f of Array.from(files)) {
-      const p = api.pathForFile(f)
-      if (p) next.push({ path: p, name: baseName(p), kind: IMAGE_EXT.test(p) ? 'image' : 'file' })
-      // A screenshot pasted from the clipboard has no file behind it yet.
-      else if (f.type.startsWith('image/')) void f.arrayBuffer().then((buf) => api.saveImage(buf, f.type)).then((a) => a && attach([a]), () => undefined)
-    }
-    attach(next)
-  }
+  const addFiles = (files: FileList): void => void attachmentsFrom([...files]).then(({ list }) => attach(list))
 
   const popup = useMemo(
     () => (popupOff === text ? null : popupFor(text, team, target ? statuses[target.id]?.commands : undefined, ultra)),
@@ -983,7 +1000,15 @@ export function Composer() {
           ))}
         </div>
       )}
-      {steerHint && steerable && canSend && !reviewWaits && (
+      {askStop && (
+        <div role="status" data-ask-stop className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface px-3.5 py-2.5 text-[12.5px] leading-snug text-ink-2 shadow-card">
+          <Square className="size-3 shrink-0 fill-current text-ink-3" strokeWidth={0} />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium text-ink">{working} agents are at work.</span> Press <Kbd>Esc</Kbd> again to stop {leadBusy && lead ? `${lead.name} and the work handed out` : 'them all'}.
+          </span>
+        </div>
+      )}
+      {steerHint && !askStop && steerable && canSend && !reviewWaits && (
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface py-2 pr-2 pl-3.5 text-[12.5px] shadow-card">
           <Navigation2 className="size-3.5 shrink-0 rotate-90 text-ink-2" strokeWidth={2} />
           <span className="min-w-0 flex-1 leading-snug text-ink-2">
@@ -1005,22 +1030,11 @@ export function Composer() {
         </div>
       )}
       <div
-        onDragOver={(e) => {
-          e.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setDragging(false)
-          addFiles(e.dataTransfer.files)
-        }}
         style={accentVars((notLead ? lead : target)?.accent)}
-        data-dragging={dragging || undefined}
         data-busy={busy ? 'true' : undefined}
         data-auto={extras.kind || undefined}
         data-ultra={highEffort || undefined}
-        className={cn('composer relative flow-root rounded-[22px] bg-surface shadow-float transition-shadow duration-200', highEffort && 'cu-card', dragging && 'shadow-[0_0_0_2px_var(--a2)]')}
+        className={cn('composer relative flow-root rounded-[22px] bg-surface shadow-float transition-shadow duration-200', highEffort && 'cu-card')}
       >
         {highEffort && (
           <span aria-hidden className="cu-ring">
@@ -1050,13 +1064,17 @@ export function Composer() {
           )}
         </AnimatePresence>
         {attachments.length > 0 && (
-          <div role="group" aria-label="Attachments" className={cn(
+          <div role="group" aria-label="Attachments" data-view-scope className={cn(
             'mt-3 max-h-[calc(9.125rem+2px)] scroll-py-2 gap-1.5 overflow-y-auto overscroll-contain px-3.5 py-px [@media(min-height:800px)]:max-h-[calc(13.875rem+2px)]',
             clipList ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,265px),1fr))]' : 'flex flex-wrap',
           )}>
             {attachments.map((a) => (
-              <span key={a.path} className="group/att relative flex h-8 animate-pop items-center gap-1.5 overflow-hidden rounded-[9px] bg-surface-2 pr-2 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
-                {a.kind === 'image' ? <img src={api.fileUrl(a.path)} alt="" className="size-8 object-cover" /> : <FileText className="ml-2 size-3.5 text-ink-3" />}
+              <span key={a.path} data-attachment={a.path} className="group/att relative flex h-8 animate-pop items-center gap-1.5 overflow-hidden rounded-[9px] bg-surface-2 pr-1 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
+                {a.kind === 'image' ? (
+                  <button data-view-path={a.path} aria-label={`Open ${labelOf(a.path)}`} onClick={(e) => viewFrom(e.currentTarget, a.path)} className="shrink-0 cursor-zoom-in">
+                    <img src={api.fileUrl(a.path)} alt="" className="size-8 object-cover" />
+                  </button>
+                ) : a.folder ? <Folder className="ml-2 size-3.5 shrink-0 text-ink-3" /> : <FileText className="ml-2 size-3.5 shrink-0 text-ink-3" />}
                 <span className={cn('truncate', clipList ? 'min-w-0 flex-1' : 'max-w-[160px]')} title={labelOf(a.path)}>{labelOf(a.path)}</span>
                 {(() => {
                   const sz = readyClips.some(r => r.path === a.path) ? sizeOf(a.path) : undefined
@@ -1087,8 +1105,8 @@ export function Composer() {
                     Let it hear
                   </label>
                 )}
-                <button aria-label={`Remove ${labelOf(a.path)}`} onClick={() => setAttachments((x) => x.filter((y) => y.path !== a.path))} className="text-ink-3 hover:text-ink">
-                  <X className="size-3" />
+                <button aria-label={`Remove ${labelOf(a.path)}`} onClick={() => setAttachments((x) => x.filter((y) => y.path !== a.path))} className="flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink">
+                  <X className="size-3.5" />
                 </button>
               </span>
             ))}

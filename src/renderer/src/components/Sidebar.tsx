@@ -105,7 +105,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
       onClick={() => !renaming && void openChat(chat.id)}
       data-chat-row
       className={cn(
-        'group/chat relative flex cursor-default flex-col gap-0.5 rounded-[10px] px-3 py-2 transition-colors duration-100',
+        'group/chat relative flex cursor-default flex-col rounded-[10px] px-3 py-[7px] transition-colors duration-100',
         active ? 'current-chat' : 'hover:bg-hover',
       )}
     >
@@ -177,9 +177,10 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
                 <OrbStack accounts={live.map((a) => ({ ...a, live: true }))} size={12} max={3} />
               </span>
             ) : (
-              <span className="tabular text-[11px] text-ink-3">{relative(chat.updatedAt)}</span>
+              <span className="tabular text-[11px] text-ink-3 transition-opacity group-focus-within/chat:opacity-0 group-hover/chat:opacity-0 group-has-[[data-state=open]]/chat:opacity-0">{relative(chat.updatedAt)}</span>
             )}
-            <span className="opacity-0 transition-opacity group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 has-[[data-state=open]]:opacity-100" onClick={(e) => e.stopPropagation()}>
+            {/* In the place of the time, so that a row at rest ends in a straight edge. Beside the marks of a chat at work. */}
+            <span className={cn(live.length === 0 && 'absolute right-3 bottom-[7px]', live.length > 0 && 'hidden group-focus-within/chat:inline group-hover/chat:inline has-[[data-state=open]]:inline', "opacity-0 transition-opacity group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 has-[[data-state=open]]:opacity-100")} onClick={(e) => e.stopPropagation()}>
               <Menu
                 align="start"
                 width={220}

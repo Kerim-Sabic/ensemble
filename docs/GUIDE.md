@@ -94,6 +94,16 @@ If even the controls are missing, quit Ensemble with **Command+Q**. From Termina
 
 Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
 
+### Add files, folders and pictures
+
+Drop files or folders anywhere in the window, whichever page is open. They go into your message in the current chat, and nothing is sent until you press Send. You can also use the paperclip, or paste a picture with **Ctrl+V**. A folder is passed on as its path, so an agent can look inside it.
+
+Click a picture to see it large. Click it again to go closer, or use the wheel. Drag to move around, and use **←** and **→** for the next one. **Esc**, the round button or a click beside the picture closes it.
+
+### Stop the work
+
+Press **Esc** to stop the reply you are waiting for. When that would stop more than one agent, Ensemble asks first: press **Esc** again to stop them. The stop button works at once.
+
 ### Ask for a short answer
 
 Choose **Quick** for a single message. In Auto, greetings, small questions about code and well-known technical terms get a quick reply by themselves. The reply says so, and **Think longer** asks the same again the full way. Work, and questions about health, law, money or safety, keep full effort. You can turn this off in **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.

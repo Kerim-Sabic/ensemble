@@ -2,7 +2,7 @@ import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
 import { memo, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldCheck, ShieldQuestion, Undo2, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldCheck, ShieldQuestion, Undo2, UserPlus, X } from 'lucide-react'
 import { compactNumber } from '@/lib/derive'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn } from '@shared/tools'
@@ -116,7 +116,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
               <img key={a.path} src={api.fileUrl(a.path)} alt={a.name} data-view-path={a.path} onClick={(e) => viewFrom(e.currentTarget, a.path)} className="h-20 cursor-zoom-in rounded-[10px] object-cover shadow-card" />
             ) : (
               <button key={a.path} onClick={() => void api.showInFolder(a.path)} className="flex h-7 items-center gap-1.5 rounded-[8px] bg-surface-2 px-2 text-[12px] text-ink-2 shadow-card hover:text-ink">
-                <FileText className="size-3.5" />
+                {a.folder ? <Folder className="size-3.5" /> : <FileText className="size-3.5" />}
                 {a.name}
               </button>
             ),

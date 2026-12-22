@@ -232,8 +232,20 @@ function applyDesktop(s: Settings): void {
   }
 }
 
+/** A picture fills the window: its buttons are drawn quietly on the dark, whatever the theme is. */
+let dimmed = false
+
 function symbolColor(): string {
-  return nativeTheme.shouldUseDarkColors ? '#ECEBE8' : '#1A1917'
+  return dimmed ? '#8B8B92' : nativeTheme.shouldUseDarkColors ? '#ECEBE8' : '#1A1917'
+}
+
+function drawWindowButtons(): void {
+  if (!win || win.isDestroyed()) return
+  try {
+    win.setTitleBarOverlay({ color: '#00000000', symbolColor: symbolColor(), height: 44 })
+  } catch {
+    /* overlay unsupported on this platform */
+  }
 }
 
 function applyTheme(theme: Settings['theme']): void {
@@ -281,6 +293,12 @@ function createWindow(): void {
   })
   if (saved.maximized && !HIDDEN) win.maximize()
   guardFrames(win.webContents)
+  // A page that starts again has no picture open.
+  win.webContents.on('did-finish-load', () => {
+    if (!dimmed) return
+    dimmed = false
+    drawWindowButtons()
+  })
 
   const owner = win
   owner.webContents.on('preload-error', () => note('window', 'workspace preload failed'))
@@ -923,6 +941,10 @@ function registerIpc(): void {
       if (!img || img.isEmpty()) throw new Error('That picture cannot be copied.')
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })])
     },
+    dimWindowButtons: (on: boolean) => {
+      dimmed = on === true
+      drawWindowButtons()
+    },
     presentLaunch: (active: boolean) => presentScene(active === true),
     installUpdate: () => updates?.install(),
     openExternal: async (url: string) => {
@@ -1198,11 +1220,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
 
     nativeTheme.on('updated', () => {
       if (!win || win.isDestroyed()) return
-      try {
-        win.setTitleBarOverlay({ color: '#00000000', symbolColor: symbolColor(), height: 44 })
-      } catch {
-        /* overlay unsupported on this platform */
-      }
+      drawWindowButtons()
       if (!MICA) win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#090B10' : '#F3F2EF')
       send({ type: 'theme', dark: nativeTheme.shouldUseDarkColors })
     })

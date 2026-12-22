@@ -165,7 +165,7 @@
 .cb-bar .cg-search { width: 220px; height: 30px; }
 .cb-more { position: relative; }
 .cb-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
-.cb-more > summary::-webkit-details-marker { display: none; }
+.cb-more > summary::-webkit-details-marker, .cb-more > summary::before { display: none; }
 .cb-menu {
   position: absolute; right: 0; top: 38px; width: 260px; display: flex; flex-direction: column; gap: 8px; padding: 12px;
   border-radius: 12px; background: rgba(16, 18, 26, 0.96); box-shadow: var(--cg-shadow); z-index: 5;

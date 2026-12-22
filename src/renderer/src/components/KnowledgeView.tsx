@@ -199,7 +199,7 @@ export function KnowledgeView() {
   const vault = useStore((s) => s.vault)
   const [tab, setTab] = useState<'vault' | 'notebook'>(vault ? 'vault' : 'notebook')
   return (
-    <div className="flex h-full flex-col bg-surface-2">
+    <div className="page-ground flex h-full flex-col bg-surface-2">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
         <Segmented<'vault' | 'notebook'>
           value={tab}

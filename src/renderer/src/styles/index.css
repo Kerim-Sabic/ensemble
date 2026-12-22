@@ -30,7 +30,7 @@
   --ink: #202127;
   --ink-2: #4d5059;
   --ink-3: #686b75;
-  --ink-4: #898b91;
+  --ink-4: #74767e;
   --inverse: #ffffff;
   --link: #2f62e0;
   --ok: #1c9a55;
@@ -71,7 +71,7 @@
   --ink: #f2f3f5;
   --ink-2: #c3c7d0;
   --ink-3: #9ca3af;
-  --ink-4: #7a818f;
+  --ink-4: #868d9b;
   --inverse: #0c1322;
   --link: #86a9ff;
   --ok: #45c985;
@@ -232,6 +232,32 @@
   textarea:focus-visible,
   input:focus-visible {
     outline: none;
+  }
+  /* A list to choose from and a line that folds out, with the app's own arrow instead of the browser's. */
+  select:not([multiple]) {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23868a94' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.75 3 3 3-3'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 7px center;
+    padding-right: 24px !important;
+  }
+  summary:not(.list-none) {
+    list-style: none;
+  }
+  summary:not(.list-none)::before {
+    content: '';
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    margin-right: 5px;
+    vertical-align: -1.5px;
+    background: currentColor;
+    opacity: 0.75;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 3 3 3-3 3'/%3E%3C/svg%3E");
+    transition: transform 0.15s var(--ease-out);
+  }
+  details[open] > summary:not(.list-none)::before {
+    transform: rotate(90deg);
   }
   ::-webkit-scrollbar {
     width: 10px;
@@ -405,18 +431,19 @@ html[data-modal='true'] * {
 @media (prefers-reduced-motion: no-preference) {
   .ensemble-working { animation: ensemble-working 3s ease-in-out infinite; }
 }
-[data-sidebar] .new-chat {
-  height: 38px;
-  color: var(--action);
-  background: color-mix(in srgb, var(--action) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 14%, transparent);
-}
-[data-sidebar] .new-chat:hover { background: color-mix(in srgb, var(--action) 17%, transparent); }
-[data-sidebar] .new-chat svg { color: inherit; }
-[data-sidebar] .new-chat kbd { color: var(--ink-2); }
-[data-sidebar] .current-chat {
-  background: color-mix(in srgb, var(--action) 9%, transparent);
-  box-shadow: inset 3px 0 var(--action);
+/* A button, not a place: only the place you are in is tinted. */
+[data-sidebar] .new-chat { height: 38px; background: var(--raised); }
+[data-sidebar] .new-chat:hover { box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(24, 20, 12, 0.06); }
+[data-sidebar] .new-chat svg { color: var(--action); }
+[data-sidebar] .new-chat kbd { color: var(--ink-3); }
+[data-sidebar] .current-chat { background: color-mix(in srgb, var(--action) 12%, transparent); }
+
+/* A page of cards. In the dark a card is lighter than the page it lies on, as it is in the light. */
+.dark .page-ground {
+  background: var(--window);
+  --surface: #14171e;
+  --surface-2: #1c2029;
+  --surface-3: #262b37;
 }
 [data-sidebar] [data-chat-row]:has([data-open-chat]:focus-visible) {
   box-shadow: inset 0 0 0 2px var(--action);
@@ -446,11 +473,11 @@ html[data-modal='true'] * {
 }
 .launchpad .prompt-wrap { padding-bottom: 0; }
 .launchpad .composer { padding: 5px; }
-.launchpad .composer:not([data-ultra]):not([data-dragging]) {
+.launchpad .composer:not([data-ultra]) {
   background: color-mix(in srgb, var(--raised) 75%, var(--surface));
   box-shadow: 0 0 0 1px var(--line-2), 0 16px 52px -22px #08153430;
 }
-.launchpad .composer:not([data-ultra]):not([data-dragging]):focus-within {
+.launchpad .composer:not([data-ultra]):focus-within {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--action) 65%, transparent), 0 0 0 4px color-mix(in srgb, var(--action) 7%, transparent), 0 16px 55px -22px #08153440;
 }
 .launchpad .composer textarea { min-height: 80px; font-size: 16px; }

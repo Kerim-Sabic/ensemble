@@ -946,7 +946,7 @@ const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = 
   { keys: ['Enter'], what: 'Send' },
   { keys: ['Shift', 'Enter'], what: 'New line' },
   { keys: ['Tab'], what: 'Take the suggested message' },
-  { keys: ['Esc'], what: 'Stop the current reply' },
+  { keys: ['Esc'], what: 'Stop the current reply (twice when several agents work)' },
   { keys: ['Alt', 'G'], what: 'Make the message a goal' },
   { keys: ['Alt', 'L'], what: 'Make the message a loop' },
   { keys: ['Alt', 'U'], what: 'Pin or unpin Max for this chat' },
@@ -1128,7 +1128,7 @@ export function Palette() {
           className="selectable h-full flex-1 bg-transparent text-[15px] outline-none placeholder:text-ink-3"
         />
       </div>
-      <Command.List className="max-h-[52vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-3">
+      <Command.List className="max-h-[52vh] overflow-y-auto p-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-3">
         <Command.Empty className="px-3 py-8 text-center text-[13px] text-ink-3">Nothing matches that.</Command.Empty>
 
         {chats.length > 0 && (
@@ -1147,7 +1147,7 @@ export function Palette() {
 
         <Command.Group heading="Go to">
           <Command.Item className={itemClass} value="new chat" onSelect={go(() => newChat())}>
-            <SquarePen /> New chat
+            <SquarePen /> <span className="flex-1">New chat</span> <Hint keys={['Ctrl', 'N']} />
           </Command.Item>
           <Command.Item className={itemClass} value="needs me waiting for you ok approval inbox jump next" onSelect={go(goNeedsMe)}>
             <ShieldQuestion /> <span className="flex-1">Jump to what is waiting for you</span> <Hint keys={['Alt', 'J']} />
@@ -1159,7 +1159,7 @@ export function Palette() {
             <ChevronUp /> <span className="flex-1">Previous chat</span> <Hint keys={['Alt', '↑']} />
           </Command.Item>
           <Command.Item className={itemClass} value="mission control now working overview all chats dashboard" onSelect={go(() => setView('now'))}>
-            <Activity /> Mission control: every chat being worked on
+            <Activity /> <span className="flex-1">Mission control: every chat being worked on</span> <Hint keys={['Ctrl', '0']} />
           </Command.Item>
           <Command.Item className={itemClass} value="while you were away what happened overnight finished night summary" onSelect={go(openAway)}>
             <MoonStar /> While you were away: what happened since you left
@@ -1173,67 +1173,6 @@ export function Palette() {
           <Command.Item className={itemClass} value="import claude code sections folders conversations bring in" onSelect={() => setModal({ kind: 'import' })}>
             <FolderInput /> Bring chats in from Claude Code
           </Command.Item>
-          {chatId && (
-            <>
-              <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs timeline" onSelect={go(() => setView('flow'))}>
-                <Waypoints /> Team: see how they work together
-              </Command.Item>
-              <Command.Item className={itemClass} value="team view everyone side by side" onSelect={go(() => setView('team'))}>
-                <LayoutGrid /> Everyone side by side
-              </Command.Item>
-              <Command.Item className={itemClass} value="live view watch screen browser computer replay" onSelect={go(() => setView('live'))}>
-                <MousePointerClick /> Live: watch the team work a screen
-              </Command.Item>
-              <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
-                <PanelRight /> Show or hide the activity panel
-              </Command.Item>
-              <Command.Item className={itemClass} value="save export chat document markdown" onSelect={go(() => void api.exportChat(chatId).then((p) => p && toast('Saved the chat as a document.')))}>
-                <Download /> Save this chat as a document
-              </Command.Item>
-              <Command.Item className={itemClass} value="deliverables preview pages files documents" onSelect={() => setModal({ kind: 'deliverables', chatId })}>
-                <Files /> Deliverables
-              </Command.Item>
-              <Command.Item className={itemClass} value="studio plan film video launch director storyboard movie animation" onSelect={() => setModal({ kind: 'director', chatId })}>
-                <Clapperboard /> Studio · Plan a film
-              </Command.Item>
-              <Command.Item className={itemClass} value="studio review video clip movie film markers timing animation" onSelect={() => setModal({ kind: 'studio', chatId })}>
-                <Clapperboard /> Studio · Review video
-              </Command.Item>
-              <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
-                <History /> Time machine
-              </Command.Item>
-              <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
-                <Target /> Set a goal for this chat
-              </Command.Item>
-              <Command.Item className={itemClass} value="loop repeat again timer schedule every start a loop" onSelect={go(() => seedComposer('/loop 15m '))}>
-                <Repeat /> Start a loop
-              </Command.Item>
-              <Command.Item
-                className={itemClass}
-                value="max pin unpin ultra mode strongest models effort"
-                onSelect={go(() => void run(api.setUltra(chatId, !chat?.ultra)))}
-              >
-                <UltraGlyph size={16} /> {chat?.ultra ? 'Unpin Max for this chat' : 'Pin Max for this chat'}
-              </Command.Item>
-              {worktreesOn && (
-                <Command.Item
-                  className={itemClass}
-                  value="worktree worktrees branch each task own review merge git"
-                  onSelect={go(() => void run(api.setChatWorktrees(chatId, chat?.worktrees === false)))}
-                >
-                  <GitBranch /> {chat?.worktrees === false ? 'Give coding tasks in this chat their own worktrees' : 'Let coding tasks in this chat work in the project folder'}
-                </Command.Item>
-              )}
-              <Command.Item className={itemClass} value="pin unpin chat top" onSelect={go(() => void run(api.updateChat(chatId, { pinned: !chat?.pinned })))}>
-                {chat?.pinned ? <PinOff /> : <Pin />} {chat?.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
-              </Command.Item>
-              {busyHere && (
-                <Command.Item className={itemClass} value="stop all everyone cancel halt" onSelect={go(() => void api.stop(chatId))}>
-                  <Square /> Stop everyone in this chat
-                </Command.Item>
-              )}
-            </>
-          )}
           <Command.Item className={itemClass} value="library pictures images gallery" onSelect={go(() => setView('library'))}>
             <Images /> Library
           </Command.Item>
@@ -1244,7 +1183,7 @@ export function Palette() {
             <UserPlus /> Add an account
           </Command.Item>
           <Command.Item className={itemClass} value="settings preferences" onSelect={() => setModal({ kind: 'settings' })}>
-            <Settings2 /> Settings
+            <Settings2 /> <span className="flex-1">Settings</span> <Hint keys={['Ctrl', ',']} />
           </Command.Item>
           <Command.Item className={itemClass} value="settings video and sound native review Astra timeline audio YouTube access" onSelect={() => openSettingsAt('Video and sound')}>
             <Clapperboard /> Video and sound
@@ -1265,6 +1204,68 @@ export function Palette() {
             <Keyboard /> Keyboard shortcuts
           </Command.Item>
         </Command.Group>
+
+        {chatId && (
+          <Command.Group heading="This chat">
+            <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs timeline" onSelect={go(() => setView('flow'))}>
+              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '2']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="team view everyone side by side" onSelect={go(() => setView('team'))}>
+              <LayoutGrid /> <span className="flex-1">Everyone side by side</span> <Hint keys={['Ctrl', '3']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="live view watch screen browser computer replay" onSelect={go(() => setView('live'))}>
+              <MousePointerClick /> <span className="flex-1">Live: watch the team work a screen</span> <Hint keys={['Ctrl', '4']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
+              <PanelRight /> <span className="flex-1">Show or hide the activity panel</span> <Hint keys={['Ctrl', 'I']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="save export chat document markdown" onSelect={go(() => void api.exportChat(chatId).then((p) => p && toast('Saved the chat as a document.')))}>
+              <Download /> Save this chat as a document
+            </Command.Item>
+            <Command.Item className={itemClass} value="deliverables preview pages files documents" onSelect={() => setModal({ kind: 'deliverables', chatId })}>
+              <Files /> Deliverables
+            </Command.Item>
+            <Command.Item className={itemClass} value="studio plan film video launch director storyboard movie animation" onSelect={() => setModal({ kind: 'director', chatId })}>
+              <Clapperboard /> Studio · Plan a film
+            </Command.Item>
+            <Command.Item className={itemClass} value="studio review video clip movie film markers timing animation" onSelect={() => setModal({ kind: 'studio', chatId })}>
+              <Clapperboard /> Studio · Review video
+            </Command.Item>
+            <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
+              <History /> Time machine
+            </Command.Item>
+            <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
+              <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="loop repeat again timer schedule every start a loop" onSelect={go(() => seedComposer('/loop 15m '))}>
+              <Repeat /> <span className="flex-1">Start a loop</span> <Hint keys={['Alt', 'L']} />
+            </Command.Item>
+            <Command.Item
+              className={itemClass}
+              value="max pin unpin ultra mode strongest models effort"
+              onSelect={go(() => void run(api.setUltra(chatId, !chat?.ultra)))}
+            >
+              <UltraGlyph size={16} /> {chat?.ultra ? 'Unpin Max for this chat' : 'Pin Max for this chat'}
+            </Command.Item>
+            {worktreesOn && (
+              <Command.Item
+                className={itemClass}
+                value="worktree worktrees branch each task own review merge git"
+                onSelect={go(() => void run(api.setChatWorktrees(chatId, chat?.worktrees === false)))}
+              >
+                <GitBranch /> {chat?.worktrees === false ? 'Give coding tasks in this chat their own worktrees' : 'Let coding tasks in this chat work in the project folder'}
+              </Command.Item>
+            )}
+            <Command.Item className={itemClass} value="pin unpin chat top" onSelect={go(() => void run(api.updateChat(chatId, { pinned: !chat?.pinned })))}>
+              {chat?.pinned ? <PinOff /> : <Pin />} {chat?.pinned ? 'Unpin this chat' : 'Pin this chat to the top'}
+            </Command.Item>
+            {busyHere && (
+              <Command.Item className={itemClass} value="stop all everyone cancel halt" onSelect={go(() => void api.stop(chatId))}>
+                <Square /> Stop everyone in this chat
+              </Command.Item>
+            )}
+          </Command.Group>
+        )}
 
         {accounts.length > 0 && (
           <Command.Group heading="Team">

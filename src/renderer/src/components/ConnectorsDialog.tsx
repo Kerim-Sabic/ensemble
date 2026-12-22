@@ -289,7 +289,7 @@ function CatalogForm({ entry, edit, accountId, onDone }: { entry: CatalogEntry; 
     else setResult(t?.error || 'It did not connect.')
   }
   return (
-    <div className="space-y-4 px-6 pt-2 pb-5">
+    <div className="space-y-4 pt-2 pr-3.5 pb-5 pl-6">
       <div className="flex items-start gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]">
           <ServiceIcon entry={entry} />
@@ -449,7 +449,7 @@ function CustomForm({ edit, endpoint, accountId, onDone }: { accountId?: string;
   }
   const secretNote = edit && edit.secrets.length ? `Saved secrets (${edit.secrets.join(', ')}) show empty: leave them empty to keep them, or type a new value.` : ''
   return (
-    <div className="space-y-3.5 px-6 pt-2 pb-5">
+    <div className="space-y-3.5 pt-2 pr-3.5 pb-5 pl-6">
       <div className="flex gap-3">
         <div className="min-w-0 flex-1">
           <div className="mb-1.5 text-[12px] font-medium text-ink-2">Name</div>
@@ -640,7 +640,7 @@ export function ConnectorsDialog() {
           <ArrowLeft className="size-3.5" /> All connectors
         </button>
       )}
-      <div className="overflow-y-auto" key={step.kind}>
+      <div className="overflow-y-auto [scrollbar-gutter:stable]" key={step.kind}>
         {step.kind === 'catalog' && <CatalogForm key={step.entry.id} entry={step.entry} edit={step.edit} accountId={account?.id} onDone={back} />}
         {step.kind === 'custom' && <CustomForm accountId={account?.id} edit={step.edit} endpoint={step.endpoint} onDone={back} />}
         {step.kind === 'social' && (
@@ -654,9 +654,9 @@ export function ConnectorsDialog() {
           />
         )}
         {step.kind === 'list' && (
-          <div className="px-6 pt-2 pb-6">
+          <div className="pt-2 pr-3.5 pb-6 pl-6">
             {error && <div className="selectable mb-3 rounded-[10px] bg-bad-soft px-3 py-2 text-[12.5px] text-bad">{error}</div>}
-            <div className="sticky top-0 z-[1] -mx-6 mb-2 flex items-center gap-2 bg-raised px-6 pt-1 pb-2">
+            <div className="sticky top-0 z-[1] -mr-3.5 mb-2 -ml-6 flex items-center gap-2 bg-raised pt-1 pr-3.5 pb-2 pl-6">
               <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[9px] bg-surface px-2.5 text-ink-3 shadow-[inset_0_0_0_1px_var(--line-2)] focus-within:shadow-[inset_0_0_0_1px_var(--a2)]">
                 <Search className="size-3.5 shrink-0" />
                 <input

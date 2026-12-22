@@ -86,11 +86,11 @@ export function CortexView() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [setSearch])
 
-  if (info === undefined) return <div className="h-full bg-surface-2" />
-  if (!info && tab !== 'studies' && tab !== 'learned') return <div className="flex h-full flex-col bg-surface-2"><LearningNow /><div className="min-h-0 flex-1"><NoLibrary onBring={() => setImport(true)} /></div></div>
+  if (info === undefined) return <div className="page-ground h-full bg-surface-2" />
+  if (!info && tab !== 'studies' && tab !== 'learned') return <div className="page-ground flex h-full flex-col bg-surface-2"><LearningNow /><div className="min-h-0 flex-1"><NoLibrary onBring={() => setImport(true)} /></div></div>
 
   return (
-    <div className="flex h-full flex-col bg-surface-2">
+    <div className="page-ground flex h-full flex-col bg-surface-2">
       <div className="cortex-tabs flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2 [container:cortex-tabs/inline-size]">
         <Segmented<CortexTab>
           className="max-w-full shrink-0 overflow-x-auto [&_button]:shrink-0"

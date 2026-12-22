@@ -571,6 +571,8 @@ export interface Attachment {
   path: string
   name: string
   kind: 'image' | 'file'
+  /** A whole folder: only shown differently, agents get its path like any file's. */
+  folder?: boolean
 }
 
 /** A message on its way to another chat, kept by the main process until its draft is safe there (src/main/moves.ts). */
@@ -1778,8 +1780,10 @@ export interface EnsembleApi extends OperatorBridge {
   skillProblems(): Promise<string[]>
 
   checkUpdates(): Promise<void>
-  /** Restarts Ensemble on the downloaded version. */
+  /** While a picture fills the window, the window's own buttons are drawn quietly on the dark. Windows only. */
+  dimWindowButtons(on: boolean): Promise<void>
   presentLaunch(active: boolean): Promise<void>
+  /** Restarts Ensemble on the downloaded version. */
   installUpdate(): Promise<void>
   /** The person's own browser through the Ensemble extension (src/main/hands/brave). */
   braveStatus(): Promise<BraveStatus>

@@ -61,7 +61,7 @@ export function MemoryView() {
   const [adding, setAdding] = useState(false)
 
   return (
-    <div className="h-full overflow-y-auto bg-surface-2">
+    <div className="page-ground h-full overflow-y-auto bg-surface-2">
       <div className="mx-auto max-w-[680px] px-7 py-8">
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">

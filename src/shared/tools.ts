@@ -1,3 +1,4 @@
+import type { Attachment } from './types'
 import { videoToolKind } from './astra'
 
 // Turns a raw tool call into a short human sentence. Used by the main process
@@ -224,6 +225,9 @@ export const HIDDEN_TEAM_TOOLS = new Set(['mcp__team__assign_task', 'mcp__team__
 export const isHandsTool = (name: string): boolean => name === 'mcp__team__browser' || name === 'mcp__team__computer' || name === 'mcp__team__your_browser'
 
 export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i
+
+/** An attachment without the permissions one message gave it. */
+export const plainFile = ({ path, name, kind, folder }: Attachment): Attachment => ({ path, name, kind, ...(folder ? { folder } : {}) })
 export const AUDIO_EXT = /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i
 export const VIDEO_EXT = /\.(mp4|webm|mov|m4v|ogv)$/i
 export const MEDIA_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|mp3|wav|ogg|oga|m4a|aac|flac|opus|weba|mp4|webm|mov|m4v|ogv)$/i

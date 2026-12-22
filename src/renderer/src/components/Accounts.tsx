@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
-import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, LogIn, LogOut, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import { ACCENTS, type AccentKey, type Account, type AccountCandidate, type Provider, type SetupStatus } from '@shared/types'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { leadOf, useStore } from '@/store'
@@ -525,9 +525,12 @@ export function AccountSheet() {
 
   return (
     <Modal open onClose={close} title={account.name} bare width={480}>
-      <div className="overflow-y-auto" style={accentVars(account.accent)}>
-        <div className="relative flex flex-col items-center px-6 pt-8 pb-5">
-          <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-[var(--a-soft)] to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-[var(--a-soft)] to-transparent" style={accentVars(account.accent)} />
+      <button onClick={close} aria-label="Close" className="absolute top-4 right-4 z-[1] flex size-7 items-center justify-center rounded-[8px] text-ink-3 hover:bg-hover hover:text-ink">
+        <X className="size-4" />
+      </button>
+      <div className="relative overflow-y-auto [scrollbar-gutter:stable]" style={accentVars(account.accent)}>
+        <div className="relative flex flex-col items-center pt-8 pr-3.5 pb-5 pl-6">
           <Orb account={account} size={56} off={out || !account.enabled} className="relative" />
           <input
             key={account.id}
@@ -550,7 +553,7 @@ export function AccountSheet() {
             <SignInPanel account={account} onDone={() => setSigningIn(false)} />
           </div>
         ) : (
-          <div className="space-y-6 px-6 pb-6">
+          <div className="space-y-6 pr-3.5 pb-6 pl-6">
             {out && (
               <div className="flex items-center gap-3 rounded-[12px] bg-warn-soft px-3.5 py-3 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_30%,transparent)]">
                 <div className="min-w-0 flex-1 text-[13px]">
