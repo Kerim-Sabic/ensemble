@@ -1,7 +1,7 @@
 // What live answers can do beyond being drawn: be read while they are still being written, be put in
 // another order by what matters to the reader, be asked about, and be taken along as data. Pure
 // functions only, checked by scripts/checks/iui85.ts. Text from an agent stays text throughout.
-import { BLOCK_TYPES, formatValue, looseJson, parseBlock, text, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type Cell, type ChartBlock, type CompareBlock, type TableBlock } from './iui'
+import { BLOCK_TYPES, formatValue, looseJson, parseBlock, text, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
 
 // ───────────── a block that is still being written ─────────────
 
@@ -73,7 +73,7 @@ export function settledJson(src: string, whole = false): { text: string; done: b
       depth = stack.slice(0, open).map((f) => f.close)
     }
   }
-  return { text: src.slice(0, cut) + depth.reverse().join(''), done: false }
+  return { text: src.slice(0, cut).replace(/[,\s]+$/, '') + depth.reverse().join(''), done: false }
 }
 
 /** What is known of a block so far. `block` only holds what has fully arrived, and only when that much can be shown truthfully. */
@@ -114,6 +114,8 @@ export function readArriving(src: string): Arriving {
   return { type, title, block: r.ok ? r.block : undefined }
 }
 
+const PLAIN: Record<string, string> = { x: 'labels', y: 'values', data: 'figures', pros: 'for', cons: 'against' }
+
 /** What did arrive of a block that cannot be drawn, as lines a person can read. */
 export function outline(src: string, max = 60): { depth: number; label?: string; value?: string }[] {
   const out: { depth: number; label?: string; value?: string }[] = []
@@ -125,7 +127,10 @@ export function outline(src: string, max = 60): { depth: number; label?: string;
   } catch {
     return out
   }
-  const words = (k: string): string => k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
+  const words = (k: string): string => {
+    const w = PLAIN[k] || k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
+    return w.charAt(0).toUpperCase() + w.slice(1)
+  }
   const flat = (x: unknown): boolean => x == null || typeof x !== 'object'
   const walk = (x: unknown, depth: number, label?: string): void => {
     if (out.length >= max || depth > 6) return
@@ -145,7 +150,7 @@ export function outline(src: string, max = 60): { depth: number; label?: string;
       const head = label || name
       if (head) out.push({ depth, label: label, value: label ? undefined : name })
       for (const [k, q] of Object.entries(o)) {
-        if ((!label && ['title', 'name', 'label'].includes(k)) || (depth === 0 && k === 'type')) continue
+        if ((!label && ['title', 'name', 'label'].includes(k)) || (depth === 0 && ['type', 'kind', 'format', 'stacked'].includes(k))) continue
         walk(q, depth + (head && depth > 0 ? 1 : 0), words(k))
       }
     }
@@ -227,12 +232,15 @@ export function missingAt(b: ChartBlock): string[] {
   return b.x.filter((_, i) => b.series.some((s) => s.data[i] == null))
 }
 
-/** In plain words, or nothing when every value is there. */
+/** In plain words, and whose figures they are; nothing when every value is there. */
 export function missingWords(b: ChartBlock): string | undefined {
   const at = missingAt(b)
   if (!at.length) return undefined
   const names = at.slice(0, 3).join(', ')
-  return at.length <= 3 ? `No figure for ${names}` : `No figure for ${at.length} of ${b.x.length}: ${names} and others`
+  const where = at.length <= 3 ? names : `${at.length} of ${b.x.length}: ${names} and others`
+  const whose = b.series.filter((s) => s.data.some((v) => v == null)).map((s) => s.name)
+  if (b.series.length > 1 && whose.length < b.series.length && whose.length <= 2) return `${whose.join(' and ')} ${whose.length > 1 ? 'have' : 'has'} no figure for ${where}`
+  return `${b.series.length > 1 && whose.length < b.series.length ? 'Some figures are missing' : 'No figure'} for ${where}`
 }
 
 const ORDERED = /^((jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s+'?\d{2,4})?|q[1-4](\s+'?\d{2,4})?|(19|20)\d{2}([-/]\d{1,2}([-/]\d{1,2})?)?|w(eek)?\s?\d{1,2}|day\s?\d+|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|h[12](\s+\d{2,4})?|\d{1,2}:\d{2}|\d+)$/i
@@ -373,4 +381,63 @@ export const toTsv = (csv: string): string => {
     else out += c === ',' ? '\t' : c === '\r' ? '' : c
   }
   return out
+}
+
+// ───────────── a form: what it starts with, what is wrong, and the words it sends ─────────────
+
+export type FormValues = Record<string, string | boolean>
+
+export function formStart(fields: FormField[]): FormValues {
+  const v: FormValues = {}
+  for (const f of fields) {
+    if (f.type === 'checkbox') v[f.name] = f.default === true || f.default === 'true'
+    else if (f.type === 'range') v[f.name] = String(f.default ?? f.min ?? 0)
+    else v[f.name] = f.default != null ? String(f.default) : ''
+  }
+  return v
+}
+
+export function formProblem(f: FormField, v: string | boolean): string | null {
+  if (f.type === 'checkbox') return f.required && !v ? 'Needs to be ticked' : null
+  const s = String(v ?? '').trim()
+  if (!s) return f.required ? 'Needed' : null
+  if (f.type === 'number' || f.type === 'range') {
+    const n = Number(s)
+    if (!Number.isFinite(n)) return 'Should be a number'
+    if (f.min != null && n < f.min) return `At least ${f.min}`
+    if (f.max != null && n > f.max) return `At most ${f.max}`
+  }
+  if (f.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'Should be a date'
+  return null
+}
+
+/** One answer as words. */
+export function formShown(f: FormField, v: string | boolean): string {
+  if (f.type === 'checkbox') return v ? 'yes' : 'no'
+  const s = String(v ?? '').trim()
+  return f.type === 'select' ? f.options?.find((o) => o.value === s)?.label || s : s
+}
+
+/** "Rooms: Shared twins"; a question keeps its question mark. */
+const said = (label: string, value: string): string => `${label.replace(/:\s*$/, '')}${/\?\s*$/.test(label) ? '' : ':'} ${value}`
+const under = (s: string): string => s.replace(/\n/g, '\n  ')
+
+/** The answers, worded for a person: one or two short ones on a line, more as a list. */
+export function answersText(fields: FormField[], values: FormValues): string {
+  const parts = fields.map((f) => ({ label: f.label, value: formShown(f, values[f.name]) })).filter((p) => p.value !== '').map((p) => said(p.label, p.value))
+  if (!parts.length) return 'Answers: (none)'
+  if (parts.length <= 2 && parts.every((p) => p.length <= 60 && !p.includes('\n'))) return parts.join(', ')
+  return `Answers:\n${parts.map((p) => `- ${under(p)}`).join('\n')}`
+}
+
+/** What changed since the answers were sent, for a person: the new answer and the one it replaces. */
+export function changesText(fields: FormField[], was: FormValues, now: FormValues): string {
+  const parts = fields
+    .filter((f) => formShown(f, was[f.name]) !== formShown(f, now[f.name]))
+    .map((f) => {
+      const from = formShown(f, was[f.name])
+      return `${said(f.label, formShown(f, now[f.name]) || 'no answer')}${from ? ` (was ${from.length > 60 ? `${from.slice(0, 60)}…` : from})` : ''}`
+    })
+  if (!parts.length) return ''
+  return parts.length === 1 && !parts[0].includes('\n') ? `Changed answer. ${parts[0]}` : `Changed answers:\n${parts.map((p) => `- ${under(p)}`).join('\n')}`
 }

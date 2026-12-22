@@ -4,6 +4,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, CornerDownLeft, Send } from 'lucide-react'
 import type { ChoicesBlock, FormBlock, FormField } from '@shared/iui'
+import { answersText, changesText, formProblem, formShown, formStart, type FormValues } from '@shared/iui-live'
 import { cn } from '@/lib/util'
 import { Button, Spinner, inputClass } from '../ui'
 import { useWidth } from './Chart'
@@ -118,63 +119,6 @@ export function Choices({ block, source, arriving }: { block: ChoicesBlock; sour
 
 // ───────────── form ─────────────
 
-type Values = Record<string, string | boolean>
-
-function initial(fields: FormField[]): Values {
-  const v: Values = {}
-  for (const f of fields) {
-    if (f.type === 'checkbox') v[f.name] = f.default === true || f.default === 'true'
-    else if (f.type === 'range') v[f.name] = String(f.default ?? f.min ?? 0)
-    else if (f.type === 'select') v[f.name] = f.default != null ? String(f.default) : ''
-    else v[f.name] = f.default != null ? String(f.default) : ''
-  }
-  return v
-}
-
-function problem(f: FormField, v: string | boolean): string | null {
-  if (f.type === 'checkbox') return f.required && !v ? 'Needs to be ticked' : null
-  const s = String(v ?? '').trim()
-  if (!s) return f.required ? 'Needed' : null
-  if (f.type === 'number' || f.type === 'range') {
-    const n = Number(s)
-    if (!Number.isFinite(n)) return 'Should be a number'
-    if (f.min != null && n < f.min) return `At least ${f.min}`
-    if (f.max != null && n > f.max) return `At most ${f.max}`
-  }
-  if (f.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(s)) return 'Should be a date'
-  return null
-}
-
-function shown(f: FormField, v: string | boolean): string {
-  if (f.type === 'checkbox') return v ? 'yes' : 'no'
-  const s = String(v ?? '').trim()
-  if (f.type === 'select') return f.options?.find((o) => o.value === s)?.label || s
-  return s
-}
-
-/** The answers, worded for a person: short ones on one line, longer ones as a list. */
-export function answersText(fields: FormField[], values: Values): string {
-  const parts = fields.map((f) => ({ label: f.label, value: shown(f, values[f.name]) })).filter((p) => p.value !== '')
-  if (!parts.length) return 'Answers: (none)'
-  const short = parts.length <= 4 && parts.every((p) => p.value.length <= 40 && !p.value.includes('\n') && p.label.length <= 30)
-  if (short) return `Answers: ${parts.map((p) => `${p.label.replace(/[:?]\s*$/, '')} ${p.value}`).join(', ')}`
-  return `Answers:\n${parts.map((p) => `- ${p.label.replace(/[:?]\s*$/, '')}: ${p.value.includes('\n') ? `\n  ${p.value.replace(/\n/g, '\n  ')}` : p.value}`).join('\n')}`
-}
-
-/** What changed since the answers were sent, for a person: the new answer and the one it replaces. */
-export function changesText(fields: FormField[], was: Values, now: Values): string {
-  const parts = fields
-    .filter((f) => shown(f, was[f.name]) !== shown(f, now[f.name]))
-    .map((f) => {
-      const label = f.label.replace(/[:?]\s*$/, '')
-      const to = shown(f, now[f.name])
-      const from = shown(f, was[f.name])
-      return `${label}: ${to || 'no answer'}${from ? ` (was ${from.length > 60 ? `${from.slice(0, 60)}…` : from})` : ''}`
-    })
-  if (!parts.length) return ''
-  return parts.length === 1 && !parts[0].includes('\n') ? `Changed answer. ${parts[0]}` : `Changed answers:\n${parts.map((p) => `- ${p.replace(/\n/g, '\n  ')}`).join('\n')}`
-}
-
 /** A short list is shown whole, so picking takes one click and nothing is hidden. */
 const chips = (f: FormField): boolean => f.type === 'select' && !!f.options && f.options.length <= 5 && f.options.every((o) => o.label.length <= 28) && f.options.reduce((t, o) => t + o.label.length, 0) <= 84
 
@@ -183,7 +127,7 @@ const day = (v: string): string => {
   return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
-type FormState = { typed?: Values; sent?: Values; editing?: boolean }
+type FormState = { typed?: FormValues; sent?: FormValues; editing?: boolean }
 
 /** Which field had the cursor, so a form drawn again while someone types (the reply around it finished) gives it back. */
 let cursor: { key: string; field: string; at: number } | null = null
@@ -196,12 +140,12 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
   const [state, setState] = useKept<FormState>(key, {})
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
-  const start = initial(block.fields)
+  const start = formStart(block.fields)
   const sent = state.sent
   const locked = !!sent && !state.editing
   // Answers kept from before are laid over the form's own defaults, so a field they do not know still has one.
-  const values: Values = { ...start, ...(state.typed || sent || {}) }
-  const problems = Object.fromEntries(block.fields.map((f) => [f.name, problem(f, values[f.name])]))
+  const values: FormValues = { ...start, ...(state.typed || sent || {}) }
+  const problems = Object.fromEntries(block.fields.map((f) => [f.name, formProblem(f, values[f.name])]))
   const open = block.fields.filter((f) => problems[f.name])
   const changed = sent ? changesText(block.fields, sent, values) : ''
   const optional = block.fields.some((f) => f.required)
@@ -332,7 +276,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
             const fid = `${id}-${f.name}`
             const err = tried && !locked ? problems[f.name] : null
             const describedBy = [f.hint && `${fid}-h`, err && `${fid}-e`].filter(Boolean).join(' ') || undefined
-            const said = shown(f, (sent || values)[f.name])
+            const said = formShown(f, (sent || values)[f.name])
             const tick = f.type === 'checkbox' && !side && !locked
             return (
               <div key={f.name} className={cn('grid min-w-0 gap-x-6 border-t border-line first:border-t-0', locked ? 'py-2' : 'py-2.5', !side && 'gap-y-1')} style={{ gridTemplateColumns: side ? 'minmax(0, 0.62fr) minmax(0, 1fr)' : 'minmax(0, 1fr)' }}>

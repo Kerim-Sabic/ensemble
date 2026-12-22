@@ -983,7 +983,10 @@ function readCompare(o: Obj): CompareBlock {
   if (!judged) for (const op of options) delete op.scores
   const scores = (judged ? options.flatMap((x) => x.scores || []) : options.map((x) => x.score)).filter((x): x is number => x != null)
   const top = scores.length ? Math.max(...scores) : undefined
-  return { type: 'compare', title: opt(o.title, 160), options, criteria: judged ? criteria : undefined, scale: top == null ? undefined : top <= 1 ? 1 : top <= 5 ? 5 : top <= 10 ? 10 : 100 }
+  // Out of what: as said, else 10 (what the briefing asks for). Single scores from before criteria keep their old guess.
+  const said = num(o.scale ?? o.outOf)
+  const scale = top == null ? undefined : said != null && said >= top && said > 0 ? said : judged ? (top <= 10 ? 10 : Math.max(100, top)) : top <= 1 ? 1 : top <= 5 ? 5 : top <= 10 ? 10 : 100
+  return { type: 'compare', title: opt(o.title, 160), options, criteria: judged ? criteria : undefined, scale }
 }
 
 /** Figures by criterion, written as a list in order or as names with figures. Below zero is not a score. */

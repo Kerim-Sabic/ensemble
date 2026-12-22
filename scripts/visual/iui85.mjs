@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { REPLIES } from './iui85-replies.mjs'
 
+// acts: what a person can do with a block, and what then stands in the message box.
 const mode = process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2] : 'look'
 const arg = (k) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3)
 const only = arg('only')
@@ -16,15 +17,19 @@ const setup = `
   window.sl = ms => new Promise(r => setTimeout(r, ms))
   window.st = () => window.__ensemble.getState()
   if (!st().env.demo) throw Error('Demo only')
-  for (let i = 0; i < 8; i++) {
-    const first = [...document.querySelectorAll('button')].find(el => /^(Continue|Start with an empty chat|Skip)/.test(el.textContent.trim()))
-    if (!first) break
-    first.click(); await sl(500)
+  // Out of the welcome screens first: they name folders of this computer, which must not be in a picture.
+  window.welcome = () => !st().accounts.length || /Start with one real task|Choose a project folder/.test(document.body.textContent)
+  for (let i = 0; i < 24 && welcome(); i++) {
+    const next = [...document.querySelectorAll('button')].find(el => /^(Start with an empty chat|Continue)/.test(el.textContent.trim()) && !el.disabled)
+    if (next) next.click()
+    await sl(600)
   }
+  if (welcome()) throw Error('Still on the welcome screen')
   window.REPLIES = ${JSON.stringify(REPLIES)}
   window.Q = { offsite: 'Where should the twelve of us go for the offsite in May?' }
   // One reply on its own in a chat of its own, as the engine would hand it over.
   window.show = async (id, text = REPLIES[id], streaming) => {
+    if (welcome()) throw Error('Welcome screen in the way')
     window.chat = (await ensemble.createChat({ cwd: null })).id
     await st().openChat(chat); await sl(250)
     window.lead = st().accounts[0].id
@@ -37,7 +42,15 @@ const setup = `
     items: { ...s.items, [chat + ':' + lead]: [{ id: 'q-' + chat, ts: Date.now() - 60000, kind: 'user', text: Q[id] || 'Show me the numbers' }, { id: 'a-' + chat, ts: Date.now() - 50000, kind: 'assistant', text, ...(streaming ? { streaming: true } : {}) }] },
   }))
   window.pane = () => { let e = document.querySelector('.md'); while (e && !/(auto|scroll)/.test(getComputedStyle(e).overflowY)) e = e.parentElement; return e }
-  window.tidy = () => { const p = pane(); if (p) p.scrollTop = 0; const wide = [...document.querySelectorAll('.iui')].filter(e => e.scrollWidth > e.clientWidth + 2).length; return document.querySelectorAll('.iui').length + ' blocks, pane ' + p?.clientWidth + 'x' + p?.scrollHeight + (wide ? ' SIDEWAYS ' + wide : '') }
+  window.tidy = () => { const p = pane(); if (p) p.scrollTop = 0; const wide = [...document.querySelectorAll('.iui')].filter(e => e.scrollWidth > e.clientWidth + 8).length; return document.querySelectorAll('.iui').length + ' blocks, pane ' + p?.clientWidth + 'x' + p?.scrollHeight + (wide ? ' SIDEWAYS ' + wide : '') }
+  window.low = () => { const p = pane(); p.scrollTop = p.scrollHeight; return p.scrollTop }
+  window.near = (el) => { const p = pane(); p.scrollTop += el.getBoundingClientRect().top - 130 }
+  window.draft = () => document.querySelector('textarea[placeholder*="Ask"], [contenteditable=true]')
+  window.said = () => { const d = draft(); return d ? (d.value ?? d.textContent) : 'no message box' }
+  window.count = () => (st().items[chat + ':' + lead] || []).length
+  window.sheet = (re) => [...document.querySelectorAll('.iui-sheet')].find(e => re.test(e.getAttribute('aria-label') || ''))
+  window.key = (el, k) => { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })) }
+  window.fill = (el, v) => { Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }
   window.btn = (re, root = document) => [...root.querySelectorAll('button')].find(b => re.test((b.getAttribute('aria-label') || b.textContent).trim()) && !b.disabled)
 `
 const steps = [{ size: [1280, 1500], theme: 'light', wait: 1300 }, { js: setup }]
@@ -52,6 +65,11 @@ if (mode === 'look') {
     shot(`return await show('${id}')`, `${id}-wide-dark`, { size: WIDE, theme: 'dark' })
     shot(`return await show('${id}')`, `${id}-narrow-light`, { size: NARROW, theme: 'light' })
     if (id === 'offsite') shot(`return await show('${id}')`, `${id}-narrow-dark`, { size: NARROW, theme: 'dark' })
+    // The rest of a reply that is taller than the window.
+    if (/^(offsite|charts|charts2|quiet|calc)$/.test(id)) {
+      shot(`await show('${id}'); return low()`, `${id}-wide-light-end`, { size: WIDE, theme: 'light' })
+      shot(`await show('${id}'); return low()`, `${id}-narrow-dark-end`, { size: NARROW, theme: 'dark' })
+    }
   }
 } else if (mode === 'stream') {
   // The same reply caught part of the way through, then finished; and how much the block moved while it was written.
@@ -71,6 +89,19 @@ if (mode === 'look') {
     put('offsite', full, false); await sl(400)
     const after = [...document.querySelectorAll('.iui')].map(e => Math.round(e.getBoundingClientRect().height))
     return 'heights along the way ' + [...new Set(seen)].filter((_, i, a) => i % Math.ceil(a.length / 24) === 0).join(' ') + ' | px lost ' + shrank + ' | last ' + before + ' finished ' + after`)
+}
+if (mode === 'acts') {
+  const W = { size: [1280, 1500], theme: 'light' }
+  shot(`await show('offsite'); const before = count(); const s = sheet(/^Cost per/); const svg = s.querySelector('svg[role=img]'); const at = [...svg.querySelectorAll('text')].find(t => t.textContent === 'Lisbon').getBoundingClientRect(); const o = { bubbles: true, clientX: at.left + at.width / 2, clientY: at.top - 60, pointerId: 1 }; svg.dispatchEvent(new PointerEvent('pointermove', o)); svg.dispatchEvent(new PointerEvent('pointerdown', o)); svg.dispatchEvent(new MouseEvent('click', o)); await sl(250); btn(/^Ask about/, s).click(); await sl(500); return 'draft: ' + said() + ' | messages before and after ' + before + '/' + count()`, 'act-ask-about-a-bar', W)
+  shot(`await show('offsite'); const s = sheet(/^Three places/); const names = () => [...s.querySelectorAll('[data-opt^=h]')].map(e => e.firstChild.textContent).join(' > '); const was = names(); const w = [...s.querySelectorAll('[role=slider]')]; key(w[0], 'Home'); await sl(60); for (let i = 0; i < 2; i++) { key(w[2], 'ArrowRight'); await sl(60) } await sl(500); near(s); return was + ' then ' + names() + ' | ' + w.map(e => e.getAttribute('aria-valuetext')).join(', ')`, 'act-priorities', W)
+  shot(`const s = sheet(/^Three places/); const before = count(); btn(/^Ask with my/, s).click(); await sl(400); return 'draft: ' + said() + ' | messages ' + before + '/' + count()`, 'act-priorities-asked', W)
+  shot(`await show('offsite'); const s = () => sheet(/^Before I ask/); const f = s().querySelectorAll('input,textarea'); fill(f[0], '2027-05-11'); fill(f[1], '4'); btn(/^Shared twins/, s()).click(); fill(s().querySelector('textarea'), 'Two of us are vegetarian'); await sl(500); const c = chat; const ch = (await ensemble.createChat({ cwd: null })).id; await st().openChat(ch); await sl(400); await st().openChat(c); window.chat = c; await sl(500); low(); return 'after leaving and coming back: ' + [...s().querySelectorAll('input,textarea')].map(e => e.value).join(' | ') + ' | chosen ' + s().querySelector('[role=radio][aria-checked=true]')?.textContent + ' | on disk ' + /vegetarian/.test(localStorage.getItem('ensemble.iui') || '')`, 'act-form-kept', W)
+  shot(`const keep = st().items[chat + ':' + lead]; const s = () => sheet(/^Before I ask/); btn(/^Send answers/, s()).click(); await sl(900); near(s()); window.sentText = (st().items[chat + ':' + lead] || []).filter(i => i.kind === 'user').map(i => i.text).pop(); return 'sent: ' + sentText`, 'act-form-sent', W)
+  shot(`const s = () => sheet(/^Before I ask/); btn(/^Change answers/, s()).click(); await sl(200); btn(/^A mix/, s()).click(); await sl(250); near(s()); return 'button: ' + !!btn(/^Send the change/, s())`, 'act-form-changing', W)
+  shot(`const s = () => sheet(/^Before I ask/); btn(/^Send the change/, s()).click(); await sl(900); near(s()); return 'sent: ' + (st().items[chat + ':' + lead] || []).filter(i => i.kind === 'user').map(i => i.text).pop()`, 'act-form-changed', W)
+  shot(`await show('offsite'); let blob; navigator.clipboard.write = async (items) => { blob = await items[0].getType('image/png') }; const open = btn(/^Copy or save Cost/); open.focus(); open.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sl(300); return 'menu: ' + [...document.querySelectorAll('[role=menuitem]')].map(e => e.textContent).join(', ')`, 'act-menu', W)
+  for (const [re, file] of [['^Copy or save Cost', 'act-picture-chart'], ['^Copy or save Three', 'act-picture-compare']])
+    shot(`await show('offsite'); let blob; navigator.clipboard.write = async (items) => { blob = await items[0].getType('image/png') }; const open = btn(/${re}/); open.focus(); open.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sl(300); [...document.querySelectorAll('[role=menuitem]')].find(e => /Copy as a picture/.test(e.textContent)).click(); for (let i = 0; i < 40 && !blob; i++) await sl(150); if (!blob) return 'NO PICTURE'; const img = new Image(); img.src = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob) }); await img.decode(); img.style.cssText = 'position:fixed;inset:0;margin:auto;max-width:92%;z-index:9999;box-shadow:0 0 0 2000px #888'; img.id = 'pic'; document.body.append(img); return 'picture ' + img.naturalWidth + 'x' + img.naturalHeight + ', ' + blob.size + ' bytes'`, file, W), act("document.getElementById('pic')?.remove()")
 }
 const file = path.join(dir, `steps-${name}.json`)
 fs.writeFileSync(file, JSON.stringify(steps))

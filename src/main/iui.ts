@@ -236,15 +236,15 @@ export function guardFrames(contents: WebContents): void {
 /** What every agent is told about interactive answers. The lead's prompts add it to each briefing. */
 export const IUI_BRIEFING = `## Charts, forms and small apps in a reply
 
-In replies to the user, two kinds of fenced block are drawn live instead of shown as code: \`ui\` and \`app\`. Reach for them on these triggers, instead of what you would otherwise write:
+In replies to the user, two kinds of fenced block are drawn live: \`ui\` and \`app\`. Reach for them on these triggers, instead of what you would otherwise write:
 - Comparing options (apps, plans, tools, approaches): a \`compare\` block instead of a comparison table. One option each, short pros and cons, your pick marked "pick": true.
 - Figures across categories or over time: a \`chart\` (line over time, bar across categories).
-- You need answers from the user before you can go on: a \`form\`, one field per question, instead of a numbered list of questions. Just one decision between a few ways forward: \`choices\`.
+- You need answers from the user before you can go on: a \`form\`, one field per question, instead of numbered questions. Just one decision between a few ways forward: \`choices\`.
 - They will want to try their own numbers (a loan, a budget, a price): \`calc\`.
 - Headline figures: \`stats\`. A plan or progress: \`steps\`. How parts connect: \`diagram\`.
 - Anything else interactive (a game, a tool): an \`app\` fence.
 
-Rules: ordinary answers stay ordinary text. Say the takeaway in words as well. Only real data: never make up numbers to fill a chart. At most one or two blocks. Never in reports or messages to other agents.
+Rules: ordinary answers stay ordinary text. Say the takeaway in words as well. Only real data: never make up numbers or scores. At most one or two blocks. Never in reports or messages to other agents.
 
 A \`ui\` fence holds one JSON object. Three examples:
 \`\`\`ui
@@ -257,8 +257,8 @@ A \`ui\` fence holds one JSON object. Three examples:
 {"type":"form","fields":[{"name":"size","label":"Team size","type":"number","required":true},{"name":"budget","label":"Budget per person","type":"select","options":["Under $5","$5 to $15","More"]}]}
 \`\`\`
 Fields (? means optional):
-- compare: options [{name, summary?, pros?, cons?, score?, pick?}]
-- chart: kind bar|line|area|pie|scatter, x [labels], series [{name, data [numbers]}], unit?, stacked?
+- compare: options [{name, summary?, pros?, cons?, pick?, scores? {criterion: 0 to 10}}], criteria? [{name, weight: 1 to 3}]. With both, the user sets what matters.
+- chart: kind bar|line|area|pie|scatter, x [labels], series [{name, data [numbers, null if missing]}], unit?, stacked?
 - form: fields [{name, label, type: text|textarea|number|select|checkbox|date, options?, required?}], submit?. Sends the answers to you.
 - choices: prompt?, options [{label, detail?}]. A click sends the choice to you.
 - calc: inputs [{name, label, default, min?, max?, unit?}], outputs [{label, formula, format?: number|money|percent}]. Formulas use input names with + - * / ^ ( ), a ? b : c, min max round sqrt pow log.

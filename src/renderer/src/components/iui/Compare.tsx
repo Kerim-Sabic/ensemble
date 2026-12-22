@@ -9,7 +9,7 @@ import { useWidth } from './Chart'
 import { copyText, Do, Foot, offer, Sheet, Take, useKept, useKeepKey, Writing } from './kit'
 import { pictureOf } from './picture'
 
-const LABEL = 136
+const LABEL = 150
 
 /** How much one criterion matters: three marks. Click one, or use the arrow keys. */
 function Weight({ name, value, onChange }: { name: string; value: number; onChange(v: number): void }) {
@@ -20,13 +20,13 @@ function Weight({ name, value, onChange }: { name: string; value: number; onChan
     onChange(Math.max(0, Math.min(3, to)))
   }
   return (
-    <div role="slider" tabIndex={0} aria-label={`How much ${name} matters to you`} aria-valuemin={0} aria-valuemax={3} aria-valuenow={value} aria-valuetext={WEIGHT_WORDS[value]} onKeyDown={onKey} className="group/w -ml-1 inline-flex h-6 items-center rounded-[6px] pr-1.5 pl-1 outline-none hover:bg-hover focus-visible:shadow-[0_0_0_2px_color-mix(in_oklab,var(--link)_60%,transparent)]">
+    <div role="slider" tabIndex={0} aria-label={`How much ${name} matters to you`} aria-valuemin={0} aria-valuemax={3} aria-valuenow={value} aria-valuetext={WEIGHT_WORDS[value]} onKeyDown={onKey} className="group/w -ml-[5px] inline-flex h-6 items-center rounded-[6px] pr-1.5 pl-0.5 whitespace-nowrap outline-none hover:bg-hover focus-visible:shadow-[0_0_0_2px_color-mix(in_oklab,var(--link)_60%,transparent)]">
       {[1, 2, 3].map((k) => (
-        <span key={k} onClick={() => onChange(value === k ? k - 1 : k)} title={WEIGHT_WORDS[value === k ? k - 1 : k]} className="flex h-6 cursor-pointer items-center px-px">
-          <span className={cn('h-[5px] w-[15px] rounded-full transition-colors', k <= value ? 'bg-ink' : 'bg-line-2')} />
+        <span key={k} onClick={() => onChange(value === k ? k - 1 : k)} title={WEIGHT_WORDS[value === k ? k - 1 : k]} className="flex h-6 cursor-pointer items-center px-[3px]">
+          <span className={cn('h-[5px] w-[18px] rounded-full transition-colors', k <= value ? 'bg-ink' : 'bg-line-2')} />
         </span>
       ))}
-      <span className="pl-1.5 text-[11.5px] text-ink-3">{WEIGHT_WORDS[value]}</span>
+      <span className="pl-1 text-[11.5px] text-ink-3">{WEIGHT_WORDS[value]}</span>
     </div>
   )
 }
@@ -125,7 +125,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
     !arriving && (
       <span data-nopic>
         <Do onClick={() => void offer(`${block.title ? `${block.title}: ` : ''}let’s go with ${block.options[i].name}.`)} title="Puts this in the message box. You send it.">
-          Go with {block.options[i].name}
+          Go with {block.options[i].name.length > 22 ? 'this one' : block.options[i].name}
         </Do>
       </span>
     )
@@ -145,7 +145,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
 
   return (
     <Sheet
-      title={block.title}
+      title={block.title || 'Options'}
       label="Options compared"
       aside={
         !arriving && (
@@ -249,7 +249,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
           >
             <span aria-live="polite">
               {!touched ? (
-                <span data-nopic>Say what matters to you with the marks beside each row, and the order follows.</span>
+                <span data-nopic>Set how much each row matters to you, and the order follows.</span>
               ) : rank.totals[lead] == null ? (
                 'Nothing counts at the moment, so the order is as it was.'
               ) : (

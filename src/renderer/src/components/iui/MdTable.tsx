@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, BarChart3, Check, Table2 } from 'lucide-react'
 import { num, type ChartBlock, type Format } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { ChartPlot } from './Chart'
-import { hash, useKept } from './kit'
+import { hash, useKeepKey, useKept } from './kit'
 
 type El = ReactElement<{ children?: ReactNode; style?: CSSProperties; className?: string }>
 
@@ -181,13 +181,13 @@ export function MdTable({ children }: { children?: ReactNode }) {
   )
 }
 
-/** The text a task list lives in, so a tick is remembered while the app is open. */
+/** The text a task list lives in, so a tick is remembered (keep.ts). */
 export const TaskScope = createContext('')
 
 /** A [ ] or [x] in a task list, tickable. A tick is for the reader; nothing is sent. */
 export function TaskBox({ checked, at }: { checked?: boolean; at: number }) {
   const scope = useContext(TaskScope)
-  const [on, setOn] = useKept<boolean>(`task:${scope}:${at}`, !!checked)
+  const [on, setOn] = useKept<boolean>(useKeepKey(`task${at}`, scope), !!checked)
   return (
     <button
       type="button"

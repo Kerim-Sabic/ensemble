@@ -179,7 +179,7 @@ export function Foot({ children, action, className }: { children?: ReactNode; ac
 /** A quiet word that does something. */
 export function Do({ children, onClick, disabled, title }: { children: ReactNode; onClick(): void; disabled?: boolean; title?: string }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} title={title} className="-mx-1.5 max-w-[260px] truncate rounded-[7px] px-1.5 py-1 text-[12.5px] font-medium text-link transition-colors hover:bg-hover disabled:opacity-40">
+    <button type="button" onClick={onClick} disabled={disabled} title={title} className="-mx-1.5 max-w-[min(260px,calc(100%+12px))] truncate rounded-[7px] px-1.5 py-1 text-[12.5px] font-medium text-link transition-colors hover:bg-hover disabled:opacity-40">
       {children}
     </button>
   )
@@ -274,7 +274,7 @@ export function Fallback({ source, lang, reason }: { source: string; lang: strin
         <div className="pb-1 text-[13px] leading-relaxed text-ink-2">
           {lines.map((l, i) => (
             <div key={i} style={{ paddingLeft: l.depth * 16 }} className="break-words">
-              {l.label && <span className="text-ink-3 first-letter:uppercase">{l.label}{l.value ? ': ' : ''}</span>}
+              {l.label && <span className="text-ink-3">{l.label}{l.value ? ': ' : ''}</span>}
               {l.value}
             </div>
           ))}
@@ -282,7 +282,7 @@ export function Fallback({ source, lang, reason }: { source: string; lang: strin
         <Foot action={<Do onClick={() => setCode((c) => !c)}>{code ? 'Hide the source' : 'Show the source'}</Do>}>
           <span className="inline-flex items-baseline gap-2">
             <span className="inline-block size-1.5 shrink-0 -translate-y-px rounded-full bg-warn" aria-hidden />
-            <span>{unfinished(reason) ? 'This was cut off before it was finished, so only what arrived is listed.' : `This could not be drawn, so it is listed instead: ${reason}`}</span>
+            <span>{unfinished(reason) ? 'This was cut off before it was finished, so only what arrived is listed.' : plainly(reason)}</span>
           </span>
         </Foot>
         {code && (
@@ -306,6 +306,13 @@ export function Fallback({ source, lang, reason }: { source: string; lang: strin
 }
 
 const unfinished = (reason: string): boolean => /ends too early|never (closed|ends)|Expected ","/.test(reason)
+
+/** Why a block is listed and not drawn, without the reader's own terms for its parts. */
+function plainly(reason: string): string {
+  const kind = /^"(.+)" is not a block type/.exec(reason)?.[1]
+  if (kind) return `Ensemble has no way to draw a “${kind}”, so what it holds is listed.`
+  return `This could not be drawn, so it is listed instead. ${reason}${/[.!?]$/.test(reason) ? '' : '.'}`
+}
 
 /** One block failing to draw shows its source instead; the rest of the reply carries on. */
 export class Guard extends Component<{ source: string; lang: string; children: ReactNode }, { error: string | null }> {

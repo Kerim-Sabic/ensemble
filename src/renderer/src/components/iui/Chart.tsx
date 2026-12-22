@@ -233,7 +233,7 @@ export function endNames(b: ChartBlock, width: number): number {
   if (b.kind === 'bar' && !b.stacked) return 0
   if (b.series.some((s) => s.data[b.x.length - 1] == null || (b.stacked && (s.data[b.x.length - 1] as number) < 0))) return 0
   const w = Math.max(...b.series.map((s) => textWidth(s.name, 12)))
-  return w > 150 ? 0 : Math.ceil(w) + 24
+  return w > 150 ? 0 : Math.ceil(w) + 28
 }
 
 /** Heights for names that would overlap, moved apart as little as possible; null when they would end up far from what they name. */
@@ -561,7 +561,7 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
         {xLabels.map(({ i, text }) => (
           <text
             key={i}
-            x={Math.min(Math.max(cx(i), left + textWidth(text, AXIS_FONT) / 2), left + pw - (isBar ? 0 : textWidth(text, AXIS_FONT) / 2) + (isBar ? 0 : right))}
+            x={Math.min(Math.max(cx(i), textWidth(text, AXIS_FONT) / 2), left + pw - (isBar ? 0 : textWidth(text, AXIS_FONT) / 2) + (isBar ? 0 : right))}
             y={height - 8}
             textAnchor="middle"
             fontSize={picked === i ? 12 : AXIS_FONT + (isBar && n <= 8 ? 1 : 0)}
