@@ -1,0 +1,50 @@
+[
+ {
+  "size": [
+   1280,
+   760
+  ],
+  "theme": "light",
+  "wait": 1800
+ },
+ {
+  "js": "for (let i=0;i<8;i++){ const b=[...document.querySelectorAll('button')].find(b=>/^(Continue|Start using Ensemble|Get started)$/i.test(b.textContent.trim())); if(!b) break; b.click(); await new Promise(r=>setTimeout(r,900)); } window.__sl=(ms)=>new Promise(r=>setTimeout(r,ms)); window.__S=()=>window.__ensemble.getState(); const a=window.__S().accounts.find(a=>a.provider==='claude'); const st=window.__S().statuses; const E=['low','medium','high','xhigh','max']; const m=(v,l,d)=>({value:v,label:l,description:d,efforts:E}); window.__ensemble.setState({statuses:{...st,[a.id]:{...st[a.id],models:[m('default','Default (recommended)','Use the default model (currently Opus 5.6)'),m('opus','Opus 5.6','For complex work and everyday tasks'),m('opus[1m]','Opus 5.6 (1M context)','For long sessions'),m('fable','Fable 5.2','For your toughest challenges'),m('sonnet','Sonnet 5.6','Most efficient for simpler tasks'),m('sonnet[1m]','Sonnet 5.6 (1M context)','For long sessions'),m('haiku','Haiku 5.5','Fastest for quick answers'),m('claude-opus-5-5','Opus 5.5','Previous Opus'),m('claude-sonnet-5-5','Sonnet 5.5','Previous Sonnet')]}}}); await window.__sl(300); const b=document.querySelector('button[aria-label^=\"Model for\"]'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); await window.__sl(600); window.__mm=()=>{const mm=document.querySelector('[role=menu]'); const e=document.querySelector('[data-effort]'); if(e.getBoundingClientRect().bottom>mm.getBoundingClientRect().bottom+1) throw Error('Effort is out of view'); return 'scroll '+mm.scrollHeight+'/'+mm.clientHeight+' effort '+Math.round(e.getBoundingClientRect().top)+'-'+Math.round(e.getBoundingClientRect().bottom)+' menu ends '+Math.round(mm.getBoundingClientRect().bottom)+' wide '+mm.scrollWidth+'/'+mm.clientWidth}; return window.__mm()",
+  "wait": 400,
+  "shot": "auto-effort86-many.png"
+ },
+ {
+  "js": "[...document.querySelectorAll('[role=menuitemradio]')].find(x=>x.getAttribute('aria-label')==='Extra high').click(); await window.__sl(700); const a=window.__S().accounts.find(a=>a.provider==='claude'); if(a.effort!=='xhigh'||!document.querySelector('[role=menu]')) throw Error('Not set, or the menu closed'); return 'effort '+a.effort+' open '+!!document.querySelector('[role=menu]')+' | '+document.querySelector('[data-effort]').innerText.replace(/\\s+/g,' ')",
+  "wait": 300,
+  "theme": "dark",
+  "shot": "auto-effort86-xhigh-dark.png"
+ },
+ {
+  "js": "const f=[...document.querySelectorAll('[role=menuitem]')].find(x=>/on all/.test(x.innerText)); f.click(); await window.__sl(700); if(window.__S().accounts.some(a=>a.provider==='claude'&&a.effort!=='xhigh')||window.__S().accounts.some(a=>a.provider!=='claude'&&a.effort)) throw Error('Set for all went wrong'); return window.__S().accounts.map(a=>a.provider+':'+a.effort).join(' ')+' | '+document.querySelector('[data-effort]').innerText.replace(/\\s+/g,' ')",
+  "wait": 300,
+  "theme": "light",
+  "shot": "auto-effort86-all.png"
+ },
+ {
+  "js": "const on=document.querySelector('[role=menuitemradio][data-state=checked]'); on.focus(); on.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})); await window.__sl(100); const now=document.activeElement.getAttribute('aria-label'); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); await window.__sl(500); return 'focus '+now+' effort '+window.__S().accounts.find(a=>a.provider==='claude').effort",
+  "wait": 200
+ },
+ {
+  "js": "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await window.__sl(400); const a=window.__S().accounts.find(a=>a.provider==='chatgpt'); await window.ensemble.updateAccount(a.id,{model:'gpt-6.3-astra',effort:'persistent'}); window.__S().setFocus(a.id); await window.__sl(500); const b=document.querySelector('button[aria-label^=\"Model for\"]'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); await window.__sl(500); return window.__mm()",
+  "wait": 300,
+  "shot": "auto-effort86-gpt.png"
+ },
+ {
+  "js": "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await window.__sl(300); const a=window.__S().accounts.filter(a=>a.provider==='claude')[1]; await window.ensemble.updateAccount(a.id,{effort:'low'}); window.__S().setModal({kind:'account',id:a.id}); await window.__sl(700); const x=[...document.querySelectorAll('[role=dialog] button')].find(x=>/on all/.test(x.innerText)); x?.scrollIntoView({block:'center'}); await window.__sl(300); return x?x.innerText:'none'",
+  "wait": 300,
+  "shot": "auto-effort86-dialog.png"
+ },
+ {
+  "size": [
+   960,
+   640
+  ],
+  "wait": 500,
+  "js": "window.__S().setModal(null); await window.__sl(300); const a=window.__S().accounts.find(a=>a.provider==='claude'); window.__S().setFocus(a.id); await window.__sl(300); const b=document.querySelector('button[aria-label^=\"Model for\"]'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); await window.__sl(500); return window.__mm()",
+  "shot": "auto-effort86-small.png"
+ }
+]

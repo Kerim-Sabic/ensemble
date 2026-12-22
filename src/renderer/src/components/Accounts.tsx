@@ -8,6 +8,7 @@ import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputC
 import { Orb, UsageBar } from './Orb'
 import { AccountResets } from './Resets'
 import { ModelRefresh } from './ModelRefresh'
+import { useEffortForAll } from './EffortStrip'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
   // Not added here: the Operator is turned on in Settings › Operator.
@@ -483,6 +484,7 @@ export function AccountSheet() {
   }, [account?.provider, id])
   const setModal = useStore((s) => s.setModal)
   const run = useStore((s) => s.run)
+  const effortForAll = useEffortForAll(account)
   const [refreshing, setRefreshing] = useState(false)
   const [signingIn, setSigningIn] = useState(false)
   // How the allowance stands against the time it has to last, and what the app runs because of it.
@@ -650,19 +652,22 @@ export function AccountSheet() {
                       footer={account.enabled && status?.state === 'ready' && <ModelRefresh id={account.id} />} />
                   </Row>
                 )}
-                {account.provider === 'claude' && (canUpdate || autoUpdateClaude) && (
-                  <Row label="Keep Claude Code updated" hint="Checks every 30 minutes while Ensemble is open. Installs updates for all Claude accounts on this computer.">
-                    <Toggle checked={autoUpdateClaude} onChange={v => void run(api.updateSettings({ autoUpdateClaude: v }))} label="Keep Claude Code updated" />
-                  </Row>
-                )}
                 {(account.provider !== 'gemini' || efforts.length > 0 || !!account.effort) && (
-                  <Row label="Effort" hint={effortsOf.persistent ? 'Higher thinks longer and uses more allowance. Persistent keeps reasoning through long tasks.' : 'Higher thinks longer and uses more allowance.'}>
+                  <Row label="Effort" hint={<>
+                    {effortsOf.persistent ? 'Higher thinks longer and uses more allowance. Persistent keeps reasoning through long tasks.' : 'Higher thinks longer and uses more allowance.'}
+                    {effortForAll && <button onClick={effortForAll.set} className="-mx-1 mt-1 block rounded-[6px] px-1 text-left font-medium text-link hover:underline">{effortForAll.label}</button>}
+                  </>}>
                     <Picker
                       value={account.effort || ''}
                       width={300}
                       options={effortOptions}
                       onChange={(v) => void run(api.updateAccount(account.id, { effort: v || null }))}
                     />
+                  </Row>
+                )}
+                {account.provider === 'claude' && (canUpdate || autoUpdateClaude) && (
+                  <Row label="Keep Claude Code updated" hint="Checks every 30 minutes while Ensemble is open. Installs updates for all Claude accounts on this computer.">
+                    <Toggle checked={autoUpdateClaude} onChange={v => void run(api.updateSettings({ autoUpdateClaude: v }))} label="Keep Claude Code updated" />
                   </Row>
                 )}
                 <Row label="Team lead" hint="The lead plans the work and hands parts of it to the others.">

@@ -1,15 +1,16 @@
-import { ChevronDown, ChevronRight, Gauge, Infinity as Endless } from 'lucide-react'
+import { ChevronDown, Gauge, Infinity as Endless } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import type { Account } from '@shared/types'
 import { peakEffort, selectedModel } from '@shared/astra'
 import { modelForTier, newestAstra } from '@shared/budget'
 import { agentKey, useStore } from '@/store'
-import { EFFORT_HINT, PERSISTENT, api, effortChoices, effortLabel, prettyModel } from '@/lib/util'
+import { PERSISTENT, api, effortChoices, effortLabel, prettyModel } from '@/lib/util'
 import { Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../../ui'
 import { ModelRefresh } from '../../ModelRefresh'
+import { EffortStrip, effortSays, useEffortForAll } from '../../EffortStrip'
 
 /** A hint that wraps at the menu's width instead of widening it. */
-const Hint = ({ children }: { children: string }) => <span className="block max-w-[248px] whitespace-normal">{children}</span>
+const Hint = ({ children }: { children: string }) => <span className="block max-w-[300px] whitespace-normal">{children}</span>
 
 /**
  * The model and effort the next message will run with, changeable in place. `strongest`: the message runs
@@ -23,6 +24,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
   const why = useStore((s) => (s.chatId && !account.model ? s.agents[agentKey(s.chatId, account.id)]?.modelWhy : undefined))
   const smart = useStore((s) => s.settings.smartModels)
   const run = useStore((s) => s.run)
+  const forAll = useEffortForAll(account)
   // An agent started inside a chat has no settings of its own: it shows what it runs, and why.
   if (account.spawned) {
     const label = prettyModel(live) || 'Picked when it starts'
@@ -57,7 +59,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
   return (
     <Menu
       side="top"
-      width={astra ? 304 : 288}
+      width={336}
       trigger={
         <button
           aria-label={['Model for ' + account.name, name, effortNow].join(', ')}
@@ -118,42 +120,25 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
         </>
       )}
       {status?.state === 'ready' && account.enabled && account.provider !== 'operator' && <ModelRefresh id={account.id} />}
-      <MenuSeparator />
-      {/* The usual efforts one level down, so the menu fits above the box on a short window; Persistent stays one click away. */}
-      {(plain.length > 0 || missing) && <DropdownMenu.Sub>
-        <DropdownMenu.SubTrigger
-          aria-label={`Effort: ${effortNow}`}
-          className="flex min-h-8 cursor-default items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover"
-        >
-          <span className="flex size-4 items-center justify-center text-ink-3">
-            <Gauge className="size-[15px]" strokeWidth={1.75} />
-          </span>
-          <span className="min-w-0 flex-1">Effort</span>
-          <span className="text-[12px] text-ink-3">{effortNow}</span>
-          <ChevronRight className="size-3.5 shrink-0 text-ink-4" />
-        </DropdownMenu.SubTrigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.SubContent
-            sideOffset={6}
-            collisionPadding={10}
-            className="no-drag z-[71] max-h-[var(--radix-dropdown-menu-content-available-height)] w-[272px] max-w-[85vw] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop outline-none"
-          >
-            <MenuItem checked={!account.effort} onSelect={() => set({ effort: null })}>
-              Default
-            </MenuItem>
-            {plain.map((e) => (
-              <MenuItem key={e} checked={e === account.effort} hint={EFFORT_HINT[e] && <Hint>{EFFORT_HINT[e]}</Hint>} onSelect={() => set({ effort: e })}>
-                {effortLabel(e)}
-              </MenuItem>
-            ))}
-            {missing && (
-              <MenuItem checked hint={<Hint>{`${modelName} does not offer it, so it runs at its default effort. Kept as you set it: pick another to change it.`}</Hint>} onSelect={() => set({ effort: null })}>
-                {effortLabel(missing)} (not offered)
-              </MenuItem>
-            )}
-          </DropdownMenu.SubContent>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Sub>}
+      {/* Always in view, however many models are listed above: a long list used to push it out of sight. */}
+      {(plain.length > 0 || missing || persistent) && <div className="sticky -bottom-1 z-10 -mx-1 -mb-1 border-t border-line bg-raised px-1 pb-1" data-effort>
+      {(plain.length > 0 || missing) && (
+        <>
+          <MenuLabel>Effort for {account.name}</MenuLabel>
+          <EffortStrip efforts={plain} value={missing || account.effort || ''} onPick={(effort) => set({ effort })} />
+          <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] leading-snug text-ink-3" role="status">
+            <Hint>{automatic ? `Max mode runs it at ${effortLabel(automatic)} until you choose` : effortSays(account.effort, missing, modelName)}</Hint>
+          </div>
+          {forAll && (
+            <DropdownMenu.Item
+              onSelect={(e) => { e.preventDefault(); forAll.set() }}
+              className="mx-0 flex min-h-7 cursor-default items-center rounded-[8px] px-2.5 py-1 text-[12px] text-link outline-none data-[highlighted]:bg-hover"
+            >
+              {forAll.label}
+            </DropdownMenu.Item>
+          )}
+        </>
+      )}
       {persistent && !astra?.efforts?.includes(PERSISTENT) && (
         <MenuItem
           icon={<Endless className="size-[15px] text-[var(--a2)]" strokeWidth={1.9} />}
@@ -164,6 +149,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
           Persistent reasoning
         </MenuItem>
       )}
+      </div>}
     </Menu>
   )
 }

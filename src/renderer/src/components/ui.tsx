@@ -307,7 +307,7 @@ export function Modal({
   )
 }
 
-export function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Row({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center gap-6 py-3">
       <div className="min-w-0 flex-1">
