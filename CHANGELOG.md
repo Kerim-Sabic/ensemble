@@ -2,7 +2,7 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
-## Unreleased
+## 8.0.1 (2026-12-22)
 
 - **See new models when you open the picker.** Chat and team settings refresh the list for your Claude, ChatGPT or Gemini account. You can retry without losing your selection.
 - **See which Claude version you’re using.** The picker names the current version behind Opus and Sonnet. This release includes Claude Code 2.1.354 for Opus 5.6 and Sonnet 5.6 on eligible accounts. For a standard native installation, you can turn on **Keep Claude Code updated** in the account settings.
