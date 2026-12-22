@@ -1,0 +1,338 @@
+// 8.3 "fast": which messages go light, and the program that is started while the person types.
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Checks, Ctx } from './ctx'
+import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, LONG_TALK, simpleKind, type SimpleKind } from '../../src/shared/simple'
+import { conversational } from '../../src/shared/conversation'
+import { ClaudeRuntime } from '../../src/main/providers/claude'
+import { IDLE } from '../../src/main/session'
+import type { RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
+
+const SIMPLE: [string, SimpleKind][] = [
+  ['hi', 'talk'], ['Hello!', 'talk'], ['hey there 👋', 'talk'], ['good morning', 'talk'], ['how are you?', 'talk'], ['thanks a lot', 'talk'], ['Got it, thank you so much!', 'talk'],
+  ['bok', 'talk'], ['Hvala puno!', 'talk'], ['dobro jutro', 'talk'], ['Danke schön', 'talk'], ['¡Muchas gracias!', 'talk'], ['merci beaucoup', 'talk'], ['ciao', 'talk'], ['obrigada', 'talk'], ['こんにちは', 'talk'], ['спасибо', 'talk'], ['thanks, please', 'talk'],
+  ['what does that mean?', 'followup'], ['What do you mean by that?', 'followup'], ['explain that simply', 'followup'], ['can you explain it in plain english?', 'followup'], ['shorter please', 'followup'], ['tl;dr', 'followup'], ['why?', 'followup'], ['give me an example', 'followup'], ['in German', 'followup'],
+  ['Što to znači?', 'followup'], ['kraće molim', 'followup'], ['Was bedeutet das?', 'followup'], ['¿Qué significa eso?', 'followup'], ['ça veut dire quoi ?', 'followup'], ['cosa vuol dire?', 'followup'],
+  ['What is an API?', 'question'], ['what does HTTP stand for?', 'question'], ['What is the capital of France?', 'question'], ['define idempotent', 'question'], ["what's the difference between TCP and UDP?", 'question'], ['who was Ada Lovelace?', 'question'], ['how do you say goodbye in Japanese?', 'question'],
+  ['what is 15% of 240?', 'question'], ['what is 12 * 8', 'question'], ['convert 10 km to miles', 'question'], ['how many minutes are in a week?', 'question'],
+  ['Što je kompajler?', 'question'], ['Was ist ein Webhook?', 'question'], ['¿Qué es un puntero?', 'question'], ["Qu'est-ce que la photosynthèse ?", 'question'], ["cos'è un algoritmo?", 'question'], ['O que é uma API?', 'question'],
+]
+
+/** Short, and each of them work, a go-ahead, or about something that has to be looked at. */
+const FULL = [
+  'yes', 'ok', 'OK.', 'sure', 'go ahead', 'yes, do it', 'do it', 'fix it', 'release it', 'ship it', 'merge it', 'continue', 'again', 'retry', 'stop', 'wait', 'no', 'great', 'perfect', 'sounds good', 'looks good', '👍', '2', 'the second one',
+  'thanks, now delete the old branch', 'hi, can you deploy?', 'thanks\napprove', 'hello, fix the login',
+  'da, napravi to', 'može', 'popravi', 'objavi', 'pokreni testove', 'ja, mach das', 'sí, hazlo', 'oui, vas-y', 'sì, fallo', 'ja, doe maar',
+  "what's in this folder?", 'what is wrong with my code?', 'why does the build fail?', 'what is the latest version of Node?', "what's the weather today?", 'who is the current president?', 'what is the status?', '10-4',
+  'what does this error mean: TypeError', 'what is in package.json?', 'what does src/main/hub.ts do?', '¿qué significa este error?', 'was bedeutet dieser Fehler?', 'what is the best way to delete the production database?',
+  'what do you mean by that error?', 'where are we on the plan?', 'are you done with the edits?', 'what is 50 divided by the local tax rate?', 'update', 'done', 'status of my refund', 'check the invoice', 'please stop',
+  'explain the architecture of this project', 'how much does it cost?', 'what is our refund policy?', 'define a migration plan for the database',
+]
+
+type Seen = { o: RuntimeOptions; sent: TurnInput[]; prepared: number; disposed: boolean }
+
+/** A team whose programs only record what they are asked: no scripted play, no timers. */
+async function team(c: Ctx, name: string) {
+  const { hub: h } = await c.freshHub(name)
+  h.contextInDemo = true
+  h.updateSettings({ smartTitles: false, worktrees: false, smartModels: false })
+  const seen: Seen[] = []
+  const real = h.buildRuntime.bind(h)
+  h.buildRuntime = (s, r) => {
+    const demo = real(s, r)
+    const o = (demo as unknown as { o: RuntimeOptions }).o
+    demo.dispose()
+    const it: Seen = { o, sent: [], prepared: 0, disposed: false }
+    seen.push(it)
+    return {
+      prepare() { it.prepared++ },
+      send(input: TurnInput) { it.sent.push(input) },
+      steer: () => true,
+      async interrupt() { o.host.emit({ type: 'turn-end', status: 'interrupted', durationMs: 1, resultText: '' }) },
+      async setPermission(level) { o.permission = level },
+      dispose() { it.disposed = true },
+    }
+  }
+  const claude = h.accounts.accounts.find((a) => a.provider === 'claude' && a.enabled && !a.spawned)!
+  const model = h.accounts.statuses.get(claude.id)?.models?.find((m) => m.value && m.efforts?.includes('low') && m.efforts.includes('high'))!
+  h.updateAccount(claude.id, { model: model.value })
+  const chatIn = (folder: string, title: string) => {
+    const cwd = path.join(c.work, `fast83-${folder}`)
+    fs.mkdirSync(cwd, { recursive: true })
+    const chat = h.createChat({ cwd, title })
+    chat.leadId = claude.id
+    return chat
+  }
+  const session = (chat: { id: string }) => h['session'](h['need'](chat.id), claude)
+  const last = () => seen.at(-1)!
+  const lastSent = () => seen.flatMap((s) => s.sent).at(-1)!
+  const say = (chat: { id: string }, text: string, mode?: 'quick' | 'plan' | 'ultra') => h.send({ chatId: chat.id, to: claude.id, text, mode })
+  /** The reply under way ends as one from the program would. */
+  const reply = (chat: { id: string }, text = 'Checked the date parser.', reported?: string) => {
+    const o = [...seen].reverse().find((s) => s.sent.length && s.o.host)!.o
+    if (reported) o.host.emit({ type: 'session', sessionId: `demo-${chat.id}`, model: reported })
+    o.host.emit({ type: 'text-start', id: `a-${Math.random()}` })
+    const id = session(chat).items.filter((i) => i.kind === 'assistant').at(-1)!.id
+    o.host.emit({ type: 'text-end', id, text })
+    o.host.emit({ type: 'turn-end', status: 'done', resultText: text, durationMs: 1 })
+  }
+  const tools = (s: Seen) => s.o.tools.map((t) => t.name)
+  return { h, seen, claude, model, chatIn, session, last, lastSent, say, reply, tools }
+}
+
+const checkFast: Checks = async (c) => {
+  // ── which messages are simple ──
+  c.check('At least sixty example messages', SIMPLE.length + FULL.length >= 60, String(SIMPLE.length + FULL.length))
+  c.same('Greetings, short questions and follow-ups are known, in several languages', SIMPLE.filter(([t, k]) => simpleKind(t) !== k).map(([t]) => `${t} -> ${simpleKind(t)}`), [])
+  c.same('Go-aheads, work and anything that must be looked at take the full route', FULL.filter((t) => simpleKind(t) !== null).map((t) => `${t} -> ${simpleKind(t)}`), [])
+  c.same('The narrow rule of 8.0 is still inside the wider one', ['hello', 'thank you so much', 'What is API', 'what do you mean?', 'say that again', 'what is 7 + 8', 'are you there'].filter((t) => conversational(t) && !simpleKind(t)), [])
+  c.same('A long or many-line message is never simple', [simpleKind(`what is ${'very '.repeat(30)}long`), simpleKind('hi\nand then release')], [null, null])
+  const at = { replied: true, ready: false, size: 100 }
+  c.same('A follow-up needs a reply to follow', [lightTurn('why?', { ...at, replied: false }), lightTurn('why?', at)], [null, 'brief'])
+  c.same('A running program or a long conversation is kept', [lightTurn('thanks', { ...at, ready: true }), lightTurn('thanks', { ...at, size: LONG_TALK + 1 }), lightTurn('thanks', at), lightTurn('fix it', { ...at, ready: true })], ['follow', 'follow', 'brief', null])
+  c.same('Effort changes mid-conversation only where the cache is kept', ['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-5-20261001', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-opus-6', 'claude-opus-5', 'claude-sonnet-5', 'claude-sonnet-4-5', 'claude-opus-4-8', 'claude-fable-5', 'claude-sonnet-5-20261001', 'opus', 'gpt-6', undefined].map(keepsCacheAcrossEffort),
+    [true, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false])
+
+  await checkTurns(c)
+  await checkPrepared(c)
+  await checkRuntime(c)
+}
+
+async function checkTurns(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83')
+  const { h, claude, model } = t
+  try {
+    const chat = t.chatIn('turns', 'Parser work')
+    t.say(chat, 'hi')
+    const first = t.last()
+    c.same('A first greeting goes with the short briefing and no tools, lightly', [first.o.tools.length, Object.keys(first.o.connectors || {}).length, first.o.jsonOnly, first.o.effort], [0, 0, true, 'low'])
+    c.same('The model is the chosen one', first.o.model, model.value)
+    t.reply(chat, 'Hello.')
+
+    t.say(chat, 'Add a unit test for the date parser')
+    const work = t.last()
+    c.check('Work after a greeting gets the full team again', t.tools(work).includes('assign_task') && work.o.effort !== 'low' && !work.sent.at(-1)!.text.includes(LIGHT_NOTE.trim()), t.tools(work).join(' '))
+    t.reply(chat, 'Added it.', 'claude-opus-5-6')
+
+    const builds = t.seen.length
+    t.say(chat, 'what does that mean?')
+    const note = t.lastSent()
+    c.same('A small follow-up stays with the running program', t.seen.length, builds)
+    c.same('With light effort for that reply alone', note.effort, 'low')
+    c.check('One line in place of the team notes', note.text.includes(LIGHT_NOTE.trim()) && !/<auto|plan_parallel_work|idle accounts/i.test(note.text), note.text)
+    c.same('The window says what it did', t.session(chat).state.requestedEffort, 'low')
+    t.reply(chat)
+
+    t.say(chat, 'yes, do it')
+    const go = t.lastSent()
+    c.check('A go-ahead runs at full effort with nothing added', go.effort === undefined && !go.text.includes(LIGHT_NOTE.trim()), go.text)
+    c.check('And the window shows the usual effort again', t.session(chat).state.requestedEffort !== 'low')
+    t.reply(chat)
+
+    for (const heavy of ['fix it', 'release it', 'da, napravi to']) {
+      t.say(chat, heavy)
+      c.check(`"${heavy}" is not made lighter`, t.lastSent().effort === undefined && !t.lastSent().text.includes(LIGHT_NOTE.trim()) && t.tools(t.last()).includes('assign_task'))
+      t.reply(chat)
+    }
+    t.say(chat, 'thanks', 'plan')
+    c.check('A way of working chosen by hand is kept', t.lastSent().effort === undefined && !t.lastSent().text.includes(LIGHT_NOTE.trim()))
+    t.reply(chat)
+
+    h.updateAccount(claude.id, { effort: 'high' })
+    t.say(chat, 'Summarise the parser')
+    t.reply(chat, 'Done.', 'claude-opus-5-6')
+    t.say(chat, 'thanks')
+    c.same('An effort the person chose is never lowered in a conversation', [t.lastSent().effort, t.last().o.effort], [undefined, 'high'])
+    t.reply(chat)
+    const fresh = t.chatIn('chosen', 'Hello')
+    t.say(fresh, 'hello')
+    c.same('Nor in a new one, which still gets the short briefing', [t.last().o.effort, t.last().o.tools.length, t.last().o.model], ['high', 0, model.value])
+    t.reply(fresh, 'Hello.')
+    h.updateAccount(claude.id, { effort: null })
+
+    const older = t.chatIn('older', 'Older model')
+    t.say(older, 'Add a unit test for the export retry')
+    t.reply(older, 'Added.', 'claude-opus-4-8')
+    t.say(older, 'why?')
+    c.check('A model that would read it all again keeps its effort, and still needs no team', t.lastSent().effort === undefined && t.lastSent().text.includes(LIGHT_NOTE.trim()))
+    t.reply(older)
+
+    const max = t.chatIn('max', 'Pinned Max')
+    h.setUltra(max.id, true)
+    t.say(max, 'hi')
+    c.check('Max is never made lighter', t.last().o.tools.length > 0 && !t.lastSent().text.includes(LIGHT_NOTE.trim()) && t.last().o.effort !== 'low', String(t.last().o.effort))
+    t.reply(max)
+
+    h.updateSettings({ quickReplies: false })
+    const off = t.chatIn('off', 'Turned off')
+    t.say(off, 'hi')
+    c.check('Turned off in Settings, a greeting goes the usual way', t.tools(t.last()).includes('assign_task') && t.last().o.effort !== 'low')
+    t.reply(off)
+  } finally {
+    await h.dispose()
+  }
+}
+
+async function checkPrepared(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83-warm')
+  const { h, claude } = t
+  const used = () => t.seen.filter((s) => s.sent.length)
+  try {
+    const a = t.chatIn('warm-a', 'A')
+    c.check('Typing starts the program', h.prepare(a.id, claude.id, 'Add a unit test for the date parser'))
+    const warm = t.last()
+    c.same('Started, and nothing sent to it', [warm.prepared, warm.sent.length, t.seen.length], [1, 0, 1])
+    c.check('The session says so', t.session(a).prepared && !t.session(a).busy)
+    h.prepare(a.id, claude.id, 'Add a unit test for the date parser please')
+    c.same('Typing on does not start another', t.seen.length, 1)
+    t.say(a, 'Add a unit test for the date parser please')
+    c.check('Send goes to the program that was ready', t.seen.length === 1 && warm.sent.length === 1 && !t.session(a).prepared)
+    c.check('And its folder is that chat\'s', warm.o.cwd === a.cwd)
+    c.check('A busy chat prepares nothing', !h.prepare(a.id, claude.id, 'and another'))
+    t.reply(a, 'Added.', 'claude-opus-5-6')
+    c.check('A program left by a turn is left alone', h.prepare(a.id, claude.id, 'Now the retry') && t.seen.length === 1 && !warm.disposed)
+
+    // Another chat, another folder: its own program, and the unused one before it is put away.
+    const b = t.chatIn('warm-b', 'B')
+    const d = t.chatIn('warm-d', 'D')
+    h.prepare(b.id, claude.id, 'Add a unit test for the export retry')
+    const forB = t.last()
+    h.prepare(d.id, claude.id, 'Add a unit test for the upload queue')
+    const forD = t.last()
+    c.check('Only one unused program waits at a time', forB.disposed && !forD.disposed && !t.session(b).prepared)
+    t.say(b, 'Add a unit test for the export retry')
+    c.check('A message never reaches another chat\'s program', t.last() !== forD && t.last().o.cwd === b.cwd && !forD.sent.length, t.last().o.cwd)
+    t.reply(b)
+
+    // Each thing the program was built from: changed after typing began, it is not used.
+    const stale = async (name: string, change: (chat: ReturnType<typeof t.chatIn>) => void | Promise<void>, proof: (s: Seen, chat: ReturnType<typeof t.chatIn>) => boolean): Promise<void> => {
+      const chat = t.chatIn(name, name)
+      h.prepare(chat.id, claude.id, 'Add a unit test for the date parser')
+      const before = t.last()
+      await change(chat)
+      t.say(chat, 'Add a unit test for the date parser')
+      const ran = used().at(-1)!
+      c.check(`${name}: the program started before is not used`, ran !== before && !before.sent.length && before.disposed && proof(ran, chat), `${ran === before} ${before.disposed} ${ran.o.cwd} ${ran.o.permission} ${ran.o.effort}`)
+      t.reply(chat)
+    }
+    const moved = path.join(c.work, 'fast83-moved')
+    fs.mkdirSync(moved, { recursive: true })
+    await stale('folder', (chat) => void h.updateChat(chat.id, { cwd: moved }), (s) => s.o.cwd === moved)
+    await stale('permission-up', (chat) => void h.updateChat(chat.id, { permission: 'full' }), (s) => s.o.permission === 'full')
+    await stale('permission-down', (chat) => void h.updateChat(chat.id, { permission: 'ask' }), (s) => s.o.permission === 'ask')
+    await stale('effort', () => void h.updateAccount(claude.id, { effort: 'high' }), (s) => s.o.effort === 'high')
+    h.updateAccount(claude.id, { effort: null })
+    // Changed behind the hub's back (no recycle): the session's own comparison still catches it.
+    await stale('silent-folder', (chat) => void (chat.cwd = moved), (s) => s.o.cwd === moved)
+    await stale('silent-permission', (chat) => void (chat.permission = 'ask'), (s) => s.o.permission === 'ask')
+    await stale('silent-conversation', (chat) => void (chat.sessions[claude.id] = { providerSessionId: 'another-conversation' }), (s) => s.o.resumeId === 'another-conversation')
+
+    // Another account never gets it.
+    const other = h.accounts.accounts.find((x) => x.provider !== 'claude' && x.enabled && !x.spawned)!
+    const e = t.chatIn('warm-e', 'E')
+    c.check('ChatGPT starts a program for each reply, so nothing is started ahead', other.provider === 'gemini' || !h.prepare(e.id, other.id, 'Add a unit test'))
+    h.prepare(e.id, claude.id, 'Add a unit test for the date parser')
+    const mine = t.last()
+    h.send({ chatId: e.id, to: other.id, text: 'Add a unit test for the date parser' })
+    c.check('A message to another account goes to that account\'s own', t.last() !== mine && t.last().o.account.id === other.id && !mine.sent.length, t.last().o.account.id)
+
+    // Short draft, then a simple one: the program matches what Send will ask for.
+    const f = t.chatIn('warm-f', 'F')
+    h.prepare(f.id, claude.id, 'what does HT')
+    const full = t.last()
+    h.prepare(f.id, claude.id, 'what does HTTP stand for?')
+    const brief = t.last()
+    c.check('A draft that turned out simple swaps to the short briefing', brief !== full && full.disposed && brief.o.jsonOnly === true && brief.o.tools.length === 0)
+    t.say(f, 'what does HTTP stand for?')
+    c.check('Which Send then uses', t.last() === brief && brief.sent.length === 1)
+    t.reply(f, 'HyperText Transfer Protocol.')
+
+    const g = t.chatIn('warm-g', 'G')
+    h.prepare(g.id, claude.id, 'Add a unit test for the date parser')
+    const ready = t.last()
+    t.say(g, 'what does HTTP stand for?')
+    c.check('Sent before the draft was looked at again, a simple one uses the program that is ready', ready.sent.length === 1 && ready.sent[0].text.includes(LIGHT_NOTE.trim()) && ready.sent[0].effort === 'low')
+    t.reply(g)
+
+    // What must never start anything.
+    const n = t.seen.length
+    const q = t.chatIn('warm-q', 'Q')
+    q.shared = { code: 'x' } as never
+    c.check('A shared chat prepares nothing', !h.prepare(q.id, claude.id, 'Add a unit test'))
+    q.shared = undefined
+    c.check('A command prepares nothing', !h.prepare(q.id, claude.id, '/goal all tests pass'))
+    c.check('A folder that is gone prepares nothing', !h.prepare(t.chatIn('gone', 'gone').id, 'nobody', 'x'))
+    q.cwd = path.join(c.work, 'fast83-does-not-exist')
+    c.check('Nor a missing folder', !h.prepare(q.id, claude.id, 'Add a unit test'))
+    c.same('None of those started a program', t.seen.length, n)
+
+    // Nobody sends: it is put away by itself.
+    const was = IDLE.prepareMs
+    IDLE.prepareMs = 40
+    const z = t.chatIn('warm-z', 'Z')
+    h.prepare(z.id, claude.id, 'Add a unit test for the date parser')
+    const unused = t.last()
+    await c.pause(150)
+    c.check('A program never sent to is put away', unused.disposed && !t.session(z).prepared)
+    IDLE.prepareMs = was
+  } finally {
+    await h.dispose()
+  }
+}
+
+/**
+ * The Claude runtime itself, its program stood in for by two objects. Building the real runtime starts
+ * the program, so `start` is held back while these are built: nothing runs on this computer.
+ */
+async function checkRuntime(c: Ctx): Promise<void> {
+  const events: RuntimeEvent[] = []
+  const log: string[] = []
+  const make = (answers: () => Promise<void>) => {
+    const proto = ClaudeRuntime.prototype as unknown as { start(): void }
+    const start = proto.start
+    let rt: ClaudeRuntime
+    try {
+      proto.start = () => {}
+      rt = new ClaudeRuntime({ permission: 'auto', tools: [], host: { emit: (e: RuntimeEvent) => events.push(e) } } as unknown as RuntimeOptions)
+    } finally {
+      proto.start = start
+    }
+    const inner = rt as unknown as { q: unknown; input: { push(m: { message: { content: unknown } }): void; close(): void }; onMessage(m: unknown): void }
+    inner.q = { applyFlagSettings: (s: { effortLevel: string | null }) => { log.push(`effort ${s.effortLevel}`); return answers() }, interrupt: async () => {}, close: () => {} }
+    inner.input = { push: (m) => void log.push(`message ${String(m.message.content)}`), close: () => {} }
+    return { rt, inner }
+  }
+  const said = (text: string, effort?: string): TurnInput => ({ text, effort, origin: { kind: 'human' } })
+  const { rt, inner } = make(async () => {})
+  rt.send(said('one'))
+  rt.send(said('two', 'low'))
+  await c.pause(20)
+  rt.send(said('three', 'low'))
+  rt.send(said('four'))
+  await c.pause(20)
+  c.same('The effort is set before its message, kept while it holds, and put back', log, ['message one', 'effort low', 'message two', 'message three', 'effort null', 'message four'])
+
+  inner.onMessage({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5-6' })
+  c.check('While the first words are on their way the window says it waits for the model', events.some((e) => e.type === 'status' && e.text === 'Waiting for the model'))
+
+  log.length = 0
+  const wait = ClaudeRuntime.effortWaitMs
+  ClaudeRuntime.effortWaitMs = 30
+  const slow = make(() => new Promise<void>(() => {}))
+  slow.rt.send(said('held', 'low'))
+  c.check('Words cannot be steered ahead of a message still waiting', !slow.rt.steer!(said('me too')))
+  await c.pause(120)
+  c.same('A change that never answers does not hold the message', log, ['effort low', 'message held'])
+
+  log.length = 0
+  events.length = 0
+  const stopped = make(() => new Promise<void>(() => {}))
+  stopped.rt.send(said('never', 'low'))
+  await stopped.rt.interrupt()
+  await c.pause(120)
+  c.check('Stopped while it waits, the message is not sent after all', !log.includes('message never') && events.some((e) => e.type === 'turn-end' && e.status === 'interrupted'), log.join(', '))
+  ClaudeRuntime.effortWaitMs = wait
+  for (const r of [rt, slow.rt, stopped.rt]) r.dispose()
+}
+
+export default checkFast

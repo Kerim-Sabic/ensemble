@@ -30,6 +30,7 @@ import gemini65 from './gemini65'
 import placement8 from './placement8'
 import waves8 from './waves8'
 import conversation8 from './conversation8'
+import fast83 from './fast83'
 import request8 from './request8'
 import gemini8 from './gemini8'
 import handoff8 from './handoff8'
@@ -152,6 +153,7 @@ export const CHECKS: [string, Checks][] = [
   ['Idle account placement and the signed-in Gemini model', placement8],
   ['Reviewed parallel work and exact Git ownership', waves8],
   ['Quick replies and local activity checks', conversation8],
+  ['Fast replies: simple messages and the program started while typing (fast83)', fast83],
   ['Choosing a result for one message', request8],
   ['Gemini live follow-ups on a single ACP turn', gemini8],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],

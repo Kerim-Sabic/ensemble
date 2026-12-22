@@ -24,7 +24,7 @@ const checkConversation: Checks = async c => {
     h.accounts.login(g.id)
     await h.accounts.refresh(g.id)
     h.updateSettings({ smartTitles:false, worktrees:false, smartModels:false })
-    c.check('Installed default keeps automatic quick replies off', !h.settings.quickReplies)
+    c.check('Quick replies is left unset by default', h.settings.quickReplies === undefined)
     const turns: { o: RuntimeOptions; text: string }[] = []
     const real = h.buildRuntime.bind(h)
     let steers = 0
@@ -60,9 +60,11 @@ const checkConversation: Checks = async c => {
       normal.host.emit({ type:'session', sessionId:sid, model:m.value })
       finish()
       h.updateSettings({ quickReplies:true })
+      // With no program running, a short conversation takes the short briefing (a running one is kept: fast83).
+      s.recycle()
       h.send({ ...q, text:'hello' })
       const light = last()
-      c.same(prefix + 'conversation id and chosen model stay the same', [light.resumeId, light.model, light.effort], [sid, m.value, 'low'])
+      c.same(prefix + 'conversation id, chosen model and chosen effort stay the same', [light.resumeId, light.model, light.effort], [sid, m.value, 'high'])
       c.same(prefix + 'no handoffs, connectors or extra suggestions', [light.tools?.length, !!light.toolsUrl, Object.keys(light.connectors || {}).length, light.suggestions], [0,false,0,false])
       c.check(prefix + 'brief message cannot swallow a steer', !s.canSteer)
       const n = turns.length
