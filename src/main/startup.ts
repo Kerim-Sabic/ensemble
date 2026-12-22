@@ -15,17 +15,31 @@ const UNREADABLE = 'unreadable'
 
 const same = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
 
-/** The folder and those above it; a git worktree's main checkout too, whose settings it may share. */
-function folders(cwd: string, stop?: string): string[] {
+/** Where a folder really is, when a link or junction leads to it: Claude Code walks up from there. */
+function real(dir: string): string {
+  try {
+    return fs.realpathSync.native(dir)
+  } catch {
+    return path.resolve(dir)
+  }
+}
+
+/**
+ * The folder and those above it, by the path given and by where it really is; a git worktree's main
+ * checkout too, whose settings it may share. The walk up ends at `stops`; where it starts always counts.
+ */
+function folders(cwd: string, stops: string[] = []): string[] {
   const out: string[] = []
   const add = (from: string): void => {
-    for (let at = path.resolve(from); ; at = path.dirname(at)) {
-      if (stop && out.length && same(at, stop)) break
+    const start = path.resolve(from)
+    for (let at = start; ; at = path.dirname(at)) {
+      if (at !== start && stops.some((s) => same(at, s))) break
       if (!out.some((x) => same(x, at))) out.push(at)
       if (path.dirname(at) === at) break
     }
   }
   add(cwd)
+  add(real(cwd))
   for (const dir of [...out]) {
     let link = ''
     try { link = fs.readFileSync(path.join(dir, '.git'), 'utf8') } catch { continue } // a folder, or none
@@ -83,10 +97,11 @@ const mark = (entries: (string | null)[]): string => {
 
 /** '' for a plain folder; otherwise a mark of each file there, or above it below the home folder, that can run something at start. */
 export function startupMark(cwd: string, home = os.homedir()): string {
-  const stop = path.resolve(home)
-  return mark(folders(cwd, stop).flatMap((dir) => {
+  // The home folder by both its names, or a home reached through a link would count the person's own settings.
+  const homes = [path.resolve(home), real(home)]
+  return mark(folders(cwd, homes).flatMap((dir) => {
     // In the home folder itself, .claude/ is the person's own, not a folder's.
-    if (same(dir, stop)) return [entry(path.join(dir, '.mcp.json'))]
+    if (homes.some((h) => same(dir, h))) return [entry(path.join(dir, '.mcp.json'))]
     return [...RUNS.map((name) => entry(path.join(dir, name), name !== '.mcp.json')), ...plugins(dir)]
   }))
 }

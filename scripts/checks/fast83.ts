@@ -495,6 +495,16 @@ async function checkStartup(c: Ctx): Promise<void> {
     c.check('A settings file that cannot be understood counts', !starts(folder('broken', '.claude/settings.json', '{"permissions":')))
     c.check('A plain skill is not a plugin', starts(folder('skill', '.claude/skills/notes/SKILL.md', 'Take notes.')))
     c.check('A plugin among the skills: typing starts nothing', !starts(folder('plugin', '.claude/skills/tools/.claude-plugin/plugin.json', '{"name":"tools"}')))
+    // Claude Code walks up from where a folder really is, not from the link that leads there.
+    const linked = (name: string, target: string): string => {
+      const link = path.join(c.work, `fast83-code-${name}`)
+      fs.symlinkSync(target, link, 'junction')
+      return link
+    }
+    const sub = path.join(folder('real', '.mcp.json', '{"mcpServers":{}}'), 'sub')
+    fs.mkdirSync(sub, { recursive: true })
+    c.check('A linked folder is judged by where it really is: a parent there counts', !starts(linked('to-mcp', sub)))
+    c.check('A link to a plain folder starts early', starts(linked('to-plain', folder('target'))))
 
     const mine = folder('mine', '.claude/settings.json')
     const chat = chatAt(mine)
