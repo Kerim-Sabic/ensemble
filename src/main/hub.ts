@@ -373,6 +373,9 @@ export function incompleteReport(text: string): boolean {
   return !text.trim() || /^Outcome:[ \t]*(partial|blocked)[ \t]*(?:\r?\n|$)/i.test(text.trim())
 }
 
+/** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
+const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
+
 export class Hub implements SessionHost {
   settings: Settings
   accounts: AccountManager
@@ -1936,6 +1939,18 @@ export class Hub implements SessionHost {
   }
 
   /** What an agent is told about its role, its team and its tools when it starts in a chat. */
+  /**
+   * Whether a message stays with the coding program this chat already has. Swapping it for the full
+   * briefing restarts the program and the provider reads the whole conversation again, so that is done
+   * only for what the coding briefing leaves out (design, research, writing, media, live answers,
+   * monitoring) or for large work. "yes, do it", "fix it" and "run the tests again" stay.
+   */
+  private staysCoding(chat: Chat, account: Account, text: string): boolean {
+    const fit = taskProfile(text)
+    if (fit.coding) return true
+    return fit.size === 'small' && STAYS_CODING.has(fit.kind) && !codingSupplement(this.briefingContext(chat, account, true), text, false)
+  }
+
   private brief(chat: Chat, account: Account, hasTools: boolean, coding = false): string {
     const ctx = this.briefingContext(chat, account, hasTools)
     return this.lead(chat)?.id === account.id ? leadBriefing(ctx, coding) : memberBriefing(ctx)
@@ -3243,7 +3258,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const first = !chat.sessions[account.id]?.providerSessionId && !session.items.length
     const coding = light === 'follow' ? session.hasCodingRuntime
-      : !run && plain && !!text && !!taskProfile(text).coding && (first || session.hasCodingRuntime)
+      : !run && plain && !!text && ((first && !!taskProfile(text).coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
     if (this.warmed && this.warmed !== session) this.warmed.cool()
     const ready = session.prepare({ run, coding })
     this.warmed = session.prepared ? session : null
@@ -3475,7 +3490,7 @@ ${task.brief}`.slice(0, 3000)
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
     // Start small and stay there across adjacent coding turns. Once the full
     // instructions are in history, switching back only invalidates the cache.
-    const coding = plainAuto && !!fit.coding && (first || session.hasCodingRuntime)
+    const coding = plainAuto && ((first && !!fit.coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
     // How the user wants this one handled comes right before their words.
     if (mode && !brief && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'

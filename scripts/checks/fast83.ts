@@ -180,6 +180,33 @@ async function checkTurns(c: Ctx): Promise<void> {
       t.reply(asked, answer)
     }
     c.same('A light greeting is not a request; a light question or follow-up still is one', flags, [false, true, true])
+
+    // A coding chat keeps its program for the small messages that follow, whether or not their words sound like code.
+    ;(h as unknown as { contextInDemo: boolean }).contextInDemo = true
+    const coding = t.chatIn('coding', 'Date parser')
+    t.say(coding, 'Add a unit test for the date parser')
+    t.reply(coding, 'Added it.', 'claude-opus-5-6')
+    const before = t.seen.length
+    for (const next of ['Now rename that test to say what it checks', 'yes, do it', 'fix it', 'still failing', 'run the tests again']) {
+      t.say(coding, next)
+      t.reply(coding, 'Done.')
+    }
+    c.same('Small follow-ups in a coding chat do not restart the program', t.seen.length - before, 0)
+    t.say(coding, 'make the settings screen look better')
+    c.same('Design work gets the full briefing, in a new program', t.seen.length - before, 1)
+    t.reply(coding, 'Changed it.')
+    t.say(coding, 'fix it')
+    c.same('And the full briefing then stays', t.seen.length - before, 1)
+    t.reply(coding, 'Fixed.')
+    for (const [title, next] of [['Launch words', 'write the launch announcement'], ['Charts', 'add a chart of the results'], ['Rewrite', 'redesign the whole app']]) {
+      const other = t.chatIn(`leave-${title}`, title)
+      t.say(other, 'Add a unit test for the date parser')
+      t.reply(other, 'Added it.', 'claude-opus-5-6')
+      const built = t.seen.length
+      t.say(other, next)
+      c.same(`"${next}" leaves the coding briefing`, t.seen.length - built, 1)
+      t.reply(other, 'Done.')
+    }
   } finally {
     await h.dispose()
   }
