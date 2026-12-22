@@ -593,9 +593,11 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       emit: (ev) => this.emit(ev),
       skills: () => this.skills,
-      library: () => {
+      library: (chatId) => {
         const v = this.vaultInfo()
-        return v ? { lib: libraryFor(v.path, { stateDir: path.join(this.dataDir, 'cortex') }), auto: this.settings.vaultNotes === 'auto' } : null
+        // What others can see is only added to when the person says so.
+        const shared = !!chatId && (!!this.chats.get(chatId)?.shared || !!this.rooms?.shared(chatId))
+        return v ? { lib: libraryFor(v.path, { stateDir: path.join(this.dataDir, 'cortex') }), auto: this.settings.vaultNotes === 'auto' && !shared } : null
       },
       makeLibrary: () => !!this.createVault(),
       noted: (rel) => this.vaultNoted(rel),
@@ -3105,6 +3107,7 @@ ${task.brief}`.slice(0, 3000)
       return 'sent'
     }
     session.add(item)
+    this.studies.said(session.key, text)
     if (access) session.add(access)
     const changed = this.changedNotice(nativeClips, attachments)
     if (changed) session.add(changed)
@@ -3165,6 +3168,8 @@ ${task.brief}`.slice(0, 3000)
     const fits = !p.jsonOnly && !p.project && (!model || model === session.runningModel)
     if (session.busy && fits && session.steerWaiting(itemId)) {
       if (p.offline) this.offlineSteer(session)
+      const row = session.items.find((i) => i.id === itemId)
+      if (row?.kind === 'user') this.studies.said(session.key, row.text)
       session.flush()
       return 'steered'
     }
@@ -3375,6 +3380,7 @@ ${task.brief}`.slice(0, 3000)
       this.touch(chat, text)
       return
     }
+    if (!control) this.studies.movedOn(chat.id)
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
@@ -4360,6 +4366,7 @@ ${task.brief}`.slice(0, 3000)
       const parts: string[] = []
       const unanswered: string[] = []
       const inputIds: string[] = []
+      const about = (u?.inputs || []).filter((i) => i.kind === 'peer').map((i) => i.id)
       const images: string[] = []
       for (const it of u?.inputs || []) {
         if (it.kind === 'user' && !it.withdrawn) {
@@ -4393,6 +4400,7 @@ ${task.brief}`.slice(0, 3000)
         images: [...images, ...(said?.images || [])],
         origin: said ? { kind: 'human' } : { kind: 'peer', name: 'Ensemble' },
         itemIds: said ? [...inputIds, said.item.id] : inputIds,
+        about,
       })
       if (isLead) leadTold = true
     }
@@ -4425,6 +4433,7 @@ ${task.brief}`.slice(0, 3000)
       x.closeTail()
     }
     chat.recovery = null
+    this.studies.movedOn(chatId)
     this.saveChats()
     for (const x of this.sessionsOf(chatId)) x.flush()
     this.saveChats.flush()
@@ -4893,11 +4902,15 @@ ${task.brief}`.slice(0, 3000)
     this.studies.step(session.key, ev)
   }
 
+  waits(session: AgentSession): boolean {
+    return this.studies.waits(session.key)
+  }
+
   private studyFacts(session: AgentSession, p: Pending): TurnFacts {
     const { id, name, provider } = session.account
     return {
       chatId: session.chat.id, who: { id, name, provider }, study: p.study, itemIds: p.itemIds, taskId: p.taskId, angle: p.taskId ? this.findTask(session.chat.id, p.taskId)?.title : undefined,
-      reports: this.reportsIn(session, p.itemIds), recovered: p.text.includes('<recovery>\nEnsemble reopened with unfinished work'),
+      reports: this.reportsIn(session, [...p.itemIds, ...(p.about || [])]),
     }
   }
 

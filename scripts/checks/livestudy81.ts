@@ -3,8 +3,8 @@ import path from 'node:path'
 import type { Ctx } from './ctx'
 import { Hub } from '../../src/main/hub'
 import type { LiveStudy } from '../../src/shared/live-study'
-import { blindSpots, eventText, phaseAt, running, studyLine, summary } from '../../src/shared/live-study'
-import { openedPage } from '../../src/main/providers/codex'
+import { blindSpots, eventText, pageCounts, pagesText, phaseAt, running, studyLine, summary } from '../../src/shared/live-study'
+import { shapes } from './liveshapes81'
 import { liveFrame } from '../../src/renderer/src/components/cortex/liveFrame'
 
 // A study watched from "/learn" to the note, through the real hub with the scripted team: every moment below was
@@ -44,7 +44,7 @@ export default async function checks(c: Ctx): Promise<void> {
   const at = (k: string): number => kinds.indexOf(k as never)
   check('live study: start, search, open, propose, check, revise, check, link, note, end', kinds[0] === 'start' && at('search') < at('open') && at('open') < at('propose') && at('propose') < at('check') && kinds.lastIndexOf('propose') > at('check') && kinds.lastIndexOf('check') < at('link') && at('link') < at('saved') && kinds[kinds.length - 1] === 'end', kinds.join(' '))
   same('live study: two teammates joined, each for an angle', s.people.slice(1).map((p) => p.angle), ['the official payment docs', 'real failures from shops'])
-  check('live study: a page that did not come back is not a source', !s.sources.some((x) => x.url?.includes('archive.example.net') && x.opened && !x.unconfirmed), JSON.stringify(s.sources.map((x) => [x.url, x.opened])))
+  check('live study: a page that did not come back is not a source', !s.sources.some((x) => x.url?.includes('archive.example.net') && x.opened), JSON.stringify(s.sources.map((x) => [x.url, x.opened])))
   const listed = s.sources.find((x) => x.url?.includes('talks.example.org'))
   check('live study: a source on the list that nobody opened says so', !!listed && !listed.opened, JSON.stringify(listed))
   check('live study: opened sources and method lines meet by address', s.drafts[1].listed.length === 8 && s.drafts[1].lines.some((l) => l.refs.length > 1) && s.drafts[1].listed.every((l) => l.source))
@@ -56,7 +56,7 @@ export default async function checks(c: Ctx): Promise<void> {
   check('live study: with automatic notes, the note is in the library by itself', !!note?.made && fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('ensemble_skill: test-checkout-flows'), JSON.stringify(s.notes))
   check('live study: it links to the note that cites the same page, and that note is untouched', fs.readFileSync(file, 'utf8').includes('[[Knowledge/Checkout flows]]') && s.links.some((l) => l.ref === 'Knowledge/Checkout flows.md' && l.sources?.length === 1) && !fs.readFileSync(path.join(root, 'Knowledge/Checkout flows.md'), 'utf8').includes('Study - '))
   check('live study: nothing a page said is kept', !JSON.stringify(s).includes('Events can arrive twice'))
-  same('live study: the line in the chat', studyLine(summary(s)), { lead: 'Learned how to test checkout flows', rest: `${s.sources.filter((x) => x.opened).length} sources opened · saved in Cortex` })
+  same('live study: the line in the chat', studyLine(summary(s)), { lead: 'Learned how to test checkout flows', rest: `${pagesText(pageCounts(s))} · saved in Cortex` })
   const other = study(hub, b)
   check('live study: two at once stay apart', other.state === 'finished' && !other.sources.some((x) => /payments|checkout/.test(x.url || '')) && !s.sources.some((x) => /revit/.test(x.url || '')) && other.chatId === b)
 
@@ -114,12 +114,21 @@ export default async function checks(c: Ctx): Promise<void> {
   // ───────────── a restart in the middle ─────────────
   const h = learn(hub, '/learn how to plan a garden')
   await c.until('reading before the restart', () => study(hub, h).sources.length > 0, 30_000)
+  const j = learn(hub, '/learn how to prune roses')
+  await c.until('reading in the other chat', () => study(hub, j).sources.length > 0, 30_000)
   const before = study(hub, h).sources.length
   await hub.dispose()
   const next = new Hub({ ...(hub as unknown as { host: ConstructorParameters<typeof Hub>[0] }).host })
   await next.start()
   const cut = study(next, h)
   same('live study: after a restart it is said to be cut short, with what it had', [cut.state, !!cut.cut, cut.sources.length >= before, study(next, a).state], ['stopped', true, true, 'finished'])
+  // In the other chat the person asks for something else: that is not the study, and it is not left waiting.
+  const left = study(next, j)
+  const was = [left.sources.length, left.events.length]
+  next.send({ chatId: j, to: next.lead(next.chats.get(j))!.id, text: 'Tidy the readme file please, then tell me what changed in it' })
+  await c.pause(1500)
+  same('live study: after a restart, other work in the chat does not join the study, which is over', [left.state, left.cut, left.sources.length, left.events.length], ['stopped', undefined, ...was])
+  await next.stop(j)
   await next.resumeChat(h)
   await c.until('the study to carry on', () => study(next, h).state === 'running', 20_000)
   check('live study: picked up again, it is the same study', next.studies.list().filter((x) => x.chatId === h).length === 1 && study(next, h).events.some((x) => x.kind === 'resume'))
@@ -131,11 +140,8 @@ export default async function checks(c: Ctx): Promise<void> {
   check('live study: deleting the chat deletes its record, not the skill', !next.studies.get(gone) && !fs.existsSync(path.join(dataDir, 'studies', gone + '.json')) && next.skills.list().some((x) => x.name === 'revit-api'))
   await next.dispose()
 
-  // ───────────── what ChatGPT's program reports ─────────────
-  same('live study: Codex names a page only when it opened one', [
-    openedPage({ query: 'x', action: { type: 'open_page', url: 'https://example.com/a' } }), openedPage({ query: 'https://example.com/a', action: { type: 'search', query: 'x' } }),
-    openedPage({ query: 'https://example.com/a' }), openedPage({ action: { type: 'open_page' } }), openedPage({ action: { type: 'open_page', url: 'file:///etc/passwd' } }),
-  ], [{ opened: 'https://example.com/a' }, {}, {}, {}, {}])
+  // ───────────── what the real programs send ─────────────
   const mate = s.people.find((p) => p.provider === 'chatgpt')
-  if (mate) check('live study: where ChatGPT opened pages, it says what is not known', blindSpots(s).some((x) => /not whether they loaded/.test(x)))
+  if (mate) check('live study: where ChatGPT opened pages, it says what is not known', blindSpots(s).some((x) => /not whether the page loaded/.test(x)))
+  await shapes(c)
 }

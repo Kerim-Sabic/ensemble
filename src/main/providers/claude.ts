@@ -454,6 +454,8 @@ export class ClaudeRuntime implements AgentRuntime {
       }
 
       case 'result': {
+        // The end of what the program did by itself with a helper's report.
+        if (this.waking) this.emit({ type: 'background', helpers: this.helpersOpen(), waking: (this.waking = null) })
         if (!this.inTurn) return
         // A steered message the turn did not get to runs next, as part of this same piece of work.
         if (this.steered.size && !this.interrupted) {
@@ -518,9 +520,10 @@ export class ClaudeRuntime implements AgentRuntime {
       }
 
       case 'system': {
+        this.background(m as unknown as Record<string, unknown>)
         if (this.inTurn && m.subtype === 'thinking_tokens' && m.estimated_tokens_delta > 0) {
           this.emit({ type: 'progress', kind: 'thinking' })
-        } else if (this.inTurn && m.subtype === 'task_progress' && m.tool_use_id) {
+        } else if (m.subtype === 'task_progress' && m.tool_use_id) {
           this.emit({ type: 'tool-heartbeat', id: m.tool_use_id })
         }
         if (m.subtype === 'init') {
@@ -545,6 +548,34 @@ export class ClaudeRuntime implements AgentRuntime {
         return
       }
     }
+  }
+
+  /** Helpers at work in the background: their task, and the step that started each. Other background jobs are not work on a reply. */
+  private helpers = new Map<string, string>()
+  private starters = new Map<string, string>()
+  private waking: string | null = null
+  private helpersOpen(): string[] {
+    return [...this.helpers.values()].filter(Boolean)
+  }
+
+  private background(m: Record<string, unknown>): void {
+    const id = String(m.task_id || '')
+    if (m.subtype === 'task_started' && typeof m.tool_use_id === 'string') {
+      this.starters.set(id, m.tool_use_id)
+      if (!this.helpers.has(id)) return
+      this.helpers.set(id, m.tool_use_id)
+    } else if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
+      const now = (m.tasks as { task_id?: string; task_type?: string; ambient?: boolean }[]).filter((t) => t.task_id && !t.ambient && /agent|workflow/.test(t.task_type || ''))
+      // The whole list each time, as the program documents it.
+      this.helpers = new Map(now.map((t) => [t.task_id!, this.starters.get(t.task_id!) || '']))
+    } else if (m.subtype === 'task_notification') {
+      const by = typeof m.tool_use_id === 'string' ? m.tool_use_id : this.starters.get(id)
+      if (!by || !this.starters.has(id)) return
+      this.helpers.delete(id)
+      // Inside a reply the report joins it. Between replies the program answers it in a turn of its own, which ends with a result.
+      if (!this.inTurn && m.reason !== 'unfinished_at_resume') this.waking = by
+    } else return
+    this.emit({ type: 'background', helpers: this.helpersOpen(), waking: this.waking })
   }
 
   /** Reads how full the context window is. Answered locally, so it costs nothing. */

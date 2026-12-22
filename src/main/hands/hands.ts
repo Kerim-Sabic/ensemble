@@ -1174,11 +1174,11 @@ export class Hands {
 
   private async watchVideo(session: AgentSession, a: Record<string, unknown>, caller?: AbortSignal): Promise<string | ToolOutput> {
     const video = this.drivers.video
-    if (!video) return 'Watching videos is not available in this install.'
+    if (!video) return { text: 'Watching videos is not available in this install.', isError: true }
     const allowed = (): boolean => this.canWatch && !session.chat.videoOffline && (this.host.allowVideo?.(session) ?? true)
     if (!allowed() || caller?.aborted) return { text: 'YouTube playback is disabled for this request. No video was opened.', isError: true }
     const link = parseYouTube(typeof a.url === 'string' ? a.url : '')
-    if (!link) return 'watch_video takes a link to one YouTube video: youtube.com/watch?v=…, youtube.com/shorts/…, youtu.be/…, or youtube.com/live/…. A channel or playlist link is not a video. For other sites, use the browser.'
+    if (!link) return { text: 'watch_video takes a link to one YouTube video: youtube.com/watch?v=…, youtube.com/shorts/…, youtu.be/…, or youtube.com/live/…. A channel or playlist link is not a video. For other sites, use the browser.', isError: true }
     const times = (v: unknown): number | undefined => parseClock(v)
     const at = Array.isArray(a.at) ? (a.at as unknown[]).map(times).filter((t): t is number => t !== undefined) : undefined
     const ask = { at, from: times(a.from), to: times(a.to), frames: typeof a.frames === 'number' ? a.frames : undefined }

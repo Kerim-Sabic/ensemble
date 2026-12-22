@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import { LIVE_MAX, blindSpots, eventText, opened, newStudy, pageAddress, pageCameBack, person, phaseAt, plain, proposed, checked, running, studyLine, summary, type LiveStudy } from '../../shared/live-study'
+import { LIVE_MAX, blindSpots, eventText, opened, newStudy, pageAddress, pageAt, pageCameBack, pageRefused, person, phaseAt, plain, proposed, checked, running, studyLine, summary, type LiveStudy } from '../../shared/live-study'
 import { LiveStudies, type LiveHost, type LiveWho } from '../../main/live-study'
 import type { SkillFile } from '../../shared/skills'
 import { liveFrame } from '../../renderer/src/components/cortex/liveFrame'
@@ -21,18 +21,18 @@ function studies(dir?: string) {
     dataDir: dir, emit: () => {}, skills: () => ({ scan: () => {}, list: () => [], studyRevisions: () => null }) as never, library: () => null,
     makeLibrary: () => false, noted: () => {}, ahead: () => ahead, now: () => (clock += 1000),
   }
-  return { dir, live: new LiveStudies(host), wait: (v: typeof ahead) => { ahead = v } }
+  return { dir, live: new LiveStudies(host), wait: (v: typeof ahead) => { ahead = v }, skip: (ms: number) => { clock += ms } }
 }
 const begin = (live: LiveStudies, chatId = 'c1', who = ada): { id: string; s: LiveStudy; key: string; work: object } => {
   const id = live.start({ chatId, itemId: 'i-' + chatId, topic: 'how to test a checkout', lead: who })
   const key = chatId + ':' + who.id
   const work = {}
-  live.turnStart(key, { chatId, who, study: id, itemIds: [], reports: [], recovered: false }, work as never)
+  live.turnStart(key, { chatId, who, study: id, itemIds: [], reports: [] }, work as never)
   return { id, s: live.get(id)!, key, work }
 }
 /** Stop, in the order the hub does it: the turn ends as interrupted, then the chat is stopped. */
 const halt = async (live: LiveStudies, chatId: string, key: string, work: object): Promise<void> => {
-  live.turnEnd(key, { status: 'interrupted' }, { chatId, who: ada, itemIds: [], reports: [], recovered: false }, work)
+  live.turnEnd(key, { status: 'interrupted' }, { chatId, who: ada, itemIds: [], reports: [] }, work)
   live.stopped(chatId)
   await new Promise((r) => setTimeout(r, 5))
 }
@@ -60,15 +60,15 @@ test('A page in search results is not a source until somebody opens it, and then
 test('The same address is one source, with everyone who opened it', () => {
   const { live } = studies()
   const { s, id, key } = begin(live)
-  live.turnStart('c1:bo', { chatId: 'c1', who: bo, study: id, itemIds: [], reports: [], recovered: false, angle: 'Study: real failures · how to test a checkout' }, {} as never)
+  live.turnStart('c1:bo', { chatId: 'c1', who: bo, study: id, itemIds: [], reports: [], angle: 'Study: real failures · how to test a checkout' }, {} as never)
   for (let i = 0; i < 3; i++) use(live, key, 'WebFetch', { url: page }, 'ok')
-  use(live, 'c1:bo', 'WebSearch', { query: 'x', opened: page }, 'ok')
+  use(live, 'c1:bo', 'WebSearch', { query: 'x', reading: true, opened: page }, 'ok')
   expect(s.sources).toHaveLength(1)
-  expect(s.sources[0]).toMatchObject({ by: ['ada', 'bo'], opens: 4 })
+  expect(s.sources[0]).toMatchObject({ by: ['ada'], asked: ['bo'], opens: 3 })
   expect(s.events.filter((e) => e.kind === 'open')).toHaveLength(1)
   expect(s.people[1].angle).toBe('real failures')
   // Ada's program saw the page, so it is known to have loaded.
-  expect(s.sources[0].unconfirmed).toBeUndefined()
+  expect(summary(s)).toMatchObject({ opened: 1, requested: 0 })
 })
 
 test('A refused or moved page is not a source, and each program is only trusted with what it says', () => {
@@ -80,12 +80,13 @@ test('A refused or moved page is not a source, and each program is only trusted 
   expect(s.sources).toEqual([])
   expect(s.events.filter((e) => e.kind === 'missed')).toHaveLength(3)
   expect(pageCameBack('Errors are tied to their field.')).toBe(true)
-  live.turnStart('c1:gem', { chatId: 'c1', who: gem, study: id, itemIds: [], reports: [], recovered: false }, {} as never)
+  live.turnStart('c1:gem', { chatId: 'c1', who: gem, study: id, itemIds: [], reports: [] }, {} as never)
   use(live, 'c1:gem', 'WebFetch', {}, 'Read https://example.org/guess and more')
-  live.turnStart('c1:bo', { chatId: 'c1', who: bo, study: id, itemIds: [], reports: [], recovered: false }, {} as never)
-  use(live, 'c1:bo', 'WebSearch', { query: 'q', opened: 'https://example.org/b' }, '')
-  expect(s.sources.map((x) => [x.url, x.unconfirmed])).toEqual([['https://example.org/b', true]])
-  expect(blindSpots(s).join(' ')).toMatch(/Gem read 1 page without .*not whether they loaded/)
+  live.turnStart('c1:bo', { chatId: 'c1', who: bo, study: id, itemIds: [], reports: [] }, {} as never)
+  use(live, 'c1:bo', 'WebSearch', { query: 'q', reading: true, opened: 'https://example.org/b' }, '')
+  expect(s.sources.map((x) => [x.url, !!x.opened, !!x.requested])).toEqual([['https://example.org/b', false, true]])
+  expect(studyLine(summary(s)).rest).toBe('1 page requested')
+  expect(blindSpots(s).join(' ')).toMatch(/Gem read 1 page without .*not whether the page loaded/)
 })
 
 test('Markup, direction marks and keys do not get into the record', () => {
@@ -98,8 +99,8 @@ test('Markup, direction marks and keys do not get into the record', () => {
   expect(s.sources[0].title).toBe('<img src=x onerror=alert(1)> [[Secret]]')
   expect(plain('a\u0007b\n\nc', 20)).toBe('a b c')
   const secret = pageAddress('https://ada:pw@example.org/p?api_key=abcdefgh12345678&page=2#x')!
-  expect(secret).toMatch(/^https:\/\/example\.org\/p\?api_key=hidden-\w{3}&page=2$/)
-  expect(pageAddress('https://example.org/p?token=one')).not.toBe(pageAddress('https://example.org/p?token=two'))
+  expect(secret).toBe('https://example.org/p?page=2')
+  expect(pageAt('https://example.org/p?token=one')).not.toEqual(pageAt('https://example.org/p?token=two'))
   for (const no of ['file:///c:/x', 'http://localhost:3000/', 'http://192.168.1.4/a', 'javascript:alert(1)', 'nonsense']) expect(pageAddress(no)).toBeNull()
 })
 
@@ -127,7 +128,8 @@ test('A check that ends after Stop is told as it was, and one that never came is
   expect(phaseAt(s)).toBe('unchecked')
   expect(studyLine(summary(s)).lead).toBe('Stopped learning how to test a checkout')
   p.checked(f, { at: 9e6, ok: true, said: 'Good', fix: [], by: 'A check' })
-  expect([s.state, phaseAt(s), s.drafts[0].check?.late]).toEqual(['stopped', 'learned', true])
+  expect([s.state, phaseAt(s), s.drafts[0].check?.late]).toEqual(['finished', 'learned', true])
+  expect([studyLine(summary(s)).lead, s.why]).toEqual(['Learned how to test a checkout', 'You stopped it while the check was running. The check then passed, so the skill is in use.'])
 })
 
 test('Closed in the middle, it opens as cut short with everything it had', () => {
@@ -190,8 +192,190 @@ test('150 sources: every one is drawn, none moves or sits on another, and the re
   const s = newStudy({ id: 'st1', chatId: 'c', itemId: 'i', topic: 'pay', at: 1, lead: ada })
   for (let i = 0; i < 900; i++) opened(s, person(s, ada), 'https://example.org/p/' + i, i)
   expect(s.sources).toHaveLength(LIVE_MAX.sources)
+  // Read again, the ones beyond the limit are still the same pages.
+  for (let i = 0; i < 900; i++) opened(s, person(s, ada), 'https://example.org/p/' + i, i)
   expect(summary(s).opened).toBe(900)
   expect(s.events.length).toBeLessThanOrEqual(LIVE_MAX.events + 100)
   expect(s.events.every((e, i) => !i || e.seq > s.events[i - 1].seq)).toBe(true)
   expect(s.events.every((e) => !/undefined/.test(eventText(s, e)))).toBe(true)
+})
+
+const wait = (ms = 8): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const done = (live: LiveStudies, key: string, work: object): void => live.turnEnd(key, { status: 'done' }, { chatId: 'c1', who: ada, itemIds: [], reports: [] }, work)
+const good = (name = 'test-checkout', description = 'Test a checkout.', sources = ['Pay, ' + page]): SkillFile => {
+  const f = file('# T\n## Steps\n1. Pay once [1].\n', sources)
+  return { ...f, meta: { ...f.meta, name, description } }
+}
+const pass = (ok = true) => ({ at: 9e6, ok, said: ok ? 'Good' : 'No', fix: ok ? [] : ['Step 1 is vague.'], by: 'A check' })
+
+test('A helper left working in the background belongs to the study until it reported back', async () => {
+  const { live } = studies()
+  const { s, key, work } = begin(live)
+  live.step(key, { type: 'tool-start', id: 'h1', name: 'Agent', input: {} })
+  live.step(key, { type: 'background', helpers: ['h1'] })
+  live.step(key, { type: 'tool-end', id: 'h1', output: 'Launched', isError: false })
+  done(live, key, work)
+  await wait()
+  expect([s.state, live.waits(key)]).toEqual(['running', true])
+  // The agent goes on to something else meanwhile: the helper's page is the study's, the agent's own is not.
+  const other = {}
+  live.turnStart(key, { chatId: 'c1', who: ada, itemIds: ['x'], reports: [] }, other)
+  use(live, key, 'WebFetch', { url: 'https://example.org/weather' }, 'ok')
+  live.step(key, { type: 'tool-start', id: 'p1', name: 'WebFetch', input: { url: page }, parentId: 'h1' })
+  live.step(key, { type: 'tool-end', id: 'p1', output: 'ok', isError: false })
+  expect(s.sources.map((x) => x.url)).toEqual([page])
+  live.turnEnd(key, { status: 'done' }, { chatId: 'c1', who: ada, itemIds: ['x'], reports: [] }, other)
+  // It reports back, and the program acts on that by itself: a skill proposed then is this study's.
+  live.step(key, { type: 'background', helpers: [], waking: 'h1' })
+  await wait()
+  expect(s.state).toBe('running')
+  const p = live.proposing(key, 'c1', ada, 'test-checkout')
+  p.draft(good())
+  live.step(key, { type: 'background', helpers: [], waking: null })
+  await wait()
+  expect([s.state, phaseAt(s)]).toEqual(['running', 'checking'])
+  p.checked(good(), pass())
+  await wait()
+  expect([s.state, live.waits(key)]).toEqual(['finished', false])
+})
+
+test('A helper that never comes back does not keep a study open for ever, and the reason says so', async () => {
+  for (const how of ['silent', 'gone'] as const) {
+    const { live, skip } = studies()
+    const { s, key, work } = begin(live)
+    live.step(key, { type: 'tool-start', id: 'h1', name: 'Agent', input: {} })
+    live.step(key, { type: 'background', helpers: ['h1'] })
+    done(live, key, work)
+    await wait()
+    expect(s.state).toBe('running')
+    if (how === 'gone') live.step(key, { type: 'background', helpers: [], gone: true })
+    else {
+      skip(11 * 60_000)
+      ;(live as unknown as { sweep(): void }).sweep()
+      ;(live as unknown as { sweep(): void }).sweep()
+    }
+    await wait()
+    expect([s.state, s.why]).toEqual(['failed', 'It ended without proposing a skill. A helper it left working in the background never reported back.'])
+    expect(live.waits(key)).toBe(false)
+  }
+})
+
+test('After a restart only its own message, tasks and reports carry a study on', () => {
+  const { live, dir } = studies()
+  const { id, key } = begin(live)
+  live.taskMade(key, 't7')
+  live.close()
+  const again = studies(dir).live
+  const turn = (o: object): void => { again.turnStart(key, { chatId: 'c1', who: ada, itemIds: [], reports: [], ...o }, {}) }
+  turn({ itemIds: ['other'] })
+  use(again, key, 'WebFetch', { url: 'https://example.org/tax' }, 'ok')
+  expect([again.get(id)!.state, again.get(id)!.sources.length]).toEqual(['stopped', 0])
+  again.movedOn('c1')
+  expect(again.get(id)!.cut).toBeUndefined()
+  turn({ reports: ['t7'] })
+  use(again, key, 'WebFetch', { url: page }, 'ok')
+  expect([again.get(id)!.state, again.get(id)!.sources.length]).toEqual(['running', 1])
+})
+
+test('Nothing private in an address is kept, whatever it is called there', () => {
+  const kept = (a: string): string | undefined => pageAt(a)?.url
+  for (const q of ['accessToken=AbC123', 'idToken=abc', 'resetToken=abc', 'clientSecret=hunter2', 'email=ada@northwind.example', 'next=https%3A%2F%2Fx.example%2F%3Ftoken%3Dabc', 'q=my+words', 'id=ada%40northwind.example'])
+    expect(pageAt('https://example.org/a?' + q)).toMatchObject({ url: 'https://example.org/a', mark: expect.any(String) })
+  for (const w of ['reset/9f8e7d6c', 'invite/Xy7Pq2', 'verify/abc/def', 'magic-link/abc', 'confirmEmail/abc', 'password-reset/abc']) expect(kept('https://example.org/' + w)).toMatch(/^https:\/\/example\.org\/[\w-]+(?:\/hidden)+$/)
+  expect(kept('https://example.org/u/ada@northwind.example/x')).toBe('https://example.org/u/hidden/x')
+  expect(kept('https://example.org/share/aB3dE5fG7h')).toBe('https://example.org/share/hidden')
+  // What says which page it is stays, and so does ordinary documentation.
+  for (const a of ['https://www.youtube.com/watch?v=abcDEF12345', 'https://forum.example.org/viewtopic.php?f=2&t=314', 'https://wiki.example.org/index.php?title=Card+tests', 'https://example.org/docs/auth/scopes', 'https://example.org/docs/tokens/overview', 'https://example.org/blog/how-to-verify-a-webhook-signature/part-two']) expect(pageAt(a)).toEqual({ url: a })
+  expect(pageAt('https://example.org/a?utm_source=x&hl=en')).toEqual({ url: 'https://example.org/a' })
+  for (const no of ['https://100.101.102.103/', 'https://nas.home/', 'https://router.home.arpa/', 'https://localhost./x', 'https://wiki.corp/x', 'http://127.0.0.1.nip.io/', 'http://[::1]/', 'http://2130706433/']) expect(pageAt(no)).toBeNull()
+  expect(plain('Mail ada@northwind.example today', 60)).toBe('Mail [email] today')
+  // Two pages that look the same without it stay two, and one is not taken for the other.
+  const { live } = studies()
+  const { s, key } = begin(live)
+  use(live, key, 'WebSearch', { query: 'q' }, '[{"title":"One","url":"https://example.org/a?doc=one"},{"title":"Two","url":"https://example.org/a?doc=two"}]')
+  for (const d of ['one', 'two', 'one']) use(live, key, 'WebFetch', { url: 'https://example.org/a?doc=' + d }, 'ok')
+  expect(s.sources.map((x) => [x.title, x.opens])).toEqual([['One', 2], ['Two', 1]])
+  expect(JSON.stringify(s)).not.toMatch(/doc=/)
+})
+
+test('A late answer of the check changes how it ended, why, and its line together', async () => {
+  for (const ok of [true, false]) {
+    const { live } = studies()
+    const { s, key, work } = begin(live)
+    const p = live.proposing(key, 'c1', ada, 'test-checkout')
+    p.draft(good())
+    await halt(live, 'c1', key, work)
+    p.checked(good(), pass(ok))
+    await wait()
+    expect([s.state, phaseAt(s), studyLine(summary(s)).lead]).toEqual(ok ? ['finished', 'learned', 'Learned how to test a checkout'] : ['stopped', 'ended', 'Stopped learning how to test a checkout'])
+    expect(s.why).toMatch(ok ? /then passed, so the skill is in use/ : /then did not pass, so the skill is not in use/)
+    expect(eventText(s, s.events[s.events.length - 1])).toBe(s.why)
+  }
+})
+
+test('A browser page that is missing or a wall is not opened, and the person’s own browser leaves only the site', () => {
+  for (const t of ['404 Not Found', 'Page not found | Northwind', '404 | Northwind', 'Error 403: Forbidden', 'Just a moment...', 'Attention Required! | Northwind', 'Access Denied', 'Are you a robot?', '503 Service Unavailable', 'This site can’t be reached']) expect([t, pageRefused(t, 'https://example.org/x')]).toEqual([t, true])
+  for (const [t, u] of [['404 Not Found - HTTP', 'https://example.org/Status/404'], ['Designing a good page for errors', 'https://example.org/x'], ['Error handling | Northwind docs', 'https://example.org/x'], ['Webhooks', 'https://example.org/x'], ['Access denied errors explained in ten steps', 'https://example.org/x'], ['500 words on checkout', 'https://example.org/x'], ['Errors', 'https://example.org/x']]) expect([t, pageRefused(t, u)]).toEqual([t, false])
+  const { live } = studies()
+  const { s, key } = begin(live)
+  const show = (tool: string, action: string, title: string, address: string): void => live.tool(key, tool, { action }, `<page title="${title}" address="${address}">\nwords\n</page>`, false)
+  show('browser', 'open', '404 Not Found', 'https://gone.example.org/x')
+  show('browser', 'scroll', 'After a redirect', 'https://example.org/final')
+  show('your_browser', 'open', 'Inbox (3) - ada@northwind.example', 'https://mail.example.org/u/0/inbox?id=7')
+  live.tool(key, 'watch_video', { url: 'https://www.youtube.com/@channel' }, 'watch_video takes a link to one YouTube video', false)
+  live.tool(key, 'watch_video', { url: 'https://youtu.be/abcDEF12345' }, 'YouTube player captured pictures from "Paying by card" by Harbor (4:10) in a separate signed-out browser.', false)
+  expect(s.sources.map((x) => [x.url, x.title])).toEqual([['https://example.org/final', 'After a redirect'], ['https://mail.example.org/', undefined], ['https://youtu.be/abcDEF12345', 'Paying by card']])
+  expect(JSON.stringify(s)).not.toMatch(/Inbox|northwind/)
+})
+
+test('Only a program’s own words for a refusal are one', () => {
+  for (const yes of ['Error handling in TypeScript: a guide', 'Error: a history of the word', 'HTTP 404 explained: what it means', 'Not allowed goods: customs rules', 'Failed to fetch is a common TypeError…', 'Access denied is what users see when…']) expect([yes, pageCameBack(yes)]).toEqual([yes, true])
+  for (const no of ['', 'HTTP 404 Not Found', 'Request failed with status code 404', 'Not fetched: this is the link of an invitation', 'Web fetch is not available here.', 'The server returned HTTP 403 Forbidden.', 'REDIRECT DETECTED: The URL redirects', 'Failed to fetch https://example.org/', 'connect ECONNREFUSED 10.0.0.1:443']) expect([no, pageCameBack(no)]).toEqual([no, false])
+})
+
+test('A skill about something else does not finish a study, and what was learned has its own name', async () => {
+  const { live } = studies()
+  const { s, key, work } = begin(live)
+  const other = good('write-release-notes', 'How to write release notes.', ['Docs, https://example.org/notes'])
+  const p = live.proposing(key, 'c1', ada, 'write-release-notes')
+  p.draft(other)
+  p.checked(other, pass())
+  expect([phaseAt(s), s.sources.length, summary(s).skills]).toEqual(['starting', 0, []])
+  done(live, key, work)
+  await wait()
+  expect([s.state, s.why]).toEqual(['failed', 'It ended without proposing a skill about this. “Write release notes” is about something else.'])
+  // Asked in one language and answered in another: a page both name is enough.
+  const two = begin(live, 'c2')
+  two.s.topic = 'kako naplatiti karticom'
+  use(live, two.key, 'WebFetch', { url: page }, 'ok')
+  const mine = live.proposing(two.key, 'c2', ada, 'card-payments')
+  mine.draft(good('card-payments', 'Take cards.'))
+  mine.checked(good('card-payments', 'Take cards.'), pass())
+  live.turnEnd(two.key, { status: 'done' }, { chatId: 'c2', who: ada, itemIds: [], reports: [] }, two.work)
+  await wait()
+  expect([two.s.state, studyLine(summary(two.s)).lead]).toEqual(['finished', 'Learned Card payments'])
+})
+
+test('Every search and every address of one step counts, and a page without a name stays without one', () => {
+  const { live } = studies()
+  const { s, id, key } = begin(live)
+  live.turnStart('c1:bo', { chatId: 'c1', who: bo, study: id, itemIds: [], reports: [] }, {})
+  use(live, 'c1:bo', 'WebSearch', { query: 'a', queries: ['card tests', 'refund tests'] }, '')
+  use(live, 'c1:bo', 'WebSearch', { query: '', reading: true }, '')
+  use(live, key, 'WebFetch', { prompt: 'Compare https://one.example.org/a and https://two.example.org/b' }, 'Both')
+  expect(s.events.filter((e) => e.kind === 'search').map((e) => e.text)).toEqual(['card tests', 'refund tests'])
+  expect([s.people[1].searches, s.people[1].unnamed, summary(s).opened, summary(s).requested]).toEqual([2, 1, 0, 2])
+})
+
+test('A question asked in between is not part of the study, and what belongs to it is', () => {
+  const { live } = studies()
+  const { s, key } = begin(live)
+  live.said(key, 'Before that, what is the weather in Lisbon?')
+  use(live, key, 'WebSearch', { query: 'weather Lisbon today' }, '')
+  use(live, key, 'WebFetch', { url: 'https://weather.example.org/lisbon' }, 'Sunny')
+  use(live, key, 'WebFetch', { url: 'https://example.org/checkout-tests' }, 'ok')
+  live.said(key, 'Can you also include refunds?')
+  use(live, key, 'WebFetch', { url: 'https://example.org/refunds' }, 'ok')
+  expect(s.sources.map((x) => x.url)).toEqual(['https://example.org/checkout-tests', 'https://example.org/refunds'])
+  expect(s.events.some((e) => e.kind === 'search')).toBe(false)
 })

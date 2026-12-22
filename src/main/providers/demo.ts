@@ -1040,7 +1040,7 @@ export class DemoRuntime implements AgentRuntime {
     const codex = this.o.account.provider === 'chatgpt'
     await this.tool('WebSearch', { query: search }, codex ? '' : results(search, pages), 900)
     for (const p of pages) {
-      if (codex) await this.tool('WebSearch', { query: p.url, opened: p.url }, '', 1100)
+      if (codex) await this.tool('WebSearch', { query: p.url, reading: true, opened: p.url }, '', 1100)
       else await this.tool('WebFetch', { url: p.url, prompt: 'What does it say, and when was it written?' }, p.gone ? 'The server returned HTTP 404 Not Found.' : p.says, 1100)
     }
   }

@@ -66,6 +66,8 @@ export interface Pending {
   onDone?(ev: TurnEnd): void
   /** The study (src/main/live-study.ts) this turn is part of, when the message asked for one. */
   study?: string
+  /** Rows this turn picks up again after a restart, besides the person's own in `itemIds`. */
+  about?: string[]
   /** Run again once already, after the agent's process died under it. */
   retried?: boolean
   /**
@@ -128,8 +130,10 @@ export interface SessionHost {
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): false | void
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
-  /** Everything the agent's program reports while its turn runs, before it is shown. */
+  /** Everything the agent's program reports, before it is shown. Between turns that is only what its helpers still do. */
   onStep?(session: AgentSession, ev: RuntimeEvent): void
+  /** Whether helpers this agent left at work are still waited for: its program is not let go meanwhile. */
+  waits?(session: AgentSession): boolean
   /** What the agent's program said it takes (pictures, sound). */
   onCapabilities?(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void
   reviewCheckpoints?(): boolean
@@ -584,12 +588,12 @@ export class AgentSession implements RuntimeHost {
     return { back }
   }
 
-  /** Removes a not-yet-started task from the queue. */
   /** Whether something lined up behind the turn under way is what `test` looks for. */
   linedUp(test: (p: Pending) => boolean): boolean {
     return this.queue.some(test)
   }
 
+  /** Removes a not-yet-started task from the queue. */
   dequeueTask(taskId: string): boolean {
     const i = this.queue.findIndex((q) => q.taskId === taskId)
     if (i < 0) return false
@@ -904,7 +908,8 @@ export class AgentSession implements RuntimeHost {
     const row = this.byId.get(itemId)
     if (row?.kind === 'user' && row.scope) return false
     const found = this.waitingFor(itemId)
-    if (!found || !this.canSteer || found.pending.run?.quick || found.pending.mediaReview || found.pending.mediaExpired) return false
+    // A study is a piece of work of its own, never words inside another reply.
+    if (!found || !this.canSteer || found.pending.study || found.pending.run?.quick || found.pending.mediaReview || found.pending.mediaExpired) return false
     const p = found.pending
     if (this.runtime?.confirmsSteers) {
       const it = this.byId.get(itemId)
@@ -1049,6 +1054,11 @@ export class AgentSession implements RuntimeHost {
     this.setState({})
     for (const id of [...this.openAsks.keys()]) this.host.dropAsk(id)
     if (this.current) await this.interruptCurrent()
+    // Nothing is being written, but helpers it started are still at work: Stop is for them too.
+    else if (this.host.waits?.(this)) {
+      this.host.onStep?.(this, { type: 'background', helpers: [], gone: true, stopped: true })
+      this.recycle()
+    }
   }
 
   /**
@@ -1066,6 +1076,11 @@ export class AgentSession implements RuntimeHost {
     return this.runtime ? this.builtAt : null
   }
 
+  private readonly rest = (): void => {
+    if (this.host.waits?.(this)) this.idleTimer = setTimeout(this.rest, IDLE.closeMs)
+    else this.recycle()
+  }
+
   /** Drop the process so the next turn starts fresh (new model, new role). */
   recycle(): void {
     if (this.current || this.restoring) {
@@ -1073,6 +1088,7 @@ export class AgentSession implements RuntimeHost {
       return
     }
     this.stale = false
+    if (this.runtime) this.host.onStep?.(this, { type: 'background', helpers: [], gone: true })
     this.runtime?.dispose()
     this.runtime = null
     this.builtAt = null
@@ -1116,7 +1132,7 @@ export class AgentSession implements RuntimeHost {
     } finally {
       this.restoring = false
       if (this.stale) this.recycle()
-      if (!this.ended && this.runtime) this.idleTimer = setTimeout(() => this.recycle(), IDLE.closeMs)
+      if (!this.ended && this.runtime) this.idleTimer = setTimeout(this.rest, IDLE.closeMs)
       this.pump()
     }
   }
@@ -1168,7 +1184,11 @@ export class AgentSession implements RuntimeHost {
   emit(ev: RuntimeEvent): void {
     // Activity with no turn under way is from a program that already ended (or was stopped): it is not
     // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
-    if (!this.current && LIVE_EVENTS.has(ev.type)) return
+    // A study still hears what its helpers do after the reply that started them (src/main/live-study.ts).
+    if (!this.current && LIVE_EVENTS.has(ev.type)) {
+      this.host.onStep?.(this, ev)
+      return
+    }
     this.host.onStep?.(this, ev)
     switch (ev.type) {
       case 'steer-unconfirmed':
@@ -1422,7 +1442,7 @@ export class AgentSession implements RuntimeHost {
         if (pending) this.host.onTurnEnd(this, pending, ev)
         if (this.stale) this.recycle()
         if (this.idleTimer) clearTimeout(this.idleTimer)
-        if (!this.ended) this.idleTimer = setTimeout(() => this.recycle(), IDLE.closeMs)
+        if (!this.ended) this.idleTimer = setTimeout(this.rest, IDLE.closeMs)
         this.pump()
         return
       }

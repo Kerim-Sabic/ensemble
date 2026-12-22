@@ -140,10 +140,12 @@ export function threadOptions(o: RuntimeOptions, level: PermissionLevel): Thread
  * for words inside a page. The SDK's types leave the field out. Without it, a search stays a search: the
  * words alone never count as an opened page.
  */
-export function openedPage(item: unknown): { opened?: string } {
-  const a = (item as { action?: { type?: unknown; url?: unknown } | null })?.action
+export function openedPage(item: unknown): { opened?: string; reading?: true; queries?: string[] } {
+  const a = (item as { action?: { type?: unknown; url?: unknown; queries?: unknown } | null })?.action
   const type = typeof a?.type === 'string' ? a.type.replace(/_/g, '').toLowerCase() : ''
-  return (type === 'openpage' || type === 'findinpage') && typeof a?.url === 'string' && /^https?:\/\//i.test(a.url) ? { opened: a.url } : {}
+  if (type === 'openpage' || type === 'findinpage') return { reading: true, ...(typeof a?.url === 'string' && /^https?:\/\//i.test(a.url) ? { opened: a.url } : {}) }
+  const queries = Array.isArray(a?.queries) ? a.queries.filter((q): q is string => typeof q === 'string' && !!q.trim()) : []
+  return queries.length > 1 ? { queries } : {}
 }
 
 function prettyCommand(cmd: string): string {

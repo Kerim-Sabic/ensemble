@@ -57,11 +57,28 @@ function toolLabel(call: ToolCallUpdate): string {
   return call.name || call.title || call.kind || 'Gemini'
 }
 
+/**
+ * A search of the web comes as a "search", like looking through files, or as a "fetch" with words and no address.
+ * Told apart by what the step says of itself. Its words come from the input, else from its title.
+ */
+function webSearch(call: ToolCallUpdate, label: string): { query: string } | null {
+  if (label.startsWith('mcp__') || (call.kind !== 'search' && call.kind !== 'fetch')) return null
+  const raw = call.rawInput && typeof call.rawInput === 'object' && !Array.isArray(call.rawInput) ? call.rawInput as Record<string, unknown> : {}
+  const said = [call.name, call.title].filter(Boolean).join(' ')
+  const asked = [raw.query, raw.Query, raw.search_query].find((q): q is string => typeof q === 'string' && !!q.trim())
+  const linked = /https?:\/\//i.test(said + ' ' + JSON.stringify(raw))
+  const named = /\b(?:google|web|internet|online)\b.{0,12}\bsearch|\bsearch\w*\b.{0,12}\b(?:the )?(?:web|google|internet|online)\b|web_search|search_web|google_search/i.test(said)
+  if (call.kind === 'search' ? !named : linked || (!asked && !named)) return null
+  return { query: asked || /["“']([^"”]{2,200})["”']/.exec(call.title || '')?.[1] || /\bfor:?\s+(.{2,200})$/i.exec(call.title || '')?.[1] || '' }
+}
+
 /** Map ACP's structured activity kinds to the same transcript and recap labels
  * as the other providers. Permission reviews keep the original provider request. */
 function step(call: ToolCallUpdate): { name: string; input: unknown } {
   const raw = call.rawInput
   const original = toolLabel(call)
+  const web = webSearch(call, original)
+  if (web) return { name: 'WebSearch', input: { ...web } }
   const byKind: Partial<Record<NonNullable<ToolCallUpdate['kind']>, string>> = {
     read: 'Read', edit: 'Edit', search: 'Grep', execute: 'Shell', fetch: 'WebFetch',
   }
