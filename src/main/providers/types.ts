@@ -44,6 +44,8 @@ export interface PermissionAsk {
   input: unknown
   canRemember: boolean
   signal: AbortSignal
+  /** Only the person can answer this one: Full access does not decide it either. */
+  personOnly?: boolean
 }
 
 /** Provider-neutral events. Both runtimes speak only this to the rest of the app. */

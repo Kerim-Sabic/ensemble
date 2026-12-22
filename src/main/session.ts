@@ -1809,7 +1809,7 @@ export class AgentSession implements RuntimeHost {
   askPermission(ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto?: boolean }> {
     if (this.refusesWork) return Promise.resolve({ decision: 'deny', note: 'The person stopped this work.' })
     // Full access: nothing waits for the person. The step is decided now and logged instead.
-    const auto = this.chat.permission === 'full' ? this.host.decideForYou?.(this, ask) : null
+    const auto = this.chat.permission === 'full' && !ask.personOnly ? this.host.decideForYou?.(this, ask) : null
     if (auto) return auto
     const requestId = uid('p')
     const itemId = uid('q')

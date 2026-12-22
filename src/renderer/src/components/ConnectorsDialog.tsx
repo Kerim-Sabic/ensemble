@@ -313,7 +313,7 @@ function CatalogForm({ entry, edit, accountId, onDone }: { entry: CatalogEntry; 
       {entry.id === COLAB && <ul className="list-disc space-y-1 rounded-xl bg-surface-2 py-2.5 pr-3 pl-7 text-[12px] leading-relaxed text-ink-2">
         <li>Ask an agent to train or render something in Colab. It asks for your OK once in each chat, then a notebook opens in your browser, where you are signed in to Google.</li>
         <li>For a GPU, choose Runtime, then Change runtime type in the notebook. It uses your own Colab plan and compute.</li>
-        <li>Keep the notebook’s page open while they work, and save a copy in Drive if you want to keep it. All agents share one notebook.</li>
+        <li>Keep the notebook’s page open while they work, and save a copy in Drive if you want to keep it. The agents of a chat share one notebook. Another chat asks you before it uses it.</li>
         {!saved && <li>The first time, Google’s program is downloaded. That can take a few minutes.</li>}
       </ul>}
       {entry.access === 'review' && <p className="rounded-xl bg-surface-2 px-3 py-2 text-[12px] leading-relaxed text-ink-2">Agents cannot call this. Pick the media for each message and press Send. Google may charge for the review. Depending on your region, Google may use free-tier content to improve its products. Check your API terms before sharing private files.</p>}

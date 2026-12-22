@@ -6950,24 +6950,41 @@ ${task.brief}`.slice(0, 3000)
     return this.connectors.all().find(c => c.id === id && c.enabled)?.accounts ?? []
   }
 
-  /** Chats in which the person said yes to Google Colab, until the app closes. */
+  /** What the person was asked about Google Colab: a chat, or a chat and another one's notebook. Until the app closes. */
   private colabOk = new Map<string, Promise<boolean>>()
-  /** Colab runs on the person's Google account and its compute: asked once in a chat, for all of its agents. Answers why not. */
+  /**
+   * Colab runs on the person's Google account and its compute: asked once in a chat, for all of its agents, at every
+   * permission level. A notebook that another chat has open is a question of its own, once for that notebook, because
+   * whoever is let in can read and change all of it. Answers why not.
+   */
   private async allowColab(session: AgentSession, signal?: AbortSignal): Promise<string | null> {
     if (!this.connectors.colabFor(this.accounts.baseId(session.account.id))) return 'Google Colab is no longer connected for this account. The user can check it in Connectors.'
     const chat = session.chat.id
-    const asked = this.colabOk.get(chat)
+    const { colab } = this.connectors
+    if (colab.has(chat)) return null
+    const others = await colab.others(chat)
+    const key = others ? `${chat}/${others}` : chat
+    const asked = this.colabOk.get(key)
     const ok = asked || session.askPermission({
       toolName: 'mcp__team__colab_open',
-      title: `${session.account.name} wants to use Google Colab`,
-      detail: 'A notebook opens in your browser with your Google account. The agents of this chat can then write and run code there, which uses your Colab compute.',
+      title: others ? `${session.account.name} wants to use the Colab notebook of another chat` : `${session.account.name} wants to use Google Colab`,
+      detail: others
+        ? 'A notebook that another chat opened is still connected. The agents of this chat could then read, change and run everything in it, which uses your Colab compute. To keep them apart, choose Deny and close that notebook’s page first.'
+        : 'A notebook opens in your browser with your Google account. The agents of this chat can then write and run code there, which uses your Colab compute.',
       input: {},
       canRemember: false,
+      personOnly: true,
       signal: signal || new AbortController().signal,
-    }).then((r) => r.decision !== 'deny')
-    if (!asked) this.colabOk.set(chat, ok)
-    if (await ok.catch(() => false)) return null
-    if (this.colabOk.get(chat) === ok) this.colabOk.delete(chat)
+    }).then((r) => r.decision !== 'deny' && !r.auto)
+    if (!asked) this.colabOk.set(key, ok)
+    if (await ok.catch(() => false)) {
+      // The question may have waited for hours.
+      if (!this.connectors.colabFor(this.accounts.baseId(session.account.id)) || this.guard.unattended(session.chat)) return 'Google Colab is no longer available here. The user can check it in Connectors.'
+      if (!others || colab.join(chat, others)) return null
+      this.colabOk.delete(key)
+      return 'That notebook was closed meanwhile. Call colab_open again.'
+    }
+    if (this.colabOk.get(key) === ok) this.colabOk.delete(key)
     return 'The user did not allow Google Colab. Go on without it, and do not ask again unless they bring it up.'
   }
 
