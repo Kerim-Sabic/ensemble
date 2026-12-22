@@ -157,7 +157,7 @@ if (mode === 'memory') {
     act(`const at = () => find('.ct-track').getAttribute('aria-valuetext'); find('.ct-track').focus(); const a = at(); key('ArrowLeft'); await sl(30); const b = at(); key('ArrowRight', { shiftKey: true }); await sl(30); const d = at(); key('Home'); await sl(30); const h = at(); key('PageDown'); await sl(30); const p = at(); key('Escape'); await sl(400); if (find('.ct-panel')) throw Error('Escape left the list open'); return ['keys', a, b, d, h, p, at()].join(' || ')`)
     const early = `const r = find('.ct-track').getBoundingClientRect(); await pull(0.99, 0.22, 700); await until(() => find('.ct-panel'), 'No list after a drag'); await sl(1300)`
     shot(`${early}; return bar() + ' ' + panel() + ' ' + fit()`, '4-early-dark')
-    shot(`const m = await ensemble.cortexTime({ chats: true }); const n = m.notes.find(x => x.origin?.kind === 'chat' && x.origin.label.startsWith('Pricing')); window.told = n; c().travel(n.day); await sl(1500); if (!document.querySelector('.ct-panel button.ct-from')) throw Error('No way to the chat: ' + panel()); return panel() + ' ' + fit()`, '5-from-a-chat-dark')
+    shot(`const m = await ensemble.cortexTime({ chats: true }); if ([...m.notes, ...m.events].some(x => x.path.startsWith('Pricing/') && x.origin?.label.startsWith('What florists'))) throw Error('A chat from another folder is named'); const n = m.notes.find(x => x.origin?.kind === 'chat' && x.origin.label.startsWith('Pricing')); window.told = n; c().travel(n.day); await sl(1500); if (!document.querySelector('.ct-panel button.ct-from')) throw Error('No way to the chat: ' + panel()); return panel() + ' ' + fit()`, '5-from-a-chat-dark')
     shot(`const m = await ensemble.cortexTime({ chats: true }); const b = m.bulk[0]; c().travel(b.day); await sl(1600); return panel() + ' ' + fit()`, '6-import-light', { theme: 'light' })
     shot(`click('.ct-import .cp-more'); find('.ct-sure').open = true; await sl(300); find('.ct-panel .cp-body').scrollTop = 1e6; return panel()`, '7-how-sure-light')
     shot(`find('.ct-panel .cp-body').scrollTop = 0; await sl(1400); const cv = find('.ct-bars'); if (![...cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data].some(v => v)) throw Error('No bars in the small window'); return fit() + ' ' + bar()`, '8-small-dark', { size: [960, 660], theme: 'dark' })
@@ -252,6 +252,8 @@ const wait = setInterval(() => {
   give(a, of('Pricing').slice(3, 40), who[0])
   give(b, of('Checkout').slice(5, 45), who[1] || who[0])
   give(d, of('Customers').slice(0, 30), who[2] || who[0])
+  // The same chat also changed files in a folder of its own that has notes of the same names: that says nothing about this library.
+  fs.appendFileSync(path.join(data, 'chats', d, 'trace.jsonl'), of('Pricing').map((n) => JSON.stringify({ t: 'tool', ts: n.at + 900, agent: who[0], id: 'f', name: 'FileChange', input: '', paths: [n.path], ok: true, ms: 9 })).join('\n') + '\n')
   fs.renameSync(path.join(library, 'Routines', 'Copy review.md'), path.join(library, 'Routines', 'Copy and tone review.md'))
   fs.rmSync(path.join(library, 'Design', 'Loose sketch.md'), { force: true })
   clearInterval(wait)
