@@ -26,6 +26,7 @@
     "proof:bfcl": "node scripts/replay/crosscheck-bfcl.mjs dev --recorded && node scripts/replay/crosscheck-bfcl.mjs test --recorded",
     "proof:papers": "python -B scripts/replay/lab8/test_baselines.py && python -B scripts/replay/lab8/baselines.py && python -B scripts/replay/lab8/scaling.py",
     "av:loopback": "rolldown scripts/av-loopback.ts --platform node --format esm --file out/test/av-loopback.mjs --external electron --external @openai/codex-sdk --external zod --external @modelcontextprotocol/sdk && node out/test/av-loopback.mjs",
+    "colab:loopback": "rolldown scripts/colab-loopback.ts --platform node --format esm --file out/test/colab-loopback.mjs --external zod --external @modelcontextprotocol/sdk/client/index.js --external @modelcontextprotocol/sdk/client/stdio.js --external @modelcontextprotocol/sdk/client/sse.js --external @modelcontextprotocol/sdk/client/streamableHttp.js --external @modelcontextprotocol/sdk/client/auth.js && node out/test/colab-loopback.mjs",
     "update:loopback": "rolldown scripts/update-loopback.ts --platform node --format cjs --file out/test/update-loopback.cjs --external electron --external electron-updater && electron out/test/update-loopback.cjs",
     "dev": "electron-vite dev",
     "build": "electron-vite build",

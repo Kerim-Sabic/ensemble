@@ -155,6 +155,11 @@ export function builtIn(id?: string): id is BuiltIn {
   return !!id && Object.hasOwn(BUILT_INS, id)
 }
 
+/** Google Colab: a program Ensemble runs once for the whole team (src/main/colab.ts), instead of once for every agent. */
+export const COLAB = 'colab'
+/** Offered to agents by Ensemble itself, next to the team tools, and not as a program or address of their own. */
+export const teamServed = (id?: string): boolean => builtIn(id) || id === COLAB
+
 export const CATALOG: CatalogEntry[] = [
   {
     id: 'buffer', name: 'Buffer', slug: 'buffer', group: 'Social',
@@ -306,6 +311,18 @@ export const CATALOG: CatalogEntry[] = [
     group: 'Data',
     fields: [{ key: 'token', label: 'Access token', secret: true, optional: true, link: 'https://huggingface.co/settings/tokens', help: 'Optional, for private models and higher limits.' }],
     spec: { kind: 'http', url: 'https://huggingface.co/mcp', headers: { Authorization: 'Bearer {{token}}' } },
+  },
+  {
+    id: COLAB,
+    name: 'Google Colab',
+    slug: 'colab',
+    blurb: 'A notebook on a computer at Google, with a GPU if your Colab has one: train models, render, run heavy scripts',
+    group: 'Code',
+    needs: 'uv',
+    fields: [],
+    // The commit of v1.0.2, as a download, so that Git is not needed. Its libraries are the ones there were when this was last tried, so that a newer one cannot break it.
+    spec: { kind: 'stdio', command: 'uvx', args: ['--exclude-newer', '2026-12-22T00:00:00Z', '--from', 'https://github.com/googlecolab/colab-mcp/archive/b85ab6ec5206e06fdd289ff4ff3f9c4ee767b422.zip', 'colab-mcp'] },
+    docs: 'https://github.com/googlecolab/colab-mcp',
   },
   {
     id: 'elevenlabs',

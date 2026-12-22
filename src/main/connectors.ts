@@ -1,5 +1,6 @@
 import fs from 'node:fs'
-import { BUILT_INS, builtIn, CATALOG, secretKeys, type BuiltIn } from '@shared/connectors'
+import { BUILT_INS, builtIn, CATALOG, COLAB, secretKeys, teamServed, type BuiltIn } from '@shared/connectors'
+import { ColabBridge, COLAB_TOOLS, OPEN_TOOL } from './colab'
 import { googleClient, googleGrant, GoogleGrantExpired } from './google-youtube'
 import { timeLeft } from './connector-auth'
 import { youtubeTools, testYoutube } from './youtube70'
@@ -37,6 +38,12 @@ const PLAIN: Sealer = { seal: (s) => `plain:${s}`, open: (s) => (s.startsWith('p
 const WANTS_SIGN_IN = /\b401\b|unauthori[sz]ed|authori[sz]ation required|invalid_token|missing.{0,20}token|-32001/i
 
 const SHIMS = new Set(['npx', 'npm', 'pnpm', 'pnpx', 'yarn', 'bunx', 'uvx', 'uv'])
+/** Windows' own cmd starts these, and its "not found" goes to a stream nobody reads: the test looks for the program itself. */
+export function onPath(cmd: string, env = process.env): boolean {
+  const dirs = (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean)
+  const ends = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
+  return dirs.some((d) => ends.some((x) => fs.existsSync(path.join(d, cmd + x))))
+}
 function launch(spec: ConnectorSpec): { command: string; args: string[] } {
   const cmd = spec.command || ''
   const args = spec.args || []
@@ -47,7 +54,7 @@ function launch(spec: ConnectorSpec): { command: string; args: string[] } {
 /** What a test needs of an MCP client: list a page of tools, and close. Replaceable in checks. */
 export interface ToolLister {
   listTools(params?: { cursor?: string }): Promise<{ tools: RemoteTool[]; nextCursor?: string }>
-  callTool?(name: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown>
+  callTool?(name: string, params: Record<string, unknown>, signal?: AbortSignal, timeout?: number): Promise<unknown>
   close(): Promise<void>
 }
 export interface RemoteTool {
@@ -66,14 +73,15 @@ export interface SocialLink {
   ready: boolean
   demo: boolean
 }
-export type ConnectFn = (spec: ConnectorSpec, headers: Record<string, string>) => Promise<ToolLister>
+/** `wait` is how long the first answer may take: a program that is downloaded first needs more than the usual minute. */
+export type ConnectFn = (spec: ConnectorSpec, headers: Record<string, string>, wait?: number) => Promise<ToolLister>
 
 /** A connector's tools are read a page at a time, up to these bounds, so a misbehaving server cannot hold a test forever. */
 export const TOOL_PAGES = 50
 export const TOOL_LIMIT = 2000
 
 /** The real connection: an MCP client over the connector's transport. */
-const realConnect: ConnectFn = async (s, headers) => {
+const realConnect: ConnectFn = async (s, headers, wait) => {
   const client = new Client({ name: 'ensemble', version: '1.0.0' })
   const transport =
     s.kind === 'stdio'
@@ -82,14 +90,14 @@ const realConnect: ConnectFn = async (s, headers) => {
         ? new SSEClientTransport(new URL(s.url || ''), { requestInit: { headers } })
         : new StreamableHTTPClientTransport(new URL(s.url || ''), { requestInit: { headers } })
   try {
-    await client.connect(transport)
+    await client.connect(transport, wait ? { timeout: wait } : undefined)
   } catch (e) {
     await client.close().catch(() => undefined)
     throw e
   }
   return {
     listTools: (params) => client.listTools(params),
-    callTool: (name, args, signal) => client.callTool({ name, arguments: args }, undefined, { signal, timeout: 45000 }),
+    callTool: (name, args, signal, timeout = 45000) => client.callTool({ name, arguments: args }, undefined, { signal, timeout }),
     close: () => client.close(),
   }
 }
@@ -131,6 +139,8 @@ export function safeError(msg: string, secrets: string[] = []): string {
   return out.length > 300 ? `${out.slice(0, 299)}…` : out
 }
 
+const COLAB_SPEC = CATALOG.find((e) => e.id === COLAB)!.spec
+
 export class ConnectorStore {
   private file: string
   private list: Connector[]
@@ -142,6 +152,18 @@ export class ConnectorStore {
   renewer: typeof renew = renew
   /** How long a test may take, all pages included. */
   testMs = 90_000
+  /** The same for Google Colab, whose program and its Python are downloaded the first time. */
+  colabMs = 240_000
+  /** The one Colab notebook the whole team works in. */
+  readonly colab = new ColabBridge(async () => {
+    if (!this.colabEntry()) throw new Error('Google Colab is switched off in Connectors.')
+    const c = await this.connect(COLAB_SPEC, {}, this.colabMs)
+    return {
+      tools: async () => (await c.listTools()).tools,
+      call: (name, args, o) => c.callTool!(name, args, o.signal, o.timeout),
+      close: () => c.close(),
+    }
+  })
   /**
    * Each connector's revision: it moves on whenever the connection may have changed (an edit, a
    * removal, a sign-out, a new sign-in). Tests, calls and sign-ins bind to this revision.
@@ -174,6 +196,13 @@ export class ConnectorStore {
     this.revs.set(id, this.rev(id) + 1)
     this.mediaGrants.get(id)?.abort()
     this.mediaGrants.delete(id)
+  }
+  private colabEntry(): Connector | undefined {
+    return this.list.find((c) => c.catalogId === COLAB && c.enabled)
+  }
+  /** Whether this account's agents may use the notebook. */
+  colabFor(accountId: string): boolean {
+    return !this.demo && this.list.some((c) => c.catalogId === COLAB && c.enabled && !!c.test?.ok && (c.accounts === 'all' || c.accounts.includes(accountId)))
   }
   /** Still the same connector, unchanged since `rev`. */
   private current(id: string, rev: number): Connector | undefined {
@@ -311,6 +340,8 @@ export class ConnectorStore {
       }
       input = { ...input, secrets: secretKeys(template), source: 'catalog' }
     }
+    // Which program runs is Ensemble's choice, with each version the one it was tried with.
+    if (id === COLAB) input = { ...input, spec: COLAB_SPEC, secrets: [], source: 'catalog' }
     const service = socialService(input.spec)
     const previous = had && socialService(had.spec)
     if ((previous && service !== previous) || (service && (input.spec.kind !== 'http' || input.spec.url?.trim().replace(/\/$/, '') !== SOCIAL_ENDPOINTS[service]))) {
@@ -372,6 +403,7 @@ export class ConnectorStore {
       || (builtIn(id) && had.slug !== c.slug)
       || (service && (had.socialAccess !== c.socialAccess || had.name !== c.name || had.slug !== c.slug)))) this.bump(c.id)
     this.persist()
+    if (!this.colabEntry()) void this.colab.close()
     return c
   }
 
@@ -380,6 +412,7 @@ export class ConnectorStore {
     this.list = this.list.filter((c) => c.id !== id)
     this.bump(id)
     this.persist()
+    if (!this.colabEntry()) void this.colab.close()
   }
 
   setTest(id: string, test: ConnectorTest, rev?: number): void {
@@ -450,7 +483,7 @@ export class ConnectorStore {
   forClaude(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
-      if (builtIn(c.catalogId) || socialService(c.spec)) continue // Social credentials stay in Ensemble and never reach a model CLI.
+      if (teamServed(c.catalogId) || socialService(c.spec)) continue // Social credentials stay in Ensemble and never reach a model CLI.
       if (!c.enabled || skip.has(c.slug) || (c.accounts !== 'all' && !c.accounts.includes(account.id))) continue
       const s = this.open(c)
       if (s.kind === 'stdio') {
@@ -468,7 +501,7 @@ export class ConnectorStore {
   forCodex(account: Account, skip: Set<string> = new Set()): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     for (const c of this.list) {
-      if (builtIn(c.catalogId) || socialService(c.spec)) continue
+      if (teamServed(c.catalogId) || socialService(c.spec)) continue
       if (!c.enabled || skip.has(c.slug) || (c.accounts !== 'all' && !c.accounts.includes(account.id))) continue
       const s = this.open(c)
       if (s.kind === 'stdio') {
@@ -598,6 +631,8 @@ export class ConnectorStore {
         return done({ ok: false, needsSignIn, tools: [], at: Date.now(), error: needsSignIn ? 'Sign in with Google to read your YouTube channel.' : safeError(error instanceof Error ? error.message : String(error), Object.values(s.env ?? {})) })
       }
     }
+    const colab = c.catalogId === COLAB
+    if (colab && this.demo) return done({ ok: true, at: Date.now(), tools: [...COLAB_TOOLS] })
     const service = socialService(c.spec)
     if (service && this.demo) {
       if (!this.demoSocial.has(id)) return done({ ok: false, needsSignIn: true, at: Date.now(), tools: [], error: 'Try the simulated sign-in.' })
@@ -611,6 +646,7 @@ export class ConnectorStore {
     /** Set once the test is over: a connection that arrives later closes itself at once. */
     let over = false
     let result: ConnectorTest
+    const limit = colab ? this.colabMs : this.testMs
     try {
       const work = (async () => {
         const auth = this.oauthOf(c)
@@ -628,7 +664,7 @@ export class ConnectorStore {
         const headers = this.bearer(now, s) || {}
         const tokens = this.oauthOf(now).tokens
         if (tokens) secrets.push(tokens.access_token, tokens.refresh_token || '')
-        const l = await this.connect(s, headers)
+        const l = await this.connect(colab ? COLAB_SPEC : s, headers, colab ? limit : undefined)
         if (over) {
           await l.close().catch(() => undefined)
           throw new Error('late')
@@ -637,11 +673,13 @@ export class ConnectorStore {
         return allTools(l)
       })()
       const late = new Promise<never>((_, rej) => {
-        timer = setTimeout(() => rej(new Error(`It did not answer within ${Math.round(this.testMs / 1000)} seconds.`)), this.testMs)
+        timer = setTimeout(() => rej(new Error(`It did not answer within ${Math.round(limit / 1000)} seconds.`)), limit)
       })
       work.catch(() => undefined)
       const { tools, more } = await Promise.race([work, late])
-      result = { ok: true, tools, ...(more ? { partial: true } : {}), at: Date.now() }
+      // What it offers by itself is only the way to a page; agents get the team's two tools for it.
+      if (colab && !tools.includes(OPEN_TOOL)) throw new Error('Google’s Colab program started, but it is not the one Ensemble knows.')
+      result = { ok: true, tools: colab ? [...COLAB_TOOLS] : tools, ...(more ? { partial: true } : {}), at: Date.now() }
     } catch (e) {
       if (e instanceof NeedsSignIn) return done({ ok: false, tools: [], at: Date.now(), needsSignIn: true, error: 'The sign-in ran out. Sign in again.' })
       const msg = (e as Error)?.message || String(e)
@@ -658,7 +696,7 @@ export class ConnectorStore {
             : 'Sign in to start using it.'
           : /401|403|unauthori[sz]ed|forbidden/i.test(msg)
             ? 'The service refused the key. Check the token and its permissions.'
-            : /ENOENT|not recognized|cannot find/i.test(msg)
+            : /ENOENT|not recognized|cannot find/i.test(msg) || (s.kind === 'stdio' && SHIMS.has((s.command || '').toLowerCase()) && !onPath(s.command!))
               ? `${s.command} is not installed on this computer.${s.command === 'uvx' ? ' Install uv from astral.sh/uv.' : s.command === 'npx' ? ' Install Node.js from nodejs.org.' : ''}`
               : safeError(msg, secrets),
       }

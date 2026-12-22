@@ -182,6 +182,10 @@ export function describeTool(name: string, input: unknown): ToolSummary {
             : { icon: 'todo', doing: 'Checking the loops', done: 'Checked the loops', target: '' }
       case 'notify_user':
         return { icon: 'note', doing: 'Letting you know', done: 'Let you know', target: oneLine(str(i.title), 60) }
+      case 'colab_open':
+        return { icon: 'plug', doing: 'Opening Google Colab', done: 'Opened Google Colab', target: '' }
+      case 'colab_run':
+        return { icon: 'plug', doing: 'Working in Google Colab', done: 'Worked in Google Colab', target: oneLine(str(i.tool).replace(/[_-]+/g, ' '), 60) }
       case 'browser':
         return { icon: 'screen', doing: 'Using the browser', done: 'Used the browser', target: '' }
       case 'computer':

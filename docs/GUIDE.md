@@ -335,6 +335,16 @@ Both YouTube options consume project quota. Counts and dates can help identify s
 
 To add an MCP service, paste its HTTPS address in the search box. Check the domain, select accounts and review the provider’s consent page. Tools differ by service and workspace. If sign-in fails, check your workspace policy and try **Sign in** again.
 
+### Train and render in Google Colab
+
+Your agents can write and run code in a [Google Colab](https://colab.research.google.com) notebook: a computer at Google, with a GPU when your Colab has one available. Use it to train a model, render, or run something too heavy for this computer.
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if you do not have it. Then open **Connectors → Google Colab** and select **Connect**. The first time, [Google’s program](https://github.com/googlecolab/colab-mcp) is downloaded, which can take a few minutes.
+2. Ask any agent: “Train this classifier in Colab and show me the loss curve.” It asks for your OK once in each chat. Then a notebook opens in your browser. Sign in to Google there if you are asked to.
+3. For a GPU, choose **Runtime → Change runtime type** in the notebook.
+
+Claude, ChatGPT and Gemini agents all work through the same connection, so they share one notebook. Keep its page open while they work. The notebook is a new one each time and is not saved by itself: choose **File → Save a copy in Drive**, or ask the agent to download the results, before you close it. Colab cannot see the files on this computer. It uses your own Colab plan and compute, and Colab decides when an idle notebook ends. If the page was closed, ask the agent to open Colab again.
+
 ## Social accounts and ads
 
 1. Open **Connectors → Social & ads**. Choose [Buffer](https://developers.buffer.com/guides/integrations/mcp.html) for posts or [Meta Ads](https://www.facebook.com/business/tools/ads-mcp-server) for campaigns. Link your social channels in [Buffer](https://publish.buffer.com/settings/channels) first. Meta requires a Facebook login with access to the ad account.

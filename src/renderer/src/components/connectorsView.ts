@@ -2,7 +2,7 @@
 // what a search finds, and whether an edit would hand it to more accounts than before. Pure, so
 // scripts/checks/connect57.ts can hold them. Nothing here changes a connector.
 
-import { builtIn, appOnly, type CatalogEntry, type ConnectorView, type FoundConnector } from '@shared/connectors'
+import { appOnly, builtIn, teamServed, type CatalogEntry, type ConnectorView, type FoundConnector } from '@shared/connectors'
 
 export interface Who {
   id: string
@@ -96,7 +96,7 @@ const hit = (hay: (string | undefined)[], q: string[]): boolean => {
 export function toolHits(c: ConnectorView, q: string): string[] {
   const ws = words(q)
   if (!ws.length) return []
-  return healthOf(c).tools.filter((t) => ws.some((w) => t.toLowerCase().includes(w) || toolName(builtIn(c.catalogId) ? 'team' : c.slug, t).toLowerCase().includes(w)))
+  return healthOf(c).tools.filter((t) => ws.some((w) => t.toLowerCase().includes(w) || toolName(teamServed(c.catalogId) ? 'team' : c.slug, t).toLowerCase().includes(w)))
 }
 
 /** A connected service matches by its name, short name, description, where it came from, or any of its tools. */
@@ -106,6 +106,7 @@ export function connectorArgs(text: string, saved?: string[]): string[] {
   return text.split(/\r?\n/).filter(line => line.trim())
 }
 const jobs: Record<string, string> = {
+  colab: 'gpu tpu training train model render rendering notebook jupyter python machine learning google collab',
   vercel: 'hosting deploy preview production site builds errors logs frontend',
   youtube: 'google channel videos shorts content creator views subscribers',
   'youtube-public': 'google channel videos shorts viral views competitors handle',

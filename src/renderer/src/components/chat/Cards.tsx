@@ -726,6 +726,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
   const hands = item.toolName === 'mcp__team__computer'
   const personalBrowser = item.toolName === 'mcp__team__your_browser'
   const browserChat = personalBrowser && item.canRemember
+  const colab = item.toolName === 'mcp__team__colab_open'
   const answer = (d: 'allow' | 'always' | 'deny'): void => {
     setBusy(true)
     void api.respondPermission(item.requestId, d)
@@ -736,6 +737,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
   const now = useMinuteNow(away && item.status === 'pending' && !!item.expiresAt)
   // The guard's title is already the call in plain words ("Use github: create_issue {…}").
   const what = hands ? 'control of this computer'
+    : colab ? 'Google Colab in this chat'
     : browserChat ? (item.status === 'always' ? 'browser access for all chats and sites' : 'browser access in this chat')
     : (away || personalBrowser) && item.title ? item.title
     : `${s.doing}${s.target ? ` ${s.target}` : ''}`
@@ -807,7 +809,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
           )}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" size="sm" disabled={busy} onClick={() => answer('allow')}>
-              {hands || browserChat ? 'Allow in this chat' : personalBrowser ? 'Allow this site' : 'Allow'}
+              {hands || browserChat || colab ? 'Allow in this chat' : personalBrowser ? 'Allow this site' : 'Allow'}
             </Button>
             {item.canRemember && (
               <Button size="sm" disabled={busy} onClick={() => answer('always')}>

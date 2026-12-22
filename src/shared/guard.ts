@@ -199,6 +199,9 @@ const TEAM: Record<string, ToolClass> = {
   computer: 'never',
   // The person's own browser, with their sign-ins: not for a run nobody is watching.
   your_browser: 'never',
+  // The person's Google account and its compute.
+  colab_open: 'never',
+  colab_run: 'never',
 }
 /** What the browser tool does with a page: looking is reading untrusted text, the rest acts on it. */
 const BROWSER_LOOKS = new Set(['open', 'read', 'find', 'look', 'scroll', 'back', 'forward', 'reload', 'wait', 'close'])

@@ -88,7 +88,8 @@ import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
-import { builtIn, socialService } from '@shared/connectors'
+import { builtIn, socialService, teamServed } from '@shared/connectors'
+import { colabTools } from './colab'
 import { SocialBroker } from './social'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
 import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
@@ -1541,6 +1542,7 @@ export class Hub implements SessionHost {
       this.dropWaiting(s.key)
     }
     this.quiet.delete(id)
+    this.colabOk.delete(id)
     this.dryOffer.delete(id)
     clearTimeout(this.sweeps.get(id))
     this.sweeps.delete(id)
@@ -2074,7 +2076,7 @@ export class Hub implements SessionHost {
       maxDepth: this.maxDepth(chat),
       perAgent: this.perAgent(chat, account),
       smart: this.settings.smartModels,
-      connectors: this.connectors.all().filter((c) => c.enabled && c.catalogId !== 'gemini-review' && !socialService(c.spec) && (!builtIn(c.catalogId) || (c.test?.ok && hasTools && !this.guard.unattended(chat))) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, native: builtIn(c.catalogId), tools: c.test?.ok ? c.test.tools.length : undefined })),
+      connectors: this.connectors.all().filter((c) => c.enabled && c.catalogId !== 'gemini-review' && !socialService(c.spec) && (!teamServed(c.catalogId) || (c.test?.ok && hasTools && !this.guard.unattended(chat))) && (c.accounts === 'all' || c.accounts.includes(this.accounts.baseId(account.id)))).map((c) => ({ slug: c.slug, name: c.name, blurb: c.blurb, native: builtIn(c.catalogId), team: teamServed(c.catalogId), tools: c.test?.ok ? c.test.tools.length : undefined })),
       social: hasTools && !this.guard.unattended(chat) ? this.connectors.socialLinks(this.accounts.baseId(account.id)) : [],
       economy: this.settings.smartModels ? this.settings.economy : 'quality',
       project: this.projectOf(chat),
@@ -6944,6 +6946,27 @@ ${task.brief}`.slice(0, 3000)
     return this.connectors.all().find(c => c.id === id && c.enabled)?.accounts ?? []
   }
 
+  /** Chats in which the person said yes to Google Colab, until the app closes. */
+  private colabOk = new Map<string, Promise<boolean>>()
+  /** Colab runs on the person's Google account and its compute: asked once in a chat, for all of its agents. Answers why not. */
+  private async allowColab(session: AgentSession, signal?: AbortSignal): Promise<string | null> {
+    if (!this.connectors.colabFor(this.accounts.baseId(session.account.id))) return 'Google Colab is no longer connected for this account. The user can check it in Connectors.'
+    const chat = session.chat.id
+    const asked = this.colabOk.get(chat)
+    const ok = asked || session.askPermission({
+      toolName: 'mcp__team__colab_open',
+      title: `${session.account.name} wants to use Google Colab`,
+      detail: 'A notebook opens in your browser with your Google account. The agents of this chat can then write and run code there, which uses your Colab compute.',
+      input: {},
+      canRemember: false,
+      signal: signal || new AbortController().signal,
+    }).then((r) => r.decision !== 'deny')
+    if (!asked) this.colabOk.set(chat, ok)
+    if (await ok.catch(() => false)) return null
+    if (this.colabOk.get(chat) === ok) this.colabOk.delete(chat)
+    return 'The user did not allow Google Colab. Go on without it, and do not ask again unless they bring it up.'
+  }
+
   /** Include agents losing access as well as those gaining it. Busy sessions refresh after their turn. */
   private retool(...scopes: ConnectorView['accounts'][]): void {
     const all = !scopes.length || scopes.includes('all')
@@ -6964,7 +6987,7 @@ ${task.brief}`.slice(0, 3000)
   async connectorTest(id: string): Promise<ConnectorTest> {
     const result = await this.connectors.test(id)
     if (this.connectors.all().some(c => c.id === id && c.catalogId === 'gemini-review')) this.emit({ type: 'connectors' })
-    if (this.connectors.all().some(c => c.id === id && builtIn(c.catalogId))) this.retool(this.connectorScope(id))
+    if (this.connectors.all().some(c => c.id === id && teamServed(c.catalogId))) this.retool(this.connectorScope(id))
     return result
   }
 
@@ -7994,6 +8017,8 @@ ${task.brief}`.slice(0, 3000)
     // Watching a video reaches YouTube: not in a run nobody is watching, whose network use is limited to approved sites.
     tools.push(...this.hands.toolsFor(session).filter((t) => t.name !== 'watch_video' || !this.guard.unattended(chat)))
     if (!this.guard.unattended(chat)) tools.push(...this.connectors.serviceTools(this.accounts.baseId(me.id)))
+    if (!this.guard.unattended(chat) && this.connectors.colabFor(this.accounts.baseId(me.id)))
+      tools.push(...colabTools(this.connectors.colab, chat.id, (signal) => this.allowColab(session, signal)))
     if (!this.guard.unattended(chat) && this.connectors.socialLinks(this.accounts.baseId(me.id)).length) {
       tools.push(...this.social.tools({
         active: () => {
@@ -8721,6 +8746,7 @@ ${task.brief}`.slice(0, 3000)
     this.failover.dispose()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()
+    void this.connectors.colab.close()
     if (this.timer) clearInterval(this.timer)
     for (const t of this.waitTimers.values()) clearTimeout(t)
     for (const t of this.parked.values()) clearTimeout(t)

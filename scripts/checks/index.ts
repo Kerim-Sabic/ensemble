@@ -35,6 +35,7 @@ import fast83 from './fast83'
 import request8 from './request8'
 import gemini8 from './gemini8'
 import gemini86 from './gemini86'
+import colab86 from './colab86'
 import handoff8 from './handoff8'
 import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
@@ -167,6 +168,7 @@ export const CHECKS: [string, Checks][] = [
   ['Choosing a result for one message', request8],
   ['Gemini live follow-ups on a single ACP turn', gemini8],
   ['Gemini allowance, asked once and never guessed', gemini86],
+  ['Google Colab, one notebook for the whole team', colab86],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
   ['Native video repair of separate timestamped picture and sound gaps', mediaIntervals8],
   ['Connector browser sign-in and cancellation', signin65],

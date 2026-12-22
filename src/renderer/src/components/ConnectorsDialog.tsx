@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, BookOpen, Boxes, Braces, ChartColumn, CirclePlay, Cloud, Database, FileText, Globe, Layers, Palette, Triangle, ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, FolderOpen, Import, LogIn, Plug, Plus, RefreshCw, Search, ShieldAlert, Trash2, UsersRound, Wrench, X } from 'lucide-react'
-import { CATALOG, builtIn, appOnly, fillSpec, secretKeys, toSlug, type CatalogEntry, type ConnectorSpec, type ConnectorView, type FoundConnector, type SocialService } from '@shared/connectors'
+import { Activity, BookOpen, Boxes, Braces, ChartColumn, CirclePlay, Cloud, Cpu, Database, FileText, Globe, Layers, Palette, Triangle, ArrowLeft, Check, ChevronDown, CircleAlert, ExternalLink, FolderOpen, Import, LogIn, Plug, Plus, RefreshCw, Search, ShieldAlert, Trash2, UsersRound, Wrench, X } from 'lucide-react'
+import { CATALOG, COLAB, builtIn, teamServed, appOnly, fillSpec, secretKeys, toSlug, type CatalogEntry, type ConnectorSpec, type ConnectorView, type FoundConnector, type SocialService } from '@shared/connectors'
 import { useStore } from '@/store'
 import { api, cn, errorText, relative } from '@/lib/util'
 import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, Modal, Segmented, Spinner, Tip, Toggle, inputClass } from './ui'
@@ -14,7 +14,7 @@ import { GeminiMark } from './Accounts'
 function ServiceIcon({entry}: {entry: CatalogEntry}) {
   if (entry.id === 'gemini-review') return <GeminiMark size={16} className="shrink-0" />
   const [Icon, tint] = ({
-    vercel: [Triangle, 'text-ink'], youtube: [CirclePlay, 'text-red-500'], 'youtube-public': [ChartColumn, 'text-red-500'],
+    [COLAB]: [Cpu, 'text-amber-500'], vercel: [Triangle, 'text-ink'], youtube: [CirclePlay, 'text-red-500'], 'youtube-public': [ChartColumn, 'text-red-500'],
     sentry: [Activity, 'text-purple-500'], linear: [Layers, 'text-indigo-500'], figma: [Palette, 'text-pink-500'],
     atlassian: [Boxes, 'text-blue-500'], notion: [BookOpen, 'text-ink'], 'cloudflare-docs': [Cloud, 'text-orange-500'],
   } as Record<string, [typeof Plug, string]>)[entry.id] ?? [
@@ -118,12 +118,12 @@ function ToolList({ c, hits }: { c: ConnectorView; hits: string[] }) {
   return (
     <div className="mt-2 mb-0.5 rounded-[10px] bg-surface-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
       <div className="mb-1.5 text-[11px] text-ink-3">
-        {socialOf(c) ? <>Agents use these through <span className="font-mono text-ink-2">social_call</span>, not as separate tools</> : <>Agents call these as <span className="font-mono text-ink-2">{toolName(builtIn(c.catalogId) ? 'team' : c.slug, '…')}</span></>}
+        {socialOf(c) ? <>Agents use these through <span className="font-mono text-ink-2">social_call</span>, not as separate tools</> : <>Agents call these as <span className="font-mono text-ink-2">{toolName(teamServed(c.catalogId) ? 'team' : c.slug, '…')}</span></>}
       </div>
       <ul className="flex flex-wrap gap-1">
         {order.slice(0, limit).map((t) => (
           <li key={t}>
-            <span title={socialOf(c) ? t : toolName(builtIn(c.catalogId) ? 'team' : c.slug, t)} className={cn('selectable inline-block max-w-[260px] break-all rounded-[6px] px-1.5 py-0.5 font-mono text-[11px]', matches.has(t) ? 'bg-[color-mix(in_oklab,var(--action)_16%,transparent)] text-ink' : 'bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
+            <span title={socialOf(c) ? t : toolName(teamServed(c.catalogId) ? 'team' : c.slug, t)} className={cn('selectable inline-block max-w-[260px] break-all rounded-[6px] px-1.5 py-0.5 font-mono text-[11px]', matches.has(t) ? 'bg-[color-mix(in_oklab,var(--action)_16%,transparent)] text-ink' : 'bg-surface text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
               {t}
             </span>
           </li>
@@ -310,6 +310,12 @@ function CatalogForm({ entry, edit, accountId, onDone }: { entry: CatalogEntry; 
         Sign out or Remove disconnects this computer. To revoke access for this Google project, use{' '}
         <button className="text-link hover:underline" onClick={() => void api.openExternal('https://myaccount.google.com/connections')}>Google account connections ↗</button>.
       </div>}
+      {entry.id === COLAB && <ul className="list-disc space-y-1 rounded-xl bg-surface-2 py-2.5 pr-3 pl-7 text-[12px] leading-relaxed text-ink-2">
+        <li>Ask an agent to train or render something in Colab. It asks for your OK once in each chat, then a notebook opens in your browser, where you are signed in to Google.</li>
+        <li>For a GPU, choose Runtime, then Change runtime type in the notebook. It uses your own Colab plan and compute.</li>
+        <li>Keep the notebook’s page open while they work, and save a copy in Drive if you want to keep it. All agents share one notebook.</li>
+        {!saved && <li>The first time, Google’s program is downloaded. That can take a few minutes.</li>}
+      </ul>}
       {entry.access === 'review' && <p className="rounded-xl bg-surface-2 px-3 py-2 text-[12px] leading-relaxed text-ink-2">Agents cannot call this. Pick the media for each message and press Send. Google may charge for the review. Depending on your region, Google may use free-tier content to improve its products. Check your API terms before sharing private files.</p>}
       {entry.access === 'browser' && <p className="rounded-xl bg-surface-2 px-3 py-2 text-[12px] text-ink-2">Your browser will open {new URL(entry.spec.url!).hostname} for authorization. Review the requested permissions before approving.</p>}
       {entry.id.startsWith('youtube') && <div className="space-y-2 rounded-xl bg-surface-2 px-3 py-2.5 text-[12px] text-ink-2">
@@ -593,7 +599,7 @@ export function ConnectorsDialog() {
   const edit = (c: ConnectorView): void => {
     const service = socialOf(c)
     const entry = CATALOG.find(e => e.id === c.catalogId)
-    if (entry && builtIn(entry.id)) return setStep({ kind: 'catalog', entry, edit: c })
+    if (entry && teamServed(entry.id)) return setStep({ kind: 'catalog', entry, edit: c })
     setStep(service ? { kind: 'social', service, edit: c } : { kind: 'custom', edit: c })
   }
   const back = (): void => {
