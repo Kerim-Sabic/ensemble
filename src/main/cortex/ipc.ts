@@ -48,6 +48,7 @@ export function noteSettings(root: string | null): CortexNoteSettings {
 }
 import { resortApi, rewiredOnGraph } from './resort-ipc'
 import { diagnoseApi, tumorsOnGraph } from './diagnose-ipc'
+import { keepTime, timeApi, type TimeHost } from './time'
 
 export interface CortexCtx {
   skills?: Pick<SkillLibrary, 'scan' | 'list' | 'studyRevisions'>
@@ -80,6 +81,8 @@ export interface CortexCtx {
   engine?(): { indexDir: string; model: string | null } | null
   /** Rewire: a few short texts as vectors of that model, or null when it is not ready. */
   embed?(texts: string[]): Promise<Float32Array[] | null>
+  /** Time travel (time.ts): chats, teammates and studies by id, for where a note came from. */
+  time?: TimeHost
 }
 
 const libs = new Map<string, Library>()
@@ -87,7 +90,9 @@ export function libraryFor(root: string, ctx: Pick<CortexCtx, 'stateDir' | 'medi
   const key = path.resolve(root).toLowerCase()
   let l = libs.get(key)
   if (!l) {
-    l = new Library(path.resolve(root), { stateDir: path.join(ctx.stateDir, crypto.createHash('sha1').update(key).digest('hex').slice(0, 10)), mediaRoots: ctx.mediaRoots })
+    const stateDir = path.join(ctx.stateDir, crypto.createHash('sha1').update(key).digest('hex').slice(0, 10))
+    l = new Library(path.resolve(root), { stateDir, mediaRoots: ctx.mediaRoots })
+    keepTime(l, stateDir)
     libs.set(key, l)
   }
   return l
@@ -159,6 +164,7 @@ export function cortexApi(ctx: CortexCtx) {
     // Re-sort (src/main/cortex/resort-ipc.ts) and Diagnose (src/main/cortex/diagnose-ipc.ts): one file each, one owner each.
     ...resortApi(ctx, lib),
     ...diagnoseApi(ctx, lib),
+    ...timeApi(ctx, lib),
   }
 }
 

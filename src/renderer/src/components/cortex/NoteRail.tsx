@@ -5,6 +5,7 @@ import { useStore } from '@/store'
 import { Button } from '../ui'
 import { folderOf, titleOf, useCortex } from './cortexStore'
 import { slug } from './readerText'
+import { NoteStory } from './graph/time/NoteStory'
 import { findMentions, linkMention, linkTarget, type Mention } from './notesKit'
 
 const titleClass = 'flex-1 text-left text-[12.5px] leading-snug text-ink-2 hover:text-link break-words'
@@ -169,6 +170,9 @@ export function NoteRail({ note, review, onJump, editing, reload }: { note: Cort
     <section className={sectionClass}><h2 className={headingClass}>Linked from <span className={countClass}>{note.backlinks.length}</span></h2>
       {note.backlinks.map(n => <button key={n.path} className={titleClass + ' block w-full py-1'} title={n.snippet} onClick={() => open(n.path)}>{n.title}<span className="block text-[11px] text-ink-3">{folderOf(n.path) || 'Library'}</span></button>)}
       {!note.backlinks.length && <p className="text-[12px] text-ink-3">No incoming links.</p>}
+    </section>
+    <section className={sectionClass}><h2 className={headingClass}>Where did this come from?</h2>
+      <NoteStory path={note.path} links={note.links} />
     </section>
     <section className={sectionClass} aria-label="Mentioned without a link">
       <h2 className={headingClass}>Mentioned, not linked {unlinked && unlinked.length > 0 && <span className={countClass}>{unlinked.length}</span>}</h2>

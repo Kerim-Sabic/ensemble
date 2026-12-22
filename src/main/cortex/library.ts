@@ -47,6 +47,8 @@ interface Parsed {
   folder: string
   size: number
   mtime: number
+  /** When the file was made on this disk (a copy has the day it was copied). */
+  birth: number
   hash: string
   props: Record<string, string>
   tags: string[]
@@ -174,7 +176,7 @@ function parse(root: string, abs: string, st: fs.Stats): Parsed {
   const tags = [...new Set([...tagProp.split(/[,\s]+/).map((t) => t.replace(/^#/, '')).filter(Boolean)])]
   const title = path.basename(rel, '.md')
   return {
-    rel, title, folder: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '', size: st.size, mtime: st.mtimeMs, hash: sha(raw), props, tags, headings, sections, out,
+    rel, title, folder: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '', size: st.size, mtime: st.mtimeMs, birth: st.birthtimeMs, hash: sha(raw), props, tags, headings, sections, out,
     resolved: new Set(), missing: new Set(), titleNorm: fold(title), words: (body.match(/\S+/g) || []).length, text: raw,
   }
 }
@@ -187,7 +189,15 @@ export interface LibraryOptions {
   now?: () => number
 }
 
+/** What time travel (time.ts) needs of a note. */
+export type DatedNote = Pick<Parsed, 'rel' | 'title' | 'mtime' | 'birth' | 'hash' | 'props' | 'text'> & { readonly resolved: ReadonlySet<string> }
+
 export class Library {
+  /** Told when notes appeared, changed or went, and which one the person saved here. Set by time.ts. */
+  onNotes?: (saved?: string) => void
+  *dated(): Iterable<DatedNote> {
+    yield* this.notes.values()
+  }
   /** Constructed only for a person looking at a study. Replacing a parsed note drops its old URLs. */
   private studyLinks = new WeakMap<Parsed, Map<string, number>>()
   private preparingLinks?: Promise<void>
@@ -244,8 +254,10 @@ export class Library {
     }
     walk(this.root)
     for (const k of [...this.notes.keys()]) if (!live.has(k)) { this.notes.delete(k); changed = true }
-    if (changed || !this.builtAt) this.link()
+    const first = !this.builtAt
+    if (changed || first) this.link()
     this.builtAt = this.now()
+    if (changed || first) this.onNotes?.()
   }
 
   private link(): void {
@@ -497,6 +509,7 @@ export class Library {
       const st = fs.statSync(abs)
       this.notes.set(rel, parse(this.root, abs, st))
       this.link()
+      this.onNotes?.(rel)
       return { ok: true, hash: sha(content), mtime: st.mtimeMs }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) }

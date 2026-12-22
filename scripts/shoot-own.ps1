@@ -3,7 +3,7 @@
 # time without treading on each other. Always demo mode: no real account is touched.
 #   scripts\shoot-own.ps1 -Name composer -Script scripts\visual\auto-composer.json -Fresh
 # Screenshots are written next to the step script.
-#   options: -NoBuild  -Fresh  -Show  -ReducedMotion  -TimeoutSec 60  -Speed 1
+#   options: -NoBuild  -Fresh  -Show  -ReducedMotion  -Memory (exact heap figures and window.gc)  -TimeoutSec 60  -Speed 1
 param(
   [Parameter(Mandatory = $true)][string]$Name,
   [Parameter(Mandatory = $true)][string]$Script,
@@ -11,6 +11,7 @@ param(
   [switch]$Fresh,
   [switch]$Show,
   [switch]$ReducedMotion,
+  [switch]$Memory,
   [int]$TimeoutSec = 60,
   [string]$Speed = '1'
 )
@@ -39,6 +40,7 @@ $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = Join-Path $root 'node_modules\electron\dist\electron.exe'
 $psi.Arguments = "`"$own`""
 if ($ReducedMotion) { $psi.Arguments += ' --force-prefers-reduced-motion' }
+if ($Memory) { $psi.Arguments += ' --enable-precise-memory-info --js-flags=--expose-gc' }
 $psi.WorkingDirectory = $root
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true

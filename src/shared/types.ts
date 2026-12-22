@@ -331,6 +331,8 @@ export interface Chat {
   pinned?: boolean
   /** In a shared project (joined by a code): its name, who else is in it, and whether it is connected. */
   shared?: import('./rooms').ChatShared
+  /** Whether other people were ever in it; it stays true after sharing stops. Absent: a chat from before this was kept, so nobody knows. */
+  everShared?: boolean
   snippet?: string
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
@@ -1545,6 +1547,8 @@ export interface EnsembleApi extends OperatorBridge {
   cortexReview(): Promise<ReviewItem[]>
   cortexDecide(id: string, state: ReviewItem['state'], snoozeDays?: number): Promise<void>
   cortexGraph(opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData>
+  /** Time travel: when each note was written, what changed and was linked, and where it came from. `chats` looks through the chats first. */
+  cortexTime(opts?: { chats?: boolean; note?: string }): Promise<import('./cortex-time').CortexTime | null>
   cortexActivity(): Promise<CortexActivity[]>
   /** Tags and property names of every note, read from the library's cached index (no note is read here). Used by the Tags pane. */
   cortexPropertyIndex(): Promise<import('./cortex-types').CortexPropertyIndexRow[]>

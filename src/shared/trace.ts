@@ -59,6 +59,8 @@ export type TraceRecord =
       ms?: number
       /** For a shell step: the command. */
       command?: string
+      /** For a note saved to a library (vault_save): that library's folder, since the input names the note alone. */
+      library?: string
       /** For a file step: the files it wrote or changed. */
       paths?: string[]
       /** A short hash of each file after the step, in the order of `paths`, when it could be read. */
