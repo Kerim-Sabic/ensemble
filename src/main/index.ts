@@ -620,6 +620,7 @@ function registerIpc(): void {
     removeAccount: (id: string) => hub.removeAccount(id),
     refreshAccounts: (id?: string) => hub.accounts.refresh(id),
     refreshModels: (id: string) => hub.accounts.refreshModels(id),
+    geminiAllowance: (id: string, again?: boolean) => hub.accounts.geminiAllowance(String(id), again === true),
     login: (id: string) => hub.accounts.login(id),
     submitLoginCode: (id: string, code: string) => hub.accounts.submitLoginCode(id, code),
     cancelLogin: (id: string) => hub.accounts.cancelLogin(id),

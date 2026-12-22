@@ -115,14 +115,14 @@ function AccountRow({ a, max, onChanged }: { a: SpendAccount; max: number; onCha
     <li className="py-2.5">
       <div className="flex items-baseline gap-3">
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={a.name}>{a.name}</span>
-        <span className={cn('tabular shrink-0 text-[13px]', a.usd > 0 ? 'text-ink' : 'text-ink-3')}>{a.usd > 0 ? usd(a.usd) : a.unpricedTokens ? 'no list price' : '$0'}</span>
+        <span className={cn('tabular shrink-0 text-[13px]', a.usd > 0 ? 'text-ink' : 'text-ink-3')}>{a.usd > 0 ? usd(a.usd) : a.unpricedTokens ? 'no list price' : a.provider === 'gemini' ? 'not reported' : '$0'}</span>
       </div>
       <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-hover">{pct > 0 && <div className="h-full rounded-full bg-link/70" style={{ width: `${pct}%` }} />}</div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-3">
-        <span>{a.provider === 'claude' ? 'Claude' : a.provider === 'chatgpt' ? 'ChatGPT' : 'Other'}{a.plan ? ` · ${a.plan.replace(/^(chatgpt|claude)\s+/i, '')}` : ''}</span>
+        <span>{a.provider === 'claude' ? 'Claude' : a.provider === 'chatgpt' ? 'ChatGPT' : a.provider === 'gemini' ? 'Gemini' : 'Other'}{a.plan ? ` · ${a.plan.replace(/^(chatgpt|claude)\s+/i, '')}` : ''}</span>
         {a.known && a.pays !== 'api' && <PlanPrice a={a} onChanged={onChanged} />}
         {a.usd > 0 && <span>· {accountPays(a)}</span>}
-        <span className="tabular">· {tokens(a.tokenCount)} tokens{a.unpricedTokens ? `, ${tokens(a.unpricedTokens)} without a list price` : ''}</span>
+        {a.provider === 'gemini' && !a.tokenCount ? <span className="tabular">· {a.turns} {a.turns === 1 ? 'reply' : 'replies'}. Google does not report tokens or cost to apps</span> : <span className="tabular">· {tokens(a.tokenCount)} tokens{a.unpricedTokens ? `, ${tokens(a.unpricedTokens)} without a list price` : ''}</span>}
         {vs && <span className="tabular">· {vs} the plan’s price</span>}
       </div>
     </li>

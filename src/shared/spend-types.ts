@@ -51,7 +51,7 @@ export interface SpendAccount extends SpendTotal {
   /** The account the work ran on. An agent started inside a chat counts on the account it used. */
   id: string
   name: string
-  provider: 'claude' | 'chatgpt' | 'other'
+  provider: 'claude' | 'chatgpt' | 'gemini' | 'other'
   /** False for work that belongs to no account on the team now: a removed account, or a config folder found on this computer. */
   known: boolean
   /** The plan as the account reports it ("Max", "Team", "Plus"), and the row of the price table it matched. */
@@ -95,7 +95,7 @@ export interface SpendModel extends SpendTotal {
   model: string
   /** The vendor's name for it when the price table knows it, else the id. */
   label: string
-  provider: 'claude' | 'chatgpt' | 'other'
+  provider: 'claude' | 'chatgpt' | 'gemini' | 'other'
   /** Null: no official list price. Show tokens and say "no list price". */
   price: SpendModelPrice | null
 }

@@ -11,6 +11,7 @@ import {
   type AccountCandidate,
   type AccountStatus,
   type AccountUsage,
+  type GeminiAllowance,
   type HubEvent,
   type LoginProgress,
   type ModelOption,
@@ -18,12 +19,13 @@ import {
   type Supply,
 } from '@shared/types'
 import { supplyNow, supplyOf } from '@shared/failover'
+import { readGeminiUsage } from '@shared/gemini-usage'
 import { claudeResets } from '@shared/resets'
 import { exists, readJson, slugify, writeJson } from './util'
 import { claudeEnv, claudeModelOption, probeClaude } from './providers/claude'
 import { codexEnv, codexLoginStatus, codexOwnModel } from './providers/codex'
 import { probeCodex } from './providers/codex-probe'
-import { probeGemini } from './providers/gemini-acp'
+import { askGeminiUsage, probeGemini, type GeminiAnswer } from './providers/gemini-acp'
 import { downloadGemini, findGemini, geminiCheckDir, geminiDir, googleAccount } from './providers/gemini-cli'
 import { findClaude, findCodex } from './locate'
 import { claudePays } from '@shared/billing'
@@ -61,6 +63,15 @@ function codexChoices(models: ModelOption[], configDir: string | null): ModelOpt
   const own = codexOwnModel(configDir)
   if (own && models.some(m => m.value === own)) for (const m of models) m.isDefault = m.value === own
   return [{ value: '', label: 'Default', description: models.find(m => m.isDefault)?.label }, ...models]
+}
+
+/** Google's CLI as this file uses it, so that a check can stand in for it. */
+interface GoogleTools {
+  find: typeof findGemini
+  probe: typeof probeGemini
+  account: typeof googleAccount
+  download: typeof downloadGemini
+  usage?: typeof askGeminiUsage
 }
 
 export interface AccountHost {
@@ -115,6 +126,12 @@ const DEMO_GPT_MODELS: ModelOption[] = [
   { value: 'gpt-6-luna', label: 'GPT-6-Luna', description: 'Fast and affordable model for easier tasks.', efforts: GPT_EFFORTS },
 ]
 
+const DEMO_GEMINI_USAGE = `Gemini models
+  Weekly limit: 71% remaining, resets in 4d 6h
+  Five-hour limit: 88% remaining, resets in 2h 40m
+Claude and GPT models
+  Weekly limit: 100% remaining`
+
 const DEMO_COMMANDS = [
   { name: 'review', description: 'Review the changes on this branch' },
   { name: 'security-review', description: 'Look for security problems in the pending changes' },
@@ -159,7 +176,10 @@ export class AccountManager {
   /** A Google sign-in asked for while a sign-out was still running. It starts when that ends. */
   private googleQueued?: { account: Account; done: Promise<void> }
 
-  constructor(private host: AccountHost, private google = { find: findGemini, probe: probeGemini, account: googleAccount, download: downloadGemini }) {
+  /** What Google's CLI last said about the Gemini allowance, kept for a minute so that looking twice asks once. */
+  private googleSaid?: { id: string; at: number; answer: Promise<GeminiAllowance> }
+
+  constructor(private host: AccountHost, private google: GoogleTools = { find: findGemini, probe: probeGemini, account: googleAccount, download: downloadGemini, usage: askGeminiUsage }) {
     this.file = path.join(host.dataDir, 'accounts.json')
     this.usageFile = path.join(host.dataDir, 'usage.json')
     this.accounts = readJson<Account[]>(this.file, [])
@@ -702,6 +722,40 @@ export class AccountManager {
     }
   }
 
+  /** The Gemini allowance, asked because somebody is looking at it. What can be read as numbers also goes where every
+   * other account's allowance is shown. Google's text stays in memory: it may name the signed-in person. */
+  geminiAllowance(id: string, again = false): Promise<GeminiAllowance> {
+    const accountId = this.baseId(id)
+    const a = this.get(accountId)
+    if (!a || a.provider !== 'gemini') return Promise.reject(new Error('No Gemini account.'))
+    const kept = this.googleSaid
+    if (kept?.id === accountId && Date.now() - kept.at < (again ? 5_000 : 60_000)) return kept.answer
+    const answer = this.askGoogle(accountId).catch((): GeminiAllowance => ({ state: 'failed', at: Date.now() }))
+    const said = { id: accountId, at: Date.now(), answer }
+    this.googleSaid = said
+    // No answer is not kept: after signing in, the next look asks.
+    void answer.then((a) => { if ((a.state === 'signed-out' || a.state === 'failed') && this.googleSaid === said) this.googleSaid = undefined })
+    return answer
+  }
+
+  private async askGoogle(accountId: string): Promise<GeminiAllowance> {
+    const signedIn = this.statuses.get(accountId)?.state === 'ready'
+    if (!signedIn || this.googleJob) return { state: signedIn ? 'failed' : 'signed-out', at: Date.now() }
+    let said: GeminiAnswer
+    if (this.host.demo) said = { state: 'answered', text: DEMO_GEMINI_USAGE }
+    else {
+      const exe = this.google.find(this.host.dataDir)
+      if (!exe || !this.google.usage) return { state: exe ? 'not-offered' : 'signed-out', at: Date.now() }
+      said = await this.google.usage(exe, geminiCheckDir(this.host.dataDir), AbortSignal.timeout(30_000))
+    }
+    if (said.state !== 'answered') return { state: said.state, at: Date.now() }
+    const read = readGeminiUsage(said.text)
+    const known = !!(read.session || read.weekly)
+    // Signed out, or another account, while Google was answering.
+    if (known && this.statuses.get(accountId)?.state === 'ready') this.setUsage(accountId, read)
+    return { state: known ? 'read' : said.text ? 'words' : 'not-offered', text: said.text.slice(0, 6000) || undefined, at: Date.now() }
+  }
+
   private progress(p: LoginProgress): void {
     this.host.emit({ type: 'login', progress: p })
   }
@@ -712,7 +766,16 @@ export class AccountManager {
     this.googleJob?.abort.abort()
     this.googleJob = undefined
     this.setStatus({ accountId, state: 'signed-out', checkedAt: Date.now() })
+    this.forgetGoogleUsage(accountId)
     this.host.googleDisconnected?.(accountId)
+  }
+
+  /** The next sign-in can be somebody else's: what Google said about this one goes with it. */
+  private forgetGoogleUsage(accountId: string): void {
+    this.googleSaid = undefined
+    if (!this.usage.delete(accountId)) return
+    this.host.emit({ type: 'account-usage', usage: { accountId, updatedAt: Date.now() } })
+    writeJson(this.usageFile, [...this.usage.values()])
   }
 
   /** A cancelled sign-in or a late probe must never turn a removed account back on. */
@@ -755,6 +818,7 @@ export class AccountManager {
     const signedOut = (): void => {
       if (!current()) return
       this.setStatus({ accountId, state: 'signed-out', checkedAt: Date.now() })
+      this.forgetGoogleUsage(accountId)
       if (prev?.state !== 'signed-out' || action === 'logout') this.host.googleDisconnected?.(accountId)
     }
     if (!prev || login || action === 'logout') this.setStatus({ accountId, state: 'checking', checkedAt: Date.now() })

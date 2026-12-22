@@ -1,0 +1,85 @@
+// What Google's Antigravity CLI answers to its own "/usage" command, read as an allowance.
+//
+// The command is part of the editor connection (ACP) and uses no model turn:
+// https://antigravity.google/docs/ide/extensions/acp and https://antigravity.google/docs/cli/commands/usage (22 Dec 2026).
+// Google says what it lists (model group, weekly or five-hour limit, how much is left, when it resets) but not how it is
+// written, so only a line whose limit, number and direction are all plain is taken as a number. Everything else is
+// left as Google's words, and nothing is ever worked out or guessed.
+import type { UsageWindow } from './types'
+import type { LedgerRow } from './usage-report'
+
+export interface GeminiWindows {
+  session?: UsageWindow
+  weekly?: UsageWindow
+}
+
+const HOUR = 3_600_000
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/** Plain text of one line: no colours, no table lines, no bold. */
+const plain = (line: string): string => line.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/[|│┃*`_#>]+/g, ' ').replace(/[█▓▒░▏▎▍▌▋▊▉■□─-╿]+/g, ' ').replace(/\s+/g, ' ').trim()
+
+/** When a limit refills, from "in 3h 12m", "Dec 28, 3:15 PM", "15:30" or an ISO time. Null when it does not say. */
+export function resetTime(text: string, now: number): number | null {
+  const iso = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?: ?(?:Z|[+-]\d{2}:?\d{2}))?/i.exec(text)
+  if (iso) {
+    const t = Date.parse(iso[0].replace(' ', 'T'))
+    return Number.isFinite(t) ? t : null
+  }
+  const clock = /(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?/i.exec(text)
+  const time = (d: Date): number => {
+    let h = clock ? Number(clock[1]) : 0
+    if (clock?.[3]) h = (h % 12) + (/pm/i.test(clock[3]) ? 12 : 0)
+    d.setHours(h, clock ? Number(clock[2]) : 0, 0, 0)
+    return d.getTime()
+  }
+  const day = /\b([A-Za-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?\b/.exec(text) || /\b(\d{1,2})\.? ([A-Za-z]{3,9})\b/.exec(text)
+  const month = day ? MONTHS.findIndex((m) => (/^\d/.test(day[1]) ? day[2] : day[1]).toLowerCase().startsWith(m)) : -1
+  if (day && month >= 0) {
+    const n = Number(/^\d/.test(day[1]) ? day[1] : day[2])
+    const at = new Date(now)
+    const t = time(new Date(at.getFullYear(), month, n))
+    // Without a year: around New Year the next one is meant.
+    return t < now - 24 * HOUR ? time(new Date(at.getFullYear() + 1, month, n)) : t
+  }
+  const part = (unit: string): number => Number(new RegExp(`(\\d+)\\s*(?:${unit})\\b`, 'i').exec(text)?.[1] || 0)
+  const ms = part('d|days?') * 24 * HOUR + part('h|hrs?|hours?') * HOUR + part('m|mins?|minutes?') * 60_000
+  if (ms) return now + ms
+  if (!clock) return null
+  const today = time(new Date(now))
+  return today > now ? today : time(new Date(now + 24 * HOUR))
+}
+
+/** The Gemini limits in Google's answer. A group of other models (Claude, GPT) in the same list is not this account's. */
+export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
+  const lines = String(text || '').slice(0, 20_000).split(/\r?\n/).map(plain).filter(Boolean)
+  // Columns say it once, above the rows: "Group  Limit  Remaining  Resets".
+  const left = /\b(?:left|remaining|available)\b/i
+  const used = /\b(?:used|consumed|usage)\b/i
+  const heads = lines.filter((l) => !/\d\s*%/.test(l)).join('\n')
+  const overall = left.test(heads) ? 'left' : /\b(?:used|consumed)\b/i.test(heads) ? 'used' : null
+  const out: GeminiWindows = {}
+  let group: 'gemini' | 'other' | null = null
+  for (const line of lines) {
+    if (/\bgemini\b/i.test(line)) group = 'gemini'
+    else if (/\b(?:claude|gpt|gpt-oss|anthropic|openai)\b/i.test(line)) group = 'other'
+    const pct = /(\d{1,3}(?:[.,]\d+)?)\s*%/.exec(line)
+    if (!pct || group !== 'gemini') continue
+    const cut = line.search(/\b(?:resets?|refresh(?:es)?|refills?|renews?)\b/i)
+    const what = cut > pct.index ? line.slice(0, cut) : line
+    const kind = /\bweek(?:ly)?\b|\b7[- ]?days?\b/i.test(what) ? 'weekly' : /\b(?:5|five)[- ]?(?:h|hrs?|hours?)\b/i.test(what) ? 'session' : null
+    const way = left.test(what) ? 'left' : used.test(what) ? 'used' : overall
+    const value = Number(pct[1].replace(',', '.')) / 100
+    if (!kind || !way || !(value >= 0 && value <= 1) || out[kind]) continue
+    const when = resetTime(cut > pct.index ? line.slice(cut) : line.slice(pct.index + pct[0].length), now)
+    const longest = (kind === 'weekly' ? 8 * 24 : 6) * HOUR
+    out[kind] = { utilization: Math.round((way === 'left' ? 1 - value : value) * 1000) / 1000, resetsAt: when && when > now && when - now <= longest ? when : null }
+  }
+  return out
+}
+
+/** What this account did in Ensemble since `from`: replies, and the time they took. */
+export function geminiWork(rows: LedgerRow[], id: string, from: number): { replies: number; minutes: number } {
+  const own = rows.filter((r) => r.provider === 'gemini' && (r.base || r.accountId) === id && r.ts >= from)
+  return { replies: own.length, minutes: Math.round(own.reduce((n, r) => n + (r.ms || 0), 0) / 60_000) }
+}

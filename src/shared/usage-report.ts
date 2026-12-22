@@ -18,6 +18,8 @@ export interface LedgerRow {
   /** The account whose sign-in and allowance the turn ran on, when it is not `accountId` itself (an agent started inside a chat). */
   base?: string
   provider?: string
+  /** How long the turn took. Kept for Gemini, whose CLI reports no tokens per turn: the turn is counted, its tokens are not known. */
+  ms?: number
   /** Requests to the model in the turn, when the provider says (the price of some models depends on the size of each). */
   steps?: number
   /**

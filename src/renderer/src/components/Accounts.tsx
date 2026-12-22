@@ -9,6 +9,7 @@ import { Orb, UsageBar } from './Orb'
 import { AccountResets } from './Resets'
 import { ModelRefresh } from './ModelRefresh'
 import { useEffortForAll } from './EffortStrip'
+import { GeminiAllowance } from './GeminiAllowance'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
   // Not added here: the Operator is turned on in Settings › Operator.
@@ -613,6 +614,12 @@ export function AccountSheet() {
                     </button>
                   </div>
                 </div>
+              </Section>
+            )}
+
+            {status?.state === 'ready' && account.provider === 'gemini' && (
+              <Section title="Allowance">
+                <GeminiAllowance key={account.id} account={account} usage={usage} />
               </Section>
             )}
 

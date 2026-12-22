@@ -54,7 +54,7 @@ export interface SpendRow {
   /** The account the work ran on. */
   accountId: string
   account: string
-  provider: 'claude' | 'chatgpt' | 'other'
+  provider: 'claude' | 'chatgpt' | 'gemini' | 'other'
   known: boolean
   model: string
   history: boolean
@@ -104,7 +104,7 @@ export function spendRows(input: SpendInput): SpendRow[] {
   const resolve = (r: LedgerRow): { id: string; name: string; provider: SpendRow['provider']; known: boolean; pays?: Pays } => {
     const own = byId.get(r.accountId) || (r.src === 'history' ? byFolder.get(r.accountId) : undefined)
     const base = byId.get(r.base || own?.base || '') || (own && !own.base ? own : undefined)
-    const provider = (v: string | undefined): SpendRow['provider'] => (v === 'claude' || v === 'chatgpt' ? v : providerOfModel(r.model) || 'other')
+    const provider = (v: string | undefined): SpendRow['provider'] => (v === 'claude' || v === 'chatgpt' || v === 'gemini' ? v : providerOfModel(r.model) || 'other')
     if (base) return { id: base.id, name: base.name, provider: provider(base.provider), known: true, pays: base.pays }
     // Not an account of the team now: a removed account, an agent whose chat is gone, or a folder nobody is signed in with.
     const id = r.base || r.accountId
@@ -249,7 +249,8 @@ export function spendReport(input: SpendInput, opts: SpendOptions = {}): SpendRe
       if (r.usd !== null) {
         d.usd = cents(d.usd + r.usd)
         if (r.history) d.historyUsd = cents(d.historyUsd + r.usd)
-        d.byProvider[r.provider] = cents(d.byProvider[r.provider] + r.usd)
+        const by = r.provider === 'gemini' ? 'other' : r.provider
+        d.byProvider[by] = cents(d.byProvider[by] + r.usd)
         d.byAccount[r.accountId] = cents((d.byAccount[r.accountId] || 0) + r.usd)
       }
     }

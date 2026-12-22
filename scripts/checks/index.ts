@@ -34,6 +34,7 @@ import conversation8 from './conversation8'
 import fast83 from './fast83'
 import request8 from './request8'
 import gemini8 from './gemini8'
+import gemini86 from './gemini86'
 import handoff8 from './handoff8'
 import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
@@ -165,6 +166,7 @@ export const CHECKS: [string, Checks][] = [
   ['Fast replies: simple messages and the program started while typing (fast83)', fast83],
   ['Choosing a result for one message', request8],
   ['Gemini live follow-ups on a single ACP turn', gemini8],
+  ['Gemini allowance, asked once and never guessed', gemini86],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
   ['Native video repair of separate timestamped picture and sound gaps', mediaIntervals8],
   ['Connector browser sign-in and cancellation', signin65],

@@ -20,6 +20,7 @@ const METHODS = [
   'removeAccount',
   'refreshAccounts',
   'refreshModels',
+  'geminiAllowance',
   'login',
   'submitLoginCode',
   'cancelLogin',

@@ -5760,6 +5760,9 @@ ${task.brief}`.slice(0, 3000)
       this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, taskId: owner?.id, task: owner?.title, usage: ev.usage, provider: session.account.provider, ...(session.account.spawned ? { base: baseOf(session.account) } : {}), ...(ev.steps ? { steps: ev.steps } : {}) })
 
       this.saveChats()
+    } else if (session.account.provider === 'gemini' && ev.status !== 'interrupted' && (ev.resultText || ev.steps)) {
+      // Google's CLI reports no tokens for a turn. It is still counted, so that an account at work does not look unused.
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: session.account.id, account: session.account.name, model: session.state.model || undefined, usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, provider: 'gemini', ms: ev.durationMs, ...(session.account.spawned ? { base: baseOf(session.account) } : {}) })
     }
     // The task's tool steps over all its turns, for its step limit.
     const stepsOf = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined

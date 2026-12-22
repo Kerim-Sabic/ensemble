@@ -169,3 +169,59 @@ export async function probeGemini(
   const second = await look(true, false)
   return second === 'command' ? null : second
 }
+
+/** What came of asking Google's CLI for the allowance. 'not-offered': this version has no "/usage" over this connection. */
+export type GeminiAnswer = { state: 'answered'; text: string } | { state: 'not-offered' | 'signed-out' }
+
+/** The allowance, in Google's own words: its documented "/usage" command, over the connection apps are meant to use, in an
+ * empty session of its own. It uses no model turn. It is sent only when the CLI itself lists the command, because anything
+ * it does not know would be taken for a message to the model. Asked when somebody looks at the account, never on a timer. */
+export async function askGeminiUsage(exe: string, cwd: string, signal: AbortSignal, connect = connectGemini, wait = 5000): Promise<GeminiAnswer> {
+  let text = ''
+  let asked = false
+  let astray = (): void => {}
+  let listed: (has: boolean) => void = () => {}
+  const offered = new Promise<boolean>((resolve) => { listed = resolve })
+  const app = new ClientApp()
+    .onNotification('session/update', ({ params: { update: u } }) => {
+      if (u.sessionUpdate === 'available_commands_update') listed(u.availableCommands.some((c) => c.name.replace(/^\//, '').toLowerCase() === 'usage'))
+      else if (!asked) return
+      else if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text' && text.length < 20_000) text += u.content.text
+      // Thinking or a tool means that the model got it after all: stop it at once.
+      else if (u.sessionUpdate === 'agent_thought_chunk' || u.sessionUpdate === 'tool_call') astray()
+    })
+    .onRequest('session/request_permission', () => ({ outcome: { outcome: 'cancelled' as const } }))
+  const conn = connect(exe, cwd, app)
+  const abort = (): void => conn.close(new Error('Google did not answer in time.'))
+  signal.addEventListener('abort', abort, { once: true })
+  let timer: NodeJS.Timeout | undefined
+  try {
+    signal.throwIfAborted()
+    const { agent } = conn
+    const hello = await initializeGemini(agent, exe)
+    let sessionId: string
+    try {
+      ({ sessionId } = await agent.request('session/new', { cwd, mcpServers: [] }))
+    } catch (e) {
+      if (geminiAuthError(e)) return { state: 'signed-out' }
+      throw e
+    }
+    timer = setTimeout(() => listed(false), wait)
+    if (!await offered) return { state: 'not-offered' }
+    asked = true
+    const stopped = new Promise<'astray'>((resolve) => {
+      // The cancel has to be on its way before the connection is closed.
+      astray = () => void agent.notify('session/cancel', { sessionId }).catch(() => {}).then(() => setTimeout(() => resolve('astray'), 150))
+    })
+    const done = await Promise.race([agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: '/usage' }] }), stopped])
+    if (done === 'astray') return { state: 'not-offered' }
+    // The last lines can still be on their way when the answer is called done.
+    await new Promise((r) => setTimeout(r, 60))
+    if (hello.agentCapabilities?.sessionCapabilities?.close) await agent.request('session/close', { sessionId }).catch(() => {})
+    return { state: 'answered', text: text.trim() }
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+    conn.close()
+  }
+}

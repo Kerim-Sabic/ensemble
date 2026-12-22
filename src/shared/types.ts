@@ -123,6 +123,15 @@ export interface AccountResets {
   where?: string
 }
 
+/** What Google said when asked for the Gemini allowance (src/shared/gemini-usage.ts). */
+export interface GeminiAllowance {
+  /** 'read': the bars are Google's numbers. 'words': it answered, but not with numbers that can be read for sure.
+   * 'not-offered': this version of its CLI does not tell apps. */
+  state: 'read' | 'words' | 'not-offered' | 'signed-out' | 'failed'
+  text?: string
+  at: number
+}
+
 export interface AccountUsage {
   accountId: string
   session?: UsageWindow
@@ -1400,6 +1409,8 @@ export interface EnsembleApi extends OperatorBridge {
   removeAccount(id: string): Promise<void>
   refreshAccounts(id?: string): Promise<void>
   refreshModels(id: string): Promise<boolean>
+  /** Asks Google's CLI for the Gemini allowance. `again`: the person pressed Refresh. */
+  geminiAllowance(id: string, again?: boolean): Promise<GeminiAllowance>
   login(id: string): Promise<void>
   submitLoginCode(id: string, code: string): Promise<void>
   cancelLogin(id: string): Promise<void>

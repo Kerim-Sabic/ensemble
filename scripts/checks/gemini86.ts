@@ -1,0 +1,125 @@
+// The Gemini allowance: how Google's answer to "/usage" is read, that the command is sent only when its CLI lists it and
+// never becomes a message to the model, and that a turn without token figures is still counted. Everything runs against a
+// stand-in for the CLI in memory: no Google account, no request, no allowance.
+import { AgentApp, ClientApp, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk'
+import { askGeminiUsage } from '../../src/main/providers/gemini-acp'
+import { AccountManager } from '../../src/main/accounts'
+import { geminiWork, readGeminiUsage, resetTime } from '../../src/shared/gemini-usage'
+import { spendReport } from '../../src/shared/spend'
+import type { HubEvent } from '../../src/shared/types'
+import type { Checks } from './ctx'
+
+type Reply = 'answers' | 'thinks' | 'silent'
+function cli(o: { commands?: string[]; says?: string; reply?: Reply; signedIn?: boolean; lists?: boolean } = {}) {
+  const log = { prompts: [] as string[], cancels: 0, servers: [] as number[], connects: 0, closed: 0 }
+  const connect = (_exe: string, _cwd: string, app: ClientApp) => {
+    log.connects++
+    const agent = new AgentApp()
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { sessionCapabilities: { close: {} } }, authMethods: [{ id: 'oauth-personal', name: 'Google' }] }))
+      .onRequest('session/new', async ({ params, client }) => {
+        if (o.signedIn === false) throw new RequestError(-32000, 'sign in first')
+        log.servers.push(params.mcpServers?.length || 0)
+        if (o.lists !== false) setTimeout(() => void client.notify('session/update', { sessionId: 's', update: { sessionUpdate: 'available_commands_update', availableCommands: (o.commands || ['help', 'usage']).map((name) => ({ name, description: name })) } }), 5)
+        return { sessionId: 's' }
+      })
+      .onRequest('session/close', () => { log.closed++; return {} })
+      .onNotification('session/cancel', () => { log.cancels++ })
+      .onRequest('session/prompt', async ({ params, client }) => {
+        log.prompts.push(params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join(''))
+        const say = (text: string) => client.notify('session/update', { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } })
+        if (o.reply === 'thinks') {
+          await client.notify('session/update', { sessionId: 's', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'What does the person mean?' } } })
+          await new Promise((r) => setTimeout(r, 1500))
+          return { stopReason: 'cancelled' as const }
+        }
+        if (o.reply === 'silent') return new Promise(() => {})
+        const text = o.says || ''
+        await say(text.slice(0, 20))
+        await say(text.slice(20))
+        return { stopReason: 'end_turn' as const }
+      })
+    return app.connect(agent)
+  }
+  return { log, connect }
+}
+
+const LIST = `Models & Quota
+Gemini models
+  Weekly limit      71% remaining   Resets Dec 26, 9:15 PM
+  Five-hour limit   88% remaining   Resets in 2h 40m
+Claude and GPT models
+  Weekly limit      12% remaining   Resets in 3 days
+  Five-hour limit   5% remaining    Resets in 1h`
+
+const checks: Checks = async (c) => {
+  const now = new Date(2026, 11, 22, 15, 0).getTime()
+  const H = 3_600_000
+  const short = (text: string) => {
+    const r = readGeminiUsage(text, now)
+    const w = (x?: { utilization: number; resetsAt: number | null }) => (x ? [x.utilization, x.resetsAt ? (x.resetsAt - now) / H : null] : null)
+    return [w(r.session), w(r.weekly)]
+  }
+  c.same('A plain list: what is left becomes what is used, with its reset time', short(LIST), [[0.12, 2 + 40 / 60], [0.29, 102.25]])
+  c.same('Limits of other models in the same list are not this account’s', short(LIST.replace(/^ {2}.*remaining +Resets (?:Dec|in 2h).*$/gm, '')), [null, null])
+  c.same('A table with its words in the heading', short('| Group | Limit | Remaining | Resets |\n|---|---|---|---|\n| Gemini Flash and Pro | 5-hour | **40%** | in 55m |\n| Gemini Flash and Pro | Weekly | 97.5% | 2026-12-27T08:00:00Z |\n| Claude and GPT | Weekly | 3% | in 1d |')[0], [0.6, 55 / 60])
+  c.same('"Used" is not turned around', short('Gemini\nWeekly: 30% used, resets in 1 day 2 hours'), [null, [0.3, 26]])
+  c.same('Bars, colours and a clock time are read through', short('\u001b[1mGemini models\u001b[0m\n5h limit [████████░░] 80% left · resets at 17:30'), [[0.2, 2.5], null])
+  c.same('A number with no direction is not taken', short('Gemini\nWeekly limit 71%'), [null, null])
+  c.same('Nor one that belongs to no limit, nor the context of the session', short('Gemini 3 Pro\nContext: 12% used (120k of 1M)\nTokens: 0 in, 0 out\nSession 4% used'), [null, null])
+  c.same('A count instead of a share stays Google’s words', short('Gemini\nWeekly limit: 240 requests remaining'), [null, null])
+  c.same('A reset that cannot be right is left out, the share stays', short('Gemini\n5-hour limit 50% left, resets in 9 days'), [[0.5, null], null])
+  c.same('Around New Year the next one is meant', new Date(resetTime('Jan 2, 8:00 AM', new Date(2026, 11, 30).getTime()) as number).getFullYear(), 2027)
+  c.same('Nonsense gives nothing', [short(''), short('%%% week 5h'), readGeminiUsage('Gemini weekly 400% left', now)], [[null, null], [null, null], {}])
+
+  const ask = (g: ReturnType<typeof cli>, wait = 300, limit = 4000) => askGeminiUsage('stand-in', c.work, AbortSignal.timeout(limit), g.connect, wait)
+  const good = cli({ says: LIST })
+  c.same('Asked once, with the command alone, in an empty session without tools', [await ask(good), good.log.prompts, good.log.servers, good.log.closed], [{ state: 'answered', text: LIST }, ['/usage'], [0], 1])
+  const old = cli({ commands: ['help', 'compact'] })
+  c.same('A CLI that does not list the command is never sent it', [await ask(old), old.log.prompts], [{ state: 'not-offered' }, []])
+  const mute = cli({ lists: false })
+  c.same('Nor one that lists nothing', [await ask(mute, 60), mute.log.prompts], [{ state: 'not-offered' }, []])
+  const model = cli({ reply: 'thinks' })
+  const t = Date.now()
+  c.same('When the model gets it after all it is stopped at once', [await ask(model), Date.now() - t < 1200], [{ state: 'not-offered' }, true])
+  await c.until('the cancel arrived', () => model.log.cancels === 1)
+  c.same('Signed out', (await ask(cli({ signedIn: false }))).state, 'signed-out')
+  const hung = await ask(cli({ reply: 'silent' }), 300, 400).then(() => 'answered', (e: Error) => e.message)
+  c.check('One that never answers ends by itself', /in time|abort/i.test(hung), hung)
+
+  // Through the account manager: once a minute at most, into the place every other allowance is shown, gone after a sign-out.
+  const { hub, dataDir } = await c.freshHub('gemini-allowance')
+  const events: HubEvent[] = []
+  let asked = 0
+  let text = LIST
+  const m = new AccountManager({ demo: false, dataDir, claudePath: () => null, emit: (e: HubEvent) => events.push(e) } as unknown as ConstructorParameters<typeof AccountManager>[0], {
+    find: () => 'stand-in', probe: async () => [{ value: 'gemini-pro-example', label: 'Gemini Pro', isDefault: true }], account: async () => true,
+    download: async () => 'stand-in', usage: async () => { asked++; return { state: 'answered' as const, text } },
+  })
+  try {
+    const a = m.accounts.find((x) => x.provider === 'gemini') || m.add({ name: 'Gemini', provider: 'gemini' })
+    await c.until('Gemini ready', () => m.statuses.get(a.id)?.state === 'ready')
+    const [one, two] = await Promise.all([m.geminiAllowance(a.id), m.geminiAllowance(a.id)])
+    c.same('Two looks at once ask once', [asked, one.state, two === one, m.usage.get(a.id)?.weekly?.utilization, m.usage.get(a.id)?.session?.utilization], [1, 'read', true, 0.29, 0.12])
+    c.check('Google’s text is not written to disk', !JSON.stringify([...m.usage.values()]).includes('Models & Quota') && !JSON.stringify(events).includes('Models & Quota'))
+    await m.geminiAllowance(a.id)
+    await m.geminiAllowance(a.id, true)
+    c.same('Nor does pressing Refresh twice in a row', asked, 1)
+    m.googleExpired(a.id)
+    c.same('After a sign-out nothing of it stays', [m.usage.get(a.id), (await m.geminiAllowance(a.id)).state, asked], [undefined, 'signed-out', 1])
+    await m.refresh(a.id)
+    text = 'Signed in as somebody. No account quota summary is available.'
+    const words = await m.geminiAllowance(a.id, true)
+    c.same('Words without numbers are passed on as words', [words.state, words.text, m.usage.get(a.id)?.weekly], ['words', text, undefined])
+  } finally {
+    hub.dispose()
+  }
+
+  // What Ensemble counts itself.
+  const row = (ago: number, ms: number, over = {}) => ({ ts: now - ago, chatId: 'c', chat: 'Harbor Audio', accountId: 'gem', account: 'Gemini', provider: 'gemini', usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, ms, ...over })
+  const rows = [row(8 * 24 * H, 60_000), row(30 * H, 600_000), row(H, 90_000), row(H, 90_000, { accountId: 'gem~2', base: 'gem' }), row(H, 60_000, { accountId: 'ada', provider: 'claude' })]
+  c.same('Replies of the last hours and days, helpers on the account included', [geminiWork(rows, 'gem', now - 5 * H), geminiWork(rows, 'gem', now - 7 * 24 * H)], [{ replies: 2, minutes: 3 }, { replies: 3, minutes: 13 }])
+  const spend = spendReport({ ledger: rows, history: [], accounts: [{ id: 'gem', name: 'Gemini', provider: 'gemini' }], planPrices: {} } as unknown as Parameters<typeof spendReport>[0], { now, days: 30 })
+  const g = spend.accounts.find((x) => x.id === 'gem')
+  c.same('The spend page counts its replies and claims no dollars', [g?.provider, g?.turns, g?.usd, g?.tokenCount], ['gemini', 4, 0, 0])
+}
+export default checks
