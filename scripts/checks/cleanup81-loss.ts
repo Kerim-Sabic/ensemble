@@ -360,6 +360,61 @@ export async function losses(c: Ctx): Promise<void> {
       }
     }
 
+    // ───── the whole app: nothing is cleaned before the person agrees ─────
+    {
+      const { hub } = await c.freshHub('agree81')
+      const real = fs.promises.statfs
+      try {
+        const p = project(path.join(root, 'agree'), 'shop')
+        const chat = hub.createChat({ cwd: p, title: 'Prices' })
+        const task = async (): Promise<Made & { id: string }> => {
+          const a = await copy(p)
+          put(a.at, '.env', 'KEY=only here')
+          const id = path.basename(a.at).replace('shop-wt-', '')
+          hub['tasksOf'](chat.id).push({ id, chatId: chat.id, title: 'Raise the price', brief: '', from: c.leadId, to: c.leadId, status: 'failed', createdAt: 1, finishedAt: 1, worktree: a.wt } as never)
+          return { ...a, id }
+        }
+        const done = await task()
+        // Cut off by a crash, for example while it waited for an answer: it is offered again, so its folder is needed.
+        const cut = await task()
+        chat.recovery = { at: Date.now(), tasks: [cut.id], agents: [] }
+        // As the installed app: only a scripted team never cleans by itself.
+        Object.assign(hub.copies['host'], { demo: false })
+        let day = 20
+        hub.copies.now = () => Date.now() + day * DAY
+        const untouched = (): boolean => fs.existsSync(path.join(done.at, '.env')) && fs.existsSync(path.join(cut.at, '.env')) && !hub.copies.view().history.length && !asides(path.dirname(p)).length && !sh(p, 'for-each-ref', 'refs/ensemble')
+        const set = (v: unknown): void => void (hub['settings'] = { ...hub['settings'], cleanWorkCopies: v as never })
+        const went: unknown[] = []
+        const chosen = hub['settings'].cleanWorkCopies
+        for (const v of [undefined, undefined, null, 0, 1, 365, true, 'never', '7', {}]) {
+          set(v)
+          for (let i = 0; i < 3; i++) {
+            day += 5
+            if (await hub.copies.tick() || !untouched()) went.push(v ?? String(v))
+          }
+        }
+        same('a new app has chosen nothing, and months without an agreement clean nothing', [chosen ?? null, went], [null, []])
+        set(undefined)
+        const small = { type: 0, bsize: 4096, blocks: 1e9, bfree: 1000, bavail: 1000, files: 0, ffree: 0 }
+        Object.assign(fs.promises, { statfs: async () => small })
+        day += 5
+        const full = await hub.copies.tick()
+        Object.assign(fs.promises, { statfs: real })
+        check('nor does a drive that is nearly full', !full && untouched())
+        hub.copies.answered()
+        day += 5
+        check('nor does "Not now"', !(await hub.copies.tick()) && untouched() && hub.copies.offer() === null)
+        hub.updateSettings({ cleanWorkCopies: 7 })
+        await hub.copies.look()
+        day += 5
+        const r = await hub.copies.tick()
+        check('once agreed the finished copy goes, and one a crash cut off stays', r?.removed === 1 && !fs.existsSync(done.at) && fs.existsSync(path.join(cut.at, '.env')), JSON.stringify([r, hub.copies.view().copies.map((x) => [path.basename(x.path), x.code])]))
+      } finally {
+        Object.assign(fs.promises, { statfs: real })
+        await hub.dispose()
+      }
+    }
+
     // ───── the first run ─────
     {
       const p = project(path.join(root, 'first'), 'shop')
