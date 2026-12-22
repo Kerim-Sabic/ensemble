@@ -586,11 +586,25 @@ const STRIP_EXACT = new Set([
 ])
 const STRIP_PATTERN = /^CLAUDE_CODE_.*(SESSION|MESSAGING|SOCKET|TOKEN|ENTRYPOINT|CHILD|PARENT|AGENT|TEAM|SSE_PORT)/
 
+const NO_CWD_PROGRAMS = 'NoDefaultCurrentDirectoryInExePath'
+let ownGuard = false
+/**
+ * Windows looks for a program in the current folder before anywhere else, so a git.exe lying in a downloaded
+ * project would run when the app only asks git a question there. From here on the app finds programs on the PATH alone.
+ * Agents do not inherit it (cleanEnv): in their own shells a script in the project's folder still starts by its name.
+ */
+export function programsFromPathOnly(): void {
+  if (process.platform !== 'win32' || process.env[NO_CWD_PROGRAMS] !== undefined) return
+  process.env[NO_CWD_PROGRAMS] = '1'
+  ownGuard = true
+}
+
 export function cleanEnv(extra: Record<string, string | undefined> = {}): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue
     if (STRIP_EXACT.has(k) || STRIP_PATTERN.test(k)) continue
+    if (ownGuard && k.toLowerCase() === NO_CWD_PROGRAMS.toLowerCase()) continue
     out[k] = v
   }
   for (const [k, v] of Object.entries(extra)) {

@@ -6,12 +6,13 @@
 // A forced exit is simulated the strict way: the data folder is copied inside the very event that puts
 // the request on screen (or tells the window it was answered), so what a new hub then finds on the copy
 // is exactly what the disk held at that instant.
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Hub, incompleteReport, saysDone } from '../../src/main/hub'
 import type { AgentSession, Pending } from '../../src/main/session'
-import { saveIo } from '../../src/main/util'
+import { cleanEnv, programsFromPathOnly, saveIo } from '../../src/main/util'
 import type { TurnInput } from '../../src/main/providers/types'
 import { askNote, closedNoticeText, isAsk, type AskItem } from '../../src/shared/asks'
 import { limitsOf, nearLimits } from '../../src/shared/runaway'
@@ -62,6 +63,7 @@ export default async function keep82(c: Ctx): Promise<void> {
   if (!part || part === '1') await requests(c)
   if (!part || part === '2') await limits(c)
   if (!part || part === '3') await costs(c)
+  if (!part || part === '4') await planted(c)
   fs.rmSync(root, { recursive: true, force: true })
 }
 
@@ -631,5 +633,30 @@ async function gone(c: Ctx, dir: string): Promise<boolean> {
     return true
   } catch {
     return false
+  }
+}
+
+// ───────────── 4. a program lying in the open folder is not run by the app ─────────────
+
+async function planted(c: Ctx): Promise<void> {
+  if (process.platform !== 'win32') return
+  const dir = path.join(root, 'planted')
+  fs.mkdirSync(dir, { recursive: true })
+  // Any harmless program that answers with something other than git's words.
+  fs.copyFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'hostname.exe'), path.join(dir, 'git.exe'))
+  const ask = (): Promise<string> => new Promise((done) => execFile('git', ['--version'], { cwd: dir, windowsHide: true, timeout: 20_000 }, (e, out, err) => done(`${out}${err}${e?.message || ''}`)))
+  const name = 'NoDefaultCurrentDirectoryInExePath'
+  const was = process.env[name]
+  delete process.env[name]
+  try {
+    const before = await ask()
+    c.check('without the guard a git.exe in the open folder is the one that runs', !/git version/.test(before), before.slice(0, 120))
+    programsFromPathOnly()
+    const after = await ask()
+    c.check('with it the app runs the real git', /^git version/.test(after), after.slice(0, 120))
+    c.check('and agents do not inherit the guard', process.env[name] === '1' && !Object.keys(cleanEnv()).some((k) => k.toLowerCase() === name.toLowerCase()))
+  } finally {
+    if (was === undefined) delete process.env[name]
+    else process.env[name] = was
   }
 }

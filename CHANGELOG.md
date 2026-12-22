@@ -8,6 +8,7 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 - **Typing never runs a project's own scripts.** If a folder has its own Claude settings or tool servers, nothing starts there until you have sent a message in it. If those files change, Ensemble waits for you again.
 - **Quick replies are on.** Short, simple questions in Auto get a short answer without the long thinking. The reply says **Quick reply**, and **Think longer** asks again the full way. Work, and questions about health, law, money or safety, keep full effort. Turn it off in **Settings → Team → Quick replies**.
 - **The right method for the job.** Asking for an app with a video in it, or a film with a screen in it, is now read more accurately, so software keeps its tests and films keep their review.
+- **A project can't slip in its own git.** On Windows, a program named `git.exe` lying in a downloaded folder could run when Ensemble opened a chat there. Ensemble now uses only the programs installed on your computer.
 - **A clearer report near a limit.** When a task ends past its limit without saying that it is done, the lead is told why it isn't counted as finished.
 
 ## 8.3.0 (2026-12-22)

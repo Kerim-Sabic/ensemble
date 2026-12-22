@@ -21,7 +21,7 @@ import { cortexApi } from './cortex/ipc'
 import { connectApi } from './cortex/connect'
 import { cortexImportApi } from './cortex-import'
 import { Vault } from './vault'
-import { debounce, exists, readJson, writeJson } from './util'
+import { debounce, exists, programsFromPathOnly, readJson, writeJson } from './util'
 import { openLocal } from './links'
 import { electronBrowsers } from './hands/browser'
 import { electronVideo } from './hands/video'
@@ -68,6 +68,7 @@ if (process.platform === 'win32') app.setAppUserModelId(TESTING ? 'app.ensemble.
 // A Mac app opened from Finder or the Dock starts with a bare PATH: give it (and every agent it
 // starts) the login shell's PATH plus the usual tool folders. Windows is left as it is.
 if (process.platform === 'darwin') process.env.PATH = guiPath(here(), loginShellPath())
+programsFromPathOnly()
 
 const dataDir =
   process.env.ENSEMBLE_DATA || (process.argv.includes('--demo') ? path.join(os.tmpdir(), 'ensemble-try-demo') : DEMO ? path.join(os.tmpdir(), 'ensemble-demo') : path.join(app.getPath('userData'), 'data'))
