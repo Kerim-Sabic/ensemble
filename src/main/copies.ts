@@ -27,8 +27,6 @@ const FIRST_MS = 8 * MINUTE
 /** With little room on the drive the next look comes after this long instead of a day. The rules stay the same. */
 const LOW_DISK_MS = 60 * MINUTE
 const HISTORY_KEPT = 1000
-/** What could not be brought back for a while, because its project or its drive was away, stays at least this long once it can be. */
-const AGAIN_MS = 7 * DAY
 /** Only this much of the time the computer was off is counted at once: the clock is the only witness of it. */
 const OFF_MS = DAY
 
@@ -219,8 +217,8 @@ export class WorkCopies {
       if (r.held && !r.held.goneAt && !r.held.mark) await this.alone(() => this.note(r).then(() => void this.save(), () => undefined))
       if (away) continue
       if (r.apart) {
-        r.apart = undefined
-        r.aged = Math.min(r.aged || 0, HELD_DAYS * DAY + (r.trusted || 0) - AGAIN_MS)
+        // Seen again: 30 days from now, however long it was away.
+        Object.assign(r, { apart: undefined, aged: 0, trusted: 0 })
         this.save()
       }
       if (needs30(r) > 0) continue
@@ -231,8 +229,8 @@ export class WorkCopies {
 
   /**
    * Why it could not be brought back now, whatever anybody did: its project is away, the drive with its files, or its
-   * commit. Nothing is deleted while that is so, and it is written down, so that there is time once it is over. The
-   * commit is asked for only when it matters: that takes a git of its own.
+   * commit. Nothing is deleted while that is so, and it is written down, so that its 30 days start again once
+   * it is over. The commit is asked for only when it matters: that takes a git of its own.
    */
   private async apart(r: RemovedCopy, all = !!r.apart || needs30(r) <= 0): Promise<string | null> {
     const base = r.held && !r.held.goneAt ? path.dirname(path.dirname(path.dirname(r.held.dir))) : null
@@ -375,7 +373,7 @@ export class WorkCopies {
 
   /** When what was set aside goes, at the earliest. */
   dueOf(r: RemovedCopy): number {
-    return this.now() + Math.max(r.apart ? AGAIN_MS : 0, needs30(r))
+    return this.now() + (r.apart ? HELD_DAYS * DAY : Math.max(0, needs30(r)))
   }
 
   view(): CopiesView {

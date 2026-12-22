@@ -366,10 +366,10 @@ export default async function (c: Ctx): Promise<void> {
         await pass(60_000)
         const now = w.view().history[0]
         check(`${what} away for 40 days, then back: the next round of the app deletes nothing`, fs.existsSync(env) && !now.endedAt && !now.held?.goneAt, JSON.stringify([no, now]))
-        check(`${what}: the list gives it at least a week from then, and never a day that is over`, due >= wall - 2 * DAY + 6 * DAY && now.due! >= wall + 6.9 * DAY, JSON.stringify([(due - wall) / DAY, (now.due! - wall) / DAY]))
-        await pass(DAY, 6)
+        check(`${what}: the list gives it 30 days from the day it is seen again, and never a day that is over`, due >= wall + 28 * DAY && now.due! === wall + 30 * DAY, JSON.stringify([(due - wall) / DAY, (now.due! - wall) / DAY]))
+        await pass(DAY, 29)
         const b = await w.back(row.id)
-        check(`${what}: Bring back returns all of it, six days later`, !no.ok && b.ok && b.path === wt.path && fs.existsSync(path.join(wt.path, '.env')) && fs.readFileSync(path.join(wt.path, '.env'), 'utf8') === 'KEY=only here', JSON.stringify([no, b]))
+        check(`${what}: Bring back returns all of it, 29 days later`, !no.ok && b.ok && b.path === wt.path && fs.existsSync(path.join(wt.path, '.env')) && fs.readFileSync(path.join(wt.path, '.env'), 'utf8') === 'KEY=only here', JSON.stringify([no, b]))
         if (other) check('and the refusal said that its files stay', !no.ok && no.error.includes(row.held!.dir) && /not deleted/.test(no.error) && no.at === row.held!.dir, JSON.stringify(no))
         if (i === 0 && b.ok) {
           // Nobody wants it: the time does end.
@@ -380,10 +380,10 @@ export default async function (c: Ctx): Promise<void> {
           fs.renameSync(p, `${p}-away`)
           const told = await w.back(next.id)
           fs.renameSync(`${p}-away`, p)
-          await pass(DAY, 2)
+          await pass(DAY, 30)
           const kept = fs.existsSync(next.held!.dir)
-          await pass(DAY, 7)
-          check('told between two rounds that the files stay, so they do; a week later the time is over', !told.ok && kept && !fs.existsSync(next.held!.dir) && !!w.view().history[0].endedAt, JSON.stringify([told, kept, w.view().history[0]]))
+          await pass(DAY)
+          check('told between two rounds that the files stay, so they do; 30 days after it was seen again the time is over', !told.ok && kept && !fs.existsSync(next.held!.dir) && !!w.view().history[0].endedAt, JSON.stringify([told, kept, w.view().history[0]]))
         }
         await w.dispose()
       }
