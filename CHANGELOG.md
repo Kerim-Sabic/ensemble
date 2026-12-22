@@ -2,6 +2,12 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.5.0 (2026-12-22)
+
+- **See what happened while you were away.** Come back after a longer break and Ensemble offers one page: what finished, what needs you, what went wrong and how to go on, with the pictures and files the agents made. Answer and review right there. It uses only what Ensemble recorded, so it costs no allowance. Open it again any time from Mission control.
+- **Sent it to the wrong chat? Move it.** Choose **Move to another chat** on a message you sent. The work it started stops, and the text and files wait in the right chat as a draft. Nothing is sent until you send it. Work already done stays where it is.
+- **Answers you can use.** Say what matters most in a comparison and see it sorted for you. Ask about one point of a chart. A calculator's **Use these numbers** puts your figures in the message box. Money keeps its currency, and a question you have answered stays answered.
+
 ## 8.4.0 (2026-12-22)
 
 - **Messages set off sooner.** Ensemble gets an agent ready while you type, and keeps its program open between messages. In our local test, a follow-up message reached it in about 0.1 seconds instead of 1, and the first message of a new chat in about 0.25 seconds instead of 1.8. The time a model spends thinking is not part of this.
