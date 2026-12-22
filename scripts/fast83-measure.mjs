@@ -27,10 +27,12 @@ bundle('./.shots/fast83/base/scripts/fast83-measure.ts', '.shots/fast83/out/befo
 bundle('./scripts/fast83-measure.ts', '.shots/fast83/out/after.mjs')
 
 const all = { before: {}, after: {} }
+const typingRequests = { before: 0, after: 0 }
 for (let i = 0; i < Number(pairs); i++) {
   for (const which of i % 2 ? ['after', 'before'] : ['before', 'after']) {
     const out = path.join(dir, `${which}-${i}.json`)
     execFileSync(process.execPath, [path.join(dir, 'out', `${which}.mjs`)], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, FAST83_ROUNDS: rounds, FAST83_OUT: out }, timeout: 900_000 })
+    typingRequests[which] += Number(fs.readFileSync(out.replace(/\.json$/, '.typing.txt'), 'utf8'))
     for (const [name, samples] of Object.entries(JSON.parse(fs.readFileSync(out, 'utf8')))) (all[which][name] ||= []).push(...samples)
     console.log(`pair ${i + 1}/${pairs}: ${which} done`)
   }
@@ -54,6 +56,7 @@ ${os.cpus().length} threads, ${os.cpus()[0].model.trim()}; other work was runnin
 
 The demo team's hub drives the real Claude Code program against a fake Anthropic API on 127.0.0.1.
 **Model thinking time is not measured**: the fake answers at once. "Typed first" waits ${2800} ms before Send, as a person typing would.
+Requests that reached the provider while typing, before anything was sent: ${typingRequests.before} before, ${typingRequests.after} after.
 
 | case | runs before / after | median before → after | slowest before → after | request the provider got, before → after |
 |---|---|---|---|---|

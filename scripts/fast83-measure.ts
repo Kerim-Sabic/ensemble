@@ -33,6 +33,9 @@ for (const k of Object.keys(process.env)) if (/^(ANTHROPIC_|CLAUDE_|CLAUDECODE$|
 // ── the fake provider ──
 let wanted: { text: string; at: number | null; bytes: number; tools: number; effort: string } | null = null
 let reply = 'ok'
+/** Every request for a reply the fake provider has had, and those that came while someone was "typing". */
+let asked = 0
+let duringTyping = 0
 let traceFrom = 0
 const server = http.createServer((req, res) => {
   let body = ''
@@ -42,10 +45,11 @@ const server = http.createServer((req, res) => {
     const at = performance.now()
     if (!req.url?.startsWith('/v1/messages')) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     if (req.url.includes('count_tokens')) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":10}')
-    if (process.env.FAST83_TRACE) console.log('  api', wanted ? (at - traceFrom).toFixed(0) : '-', req.method, req.url, (/"model":"([^"]+)"/.exec(body) || [])[1] || '', body.length)
+    asked++
     let j: { model?: string; stream?: boolean; tools?: unknown[]; messages?: { role: string; content: unknown }[]; output_config?: { effort?: string } } = {}
     try { j = JSON.parse(body) } catch { /* not ours */ }
     const last = JSON.stringify([...(j.messages || [])].reverse().find((m) => m.role === 'user')?.content || '')
+    if (process.env.FAST83_TRACE) console.log('  api', wanted ? (at - traceFrom).toFixed(0) : 'between', j.model, j.tools?.length || 0, 'tools', j.output_config?.effort || '-', body.length, last.slice(-90))
     if (wanted && wanted.at === null && !/haiku/.test(j.model || '') && last.includes(wanted.text)) {
       wanted.at = at
       wanted.bytes = body.length
@@ -118,7 +122,11 @@ h.buildRuntime = (session: any, run?: unknown) => {
   if (session.account.provider !== 'claude') return demo
   const real = new ClaudeRuntime({ ...demo.o, configDir: config, model: 'claude-opus-5-6', executable: EXE })
   const send = real.send.bind(real)
-  real.send = (input) => { handedAt = performance.now(); send(input) }
+  real.send = (input) => {
+    if (process.env.FAST83_TRACE) console.log('  send: run effort', demo.o.effort, 'reply effort', input.effort)
+    handedAt = performance.now()
+    send(input)
+  }
   return real
 }
 
@@ -156,11 +164,15 @@ async function timed(chatId: string, text: string): Promise<Sample> {
 const newChat = (): string => hub.createChat({ cwd: work, title: 'New chat' }).id
 /** What the window does while the person types (usePrepare), where this build has it. */
 async function typing(chatId: string, draft: string): Promise<void> {
+  const before = asked
+  if (process.env.FAST83_TRACE) console.log('typing starts:', draft)
   const prepare = (hub as unknown as { prepare?: (chatId: string, to: string, draft: string) => unknown }).prepare
   if (prepare && draft.length >= 16) prepare.call(hub, chatId, lead.id, draft.slice(0, 16))
   await pause(300)
   prepare?.call(hub, chatId, lead.id, draft)
   await pause(TYPING_MS)
+  duringTyping += asked - before
+  if (process.env.FAST83_TRACE) console.log('typing ends, requests:', asked - before)
 }
 
 // A chat with a long history: real turns, so the program has a long conversation to resume, and a long transcript on screen.
@@ -177,14 +189,24 @@ const typed = async (name: string, chatId: string, text: string): Promise<void> 
   await typing(chatId, text)
   keep(name, await timed(chatId, text))
 }
-for (let round = 0; round < ROUNDS; round++) {
+// FAST83_FOLLOWUPS=n: only that many small follow-ups in one running program, to tell a difference from noise.
+const only = Number(process.env.FAST83_FOLLOWUPS || 0)
+if (only) {
   const a = newChat()
-  keep('first message, cold', await timed(a, `Add a unit test for the date parser ${round}`))
+  await timed(a, 'Add a unit test for the date parser')
+  for (let i = 0; i < only; i++) {
+    await pause(400)
+    keep('small follow-up, program running', await timed(a, 'what does that mean?'))
+  }
+}
+for (let round = 0; round < (only ? 0 : ROUNDS); round++) {
+  const a = newChat()
+  keep('first message in a new chat, cold', await timed(a, `Add a unit test for the date parser ${round}`))
   keep('next message, program running', await timed(a, `Now rename that test to say what it checks ${round}`))
   keep('small follow-up, program running', await timed(a, 'what does that mean?'))
-  await typed('first message, typed first', newChat(), `Add a unit test for the export retry ${round}`)
+  await typed('first message in an empty chat that already exists, typed first', newChat(), `Add a unit test for the export retry ${round}`)
   keep('short question, new chat, cold', await timed(newChat(), 'what does HTTP stand for?'))
-  await typed('short question, new chat, typed first', newChat(), 'what is a webhook?')
+  await typed('short question in an empty chat that already exists, typed first', newChat(), 'what is a webhook?')
   longSession.recycle()
   keep('long chat after idle', await timed(long, `Carry on with the date parser, round ${round}`))
   longSession.recycle()
@@ -194,6 +216,7 @@ for (let round = 0; round < ROUNDS; round++) {
 
 fs.mkdirSync(path.dirname(OUT), { recursive: true })
 fs.writeFileSync(OUT, JSON.stringify(scenarios))
+fs.writeFileSync(OUT.replace(/\.json$/, '.typing.txt'), String(duringTyping))
 console.log('turned away:', [...new Set(refused)].join(' ') || 'nothing')
 await hub.dispose()
 nowhere.close()

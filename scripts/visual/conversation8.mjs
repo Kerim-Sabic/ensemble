@@ -35,11 +35,15 @@ async function setup() {
   window.__settingsAt('Team')
   await sl(600)
   const toggle = by('[role=switch][aria-label="Quick replies"]')
-  if (!toggle || st().settings.quickReplies) throw Error('Expected opt-in switch')
+  const on = () => toggle.getAttribute('aria-checked') === 'true'
+  if (!toggle || st().settings.quickReplies !== undefined || !on()) throw Error('Expected the switch on by default')
   toggle.scrollIntoView({ block:'center' })
   toggle.click()
   await sl(600)
-  if (!st().settings.quickReplies) throw Error('Opt-in failed')
+  if (st().settings.quickReplies !== false || on()) throw Error('Turning off failed')
+  toggle.click()
+  await sl(600)
+  if (st().settings.quickReplies !== true || !on()) throw Error('Turning back on failed')
   return 'PASS setting'
 }
 async function picker() {

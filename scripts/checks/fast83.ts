@@ -168,6 +168,18 @@ async function checkTurns(c: Ctx): Promise<void> {
     t.say(off, 'hi')
     c.check('Turned off in Settings, a greeting goes the usual way', t.tools(t.last()).includes('assign_task') && t.last().o.effort !== 'low')
     t.reply(off)
+
+    // Whether a message counts as a request decides what a later "continue" means.
+    h.updateSettings({ quickReplies: true })
+    const asRequest = (chatId: { id: string }) => !(t.session(chatId).items.filter((i) => i.kind === 'user').at(-1) as { inputOnly?: boolean }).inputOnly
+    const asked = t.chatIn('asked', 'Parser questions')
+    const flags: boolean[] = []
+    for (const [text, answer] of [['hello', 'Hello.'], ['what is a monad', 'A pattern for chaining steps.'], ['why', 'So effects stay in order.']]) {
+      t.say(asked, text)
+      flags.push(asRequest(asked))
+      t.reply(asked, answer)
+    }
+    c.same('A light greeting is not a request; a light question or follow-up still is one', flags, [false, true, true])
   } finally {
     await h.dispose()
   }

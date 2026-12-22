@@ -81,7 +81,7 @@ import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
-import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn } from '@shared/simple'
+import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -3532,8 +3532,9 @@ ${task.brief}`.slice(0, 3000)
       body = this.importDigest(session) + body
     }
     // An explicitly input-only request defers recall to the first normal message.
-    // A simple message is not a request for work: recall waits for one.
-    if (jsonOnly || brief || followUp) item.inputOnly = true
+    // A greeting or thanks run light on its own is not a request either. A question stays one, however
+    // light its run: a later "continue" must not reach past it to an older job.
+    if (jsonOnly || (brief && (!automatic || simpleKind(text) === 'talk'))) item.inputOnly = true
     if (!item.inputOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
     // The lead is known to be out of allowance: the message waits for the refill, or for whoever takes over, instead of failing.
     const dry = toLead && !goalIn ? this.accounts.limitedUntil(account.id) : null
