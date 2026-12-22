@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Checks, Ctx } from './ctx'
-import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, LONG_TALK, simpleKind, type SimpleKind } from '../../src/shared/simple'
+import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, LONG_TALK, simpleKind, THINK_NOTE, type SimpleKind } from '../../src/shared/simple'
 import { conversational } from '../../src/shared/conversation'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
 import { IDLE } from '../../src/main/session'
@@ -116,6 +116,7 @@ const checkFast: Checks = async (c) => {
   await checkNewChat(c)
   await checkPreferences(c)
   await checkWaiting(c)
+  await checkThinkLonger(c)
   await checkStartup(c)
   await checkSignOut(c)
   await checkRuntime(c)
@@ -504,6 +505,36 @@ async function checkStartup(c: Ctx): Promise<void> {
     fs.rmSync(path.join(mine, '.mcp.json'))
     fs.rmSync(path.join(mine, '.claude'), { recursive: true })
     c.check('With the files gone the folder is plain', starts(mine))
+  } finally {
+    await h.dispose()
+  }
+}
+
+/** A quick reply says it was one, and "Think longer" asks the same again the full way. */
+async function checkThinkLonger(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83-longer')
+  const { h, claude } = t
+  try {
+    h.updateSettings({ leadId: claude.id })
+    const chat = t.chatIn('longer', 'Words')
+    const footer = () => {
+      const row = t.session(chat).items.filter((i) => i.kind === 'turn').at(-1)
+      return row?.kind === 'turn' ? row.eased : 'no row'
+    }
+    t.say(chat, 'What is an API?')
+    t.reply(chat, 'A way for programs to talk.')
+    c.same('A quick answer to a question is marked', footer(), 'question')
+    h.send({ chatId: chat.id, to: claude.id, text: 'What is an API?', thorough: true })
+    const full = t.last()
+    const said = full.sent.at(-1)!
+    c.check('Think longer asks with the full team and effort, and says why', t.tools(full).includes('assign_task') && said.effort !== 'low' && full.o.effort !== 'low' && full.o.jsonOnly !== true && said.text.includes(THINK_NOTE.trim()) && said.text.includes('What is an API?'), `${full.o.effort} ${said.text.slice(0, 200)}`)
+    const row = t.session(chat).items.filter((i) => i.kind === 'user').at(-1)
+    c.same('The message in the chat stays as the person wrote it', row?.kind === 'user' ? row.text : '', 'What is an API?')
+    t.reply(chat, 'Longer.')
+    c.same('And its reply carries no quick mark', footer(), undefined)
+    t.say(chat, 'Add a unit test for the date parser')
+    t.reply(chat, 'Added.')
+    c.same('Nor does ordinary work', footer(), undefined)
   } finally {
     await h.dispose()
   }

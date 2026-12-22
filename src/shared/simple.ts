@@ -180,5 +180,8 @@ export function keepsCacheAcrossEffort(model: string | null | undefined): boolea
 /** Whether a reply was about health, law, money or safety: a follow-up to it takes the full route. */
 export const graveTalk = (reply: string): boolean => GRAVE.test(reply.slice(-4000).toLowerCase())
 
+/** Goes ahead of a message asked again with "Think longer", after its quick reply. */
+export const THINK_NOTE = '(The person asked you to think longer about this. Answer it again, afresh and with care, and correct your quick reply above where it was wrong or thin.)\n\n'
+
 /** Goes ahead of a simple message carried by the full program, in place of the usual notes. */
 export const LIGHT_NOTE = '(A short one. Answer it directly, at the length it needs: a translation or a repeat is given whole. No teammates, tools or checks are needed unless the answer truly depends on them.)\n\n'

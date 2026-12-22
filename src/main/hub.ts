@@ -83,7 +83,7 @@ import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/wo
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
-import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind } from '@shared/simple'
+import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -3559,7 +3559,7 @@ ${task.brief}`.slice(0, 3000)
     // A greeting, a short general question or a small follow-up in Auto needs no long thinking
     // (src/shared/simple.ts). It takes the short briefing, or stays with the program that is already
     // there, only lighter. Anything chosen by hand (a way of working, a model, an effort, Max) stays.
-    const ease = !scope && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
+    const ease = !scope && !req.thorough && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
       !this.ultraOf(chat) && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram)) : null
     const automatic = ease === 'brief'
     const followUp = ease === 'follow'
@@ -3664,6 +3664,7 @@ ${task.brief}`.slice(0, 3000)
     }
     // A small follow-up goes without the team's notes: one line that it needs none.
     else if (followUp) body = LIGHT_NOTE + body
+    if (req.thorough) body = THINK_NOTE + body
     // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
     if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
       const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
@@ -3751,6 +3752,7 @@ ${task.brief}`.slice(0, 3000)
       // A follow-up keeps the briefing it has: another one would start the program again.
       coding: (followUp ? session.hasCodingRuntime : coding && !jsonOnly) && !leadIn,
       liveEffort: lighter,
+      eased: ease && !leadIn ? simpleKind(text) ?? undefined : undefined,
       images,
       origin: { kind: 'human' },
       itemIds: [...pre.itemIds, item.id],

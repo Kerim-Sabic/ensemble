@@ -47,6 +47,8 @@ export interface Pending {
   jsonOnly?: boolean
   /** Narrower lead briefing only. Permissions and available tools do not change. */
   coding?: boolean
+  /** The app chose to run this light: the reply says so, and offers to think longer. */
+  eased?: 'talk' | 'question' | 'followup'
   /** Scoped to a direct user request for project work, never saved to chat history. */
   project?: { root: string; read: ReadProject }
   /** What the model reads. */
@@ -1486,7 +1488,7 @@ export class AgentSession implements RuntimeHost {
         ev.tools = this.state.steps || 0
         // Tokens by kind and this turn's share of the conversation's running cost (src/shared/usage.ts).
         if (this.host.meter) ev.usage = this.host.meter(this, ev)
-        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model, requestedEffort: ev.requestedEffort, inputIds: pending?.itemIds })
+        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model, requestedEffort: ev.requestedEffort, inputIds: pending?.itemIds, ...(pending?.eased && ev.status === 'done' && retry === null ? { eased: pending.eased } : {}) })
         // Commit the closing row and its consumed inputs in the same snapshot.
         for (const id of pending?.itemIds || []) {
           const item = this.byId.get(id)

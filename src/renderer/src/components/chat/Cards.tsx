@@ -1290,6 +1290,24 @@ function CheckButton({ chatId, accountId }: { chatId: string; accountId: string 
   )
 }
 
+/** Under a quick reply: the same words again, with the usual effort and nothing left out. */
+function ThinkLonger({ words, accountId }: { words: string; accountId: string }) {
+  const send = useStore((s) => s.send)
+  const [sent, setSent] = useState(false)
+  return (
+    <button
+      disabled={sent}
+      onClick={() => {
+        setSent(true)
+        void send(words, undefined, accountId, { thorough: true }).then((ok) => { if (!ok) setSent(false) })
+      }}
+      className="rounded-[6px] px-1.5 py-0.5 font-medium text-ink-3 underline-offset-2 hover:bg-hover hover:text-ink focus-visible:bg-hover disabled:opacity-60"
+    >
+      Think longer
+    </button>
+  )
+}
+
 export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: { item: Of<'turn'>; chatId: string; accountId: string }) {
   rendered('TurnFooter')
   // Offered under the lead's latest finished reply, when there is anyone to do the checking.
@@ -1300,6 +1318,14 @@ export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: 
     if (!isLead || (s.settings.maxAgents === 0 && s.accounts.filter((a) => a.enabled).length < 2)) return false
     const list = s.items[agentKey(chatId, accountId)]
     return !!list && [...list].reverse().find((i) => i.kind === 'turn')?.id === item.id
+  })
+  // The words a quick reply answered, offered again only under the latest reply. A greeting has nothing to think about.
+  const again = useStore((s) => {
+    if (!item.eased || item.eased === 'talk') return ''
+    const list = s.items[agentKey(chatId, accountId)]
+    if (!list || [...list].reverse().find((i) => i.kind === 'turn')?.id !== item.id) return ''
+    const asked = list.findLast((i) => i.kind === 'user' && !!item.inputIds?.includes(i.id))
+    return asked?.kind === 'user' ? asked.text : ''
   })
   if (item.status === 'error') return <div className="h-2" />
   const parts: string[] = []
@@ -1312,12 +1338,14 @@ export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: 
   const usage = item.tokens ? compactNumber(item.tokens) + ' tokens' : ''
   if (item.undone) parts.push('file changes undone')
   const canUndo = !!item.checkpoint && !item.undone
+  if (item.eased) parts.unshift('Quick reply')
   if (!parts.length && !canUndo && !canCheck) return <div className="h-3" />
   return (
     <div className="group/turn tabular mt-1 mb-3 flex min-h-[20px] flex-wrap items-center gap-2 text-[11.5px] text-ink-4">
       {(usage || receipt) && parts.length ? (
         <Tip label={[receipt && 'Requested for this reply: ' + receipt, usage].filter(Boolean).join(' · ')} side="top"><span tabIndex={0} className="cursor-help hover:text-ink-2">{parts.join(' · ')}</span></Tip>
       ) : <span>{parts.join(' · ')}</span>}
+      {again && <ThinkLonger words={again} accountId={accountId} />}
       {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} />}
       {canCheck && <CheckButton chatId={chatId} accountId={accountId} />}
     </div>

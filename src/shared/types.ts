@@ -711,6 +711,8 @@ export type Item =
       requestedEffort?: string
       /** The model the reply ran on. */
       model?: string
+      /** The app ran this reply light by itself (shared/simple.ts), and what kind of message it answered. */
+      eased?: 'talk' | 'question' | 'followup'
       undone?: boolean
     })
 
@@ -1252,6 +1254,8 @@ export interface SendRequest {
    * person typing it. Such a message is never read as an app command and carries no mode, goal or loop.
    */
   fromControl?: boolean
+  /** "Think longer" on a quick reply: the same words again, never run light. */
+  thorough?: boolean
 }
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
