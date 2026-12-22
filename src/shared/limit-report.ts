@@ -84,9 +84,10 @@ export function stoppedReport(f: StoppedFacts): string {
   }
   if (e.changed.length) {
     const root = f.copy?.path || f.cwd
-    const rows = e.changed.slice(0, FILES_SHOWN).map((c) => `- \`${short(c.path, root)}\`${c.edits > 1 ? ` (${c.edits} edits)` : ''}`)
-    if (e.changed.length > FILES_SHOWN) rows.push(`- and ${e.changed.length - FILES_SHOWN} more`)
-    parts.push(`**Files changed (${e.changed.length})**\n${rows.join('\n')}${f.copy ? `\n\nThey are in its own copy of the project: \`${f.copy.path}\`, branch \`${f.copy.branch}\`. Nothing was merged.` : ''}`)
+    const files = e.changed.slice(0, FILES_SHOWN).map((c) => `\`${short(c.path, root)}\`${c.edits > 1 ? ` (${c.edits} edits)` : ''}`)
+    if (e.changed.length > FILES_SHOWN) files.push(`and ${e.changed.length - FILES_SHOWN} more`)
+    // A few read best as a list; many as one paragraph, so how to go on stays in sight.
+    parts.push(`**Files changed (${e.changed.length})**\n${files.length > 5 ? files.join(', ') : files.map((x) => `- ${x}`).join('\n')}${f.copy ? `\n\nThey are in its own copy of the project: \`${f.copy.path}\`, branch \`${f.copy.branch}\`. Nothing was merged.` : ''}`)
   }
   const runs = e.runs || []
   if (runs.length) parts.push(`**Checks it ran**\n${runs.map((r) => `- ${r.what}, \`${r.command.length > 160 ? `${r.command.slice(0, 159)}…` : r.command}\`: ${STATE[r.state]}${r.summary && r.state !== 'not-run' ? ` (${r.summary})` : ''}`).join('\n')}`)

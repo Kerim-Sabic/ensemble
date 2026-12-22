@@ -85,7 +85,7 @@ export function UsageView() {
 
       <ResetsCard />
 
-      <Card title="Highest task estimates">
+      <Card title="Highest task estimates, at API prices">
         {rows === null ? (
           <div className="text-[12.5px] text-ink-3">Reading what the team has used…</div>
         ) : report.tasks.length ? (

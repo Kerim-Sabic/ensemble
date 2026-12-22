@@ -117,9 +117,9 @@ function AccountRow({ a, max, onChanged }: { a: SpendAccount; max: number; onCha
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-3">
         <span>{a.provider === 'claude' ? 'Claude' : a.provider === 'chatgpt' ? 'ChatGPT' : 'Other'}{a.plan ? ` · ${a.plan.replace(/^(chatgpt|claude)\s+/i, '')}` : ''}</span>
         {a.known && a.pays !== 'api' && <PlanPrice a={a} onChanged={onChanged} />}
-        {a.usd > 0 && <span>{accountPays(a)}</span>}
-        <span className="tabular">{tokens(a.tokenCount)} tokens{a.unpricedTokens ? `, ${tokens(a.unpricedTokens)} without a list price` : ''}</span>
-        {vs && <span className="tabular">· {vs} its plan</span>}
+        {a.usd > 0 && <span>· {accountPays(a)}</span>}
+        <span className="tabular">· {tokens(a.tokenCount)} tokens{a.unpricedTokens ? `, ${tokens(a.unpricedTokens)} without a list price` : ''}</span>
+        {vs && <span className="tabular">· {vs} the plan’s price</span>}
       </div>
     </li>
   )
@@ -261,7 +261,7 @@ export function Spend({ range, recordedFrom }: { range: Range; recordedFrom: num
       {/* The two-second answer. */}
       <section aria-label="API price estimates" className="mt-4 rounded-[14px] bg-surface px-5 py-4.5 shadow-card">
         <h2 className="text-[14px] font-semibold">Estimated value at API prices</h2>
-        <p className="mt-1 mb-4 max-w-[680px] text-[13px] leading-relaxed text-ink-2" data-not-a-bill>
+        <p className="mt-1 mb-4 text-[13px] leading-relaxed text-ink-2" data-not-a-bill>
           <b className="font-semibold text-ink">An estimate, not a bill.</b> {splitWords(m.usd, m.paid, usd)}
         </p>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-3">

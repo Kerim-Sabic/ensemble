@@ -321,7 +321,7 @@ async function limits(c: Ctx): Promise<void> {
     const r = b.task().result || ''
     await c.until(`${p}: the lead to have the report`, () => reports(b.chat).length === 1, 10_000)
     check(`${p}: at the limit it is stopped and marked so, never as done`, b.task().status === 'failed' && b.task().stopped === 'limit' && /The app stopped this task because it took 2\d tool steps \(the limit is 20\)\. It is not finished\./.test(r), r.slice(0, 200))
-    check(`${p}: the lead’s report has what it last said, the files, the checks with their result, and how to go on`, /The last thing .* said\*\*\n> Going through the pages one by one/.test(r) && /\*\*Files changed \(1\d\)\*\*\n- `src\/pages\/page-1\.tsx`/.test(r) && /\*\*Checks it ran\*\*\n- Tests, `npm test`: passed(, but code changed after it)? \(.*87 passed.*\)/.test(r) && /\*\*To continue\*\*/.test(r) && r.includes(`carry on from ${b.task().id}`), r)
+    check(`${p}: the lead’s report has what it last said, the files, the checks with their result, and how to go on`, /The last thing .* said\*\*\n> Going through the pages one by one/.test(r) && /\*\*Files changed \(1\d\)\*\*\n`src\/pages\/page-1\.tsx`/.test(r) && /\*\*Checks it ran\*\*\n- Tests, `npm test`: passed(, but code changed after it)? \(.*87 passed.*\)/.test(r) && /\*\*To continue\*\*/.test(r) && r.includes(`carry on from ${b.task().id}`), r)
     check(`${p}: and it is the report the lead reads`, reports(b.chat)[0].text === r && reports(b.chat)[0].status === 'failed')
     check(`${p}: nobody was asked to write it`, sent.filter((x) => x.who === b.s.key).length === 1)
   }))
