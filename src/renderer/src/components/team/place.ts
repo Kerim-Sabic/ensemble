@@ -170,8 +170,11 @@ export interface Room {
 export function planStage(cast: Cast, room: Room, opened: Set<string> = new Set()): Plan {
   // Panels show as many lines as the room lets them, so the whole team is in sight when it opens.
   let plan = planWith(cast, room, opened, 8)
-  for (let cap = 7; cap >= 3 && plan.panels.length && plan.height > room.height; cap--) plan = planWith(cast, room, opened, cap)
-  return plan
+  for (let cap = 7; cap >= 4 && plan.panels.length && plan.height > room.height; cap--) plan = planWith(cast, room, opened, cap)
+  if (!plan.panels.length || plan.height <= room.height) return plan
+  // One line fewer only where that is what makes it fit: a page that scrolls anyway keeps its lines.
+  const least = planWith(cast, room, opened, 3)
+  return least.height <= room.height ? least : plan
 }
 
 function planWith(cast: Cast, room: Room, opened: Set<string>, cap: number): Plan {
@@ -455,4 +458,9 @@ export function crosses(pts: Pt[], b: Box): boolean {
     if (x2 > b.x + m && x1 < b.x + b.w - m && y2 > b.y + m && y1 < b.y + b.h - m) return true
   }
   return false
+}
+
+/** How long the finished stay where they stood once another one finishes, `waited` ms after the first of them. */
+export function settleIn(waited: number): number {
+  return Math.max(0, Math.min(3600, 8000 - waited))
 }

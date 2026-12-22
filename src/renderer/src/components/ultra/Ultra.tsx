@@ -150,7 +150,7 @@ export function NetworkStrip({ chatId, onOpen, off }: { chatId: string; onOpen?(
                 <ChevronDown className={cn('size-3.5 shrink-0 transition-transform duration-200', open && 'rotate-180')} />
               </Tip>
             </button>
-            <IconButton label="Open the whole network" side="left" onClick={() => openNetwork(chatId)} className="size-6 rounded-[7px] text-ink-3">
+            <IconButton label="See the whole team" side="left" onClick={() => openNetwork(chatId)} className="size-6 rounded-[7px] text-ink-3">
               <Maximize2 className="size-3.5" />
             </IconButton>
             </div>

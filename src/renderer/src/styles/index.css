@@ -358,61 +358,9 @@ html[data-modal='true'] * {
   will-change: transform;
 }
 
-/* The Team map: a link hums while work that travelled along it is under way, and
-   each thing that passes between two of them crosses the map as a small dot. */
-@keyframes flow-dash {
-  to { stroke-dashoffset: -24; }
-}
-.flow-dash {
-  animation: flow-dash 0.9s steps(12) infinite;
-}
-html[data-away='true'] .flow-dash {
-  animation-play-state: paused;
-}
-@keyframes flow-packet {
-  0% { transform: translate(var(--x0), var(--y0)); opacity: 0; }
-  14% { opacity: 1; }
-  84% { opacity: 1; }
-  100% { transform: translate(var(--x1), var(--y1)); opacity: 0; }
-}
-.flow-packet {
-  margin: -7px 0 0 -7px;
-  pointer-events: none;
-  animation: flow-packet 1.3s cubic-bezier(0.45, 0, 0.25, 1) both;
-}
-.flow-dot {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  border-radius: 9999px;
-  background: var(--c);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--c) 26%, transparent), 0 0 16px var(--c);
-}
-
-/* The team map: a dotted grid that moves with it, a ring round anyone who just joined, and
-   what passes between two cards following the curve of the link. */
+/* A dotted ground for a drawing. */
 .map-grid {
   background-image: radial-gradient(circle, color-mix(in oklab, var(--ink) 9%, transparent) 1px, transparent 1.2px);
-}
-@keyframes map-fresh {
-  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--a2) 55%, transparent), var(--shadow-card); }
-  70% { box-shadow: 0 0 0 14px color-mix(in oklab, var(--a2) 0%, transparent), var(--shadow-card); }
-  100% { box-shadow: 0 0 0 0 transparent, var(--shadow-card); }
-}
-.map-fresh {
-  animation: map-fresh 1.4s var(--ease-out) 3;
-}
-@keyframes flow-packet-path {
-  0% { offset-distance: 0%; opacity: 0; }
-  12% { opacity: 1; }
-  86% { opacity: 1; }
-  100% { offset-distance: 100%; opacity: 0; }
-}
-.flow-packet-path {
-  offset-rotate: 0deg;
-  offset-anchor: 7px 50%;
-  pointer-events: none;
-  animation: flow-packet-path 1.3s cubic-bezier(0.45, 0, 0.25, 1) both;
 }
 
 /* Where an agent just clicked on a screen: a ring that spreads and fades. */

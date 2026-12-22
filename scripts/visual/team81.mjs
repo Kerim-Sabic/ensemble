@@ -1,4 +1,4 @@
-// The Team tab in the scripted demo: node scripts/visual/team81.mjs [look|states|moves|film|perf] [--no-build] [--only=re]
+// The Team tab in the scripted demo: node scripts/visual/team81.mjs [look|states|moves|reduced|others|film|perf] [--no-build] [--only=re]
 // Everything on screen is invented here and given to the window only. No account, provider or page is used.
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -193,8 +193,13 @@ if (mode === 'before') {
   shot(`await sl(300)`, 's7-wide-dark', { size: [1920, 1080] })
   shot(`await show(CREW[40])`, 's8-forty-wide-light', { theme: 'light' })
 } else if (mode === 'film') {
-  // One picture after another; ffmpeg makes the film from the real times.
-  act(`${FLOW}; await show(withState(CREW[12].slice(0, 3), {})); await sl(1500); window.t0 = performance.now(); window.said = 0
+  // A picture takes a quarter of a second here, so the page runs five times slower while it is filmed (its clock,
+  // timers and animations alike) and ffmpeg plays the pictures five times faster, by the times they print.
+  act(`${FLOW}; await show(withState(CREW[12].slice(0, 3), {})); await sl(1500)
+    const later = window.setTimeout.bind(window), every = window.setInterval.bind(window), clock = Date.now, from = clock(), slow = 5
+    window.setTimeout = (f, ms = 0, ...a) => later(f, ms * slow, ...a); window.setInterval = (f, ms, ...a) => every(f, ms * slow, ...a); Date.now = () => Math.round(from + (clock() - from) / slow)
+    const calm = () => { for (const a of document.getAnimations()) if (a.playbackRate === 1) a.playbackRate = 1 / slow; requestAnimationFrame(calm) }; calm()
+    window.t0 = performance.now()
     const beats = [[900, () => join('scout-1', 'Scout 1', 'blue', 'Pricing of five rivals')], [1700, () => join('scout-2', 'Scout 2', 'amber', 'Checkout patterns')], [2600, () => join('builder-a', 'Builder A', 'rose', 'Annual and monthly toggle', claude.id)], [3500, () => put(gpt.id, { activity: 'Looking at the picture again' })], [4300, () => report('scout-1')], [5200, () => put(hello.id, { phase: 'waiting', activity: 'Wants to run npm install stripe' })], [6400, () => report('scout-2')], [7400, () => put(hello.id, { phase: 'tool', activity: 'Installing stripe' })], [8400, () => report('builder-a', claude.id)], [9600, () => report(gpt.id)]]
     for (const [t, f] of beats) setTimeout(f, t)`)
   for (let i = 0; i < 300; i++) steps.push({ js: `return 'T ' + Math.round(performance.now() - t0)`, wait: 5, shot: `f${String(i).padStart(4, '0')}.png` })
@@ -206,9 +211,18 @@ if (mode === 'before') {
   act(`await show(CREW[12]); await sl(900); const s = find('[data-team-stop][tabindex="0"]'); s.focus(); const path = []; for (const k of ['ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home']) { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); await sl(60); path.push(k.slice(5) + ':' + (document.activeElement.getAttribute('aria-label') || 'LOST error').split('.')[0]) } return path.join(' > ') + ' · tab stops ' + document.querySelectorAll('[data-team-stop][tabindex="0"]').length`)
   act(`await show(withState(CREW[12], { [hello.id]: { state: 'need' } })); await sl(900); const said = find('[role=status].sr-only').textContent; find('[data-needs-you] button:last-child').click(); await sl(900); const card = document.body.innerText.includes('Run npm install stripe'); return 'said: ' + said + ' · Review went to ' + st().view + ', the question is on screen: ' + card + (card ? '' : ' error')`, { shot: 'm3-review-lands.png', wait: 200 })
   act(`${FLOW}; button(/^Replay everything/).click(); await sl(2600); const n = document.querySelectorAll('.ts-go').length; button(/^Stop the replay/).click(); await sl(300); return 'replay: lights ' + n + ', all on stage again, stopped'`, { shot: 'm4-replay.png' })
+} else if (mode === 'others') {
+  // The places that share something with this tab: Mission control, the strip over a chat, and the live grid.
+  shot(`await show(CREW[12]); st().setView('now'); await sl(1800); return 'mission control'`, 'o1-now-dark')
+  shot(`st().setView('chat'); await sl(900); const b = find('[data-network-strip]') ? null : button(/agents|working/i, find('main')); b?.click(); await sl(900); return 'chat, strip open ' + !!find('[data-network-strip]')`, 'o2-chat-dark')
+  shot(`st().setView('live'); await sl(1200); return 'live'`, 'o3-live-dark')
+  shot(`await show(CREW[60]); ${FLOW}; await sl(1500)`, 'o4-sixty-dark')
+} else if (mode === 'reduced') {
+  // For anyone who asked for less motion: the same words on the same cards, a hand-off shown, and nothing that moves.
+  shot(`if (!matchMedia('(prefers-reduced-motion: reduce)').matches) throw Error('Reduced motion is not on'); await show(CREW[12]); ${FLOW}; await sl(1500); addItem(main.id, { id: 'x1', kind: 'delegate', taskId: 'ft-' + claude.id, to: claude.id, title: 'Review the checkout flow', brief: 'Again' }); join('fresh', 'Newcomer', 'green', 'Late idea'); let most = 0; const seen = new Set(); for (let i = 0; i < 40; i++) { await sl(25); for (const a of document.getAnimations().filter(a => a.playState === 'running' && a.effect?.target?.closest?.('main'))) seen.add(a.animationName || a.transitionProperty || '?') } return 'moving: ' + ([...seen].join(', ') || 'nothing') + ' · newcomer there ' + !!find('[data-stage-box="fresh"]') + ' · ' + bounds()`, 'r1-twelve-dark')
 }
 const file = path.join(dir, `steps-${name}.json`)
 fs.writeFileSync(file, JSON.stringify(steps))
-const out = execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', file, '-Fresh', '-TimeoutSec', mode === 'film' ? '240' : '150', ...(noBuild ? ['-NoBuild'] : [])], { encoding: 'utf8', windowsHide: true })
+const out = execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', file, '-Fresh', '-TimeoutSec', mode === 'film' ? '240' : '150', ...(noBuild ? ['-NoBuild'] : []), ...(mode === 'reduced' ? ['-ReducedMotion'] : [])], { encoding: 'utf8', windowsHide: true })
 console.log(out)
 if (/error|TIMED OUT|FAILED|LAYOUT/i.test(out.replace(/stderr/g, ''))) process.exitCode = 1

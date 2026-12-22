@@ -9,7 +9,7 @@ import { ACCENT, accentVars, cn, duration } from '@/lib/util'
 import { plain } from '../auto/plain'
 import { OrbStack } from '../Orb'
 import { LABEL, RANK, isFinished, type Status } from './model'
-import { castOf, lengthOf, pathOf, placeOf, planStage, wayBetween, type Box, type CardBox, type PanelBox, type Plan, type Size } from './place'
+import { castOf, lengthOf, pathOf, placeOf, planStage, settleIn, wayBetween, type Box, type CardBox, type PanelBox, type Plan, type Size } from './place'
 import { useSaid, type Fact } from './facts'
 import { Ball, Hover, Since, StatusMark, TONE, speak } from './parts'
 
@@ -304,11 +304,20 @@ function useSettled(chatId: string, facts: Map<string, Fact>, hold: boolean): Se
   const done = useMemo(() => [...facts.values()].filter((f) => isFinished(f.status)).map((f) => f.id), [facts])
   const sig = done.join()
   const first = settled.chatId !== chatId
+  const leaving = useRef(0)
   useEffect(() => {
     const next = { chatId, ids: new Set(sig ? sig.split(',') : []) }
-    if (first) return setSettled(next)
-    // Several that finish together leave together, so the cards move once.
-    const t = setTimeout(() => setSettled(next), 3600)
+    if (first) {
+      leaving.current = 0
+      return setSettled(next)
+    }
+    // Several that finish together leave together, so the cards move once. Where somebody is always
+    // finishing, the first of them has waited long enough after a while.
+    leaving.current ||= Date.now()
+    const t = setTimeout(() => {
+      leaving.current = 0
+      setSettled(next)
+    }, settleIn(Date.now() - leaving.current))
     return () => clearTimeout(t)
   }, [sig, chatId, first])
   return useMemo(() => {
@@ -447,8 +456,9 @@ export function Stage({ chatId, team, leadId, tasks, facts, packets, replaying, 
                 {flights.map((f) => f.d && (
                   <g key={f.id} style={{ '--go': `${f.ms}ms`, stroke: f.color } as CSSProperties} fill="none" strokeLinecap="round">
                     <path d={f.d} className="ts-wake" strokeWidth={2} />
-                    <path d={f.d} pathLength={100} className="ts-go" strokeWidth={9} strokeDasharray="14 200" strokeOpacity={0.24} />
-                    <path d={f.d} pathLength={100} className="ts-go" strokeWidth={3.4} strokeDasharray="14 200" />
+                    <path d={f.d} pathLength={100} className="ts-go" strokeWidth={10} strokeDasharray="14 200" strokeOpacity={0.22} />
+                    <path d={f.d} pathLength={100} className="ts-go" strokeWidth={3} strokeDasharray="14 200" />
+                    <path d={f.d} pathLength={100} className="ts-go" strokeWidth={8} strokeDasharray="0.1 200" style={{ '--d0': '2', '--d1': '-100', stroke: `color-mix(in oklab, ${f.color} 45%, white)` } as CSSProperties} />
                   </g>
                 ))}
               </svg>

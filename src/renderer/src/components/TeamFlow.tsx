@@ -344,6 +344,7 @@ function Header({ count, view, setView, beats, feedOpen, beside, onFeed }: { cou
             </span>
           </div>
         )}
+        {count.tasks === 0 && !now.length && <span className="truncate text-[13px] text-ink-2">No tasks yet</span>}
         <span className="hidden shrink-0 items-center gap-3.5 text-[12px] text-ink-2 @[760px]:flex">
           {now.map(([k, w]) => (
             <span key={k} className="flex items-center gap-1.5"><StatusMark status={k} className="size-[6px]" /><span className="tabular">{count[k]}</span> {w}</span>

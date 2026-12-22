@@ -1,6 +1,6 @@
 import type { Ctx } from './ctx'
 import type { Account, AccentKey, Task } from '../../src/shared/types'
-import { castOf, crosses, planStage, tidy, wayBetween, type Box, type Plan } from '../../src/renderer/src/components/team/place'
+import { castOf, crosses, planStage, settleIn, tidy, wayBetween, type Box, type Plan } from '../../src/renderer/src/components/team/place'
 import { tally } from '../../src/renderer/src/components/team/model'
 
 // The Team stage (src/renderer/src/components/team/place.ts): where everyone stands and which way the lines
@@ -84,5 +84,11 @@ export default async function team81Checks(c: Ctx): Promise<void> {
 
   const T = (status: Task['status']): Task => ({ id: status + Math.random(), chatId: 'c', title: '', brief: '', from: 'main', to: 'a', status, createdAt: 0 })
   same('team stage: progress counts tasks done out of tasks handed out, called-off ones left out', tally([T('done'), T('done'), T('running'), T('failed'), T('cancelled')], ['working', 'problem', 'free']), { tasks: 4, done: 2, working: 1, queued: 0, problem: 1 })
-  same('team stage: forty agents fit an ordinary window when it opens', plan(forty, 1160, 780).height <= 790, true)
+  // One finishes every `gap` ms: when does the first of them go down to the finished row?
+  const goneAfter = (gap: number): number => {
+    for (let t = 0; t < 60_000; t += gap) if (settleIn(t) <= gap) return t + settleIn(t)
+    return Infinity
+  }
+  same('team stage: one that finishes is seen where it stood, and a team that always finishes something still clears', [settleIn(0), goneAfter(500), goneAfter(3000)], [3600, 8000, 8000])
+  same('team stage: forty agents fit an ordinary window when it opens', plan(forty, 1160, 780).height <= 780, true)
 }

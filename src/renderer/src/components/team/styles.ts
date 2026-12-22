@@ -64,7 +64,7 @@ const CSS = `
 
 /* Something on its way along a line, and the light it leaves on whoever it reaches. */
 .ts-go { animation: ts-go var(--go) cubic-bezier(0.5, 0.05, 0.3, 1) both; }
-@keyframes ts-go { 0% { stroke-dashoffset: 16; opacity: 0; } 14% { opacity: 1; } 86% { opacity: 1; } 100% { stroke-dashoffset: -100; opacity: 0; } }
+@keyframes ts-go { 0% { stroke-dashoffset: var(--d0, 16); opacity: 0; } 14% { opacity: 1; } 86% { opacity: 1; } 100% { stroke-dashoffset: var(--d1, -86); opacity: 0; } }
 .ts-wake { animation: ts-wake calc(var(--go) + 0.5s) ease-out both; }
 @keyframes ts-wake { 0% { opacity: 0; } 30% { opacity: 0.75; } 60% { opacity: 0.75; } 100% { opacity: 0; } }
 .ts-ping { position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: inset 0 0 0 1.5px var(--ping), 0 0 34px -4px var(--ping); animation: ts-ping 0.95s ease-out var(--after) both; }
