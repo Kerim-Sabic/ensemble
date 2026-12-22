@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleAlert, GitBranch, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
 import type { WorktreeReview } from '@shared/types'
+import { lossWords, type Loss } from '@shared/work-copies'
 import { useStore } from '@/store'
 import { accentVars, api, cn, errorText, relative } from '@/lib/util'
 import { Button, IconButton, Modal, Segmented, Spinner, Tip, inputClass } from './ui'
@@ -29,6 +30,7 @@ export function ReviewDialog() {
   const [asking, setAsking] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [discarding, setDiscarding] = useState(false)
+  const [loss, setLoss] = useState<Loss | null>(null)
   const [busy, setBusy] = useState<'merge' | 'changes' | 'discard' | null>(null)
   const [problem, setProblem] = useState<{ text: string; files?: string[] } | null>(null)
   const close = (): void => setModal(null)
@@ -86,22 +88,30 @@ export function ReviewDialog() {
   const added = review?.files.reduce((n, f) => n + (f.added || 0), 0) || 0
   const removed = review?.files.reduce((n, f) => n + (f.removed || 0), 0) || 0
 
+  /** Discard starts with what is only there, read now. */
+  const askDiscard = (): void => {
+    setDiscarding(true)
+    setLoss(null)
+    if (!task.parallel) void api.worktreeLoss(target.chatId, target.taskId).then(setLoss, (e) => setProblem({ text: errorText(e) }))
+  }
+
   const act = async (kind: 'merge' | 'changes' | 'discard'): Promise<void> => {
     setBusy(kind)
     setProblem(null)
     try {
-      const r: { ok: boolean; error?: string; conflicts?: string[] } =
+      const r: { ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string; loss?: Loss } =
         kind === 'merge'
           ? await api.worktreeMerge(target.chatId, target.taskId, review?.parallel?.stamp)
           : kind === 'changes'
             ? await api.worktreeChanges(target.chatId, target.taskId, feedback)
-            : await api.worktreeDiscard(target.chatId, target.taskId)
+            : await api.worktreeDiscard(target.chatId, target.taskId, loss?.stamp)
       if (!r.ok) {
+        if (r.loss) setLoss(r.loss)
         setProblem({ text: r.error || 'That did not work.', files: r.conflicts })
         load()
         return
       }
-      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Merged into ${wt.base}.`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : 'Discarded.')
+      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Merged into ${wt.base}.${r.kept ? ` Its folder stays: ${r.kept}` : r.aside ? ` ${r.aside}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : `Discarded. ${r.aside || 'It can be brought back for 30 days, in Settings, Work copies.'}`)
       close()
     } catch (e) {
       setProblem({ text: errorText(e) })
@@ -182,7 +192,7 @@ export function ReviewDialog() {
 
       {wt.state === 'kept' && (
         <div className="max-h-24 select-text overflow-y-auto border-b border-line px-5 py-2 text-[12px] break-all">
-          <span className="font-medium">Set aside · branch and files kept for manual review</span>
+          <span className="font-medium">{wt.state === 'kept' && wt.cleanedAt ? 'Folder cleaned up · its commits are on its branch. Bring the folder back in Settings, Work copies.' : 'Set aside · branch and files kept for manual review'}</span>
           <div className="font-mono text-ink-2">{wt.path}</div>
         </div>
       )}
@@ -232,7 +242,7 @@ export function ReviewDialog() {
             </div>
           ) : !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
+              {wt.state === 'kept' && wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This work was discarded. For 30 days it can be brought back in Settings, Work copies.'}
             </div>
           ) : (
             <>
@@ -323,16 +333,16 @@ export function ReviewDialog() {
             <div className="flex items-center gap-2">
               {discarding ? (
                 <>
-                  <span className="text-[12.5px] text-ink-2">{task.parallel ? 'Close this review and keep the branch and files on disk?' : 'Remove the worktree and branch, and the work in them?'}</span>
-                  <Button variant={task.parallel ? 'secondary' : 'danger'} disabled={!!busy} onClick={() => void act('discard')}>
-                    {busy === 'discard' ? <Spinner className="size-3.5" /> : null} {task.parallel ? 'Close review' : 'Discard for good'}
+                  <span role="status" className="min-w-0 flex-1 text-[12.5px] leading-snug text-ink-2 [overflow-wrap:anywhere]">{task.parallel ? 'Close this review and keep the branch and files on disk?' : loss ? lossWords(loss) : 'Looking at what is only here…'}</span>
+                  <Button variant={task.parallel ? 'secondary' : 'danger'} disabled={!!busy || (!task.parallel && (!loss || !!loss.blocked))} onClick={() => void act('discard')}>
+                    {busy === 'discard' ? <Spinner className="size-3.5" /> : null} {task.parallel ? 'Close review' : 'Discard'}
                   </Button>
                   <Button variant="ghost" onClick={() => setDiscarding(false)}>
                     {task.parallel ? 'Back' : 'Keep it'}
                   </Button>
                 </>
               ) : (
-                <Button variant={task.parallel ? 'ghost' : 'danger'} disabled={working || !!busy} onClick={() => setDiscarding(true)}>
+                <Button variant={task.parallel ? 'ghost' : 'danger'} disabled={working || !!busy} onClick={askDiscard}>
                   {task.parallel ? 'Set aside' : 'Discard'}
                 </Button>
               )}

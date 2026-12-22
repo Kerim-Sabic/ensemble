@@ -11,6 +11,8 @@ import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
+import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
+import { CLEAN_DAYS, cleanDays } from '@shared/work-copies'
 import { YourBrowserCard } from './YourBrowser'
 import { Orb } from './Orb'
 import { CortexConnectRows } from './CortexConnect'
@@ -297,12 +299,11 @@ function TaskLimitRows() {
   )
 }
 
-/** Task worktrees: on or off, where they go, and the ones nobody will review. */
+/** Task worktrees: on or off, and where they go. Cleaning up the old ones is under On this computer. */
 function WorktreeRows() {
   const settings = useStore((s) => s.settings)
-  const toast = useStore((s) => s.toast)
   const set = (patch: Partial<Settings>): void => void api.updateSettings(patch)
-  const [summary, setSummary] = useState<{ waiting: number; stale: number; freeGb: number | null } | null>(null)
+  const [summary, setSummary] = useState<{ waiting: number; freeGb: number | null } | null>(null)
   useEffect(() => {
     let live = true
     void api.worktreeSummary().then((s) => live && setSummary(s), () => {})
@@ -352,6 +353,32 @@ function WorktreeRows() {
           {null}
         </SRow>
       )}
+    </>
+  )
+}
+
+const COPIES_WORDS = 'disk space free space storage full drive clean up cleanup worktree worktrees git stale old remove delete folders automatic bring back restore history'
+
+/** Old work copies: whether they go by themselves, what there is and what went. */
+function WorkCopyRows() {
+  const chosen = useStore((s) => s.settings.cleanWorkCopies)
+  const copies = useCopies()
+  return (
+    <>
+      <SRow
+        label="Clean up finished work copies"
+        keywords={COPIES_WORDS}
+        hint="Each coding task works in its own copy of your project. A copy whose task has ended goes by itself after this many days without use. One with changes that are not committed stays. Work saved in your project stays there. Everything else in the copy is kept for 30 days."
+      >
+        <Segmented<string>
+          value={String(cleanDays(chosen))}
+          onChange={(v) => void api.updateSettings({ cleanWorkCopies: v === 'null' ? null : Number(v) })}
+          options={[{ value: 'null', label: 'Never' }, ...CLEAN_DAYS.map((d) => ({ value: String(d), label: `${d} days` }))]}
+        />
+      </SRow>
+      <SRow wide label="Work copies" keywords={COPIES_WORDS} hint={copiesLine(copies)}>
+        <CopiesPanel view={copies} />
+      </SRow>
     </>
   )
 }
@@ -886,6 +913,7 @@ export function SettingsDialog() {
           <SRow label={loginLabel} keywords="startup start up autostart auto start boot login log in launch at login run at startup" hint="Starts with your computer.">
             <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label={loginLabel} />
           </SRow>
+          <WorkCopyRows />
         </Section>
         </Page>
 
