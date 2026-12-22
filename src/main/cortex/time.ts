@@ -269,7 +269,9 @@ export class TimeBook {
     for (const w of went) if (spare.has(w.day)) w.other = take(w.day)
     for (const w of went) if (!w.other && spare.size) w.other = take(spare.keys().next().value!)
     // A note that went with its whole folder, or that is there and cannot be read, is not told as deleted, however long it
-    // stays that way: a folder that was moved elsewhere or lies on a drive that is away looks the same. It is not found.
+    // stays that way: a folder that was moved elsewhere or lies on a drive that is away looks the same. It is not found,
+    // until it is back. Its folder alone being back says nothing: a sync or a restore makes the folder first and fills it
+    // slowly.
     const away: Book['away'] = {}
     const where = went.length ? this.whereabouts() : () => '' as const
     for (const w of went) {
@@ -277,7 +279,7 @@ export class TimeBook {
       const at = Math.min(since, now)
       const is = where(w.p)
       const one = other ?? w.other
-      if (is) {
+      if (is || had.away?.[w.p]) {
         const [mtime, hash, links, ...rest] = had.notes[w.p]
         notes[w.p] = [mtime, hash, links.map((i) => of(movedTo.get(had.names[i]) ?? had.names[i])), ...rest]
         away[w.p] = is === 'there' ? [now] : one ? [at, one] : [at]

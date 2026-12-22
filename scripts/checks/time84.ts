@@ -420,6 +420,19 @@ export default async function checks(c: Ctx): Promise<void> {
       fs.renameSync(path.join(base, 'Trip elsewhere'), path.join(trips, 'Trip'))
       trip.push(seen(21))
       same('time: a folder moved out for weeks and back leaves no deletion behind', trip, [['4 notes', 0, 0], ['at least 1 note', 3, 0], ['at least 1 note', 3, 0], ['at least 1 note', 3, 0], ['4 notes', 0, 0]])
+      // The folder is back before its files, as a sync or a restore does it. None of them is told as deleted, not then and not
+      // once they are back, one after the other.
+      fs.renameSync(path.join(trips, 'Trip'), path.join(base, 'Trip elsewhere'))
+      const slow = [seen(22)]
+      fs.mkdirSync(path.join(trips, 'Trip'))
+      slow.push(seen(23), seen(23, 30))
+      for (const [i, f] of ['One.md', 'Two.md', 'Three.md'].entries()) {
+        fs.renameSync(path.join(base, 'Trip elsewhere', f), path.join(trips, 'Trip', f))
+        slow.push(seen(24 + i))
+      }
+      same('time: a folder that is back empty and fills slowly leaves no deletion behind', slow.map((x) => x.slice(1)), [[3, 0], [3, 0], [3, 0], [2, 0], [1, 0], [0, 0]])
+      fs.rmSync(path.join(trips, 'Trip', 'Two.md'))
+      same('time: one note taken out of that folder afterwards is a deletion', seen(27).slice(1), [0, 1])
       // A folder that is there and cannot be read, however long: nobody deleted anything.
       const shut = path.join(far, 'Drive')
       const lock = (on: boolean): void => {
