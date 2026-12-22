@@ -6,6 +6,7 @@ import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, LONG_TALK, simpleKind, T
 import { conversational } from '../../src/shared/conversation'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
 import { IDLE } from '../../src/main/session'
+import { signedInAs } from '../../src/main/startup'
 import { SPARE } from '../../src/main/spare'
 import type { RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 
@@ -580,6 +581,14 @@ async function checkWaiting(c: Ctx): Promise<void> {
     const made = h.createChat({ cwd }, { adopt: true })
     h.send({ chatId: made.id, to: claude.id, text })
     c.check('A new chat too: instructions written while typing are read', spare.disposed && !spare.sent.length && t.seen.filter((s) => s.sent.length).at(-1) !== spare)
+    // A sign-in made in a terminal shows in the sign-in folder's own file before the app hears of it.
+    const own = path.join(c.work, 'fast83-signed-in')
+    fs.mkdirSync(own, { recursive: true })
+    const signIn = (who: string): string => {
+      fs.writeFileSync(path.join(own, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: who, organizationUuid: 'org' } }))
+      return signedInAs(own)
+    }
+    c.same('Who the sign-in folder says is signed in, read again once it changes', [signIn('first'), signIn('second-person'), signedInAs(path.join(own, 'none'))], ['first:org', 'second-person:org', ''])
   } finally {
     await h.dispose()
   }
