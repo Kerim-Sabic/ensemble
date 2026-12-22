@@ -100,8 +100,8 @@ function PlanPrice({ a, onChanged }: { a: SpendAccount; onChanged(): void }) {
 /** Who pays for an account's dollars, as far as the app was told. */
 const accountPays = (a: SpendAccount): string => {
   if (a.pays === 'api') return 'charged by use, to your API account'
-  if (a.paid && a.paid.extra >= 0.005) return `plan, and up to ${usd(a.paid.extra)} of extra usage`
-  return a.pays === 'plan' ? 'covered by the plan’s allowance' : 'billing not known'
+  if (a.paid && a.paid.extra >= 0.005) return `an estimate, on its plan and up to ${usd(a.paid.extra)} of extra usage`
+  return a.pays === 'plan' ? 'an estimate, on its plan' : 'billing not known'
 }
 
 function AccountRow({ a, max, onChanged }: { a: SpendAccount; max: number; onChanged(): void }) {
