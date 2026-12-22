@@ -1039,7 +1039,7 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
       if (s.as) s.as = Array.from({ length: x.length }, (_, j) => s.as![j] ?? null)
       if (s.as && !s.as.some(Boolean)) delete s.as
     })
-    if (over.length) notes.push(`There are more values than the ${labelled} labels. Left out: ${over.join('; ')}`)
+    if (over.length) notes.push(`There are more values than the ${labelled} label${labelled === 1 ? '' : 's'}. Left out: ${over.join('; ')}`)
     need(
       out.some((s) => s.data.some((v) => v != null) || s.as?.some((v) => v && twoWays(v))),
       'The chart has no values that are numbers',

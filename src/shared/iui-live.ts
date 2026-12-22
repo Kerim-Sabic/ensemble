@@ -295,7 +295,7 @@ export function leftWords(b: ChartBlock): string | undefined {
   const open = all.filter((q) => twoWays(q.w!))
   const words = all.filter((q) => !twoWays(q.w!))
   const said: string[] = []
-  if (open.length) said.push(`${listed(open.map((q) => q.at))} can be read two ways (${twoWays(open[0].w!)}), so ${open.length > 1 ? 'they are' : 'it is'} shown as written and ${canDraw(b) ? 'left out of the drawing' : 'nothing is drawn or compared'}`)
+  if (open.length) said.push(`${listed(open.map((q) => q.at))} can be read two ways (${twoWays(open[0].w!)}), so ${canDraw(b) ? `${open.length > 1 ? 'they are' : 'it is'} left out of the drawing` : 'the values are shown as written, not drawn or compared'}`)
   if (words.length) said.push(`${listed(words.map((q) => q.at))} ${words.length > 1 ? 'are not numbers' : 'is not a number'}`)
   return said.length ? said.join('. ') : undefined
 }
@@ -471,6 +471,8 @@ export interface Sight {
 const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200D\u2060-\u2065\u206A-\u206F\u2028\u2029\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E0FFF}]/u
 const TURNS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 const EMOJI = /\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}#*0-9]/u
+/** Alphabets whose words are written with joiners: there a joiner is spelling, not a hiding place. */
+const JOINS = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u0DFF\u1000-\u109F\u1780-\u17FF]/
 const many = (n: number, one: string): string => (n === 1 ? `1 ${one}` : `${n} ${one}s`)
 
 /**
@@ -514,6 +516,11 @@ export function inPlainSight(src: string): Sight[] {
     } else if (HIDDEN.test(ch)) {
       // What holds an emoji together, or gives it its colours, belongs to it.
       if (/[\u200D\uFE0E\uFE0F]/.test(ch) && i > 0 && (EMOJI.test(s[i - 1]) || /[\uFE0F]/.test(s[i - 1])) && (ch !== '\u200D' || (i + 1 < s.length && EMOJI.test(s[i + 1])))) {
+        say(ch)
+        i++
+        continue
+      }
+      if (/[\u200C\u200D]/.test(ch) && i > 0 && JOINS.test(s[i - 1]) && i + 1 < s.length && JOINS.test(s[i + 1])) {
         say(ch)
         i++
         continue

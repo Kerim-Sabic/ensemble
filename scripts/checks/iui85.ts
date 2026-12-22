@@ -275,7 +275,7 @@ const checks: Checks = async (c) => {
     return /hidden/.test(all) && /direction/.test(all) && /4 empty lines/.test(all) && /40 spaces/.test(all) && /“hi”/.test(all) && /Cyrillic/.test(all) && parts.filter((p) => p.text).map((p) => p.text).join('').includes('terces') ? true : all
   })
   holds('ordinary words, accents, emoji and other alphabets carry no marks', () => {
-    const t = 'Größe, čćžšđ, 日本語, Привет мир, ❤️ 👩‍👩‍👧 and 5 × 3.\n- one\n- two\tthree'
+    const t = 'Größe, čćžšđ, 日本語, Привет мир, नमस्ते क्‍ष, می‌خواهم, ❤️ 👩‍👩‍👧 and 5 × 3.\n- one\n- two\tthree'
     const p = live.inPlainSight(t)
     return p.every((x) => !x.mark || x.mark === 'line') && p.map((x) => x.text || (x.mark === 'line' ? '\n' : '')).join('') === t ? true : p.filter((x) => x.mark)
   })
