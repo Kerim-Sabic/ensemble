@@ -74,7 +74,7 @@ export default async function checks(c: Ctx): Promise<void> {
   trace('mine', [
     line(at(10, 5, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Chat note.md'),
     line(at(10, 8), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Pricing.md')] }),
-    line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md'),
+    line(at(9, 1, 20), 'mcp__team__vault_save', 'Knowledge/Interviews.md'),
     line(at(10, 7, 14, 0), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Loose note.md')] }),
     line(at(10, 8), 'mcp__team__vault_save', 'Knowledge/Refused.md', { ok: false }),
     line(at(10, 8), 'Write', '', { paths: [path.join(base, 'elsewhere', 'Secret plan.md')] }),
