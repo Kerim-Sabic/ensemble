@@ -512,6 +512,30 @@ Review the flagged moments yourself. A static shot or silence can be intentional
 
 ## Pick up where you left off
 
+### While you were away
+
+Come back after a longer break, with work finished or waiting, and Ensemble offers one page. It appears as a small card and never takes over while you type. Dismiss it and it stays away. You can open the page again from **Mission control**, also for the last 24 hours.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/while-away-dark.png" />
+  <img src="screenshots/while-away.png" alt="While you were away, in the demo: how many chats finished, need you or did not finish, a chart of the night with a line for each agent, and the first question to answer" width="100%" />
+</picture>
+
+Each chat counts once, as it stood when you came back. Work that was stopped is never called finished, and checks count as passed only when Ensemble saw them pass. The page uses what is already on your computer, so opening it costs no allowance. If you set your computer's clock by hand, the times can be wrong.
+
+### Move a message sent to the wrong chat
+
+Point at a message you sent and choose **Move to another chat**. Ensemble suggests the chat your words fit best.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/move-message-dark.png" />
+  <img src="screenshots/move-message.png" alt="Move to another chat, in the demo: the message, a list of chats with the likeliest first, and what will stop here" width="100%" />
+</picture>
+
+The work that message started stops, and other work in the chat goes on. The text and files wait in the other chat as a draft, beside any draft you already had there. Work already done stays where it is. Permission to share a video or sound does not move along, and neither do choices such as Ultra.
+
+### Find what needs you
+
 **Waiting for you** on the new-chat screen brings together decisions, interrupted work and unread replies across projects. Click a row to review it. You decide whether to approve a request, resume work or send a reply. **See all in Mission control** opens the full list on **Now** and preserves your usual tab. Press **Alt+J** to move through the list.
 
 **After a crash.** A request that was waiting for your OK is still in the chat, marked as closed. Nothing was approved. Choose **Continue where they left off** to resume the work, and the agent asks again if it still needs your OK.

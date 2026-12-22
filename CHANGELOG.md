@@ -7,6 +7,8 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 - **See what happened while you were away.** Come back after a longer break and Ensemble offers one page: what finished, what needs you, what went wrong and how to go on, with the pictures and files the agents made. Answer and review right there. It uses only what Ensemble recorded, so it costs no allowance. Open it again any time from Mission control.
 - **Sent it to the wrong chat? Move it.** Choose **Move to another chat** on a message you sent. The work it started stops, and the text and files wait in the right chat as a draft. Nothing is sent until you send it. Work already done stays where it is.
 - **Answers you can use.** Say what matters most in a comparison and see it sorted for you. Ask about one point of a chart. A calculator's **Use these numbers** puts your figures in the message box. Money keeps its currency, and a question you have answered stays answered.
+- **Bring back works in more cases.** If a branch you made later has taken the old name, the copy returns on a new branch. A failed try, or a project that was away on another drive, starts the 30 days again, so nothing is deleted before you had a fair chance.
+- **The faster start works on Macs.** 8.4 judged a Mac to be short of memory when it wasn't, so messages there set off no sooner than before.
 
 ## 8.4.0 (2026-12-22)
 
