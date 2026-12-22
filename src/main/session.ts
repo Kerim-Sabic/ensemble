@@ -833,6 +833,11 @@ export class AgentSession implements RuntimeHost {
     return this.account.provider !== 'gemini' && !!this.runtime?.steer && !this.runtime.confirmsSteers
   }
 
+  /** A step is under way: words put in now would cut it short. */
+  get stepRunning(): boolean {
+    return this.liveTools.size > 0
+  }
+
   /**
    * Words from the app itself for the turn under way, put in between two steps. Nothing of theirs is shown as
    * the person's. False while a step is still running (a ChatGPT run would cut it short), or where it cannot be done.

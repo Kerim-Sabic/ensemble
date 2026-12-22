@@ -65,8 +65,11 @@ export interface SpendRow {
   usd: number | null
   /** The program's own estimate, when the row has one. */
   sdkUsd: number | null
-  /** How it was paid: as the turn recorded it, else by how the account's sign-in pays now. Absent: not known. */
-  paid?: keyof PaidSplit
+  /**
+   * How it was paid: what the turn recorded, never a guess from today's sign-in. A row read from a session file
+   * has no record, so it carries how the account signs in today (and is counted as that). Absent: not known.
+   */
+  paid?: 'plan' | 'extra' | 'api' | 'unknown'
 }
 
 function tokensOf(r: LedgerRow): SpendTokens {
@@ -114,7 +117,7 @@ export function spendRows(input: SpendInput): SpendRow[] {
     if (r.src === 'history') continue
     const who = resolve(r)
     if (!first.has(who.id) || r.ts < (first.get(who.id) as number)) first.set(who.id, r.ts)
-    out.push({ ts: r.ts, accountId: who.id, account: who.name, provider: who.provider, known: who.known, model: r.model || 'unknown', history: false, turns: 1, requests: 0, tokens: tokensOf(r), usd: listPrice(r), sdkUsd: typeof r.usage.usd === 'number' && r.usage.usd >= 0 ? r.usage.usd : null, paid: r.usage.paid || who.pays })
+    out.push({ ts: r.ts, accountId: who.id, account: who.name, provider: who.provider, known: who.known, model: r.model || 'unknown', history: false, turns: 1, requests: 0, tokens: tokensOf(r), usd: listPrice(r), sdkUsd: typeof r.usage.usd === 'number' && r.usage.usd >= 0 ? r.usage.usd : null, paid: r.usage.paid || 'unknown' })
   }
   for (const r of input.history) {
     const who = resolve(r)
@@ -140,9 +143,13 @@ function add(t: SpendTotal, r: SpendRow): void {
   if (r.usd === null) t.unpricedTokens += c
   else {
     t.usd = cents(t.usd + r.usd)
-    if (r.paid) {
+    if (r.paid && r.paid !== 'unknown') {
       t.paid = t.paid ? { ...t.paid } : { plan: 0, extra: 0, api: 0 }
       t.paid[r.paid] = cents(t.paid[r.paid] + r.usd)
+      if (r.history && r.paid !== 'extra') {
+        t.paid.today = { plan: 0, api: 0, ...t.paid.today }
+        t.paid.today[r.paid] = cents(t.paid.today[r.paid] + r.usd)
+      }
     }
   }
   if (r.history) {

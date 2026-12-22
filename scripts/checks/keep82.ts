@@ -9,14 +9,14 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { Hub } from '../../src/main/hub'
+import { Hub, incompleteReport } from '../../src/main/hub'
 import type { AgentSession, Pending } from '../../src/main/session'
 import { saveIo } from '../../src/main/util'
 import type { TurnInput } from '../../src/main/providers/types'
-import { askNote, isAsk, type AskItem } from '../../src/shared/asks'
+import { askNote, closedNoticeText, isAsk, type AskItem } from '../../src/shared/asks'
 import { limitsOf, nearLimits } from '../../src/shared/runaway'
 import { stoppedReport } from '../../src/shared/limit-report'
-import { claudePays, codexPays, costFigure, costLine, paidBy, paidWords, splitWords, usedLine } from '../../src/shared/billing'
+import { claudePays, codexCredits, codexPays, costFigure, costLine, paidBy, paidWords, splitWords, usedLine } from '../../src/shared/billing'
 import { addUsage, type Paid, type UsageTotal } from '../../src/shared/usage'
 import { taskUsageLine } from '../../src/shared/usage-report'
 import { spendReport } from '../../src/shared/spend'
@@ -177,8 +177,11 @@ async function requests(c: Ctx): Promise<void> {
     const twice = await reopen(crash(first.hub.dataDir))
     const rows = twice.hub.openChat(chat.id).items[main.id]
     check('and it is still there after a second restart, with one offer', asksIn(rows).filter((i) => i.cut && !i.cut.done).length === 1 && rows.filter((i) => i.kind === 'notice' && i.action?.kind === 'resume').length === 1)
+    const before = offerIn(rows)?.text || ''
     twice.hub.dismissRecovery(chat.id)
     check('"Leave it" settles it without telling anyone', asksIn(rows)[0].cut?.done === true && !twice.told.length)
+    const card = rows.find((i): i is Extract<Item, { kind: 'notice' }> => i.kind === 'notice' && i.action?.kind === 'resume')
+    check('and the closed card says it was left, and no longer says to continue', card?.action?.kind === 'resume' && card.action.done === true && card.action.left === true && /Continue/.test(before) && !/Continue|asked again/.test(closedNoticeText(card.text)) && closedNoticeText(card.text).length > 20, closedNoticeText(card?.text || ''))
     await twice.hub.dispose()
     const copy = await at('the answer', settled, () => hub.respondQuestion(q.requestId, { 'Which voice should the video use?': 'Calm' }))
     const after = await reopen(copy)
@@ -361,6 +364,22 @@ async function limits(c: Ctx): Promise<void> {
     await c.until('Stop', over(x.task), 10_000)
   }
 
+  // Past its limit when the person answers, and never told: told now, with the same steps to report.
+  {
+    const x = await give(mate, 'Put the pricing page live. Ask me before you deploy.', 'Deploy the page')
+    const waiting = (): Extract<Item, { kind: 'permission' }> | undefined => x.s.items.find((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission' && i.status === 'pending')
+    await c.until('the request', () => !!waiting(), 20_000)
+    x.task().startedAt = Date.now() - 125 * 60_000
+    const before = steered.length
+    hub.respondPermission(waiting()!.requestId, 'allow')
+    await c.until('the task to end', over(x.task), 20_000)
+    check('a task past its limit when the person answers is told to report, not stopped unwarned', x.task().status === 'done' && !x.task().stopped && x.task().nearLimit?.past === true && steered.slice(before).some((m) => /past its limit: it ran for 12\d minutes/.test(m.text)) && ran(x.s.items, 'npm run deploy'), `${x.task().status} ${x.task().stopped || ''} ${x.task().result?.slice(0, 200)}`)
+  }
+
+  // Unfinished must never read as done, however its first line is dressed.
+  same('unfinished work is never read as done', ['Outcome: partial', 'Outcome: partial. Pages 1 to 10 are done, 11 to 14 are not.', 'Outcome: partial - 4 pages left', '**Outcome: partial**', 'Outcome: Partial (ran out of room)', '## Outcome: blocked on a sign-in', '**Outcome:** partially done', 'Outcome: not finished'].map(incompleteReport), Array(8).fill(true))
+  same('and finished work is not read as unfinished', ['Outcome: done', 'Outcome: done. Nothing is blocked.', 'All pages are fixed; partial tests were also run.', 'Outcome: complete'].map(incompleteReport), [false, false, false, false])
+
   // Nothing said, changed or checked: the report says that, and invents nothing.
   {
     hub.settings.taskLimits = { ...hub.settings.taskLimits, steps: 10 }
@@ -401,6 +420,27 @@ async function limits(c: Ctx): Promise<void> {
   check('a check that passed before the code changed is not called passed, and a failed one is called failed', /`npm test`: passed, but code changed after it/.test(text) && /`npm run build`: failed/.test(text), text)
   check('a loop, its own copy of the project and what it handed out are all said', /going round in circles/.test(text) && text.includes('`src/pay.ts`') && text.includes('`task/t4-pay`') && /Nothing was merged/.test(text) && /t9 to Scout, "Look it up": still under way/.test(text))
   check('and nothing that looks like a key is repeated', !text.includes('abcdefghijklmnop'), text)
+
+  // What it did besides the checks and what needed a yes: whoever takes over must not deploy twice.
+  const yes = (n: number, toolName: string, input: unknown, status: 'allowed' | 'denied' = 'allowed'): Item => ({ id: `p${n}`, kind: 'permission', ts: n, requestId: `r${n}`, toolName, title: '', input, status })
+  const key = 'sk-ant-api03-ZZtopSecretValue0123456789abcdefghijklmnop'
+  const did = stoppedReport({
+    name: 'Bo', agent: 'bo', taskId: 't5', why: 'it ran for 121 minutes (the limit is 120)', limit: true, cwd: 'C:/shop',
+    items: [
+      yes(1, 'Bash', { command: 'npm run deploy -- --prod' }), tool(2, 'Bash', { command: 'npm run deploy -- --prod' }, 'Deployed'),
+      yes(3, 'mcp__host__publish', { site: 'live' }), tool(4, 'mcp__host__publish', { site: 'live' }, 'ok'),
+      ...[5, 6, 7, 8, 9, 10, 11, 12].map((n) => tool(n, 'Bash', { command: `node step-${n}.js` })),
+      tool(13, 'Bash', { command: `API_KEY=${key} npm test` }, `FAIL auth.test.ts > sends the key ${key}`, 'error'),
+      tool(14, 'Bash', { command: `curl -H "Authorization: Bearer ${key}" https://example.com/hook` }, 'ok'),
+      yes(15, 'Bash', { command: 'git push --force' }, 'denied'),
+      { id: 'cut', kind: 'tool', ts: 16, name: 'Bash', input: { command: 'npm run migrate' }, status: 'error' },
+    ],
+  })
+  check('the report names an approved command that ran, however long ago, and that it succeeded', /- `npm run deploy -- --prod`: succeeded \(the person approved it\)/.test(did), did)
+  check('and an approved action that is not a command', /- `mcp__host__publish [^`]*live[^`]*`: succeeded \(the person approved it\)/.test(did), did)
+  check('the last few other commands are listed, newest last, older ones counted, a refused one not at all', /earlier ones are not listed/.test(did) && !/step-5\.js/.test(did) && did.indexOf('step-11.js') > 0 && did.indexOf('step-11.js') < did.indexOf('step-12.js') && !/push --force/.test(did), did)
+  check('a command cut off by the stop is not called failed or done', /- `npm run migrate`: had not finished when the task was stopped/.test(did), did)
+  check('no key from a command line or test output reaches the report', !did.includes('ZZtopSecretValue'), did)
 }
 
 // ───────────── 3. a dollar figure says what kind of figure it is ─────────────
@@ -424,6 +464,24 @@ async function costs(c: Ctx): Promise<void> {
     ['plan', 'plan', undefined, undefined, undefined, 'plan', 'plan'])
   same('the provider’s own word wins, and an unknown sign-in stays unknown', [paidBy({ ...turn, paid: 'extra' }, 'plan', left(0.5), '', now), paidBy(turn, 'api', left(1), '', now), paidBy(turn, undefined, left(0.1), '', now)], ['extra', 'api', undefined])
 
+  // ChatGPT credits take over without a word, and its allowance was read before the turn.
+  const gpt = (session: number, credits?: boolean, weekly = 0.3) => ({ accountId: 'g', updatedAt: now, session: { utilization: session, resetsAt: now + 3_600_000 }, weekly: { utilization: weekly, resetsAt: now + 3_600_000 }, ...(credits === undefined ? {} : { credits }) })
+  const by4 = (u: ReturnType<typeof gpt> | undefined) => paidBy(turn, 'plan', u, 'gpt-6', now, 'chatgpt')
+  same('ChatGPT near or past its allowance is not called covered while it may hold credits, nor with no reading', [by4(gpt(0.92, true)), by4(gpt(0.92)), by4(gpt(0.3, true, 0.96)), by4(gpt(1, true)), by4(undefined)], [undefined, undefined, undefined, undefined, undefined])
+  same('with room left, or read to hold no credits, it is on the plan', [by4(gpt(0.5, true)), by4(gpt(0.5)), by4(gpt(0.92, false))], ['plan', 'plan', 'plan'])
+  same('the credits field is read as Codex sends it, and its absence stays unknown', [codexCredits({ hasCredits: true, unlimited: false }), codexCredits({ hasCredits: false, unlimited: true }), codexCredits({ hasCredits: false, unlimited: false }), codexCredits(null), codexCredits(undefined)], [true, true, false, undefined, undefined])
+  {
+    const { hub } = await c.freshHub('keep82credits')
+    const set = hub.accounts as unknown as { setUsage(id: string, u: { session: { utilization: number; resetsAt: number }; credits?: boolean }): void }
+    const id = hub.accounts.accounts.find((a) => a.provider === 'chatgpt')!.id
+    const session = { utilization: 0.5, resetsAt: Date.now() + 3_600_000 }
+    set.setUsage(id, { session, credits: true })
+    const kept = hub.accounts.usage.get(id)?.credits
+    set.setUsage(id, { session })
+    same('a reading keeps what it says of credits, and one that does not say is not filled in from an old one', [kept, hub.accounts.usage.get(id)?.credits], [true, undefined])
+    await hub.dispose()
+  }
+
   // The words.
   same('each kind of figure says what it is', [spent([0.42, 'plan']), spent([1.2, 'api']), spent([3, 'extra']), spent([0.42])].map((t) => costLine(t)),
     ['Covered by your plan (about $0.42 at API prices)', 'About $1.20 charged to your API account', 'Up to $3.00 of extra usage beyond your plan', 'About $0.42 at API prices, billing not known'])
@@ -437,15 +495,20 @@ async function costs(c: Ctx): Promise<void> {
   const said = [costLine(old), ...(['plan', 'extra', 'api', undefined] as const).flatMap((p) => [costLine(spent([1, p])), costLine(spent([undefined, p])), paidWords(spent([1, p]))])].join(' ')
   check('and no words ever say free or not charged', !/\bfree\b|not charged|no charge|\$0/i.test(said), said)
 
-  // The spend page: by how each turn was paid, else by how the account's sign-in pays now.
+  // The spend page: by what each turn recorded. Only session files, which record nothing, go by today's sign-in.
   const day = 86_400_000
   const row = (accountId: string, usd: number, paid?: Paid, src?: 'history') => ({ ts: now - (src ? 9 : 1) * day, chatId: 'c', chat: 'Launch', accountId, account: accountId, model: 'claude-opus-5-5', provider: 'claude', usage: { input: usd * 1_000_000, cacheWrite: 0, cacheRead: 0, output: 0, paid }, ...(src ? { src } : {}) })
   const report = spendReport({
-    ledger: [row('north', 1, 'plan'), row('north', 2, 'extra'), row('key', 1), row('mystery', 1), row('gone', 1)], history: [row('north', 3, undefined, 'history')],
+    ledger: [row('north', 1, 'plan'), row('north', 2, 'extra'), row('key', 1, 'api'), row('north', 1), row('mystery', 1), row('gone', 1)], history: [row('north', 3, undefined, 'history')],
     accounts: [{ id: 'north', name: 'North', provider: 'claude', plan: 'Max', pays: 'plan' }, { id: 'key', name: 'Key', provider: 'claude', pays: 'api' }, { id: 'mystery', name: 'Mystery', provider: 'claude' }], now,
   }, { days: 'all' })
   const unit = report.accounts.find((a) => a.id === 'key')!.usd
-  same('the spend page splits its dollars by who paid; a removed account and a silent sign-in stay not known', [report.total.paid, Math.round((report.total.usd / unit) * 10) / 10], [{ plan: 4 * unit, extra: 2 * unit, api: unit }, 9])
+  same('the spend page splits its dollars by what was recorded; an unrecorded turn, a removed account and a silent sign-in stay not known', [report.total.paid, Math.round((report.total.usd / unit) * 10) / 10], [{ plan: 4 * unit, extra: 2 * unit, api: unit, today: { plan: 3 * unit, api: 0 } }, 10])
+  const unrecorded = spendReport({ ledger: [row('north', 1)], history: [], accounts: [{ id: 'north', name: 'North', provider: 'claude', plan: 'Max', pays: 'plan' }], now }, { days: 'all' })
+  check('a turn recorded as not known is not said to have run on a plan because the account has one today', !unrecorded.total.paid && splitWords(unrecorded.total.usd, unrecorded.total.paid, String) === 'The app was not told who pays for this work.', splitWords(unrecorded.total.usd, unrecorded.total.paid, String))
+  const old3 = spendReport({ ledger: [], history: [row('north', 3, undefined, 'history')], accounts: [{ id: 'north', name: 'North', provider: 'claude', plan: 'Max', pays: 'plan' }], now }, { days: 'all' })
+  same('work read from session files is only said to be on accounts that are on a plan now', splitWords(old3.total.usd, old3.total.paid, String), 'All of this ran on accounts that are on a plan now. The dollars show what the same work would cost at API prices.')
+  same('a mix of the two says both', splitWords(9, { plan: 7, extra: 0, api: 2, today: { plan: 3, api: 2 } }, (v) => `$${v}`), 'Of $9, $4 ran on accounts with a plan, $3 ran on accounts that are on a plan now and about $2 ran on accounts that are charged by use now.')
   same('an account charged by use is not asked for the price of its plan', report.plans.unknown, ['Mystery'])
   const usd = (v: number): string => `$${v}`
   same('its first sentence says so', [splitWords(9, { plan: 9, extra: 0, api: 0 }, usd), splitWords(9, { plan: 4, extra: 2, api: 1 }, usd), splitWords(9, undefined, usd), splitWords(9, { plan: 0, extra: 0, api: 9 }, usd), splitWords(0, undefined, usd)],

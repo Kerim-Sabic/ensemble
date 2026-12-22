@@ -68,3 +68,7 @@ export function askSummary(asks: AskLeft[], nameOf: (id: string) => string): str
   const one = asks.filter((a) => a.when === 'waiting').length === 1
   return `${list} ${waiting.length === 1 ? 'was' : 'were'} waiting for you when Ensemble closed. ${one ? 'That request is' : 'Those requests are'} closed and nothing was approved`
 }
+
+/** What an app-closed notice says about its button, which a closed one no longer has. */
+export const closedNoticeText = (text: string): string =>
+  text.replace(/\s*(?:Continue, and the work goes on from the saved conversation\.(?: You are asked again if it is still needed\.)?|Continue to pick up from the saved conversation\.|Check files and any external jobs before you choose Continue\.)/g, '')

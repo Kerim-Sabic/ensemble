@@ -454,6 +454,8 @@ export class AccountManager {
       scoped: partial.scoped ?? prev?.scoped,
       // Resets come with ChatGPT's allowance read; Claude does not report them to apps like this one.
       resets: partial.resets ?? prev?.resets ?? (this.get(accountId)?.provider === 'claude' ? claudeResets() : undefined),
+      // Part of the allowance reading: a new reading that does not say is "not read", not what an old one said.
+      credits: partial.session || partial.weekly ? partial.credits : prev?.credits,
       updatedAt: Date.now(),
     }
     next.supply = supplyOf(next, prev?.supply)
