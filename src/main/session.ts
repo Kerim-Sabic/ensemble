@@ -1611,8 +1611,10 @@ export class AgentSession implements RuntimeHost {
   /** Puts a request in front of the person: on disk first, then on screen, so no closing can lose one they saw. */
   private showAsk(item: AskItem, activity: string, attention: string): void {
     this.host.beforeAsk?.(this)
-    this.askLog.put(item)
+    const kept = this.askLog.put(item)
     this.add(item)
+    // It is shown and can be answered all the same; only its copy for after a crash is missing.
+    if (!kept) this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'The disk would not save this request, so it may not survive a crash. Answer it while Ensemble is open, and check the free space.' })
     this.openAsks.set(item.requestId, { itemId: item.id, activity })
     this.setState({})
     this.host.onAttention(this, attention)

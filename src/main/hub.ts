@@ -5327,10 +5327,12 @@ ${task.brief}`.slice(0, 3000)
           // The app stopped it (a loop, or past its limits): the assigner gets what was seen of it, why, and how to go on.
           const halted = this.haltedTasks.get(`${chat.id}:${task.id}`)!
           this.haltedTasks.delete(`${chat.id}:${task.id}`)
+          // Stop pressed in the same instant: the report is kept on the task, and nobody is set going by it.
+          const personStopped = this.stoppedBy.get(`${chat.id}:${task.id}`) === 'you' || this.quiet.has(chat.id)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
           task.stopped = halted.limit ? 'limit' : 'loop'
           this.setTask(task, 'failed', this.stoppedFacts(session, task, halted))
-          this.reportBack(task)
+          if (!personStopped) this.reportBack(task)
         } else if (ev.status === 'interrupted') {
           const by = this.stoppedBy.get(`${chat.id}:${task.id}`)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)

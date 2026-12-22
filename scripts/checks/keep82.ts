@@ -236,6 +236,20 @@ async function requests(c: Ctx): Promise<void> {
     hub.guard.halt(chat.id)
   }
 
+  // The disk refuses the request's own copy (a file sits where its folder would be).
+  {
+    const chat = hub.createChat({ cwd: c.work })
+    if (hub.lead(chat)?.id !== main.id) await hub.setChatLead(chat.id, main.id)
+    fs.mkdirSync(path.join(dataDir, 'chats', chat.id), { recursive: true })
+    fs.writeFileSync(path.join(dataDir, 'chats', chat.id, 'asks'), 'not a folder')
+    hub.send({ chatId: chat.id, to: main.id, text: 'Put it live. Ask me before you deploy.' })
+    await c.until('the request', () => !!openAsk(chat, main), 15_000)
+    check('a request the disk would not save says it may not survive a crash', live.session(chat, main).items.filter((i) => i.kind === 'notice' && /may not survive a crash/.test(i.text)).length === 1)
+    hub.respondPermission(openAsk(chat, main)!.requestId, 'deny')
+    await c.until('the demo to finish', () => !live.session(chat, main).busy, 15_000)
+    check('and it is answered as usual', asksIn(live.session(chat, main).items)[0].status === 'denied')
+  }
+
   // A teammate on a task asks, and the app is closed the ordinary way with the request still open.
   {
     const mate = by('chatgpt')
@@ -404,6 +418,23 @@ async function limits(c: Ctx): Promise<void> {
     await c.until('Stop', over(x.task), 10_000)
     await c.pause(200)
     check('stopped by the person before a limit: cancelled, not a limit report, and nothing more is said to it', x.task().status === 'cancelled' && !x.task().stopped && /Stopped by the user/.test(x.task().result || '') && steered.length === before, x.task().result)
+  }
+
+  // Stop all pressed in the same instant as a limit stop: everything stops, the lead too.
+  {
+    hub.settings.taskLimits = { ...hub.settings.taskLimits, steps: 12 }
+    const x = await give(mate, 'Give every page a proper second-level heading. Carry on regardless.')
+    const host = hub as unknown as { onHalt(s: AgentSession, p: Pending, why: string, limit?: boolean): void }
+    const onHalt = host.onHalt
+    let pressed = false
+    host.onHalt = (s, p, why, limit) => {
+      onHalt.call(hub, s, p, why, limit)
+      if (!pressed && s === x.s) { pressed = true; void hub.stop(x.chat.id) }
+    }
+    await c.until('the limit and the Stop', () => pressed && over(x.task)(), 20_000)
+    await c.pause(300)
+    host.onHalt = onHalt
+    check('Stop all at the same moment as a limit stop does not wake the lead', reports(x.chat).length === 0 && !live.session(x.chat, lead).busy && x.task().stopped === 'limit', `${x.task().status} ${reports(x.chat).length}`)
   }
   await hub.dispose()
 
