@@ -79,17 +79,20 @@ const checks: Checks = async (c) => {
     check('colab: a chat that was not let into this notebook cannot use it', typeof bare === 'object' && !!bare.isError && g.log.calls.length === 2)
     const shy = await colabTools(b, 'chat-b', yes)[0].run({})
     check('colab: nor see what is open', typeof shy === 'object' && !!shy.isError && !/add_code_cell/.test(shy.text))
-    const which = await b.others('chat-b')
-    same('colab: the open notebook is another chat’s for it, and its own for the first', [which > 0, await b.others('chat-a'), b.join('chat-b', which + 1), b.join('chat-b', which)], [true, 0, false, true])
+    const which = (await b.at('chat-b'))!.round
+    same('colab: the open notebook is another chat’s for it, and its own for the first', [await b.at('chat-b'), (await b.at('chat-a'))?.seat, await b.join('chat-b', which + 1), await b.join('chat-b', which), (await b.at('chat-b'))?.seat], [{ round: which, owner: 'chat-a', seat: null }, 'owner', false, true, 'guest'])
     check('colab: once let in, it is told that the notebook is shared', !/Another chat/.test(said) && /Another chat/.test(String(await colabTools(b, 'chat-b', yes)[0].run({}))))
     // The page is closed in the browser.
     g.log.page = false
     const gone = await run.run({ tool: 'run_code_cell' })
     check('colab: once the page is closed, the next call says so', typeof gone === 'object' && !!gone.isError && /colab_open/.test(gone.text))
-    same('colab: a notebook whose page is gone is nobody’s', await b.others('chat-c'), 0)
+    same('colab: a notebook whose page is gone is nobody’s', await b.at('chat-c'), null)
+    // Let into that notebook, a chat never opens one of its own on the strength of it.
+    const guest = await colabTools(b, 'chat-b', async () => which)[0].run({})
+    check('colab: a yes to another chat’s notebook opens no new page once that one is closed', typeof guest === 'object' && !!guest.isError && /closed meanwhile/.test(guest.text) && g.log.opened === 1 && !(await b.join('chat-c', which)))
     await open.run({})
     same('colab: and opening again starts Google’s program afresh', [g.log.starts, g.log.closed, g.log.opened], [2, 1, 2])
-    same('colab: the new notebook is only of the chat that opened it', [b.has('chat-a'), b.has('chat-b'), (await b.others('chat-b')) > which], [true, false, true])
+    same('colab: the new notebook is only of the chat that opened it', [b.has('chat-a'), b.has('chat-b'), (await b.at('chat-b'))!.round > which], [true, false, true])
     await b.close()
     same('colab: closing leaves nothing running', [g.log.closed, await b.live()], [2, null])
   }
@@ -222,7 +225,7 @@ const checks: Checks = async (c) => {
       const cell = tools(f)[1].run({ tool: 'run_code_cell', input: {} })
       await until('the person is asked at Full access', () => asks(other).some((i) => i.status === 'pending'))
       const card = asks(other)[0] as { title: string; detail?: string; requestId: string }
-      check('colab: at Full access the person is asked, no model decides, and the card says whose notebook it is', judged === 0 && /notebook of another chat/.test(card.title) && /read, change and run everything/.test(card.detail || ''), JSON.stringify([judged, card.title]))
+      check('colab: at Full access the person is asked, no model decides, and the card says whose notebook it is', judged === 0 && card.title === `${team[0].name} wants to use the Colab notebook of “Harbor Audio training”` && /read, change and run everything/.test(card.detail || ''), JSON.stringify([judged, card.title]))
       hub.respondPermission(card.requestId, 'deny')
       const kept = await cell
       check('colab: after a no it has seen nothing of that notebook', typeof kept === 'object' && !!kept.isError && /did not allow/.test(kept.text) && g.log.calls.length === calls)
@@ -231,6 +234,34 @@ const checks: Checks = async (c) => {
       hub.respondPermission(asks(other).find((i) => i.status === 'pending')!.requestId, 'allow')
       const let_in = await again
       check('colab: after a yes it can use it', typeof let_in === 'object' && !let_in.isError && g.log.calls.length === calls + 1)
+      // Its tab is closed. The other chat was let into that notebook only: it is told so, and then asked the ordinary question.
+      const pending = (x: { id: string }) => asks(x).find((i) => i.status === 'pending')
+      const starts = g.log.starts
+      g.log.page = false
+      const lost = await tools(f)[0].run({})
+      same('colab: with its tab closed after a yes, the other chat’s notebook is gone, and no page opens for it', [typeof lost === 'object' && !!lost.isError && /closed meanwhile/.test(lost.text), g.log.starts, !!pending(other)], [true, starts, false])
+      const fresh = tools(f)[0].run({})
+      await until('it is asked the ordinary question', () => !!pending(other))
+      same('colab: a page of its own needs the ordinary question', [pending(other)!.title, g.log.starts], [`${team[0].name} wants to use Google Colab`, starts])
+      hub.respondPermission(pending(other)!.requestId, 'deny')
+      await fresh
+      // Closed while the question is waiting.
+      await tools(a)[0].run({})
+      const third = hub.createChat({ cwd: c.work, title: 'Third' })
+      hub.updateChat(third.id, { permission: 'auto' })
+      const t3 = session(third, team[0])
+      const waits = tools(t3)[0].run({})
+      await until('the third chat asks for the notebook', () => !!pending(third))
+      const had = g.log.starts
+      g.log.page = false
+      hub.respondPermission(pending(third)!.requestId, 'allow')
+      const told = await waits
+      same('colab: a yes to a notebook that was closed while the question waited opens nothing', [typeof told === 'object' && !!told.isError && /closed meanwhile/.test(told.text), g.log.starts, await store.colab.live()], [true, had, null])
+      const next = tools(t3)[0].run({})
+      await until('it asks again', () => !!pending(third))
+      same('colab: then it asks the ordinary question', pending(third)!.title, `${team[0].name} wants to use Google Colab`)
+      hub.respondPermission(pending(third)!.requestId, 'deny')
+      await next
       // The page goes. The first chat opens a new notebook; the yes of the other one was for the old.
       await store.colab.close()
       await tools(a)[0].run({})

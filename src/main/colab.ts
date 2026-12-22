@@ -25,6 +25,7 @@ export interface ColabPeer {
 export const OPEN_TOOL = 'open_colab_browser_connection'
 export const COLAB_TOOLS = ['colab_open', 'colab_run'] as const
 
+export const CLOSED = 'That notebook was closed meanwhile. Call colab_open again.'
 const MINUTE = 60_000
 const late = (e: unknown): boolean => /timed? ?out|-32001/i.test(String((e as Error)?.message || e))
 const clip = (s: string, max: number): string => (s.length > max ? s.slice(0, max) + ' …' : s)
@@ -45,6 +46,8 @@ export class ColabBridge {
   private round = 0
   /** The chats that may use the notebook that is connected now: the one that opened it, and any the person let in. */
   private users = new Set<string>()
+  /** The one that opened it. */
+  private owner = ''
 
   constructor(private connect: () => Promise<ColabPeer>, private wait = { page: 75_000, tools: 10_000, call: 10 * MINUTE }) {}
 
@@ -62,20 +65,32 @@ export class ColabBridge {
   has(chat: string): boolean {
     return this.users.has(chat)
   }
-  /** Which notebook is open, or opening, that only other chats may use; 0 when there is none. A yes to one is not a yes to the next. */
-  async others(chat: string): Promise<number> {
-    if (!this.opening && !(await this.live())) return 0
-    return this.users.size && !this.users.has(chat) ? this.round : 0
+  /** The notebook that is open, or opening: its number, whose it is, and what this chat is to it. Null when there is none. */
+  async at(chat: string): Promise<{ round: number; owner: string; seat: 'owner' | 'guest' | null } | null> {
+    if ((!this.opening && !(await this.live())) || !this.users.size) return null
+    return { round: this.round, owner: this.owner, seat: !this.users.has(chat) ? null : this.owner === chat ? 'owner' : 'guest' }
   }
-  /** The person let this chat into the notebook of another one. False when that notebook is no longer the open one. */
-  join(chat: string, round: number): boolean {
-    if (round !== this.round || !this.users.size) return false
+  /** The person let this chat into the notebook of another one. False when that very notebook is no longer there. */
+  async join(chat: string, round: number): Promise<boolean> {
+    if (!(await (this.opening?.catch(() => null) ?? this.live())) || round !== this.round || !this.users.size) return false
     this.users.add(chat)
     return true
   }
+  /** Takes a guest off a notebook that is gone. False when the chat was no guest. */
+  leave(chat: string): boolean {
+    return this.owner !== chat && this.users.delete(chat)
+  }
 
-  /** Opens a page for a chat unless one is connected. Agents that ask at the same moment wait for the same page. */
-  async open(chat: string): Promise<NotebookTool[]> {
+  /**
+   * Opens a page for a chat unless one is connected. Agents that ask at the same moment wait for the same page.
+   * `only`: the chat may use this one notebook, which another chat opened, and nothing else: no page is ever opened for it.
+   */
+  async open(chat: string, only?: number): Promise<NotebookTool[]> {
+    if (only !== undefined) {
+      const there = await (this.opening ?? this.live())
+      if (!there || only !== this.round || !this.users.has(chat)) throw new Error(CLOSED)
+      return there
+    }
     if (this.opening) return this.opening
     const was = await this.live()
     if (was) return was
@@ -88,6 +103,7 @@ export class ColabBridge {
     const closed = this.close()
     const round = this.round
     this.users.add(chat)
+    this.owner = chat
     await closed
     if (round !== this.round) throw new Error('Colab was switched off while it was starting.')
     const peer = await this.connect().catch(async (e) => {
@@ -133,6 +149,7 @@ export class ColabBridge {
   async close(): Promise<void> {
     this.round++
     this.users.clear()
+    this.owner = ''
     const peer = this.peer
     this.peer = undefined
     await peer?.close().catch(() => {})
@@ -148,8 +165,14 @@ export function shown(raw: unknown): ToolOutput {
   return { text: clip(text, 60_000) || (images.length ? 'Pictures from the notebook.' : 'Done. The notebook returned nothing.'), ...(images.length ? { images } : {}), ...(r.isError ? { isError: true } : {}) }
 }
 
-/** The two tools. `allow` asks the person, once in a chat and once for a notebook of another chat; what it answers is why not. */
-export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: AbortSignal) => Promise<string | null>): TeamTool[] {
+/**
+ * What the person allows a chat: words are why not, null is Colab itself with a page of its own, and a number is the one
+ * notebook of another chat that it was let into. That last yes never opens a page.
+ */
+export type Leave = string | number | null
+
+/** The two tools. `allow` asks the person, once in a chat and once for a notebook of another chat. */
+export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: AbortSignal) => Promise<Leave>): TeamTool[] {
   const list = (tools: NotebookTool[]): string => tools.map((t) => `- ${t.name}: ${clip((t.description || '').replace(/\s+/g, ' ').trim(), 500)}\n  input: ${clip(JSON.stringify(t.inputSchema || {}), 1800)}`).join('\n')
   return [
     {
@@ -157,14 +180,17 @@ export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: A
       description: 'Opens a Google Colab notebook in the user’s browser and connects the team to it, or goes on with the one that is connected. Colab is a computer at Google, with a GPU when the user’s Colab offers one: use it to train models, render, or run heavy or Linux-only scripts. Returns the notebook’s tools and their inputs, for colab_run. The first time on a computer it can take a minute or two to start. The agents of this chat share one notebook, so agree on who changes which cells.',
       schema: {},
       run: async (_args, signal) => {
-        const no = await allow(signal)
-        if (no) return { isError: true, text: no }
+        const may = await allow(signal)
+        if (typeof may === 'string') return { isError: true, text: may }
         try {
-          const tools = await bridge.open(chat)
+          let tools = await bridge.open(chat, may ?? undefined)
           // Another chat's page came first. Nothing of it is used or shown before the person has said yes to that.
-          const refused = bridge.has(chat) ? null : await allow(signal)
-          if (refused) return { isError: true, text: refused }
-          if (!bridge.has(chat)) return { isError: true, text: 'The notebook was closed meanwhile. Call colab_open again.' }
+          if (!bridge.has(chat)) {
+            const then = await allow(signal)
+            if (typeof then === 'string') return { isError: true, text: then }
+            if (then === null) return { isError: true, text: CLOSED }
+            tools = await bridge.open(chat, then)
+          }
           const others = bridge.count > 1 ? '\n- Another chat works in this notebook too. Add cells of your own and leave the others as they are.' : ''
           return `Connected to the Colab notebook. Use colab_run with one of these tools:\n${list(tools)}\n\n${ADVICE}${others}`
         } catch (e) {
@@ -180,8 +206,8 @@ export function colabTools(bridge: ColabBridge, chat: string, allow: (signal?: A
         input: z.record(z.string(), z.unknown()).optional().describe('Its input'),
       },
       run: async (args, signal) => {
-        const no = await allow(signal)
-        if (no) return { isError: true, text: no }
+        const may = await allow(signal)
+        if (typeof may === 'string') return { isError: true, text: may }
         const input = args.input && typeof args.input === 'object' && !Array.isArray(args.input) ? (args.input as Record<string, unknown>) : {}
         return bridge.run(chat, String(args.tool || ''), input, signal)
       },

@@ -89,7 +89,7 @@ import { readMark, signedInAs, StartupSeen } from './startup'
 import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService, teamServed } from '@shared/connectors'
-import { colabTools } from './colab'
+import { CLOSED, colabTools, type Leave } from './colab'
 import { SocialBroker } from './social'
 import type { ConnectorInput, ConnectorTest, ConnectorView, FoundConnector } from '@shared/connectors'
 import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
@@ -6955,21 +6955,26 @@ ${task.brief}`.slice(0, 3000)
   /**
    * Colab runs on the person's Google account and its compute: asked once in a chat, for all of its agents, at every
    * permission level. A notebook that another chat has open is a question of its own, once for that notebook, because
-   * whoever is let in can read and change all of it. Answers why not.
+   * whoever is let in can read and change all of it. A yes to that is for that notebook and never opens another.
    */
-  private async allowColab(session: AgentSession, signal?: AbortSignal): Promise<string | null> {
+  private async allowColab(session: AgentSession, signal?: AbortSignal): Promise<Leave> {
     if (!this.connectors.colabFor(this.accounts.baseId(session.account.id))) return 'Google Colab is no longer connected for this account. The user can check it in Connectors.'
     const chat = session.chat.id
     const { colab } = this.connectors
-    if (colab.has(chat)) return null
-    const others = await colab.others(chat)
+    const at = await colab.at(chat)
+    if (at?.seat) return at.seat === 'owner' ? null : at.round
+    if (!at && colab.leave(chat)) return CLOSED
+    const others = at?.round
+    // By its name, so that the person knows what they share. Not where people of other computers read along.
+    const owner = session.chat.shared ? '' : this.chats.get(at?.owner || '')?.title.trim() || ''
+    const whose = owner ? `the Colab notebook of “${owner.length > 60 ? `${owner.slice(0, 60)}…` : owner}”` : 'the Colab notebook of another chat'
     const key = others ? `${chat}/${others}` : chat
     const asked = this.colabOk.get(key)
     const ok = asked || session.askPermission({
       toolName: 'mcp__team__colab_open',
-      title: others ? `${session.account.name} wants to use the Colab notebook of another chat` : `${session.account.name} wants to use Google Colab`,
+      title: others ? `${session.account.name} wants to use ${whose}` : `${session.account.name} wants to use Google Colab`,
       detail: others
-        ? 'A notebook that another chat opened is still connected. The agents of this chat could then read, change and run everything in it, which uses your Colab compute. To keep them apart, choose Deny and close that notebook’s page first.'
+        ? 'That chat opened the notebook, and it is still connected. The agents of this chat could then read, change and run everything in it, which uses your Colab compute. To keep them apart, choose Deny and close that notebook’s page first.'
         : 'A notebook opens in your browser with your Google account. The agents of this chat can then write and run code there, which uses your Colab compute.',
       input: {},
       canRemember: false,
@@ -6980,9 +6985,10 @@ ${task.brief}`.slice(0, 3000)
     if (await ok.catch(() => false)) {
       // The question may have waited for hours.
       if (!this.connectors.colabFor(this.accounts.baseId(session.account.id)) || this.guard.unattended(session.chat)) return 'Google Colab is no longer available here. The user can check it in Connectors.'
-      if (!others || colab.join(chat, others)) return null
+      if (!others) return null
+      if (await colab.join(chat, others)) return others
       this.colabOk.delete(key)
-      return 'That notebook was closed meanwhile. Call colab_open again.'
+      return CLOSED
     }
     if (this.colabOk.get(key) === ok) this.colabOk.delete(key)
     return 'The user did not allow Google Colab. Go on without it, and do not ask again unless they bring it up.'
