@@ -66,7 +66,7 @@ export function DayPanel({ model: m, day, playing, selected, handle, onOpen, onD
       <div className="cp-head">
         <h2>
           {isNow ? 'Today' : longDate(dateOf(m, day))}
-          <span className="cp-sub tabular">{isNow ? `${m.notesBy[day].toLocaleString('en-US')} notes and ${m.linksBy[day].toLocaleString('en-US')} links` : `${capital(thereBy(m, day))} by then${m.goneBy[day] ? `, ${m.goneBy[day].toLocaleString('en-US')} deleted since` : ''}`}</span>
+          <span className="cp-sub tabular">{isNow ? `${m.notesBy[day].toLocaleString('en-US')} notes and ${m.linksBy[day].toLocaleString('en-US')} links` : `${capital(thereBy(m, day))} by then${m.goneBy[day] ? `, ${m.goneBy[day].toLocaleString('en-US')} ${m.time.away ? 'not here now' : 'deleted since'}` : ''}`}</span>
         </h2>
         <button className="cp-icon" disabled={before === undefined || playing} onClick={() => onDay(stepActive(m, day, -1))} aria-label="The day before on which something happened" title="Earlier"><ChevronLeft /></button>
         <button className="cp-icon" disabled={after === undefined || playing} onClick={() => onDay(stepActive(m, day, 1))} aria-label="The next day on which something happened" title="Later"><ChevronRight /></button>
@@ -74,6 +74,7 @@ export function DayPanel({ model: m, day, playing, selected, handle, onOpen, onD
       </div>
       <div className="cp-body">
         {!isNow && <p className="ct-drawn">Drawn from the notes and links that are still here.</p>}
+        {m.time.away && <p className="ct-drawn" data-warn>{m.time.away.toLocaleString('en-US')} {m.time.away === 1 ? 'note' : 'notes'} of this library cannot be found right now. A drive or a folder may be away. {m.time.away === 1 ? 'It still counts' : 'They still count'} on the days before.</p>}
         {m.time.hurt && day <= dayIndex(m, m.time.hurt) && <p className="ct-drawn" data-warn>Ensemble’s record of this library was damaged, noticed on {midDate(m.time.hurt)}. Changes, renames and deletions from before then may be missing.</p>}
         {selected && story.length > 0 && !playing && (
           <section className="ct-picked">

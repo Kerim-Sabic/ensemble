@@ -304,20 +304,64 @@ export default async function checks(c: Ctx): Promise<void> {
       look(10)
       fs.renameSync(path.join(dir, 'Before.md'), path.join(dir, 'After.md'))
       dated('After.md', '2026-12-08', 'Second version')
-      same('time: a note renamed and edited between two looks is counted once', look(12), ['08 at least 1 note', '09 at least 1 note', '10 at least 1 note', '11 1 note', '12 1 note'])
+      same('time: a note renamed and edited between two looks is counted once', look(12), ['08 at least 1 note', '09 at least 1 note', '10 at least 1 note', '11 at least 1 note', '12 1 note'])
       fs.rmSync(path.join(dir, 'After.md'))
       const away = look(13)
       dated('Back/After.md', '2026-12-08', 'Second version')
       const back = look(14)
       fs.rmSync(path.join(dir, 'Back', 'After.md'))
       const twice = look(15)
-      same('time: a note that went and came back is counted once', [away[3], back[3], twice[3], twice.at(-1)], ['11 1 note', '11 at least 1 note', '11 at least 1 note', '15 0 notes'])
+      same('time: a note that went and came back is counted once', [away[3], back[3], twice[3], twice.at(-1)], ['11 at least 1 note', '11 at least 1 note', '11 at least 1 note', '15 0 notes'])
       dated('New.md', '2026-12-15', 'Here')
       look(16)
       fs.rmSync(path.join(dir, 'New.md'))
       dated('Old import.md', '2026-12-09', 'From elsewhere')
       const mixed = look(17)
       same('time: when it is not certain that two are one, the count says "at least"', mixed.slice(-4), ['14 at least 2 notes', '15 at least 1 note', '16 at least 1 note', '17 1 note'])
+    }
+    // Two notes that share a date, one gone and one brought in at the same look: they may be one, or two.
+    {
+      const dir = path.join(base, 'Twins')
+      const text = (created: string, words: string): string => `---\ncreated: ${created}\n---\n${words}`
+      day = at(12, 10, 10)
+      put('Otter.md', text('2026-12-08', 'About otters'), day, dir)
+      const tl = new Library(dir, { now: () => day })
+      const tb = new TimeBook(tl, path.join(base, 'state7'), () => day)
+      const look = (d: number): { t: CortexTime; said: string[] } => {
+        day = at(12, d, 10)
+        tl.refresh(true)
+        const t = timeOf(tl, { book: tb.look(), saves: null, now: day, chats: 'read' })
+        const m = timeModel(t, [])
+        return { t, said: Array.from({ length: m.days }, (_, i) => `${dateOf(m, i + 1).slice(8)} ${thereBy(m, i + 1)}`) }
+      }
+      look(10)
+      fs.rmSync(path.join(dir, 'Otter.md'))
+      put('Falcon.md', text('2026-12-08', 'About falcons'), at(12, 12), dir)
+      same('time: two notes that only share a date are counted with "at least"', look(12).said, ['08 at least 1 note', '09 at least 1 note', '10 at least 1 note', '11 at least 1 note', '12 1 note'])
+      // With the clock set back to before a deletion, the note was there on the days up to now.
+      fs.rmSync(path.join(dir, 'Falcon.md'))
+      look(14)
+      same('time: a deletion later than the clock does not empty the days before', look(11).said.slice(0, 3), ['08 at least 1 note', '09 at least 1 note', '10 at least 1 note'])
+      // A folder that is away for a while: the days before keep their count, and it is said.
+      const far = path.join(base, 'Away')
+      day = at(12, 10, 10)
+      for (let i = 0; i < 24; i++) put(`${i < 20 ? 'Drive' : 'Here'}/N${i}.md`, text('2026-12-08', `Note ${i}`), day, far)
+      const al = new Library(far, { now: () => day })
+      const ab = new TimeBook(al, path.join(base, 'state8'), () => day)
+      const count = (d: number): unknown[] => {
+        day = at(12, d, 10)
+        al.refresh(true)
+        const t = timeOf(al, { book: ab.look(), saves: null, now: day, chats: 'read' })
+        const m = timeModel(t, [])
+        return [thereBy(m, m.days - 1), thereBy(m, m.days), t.away ?? 0, t.events.filter((e) => e.kind === 'gone').length]
+      }
+      count(10)
+      const whole = [count(12)]
+      fs.renameSync(path.join(far, 'Drive'), path.join(base, 'Unplugged'))
+      whole.push(count(13))
+      fs.renameSync(path.join(base, 'Unplugged'), path.join(far, 'Drive'))
+      whole.push(count(14))
+      same('time: with a folder away the days before keep their count, and that it is away is said', whole, [['24 notes', '24 notes', 0, 0], ['at least 24 notes', '4 notes', 20, 0], ['24 notes', '24 notes', 0, 0]])
     }
     day = at(12, 14, 12)
     // A damaged record: nothing breaks, what can be read is kept, and it is said.
@@ -343,6 +387,18 @@ export default async function checks(c: Ctx): Promise<void> {
     fs.writeFileSync(bookFile, newer)
     const held = new TimeBook(kl, path.join(base, 'state4'), () => day).look()
     check('time: the record of a newer Ensemble is not written over', held === null && fs.readFileSync(bookFile, 'utf8') === newer)
+    // An answer is never kept past midnight, or past a clock that was set back.
+    {
+      const real = Date.now
+      const api = timeApi({}, () => lib)
+      try {
+        const ask = async (t: number): Promise<string | undefined> => ((Date.now = () => t), (await api.cortexTime())?.today)
+        const start = real()
+        same('time: an answer is not kept past midnight or a clock that was set back', [await ask(start), await ask(start + DAY), await ask(start - DAY)], [start, start + DAY, start - DAY].map(dayOf))
+      } finally {
+        Date.now = real
+      }
+    }
     // The answer after sharing changed has no name in it, however soon it is asked for.
     let open = true
     let stamp: (() => string) | undefined = () => String(open)

@@ -109,7 +109,7 @@ export function timeModel(time: CortexTime, edges: { source: string; target: str
   const median = usual[Math.floor(usual.length / 2)] ?? 0
   // Before the record began, and before it was damaged, a note could go without a trace; and one that went may be one that came.
   const known = [time.since, time.hurt, time.mixed].filter((d): d is string => !!d).map((d) => dayNumber(d) - from + 1)
-  return { time, days, per, notesBy, linksBy, goneBy, unsureTo: known.length && !undated ? Math.max(...known) : days, active, busiest: top.filter((d) => per[d].fresh >= 2 * median).slice(0, 3), undated, births, links, notesOn, eventsOn }
+  return { time, days, per, notesBy, linksBy, goneBy, unsureTo: known.length && !undated && !time.away ? Math.max(...known) : days, active, busiest: top.filter((d) => per[d].fresh >= 2 * median).slice(0, 3), undated, births, links, notesOn, eventsOn }
 }
 
 export const dateOf = (m: Pick<TimeModel, 'time'>, d: number): string => dayAt(dayNumber(m.time.first) + d - 1)

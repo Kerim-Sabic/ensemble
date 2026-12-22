@@ -293,7 +293,7 @@ export const Timeline = memo(function Timeline({ model: m, day, playing, handle,
   }
   const notes = at === null ? m.time.notes.length : m.notesBy[at]
   const said = at === null ? null : dayWords(m.per[at])
-  const words = at === null || at === days ? `${notes.toLocaleString('en-US')} ${notes === 1 ? 'note' : 'notes'} · ${m.linksBy[days].toLocaleString('en-US')} links` : capital(thereBy(m, at))
+  const words = (at === null || at === days) && m.time.away ? `${notes.toLocaleString('en-US')} here, ${m.time.away.toLocaleString('en-US')} missing` : at === null || at === days ? `${notes.toLocaleString('en-US')} ${notes === 1 ? 'note' : 'notes'} · ${m.linksBy[days].toLocaleString('en-US')} links` : capital(thereBy(m, at))
   if (oneDay) {
     return (
       <div className="ct-dock">

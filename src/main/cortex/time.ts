@@ -94,6 +94,8 @@ export function readBook(file: string, now: number): { book: Book | null; hurt?:
   const whole: Book = { v: 1, since: b.since, at: moment(b.at) ? b.at : now, notes, names, events, ...(moment(b.missing) ? { missing: b.missing } : {}), ...(moment(b.hurt) ? { hurt: b.hurt } : {}), ...(moment(b.cut) ? { cut: b.cut } : {}) }
   return { book: lost ? { ...whole, hurt: now } : whole, hurt: lost || undefined }
 }
+/** The first day a note of the record is known from. */
+const firstDay = (n: Book['notes'][string]): string => n[4] ?? dayOf(n[3] ?? n[0])
 const writeWhole = (file: string, value: unknown): void => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
@@ -212,7 +214,6 @@ export class TimeBook {
     }
     // One renamed and edited between two looks is gone here and new there. Nobody can tell, so with each note that is gone
     // the day of one that came is kept: the two are then counted as one (timeOf).
-    const firstDay = (n: Book['notes'][string]): string => n[4] ?? dayOf(n[3] ?? n[0])
     const moved = new Set(movedTo.values())
     const came = fresh.filter((n) => !moved.has(n.rel)).map((n) => firstDay(notes[n.rel])).filter((d) => d < dayOf(now)).sort()
     const went = [...left].map((p) => ({ p, day: firstDay(had.notes[p]), other: undefined as string | undefined })).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
@@ -528,12 +529,14 @@ export function timeOf(lib: Library, k: Known): CortexTime {
   let mixed = ''
   {
     const dayNow = new Map(out.map((n) => [n.path, n.day]))
-    // The record is in the order of the looks, which file times and a clock that was changed are not.
+    // The record is in the order of the looks, which file times and a clock that was changed are not. A note whose end is
+    // dated later than this clock says was there on all the days before.
+    const every = book?.events ?? []
     type Arrival = { nr: number; day: string; used?: true }
     const ended = new Map<string, { nr: number; day?: string }[]>()
-    marks.forEach(([, mark, p, x], nr) => mark === 'g' && (ended.get(p) ?? ended.set(p, []).get(p)!).push({ nr, day: x }))
+    every.forEach(([, mark, p, x], nr) => mark === 'g' && (ended.get(p) ?? ended.set(p, []).get(p)!).push({ nr, day: x }))
     const [byPath, byDay] = [new Map<string, Arrival[]>(), new Map<string, Arrival[]>()]
-    for (const [nr, [at, mark, p]] of marks.entries()) {
+    for (const [nr, [at, mark, p]] of every.entries()) {
       if (mark !== 'a' && mark !== 'o') continue
       const day = (ended.get(lastName(p, at)) ?? []).find((e) => e.nr > nr)?.day ?? dayNow.get(nameNow(p, at) ?? '')
       if (!day) continue
@@ -541,17 +544,28 @@ export function timeOf(lib: Library, k: Known): CortexTime {
       ;(byPath.get(p) ?? byPath.set(p, []).get(p)!).push(a)
       ;(byDay.get(day) ?? byDay.set(day, []).get(day)!).push(a)
     }
-    for (const [nr, [at, mark, p, x, y]] of marks.entries()) {
+    for (const [nr, [at, mark, p, x, y]] of every.entries()) {
       if (mark !== 'g' || !x || x < EARLIEST) continue
-      const until = dayOf(at)
+      const until = dayOf(Math.min(at, now))
       const later = (a: Arrival): boolean => !a.used && a.nr > nr && a.day < until
       const again = y ? undefined : byPath.get(p)?.find(later) ?? byDay.get(x)?.find(later)
       if (again) again.used = true
       const other = y ?? again?.day
       const to = other && other < until ? other : until
       if (x < to) past.push({ from: x, to })
-      if (other && !(y && y === x) && until > mixed) mixed = until
+      // Also when both give the same day: a note that went and another that came may simply share it.
+      if (other && until > mixed) mixed = until
     }
+  }
+  // Notes the record holds that are neither here nor known to be deleted: a drive or a folder that is away, most likely.
+  // The days before count them all the same.
+  const here = new Set(notes.map((n) => n.rel))
+  let away = 0
+  for (const [p, n] of Object.entries(book?.notes ?? {})) {
+    if (here.has(p)) continue
+    away++
+    const day = firstDay(n)
+    if (day >= EARLIEST && day < dayOf(now)) past.push({ from: day, to: dayOf(now) })
   }
   // Changes to notes that are gone, once a day each.
   const told = new Set<string>()
@@ -587,6 +601,7 @@ export function timeOf(lib: Library, k: Known): CortexTime {
     bulk,
     past,
     ...(mixed ? { mixed } : {}),
+    ...(away ? { away } : {}),
     ...(book?.hurt ? { hurt: dayOf(Math.min(book.hurt, now)) } : {}),
     ...(book?.cut ? { cut: dayOf(Math.min(book.cut, now)) } : {}),
     ...(later ? { later } : {}),
@@ -617,7 +632,7 @@ export function keepTime(lib: Library, dir: string): void {
 
 export function timeApi(ctx: { chatsDir?: string; time?: TimeHost }, lib: () => Library | null) {
   // The last answer, for a few seconds: going from note to note asks for the same days again and again.
-  let last: { lib: Library; book: Book | null; saves: Saves | null; stamp: string; until: number; time: CortexTime } | null = null
+  let last: { lib: Library; book: Book | null; saves: Saves | null; stamp: string; now: number; until: number; time: CortexTime } | null = null
   return {
     /**
      * When everything in the library was written, changed and linked. At once with what is known; `chats: true` looks
@@ -632,11 +647,12 @@ export function timeApi(ctx: { chatsDir?: string; time?: TimeHost }, lib: () => 
       const book = own?.book.look() ?? null
       const now = Date.now()
       const stamp = ctx.time ? ctx.time.stamp?.() : ''
-      // By a clock nobody can set back.
-      if (!last || stamp === undefined || last.stamp !== stamp || last.lib !== l || last.book !== book || last.saves !== saves || performance.now() > last.until) {
-        last = { lib: l, book, saves, stamp: stamp ?? '', until: 0, time: timeOf(l, { book, saves, host: ctx.time, now, chats: 'read' }) }
+      // For a few seconds by a clock nobody can set back, and never past midnight or a clock that was.
+      if (!last || stamp === undefined || now < last.now || dayOf(now) !== last.time.today || last.stamp !== stamp || last.lib !== l || last.book !== book || last.saves !== saves || performance.now() > last.until) {
+        last = { lib: l, book, saves, stamp: stamp ?? '', now, until: 0, time: timeOf(l, { book, saves, host: ctx.time, now, chats: 'read' }) }
         last.until = performance.now() + 4000
       }
+      last.now = now
       const t: CortexTime = { ...last.time, chats: opts?.chats ? 'read' : 'not yet' }
       if (opts?.note === undefined) return t
       const rel = l.resolve(String(opts.note))

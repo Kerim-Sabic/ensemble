@@ -86,6 +86,8 @@ export interface CortexTime {
   past: { from: string; to: string }[]
   /** On this day at the latest a note went that may be one that came: they are counted as one, so there may have been more. */
   mixed?: string
+  /** So many notes are not to be found right now without being known as deleted: a drive or a folder may be away. They count on the days before. */
+  away?: number
   /** The record was damaged, noticed on this day: what it knew from before may be missing. */
   hurt?: string
   /** The record is full: of the days up to this one it no longer has every change. */

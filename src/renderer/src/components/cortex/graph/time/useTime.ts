@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CortexGraphEdge } from '@shared/cortex-types'
-import { nameless, type CortexTime } from '@shared/cortex-time'
+import { dayOf, nameless, type CortexTime } from '@shared/cortex-time'
+import { flushSync } from 'react-dom'
+import { api } from '@/lib/util'
 import { useStore } from '@/store'
 import { G } from '../graphApi'
 import { dateOf, dayIndex, timeModel, type TimeModel } from './model'
@@ -23,23 +25,42 @@ const wasShown = (): boolean => {
 }
 
 type Chats = ReturnType<typeof useStore.getState>['chats']
+const markOf = (c: Chats[number] | undefined): string => (!c ? '' : c.shared ? 's' : c.everShared === undefined ? 'u' : c.everShared ? 'e' : '')
 let seenChats: Chats | null = null
 let seenKey = ''
 const sharingOf = (chats: Chats): string => {
   if (chats !== seenChats) {
     seenChats = chats
-    seenKey = chats.map((c) => `${c.id}${c.shared ? 's' : c.everShared === undefined ? 'u' : c.everShared ? 'e' : ''}`).join()
+    seenKey = chats.map((c) => c.id + markOf(c)).join()
   }
   return seenKey
 }
 /** Different whenever it changed who a chat is shared with, or a chat came or went. What was read before that is not shown with its names any more. */
-export const useSharing = (): string => useStore((s) => sharingOf(s.chats))
+export function useSharing(): string {
+  const known = useStore((s) => sharingOf(s.chats))
+  // The store takes news in with the next frame. That a chat is shared now cannot wait for it: its name goes at once.
+  const [news, setNews] = useState('')
+  useEffect(() => api.onEvent((ev) => {
+    if (ev.type !== 'chat') return
+    const mark = markOf(ev.chat)
+    if (mark && mark !== markOf(useStore.getState().chats.find((c) => c.id === ev.chat.id))) flushSync(() => setNews(`${ev.chat.id}${mark}${Date.now()}`))
+  }), [])
+  return news ? `${known}|${news}` : known
+}
 
 /** The library's days: at once from what the notes say, and again when the chats have been looked through. */
 export function useTime(edges: CortexGraphEdge[], ready: boolean) {
   const sharing = useSharing()
   const [got, setGot] = useState<{ time: CortexTime | null; sharing: string } | undefined>(undefined)
   const time = useMemo(() => (got?.time && got.sharing !== sharing ? nameless(got.time) : got?.time), [got, sharing])
+  // At midnight, or when the computer's clock was changed, today is another day.
+  const [today, setToday] = useState(() => dayOf(Date.now()))
+  useEffect(() => {
+    const look = (): void => setToday(dayOf(Date.now()))
+    const every = setInterval(look, 20_000)
+    window.addEventListener('focus', look)
+    return () => (clearInterval(every), window.removeEventListener('focus', look))
+  }, [])
   const [day, setDay] = useState<string | null>(null)
   const [playing, setPlaying] = useState(false)
   const [shown, setShownState] = useState(wasShown)
@@ -60,7 +81,7 @@ export function useTime(edges: CortexGraphEdge[], ready: boolean) {
     return () => {
       live = false
     }
-  }, [ready, shown, sharing])
+  }, [ready, shown, sharing, today])
 
   const model = useMemo<TimeModel | null>(() => (time ? timeModel(time, edges) : null), [time, edges])
   const setShown = useCallback((on: boolean) => {
