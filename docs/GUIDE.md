@@ -447,6 +447,19 @@ Use **Trace links** to reveal the sources, the steps that cite them and the conn
 
 **Preview as note** shows the exact Markdown and destination. **Create note** makes a separate copy of the current checked method, including links to up to 20 notes with a common source. If another note already uses the name, it stays untouched. Later edits to the skill leave your copy alone. Viewing the map itself runs locally and does not fetch the sources.
 
+### Go back in time in Cortex
+
+Open **Cortex → Graph**. The timeline runs along the bottom.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/time-travel-dark.png" />
+  <img src="screenshots/time-travel.png" alt="The Cortex graph in the demo as it was on 24 July, with the timeline below and a list of the 25 notes that were new that day on the right" width="100%" />
+</picture>
+
+Drag the marker to a day, or press play to watch the graph grow. The panel lists what was new, changed, linked, moved and deleted that day, and the chat or study it came from. Select a note to see its own story. **Today** brings you back. With the keyboard, the arrow keys move by a day and Shift with an arrow jumps to the next day something happened.
+
+**How sure are these days?** at the bottom of the panel says where the dates come from. Ensemble notices renames, deletions and new links itself only from this version on. Earlier days are drawn from the notes and links that are still here, so a total may say "at least". Names from shared chats stay hidden.
+
 ### Studying a YouTube channel
 
 Type `/learn https://www.youtube.com/@HANDLE` with the actual channel link. For a one-off report, use **Analyze this YouTube channel** followed by the link. Give the team a dated export if exact dates or counts are unavailable. Add authorized clips for close review. Native video review requires separate approval for the selected attachments.

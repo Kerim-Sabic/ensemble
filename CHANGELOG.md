@@ -2,6 +2,12 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.3.0 (2026-12-22)
+
+- **Travel through time in your notes.** The Cortex graph has a timeline. Drag it to any day to see the notes and links you had then, or press play and watch the graph grow. Each day lists what was new, changed, linked, moved and deleted.
+- **See where a note came from.** Pick a note to see the day it was written and the chat, study or person behind it. Names from shared chats stay hidden.
+- **Dates are never made up.** Ensemble says how it knows each day: it saw the change, the note says so, or the file was there by then. When it can't be sure of a total, it says "at least". Links are remembered from this version on, so earlier days are drawn from the notes and links that are still here.
+
 ## 8.2.0 (2026-12-22)
 
 - **A question survives a crash.** When an agent asks for your OK, the request is saved before you see it. If Ensemble closes before you answer, the request is still there when you return, marked as closed, with one button to continue the work. Nothing is approved for you.
