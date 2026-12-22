@@ -44,6 +44,7 @@ import {
   type SetupStatus,
   type VaultNote,
   type WorktreeReview, type ResumedClips, type MovedMessage, baseOf } from '@shared/types'
+import { incompleteReport, saysDone } from '@shared/outcome'
 import { goalOf, loopsOf, movedNote, movedWork, plainFiles, stillOnIt } from '@shared/move'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
 import { clipIdentity } from './providers/video-timeline'
@@ -379,17 +380,7 @@ export function boundedReport(text: string, limit: number): string {
   return text.slice(0, limit - gap.length - tail) + gap + text.slice(-tail)
 }
 
-// Only an explicit first-line outcome controls scheduling. Older agents send free text. Bold, a heading or
-// words after it ("Outcome: partial. 4 pages left") do not make unfinished work done.
-const outcomeLine = (text: string): string => (text.trim().split(/\r?\n/, 1)[0] || '').replace(/[*_`]/g, '').replace(/^[\s>#-]+/, '')
-export function incompleteReport(text: string): boolean {
-  const first = outcomeLine(text)
-  return !text.trim() || /^outcome\s*[:\u2013\u2014-]\s*(?:partial(?:ly)?|blocked|incomplete|unfinished|not (?:done|finished|complete))\b/i.test(first)
-}
-/** Told to stop and report because its task was past a limit: only a report that says it is done counts as done. */
-export function saysDone(text: string): boolean {
-  return /^outcome\s*[:\u2013\u2014-]\s*(?:done|complete[d]?|finished)\b/i.test(outcomeLine(text))
-}
+export { incompleteReport, saysDone }
 
 /** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
 const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
@@ -3075,6 +3066,7 @@ export class Hub implements SessionHost {
     let how: MovedMessage['how'] = 'over'
     let tasks = 0
     let ran = false
+    let called: string[] = []
     if (this.dequeue(chatId, accountId, itemId)) how = 'unread'
     else if (row.steered) how = 'joined'
     else {
@@ -3090,6 +3082,7 @@ export class Hub implements SessionHost {
       const loops = loopsOf(chat, row.ts)
       if (busy.length || open.length || goal || loops.length) how = 'stopped'
       tasks = open.length
+      called = open
       for (const id of busy) await this.stop(chatId, id)
       for (const id of open) await this.cancelTask(chatId, id, false)
       if (goal && chat.goal?.id === goal.id && chat.goal.status !== 'met') await this.setGoal(chatId, null)
@@ -3098,7 +3091,7 @@ export class Hub implements SessionHost {
     const files = row.attachments || []
     const missing = files.filter((a) => !exists(a.path)).map((a) => a.name)
     session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: movedNote(how, tasks, missing), ...(ran ? { ran } : {}) } })
-    if (ran) this.tracer.moved(chatId, accountId, row.ts)
+    if (ran) this.tracer.moved(chatId, accountId, [itemId], called)
     // Taken out of the line it left the window's list; it comes back there as the note.
     const noted = find()
     if (how === 'unread' && noted) this.emit({ type: 'item', chatId, accountId, item: noted })

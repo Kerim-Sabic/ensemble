@@ -29,8 +29,6 @@ const SAVE_MS = 60_000
 const READ_BYTES = 6 * 1024 * 1024
 /** An offer nobody answered is still worth making after a restart for this long. */
 const OFFER_FOR = 12 * HOUR
-/** The most chats one page holds; the most recent ones win. */
-const MAX_STORIES = 40
 
 export interface AwayHost {
   /** Where presence is kept. */
@@ -162,7 +160,6 @@ export class Away {
       .map((chat, k) => ({ chat, at: Math.max(wrote[k], chat.recovery?.at || 0) }))
       .filter(({ chat, at }) => at >= from || this.host.atWork(chat.id).busy.length > 0 || this.host.tasks(chat.id).some((t) => (t.finishedAt || 0) >= from))
       .sort((a, b) => b.at - a.at)
-      .slice(0, MAX_STORIES)
     for (const { chat } of touched) {
       // One chat at a time, so a long night does not hold up the rest of the app while it is read.
       const { recs, partial } = await this.host.read(chat.id, from, READ_BYTES)

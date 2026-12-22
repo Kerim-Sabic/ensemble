@@ -5,7 +5,7 @@ import type { Ctx } from './ctx'
 import type { Attachment, Chat, Item, Task } from '../../src/shared/types'
 import type { TraceRecord } from '../../src/shared/trace'
 import {
-  AWAY, awayFor, checksOf, countsOf, covered, darkness, freshPresence, headline, hourMarks, look, opening, orderStories, readPresence, runsOf, skyStops, storyOf, trailsOf, workersOf, partWords, worthOffering,
+  AWAY, awayFor, checksOf, countsOf, covered, endOf, darkness, freshPresence, headline, hourMarks, look, opening, orderStories, readPresence, runsOf, skyStops, storyOf, trailsOf, workersOf, partWords, worthOffering,
   type AwayInput, type AwayStory, type Look, type Presence,
 } from '../../src/shared/away'
 import { Away, waitsForPerson, type AwayHost } from '../../src/main/away'
@@ -111,7 +111,7 @@ function digest(c: Ctx): void {
   c.same('away85: nothing in that time, no entry', storyOf(input([end('lead', T0 - H, 'done', said)])), null)
   c.same('away85: what was done before the person left is not told as news', storyOf(input([], { tasks: [task('t1', 'done', T0 - MIN)] })), null)
   const later = storyOf(input([end('lead', T0 + H, 'error', { error: 'x', ms: MIN }), start('lead', T0 + 8 * H + 10 * MIN), end('lead', T0 + 8 * H + 20 * MIN, 'done', said)], { now: T0 + 9 * H })) as AwayStory
-  c.same('away85: a failure put right since the person came back is no longer a failure', [later.state, later.later], ['done', true])
+  c.same('away85: a failure put right since the person came back is told as what the night ended with, and that there is more by now', [later.state, later.later, later.words], ['failed', true, undefined])
   const cut = storyOf(input([start('lead', T0 + MIN), wrote('lead', T0 + 9 * MIN, 'a.ts')], { chat: { id: 'k', title: 't', cwd: 'C:/w', recovery: { at: T0 + 10 * MIN, tasks: [], agents: ['lead'] } } as unknown as Chat })) as AwayStory
   c.same('away85: work cut by closing the app is stopped, and its line ends where the record does', [cut.state, cut.why, cut.runs[0].end, cut.runs[0].to], ['stopped', 'Ensemble was closed while this was being worked on.', 'cut', T0 + 9 * MIN])
   const goal = (status: string, note?: string): AwayStory => storyOf(input([start('lead', T0 + MIN), end('lead', T0 + 30 * MIN, 'done', said)], { chat: { id: 'k', title: 't', cwd: 'C:/w', goal: { id: 'g', text: 'It passes', status, endedAt: T0 + 31 * MIN, note } } as unknown as Chat })) as AwayStory
@@ -164,9 +164,72 @@ function limits(c: Ctx): void {
   const parked = storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined, parkedUntil: at(9) }), task('t2', 'done', at(1))] })) as AwayStory
   c.same('away85: work that waits for allowance is not finished: it is still going, and says when it goes on', [parked.state, parked.resumesAt], ['running', at(9)])
   c.same('away85: after a crash the cut work is stopped, whatever its parts say', (storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined })], chat: { id: 'k', title: 't', cwd: 'C:/w', recovery: { at: at(1), tasks: ['t1'], agents: ['mate'] } } as unknown as Chat })) as AwayStory).state, 'stopped')
-  const moved = (more: TraceRecord[] = [], tasks: Task[] = []): AwayStory | null => storyOf(input([start('lead', at(1)), start('mate', at(1) + MIN), end('mate', at(1) + 3 * MIN, 'interrupted'), end('lead', at(1) + 3 * MIN, 'interrupted'), { t: 'moved', ts: at(1) + 3 * MIN + 50, agent: 'lead', from: at(1) - 100 }, ...more], { tasks }))
+  const moved = (more: TraceRecord[] = [], tasks: Task[] = [], cause = ['u1']): AwayStory | null => storyOf(input([{ ...start('lead', at(1)), cause } as TraceRecord, { ...start('mate', at(1) + MIN), task: 't1' } as TraceRecord, end('mate', at(1) + 3 * MIN, 'interrupted'), end('lead', at(1) + 3 * MIN, 'interrupted'), { t: 'moved', ts: at(1) + 3 * MIN + 50, agent: 'lead', of: ['u1'], tasks: ['t1'] }, ...more], { tasks }))
   c.same('away85: a message moved to another chat leaves no unfinished work on the page', moved([], [task('t1', 'cancelled', at(1) + 3 * MIN, { createdAt: at(1) + MIN })]), null)
   c.same('away85: and what the chat did besides is still told', [moved([start('lead', at(3)), end('lead', at(3) + MIN, 'done', split)])?.state, moved([], [task('t0', 'done', at(2), { createdAt: T0 - H })])?.tasks.map((t) => t.id)], ['done', ['t0']])
+  c.same('away85: a part called off in the same minute for its own reasons, and a reply that was also for another message, stay on the page', [moved([], [task('t8', 'cancelled', at(1) + 3 * MIN)])?.tasks.map((t) => t.id), moved([], [], ['u1', 'u2'])?.state], [['t8'], 'stopped'])
+}
+
+/** Nothing false (8.5, after the independent checks): the page tells how things stood when the person came back, and counts every chat once. */
+function truth(c: Ctx): void {
+  const BACK = T0 + 8 * H
+  const after = [
+    start('lead', BACK + MIN), made('lead', BACK + 2 * MIN, 'after.png'), wrote('lead', BACK + 2 * MIN, 'src/after.ts'), run('lead', BACK + 3 * MIN, 'Tests', true, '12 passed'),
+    end('lead', BACK + 5 * MIN, 'done', { said: 'Everything is finished now.' }),
+  ]
+  const cutShort = [start('lead', T0 + MIN), end('lead', T0 + 10 * MIN, 'interrupted')]
+  const s = storyOf(input([...cutShort, ...after], { now: BACK + H })) as AwayStory
+  c.same('away85 truth: work interrupted while the person was gone stays unfinished, whatever was done after they came back', [s.state, s.at, s.why, s.later], ['stopped', T0 + 10 * MIN, 'It was stopped before it finished.', true])
+  c.same('away85 truth: and nothing made, said, changed or checked after they came back is told as the night’s', [s.words, s.madeCount, s.fileCount, s.checks, s.runs.length, s.worked], [undefined, 0, 0, undefined, 1, 9 * MIN])
+  c.same('away85 truth: what only happened after they came back is no story of the night', storyOf(input(after, { now: BACK + H })), null)
+  const still = storyOf(input([start('lead', BACK - 10 * MIN), ...after.slice(1)], { now: BACK + H })) as AwayStory
+  c.same('away85 truth: work under way when they came back is told as that, though it has ended since', [still.state, still.runs.map((r) => [r.end, r.to]), still.madeCount, still.later], ['running', [['running', BACK]], 0, true])
+  c.same('away85 truth: with no word in the record yet, somebody at work all along is still at work', storyOf(input([], { busy: new Set(['lead']) }))?.state, 'running')
+  const goalMet = { id: 'k', title: 't', cwd: 'C:/w', goal: { id: 'g', text: 'It passes', status: 'met', createdAt: T0, endedAt: BACK + 6 * MIN } } as unknown as Chat
+  c.same('away85 truth: a goal met after they came back was not met while they were gone', ((x) => [x.state, x.goal])(storyOf(input([start('lead', T0), end('lead', T0 + H), ...after], { chat: goalMet, now: BACK + H })) as AwayStory), ['running', undefined])
+
+  const answered = [start('lead', T0), start('mate', T0 + MIN), end('mate', T0 + 20 * MIN, 'interrupted'), end('lead', T0 + 30 * MIN, 'done', { said: 'The plan is written.' })]
+  const cutPart = storyOf(input(answered, { tasks: [task('t1', 'interrupted', T0 + 20 * MIN)] })) as AwayStory
+  c.same('away85 truth: a part that was interrupted leaves the chat finished in part, whatever the lead replied after it', [cutPart.state, cutPart.short, headline(countsOf([cutPart], new Set()))], ['done', ['t1'], 'One chat finished in part.'])
+  const since = task('t1', 'done', BACK + 10 * MIN, { startedAt: BACK + 2 * MIN })
+  const told = { t: 'task', ts: T0 + 20 * MIN, id: 't1', from: 'lead', to: 'mate', title: 'Part t1', status: 'interrupted' } as TraceRecord
+  c.same('away85 truth: finishing that part after they came back does not change what the night left open', (storyOf(input([...answered, told].sort((a, b) => a.ts - b.ts), { tasks: [since], now: BACK + H })) as AwayStory).short, ['t1'])
+  const some = storyOf(input(answered, { tasks: [task('t1', 'done', T0 + 20 * MIN, { result: 'Outcome: partial\nThree pages are left.' })] })) as AwayStory
+  c.same('away85 truth: a part whose own report says that something is left is not done', [some.short, some.tasks.map((t) => [t.state, partWords(t)])], [['t1'], [['stopped', 'finished only in part']]])
+  const open = (recs: TraceRecord[]): (string | undefined)[] => ((x) => [x?.state, x?.why])(storyOf(input(recs)))
+  c.same('away85 truth: work that breaks off in the record is said to, after a finished reply and on its own', [open([start('lead', T0), end('lead', T0 + H, 'done', { said: 'Done.' }), start('lead', T0 + 2 * H), wrote('lead', T0 + 2 * H + MIN, 'a.ts')]), open([start('lead', T0 + MIN), wrote('lead', T0 + 2 * MIN, 'a.ts')])], [['stopped', 'It was cut off before it finished.'], ['stopped', 'It was cut off before it finished.']])
+  c.same('away85 truth: a line that trails in after a reply is no work cut off', open([start('lead', T0), end('lead', T0 + H, 'done', { said: 'Done.' }), made('lead', T0 + H + 40, 'a.png')]), ['done', undefined])
+
+  // Eight chats: four finished, of which one also needs the person, one in part, three stopped or failed.
+  const eight = (['done', 'done', 'done', 'done', 'part', 'failed', 'stopped', 'stopped'] as const).map((x, n) => ({ chatId: `c${n}`, state: x === 'part' ? ('done' as const) : x, short: x === 'part' }))
+  const n = countsOf(eight, new Set(['c0']))
+  c.same('away85 truth: a chat that needs the person is counted there and nowhere else', [n, headline(n), n.done + (n.part || 0) + n.running + n.broke + n.waiting], [{ done: 3, part: 1, running: 0, broke: 3, waiting: 1 }, 'Three chats finished, one in part, one needs you and three did not finish.', 8])
+  const inPart = countsOf(eight, new Set(['c4']))
+  c.same('away85 truth: so is one that finished in part', [inPart.part, inPart.waiting], [undefined, 1])
+  c.same('away85 truth: its mark in the night and its list say the same as the number', eight.map((x) => endOf(x, new Set(['c0', 'c5']))), ['waiting', 'done', 'done', 'done', 'part', 'waiting', 'broke', 'broke'])
+  c.same('away85 truth: what was running is not said to run still, once that is in the past', [headline({ done: 0, running: 1, broke: 0, waiting: 0 }, true), headline({ done: 0, running: 2, broke: 0, waiting: 0 })], ['One chat was still being worked on when you came back.', 'Two chats are still being worked on.'])
+  const spring = hourMarks(new Date(2026, 2, 29, 1, 30).getTime(), new Date(2026, 2, 29, 4, 30).getTime())
+  c.check('away85 truth: on the night the clocks go forward no time stands under the line twice', spring.length > 1 && spring.every((m, k) => !k || m > spring[k - 1]) && new Set(spring).size === spring.length)
+}
+
+/** A long night: every chat is read and counted, however many there are. */
+async function many(c: Ctx): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-away85-many-'))
+  try {
+    const chats = Array.from({ length: 60 }, (_, k) => ({ id: `chat${k}`, title: `Chat ${k}`, cwd: dir }) as Chat)
+    const a = new Away({
+      dataDir: dir, now: () => T0 + 8 * H, chats: () => chats, tasks: () => [], lead: () => 'lead', atWork: () => ({ busy: [], waiting: [] }),
+      read: async (id) => ({ recs: [start('lead', T0 + 2 * MIN), end('lead', T0 + 20 * MIN + Number(id.slice(4)), 'done', { said: 'Done.' })], partial: false }),
+      writtenAt: async (id) => T0 + 20 * MIN + Number(id.slice(4)), who: (id) => ({ name: id }), base: (id) => id, offer: () => undefined,
+    })
+    await a.see({ now: T0 + MIN, idle: 0, focusedAt: T0 })
+    await a.see({ now: T0 + 8 * H, idle: 0, focusedAt: T0 + 8 * H - 1000 })
+    const d = await a.digest()
+    c.same('away85 truth: sixty finished chats are sixty, in the offer and on the page', [a.current()?.chats.length, d.stories.length, headline(countsOf(d.stories, new Set()))], [60, 60, '60 chats finished.'])
+    a.dispose()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 type UserRow = Extract<Item, { kind: 'user' }>
@@ -404,6 +467,8 @@ export default async function checks(c: Ctx): Promise<void> {
   absence(c)
   digest(c)
   limits(c)
+  truth(c)
+  await many(c)
   moving(c)
   words(c)
   line(c)

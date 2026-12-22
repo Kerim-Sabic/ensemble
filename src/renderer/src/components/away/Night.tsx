@@ -1,5 +1,5 @@
 import { memo, useMemo, type CSSProperties, type ReactNode } from 'react'
-import { awayFor, darkness, hourMarks, skyStops, trailsOf, type AwayDigest, type AwayStory } from '@shared/away'
+import { awayFor, darkness, hourMarks, skyStops, trailsOf, type AwayDigest, type AwayEnd, type AwayStory } from '@shared/away'
 import { accentVars, cn } from '@/lib/util'
 import './away.css'
 
@@ -48,14 +48,13 @@ export const Sky = memo(function Sky({ from, to }: { from: number; to: number })
   )
 })
 
-export type RowEnd = 'done' | 'part' | 'waiting' | 'broke' | 'running'
-const END_WORD: Record<RowEnd, string> = { done: 'finished', part: 'finished in part', waiting: 'waits for you', broke: 'did not finish', running: 'still running' }
+const END_WORD: Record<AwayEnd, string> = { done: 'finished', part: 'finished in part', waiting: 'waits for you', broke: 'did not finish', running: 'still running' }
 
 /**
  * The night as a line. Each chat is one row across the hours, each account that worked on it a trail in its colour,
  * and the end of the row says how it stands. A row leads to its story below.
  */
-export function Night({ digest, title, note, corner, ends, sweep, onRow }: { digest: AwayDigest; title: string; note: string; corner?: ReactNode; ends: Map<string, RowEnd>; sweep: boolean; onRow(s: AwayStory): void }) {
+export function Night({ digest, title, note, corner, ends, sweep, onRow }: { digest: AwayDigest; title: string; note: string; corner?: ReactNode; ends: Map<string, AwayEnd>; sweep: boolean; onRow(s: AwayStory): void }) {
   const { from, to } = digest
   const MAX = 7
   const rows = useMemo(() => {
