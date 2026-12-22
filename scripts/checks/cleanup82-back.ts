@@ -49,8 +49,8 @@ export default async function (c: Ctx): Promise<void> {
       const rows: { what: string; a: Made; was: Record<string, string>; git: string[]; id: string }[] = []
       const w = app('ways-app', p, () => [])
       for (const [n, [what, make, said]] of ways.entries()) for (const more of [false, true]) {
-        // With something else beside it the note is kept anyway: every other one is enough.
-        if (more && n % 2) continue
+        // With something else beside it the note is kept anyway: two are enough, one staged and one with git add -N.
+        if (more && n !== 1 && n !== 6) continue
         const a = await copy(p)
         make(a.at)
         if (more) put(a.at, '.env', 'KEY=only here')
@@ -366,10 +366,10 @@ export default async function (c: Ctx): Promise<void> {
         await pass(60_000)
         const now = w.view().history[0]
         check(`${what} away for 40 days, then back: the next round of the app deletes nothing`, fs.existsSync(env) && !now.endedAt && !now.held?.goneAt, JSON.stringify([no, now]))
-        check(`${what}: the list gives it at least a week from then, and never a day that is over`, due >= wall - 2 * DAY + 6 * DAY && now.due! >= wall + 6.9 * DAY, JSON.stringify([(due - wall) / DAY, (now.due! - wall) / DAY]))
-        await pass(DAY, 6)
+        check(`${what}: the list gives it 30 days from the day it is seen again, and never a day that is over`, due >= wall + 28 * DAY && now.due! === wall + 30 * DAY, JSON.stringify([(due - wall) / DAY, (now.due! - wall) / DAY]))
+        await pass(DAY, 29)
         const b = await w.back(row.id)
-        check(`${what}: Bring back returns all of it, six days later`, !no.ok && b.ok && b.path === wt.path && fs.existsSync(path.join(wt.path, '.env')) && fs.readFileSync(path.join(wt.path, '.env'), 'utf8') === 'KEY=only here', JSON.stringify([no, b]))
+        check(`${what}: Bring back returns all of it, 29 days later`, !no.ok && b.ok && b.path === wt.path && fs.existsSync(path.join(wt.path, '.env')) && fs.readFileSync(path.join(wt.path, '.env'), 'utf8') === 'KEY=only here', JSON.stringify([no, b]))
         if (other) check('and the refusal said that its files stay', !no.ok && no.error.includes(row.held!.dir) && /not deleted/.test(no.error) && no.at === row.held!.dir, JSON.stringify(no))
         if (i === 0 && b.ok) {
           // Nobody wants it: the time does end.
@@ -380,10 +380,10 @@ export default async function (c: Ctx): Promise<void> {
           fs.renameSync(p, `${p}-away`)
           const told = await w.back(next.id)
           fs.renameSync(`${p}-away`, p)
-          await pass(DAY, 2)
+          await pass(DAY, 30)
           const kept = fs.existsSync(next.held!.dir)
-          await pass(DAY, 7)
-          check('told between two rounds that the files stay, so they do; a week later the time is over', !told.ok && kept && !fs.existsSync(next.held!.dir) && !!w.view().history[0].endedAt, JSON.stringify([told, kept, w.view().history[0]]))
+          await pass(DAY)
+          check('told between two rounds that the files stay, so they do; 30 days after it was seen again the time is over', !told.ok && kept && !fs.existsSync(next.held!.dir) && !!w.view().history[0].endedAt, JSON.stringify([told, kept, w.view().history[0]]))
         }
         await w.dispose()
       }
@@ -450,6 +450,144 @@ export default async function (c: Ctx): Promise<void> {
       }
     }
 
+    // ───── somebody made a folder of their own where the copy was, and it is away while Bring back is pressed ─────
+    const theirs = async (): Promise<void> => {
+      const p = project(path.join(root, 'theirs'), 'shop')
+      const list = (at: string): string => sh(at, 'ls-files', '-s')
+      for (const [n, own] of ['a branch of their own', 'the very branch of the task'].entries()) {
+        const a = await copy(p)
+        put(a.at, '.env', 'KEY=only here')
+        const w = app(`theirs-app-${n}`, p, () => [note(a)])
+        await w.clean('button')
+        const id = w.view().history[0].id
+        sh(p, 'worktree', 'add', '-q', ...(n ? [a.at, a.branch] : ['-b', 'mine', a.at]))
+        // Only git's list of that folder knows this one.
+        put(a.at, 'only staged.txt', 'three hours of work')
+        sh(a.at, 'add', '-A')
+        fs.rmSync(path.join(a.at, 'only staged.txt'))
+        const was = list(a.at)
+        // The checks' clock is 20 days ahead: it was made the day after the clean-up.
+        const day = new Date(Date.now() + 21 * DAY)
+        fs.utimesSync(path.join(adminOf(a.at), 'commondir'), day, day)
+        fs.renameSync(a.at, `${a.at}-away`)
+        let b = await w.back(id)
+        const first = b
+        if (n) b = await w.back(id, true)
+        const beside = b.ok && b.path !== a.at && fs.readFileSync(path.join(b.path, '.env'), 'utf8') === 'KEY=only here'
+        const free = !fs.existsSync(a.at)
+        if (free) fs.renameSync(`${a.at}-away`, a.at)
+        let now = ''
+        try {
+          now = list(a.at)
+        } catch (e) {
+          now = (e as Error).message
+        }
+        check(`somebody's own folder on ${own}, away for now: what they staged in it stays, and the copy comes back beside it`, free && beside && now === was && (!n || (!first.ok && !!first.moved)), JSON.stringify([first, b, now === was, now.slice(0, 200)]))
+        await w.dispose()
+      }
+
+      // What a clean-up that was cut off left on git's list is no reason to come back anywhere else.
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      const admin = adminOf(a.at)
+      // Kept outside: git takes every folder in there for one of its own.
+      const kept = path.join(root, 'left-entry')
+      fs.cpSync(admin, kept, { recursive: true, preserveTimestamps: true })
+      const w = app('left-app', p, () => [note(a)])
+      await w.clean('button')
+      fs.cpSync(kept, admin, { recursive: true, preserveTimestamps: true })
+      const on = sh(p, 'worktree', 'list', '--porcelain').includes(`branch refs/heads/${a.branch}`)
+      const b = await w.back(w.view().history[0].id)
+      check("the copy's own entry, left on git's list by a clean-up that was cut off, does not stand in the way", on && b.ok && b.path === a.at && b.branch === a.branch && fs.existsSync(path.join(a.at, '.env')), JSON.stringify([on, b]))
+      await w.dispose()
+    }
+
+    // ───── git will not have the old name of the branch again ─────
+    const names = async (): Promise<void> => {
+      const p = project(path.join(root, 'names'), 'shop')
+      const more = project(path.join(root, 'names-task'), 'shop')
+      const cases: [string, string, (branch: string) => string[], RegExp][] = [
+        ['a branch below it', p, (b) => [`${b}/more`], /^task\/t\d+-raise-the-price-restored$/],
+        ['a branch below it, and below the next name', p, (b) => [`${b}/more`, `${b}-restored/more`], /^task\/t\d+-raise-the-price-restored-2$/],
+        ['a branch named like the folder it is in', more, () => ['task'], /^restored-task-t\d+-raise-the-price$/],
+        ['that one, and the first name outside it', more, (b) => ['task', `restored-${b.replace(/\//g, '-')}`], /^restored-task-t\d+-raise-the-price-2$/],
+      ]
+      for (const [n, [what, at, make, called]] of cases.entries()) {
+        const a = await copy(at)
+        put(a.at, '.env', 'KEY=only here')
+        put(a.at, 'src/new.js', 'a new module\n')
+        sh(a.at, 'add', 'src/new.js')
+        const was = picture(a.at, listed(a.at), [])
+        const git = state(a.at)
+        const w = app(`names-app-${n}`, at, () => [])
+        await w.discard(a.wt, (await w.loss(a.wt)).stamp)
+        const id = w.view().history[0].id
+        const made = make(a.branch)
+        for (const b of made) sh(at, 'branch', b, 'main')
+        const first = await w.back(id)
+        const b = await w.back(id, true)
+        check(`${what}: Bring back names what is in the way, and offers a new branch`, !first.ok && !!first.moved && first.error.includes(made[0]) && !/refs\/heads|fatal/.test(first.error), JSON.stringify(first))
+        same(`${what}: and on a new branch all of it comes back`, b.ok ? [called.test(b.branch) || b.branch, b.path, differences(was, picture(a.at, listed(a.at), [])), state(a.at), made.map((x) => sh(at, 'rev-parse', x)).every((x) => x === sh(at, 'rev-parse', 'main'))] : b, [true, a.at, [], git, true])
+        for (const x of made) sh(at, 'branch', '-D', x)
+        await w.dispose()
+      }
+
+      // Refused for a reason nobody can see from the names: a lock that a git of long ago left on it.
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      const w = app('names-lock', p, () => [])
+      await w.discard(a.wt, (await w.loss(a.wt)).stamp)
+      const lock = put(p, `.git/refs/heads/${a.branch}.lock`, '')
+      const first = await w.back(w.view().history[0].id)
+      const b = await w.back(w.view().history[0].id, true)
+      check('a name git refuses for another reason: a new branch is offered, gets another name, and the lock is left alone', !first.ok && !!first.moved && b.ok && b.branch === `${a.branch}-restored` && fs.existsSync(path.join(b.path, '.env')) && fs.existsSync(lock), JSON.stringify([first, b]))
+      fs.rmSync(lock)
+      await w.dispose()
+    }
+
+    // ───── whatever stopped it: who tried to bring it back has 30 days from then ─────
+    const tried = async (): Promise<void> => {
+      const p = project(path.join(root, 'tried'), 'shop')
+      const w = app('tried-app', p, () => [], { days: () => null })
+      let wall = Date.now()
+      let up = 5 * DAY
+      w.now = () => wall
+      w.up = () => up
+      const pass = async (n: number): Promise<void> => {
+        for (let i = 0; i < n; i++) {
+          wall += DAY
+          up += DAY
+          await w.tick()
+        }
+      }
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      await w.discard(a.wt, (await w.loss(a.wt)).stamp)
+      const row = w.view().history[0]
+      await pass(29)
+      w.between = (s) => {
+        if (s === 'added') throw new Error('a reason nobody thought of')
+      }
+      const no = await w.back(row.id)
+      w.between = undefined
+      const due = w.view().history[0].due
+      await pass(29)
+      const kept = fs.existsSync(path.join(row.held!.dir, '.env'))
+      await pass(2)
+      check('a Bring back that failed for whatever reason starts the 30 days again, and they do end', !no.ok && !no.moved && due === wall - 31 * DAY + 30 * DAY && kept && !fs.existsSync(row.held!.dir) && !!w.view().history[0].endedAt, JSON.stringify([no, due, kept, w.view().history[0]]))
+
+      // Delete now, pressed for several while one of them is on its way back.
+      const two = [await copy(p), await copy(p)]
+      for (const x of two) {
+        put(x.at, '.env', 'KEY=only here')
+        await w.discard(x.wt, (await w.loss(x.wt)).stamp)
+      }
+      const [second, one] = w.view().history
+      const [b, gone] = await Promise.all([w.back(one.id), w.drop([one.id, second.id]).catch((e: Error) => e.message)])
+      check('Delete now while one of them is coming back: that one is back, whole, and the other is deleted', b.ok && fs.existsSync(path.join(two[0].at, '.env')) && typeof gone !== 'string' && gone.deleted === 1 && gone.bytes === second.held!.bytes && gone.left.length === 1 && /back already/.test(gone.left[0].why) && !fs.existsSync(second.held!.dir), JSON.stringify([b, gone]))
+      await w.dispose()
+    }
+
     // ───── the computer lost its power: the app's own list of the files is there, and is rubbish ─────
     const rubbish = async (): Promise<void> => {
       const p = project(path.join(root, 'rubbish'), 'shop')
@@ -491,7 +629,7 @@ export default async function (c: Ctx): Promise<void> {
     // The one that slows every answer of the disk is alone; the others share nothing.
     said()
     await twice()
-    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed(), returned(), begun(), rubbish()])
+    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed(), returned(), begun(), theirs(), names(), tried(), rubbish()])
     for (const d of done) if (d.status === 'rejected') throw d.reason
   } finally {
     clear()

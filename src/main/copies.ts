@@ -27,8 +27,6 @@ const FIRST_MS = 8 * MINUTE
 /** With little room on the drive the next look comes after this long instead of a day. The rules stay the same. */
 const LOW_DISK_MS = 60 * MINUTE
 const HISTORY_KEPT = 1000
-/** What could not be brought back for a while, because its project or its drive was away, stays at least this long once it can be. */
-const AGAIN_MS = 7 * DAY
 /** Only this much of the time the computer was off is counted at once: the clock is the only witness of it. */
 const OFF_MS = DAY
 
@@ -219,8 +217,8 @@ export class WorkCopies {
       if (r.held && !r.held.goneAt && !r.held.mark) await this.alone(() => this.note(r).then(() => void this.save(), () => undefined))
       if (away) continue
       if (r.apart) {
-        r.apart = undefined
-        r.aged = Math.min(r.aged || 0, HELD_DAYS * DAY + (r.trusted || 0) - AGAIN_MS)
+        // Seen again: 30 days from now, however long it was away.
+        Object.assign(r, { apart: undefined, aged: 0, trusted: 0 })
         this.save()
       }
       if (needs30(r) > 0) continue
@@ -231,8 +229,8 @@ export class WorkCopies {
 
   /**
    * Why it could not be brought back now, whatever anybody did: its project is away, the drive with its files, or its
-   * commit. Nothing is deleted while that is so, and it is written down, so that there is time once it is over. The
-   * commit is asked for only when it matters: that takes a git of its own.
+   * commit. Nothing is deleted while that is so, and it is written down, so that its 30 days start again once
+   * it is over. The commit is asked for only when it matters: that takes a git of its own.
    */
   private async apart(r: RemovedCopy, all = !!r.apart || needs30(r) <= 0): Promise<string | null> {
     const base = r.held && !r.held.goneAt ? path.dirname(path.dirname(path.dirname(r.held.dir))) : null
@@ -309,10 +307,12 @@ export class WorkCopies {
     for (const id of ids) {
       const r = this.saved.history.find((x) => x.id === id)
       if (!r?.held || r.held.goneAt || r.backAt) continue
-      const why = await this.alone(() => this.end(r, 'person', () => (this.closed ? 'The app is closing.' : null)))
+      const { bytes } = r.held
+      // Its turn may come after it was brought back.
+      const why = await this.alone(async () => (r.backAt ? `It is back already, at ${r.backPath}.` : this.end(r, 'person', () => (this.closed ? 'The app is closing.' : null)))).catch((e: Error) => e.message)
       if (why === null) {
         out.deleted++
-        out.bytes += r.held.bytes
+        out.bytes += bytes
       } else out.left.push({ path: r.path, why })
       this.changed()
     }
@@ -375,7 +375,7 @@ export class WorkCopies {
 
   /** When what was set aside goes, at the earliest. */
   dueOf(r: RemovedCopy): number {
-    return this.now() + Math.max(r.apart ? AGAIN_MS : 0, needs30(r))
+    return this.now() + (r.apart ? HELD_DAYS * DAY : Math.max(0, needs30(r)))
   }
 
   view(): CopiesView {
@@ -626,37 +626,50 @@ export class WorkCopies {
     return this.alone(async () => {
       const r = this.saved.history.find((x) => x.id === id)
       if (!r) return { ok: false, error: 'It is not in the list any more.' }
-      if (r.backAt && r.backPath && (await fsp.access(r.backPath).then(() => true, () => false))) return { ok: false, error: `It is back already, at ${r.backPath}.` }
-      const free = await freeOn(path.parse(path.resolve(r.path)).root)
-      if (free !== null && free < MIN_FREE_GB) return { ok: false, error: `Only ${free} GB is free on that drive.` }
-      const cut = this.saved.journals.find((j) => j.key && j.key === r.key)
-      if (cut) {
-        // It was cut off before. Pressing it again is asking for the rest of it.
-        await this.recoverNow()
-        if (cut.step === 'returning' && r.backAt && r.backPath && (await fsp.access(r.backPath).then(() => true, () => false))) {
-          this.scannedAt = null
-          this.changed(true)
-          return { ok: true, path: r.backPath, branch: r.backBranch || r.branch, files: cut.held ? 'back' : r.held ? 'gone' : 'none' }
+      let got: Back | undefined
+      try {
+        return (got = await this.backNow(r, anew))
+      } finally {
+        // Somebody wants it and could not have it, whatever the reason was: 30 days from now, so that there is time for a way.
+        if (!got?.ok) {
+          Object.assign(r, { aged: 0, trusted: 0 })
+          this.save()
         }
-        if (this.saved.journals.some((j) => j.key === r.key)) return { ok: false, error: this.stuck.get(r.key!) || 'It is still being put right. Try again in a few minutes.' }
       }
-      const made = await bringBack(r, anew, { journal: this.book({} as RemovedCopy), between: this.between })
-      if (!made.ok) {
-        // Told that its files stay: from now on that is so, even if no round of the app comes by meanwhile.
-        await this.apart(r, true)
-        return made
-      }
-      // The way back is over in the same write that says so.
-      this.saved.journals = this.saved.journals.filter((j) => !j.key || j.key !== r.key)
-      const from = r.held?.dir
-      this.isBack(r, made)
-      this.save()
-      if (from && made.files === 'back') await clearPlace(from)
-      this.host.onBack(r, made.path)
-      this.scannedAt = null
-      this.changed(true)
-      return made
     })
+  }
+
+  private async backNow(r: RemovedCopy, anew: boolean): Promise<Back> {
+    if (r.backAt && r.backPath && (await fsp.access(r.backPath).then(() => true, () => false))) return { ok: false, error: `It is back already, at ${r.backPath}.` }
+    const free = await freeOn(path.parse(path.resolve(r.path)).root)
+    if (free !== null && free < MIN_FREE_GB) return { ok: false, error: `Only ${free} GB is free on that drive.` }
+    const cut = this.saved.journals.find((j) => j.key && j.key === r.key)
+    if (cut) {
+      // It was cut off before. Pressing it again is asking for the rest of it.
+      await this.recoverNow()
+      if (cut.step === 'returning' && r.backAt && r.backPath && (await fsp.access(r.backPath).then(() => true, () => false))) {
+        this.scannedAt = null
+        this.changed(true)
+        return { ok: true, path: r.backPath, branch: r.backBranch || r.branch, files: cut.held ? 'back' : r.held ? 'gone' : 'none' }
+      }
+      if (this.saved.journals.some((j) => j.key === r.key)) return { ok: false, error: this.stuck.get(r.key!) || 'It is still being put right. Try again in a few minutes.' }
+    }
+    const made = await bringBack(r, anew, { journal: this.book({} as RemovedCopy), between: this.between })
+    if (!made.ok) {
+      // Told that its files stay: from now on that is so, even if no round of the app comes by meanwhile.
+      await this.apart(r, true)
+      return made
+    }
+    // The way back is over in the same write that says so.
+    this.saved.journals = this.saved.journals.filter((j) => !j.key || j.key !== r.key)
+    const from = r.held?.dir
+    this.isBack(r, made)
+    this.save()
+    if (from && made.files === 'back') await clearPlace(from)
+    this.host.onBack(r, made.path)
+    this.scannedAt = null
+    this.changed(true)
+    return made
   }
 
   async dispose(): Promise<void> {

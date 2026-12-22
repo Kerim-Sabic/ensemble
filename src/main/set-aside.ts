@@ -419,17 +419,32 @@ export async function forget(repo: string, at: string): Promise<boolean> {
 /** What git writes as the reason of its own lock on a folder, for as long as it is making it. */
 const MAKING = 'initializing'
 
-/** Whether git has a folder on its list, there or not, and the reason of a lock on it. Null: it is not on it, or git did not say. */
-async function onList(repo: string, at: string): Promise<{ locked?: string } | null> {
-  const placeOf = async (x: string): Promise<string> => {
-    const up = path.dirname(path.resolve(x))
-    return finish(path.join(await fs.promises.realpath(up).catch(() => up), path.basename(x)))
-  }
+/** Where a folder is, or would be, however its name is written. */
+async function placeOf(x: string): Promise<string> {
+  const up = path.dirname(path.resolve(x))
+  return finish(path.join(await fs.promises.realpath(up).catch(() => up), path.basename(x)))
+}
+
+/** Whether git has a folder on its list, there or not, with its branch and the reason of a lock on it. Null: it is not on it, or git did not say. */
+async function onList(repo: string, at: string): Promise<{ branch?: string; locked?: string } | null> {
   const mine = await placeOf(at)
   for (const block of (await git(repo, ['worktree', 'list', '--porcelain', '-z'])).out.split('\0\0')) {
     const said = block.split('\0')
     const its = said.find((l) => l.startsWith('worktree '))?.slice(9)
-    if (its && (await placeOf(its)) === mine) return { locked: said.find((l) => /^locked(?: |$)/.test(l))?.slice(7) }
+    if (its && (await placeOf(its)) === mine) return { branch: said.find((l) => l.startsWith('branch refs/heads/'))?.slice(18), locked: said.find((l) => /^locked(?: |$)/.test(l))?.slice(7) }
+  }
+  return null
+}
+
+/** When git put a folder on its list, or null. That file is written then and never again. */
+async function listedSince(repo: string, at: string): Promise<number | null> {
+  const mine = await placeOf(at)
+  const common = (await git(repo, ['rev-parse', '--git-common-dir'])).out.trim()
+  if (!common) return null
+  const all = path.join(path.resolve(repo, common), 'worktrees')
+  for (const name of (await contents(all)) || []) {
+    const to = (await fs.promises.readFile(path.join(all, name, 'gitdir'), 'utf8').catch(() => '')).trim()
+    if (to && (await placeOf(path.dirname(path.resolve(all, name, to)))) === mine) return fs.promises.stat(path.join(all, name, 'commondir')).then((s) => s.mtimeMs, () => null)
   }
   return null
 }
@@ -552,7 +567,7 @@ export type Back =
   | { ok: true; path: string; branch: string; files: 'back' | 'gone' | 'none' }
   | { ok: false; error: string; /** The branch does not hold the removed commit now, but the commit itself is there. */ moved?: boolean; /** Where the files are meanwhile. */ at?: string }
 
-export interface ToBring { path: string; repo: string; branch: string; sha: string; key?: string; held?: HeldFiles }
+export interface ToBring { path: string; repo: string; branch: string; sha: string; key?: string; held?: HeldFiles; /** When it was removed. */ at?: number }
 
 /** On the disk, not only on its way there. */
 async function flush(at: string): Promise<void> {
@@ -701,11 +716,29 @@ async function undoReturn(j: Journal, over = false): Promise<void> {
   if (j.made) await git(j.repo, ['update-ref', '-d', `refs/heads/${j.branch}`, j.sha])
 }
 
+const branches = async (repo: string): Promise<string[]> => (await ask(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads/'])).split('\n').map((l) => l.trim().slice(11)).filter(Boolean)
+
+/** Git keeps branches as files in folders: a name that is one of them can be no folder for others, whatever its case on some disks. */
+function inTheWay(has: string, wanted: string): boolean {
+  const [a, b] = [has.toLowerCase(), wanted.toLowerCase()]
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+
+/** A name for a branch that git will have: its own, one like it beside it, or one outside the folder it was in when that is taken. */
+function freeName(own: string, taken: string[], refused: string[]): string {
+  const outside = refused.length > 1 || taken.some((x) => own.toLowerCase().startsWith(`${x.toLowerCase()}/`))
+  const like = outside ? `restored-${own.replace(/\//g, '-')}` : `${own}-restored`
+  let name = own
+  for (let n = 1; refused.includes(name) || taken.some((x) => inTheWay(x, name)); n++) name = `${like}${n > 1 ? `-${n}` : ''}`
+  return name
+}
+
 /**
  * Makes the folder again with exactly the commit it had, and with the files that were set aside where they were. `anew`:
- * on a new branch, when its own has moved on or is in use. The place of another folder is never taken.
+ * on a new branch, when its own has moved on, is in use or cannot be made again. The place of another folder is never
+ * taken. `refused`: names git would not have.
  */
-export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<MoveHooks, 'journal' | 'between'>> = {}): Promise<Back> {
+export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<MoveHooks, 'journal' | 'between'>> = {}, refused: string[] = []): Promise<Back> {
   if (!(await there(r.repo))) {
     const at = r.held && !r.held.goneAt && (await there(r.held.dir)) ? r.held.dir : undefined
     return { ok: false, at, error: `The project folder ${r.repo} is not there. If it has another name or place now, put it back for a moment and try again.${at ? ` The files that were set aside are at ${at}, and stay there until then.` : ''}` }
@@ -714,8 +747,13 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   if (wanted && !(await there(path.dirname(path.dirname(path.dirname(wanted)))))) return { ok: false, error: `The drive or folder ${path.dirname(path.dirname(path.dirname(wanted)))}, where its files are set aside, is not there now.` }
   const held = wanted && (await there(wanted)) ? wanted : null
   if (held && (await there(path.join(held, '.git')))) return { ok: false, error: 'It is still being put away. Try again in a few minutes.' }
-  // Still on git's list without a folder (a clean-up that was cut off): the branch counts as checked out there until it is off.
-  if (!fs.existsSync(r.path)) await forget(r.repo, r.path)
+  // Still on git's list without a folder (a clean-up that was cut off): the branch counts as checked out there until it
+  // is off. A folder somebody made there since, and which is only away now, is theirs: with its entry would go the only
+  // list of what they have staged.
+  if (!fs.existsSync(r.path) && (await onList(r.repo, r.path))?.branch === r.branch) {
+    const since = await listedSince(r.repo, r.path)
+    if (since !== null && since < (r.at ?? 0)) await forget(r.repo, r.path)
+  }
   let at = r.path
   // Not in the place of a folder that is only away for now either: git still has that one on its list.
   for (let n = 2; fs.existsSync(at) || (await onList(r.repo, at)); n++) at = `${r.path}-${n}`
@@ -725,7 +763,7 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   let branch = r.branch
   try {
     tip = await tipOf(r.repo, r.branch)
-    if (anew) for (let n = 1; (await tipOf(r.repo, branch)) !== null; n++) branch = `${r.branch}-restored${n > 1 ? `-${n}` : ''}`
+    if (anew) branch = freeName(r.branch, await branches(r.repo), refused)
   } catch (e) {
     return { ok: false, error: `Its branch could not be read, so nothing was made: ${(e as Error).message}` }
   }
@@ -745,6 +783,14 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
     // A branch that was not made by this must not be taken away by it.
     j.made = false
     if (/already (?:used|checked out)/.test(why)) return none({ moved: true, error: `The branch ${r.branch} is open in another folder now.` })
+    if (!old && /cannot lock ref|cannot create 'refs|a branch named|unable to create .*refs/i.test(made.err)) {
+      if (anew && refused.length < 4) {
+        await none({ error: why })
+        return bringBack(r, anew, hooks, [...refused, branch])
+      }
+      const other = (await branches(r.repo).catch(() => [])).find((x) => inTheWay(x, branch))
+      return none({ moved: true, error: other ? `The branch ${other} was made since, and git cannot have ${branch} beside it.` : `Git could not make the branch ${branch} again: ${/^fatal: (.+)$/m.exec(made.err)?.[1] || why}` })
+    }
     return none({ error: why || 'Git could not make the folder.' })
   }
   try {
