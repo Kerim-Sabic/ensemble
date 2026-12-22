@@ -241,6 +241,15 @@ export default async function checks(c: Ctx): Promise<void> {
     }
     return open(dir)
   }
+  /**
+   * What is saved at once follows a save already on its way, and on a busy computer those two take longer than any
+   * fixed pause. So: until that write is done, but for 3 s at most, far less than the 10 s gap other changes wait for.
+   */
+  const onDisk = async (session: unknown): Promise<void> => {
+    await c.pause(100)
+    const saver = (session as unknown as { saver: { writing: boolean; urgent: boolean; queued: boolean } }).saver
+    for (const end = Date.now() + 3000; (saver.writing || saver.urgent || saver.queued) && Date.now() < end; ) await c.pause(10)
+  }
   const A = await open(dirA)
   try {
     const lead = A.lead()!
@@ -297,14 +306,14 @@ export default async function checks(c: Ctx): Promise<void> {
 
     // A goal's row and a loop's row.
     A.send({ chatId: chat.id, to: lead.id, text: 'Add a pricing page', goal: { doneWhen: 'the tests pass' } })
-    await c.pause(250)
+    await onDisk(session)
     B = await crashed()
     c.check("a goal's first row is on disk at once", mine(B).some((i) => i.kind === 'auto' && (i as { of?: string }).of === 'goal'))
     await B.dispose()
     await poll('the goal to end', () => chat.goal?.status === 'met' || chat.goal?.status === 'stopped', 60_000)
     await poll('the lead to be idle', idleNow, 30_000)
     A.addLoop(chat.id, { prompt: 'Check the deploy', every: 600_000 })
-    await c.pause(250)
+    await onDisk(session)
     B = await crashed()
     c.check("a loop's first row is on disk at once", mine(B).some((i) => i.kind === 'auto' && (i as { of?: string }).of === 'loop'))
     await B.dispose()
@@ -338,7 +347,7 @@ export default async function checks(c: Ctx): Promise<void> {
     await c.pause(100)
     // The person's message arrives (saved at once) while the reply they were waiting on has no end row yet.
     session.add({ id: 'last-user', kind: 'user', ts: Date.now(), text: 'Last question before the crash' } as Item)
-    await c.pause(250)
+    await onDisk(session)
     B = await crashed()
     const after = mine(B)
     c.check('a crash mid-reply: the transcript loads and the person\'s last message is there', after.some((i) => i.kind === 'user' && (i as { text: string }).text === 'Last question before the crash'))
