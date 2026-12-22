@@ -190,6 +190,13 @@ const typed = async (name: string, chatId: string, text: string): Promise<void> 
   keep(name, await timed(chatId, text))
 }
 // FAST83_FOLLOWUPS=n: only that many small follow-ups in one running program, to tell a difference from noise.
+// FAST83_NEXT=n: only the second message of n new coding chats.
+const nexts = Number(process.env.FAST83_NEXT || 0)
+for (let i = 0; i < nexts; i++) {
+  const a = newChat()
+  await timed(a, `Add a unit test for the date parser ${i}`)
+  keep('next message, program running', await timed(a, `Now rename that test to say what it checks ${i}`))
+}
 const only = Number(process.env.FAST83_FOLLOWUPS || 0)
 if (only) {
   const a = newChat()
@@ -199,7 +206,7 @@ if (only) {
     keep('small follow-up, program running', await timed(a, 'what does that mean?'))
   }
 }
-for (let round = 0; round < (only ? 0 : ROUNDS); round++) {
+for (let round = 0; round < (only || nexts ? 0 : ROUNDS); round++) {
   const a = newChat()
   keep('first message in a new chat, cold', await timed(a, `Add a unit test for the date parser ${round}`))
   keep('next message, program running', await timed(a, `Now rename that test to say what it checks ${round}`))
