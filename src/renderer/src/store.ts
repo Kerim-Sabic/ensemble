@@ -32,6 +32,7 @@ import type {
   WorkMode,
 } from '@shared/types'
 import type { SkillInfo } from '@shared/skills'
+import type { LiveStudy, LiveSummary } from '@shared/live-study'
 import type { GeminiReview } from '@shared/gemini-review'
 import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
@@ -99,6 +100,9 @@ export interface State {
   members: Record<string, Account>
   memory: MemoryNote[]
   skills: SkillInfo[]
+  /** Studies, newest first, and the whole record of the ones that moved or were opened in this window. */
+  studies: LiveSummary[]
+  studyRecords: Record<string, LiveStudy>
   /** Keyed by `${chatId}:${accountId}`. */
   agents: Record<string, AgentState>
   /** The last few things each agent was seen doing in its current reply. Keyed like `agents`. */
@@ -383,6 +387,15 @@ export const useStore = create<State>((set, get) => {
         return { memory: ev.notes }
       case 'skills':
         return { skills: ev.skills }
+      case 'study':
+        return {
+          studies: s.studies.some((x) => x.id === ev.study.id) ? s.studies.map((x) => (x.id === ev.study.id ? ev.study : x)) : [ev.study, ...s.studies],
+          studyRecords: { ...s.studyRecords, [ev.study.id]: ev.record },
+        }
+      case 'study-gone': {
+        const { [ev.id]: _gone, ...studyRecords } = s.studyRecords
+        return { studies: s.studies.filter((x) => x.id !== ev.id), studyRecords }
+      }
       case 'screen':
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }
       case 'screen-closed': {
@@ -543,6 +556,8 @@ export const useStore = create<State>((set, get) => {
     members: {},
     memory: [],
     skills: [],
+    studies: [],
+    studyRecords: {},
     agents: {},
     trail: {},
     items: {},
@@ -593,6 +608,7 @@ export const useStore = create<State>((set, get) => {
         members: membersOf(b.accounts, b.chats),
         memory: b.memory,
         skills: b.skills || [],
+        studies: b.studies || [],
         agents: Object.fromEntries(b.states.map((s) => [key(s.chatId, s.accountId), s])),
         screens: Object.fromEntries(b.screens.map((sc) => [screenKey(sc.chatId, sc.accountId, sc.kind), sc])),
         vault: b.vault,

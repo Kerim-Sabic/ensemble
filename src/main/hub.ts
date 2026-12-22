@@ -89,6 +89,9 @@ import { importTranscript, scanClaudeCode, type FoundSession } from './importer'
 import { AccountManager } from './accounts'
 import { MemoryStore, demoNotes, scrubFiles, scrubItems } from './memory'
 import { SkillLibrary } from './skills'
+import { LiveStudies, type TurnFacts } from './live-study'
+import { libraryFor } from './cortex/ipc'
+import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
@@ -322,7 +325,7 @@ function demoVault(dir: string): string {
     'Decisions/2026-11-02 Three pricing tiers.md':
       '---\ntype: decision\nstatus: accepted\nupdated: 2026-11-02\n---\n\n# Three pricing tiers\n\nStarter, Team and Scale. Annual billing gets a discount; the number is still open. See [[Projects/Storefront|Storefront]].\n',
     'Knowledge/Checkout flows.md':
-      '---\ntype: concept\nstatus: evergreen\nupdated: 2026-10-28\n---\n\n# Checkout flows\n\nA hosted checkout page converts better than an embedded form for a first purchase. Webhooks, not redirects, are the source of truth for payment.\n',
+      '---\ntype: concept\nstatus: evergreen\nupdated: 2026-10-28\n---\n\n# Checkout flows\n\nA hosted checkout page converts better than an embedded form for a first purchase. Webhooks, not redirects, are the source of truth for payment.\n\nSource: [Webhooks: order, retries and signatures](https://docs.example.org/payments/webhooks), 2025-10-21\n',
   }
   for (const [rel, text] of Object.entries(notes)) {
     const file = path.join(root, rel)
@@ -379,6 +382,8 @@ export class Hub implements SessionHost {
   reviewer!: MemoryReview
   history!: Recall
   learning: Learning
+  /** Every study as it happens, for Cortex and the chat it runs in. */
+  studies: LiveStudies
   /** What the agents really cost this computer, measured (resources.ts). */
   readonly resources: Resources
   tracer!: Tracer
@@ -583,6 +588,20 @@ export class Hub implements SessionHost {
       emit: (ev) => this.emit(ev),
       // The check is a model that knows nothing of the chat (never the lead's own session), on the route the goal checker uses.
       judge: async (system, prompt) => ({ text: await this.askLight(system, prompt, { model: 'sonnet', timeoutMs: 120_000 }), by: 'Independent check' }),
+    })
+    this.studies = new LiveStudies({
+      dataDir: this.dataDir,
+      emit: (ev) => this.emit(ev),
+      skills: () => this.skills,
+      library: (chatId) => {
+        const v = this.vaultInfo()
+        // What others can see is only added to when the person says so.
+        const shared = !!chatId && (!!this.chats.get(chatId)?.shared || !!this.rooms?.shared(chatId))
+        return v ? { lib: libraryFor(v.path, { stateDir: path.join(this.dataDir, 'cortex') }), auto: this.settings.vaultNotes === 'auto' && !shared } : null
+      },
+      makeLibrary: () => !!this.createVault(),
+      noted: (rel) => this.vaultNoted(rel),
+      ahead: (s) => this.studyAhead(s),
     })
     this.history = new Recall({
       dataDir: this.dataDir,
@@ -956,6 +975,7 @@ export class Hub implements SessionHost {
       states: [...this.sessions.values()].map((s) => ({ ...s.state })),
       memory: this.memory.notes,
       skills: this.skills.list(),
+      studies: this.studies.list(),
       screens: this.hands.states(),
       vault: this.vaultInfo(),
       env: {
@@ -1468,6 +1488,7 @@ export class Hub implements SessionHost {
     this.tasks.delete(id)
     this.handoffStore.drop(path.join(this.dataDir, 'chats', id, 'tasks.json'))
     this.boards.delete(id)
+    this.studies.drop(id)
     this.saveChats()
     this.taskWrites.drop(path.join(this.dataDir, 'chats', id) + path.sep)
     // Let an already-open append finish before removing its directory. Deleting
@@ -3086,6 +3107,7 @@ ${task.brief}`.slice(0, 3000)
       return 'sent'
     }
     session.add(item)
+    this.studies.said(session.key, text)
     if (access) session.add(access)
     const changed = this.changedNotice(nativeClips, attachments)
     if (changed) session.add(changed)
@@ -3146,6 +3168,8 @@ ${task.brief}`.slice(0, 3000)
     const fits = !p.jsonOnly && !p.project && (!model || model === session.runningModel)
     if (session.busy && fits && session.steerWaiting(itemId)) {
       if (p.offline) this.offlineSteer(session)
+      const row = session.items.find((i) => i.id === itemId)
+      if (row?.kind === 'user') this.studies.said(session.key, row.text)
       session.flush()
       return 'steered'
     }
@@ -3356,6 +3380,7 @@ ${task.brief}`.slice(0, 3000)
       this.touch(chat, text)
       return
     }
+    if (!control) this.studies.movedOn(chat.id)
     // The user saying the work was wrong counts against the skills read for it (once for each read, within the last half hour).
     if (!words && CORRECTION.test(text)) this.skills.settle({ chatId: chat.id, since: Date.now() - 30 * 60_000, kind: 'corrected' })
     // Work: the person carries on with the latest job, from a Work move or with "continue". The lead is given the
@@ -3482,6 +3507,7 @@ ${task.brief}`.slice(0, 3000)
       path.resolve(chat.cwd) !== path.resolve(os.homedir()) && projectRequest(fit, text) ? chat.cwd : undefined
     session.enqueue({
       kind: 'user',
+      study: studying ? this.studies.start({ chatId: chat.id, itemId: item.id, topic: topicLine(studying), lead: { id: account.id, name: account.name, provider: account.provider } }) : undefined,
       project: projectRoot ? { root: projectRoot, read: this.host.projectSignals! } : undefined,
       text: (plan?.hint || '') + leadIn + body,
       nativeVideoFor: reviewModel ? account.id : undefined,
@@ -3850,6 +3876,7 @@ ${task.brief}`.slice(0, 3000)
       for (const s of targets) this.hands.release(s)
       await Promise.all(targets.map((s) => s.stop()))
     } finally {
+      this.studies.stopped(chatId)
       // Late reports from the stopped work stay muted a little longer; a later Stop all keeps its own time.
       if (!accountId) setTimeout(() => {
         if (this.quiet.get(chatId) === quiet) this.quiet.delete(chatId)
@@ -4339,6 +4366,7 @@ ${task.brief}`.slice(0, 3000)
       const parts: string[] = []
       const unanswered: string[] = []
       const inputIds: string[] = []
+      const about = (u?.inputs || []).filter((i) => i.kind === 'peer').map((i) => i.id)
       const images: string[] = []
       for (const it of u?.inputs || []) {
         if (it.kind === 'user' && !it.withdrawn) {
@@ -4372,6 +4400,7 @@ ${task.brief}`.slice(0, 3000)
         images: [...images, ...(said?.images || [])],
         origin: said ? { kind: 'human' } : { kind: 'peer', name: 'Ensemble' },
         itemIds: said ? [...inputIds, said.item.id] : inputIds,
+        about,
       })
       if (isLead) leadTold = true
     }
@@ -4404,6 +4433,7 @@ ${task.brief}`.slice(0, 3000)
       x.closeTail()
     }
     chat.recovery = null
+    this.studies.movedOn(chatId)
     this.saveChats()
     for (const x of this.sessionsOf(chatId)) x.flush()
     this.saveChats.flush()
@@ -4866,7 +4896,51 @@ ${task.brief}`.slice(0, 3000)
     return this.tasksOf(chatId).find((x) => x.id === taskId)
   }
 
+  // ----- studies as they happen (src/main/live-study.ts) -----
+
+  onStep(session: AgentSession, ev: RuntimeEvent): void {
+    this.studies.step(session.key, ev)
+  }
+
+  waits(session: AgentSession): boolean {
+    return this.studies.waits(session.key)
+  }
+
+  private studyFacts(session: AgentSession, p: Pending): TurnFacts {
+    const { id, name, provider } = session.account
+    return {
+      chatId: session.chat.id, who: { id, name, provider }, study: p.study, itemIds: p.itemIds, taskId: p.taskId, angle: p.taskId ? this.findTask(session.chat.id, p.taskId)?.title : undefined,
+      reports: this.reportsIn(session, [...p.itemIds, ...(p.about || [])]),
+    }
+  }
+
+  /** The tasks whose reports are among these rows. */
+  private reportsIn(session: AgentSession | undefined, ids: string[]): string[] {
+    const want = new Set(ids)
+    return want.size ? (session?.items || []).flatMap((i) => (i.kind === 'peer' && i.tag === 'result' && i.taskId && want.has(i.id) ? [i.taskId] : [])) : []
+  }
+
+  /** Whether a study still has something coming: a task under way, a turn lined up, or either of them waiting for an allowance. */
+  private studyAhead(s: LiveStudy): 'working' | 'waiting' | null {
+    const mine = new Set(s.tasks)
+    const tasks = this.tasksOf(s.chatId).filter((t) => mine.has(t.id) && (t.status === 'queued' || t.status === 'running'))
+    if (tasks.some((t) => !t.parkedUntil)) return 'working'
+    let held = tasks.length > 0
+    for (const x of this.sessionsOf(s.chatId)) {
+      const about = (ids: string[]): boolean => ids.includes(s.itemId) || this.reportsIn(x, ids).some((t) => mine.has(t))
+      if (x.linedUp((p) => p.study === s.id || about(p.itemIds) || (!!p.taskId && mine.has(p.taskId)))) return 'working'
+      held ||= (this.waiting.get(x.key) || []).some((w) => about(w.itemIds))
+    }
+    return held ? 'waiting' : null
+  }
+
   onTurnStart(session: AgentSession, pending: Pending): false | void {
+    const goes = this.beginTurn(session, pending)
+    if (goes !== false) this.studies.turnStart(session.key, this.studyFacts(session, pending), pending)
+    return goes
+  }
+
+  private beginTurn(session: AgentSession, pending: Pending): false | void {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (task?.handoff && (task.to !== session.account.id || (task.status !== 'queued' && !(task.status === 'running' && task.holding)))) return false
     if (session.account.spawned?.parallel && !task?.parallel) return false
@@ -4990,6 +5064,16 @@ ${task.brief}`.slice(0, 3000)
   }
 
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void {
+    // Read first: what the turn was may be moved to someone else as it is settled.
+    const facts = this.studyFacts(session, pending)
+    try {
+      this.settleTurn(session, pending, ev)
+    } finally {
+      this.studies.turnEnd(session.key, { status: ev.status, error: ev.error }, facts, pending)
+    }
+  }
+
+  private settleTurn(session: AgentSession, pending: Pending, ev: TurnEnd): void {
     const chat = session.chat
     const assignment = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (assignment?.handoff && (assignment.to !== session.account.id || assignment.handoff.attempt !== pending.handoffAttempt)) return
@@ -5417,6 +5501,7 @@ ${task.brief}`.slice(0, 3000)
     this.saveChats.flush()
     this.taskWrites.flush()
     this.fullAccess.flush()
+    this.studies.flush()
   }
 
   /**
@@ -5756,6 +5841,7 @@ ${task.brief}`.slice(0, 3000)
     this.wordWaits(task)
     if (handoff && !this.registerProtected(chat)) return 'Cannot save this chat. The assignment did not start. Check free space and folder access.'
     list.push(task)
+    this.studies.taskMade(this.session(chat, from).key, task.id)
     if (!this.setTask(task, 'queued')) return 'This assignment could not be saved. No worker was started. Check free space and folder access before retrying.'
 
     if (auto && isLead && this.settings.idleAccounts) this.placed(to.id)
@@ -6620,6 +6706,7 @@ ${task.brief}`.slice(0, 3000)
       target.enqueue(
         {
           kind: 'ask',
+          study: this.studies.of(this.session(chat, from).key),
           text: `${pre.text}<question from="${esc(from.name)}">\n${text}\n</question>\n\n${from.name} has paused their work to wait for your answer. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
           origin: { kind: 'peer', name: from.name },
           itemIds: [...pre.itemIds, item.id],
@@ -7111,7 +7198,7 @@ ${task.brief}`.slice(0, 3000)
           sources: z.array(z.string()).describe('Each source as "title, URL, date"'),
           lesson: z.boolean().optional().describe('true when this adds a dated lesson to a skill already in use'),
         },
-        run: async (a) => this.skills.propose({ name: String(a.name || ''), description: String(a.description || ''), body: String(a.body || ''), sources: Array.isArray(a.sources) ? a.sources.map(String) : [], lesson: !!a.lesson }),
+        run: async (a) => this.skills.propose({ name: String(a.name || ''), description: String(a.description || ''), body: String(a.body || ''), sources: Array.isArray(a.sources) ? a.sources.map(String) : [], lesson: !!a.lesson }, this.studies.proposing(session.key, chat.id, { id: me.id, name: me.name, provider: me.provider }, String(a.name || '').trim())),
       },
     )
     const vault = this.vault?.exists ? this.vault : null
@@ -7249,7 +7336,7 @@ ${task.brief}`.slice(0, 3000)
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
-    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => {
+    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
       return stoppable(session,{ ...tool,run: async (...args) => {
         // A decline, a narrow choice, and approval of two workers all exclude
@@ -7865,6 +7952,8 @@ ${task.brief}`.slice(0, 3000)
   }
 
   private async closeHub(): Promise<void> {
+    // First: what is stopped from here on was stopped by closing the app, not by the person.
+    this.studies.close()
     for (const s of this.sessions.values()) s.abandonPreparation()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }

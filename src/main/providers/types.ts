@@ -62,6 +62,12 @@ export type RuntimeEvent =
   | { type: 'tool-input'; id: string; input: unknown }
   | { type: 'tool-end'; id: string; output: string; isError: boolean }
   | { type: 'image'; path: string }
+  /**
+   * The helpers this agent's program still has at work in the background, by the step that started each (Claude Code
+   * lets them work on after the reply has ended). `waking`: the step whose helper just reported back between replies,
+   * while the program acts on it by itself. `gone`: the program was let go, and them with it (`stopped`: by the person).
+   */
+  | { type: 'background'; helpers: string[]; waking?: string | null; gone?: boolean; stopped?: boolean }
   | { type: 'usage'; usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> }
   /** review: a native review's checkpoint as typed numbers (src/shared/review-progress.ts), beside the text older readers show. */
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; review?: import('@shared/review-progress').ReviewProgress }

@@ -4,19 +4,31 @@ import { api, cn } from '@/lib/util'
 import { useStore } from '@/store'
 import type { SkillInfo } from '@shared/skills'
 import { studyDelta, relatedStudies, skillTitle, type StudySnapshot, type StudyRevision } from '@shared/study-map'
+import { running } from '@shared/live-study'
 import { Button, IconButton, Spinner } from '../ui'
 import { usageLine } from '../memory/Skills'
 import { useCortex } from './cortexStore'
 import { glyph, StudyNetwork } from './StudyNetwork'
 import { learningNetwork, type LearningNet, type Neuron } from './learningNetwork'
+import { LiveStudyView } from './LiveStudy'
 import './studies.css'
 
 const state = (s: SkillInfo) => s.status === 'off' ? 'Off' : s.status === 'proposed' ? 'Proposal' : s.update ? 'Update pending' : 'In use'
 const versionLabel = (r: StudyRevision) => (r.role === 'proposal' ? 'Proposal' : r.role === 'current' ? 'Current' : 'Version ' + r.n) + ' · ' + r.file.meta.learned
 const format = (s: SkillInfo) => [s.learned, s.versions, s.update, s.check?.at, s.status, s.lessons, s.description, ...s.sources].join('\n')
 
-/** Existing checked skills, earlier versions and failed proposals. No chat scan, network or model. */
+/** A study being watched, or the finished ones. A running study comes first until the person goes to the others. */
 export default function Studies({ library }: { library?: string }) {
+  const liveId = useCortex(s => s.liveId)
+  const now = useStore(s => s.studies.find(running)?.id)
+  const id = liveId === 'off' ? null : liveId || now
+  // It stays when it ends: what was watched does not vanish at its best moment.
+  useEffect(() => { if (id && !useCortex.getState().liveId) useCortex.setState({ liveId: id }) }, [id])
+  return id ? <LiveStudyView key={id} id={id} back={() => useCortex.getState().study(null)} /> : <Finished library={library} />
+}
+
+/** Existing checked skills, earlier versions and failed proposals. No chat scan, network or model. */
+function Finished({ library }: { library?: string }) {
   const skills = useStore(s => s.skills)
   const rev = useCortex(s => s.rev)
   const pin = useCortex(s => s.studyName)
@@ -118,6 +130,7 @@ function StudyDetail({ snapshot, refresh, changePage }: { snapshot: StudySnapsho
   const before = revisions[revisions.indexOf(shown) - 1]
   const [previewing, previewNote] = useState(false)
   const [saving, save] = useState(false)
+  const watched = useStore(s => s.studies.filter(x => !running(x) && x.skills.some(k => k.ok && k.name === skill.name)).sort((a, b) => b.startedAt - a.startedAt)[0]?.id)
   const [issue, setIssue] = useState('')
   useEffect(() => { previewNote(false); setIssue('') }, [shown.n, shown.role, preview?.fingerprint])
   const mode = shown.role === 'proposal' ? 'Proposal' : shown.role === 'past' ? 'Earlier version' : state(skill)
@@ -147,6 +160,7 @@ function StudyDetail({ snapshot, refresh, changePage }: { snapshot: StudySnapsho
       {preview && shown.role === 'current' && <Button size="sm" data-study-preview aria-expanded={previewing} onClick={() => previewNote(!previewing)}>
         {previewing ? <X size={14}/> : <FileText size={14}/>}{previewing ? 'Close preview' : 'Preview as note'}
       </Button>}
+      {watched && <Button size="sm" data-study-again onClick={() => useCortex.getState().watch(watched)}><History size={14}/>Watch how it was learned</Button>}
       <IconButton label="Refresh connections" onClick={refresh}><RefreshCw size={14}/></IconButton>
     </div>
     <h2 className="text-[22px] leading-tight font-semibold tracking-tight [overflow-wrap:anywhere]">{skillTitle(skill.name)}</h2>

@@ -107,3 +107,35 @@ export function saveStudy(skills: StudyLibrary, library: Library | null, name: s
     return { ok: false, error: 'Could not safely create the note. Check the folder and its write permissions, then refresh.' }
   }
 }
+
+/**
+ * Takes back a note a study made, only while it is still exactly what was written. Anything else (edited,
+ * replaced, moved, a link in its place) is left alone. The file is moved aside first, so an edit that lands
+ * between the look and the removal is put back rather than lost.
+ */
+export function undoStudy(library: Library | null, note: { path: string; hash: string; library: string }): { ok: true } | { ok: false; error: string } {
+  const changed = { ok: false as const, error: 'The note was changed after it was saved, so it was left as it is.' }
+  try {
+    if (!library || fs.realpathSync(library.root) !== note.library) return { ok: false, error: 'That note is in another library. Open it to undo.' }
+    // A study note is always one file at the top of the library.
+    if (path.basename(note.path) !== note.path) return changed
+    const file = path.join(library.root, note.path)
+    const same = (f: string): boolean => fs.lstatSync(f).isFile() && digest(fs.readFileSync(f, 'utf8')) === note.hash
+    if (!fs.existsSync(file)) return { ok: false, error: 'The note is no longer there.' }
+    if (!same(file)) return changed
+    const aside = path.join(library.root, '.study-' + randomUUID() + '.tmp')
+    fs.renameSync(file, aside)
+    if (!same(aside)) {
+      try { fs.linkSync(aside, file) } catch { fs.linkSync(aside, file.replace(/\.md$/i, ' (your edit).md')) }
+      fs.unlinkSync(aside)
+      return changed
+    }
+    fs.unlinkSync(aside)
+    library.refresh(true)
+    return { ok: true }
+  } catch {
+    return { ok: false, error: 'The note could not be removed. Check the folder and its write permissions.' }
+  }
+}
+
+export const studyDigest = digest

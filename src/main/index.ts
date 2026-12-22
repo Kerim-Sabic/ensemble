@@ -571,6 +571,9 @@ function registerIpc(): void {
       engine: () => hub.vaultEngine(),
       embed: (texts) => hub.vaultEmbed(texts),
     }),
+    liveStudy: (id: string) => hub.studies.get(String(id)),
+    liveStudySave: (id: string, makeLibrary?: boolean) => hub.studies.saveNote(id, makeLibrary === true),
+    liveStudyUndo: (id: string) => hub.studies.undoNote(id),
     // Cortex in Claude Code and Claude Desktop. A test or demo run gets a home of its own, so it never
     // touches the real Claude config of the computer it runs on.
     ...connectApi(() => ({

@@ -1110,6 +1110,7 @@ export interface Bootstrap {
   memory: MemoryNote[]
   /** The skills library (curated and learned). Absent in a build from before it. */
   skills?: import('./skills').SkillInfo[]
+  studies?: import('./live-study').LiveSummary[]
   screens: ScreenState[]
   vault: VaultInfo | null
   env: {
@@ -1202,6 +1203,9 @@ export type HubEvent =
   | { type: 'task'; task: Task }
   | { type: 'memory'; notes: MemoryNote[] }
   | { type: 'skills'; skills: import('./skills').SkillInfo[] }
+  /** A study moved on (src/shared/live-study.ts), or its chat was deleted. */
+  | { type: 'study'; study: import('./live-study').LiveSummary; record: import('./live-study').LiveStudy }
+  | { type: 'study-gone'; id: string }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'crazy-launch'; chatId: string }
   | { type: 'theme'; dark: boolean }
@@ -1491,6 +1495,10 @@ export interface EnsembleApi extends OperatorBridge {
   cortexLibrary(): Promise<CortexLibraryInfo | null>
   cortexStudy(name: string, page?: number): Promise<import('./study-map').StudySnapshot | null>
   cortexSaveStudy(name: string, fingerprint: string): Promise<import('./study-map').StudySaved>
+  /** The live record of a study; saving what it learned as a note (in a new library when asked for one), and taking that note back. */
+  liveStudy(id: string): Promise<import('./live-study').LiveStudy | null>
+  liveStudySave(id: string, makeLibrary?: boolean): Promise<{ ok: true; path?: string } | { ok: false; error: string }>
+  liveStudyUndo(id: string): Promise<{ ok: true; path?: string } | { ok: false; error: string }>
   cortexTree(): Promise<CortexTreeNode | null>
   cortexList(folder: string): Promise<CortexNoteRow[]>
   cortexRecent(): Promise<CortexNoteRow[]>

@@ -11,6 +11,7 @@ import { Review } from './Review'
 import { GraphTab } from './GraphTab'
 import { NewNote } from './NewNote'
 import { Switcher } from './Switcher'
+import { LearningNow } from './LearningNow'
 
 const Studies = lazy(() => import('./Studies'))
 
@@ -86,7 +87,7 @@ export function CortexView() {
   }, [setSearch])
 
   if (info === undefined) return <div className="h-full bg-surface-2" />
-  if (!info && tab !== 'studies' && tab !== 'learned') return <NoLibrary onBring={() => setImport(true)} />
+  if (!info && tab !== 'studies' && tab !== 'learned') return <div className="flex h-full flex-col bg-surface-2"><LearningNow /><div className="min-h-0 flex-1"><NoLibrary onBring={() => setImport(true)} /></div></div>
 
   return (
     <div className="flex h-full flex-col bg-surface-2">
@@ -126,6 +127,7 @@ export function CortexView() {
         </div>
         </>}
       </div>
+      <LearningNow />
       {info && obsidian && !hidden && tab === 'notes' && (
         <div className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2 text-[12.5px] text-ink-2">
           <LibraryBig className="size-4 shrink-0 text-ink-3" strokeWidth={1.7} />
