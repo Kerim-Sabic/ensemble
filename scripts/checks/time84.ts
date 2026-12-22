@@ -1,10 +1,14 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Ctx } from './ctx'
 import { Library } from '../../src/main/cortex/library'
 import { aroundNote, ChatSaves, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
 import { cortexApi } from '../../src/main/cortex/ipc'
+import { BrainRenderer } from '../../src/renderer/src/components/cortex/graph/brain/BrainRenderer'
+import { dateOf, spokenDay, thereBy, timeModel } from '../../src/renderer/src/components/cortex/graph/time/model'
 import type { LiveStudy } from '../../src/shared/live-study'
 import { bulkWords, dateInName, dayAt, dayNumber, dayOf, originWords, readDate, storyOf, nameless, updatedOn, writtenOn, type CortexTime } from '../../src/shared/cortex-time'
 
@@ -237,14 +241,24 @@ export default async function checks(c: Ctx): Promise<void> {
     const soon = mb.look()!.events.length
     late += 11 * 60_000
     same('time: notes that stay gone are told, also when nothing else changes', [soon, mb.look()!.events.filter((e) => e[1] === 'g').length], [0, 20])
-// The clock goes back: what is recorded for later days waits, and is not today's.
+    // The clock goes back: what is recorded for later days waits, and is not today's.
     day = at(12, 11, 10)
     const back = see()
     check('time: with the clock set back, later entries are left out and counted', back.today === '2026-12-11' && back.events.every((e) => e.day <= '2026-12-11') && back.later! >= 5, JSON.stringify([back.today, back.later, back.events]))
+    const backDays = timeModel(back, [])
+    same('time: and today’s list is empty of them', [backDays.days, backDays.eventsOn.get(backDays.days) ?? [], backDays.per[backDays.days].linked], [3, [], 0])
     day = at(12, 14, 12)
     // A deleted note still counts on the days it was there.
+    const totals = (x: CortexTime): string[] => {
+      const m = timeModel(x, [])
+      return Array.from({ length: m.days }, (_, i) => `${dateOf(m, i + 1).slice(8)} ${thereBy(m, i + 1)}`)
+    }
+    const beforeIt = totals(see())
     fs.rmSync(path.join(kept, 'To.md'))
     same('time: a deleted note is known to have been there from its day to the day it went', see().past, [{ from: '2026-12-09', to: '2026-12-14' }])
+    const afterIt = totals(see())
+    same('time: deleting a note leaves the totals of earlier days as they were', [afterIt.slice(0, -1), afterIt.at(-1)], [beforeIt.slice(0, -1), '14 1 note'])
+    check('time: a day of which that is not known says "at least"', afterIt[0] === '09 at least 2 notes' && afterIt[1] === '10 2 notes' && /At least 2 notes by then/.test(spokenDay(timeModel(see(), []), 1)), afterIt.join(' | '))
     // A damaged record: nothing breaks, what can be read is kept, and it is said.
     const bookFile = path.join(base, 'state4', 'time.json')
     const good = JSON.parse(fs.readFileSync(bookFile, 'utf8'))
@@ -252,14 +266,18 @@ export default async function checks(c: Ctx): Promise<void> {
       fs.writeFileSync(bookFile, text)
       const b = new TimeBook(kl, path.join(base, 'state4'), () => day)
       kl.refresh(true)
-      return { t: timeOf(kl, { book: b.look(), saves: null, now: day, chats: 'read' }), file: JSON.parse(fs.readFileSync(bookFile, 'utf8')) }
+      try {
+        return { t: timeOf(kl, { book: b.look(), saves: null, now: day, chats: 'read' }), file: JSON.parse(fs.readFileSync(bookFile, 'utf8')) }
+      } catch (e) {
+        return { t: { hurt: `the view broke: ${(e as Error).message}`, events: [] as CortexTime['events'] } as CortexTime, file: { events: [] } }
+      }
     }
     const some = reopen(JSON.stringify({ ...good, events: [null, ...good.events, [1, 'zz', 5], { a: 1 }] }))
     same('time: a record with broken entries keeps the good ones and says so', [some.t.hurt, some.file.events.length, some.t.events.filter((e) => e.kind === 'linked').length], ['2026-12-14', good.events.length, 2])
     const bare = reopen(JSON.stringify({ ...good, notes: null, names: 7 }))
     same('time: one that lost its list of notes does not call every note new', [bare.t.hurt, bare.file.events.length], ['2026-12-14', good.events.length])
     const none = reopen(JSON.stringify(good).slice(0, 200))
-    same('time: one cut in half starts again, says so, and the damaged one is kept', [none.t.hurt, none.t.since, none.file.events.length, fs.readFileSync(path.join(base, 'state4', 'time.damaged.json'), 'utf8').length], ['2026-12-14', '2026-12-14', 0, 200])
+    same('time: one cut in half starts again, says so, and the damaged one is kept', [none.t.hurt, none.t.since, none.file.events.length, fs.existsSync(path.join(base, 'state4', 'time.damaged.json')) && fs.readFileSync(path.join(base, 'state4', 'time.damaged.json'), 'utf8').length], ['2026-12-14', '2026-12-14', 0, 200])
     const newer = JSON.stringify({ ...good, v: 9 })
     fs.writeFileSync(bookFile, newer)
     const held = new TimeBook(kl, path.join(base, 'state4'), () => day).look()
@@ -281,6 +299,7 @@ export default async function checks(c: Ctx): Promise<void> {
     seenNames.push(await names())
     same('time: a chat shared a moment ago is anonymous in the very next answer', seenNames, [true, false, true, false])
     check('time: and what the window still holds loses its names at once', !/Pricing for shops|"mine"|"s1"|how to test/.test(JSON.stringify(nameless(t))) && nameless(t).notes.length === t.notes.length)
+    theBrain(c)
     const room = c.hub.createChat({ title: 'Kept apart', cwd: null })
     const before = room.everShared
     const mark = (c.hub.rooms as unknown as { host: { markShared(id: string, s: unknown): void } }).host
@@ -300,4 +319,72 @@ export default async function checks(c: Ctx): Promise<void> {
   void keepTime
   await c.pause(1400) // the record's own timer
   fs.rmSync(base, { recursive: true, force: true })
+}
+
+/** The brain's own camera and clean-up, run without a graphics card: what they need of the drawing is stood in for. */
+function theBrain(c: Ctx): void {
+  const g = globalThis as unknown as Record<string, unknown>
+  const had = { window: g.window, cancelAnimationFrame: g.cancelAnimationFrame }
+  g.window ??= {}
+  g.cancelAnimationFrame ??= () => {}
+  try {
+    // The Graph opens in a wide window and swings round for five seconds. After one of them a day is opened and the window made small.
+    const stage = { clientWidth: 1172, clientHeight: 740 }
+    let time = 0
+    const camera = new THREE.PerspectiveCamera(32, stage.clientWidth / stage.clientHeight, 1, 20000)
+    const extent = { x: 62, y: 58, z: 84 }
+    const r = Object.assign(Object.create(BrainRenderer.prototype) as object, {
+      container: stage, camera, extent, renderer: { domElement: stage, setSize() {} }, composer: { setSize() {}, render() {} },
+      controls: { target: new THREE.Vector3(), update: () => camera.lookAt(r.controls.target) }, clock: { getElapsedTime: () => time },
+      centroid: new THREE.Vector3(), homeDir: new THREE.Vector3(-0.82, 0.42, 0.5), insetLeft: 0, insetRight: 0, insetSum: 0,
+      U: Object.fromEntries(['uTime', 'uFogNear', 'uFogRange', 'uRest', 'uFlat'].map((k) => [k, { value: 0 }])), bgCentre: { value: new THREE.Vector2() }, bgAspect: { value: 1 },
+      orbit: null, fly: null, waves: [], lastFrame: 0, frames: 0, frameMs: 0, flatT: 0, flatTarget: 0, restT: 1, restTarget: 1, stepTime() {}, setThickOffsets() {},
+    }) as unknown as { controls: { target: THREE.Vector3 }; intro(s: number): void; setInsets(l: number, r: number): void; frameAll(i: boolean): void; resize(): void; frame(): void }
+    const run = (to: number): void => {
+      for (; time < to; time += 1 / 60) r.frame()
+    }
+    r.resize()
+    r.setInsets(276, 0)
+    r.intro(5)
+    run(1)
+    r.setInsets(276, 344)
+    r.frameAll(false)
+    stage.clientWidth = 692
+    stage.clientHeight = 500
+    r.resize()
+    r.setInsets(0, 300)
+    r.frameAll(false)
+    run(8)
+    camera.updateMatrixWorld()
+    // The brain's outline: an egg of its size, seen from where the camera came to rest.
+    const across = Array.from({ length: 2000 }, (_, i) => {
+      const y = 1 - (2 * i + 1) / 2000
+      const [ring, turn] = [Math.sqrt(1 - y * y), i * 2.39996]
+      return new THREE.Vector3(Math.cos(turn) * ring * extent.x, y * extent.y, Math.sin(turn) * ring * extent.z).project(camera).x
+    })
+    const [left, right] = [Math.min(...across), Math.max(...across)].map((x) => Math.round((x * 0.5 + 0.5) * stage.clientWidth))
+    c.check('time: in a small window the brain ends up whole beside the day’s list', left >= 0 && right <= 692 - 300, `from ${left} to ${right} px, the list begins at ${692 - 300}`)
+
+    // Leaving the Graph: React takes the canvas off the page first. The page must then hold nothing of it.
+    // Listeners the way a browser keeps them, where `true` means capture (Node's EventTarget only knows the object form).
+    const kept = new Map<string, (e: unknown) => void>()
+    const ids = new Map<unknown, number>()
+    const slot = (type: string, f: unknown, o?: boolean | { capture?: boolean }): string => `${type} ${ids.get(f) ?? ids.set(f, ids.size).get(f)} ${typeof o === 'object' ? !!o.capture : !!o}`
+    const page = {
+      addEventListener: (type: string, f: (e: unknown) => void, o?: boolean | { capture?: boolean }) => void kept.set(slot(type, f, o), f),
+      removeEventListener: (type: string, f: unknown, o?: boolean | { capture?: boolean }) => void kept.delete(slot(type, f, o)),
+    }
+    let onPage = true
+    const canvas = { style: {}, clientWidth: 1, clientHeight: 1, addEventListener() {}, removeEventListener() {}, remove() {}, getRootNode: () => (onPage ? page : canvas) }
+    const controls = new OrbitControls(new THREE.PerspectiveCamera(), canvas as unknown as HTMLElement)
+    const b = Object.assign(Object.create(BrainRenderer.prototype) as object, { controls, controlsRoot: page, clearMeshes() {}, composer: { dispose() {} }, renderer: { dispose() {}, domElement: canvas } }) as unknown as { dispose(): void }
+    // The key is still held down as the Graph is left.
+    for (const [k, f] of [...kept]) if (k.startsWith('keydown')) f({ key: 'Control' })
+    const open = kept.size
+    onPage = false
+    b.dispose()
+    c.same('time: the page lets go of the brain when the Graph is left', [open, [...kept.keys()]], [2, []])
+  } finally {
+    for (const [k, v] of Object.entries(had)) if (v === undefined) delete g[k]
+  }
 }
