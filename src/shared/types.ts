@@ -239,7 +239,7 @@ export interface Settings {
   smartModels: boolean
   /** Opt in to one automatic worker per free sign-in, keeping the lead's sign-in clear. */
   idleAccounts?: boolean
-  /** A lighter reply for simple messages in Auto, and activity checks without a provider. */
+  /** A lighter reply for simple messages in Auto (on unless false), and, when true, activity questions answered without a provider. */
   quickReplies?: boolean
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
@@ -1576,6 +1576,8 @@ export interface EnsembleApi extends OperatorBridge {
   onCortexDiagnose(cb: (ev: CortexDiagnoseProgress) => void): () => void
 
   send(req: SendRequest): Promise<void>
+  /** The person is typing in a chat: start what their message will go to, ahead of Send. No model is called. */
+  prepareChat(chatId: string, to: string, draft: string): Promise<boolean>
   stop(chatId: string, accountId?: string): Promise<void>
 
   /** Sets the chat's goal and puts the lead to work on it. null takes the goal off the chat (it stops if it was running). */

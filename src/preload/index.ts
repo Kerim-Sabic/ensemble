@@ -156,6 +156,7 @@ const METHODS = [
   'cortexImportAsk',
   'cortexImportDismiss',
   'send',
+  'prepareChat',
   'stop',
   'setGoal',
   'goalAction',

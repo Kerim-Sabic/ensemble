@@ -637,8 +637,8 @@ export function SettingsDialog() {
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
           </SRow>
           <SRow label="Quick replies" keywords="fast short chat effort progress light conversation"
-            hint="Use lighter effort for greetings and simple questions in Auto. Ask “What’s the progress?” to check activity without interrupting a reply. You can always type /progress.">
-            <Toggle checked={settings.quickReplies === true} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
+            hint="Greetings, short general questions and small follow-ups in Auto get a quick, light reply. An effort you chose stays. Type /progress to check activity without interrupting a reply.">
+            <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
           </SRow>
           <SRow wide label="Use idle accounts" keywords="automatic routing balance spare worker Google sign in provider"
             hint="Rotate automatic assignments among idle Claude, ChatGPT and Gemini accounts. Save the lead’s allowance. Gemini only joins chats you’re attending.">

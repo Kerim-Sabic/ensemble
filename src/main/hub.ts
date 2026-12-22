@@ -81,6 +81,7 @@ import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
+import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -3203,6 +3204,52 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
+  /** The session holding a program started ahead of time: one at a time. */
+  private warmed: AgentSession | null = null
+
+  /** What a simple message is judged against (src/shared/simple.ts lightTurn). */
+  private said(session: AgentSession, ready: boolean): { replied: boolean; ready: boolean; size: number } {
+    return {
+      replied: session.items.some((i) => i.kind === 'assistant' && !!i.text),
+      ready,
+      size: session.items.reduce((n, i) => n + ('text' in i ? i.text?.length || 0 : 0) + ('output' in i ? i.output?.length || 0 : 0), 0),
+    }
+  }
+
+  /**
+   * The person is typing: the program their message will go to is started now, so Send does not wait
+   * for it. Claude only (ChatGPT starts one for each reply). Nothing reaches a model. True when ready.
+   */
+  prepare(chatId: string, to: string, draft = ''): boolean {
+    const chat = this.chats.get(chatId)
+    const account = this.accounts.get(to)
+    const text = draft.trim()
+    if (!chat || !account || !account.enabled || account.spawned || account.provider !== 'claude' || account.effort === 'persistent' || text.startsWith('/')) return false
+    if (!this.accounts.isReady(account.id) || this.accounts.limitedUntil(account.id)) return false
+    if (chat.watchId || chat.shared || chat.imported || chat.recovery || chat.goal || chat.sessions[account.id]?.fork ||
+      this.guard.gateFor(chat.id, account.id) || !exists(chat.cwd)) return false
+    // An effort the model does not have is said in the chat when the program is built: not while someone types.
+    if (account.effort && !effortAvailable(selectedModel(this.choices(account), account.model), account.effort)) return false
+    const session = this.session(chat, account)
+    if (session.busy) return false
+    // The same shape Send would ask for, so the program made here is the one it uses.
+    const plain = this.lead(chat)?.id === account.id && !this.ultraOf(chat)
+    // A program only started ahead of time may still be swapped for the lighter one.
+    const light = plain && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram && !session.prepared)) : null
+    let run: RunSpec | undefined
+    if (light === 'brief') {
+      const choice = selectedModel(this.choices(account), account.model)
+      run = { model: choice?.value ?? account.model, effort: account.effort ?? replyEffort(choice, account.effort), quick: true, briefReply: true }
+    }
+    const first = !chat.sessions[account.id]?.providerSessionId && !session.items.length
+    const coding = light === 'follow' ? session.hasCodingRuntime
+      : !run && plain && !!text && !!taskProfile(text).coding && (first || session.hasCodingRuntime)
+    if (this.warmed && this.warmed !== session) this.warmed.cool()
+    const ready = session.prepare({ run, coding })
+    this.warmed = session.prepared ? session : null
+    return ready
+  }
+
   send(req: SendRequest): void {
     if (!req.scope && this.localProgress(req)) return
     const chat = this.need(req.chatId)
@@ -3345,12 +3392,17 @@ ${task.brief}`.slice(0, 3000)
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
-    const automatic = !scope && simple && !!this.settings.quickReplies && !cmd && !mode && !session.busy &&
-      this.lead(chat)?.id === account.id && !this.ultraOf(chat)
+    // A greeting, a short general question or a small follow-up in Auto needs no long thinking
+    // (src/shared/simple.ts). It takes the short briefing, or stays with the program that is already
+    // there, only lighter. Anything chosen by hand (a way of working, a model, an effort, Max) stays.
+    const ease = !scope && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
+      !this.ultraOf(chat) && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram)) : null
+    const automatic = ease === 'brief'
+    const followUp = ease === 'follow'
     if (automatic) mode = 'quick'
     const answer = scope?.kind === 'answer'
     const quick = eligible && (mode === 'quick' || answer)
-    const brief = answer || (quick && simple)
+    const brief = answer || (quick && (simple || automatic))
     const item: Item = {
       id: uid('u'),
       kind: 'user',
@@ -3417,7 +3469,7 @@ ${task.brief}`.slice(0, 3000)
       if (!quick) this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
-    const fit = !scope && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const fit = !scope && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
@@ -3446,6 +3498,8 @@ ${task.brief}`.slice(0, 3000)
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = auto.note + body
     }
+    // A small follow-up goes without the team's notes: one line that it needs none.
+    else if (followUp) body = LIGHT_NOTE + body
     // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
     if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
       const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
@@ -3478,7 +3532,8 @@ ${task.brief}`.slice(0, 3000)
       body = this.importDigest(session) + body
     }
     // An explicitly input-only request defers recall to the first normal message.
-    if (jsonOnly || brief) item.inputOnly = true
+    // A simple message is not a request for work: recall waits for one.
+    if (jsonOnly || brief || followUp) item.inputOnly = true
     if (!item.inputOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
     // The lead is known to be out of allowance: the message waits for the refill, or for whoever takes over, instead of failing.
     const dry = toLead && !goalIn ? this.accounts.limitedUntil(account.id) : null
@@ -3498,9 +3553,15 @@ ${task.brief}`.slice(0, 3000)
     const plan = standalone ? jsonPlan(text, model) : undefined
     const choice = quick && !leadIn ? selectedModel(this.choices(account), account.model) : undefined
     const light = quick && !leadIn ? {
-      model: choice?.value ?? account.model, effort: replyEffort(choice, account.effort), quick, briefReply: brief,
+      // Sent this way by the app itself, an effort the person chose stays theirs.
+      model: choice?.value ?? account.model, effort: (automatic && account.effort) || replyEffort(choice, account.effort), quick, briefReply: brief,
       why: automatic ? 'Quick replies is on for simple messages' : 'Quick for this message',
     } : undefined
+    // A follow-up stays in the running conversation. Its effort goes down only where the model keeps
+    // what it has read across the change: elsewhere the whole conversation would be read again.
+    const lighter = followUp && !leadIn && !account.effort && account.provider === 'claude' &&
+      (!chat.sessions[account.id]?.providerSessionId || keepsCacheAcrossEffort(session.state.model || account.model))
+      ? replyEffort(selectedModel(this.choices(account), account.model), undefined) : undefined
     const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut && !media.review &&
       !attachments.length && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
       account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
@@ -3522,7 +3583,9 @@ ${task.brief}`.slice(0, 3000)
       liveText: !scope && account.provider === 'gemini' && !mode && !leadIn && !attachments.length && !control &&
         !req.work && !goalIn && !loopIn && !studying && !cmd && !standalone && !record,
       jsonOnly: standalone,
-      coding: coding && !jsonOnly && !leadIn,
+      // A follow-up keeps the briefing it has: another one would start the program again.
+      coding: (followUp ? session.hasCodingRuntime : coding && !jsonOnly) && !leadIn,
+      liveEffort: lighter,
       images,
       origin: { kind: 'human' },
       itemIds: [...pre.itemIds, item.id],

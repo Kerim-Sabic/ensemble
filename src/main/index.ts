@@ -774,6 +774,7 @@ function registerIpc(): void {
     },
 
     send: (req: Parameters<typeof hub.send>[0]) => hub.send(req),
+    prepareChat: (chatId: string, to: string, draft: string) => hub.prepare(String(chatId), String(to), String(draft || '')),
     stop: (chatId: string, accountId?: string) => hub.stop(chatId, accountId),
     setGoal: (chatId: string, input: Parameters<typeof hub.setGoal>[1]) => hub.setGoal(chatId, input || null),
     goalAction: (chatId: string, action: Parameters<typeof hub.goalAction>[1]) => hub.goalAction(chatId, action),
