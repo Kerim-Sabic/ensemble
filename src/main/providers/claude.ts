@@ -17,6 +17,7 @@ import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionS
 import type { TurnUsage } from '@shared/usage'
 import { AsyncQueue, cleanEnv, clip, mimeOf, uid } from '../util'
 import { NO_QUESTION_WORDS } from '@shared/fullaccess'
+import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
@@ -193,6 +194,8 @@ export class ClaudeRuntime implements AgentRuntime {
   private turnStart = 0
   private inTurn = false
   private lastError: string | null = null
+  /** The program said this account is past its plan's allowance and on extra usage. */
+  private extra = false
   private pendingText: string[] = []
   private pendingThinking: string[] = []
   private blocks = new Map<number, { id: string; kind: 'text' | 'thinking' }>()
@@ -450,6 +453,7 @@ export class ClaudeRuntime implements AgentRuntime {
         const usage = usageFromEvent(m.rate_limit_info as unknown as Record<string, unknown>)
         if (usage) this.emit({ type: 'usage', usage })
         if (m.rate_limit_info.status === 'rejected') this.lastError = 'rate_limit'
+        if (typeof m.rate_limit_info.isUsingOverage === 'boolean') this.extra = m.rate_limit_info.isUsingOverage
         return
       }
 
@@ -498,7 +502,7 @@ export class ClaudeRuntime implements AgentRuntime {
           steps: m.num_turns,
           tokens: m.usage?.output_tokens || undefined,
           // The main loop's tokens for this turn (the SDK reports them per turn), and the running cost total for the conversation.
-          usage: claudeUsage(m.usage as Parameters<typeof claudeUsage>[0]),
+          usage: paidExtra(claudeUsage(m.usage as Parameters<typeof claudeUsage>[0]), this.extra),
           costTotal: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined,
           checkpoint: this.edited ? m.user_message_uuid || this.turnId || undefined : undefined,
           reason: failed ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
@@ -744,9 +748,13 @@ export class ClaudeRuntime implements AgentRuntime {
   }
 }
 
+/** A turn that ran past the plan's allowance says so (src/shared/billing.ts). */
+const paidExtra = (u: ReturnType<typeof claudeUsage>, extra: boolean): ReturnType<typeof claudeUsage> => (u && extra ? { ...u, paid: 'extra' } : u)
+
 export interface ClaudeProbe {
   email?: string
   plan?: string
+  pays?: Pays
   organization?: string
   models: ModelOption[]
   commands: CommandInfo[]
@@ -834,6 +842,7 @@ export async function probeClaude(configDir: string | null, cwd: string, executa
     return {
       email: init.account?.email,
       plan: init.account?.subscriptionType,
+      pays: claudePays(init.account),
       organization: init.account?.organization,
       models,
       commands: (init.commands || [])

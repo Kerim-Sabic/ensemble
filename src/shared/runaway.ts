@@ -110,10 +110,24 @@ export class LoopWatch {
   }
 }
 
+/** From this share of a limit on, the agent is told once to save its work and report (src/shared/limit-report.ts). */
+export const NEAR_LIMIT = 0.8
+
+/** The limit a task is closest to, once it has used most of it: what it says for the agent and the person. Null with room left. */
+export function nearLimits(t: { steps: number; startedAt?: number; usd: number; paid?: string }, limits: TaskLimits, now = Date.now()): string | null {
+  const ran = t.startedAt ? (now - t.startedAt) / 60_000 : 0
+  const near = [
+    { share: t.steps / limits.steps, text: `${t.steps} of ${limits.steps} tool steps used` },
+    { share: ran / limits.minutes, text: `${Math.floor(ran)} of ${limits.minutes} minutes used` },
+    { share: limits.usd > 0 ? t.usd / limits.usd : 0, text: `about $${t.usd.toFixed(2)} of $${limits.usd} used, estimated at API prices${t.paid ? ` (${t.paid})` : ''}` },
+  ].filter((n) => n.share >= NEAR_LIMIT).sort((a, b) => b.share - a.share)
+  return near[0]?.text ?? null
+}
+
 /** Whether a task has gone past its limits on steps, time or cost; the reason, or null. */
-export function overLimits(t: { steps: number; startedAt?: number; usd: number }, limits: TaskLimits, now = Date.now()): string | null {
+export function overLimits(t: { steps: number; startedAt?: number; usd: number; paid?: string }, limits: TaskLimits, now = Date.now()): string | null {
   if (t.steps >= limits.steps) return `it took ${t.steps} tool steps (the limit is ${limits.steps})`
   if (t.startedAt && now - t.startedAt >= limits.minutes * 60_000) return `it ran for ${Math.round((now - t.startedAt) / 60_000)} minutes (the limit is ${limits.minutes})`
-  if (limits.usd > 0 && t.usd >= limits.usd) return `it used about $${t.usd.toFixed(2)} at API prices (the limit is $${limits.usd})`
+  if (limits.usd > 0 && t.usd >= limits.usd) return `it used about $${t.usd.toFixed(2)} at API prices${t.paid ? `, ${t.paid}` : ''} (the limit is $${limits.usd})`
   return null
 }

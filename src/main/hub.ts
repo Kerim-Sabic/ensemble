@@ -134,11 +134,15 @@ import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { createWorktree, diffOf, freeGb, mergeWorktree, removeWorktree, reviewWorktree, STALE_MS } from './worktrees'
 import { gitRoot } from './repository'
-import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } from '@shared/usage'
+import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
+import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
-import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
+import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
+import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
+import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
+import { hasAsks } from './ask-journal'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
@@ -435,7 +439,7 @@ export class Hub implements SessionHost {
   private convModel = new Map<string, string>()
   private convTask = new Map<string, string>()
   /** Tasks whose turn the app stopped because it stopped getting anywhere, with why ("chatId:taskId"). */
-  private haltedTasks = new Map<string, string>()
+  private haltedTasks = new Map<string, { why: string; limit: boolean }>()
   private sessionTools = new Map<string, boolean>()
   /** Who is in the middle of a reply right now. Kept on disk, so a crash leaves a trace of what was cut short. */
   private running = new Map<string, Set<string>>()
@@ -524,7 +528,7 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       ledger: () => this.ledger.read(400),
       accounts: () => [
-        ...this.accounts.accounts.map((a) => ({ id: a.id, name: a.name, provider: a.provider, plan: this.accounts.statuses.get(a.id)?.plan, configDir: a.configDir })),
+        ...this.accounts.accounts.map((a) => ({ id: a.id, name: a.name, provider: a.provider, plan: this.accounts.statuses.get(a.id)?.plan, pays: this.accounts.statuses.get(a.id)?.pays, configDir: a.configDir })),
         ...[...this.chats.values()].flatMap((c) => (c.agents || []).map((a) => ({ id: a.id, name: a.name, provider: a.provider, base: baseOf(a) }))),
       ],
       planPrices: () => this.settings.planPrices,
@@ -684,7 +688,7 @@ export class Hub implements SessionHost {
       addItem: (chatId, agentId, item) => {
         const chat = this.chats.get(chatId)
         const a = this.accounts.get(agentId)
-        if (chat && a) this.session(chat, a).add(item)
+        if (chat && a) isAsk(item) ? this.session(chat, a).addStanding(item) : this.session(chat, a).add(item)
       },
       patchItem: (chatId, agentId, itemId, patch) => this.sessions.get(`${chatId}:${agentId}`)?.patch(itemId, patch),
       wake: (chatId, agentId, text) => {
@@ -1425,7 +1429,7 @@ export class Hub implements SessionHost {
     const states: AgentState[] = []
     // Agents that were sent home are included: what they did stays readable.
     for (const a of [...this.accounts.accounts, ...(chat.agents || [])]) {
-      const has = this.sessions.has(`${id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', id, `${a.id}.json`))
+      const has = this.sessions.has(`${id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', id, `${a.id}.json`)) || hasAsks(this.dataDir, id, a.id)
       if (!has) continue
       const s = this.session(chat, a)
       items[a.id] = s.items
@@ -2186,12 +2190,72 @@ export class Hub implements SessionHost {
   overLimit(session: AgentSession, pending: Pending): string | null {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
-    return overLimits({ steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0 }, this.taskLimits())
+    const used = this.usedOf(task, session)
+    // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
+    if (task.nearLimit?.past && task.nearLimit.to === session.account.id && used.steps - task.nearLimit.steps < WRAP_UP_STEPS) return null
+    return overLimits(used, this.taskLimits())
+  }
+
+  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
+    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
+  }
+
+  /**
+   * Close to a limit: the agent is told once to save its work and report, in the turn under way. Where that
+   * turn takes no words from the app (Gemini), it reads them with the next team tool's answer (lateNote) or
+   * at the start of its next turn, whichever comes first.
+   */
+  nearLimit(session: AgentSession, pending: Pending): void {
+    const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
+    if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
+    const near = nearLimits(this.usedOf(task, session), this.taskLimits())
+    if (near && session.nudge(wrapUpNote(near))) this.toldNear(session, task, near)
+  }
+
+  private toldNear(session: AgentSession, task: Task, what: string, past = false): void {
+    task.nearLimit = { to: session.account.id, at: Date.now(), what, steps: this.usedOf(task, session).steps, ...(past ? { past } : {}) }
+    this.commitTask(task)
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: past ? `Past its limit: ${what}. ${session.account.name} was told to report with what it has.` : `Close to its limit: ${what}. ${session.account.name} was told to save its work and report.` })
+  }
+
+  /** The same words with a team tool's answer, for a turn that cannot be given them directly. */
+  private lateNote(session: AgentSession): string {
+    if (!session.busy || session.takesNotes) return ''
+    const task = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId) : undefined
+    if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return ''
+    const near = nearLimits(this.usedOf(task, session), this.taskLimits())
+    if (!near) return ''
+    this.toldNear(session, task, near)
+    return `\n\n${wrapUpNote(near)}`
+  }
+
+  /** A turn on a task that is close to its limit, or past it, starts with being told so. */
+  private limitAtStart(session: AgentSession, pending: Pending, task: Task): void {
+    const used = { ...this.usedOf(task, session), steps: task.steps || 0 }
+    const over = overLimits(used, this.taskLimits())
+    const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
+    if (over ? told?.past : told) return
+    const near = over || nearLimits(used, this.taskLimits())
+    if (!near) return
+    pending.text = `${over ? pastLimitNote(over) : wrapUpNote(near)}\n\n${pending.text}`
+    this.toldNear(session, task, near, !!over)
+  }
+
+  /** What the app saw of a task it stopped: said, changed, checked, handed out, and how to go on. No model is asked. */
+  private stoppedFacts(session: AgentSession, task: Task, h: { why: string; limit: boolean }): string {
+    const from = task.startedAt || task.createdAt
+    const tree = task.worktree?.state === 'active' ? task.worktree : undefined
+    return stoppedReport({
+      name: session.account.name, agent: session.account.id, taskId: task.id, why: h.why, limit: h.limit,
+      items: session.items.filter((i) => i.ts >= from), cwd: session.chat.cwd,
+      copy: tree && { path: tree.path, branch: tree.branch },
+      out: this.tasksOf(task.chatId).filter((t) => t.from === task.to && t.createdAt >= from).map((t) => ({ id: t.id, to: this.accounts.get(t.to)?.name || 'an agent', title: t.title, status: t.status === 'done' ? 'finished' : t.status === 'running' ? 'still under way' : t.status })),
+    })
   }
 
   /** The app is stopping a turn that stopped getting anywhere: the task it belongs to ends as failed, with why. */
-  onHalt(session: AgentSession, pending: Pending, why: string): void {
-    if (pending.taskId) this.haltedTasks.set(`${session.chat.id}:${pending.taskId}`, why)
+  onHalt(session: AgentSession, pending: Pending, why: string, limit = false): void {
+    if (pending.taskId) this.haltedTasks.set(`${session.chat.id}:${pending.taskId}`, { why, limit })
   }
 
   /** What a fresh conversation is told about the agent's earlier work in this chat: its last few tasks and how they ended. */
@@ -2211,6 +2275,14 @@ export class Hub implements SessionHost {
 
   /** This turn's usage with its cost: the difference between the provider's running total and the last one kept (src/shared/usage.ts). */
   meter(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
+    const own = this.metered(session, ev)
+    if (!own) return own
+    // How it was paid is written down now: the sign-in and its allowance may be different tomorrow.
+    const paid = paidBy(own, this.accounts.statuses.get(this.accounts.baseId(session.account.id))?.pays, this.accounts.usage.get(this.accounts.baseId(session.account.id)), session.state.model)
+    return paid ? { ...own, paid } : own
+  }
+
+  private metered(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
     const entry = session.chat.sessions[session.account.id]
     const usd = costDelta(ev.costTotal, entry?.costBase)
     if (entry && typeof ev.costTotal === 'number') entry.costBase = nextBase(ev.costTotal, entry.costBase)
@@ -3001,6 +3073,23 @@ ${task.brief}`.slice(0, 3000)
     }
   }
 
+  /** Before a request is shown: the chat, its agents and who is at work, so a start after a crash finds it. */
+  beforeAsk(session: AgentSession): void {
+    const set = this.running.get(session.chat.id) || new Set<string>()
+    if (!set.has(session.account.id)) {
+      set.add(session.account.id)
+      this.running.set(session.chat.id, set)
+      this.saveRunning()
+    }
+    // Neither writes anything when nothing changed since its last save.
+    this.saveRunning.flush()
+    this.saveChats.flush()
+  }
+
+  askStands(requestId: string): boolean {
+    return this.guard.stands(requestId)
+  }
+
   registerAsk(requestId: string, ask: OpenAsk): void {
     this.asks.set(requestId, ask)
   }
@@ -3468,7 +3557,8 @@ ${task.brief}`.slice(0, 3000)
     if (cut && toLead && !cut.told) {
       cut.told = true
       this.saveChats()
-      body = `${this.recoveryNote(chat, false)}\n\n${body}`
+      const asked = askNote(this.session(chat, account).unfinished?.asks || [])
+      body = `${this.recoveryNote(chat, false, asked ? [asked] : [])}\n\n${body}`
     }
     // A chat brought in from Claude Code as a summary: the lead is told what was said, once.
     const imp = chat.imported
@@ -3985,10 +4075,21 @@ ${task.brief}`.slice(0, 3000)
       const lead = this.lead(chat)
       if (lead) {
         const owner = this.session(chat, lead)
+        // What the person was being asked when it closed. It can be read, never answered: nobody waits on it now.
+        const asks = sessions.flatMap((x) => (x.unfinished?.asks || []).map((i) => askLeft(i, x.account.id)))
         // The offer may already have reached disk just before an earlier exit.
-        if (owner.items.some(i => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done)) continue
+        const standing = owner.items.find(i => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done)
+        if (standing) {
+          if (standing.kind === 'notice' && standing.action?.kind === 'resume' && asks.length !== (standing.action.asks?.length || 0)) {
+            owner.patch(standing.id, { action: { ...standing.action, asks } })
+            owner.flush()
+          }
+          continue
+        }
         const n = chat.recovery.tasks.length
-        const mid = sessions.filter((x) => x.unfinished?.worked).map((x) => x.account.name)
+        const asked = askSummary(asks, (id) => this.accounts.get(id)?.name || 'An agent')
+        const waited = new Set(asks.filter((a) => a.when === 'waiting').map((a) => a.who))
+        const mid = sessions.filter((x) => x.unfinished?.worked && !waited.has(x.account.id)).map((x) => x.account.name)
         const what = [n ? `${n} ${n === 1 ? 'task was' : 'tasks were'} cut short` : '', mid.length ? `${mid.join(' and ')} ${mid.length === 1 ? 'was' : 'were'} in the middle of working` : ''].filter(Boolean).join(', and ')
         owner.add({
           id: uid('n'),
@@ -3997,8 +4098,10 @@ ${task.brief}`.slice(0, 3000)
           level: 'warn',
           text: this.tasksOf(id).some(t => t.handoff && tasks.includes(t.id))
             ? 'Protected assignments paused. Check files and any external jobs before you choose Continue. A stopped process may have already made changes.'
-            : `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
-          action: { kind: 'resume' },
+            : asked
+              ? `${asked}.${what ? ` ${what[0].toUpperCase()}${what.slice(1)}.` : ''} Continue, and the work goes on from the saved conversation. You are asked again if it is still needed.`
+              : `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
+          action: { kind: 'resume', ...(asks.length ? { asks } : {}) },
         })
         owner.flush()
       }
@@ -4351,7 +4454,10 @@ ${task.brief}`.slice(0, 3000)
       t.waitingOn = waits.length ? waits : undefined
       this.wordWaits(t)
       if (t.waitingOn) this.commitTask(t)
-      else this.begin(t, 'this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.')
+      else {
+        const asked = askNote(was.get(t.to)?.asks || [])
+        this.begin(t, `this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.${asked ? `\n\n${asked}` : ''}`)
+      }
     }
 
     // Whatever reached an agent and was never read is put in front of it again.
@@ -4381,12 +4487,15 @@ ${task.brief}`.slice(0, 3000)
         } else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
         else if (it.kind === 'peer' && it.tag === 'message') parts.push(`<team-message from="${esc(name(it.from))}">\n${it.text}\n</team-message>`)
       }
-      // A teammate that was only on a task is picked up through that task.
-      if (!isLead && !parts.length && !unanswered.length) continue
+      // A teammate that was only on a task is picked up through that task, and told there what it had asked.
+      const onTask = restarted.some((t) => t.to === x.account.id && !t.waitingOn)
+      const asked = onTask ? '' : askNote(u?.asks || [])
+      if (!isLead && !parts.length && !unanswered.length && !asked) continue
       const extra: string[] = []
       if (u?.worked) extra.push('You were in the middle of your work when it closed. Look at what is already done before redoing anything, then carry on from where you stopped.')
       if (isLead && restarted.length) extra.push(`The tasks that were out have been started again with the same teammates and will report as usual: ${restarted.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}.`)
       if (isLead && blockers) extra.push(blockers)
+      if (asked) extra.push(asked)
       if (parts.length) extra.push('What follows reached you just before it closed and you had not read it yet.')
       const said = isLead ? opts.said : undefined
       if (said) x.add(said.item)
@@ -4990,6 +5099,7 @@ ${task.brief}`.slice(0, 3000)
       task.holding = false
       if (!this.commitTask(task)) return false
     }
+    this.limitAtStart(session, pending, task)
   }
 
   /** The tasks someone handed out that are still under way. */
@@ -5203,12 +5313,12 @@ ${task.brief}`.slice(0, 3000)
           this.setTask(task, incomplete ? 'failed' : 'done', ev.resultText.trim() || 'No report returned. Inspect any changes before retrying. Dependent work was stopped.')
           this.reportBack(task)
         } else if (ev.status === 'interrupted' && this.haltedTasks.has(`${chat.id}:${task.id}`)) {
-          // The app stopped it (a loop, or past its limits): the assigner is told why and what to do next.
-          const why = this.haltedTasks.get(`${chat.id}:${task.id}`)
+          // The app stopped it (a loop, or past its limits): the assigner gets what was seen of it, why, and how to go on.
+          const halted = this.haltedTasks.get(`${chat.id}:${task.id}`)!
           this.haltedTasks.delete(`${chat.id}:${task.id}`)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
-          const partial = ev.resultText.trim()
-          this.setTask(task, 'failed', `The app stopped this task because ${why}. It looked like the work was going round in circles, or had run past its limits. Hand it out again with a narrower brief or a different approach, or raise the limit under Settings, Models and allowance, Task limits, if the work really needs more.${partial ? `\n\nPartial output:\n${partial}` : ''}`)
+          task.stopped = halted.limit ? 'limit' : 'loop'
+          this.setTask(task, 'failed', this.stoppedFacts(session, task, halted))
           this.reportBack(task)
         } else if (ev.status === 'interrupted') {
           const by = this.stoppedBy.get(`${chat.id}:${task.id}`)
@@ -5290,7 +5400,7 @@ ${task.brief}`.slice(0, 3000)
       if (task.handoff?.pendingReport === item.id) s.afterSaved(item.id, () => this.delivered(task, item.id))
     }
     const open = this.tasksOf(chat.id).filter((t) => t.from === from.id && (t.status === 'running' || t.status === 'queued'))
-    const used = usageLine(task.usage)
+    const used = usedLine(task.usage)
     const block = `<task-result id="${task.id}" from="${esc(to.name)}" title="${esc(task.title)}" status="${task.status}"${used ? ` used="${esc(used)}"` : ''}>\n${result}\n</task-result>`
     // No allowance left to read it with: it waits for the refill, or for a new lead.
     const dry = this.accounts.limitedUntil(from.id)
@@ -7336,7 +7446,11 @@ ${task.brief}`.slice(0, 3000)
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
-    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(tool => {
+    const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
+      const out = await tool.run(...args)
+      return typeof out === 'string' ? out + this.lateNote(session) : out
+    } })
+    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
       return stoppable(session,{ ...tool,run: async (...args) => {
         // A decline, a narrow choice, and approval of two workers all exclude
@@ -7941,7 +8055,7 @@ ${task.brief}`.slice(0, 3000)
   private async closeHub(): Promise<void> {
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
-    for (const s of this.sessions.values()) s.abandonPreparation()
+    for (const s of this.sessions.values()) s.closeForApp()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.operator.dispose()

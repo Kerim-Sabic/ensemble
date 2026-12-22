@@ -12,6 +12,7 @@ import { Markdown } from '../Markdown'
 import { ActivityGroup } from './ToolRows'
 import { ScreenCard } from '../screen/ScreenCard'
 import { CopyButton } from './MessageActions'
+import { CutAskCard } from './CutAsk'
 import { AutoRow, AskCard, DelegateCard, DelegateGroup, SpawnGroup, ImageCard, NoticeRow, OutgoingRow, PeerCard, PermissionCard, QuestionCard, SignInCard, SpawnCard, TurnFooter, UserBubble, WorkingLine } from './Cards'
 import { rendered, timed, useRenderTime } from '@/lib/perf'
 import { sameRows, windowOf } from '@/lib/windowing'
@@ -130,11 +131,11 @@ const Row = memo(function Row({
     case 'ask':
       return <AskCard item={it} onOpen={onOpen} />
     case 'permission':
-      return <PermissionCard item={it} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <PermissionCard item={it} />
     case 'signin':
-      return <SignInCard item={it} chatId={chatId} accountId={accountId} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <SignInCard item={it} chatId={chatId} accountId={accountId} />
     case 'question':
-      return <QuestionCard item={it} accountId={accountId} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <QuestionCard item={it} accountId={accountId} />
     case 'notice':
       return <NoticeRow item={it} chatId={chatId} accountId={accountId} />
     case 'image':

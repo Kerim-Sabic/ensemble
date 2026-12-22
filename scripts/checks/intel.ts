@@ -9,6 +9,8 @@ import type { Ctx } from './ctx'
 import type { AgentSession } from '../../src/main/session'
 import type { Chat, Item, Task } from '../../src/shared/types'
 import { addUsage, costDelta, nextBase, usageLine, emptyTotal } from '../../src/shared/usage'
+import { taskUsageLine } from '../../src/shared/usage-report'
+import { usedLine } from '../../src/shared/billing'
 import { claudeUsage } from '../../src/main/providers/claude'
 import { LoopWatch, callWords, limitsOf, overLimits, TASK_LIMITS } from '../../src/shared/runaway'
 import { codexUsage } from '../../src/main/providers/codex'
@@ -25,8 +27,9 @@ export default async function intel(c: Ctx): Promise<void> {
     same('usage: the base only moves up, and zeros from a failed start are ignored', [nextBase(0.75, 0.3), nextBase(0, 0.3), nextBase(0.1, 0.3), nextBase(0.2, undefined)], [0.75, 0.3, 0.3, 0.2])
     const t = addUsage(addUsage(undefined, { input: 100, cacheWrite: 2000, cacheRead: 30000, output: 500, usd: 0.05 }), { input: 50, cacheWrite: 0, cacheRead: 32000, output: 300 })
     same('usage: totals add by kind, and a turn without a cost counts as unpriced', [t.turns, t.input, t.cacheWrite, t.cacheRead, t.output, t.usd, t.unpriced], [2, 150, 2000, 62000, 800, 0.05, 1])
-    check('usage: one readable line with the cached share and the cost', /2 turns/.test(usageLine(t)) && /% cached/.test(usageLine(t)) && /\$0\.05/.test(usageLine(t)) && /1 unpriced/.test(usageLine(t)), usageLine(t))
-    same('usage: nothing used reads as nothing', [usageLine(undefined), usageLine(emptyTotal())], ['', ''])
+    // The person's line and the lead's: both with the tokens, the cost, and the turn that had none.
+    check('usage: one readable line with the cached share and the cost', [taskUsageLine(t), usedLine(t)].every((l) => /2 turns/.test(l) && /% cached/.test(l) && /\$0\.05/.test(l) && /1 turn without a dollar figure/.test(l)), taskUsageLine(t) + ' | ' + usedLine(t))
+    same('usage: nothing used reads as nothing', [usageLine(undefined), usageLine(emptyTotal()), taskUsageLine(emptyTotal()), usedLine(undefined)], ['', '', '', ''])
     same(
       'usage: Claude\'s per-turn usage is read by kind',
       claudeUsage({ input_tokens: 12, cache_creation_input_tokens: 3400, cache_read_input_tokens: 41000, output_tokens: 820 }),

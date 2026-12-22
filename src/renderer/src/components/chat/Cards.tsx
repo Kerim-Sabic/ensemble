@@ -24,6 +24,7 @@ import { friendlyError } from '@/lib/friendlyError'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { OperatorAsk } from '../operator/OperatorParts'
 import { SocialReviewCard } from './SocialReviewCard'
+import { CutAskList } from './CutAsk'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
 import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
 
@@ -331,15 +332,19 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
 const STATUS: Record<Task['status'], string> = { queued: 'Queued', running: 'Working', done: 'Done', failed: 'Failed', cancelled: 'Stopped', interrupted: 'Cut short' }
 
 /** "Waits for t1 and t2" while a task is lined up behind others. */
-export const waitingLabel = (t: { waitingOn?: string[]; waitingFor?: string; holding?: boolean; status?: string; parkedUntil?: number } | undefined): string =>
-  t?.waitingOn?.length
+export const waitingLabel = (t: { waitingOn?: string[]; waitingFor?: string; holding?: boolean; status?: string; parkedUntil?: number; stopped?: Task['stopped']; nearLimit?: Task['nearLimit'] } | undefined): string =>
+  t?.status === 'failed' && t.stopped
+    ? t.stopped === 'limit' ? 'Stopped at its limit' : 'Stopped, going in circles'
+    : t?.waitingOn?.length
     ? // Who it waits for, by name; never the task ids the engine keeps.
       `Waits for ${t.waitingFor || (t.waitingOn.length === 1 ? 'another task' : `${t.waitingOn.length} other tasks`)}`
     : t?.parkedUntil && t.status === 'queued'
       ? `Waits for allowance · ${new Date(t.parkedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
       : t?.holding && t.status === 'running'
         ? 'Waiting on its agents'
-        : ''
+        : t?.nearLimit && t.status === 'running'
+          ? 'Wrapping up near its limit'
+          : ''
 
 export const DelegateCard = memo(function DelegateCard({
   item,
@@ -372,7 +377,7 @@ export const DelegateCard = memo(function DelegateCard({
         <span
           className={cn(
             'tabular flex items-center gap-1.5 text-[11.5px] font-medium',
-            status === 'done' ? 'text-ok' : status === 'failed' ? 'text-bad' : status === 'cancelled' ? 'text-ink-3' : status === 'interrupted' ? 'text-warn' : 'text-ink-2',
+            status === 'done' ? 'text-ok' : status === 'failed' ? (task?.stopped === 'limit' ? 'text-warn' : 'text-bad') : status === 'cancelled' ? 'text-ink-3' : status === 'interrupted' ? 'text-warn' : 'text-ink-2',
           )}
         >
           {status === 'done' && <Check className="size-3" strokeWidth={2.75} />}
@@ -512,7 +517,7 @@ export const DelegateGroup = memo(function DelegateGroup({ items, chatId, onOpen
                 <span
                   className={cn(
                     'tabular shrink-0 text-[11.5px]',
-                    st === 'done' ? 'text-ok' : st === 'failed' ? 'text-bad' : st === 'running' ? 'font-medium text-ink-2' : 'text-ink-3',
+                    st === 'done' ? 'text-ok' : st === 'failed' ? (t?.stopped === 'limit' ? 'text-warn' : 'text-bad') : st === 'running' ? 'font-medium text-ink-2' : 'text-ink-3',
                   )}
                 >
                   {waitingLabel(t) || STATUS[st]}
@@ -1104,6 +1109,7 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
           <div className="min-w-0 flex-1">
             <div className={cn('font-semibold', !open && 'text-ink-2')}>{open ? 'Pick up where the team left off' : 'Picked up after the app closed'}</div>
             <div className="selectable mt-0.5 leading-snug text-ink-2">{item.text}</div>
+            {open && item.action.asks && <CutAskList asks={item.action.asks} chatId={chatId} here={accountId} />}
           </div>
         </div>
         {open && (

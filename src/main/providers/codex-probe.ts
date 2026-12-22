@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process'
 import type { AccountUsage, ModelOption, UsageWindow } from '@shared/types'
 import { resetsFromCodex } from '@shared/resets'
+import { codexPays, type Pays } from '@shared/billing'
 import { codexEnv } from './codex'
 
 export interface CodexProbe {
   video?: boolean
   email?: string
   plan?: string
+  pays?: Pays
   models: ModelOption[]
   usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> | null
 }
@@ -189,6 +191,7 @@ export function probeCodex(executable: string, configDir: string | null, what: '
           jobs.push(
             call<{ account?: { type?: string; email?: string | null; planType?: string } | null }>('account/read', { refreshToken: false }).then(
               (r) => {
+                out.pays = codexPays(r.account?.type)
                 if (r.account?.type !== 'chatgpt') return
                 out.email = r.account.email || undefined
                 out.plan = PLAN[r.account.planType || ''] || out.plan

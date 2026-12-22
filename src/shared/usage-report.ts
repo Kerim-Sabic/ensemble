@@ -1,7 +1,8 @@
 // What was used over time: the ledger of turns added up by day, teammate, model and task, and the
 // month's cost with a projection. Pure sums over rows, so the window and the checks use the same code.
 // A turn without a price (Codex reports tokens only) is counted in tokens and as "unpriced"; it is never $0.
-import { addUsage, cacheShare, emptyTotal, inputOf, money, type TurnUsage, type UsageTotal } from './usage'
+import { addUsage, emptyTotal, inputOf, money, usageLine, type TurnUsage, type UsageTotal } from './usage'
+import { costLine } from './billing'
 
 /** One finished turn, as the app keeps it (usage.jsonl in the data folder). Titles are copied in, so they outlive a deleted chat. */
 export interface LedgerRow {
@@ -269,10 +270,6 @@ export function costWords(t: UsageTotal): string {
   return t.unpriced ? 'unpriced' : '$0'
 }
 
-export function estimatedCost(t: UsageTotal): string {
-  return t.turns > t.unpriced ? costWords(t) + ' · API estimate' : costWords(t)
-}
-
 /** Resolve the actual sign-in for a helper. The current owner alone can hide a prior attempt.
  * Return just the display labels and totals, without chat names or task text. */
 export function taskEstimates(rows: LedgerRow[], chatId: string, taskId: string, accounts: { id: string; name: string }[] = []): Group[] {
@@ -285,12 +282,9 @@ export function taskEstimates(rows: LedgerRow[], chatId: string, taskId: string,
   })
 }
 
-/** The usage line of a task. Missing prices stay visible even when another turn has a cost. */
+/** The usage line of a task: its tokens, and what kind of figure its cost is. Missing prices stay visible even when another turn has a cost. */
 export function taskUsageLine(t: UsageTotal | undefined): string {
-  if (!t || !t.turns) return ''
-  const share = cacheShare(t)
-  const cached = share !== null && inputOf(t) ? ` (${Math.round(share * 100)}% cached)` : ''
-  return [`${t.turns} ${t.turns === 1 ? 'turn' : 'turns'}`, `${compact(inputOf(t))} in${cached}`, `${compact(t.output)} out`, estimatedCost(t)].join(', ')
+  return t?.turns ? `${usageLine(t)} · ${costLine(t)}` : ''
 }
 
 /** Up or down from the period before, as a short label; null when there is nothing to compare. */

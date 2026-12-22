@@ -86,6 +86,8 @@ export interface AccountStatus {
   state: 'checking' | 'ready' | 'signed-out' | 'error'
   email?: string
   plan?: string
+  /** How this sign-in pays, when it says so: with a plan, or by use through the API (src/shared/billing.ts). */
+  pays?: import('./billing').Pays
   organization?: string
   error?: string
   models?: ModelOption[]
@@ -568,6 +570,27 @@ interface ItemBase {
   ts: number
 }
 
+/**
+ * On a request to the person that Ensemble closed on (src/shared/asks.ts): before they answered
+ * ('waiting'), or right after a yes, before it is known what came of it ('answered'). The agent that
+ * asked is gone, so it can be read but never answered. `done`: the work was picked up, or left.
+ */
+export interface AskCut {
+  when: 'waiting' | 'answered'
+  done?: boolean
+}
+
+/** One such request, as the offer to continue lists it. */
+export interface AskLeft {
+  who: string
+  itemId: string
+  ask: 'permission' | 'question' | 'signin'
+  when: AskCut['when']
+  title: string
+  detail?: string
+  answer?: string
+}
+
 export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
@@ -624,6 +647,7 @@ export type Item =
       expiresAt?: number
       /** Why it asks and what the run has touched, a line each, for the card. */
       risk?: string[]
+      cut?: AskCut
     })
   | (ItemBase & {
       /** An agent needs the user to sign in to a site in its browser, and waits. */
@@ -633,6 +657,7 @@ export type Item =
       url: string
       why?: string
       status: 'pending' | 'done' | 'skipped' | 'expired'
+      cut?: AskCut
     })
   | (ItemBase & {
       kind: 'question'
@@ -641,13 +666,14 @@ export type Item =
       parallel?: ParallelPreview
       status: 'pending' | 'answered' | 'expired'
       answers?: Record<string, string>
+      cut?: AskCut
     })
   | (ItemBase & {
       kind: 'notice'
       level: 'info' | 'warn' | 'error'
       text: string
       /** A one-click way out of the problem the notice describes. */
-      action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean }
+      action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[] }
       /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
       handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
       /**
@@ -768,6 +794,13 @@ export interface Task {
   usage?: UsageTotal
   /** Tool steps over all of the task's turns, for its limit (src/shared/runaway.ts). */
   steps?: number
+  /**
+   * The owner was told, once, that the task is close to its limit (src/shared/limit-report.ts): when, what it was
+   * told, and the steps taken by then. `past`: it was already over when its turn began, so it has a few steps to report.
+   */
+  nearLimit?: { to: string; at: number; what: string; steps: number; past?: boolean }
+  /** The app stopped it: 'limit' (past a limit) or 'loop' (going round in circles). Its report is the app's own record. */
+  stopped?: 'limit' | 'loop'
   /** What kind of work it is, worked out from its title and brief: research, code, review, writing, media, routine. */
   kind?: string
   /** Set when the app chose the model, not whoever handed the task out, with the reason. */

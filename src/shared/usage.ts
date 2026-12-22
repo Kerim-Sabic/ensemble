@@ -20,7 +20,12 @@ export interface TurnUsage {
   cacheWrite1h?: number
   /** How many of the `output` tokens were reasoning (thinking), when the provider says. Billed as output. */
   reasoning?: number
+  /** How the turn was paid, as far as the app was told (src/shared/billing.ts). Absent: not known. */
+  paid?: Paid
 }
+
+/** On a plan's allowance, on extra usage beyond it, or by use through an API account. */
+export type Paid = 'plan' | 'extra' | 'api'
 
 
 /** Turns added up, for a task or a chat. */
@@ -34,6 +39,8 @@ export interface UsageTotal {
   usd: number
   /** Turns that had tokens but no cost (Codex, or a turn whose cost could not be told apart from earlier ones). */
   unpriced: number
+  /** The turns whose way of paying is known, by that way. The rest is not known. */
+  paid?: Partial<Record<Paid, { turns: number; usd: number }>>
 }
 
 export const emptyTotal = (): UsageTotal => ({ turns: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, usd: 0, unpriced: 0 })
@@ -51,6 +58,10 @@ export function addUsage(total: UsageTotal | undefined, turn: TurnUsage | undefi
   t.output += n(turn.output)
   if (typeof turn.usd === 'number' && Number.isFinite(turn.usd) && turn.usd >= 0) t.usd = Math.round((t.usd + turn.usd) * 1e6) / 1e6
   else t.unpriced += 1
+  if (turn.paid) {
+    const was = t.paid?.[turn.paid]
+    t.paid = { ...t.paid, [turn.paid]: { turns: (was?.turns || 0) + 1, usd: Math.round(((was?.usd || 0) + n(turn.usd)) * 1e6) / 1e6 } }
+  }
   return t
 }
 
@@ -94,14 +105,11 @@ export function money(usd: number): string {
   return `$${usd.toFixed(2)}`
 }
 
-/** Reports go to a person and to the lead. A provider estimate cannot establish a debit. */
+/** The tokens of a total: "3 turns, 41k in (88% cached), 2k out". What it cost is said by billing.ts. */
 export function usageLine(t: UsageTotal | undefined): string {
   if (!t || !t.turns) return ''
   const share = cacheShare(t)
-  const parts = [`${t.turns} ${t.turns === 1 ? 'turn' : 'turns'}`, `${k(inputOf(t))} in${share !== null && inputOf(t) ? ` (${Math.round(share * 100)}% cached)` : ''}`, `${k(t.output)} out`]
-  if (t.usd > 0) parts.push(`${money(t.usd)} API estimate (billing unknown)${t.unpriced ? ` + ${t.unpriced} unpriced` : ''}`)
-  else if (t.unpriced) parts.push('no cost reported')
-  return parts.join(', ')
+  return [`${t.turns} ${t.turns === 1 ? 'turn' : 'turns'}`, `${k(inputOf(t))} in${share !== null && inputOf(t) ? ` (${Math.round(share * 100)}% cached)` : ''}`, `${k(t.output)} out`].join(', ')
 }
 
 /**

@@ -11,6 +11,7 @@ import { MODEL_PRICES, PLAN_PRICES, PRICES_READ, costOf, planPrice, priceFor, pr
 import type { SpendAccount, SpendDay, SpendHistory, SpendModel, SpendOptions, SpendPeriod, SpendPlans, SpendReport, SpendTokens, SpendTotal } from './spend-types'
 import { addDays, dayStart, DAY, type LedgerRow } from './usage-report'
 
+import type { PaidSplit, Pays } from './billing'
 export * from './spend-types'
 
 /** An account of the team as the report needs it. */
@@ -22,6 +23,8 @@ export interface SpendAccountInfo {
   base?: string
   /** The plan as the account reports it. */
   plan?: string
+  /** How its sign-in pays, when it says so. */
+  pays?: Pays
   /** The program's config folder, as `folder:<path>` (spend-history.ts folderId), so history read from it finds its account. */
   folder?: string
 }
@@ -62,6 +65,8 @@ export interface SpendRow {
   usd: number | null
   /** The program's own estimate, when the row has one. */
   sdkUsd: number | null
+  /** How it was paid: as the turn recorded it, else by how the account's sign-in pays now. Absent: not known. */
+  paid?: keyof PaidSplit
 }
 
 function tokensOf(r: LedgerRow): SpendTokens {
@@ -93,11 +98,11 @@ export function listPrice(r: LedgerRow): number | null {
 export function spendRows(input: SpendInput): SpendRow[] {
   const byId = new Map(input.accounts.map((a) => [a.id, a]))
   const byFolder = new Map(input.accounts.filter((a) => a.folder && !a.base).map((a) => [a.folder as string, a]))
-  const resolve = (r: LedgerRow): { id: string; name: string; provider: SpendRow['provider']; known: boolean } => {
+  const resolve = (r: LedgerRow): { id: string; name: string; provider: SpendRow['provider']; known: boolean; pays?: Pays } => {
     const own = byId.get(r.accountId) || (r.src === 'history' ? byFolder.get(r.accountId) : undefined)
     const base = byId.get(r.base || own?.base || '') || (own && !own.base ? own : undefined)
     const provider = (v: string | undefined): SpendRow['provider'] => (v === 'claude' || v === 'chatgpt' ? v : providerOfModel(r.model) || 'other')
-    if (base) return { id: base.id, name: base.name, provider: provider(base.provider), known: true }
+    if (base) return { id: base.id, name: base.name, provider: provider(base.provider), known: true, pays: base.pays }
     // Not an account of the team now: a removed account, an agent whose chat is gone, or a folder nobody is signed in with.
     const id = r.base || r.accountId
     const name = r.src === 'history' ? r.account || `Folder ${id.replace(/^folder:/, '').split('/').pop() || ''}`.trim() : r.account || id
@@ -109,14 +114,14 @@ export function spendRows(input: SpendInput): SpendRow[] {
     if (r.src === 'history') continue
     const who = resolve(r)
     if (!first.has(who.id) || r.ts < (first.get(who.id) as number)) first.set(who.id, r.ts)
-    out.push({ ts: r.ts, accountId: who.id, account: who.name, provider: who.provider, known: who.known, model: r.model || 'unknown', history: false, turns: 1, requests: 0, tokens: tokensOf(r), usd: listPrice(r), sdkUsd: typeof r.usage.usd === 'number' && r.usage.usd >= 0 ? r.usage.usd : null })
+    out.push({ ts: r.ts, accountId: who.id, account: who.name, provider: who.provider, known: who.known, model: r.model || 'unknown', history: false, turns: 1, requests: 0, tokens: tokensOf(r), usd: listPrice(r), sdkUsd: typeof r.usage.usd === 'number' && r.usage.usd >= 0 ? r.usage.usd : null, paid: r.usage.paid || who.pays })
   }
   for (const r of input.history) {
     const who = resolve(r)
     const cut = first.get(who.id)
     // The hour must end before the ledger's first turn for that account begins.
     if (cut !== undefined && r.ts + HOUR > cut) continue
-    out.push({ ts: r.ts, accountId: who.id, account: who.name, provider: who.provider, known: who.known, model: r.model || 'unknown', history: true, turns: 0, requests: n(r.requests), tokens: tokensOf(r), usd: listPrice(r), sdkUsd: null })
+    out.push({ ts: r.ts, accountId: who.id, account: who.name, provider: who.provider, known: who.known, model: r.model || 'unknown', history: true, turns: 0, requests: n(r.requests), tokens: tokensOf(r), usd: listPrice(r), sdkUsd: null, paid: who.pays })
   }
   return out.sort((a, b) => a.ts - b.ts)
 }
@@ -133,7 +138,13 @@ function add(t: SpendTotal, r: SpendRow): void {
   t.turns += r.turns
   t.requests += r.requests
   if (r.usd === null) t.unpricedTokens += c
-  else t.usd = cents(t.usd + r.usd)
+  else {
+    t.usd = cents(t.usd + r.usd)
+    if (r.paid) {
+      t.paid = t.paid ? { ...t.paid } : { plan: 0, extra: 0, api: 0 }
+      t.paid[r.paid] = cents(t.paid[r.paid] + r.usd)
+    }
+  }
   if (r.history) {
     t.historyTokens += c
     if (r.usd !== null) t.historyUsd = cents(t.historyUsd + r.usd)
@@ -193,7 +204,7 @@ export function spendReport(input: SpendInput, opts: SpendOptions = {}): SpendRe
   // Accounts: every account of the team that is not an agent, and anything else that has usage.
   const accounts = new Map<string, SpendAccount>()
   const team = input.accounts.filter((a) => !a.base && (a.provider === 'claude' || a.provider === 'chatgpt'))
-  for (const a of team) accounts.set(a.id, { ...emptySpend(), id: a.id, name: a.name, provider: a.provider as 'claude' | 'chatgpt', known: true, ...planOf(a, input.planPrices) })
+  for (const a of team) accounts.set(a.id, { ...emptySpend(), id: a.id, name: a.name, provider: a.provider as 'claude' | 'chatgpt', known: true, ...(a.pays ? { pays: a.pays } : {}), ...planOf(a, input.planPrices) })
   for (const r of mine) {
     let a = accounts.get(r.accountId)
     if (!a) accounts.set(r.accountId, (a = { ...emptySpend(), id: r.accountId, name: r.account, provider: r.provider, known: r.known, planUsd: null, planListUsd: null, planOverride: false }))
@@ -260,7 +271,7 @@ export function spendReport(input: SpendInput, opts: SpendOptions = {}): SpendRe
   const paidUsd = Math.round(monthlyUsd * span * 100) / 100
   const plans: SpendPlans = {
     monthlyUsd,
-    unknown: plansOf.filter((x) => x.p.planUsd === null).map((x) => x.a.name),
+    unknown: plansOf.filter((x) => x.p.planUsd === null && x.a.pays !== 'api').map((x) => x.a.name),
     thisMonthApiUsd: month.usd,
     projectedApiUsd: projectedUsd,
     lastMonthApiUsd: lastRows.length ? fold(lastRows).usd : null,
@@ -271,7 +282,7 @@ export function spendReport(input: SpendInput, opts: SpendOptions = {}): SpendRe
   }
 
   const firstLedger = input.ledger.reduce((t, r) => (r.src !== 'history' && r.ts < t ? r.ts : t), Infinity)
-  const notes: string[] = [`Dollars are the vendors' official API list prices, read on ${PRICES_READ}. On a plan you are not charged them: they are what the same work would cost through the API.`]
+  const notes: string[] = [`Dollars are the vendors' official API list prices, read on ${PRICES_READ}. They are an estimate, not a bill: for work covered by a plan they say what the same work would have cost through the API. Extra usage or credits turned on with a provider are charged by the provider, and its billing page has the real amounts.`]
   if (allTime.unpricedTokens) notes.push(`${Math.round(allTime.unpricedTokens).toLocaleString('en-US')} tokens came from models that have no official list price. They are counted as tokens and never as dollars.`)
   if (allTime.historyTokens)
     notes.push(

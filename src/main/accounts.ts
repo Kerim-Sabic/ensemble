@@ -26,6 +26,7 @@ import { probeCodex } from './providers/codex-probe'
 import { probeGemini } from './providers/gemini-acp'
 import { downloadGemini, findGemini, geminiCheckDir, geminiDir, googleAccount } from './providers/gemini-cli'
 import { findClaude, findCodex } from './locate'
+import { claudePays } from '@shared/billing'
 import { NEW_USER } from './setup'
 
 interface ClaudeAuthStatus {
@@ -33,6 +34,8 @@ interface ClaudeAuthStatus {
   email?: string | null
   orgName?: string | null
   subscriptionType?: string | null
+  apiProvider?: string | null
+  apiKeySource?: string | null
 }
 
 const PLAN_LABEL: Record<string, string> = {
@@ -572,6 +575,7 @@ export class AccountManager {
         state: signedIn ? 'ready' : 'signed-out',
         email: signedIn ? known?.email : undefined,
         plan: signedIn ? known?.plan || (a.provider === 'chatgpt' ? 'ChatGPT Plus' : 'Pro') : undefined,
+        pays: signedIn ? 'plan' : undefined,
         models: a.provider === 'claude' ? DEMO_MODELS : DEMO_GPT_MODELS,
         commands: a.provider === 'claude' ? DEMO_COMMANDS : undefined,
         checkedAt: Date.now(),
@@ -618,6 +622,7 @@ export class AccountManager {
           state: 'ready',
           email: auth.email || prev?.email,
           plan: planLabel(auth.subscriptionType) || prev?.plan,
+          pays: claudePays(auth) || (prev?.email === auth.email ? prev?.pays : undefined),
           organization: auth.orgName || prev?.organization,
           models: prev?.models,
           commands: prev?.commands,
@@ -629,6 +634,7 @@ export class AccountManager {
           state: 'ready',
           email: probe.email || auth.email || undefined,
           plan: planLabel(probe.plan) || planLabel(auth.subscriptionType),
+          pays: probe.pays || claudePays(auth),
           organization: probe.organization || auth.orgName || undefined,
           models: probe.models.length ? probe.models : prev?.email === (probe.email || auth.email) ? prev?.models : undefined,
           commands: probe.commands,
@@ -652,6 +658,7 @@ export class AccountManager {
           state: 'ready',
           email: prev?.email,
           plan: prev?.plan || 'ChatGPT',
+          pays: prev?.pays,
           models: prev?.models?.length ? prev.models : CHATGPT_MODELS,
           checkedAt: Date.now(),
         })
@@ -662,7 +669,8 @@ export class AccountManager {
             accountId: a.id,
             state: 'ready',
             email: probe.email || prev?.email,
-            plan: probe.plan ? `ChatGPT ${probe.plan}` : prev?.plan || 'ChatGPT',
+            plan: probe.plan ? `ChatGPT ${probe.plan}` : probe.pays === 'api' ? 'API key' : prev?.plan || 'ChatGPT',
+            pays: probe.pays || prev?.pays,
             models: choices.length ? choices : prev?.models?.length && (!probe.email || prev.email === probe.email) ? prev.models : CHATGPT_MODELS,
             checkedAt: Date.now(),
           })

@@ -840,7 +840,7 @@ export class Learning {
             const here = this.policy.costs ? inAll(baseline) : null
             if (there !== null && here !== null && there > here * (1 - COST_MARGIN)) {
               costly = i
-              why = `${about} did well enough on ${names(tiers[i])} models, but measured use says a finished task costs about as much there (${money(there)} against ${money(here)}, misses redone), so the usual model stays`
+              why = `${about} did well enough on ${names(tiers[i])} models, but measured use says a finished task costs about as much there (${money(there)} against ${money(here)} at API prices, misses redone), so the usual model stays`
               continue
             }
             index = i
@@ -859,7 +859,7 @@ export class Learning {
           const heldShort = 1 - (1 - (h.ended > 0 ? h.failed / h.ended : 0)) * (1 - (h.judged > 0 ? h.bad / h.judged : 0))
           if (here !== null && up !== null && fit[baseline].judged >= FLOOR && fit[baseline - 1].judged >= FLOOR / 2 && here > up * (1 + COST_MARGIN) && h.failed + h.judged >= HOLDOUT.up && heldShort > DOWN) {
             index = baseline - 1
-            why = `${about} fell short ${shortOf(fit[baseline])} on ${names(base)} models, and with the misses redone a finished task costs more there than on a stronger model (about ${money(here)} against ${money(up)}), so this one runs on the stronger model`
+            why = `${about} fell short ${shortOf(fit[baseline])} on ${names(base)} models, and with the misses redone a finished task costs more there than on a stronger model (about ${money(here)} against ${money(up)} at API prices), so this one runs on the stronger model`
           }
         }
         if (index > baseline) why =`${about} fell short only ${shortOf(fit[index])} on ${names(tiers[index])} models, and ${heldOf(held[index])}, so this one runs on that cheaper model`
@@ -934,7 +934,7 @@ export class Learning {
       .map((r) => {
         const votes = [r.enough && r.enough + ' enough', r.weak && r.weak + ' too weak', r.more && r.more + ' more than needed'].filter(Boolean).join(', ')
         const m = used.get(r.family)
-        const cost = m && m.usd !== null ? `; a task took about $${m.usd.toFixed(2)}${m.minutes !== null ? ` and ${m.minutes} min` : ''} (${m.n} measured)` : ''
+        const cost = m && m.usd !== null ? `; a task took about $${m.usd.toFixed(2)} at API prices${m.minutes !== null ? ` and ${m.minutes} min` : ''} (${m.n} measured)` : ''
         return '- ' + r.family + ': finished ' + r.done + ' of ' + (r.done + r.failed) + ' attempts' + (votes ? ', rated ' + votes : '') + cost
       })
       .join('\n')

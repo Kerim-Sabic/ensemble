@@ -555,6 +555,51 @@ export class DemoRuntime implements AgentRuntime {
     return text
   }
 
+  /**
+   * A job over many files, long enough to come near a task's limit. Told so, it saves and reports what is
+   * done; a brief that says to carry on regardless plays an agent that does not listen, and one that says
+   * to only look leaves nothing behind.
+   */
+  private async everyPage(input: TurnInput): Promise<string> {
+    const deaf = /carry on regardless|without stopping/i.test(input.text)
+    const looks = /only look/i.test(input.text)
+    const near = /\(From Ensemble, not from the person\.\)/
+    let done = 0
+    const wrapUp = async (): Promise<string> => {
+      await this.think('Close to the limit. Save what is open, then say where this stands.', 400)
+      return this.said(`Outcome: partial\n\n**Done:** headings fixed on ${done} of 60 pages, all saved. \`npm test\` passes.\n\n**Not done:** the other ${60 - done} pages are untouched.\n\n**Next:** carry on from \`src/pages/page-${done + 1}.tsx\` with the same change.`)
+    }
+    if (near.test(input.text)) return wrapUp()
+    if (!looks) await this.say('Going through the pages one by one. The headings on the first few are done, and the tests still pass.')
+    for (let n = 1; n <= 600; n++) {
+      try {
+        if (looks) await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pages\\page-${n}.tsx` }, '<h3>Pricing</h3>', 160)
+        else {
+          await this.tool('Edit', { file_path: `${this.o.cwd}\\src\\pages\\page-${((n - 1) % 60) + 1}.tsx`, old_string: '<h3>', new_string: `<h2 data-n="${n}">` }, 'Applied 1 edit', 160)
+          done = Math.min(60, n)
+          if (n % 6 === 0) await this.tool('Bash', { command: 'npm test' }, 'Test Files  12 passed (12)\n     Tests  87 passed (87)', 200)
+        }
+        if (n % 4 === 0 && near.test(await this.call('board_read', {})) && !deaf) return wrapUp()
+      } catch (e) {
+        if (!(e instanceof Steered)) throw e
+        const told = this.steerIn.splice(0).some((x) => near.test(x.text))
+        if (told && !deaf) return wrapUp()
+      }
+    }
+    return this.said('All 60 pages have the right headings. `npm test` passes.')
+  }
+
+  /** Everything is ready, and the last step reaches outside: asks for an OK and waits. */
+  private async deploy(): Promise<string> {
+    await this.think('The build is ready. Deploying changes the live site, so that needs a yes first.', 500)
+    await this.tool('Bash', { command: 'npm run build', description: 'Build the site' }, 'dist/ built in 2.1s', 500)
+    const input = { command: 'npm run deploy -- --prod', description: 'Deploy to production' }
+    const { decision } = await this.o.host.askPermission({ toolName: 'Bash', title: '', input, canRemember: false, signal: new AbortController().signal })
+    if (decision === 'deny') return this.said('Not deployed. The build is in `dist/` and can go out whenever you say so.')
+    await this.tool('Bash', input, 'Deployed to production in 14s', 700)
+    return this.said('Deployed. The new pricing page is live.')
+  }
+
   /** Needs a page the user has to be signed in to: asks them, and waits. */
   private async signIn(): Promise<string> {
     await this.think('The dashboard is behind a sign-in, so the user has to do that part.', 500)
@@ -1141,6 +1186,15 @@ export class DemoRuntime implements AgentRuntime {
       if (done !== null) return done
     }
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
+    if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
+    // "Ask a teammate to check every page of the docs": handed on as one task with that title.
+    const asked = input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'assign_task') ? /(?:^|\n)ask a teammate to ([^\n]+?)\.?(?:\n|$)/i.exec(input.text)?.[1] : undefined
+    if (asked) {
+      const title = asked[0].toUpperCase() + asked.slice(1)
+      const mate = [...(await this.call('roster', {})).matchAll(/^- (.+?) \((Claude|ChatGPT)(?![^\n]*\byou\b)/gm)].map((m) => m[1]).find((n) => n !== this.o.account.name)
+      if (mate) await this.call('assign_task', { to: mate, title, brief: title + '. Report what you find.', worktree: false })
+      return this.said(mate ? `${mate} is on it. I will read the report as soon as it is in.` : 'Nobody is free for it.')
+    }
     if (input.origin.kind === 'human' && /sign in/i.test(input.text) && this.o.tools.some((t) => t.name === 'browser')) return this.signIn()
     if (input.origin.kind === 'peer') {
       const status = await this.call('task_status', {})
@@ -1324,6 +1378,8 @@ export class DemoRuntime implements AgentRuntime {
     }
     const angle = readAngle(/<task id="[^"]*" from="[^"]*" title="(Study: [^"]*)"/.exec(input.text)?.[1] || '')
     if (angle) return this.studyAngle(angle.angle, angle.topic)
+    if (/<task id="[^"]*" from="[^"]*" title="[^"]*every page/i.test(input.text)) return this.everyPage(input)
+    if (/<task id="[^"]*" from="[^"]*" title="Deploy /.test(input.text)) return this.deploy()
     // A stage of an Ultra run: scout, builder or judge.
     const stage = /<task id="[^"]*" from="[^"]*" title="(Scout|Build|Judge|Critique|Test|Verify|Fact-check|Region|Archive|Images):\s*([^"]*)"/.exec(input.text)
     if (stage) return this.ultraStage(stage[1], stage[2], input.text)

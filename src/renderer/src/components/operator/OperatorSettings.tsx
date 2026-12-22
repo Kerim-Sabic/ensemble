@@ -207,7 +207,7 @@ export function OperatorSettings({ Section, Row, showComputer = true }: { showCo
           label="Monthly spending limit"
           hint={
             view?.spend
-              ? `This month ${usd(view.spend.month)}, forecast ${usd(view.spend.forecast)}${view.spend.reached ? '. The limit is reached: new errands wait until next month or a higher limit' : ''}${view.spend.unpriced ? '. Work on a plan has no per-call price and is not counted' : ''}.`
+              ? `API cost this month ${usd(view.spend.month)}, forecast ${usd(view.spend.forecast)}${view.spend.reached ? '. The limit is reached: new errands wait until next month or a higher limit' : ''}${view.spend.unpriced ? '. Work on a plan has no per-call price and is not counted' : ''}.`
               : 'What the Operator’s model may cost in a month. It stops starting errands once the limit is reached.'
           }
         >
