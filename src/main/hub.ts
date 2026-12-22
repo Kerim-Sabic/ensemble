@@ -1544,6 +1544,7 @@ export class Hub implements SessionHost {
     if (gone) this.auto.drop(gone)
     this.chats.delete(id)
     this.movesWithout(id)
+    this.away.chatGone(id)
     this.tasks.delete(id)
     this.handoffStore.drop(path.join(this.dataDir, 'chats', id, 'tasks.json'))
     this.boards.delete(id)

@@ -260,6 +260,28 @@ async function before(c: Ctx): Promise<void> {
     now = T0 + 11 * H
     const d = await a.digest()
     c.same('away85: on a quiet night the page names the last three finished chats, none that failed or waits, as they stood then', [d.stories.length, d.before?.map((b) => [b.chatId, b.at, b.words?.text])], [0, [['new', T0 - H, 'The newest.'], ['second', T0 - 5 * H, 'The second.'], ['third', T0 - 49 * H, 'The third.']]])
+    // Two chats in an offer nobody has answered yet, and one of them is deleted.
+    const told: (string[] | null)[] = []
+    const b = new Away({
+      dataDir: fs.mkdtempSync(path.join(dir, 'gone-')), now: () => now, chats: () => chats, tasks: () => [], lead: () => 'lead', atWork: () => ({ busy: [], waiting: [] }),
+      read: async (id, from) => ({ recs: recs[id].filter((r) => r.ts >= from), partial: false }),
+      writtenAt: async (id) => recs[id].at(-1)!.ts, who: (id) => ({ name: id }), base: (id) => id, offer: (o) => told.push(o && o.chats.map((x) => x.chatId)),
+    })
+    recs.new.push(start('lead', T0 + 13 * H), end('lead', T0 + 14 * H, 'done', { said: 'One more.' }))
+    recs.third.push(start('lead', T0 + 13 * H), end('lead', T0 + 14 * H, 'done', { said: 'One more.' }))
+    const come = async (ms: number): Promise<void> => void (await b.see({ now: (now = ms), idle: 0, focusedAt: ms - 1000 }))
+    await come(T0 + 12 * H)
+    await come(T0 + 20 * H)
+    b.chatGone('new')
+    b.chatGone('new')
+    c.same('away85: a chat deleted while its offer stands is out of the offer, in the window too', [told, b.current()?.chats.map((x) => x.chatId)], [[['new', 'third'], ['third']], ['third']])
+    await come(T0 + 30 * H)
+    c.same('away85: a quiet absence after an unanswered one takes the old offer back', [told.at(-1), b.current()], [null, null])
+    recs.second.push(start('lead', T0 + 31 * H), end('lead', T0 + 32 * H))
+    await come(T0 + 40 * H)
+    b.chatGone('second')
+    c.same('away85: and with its last chat gone an offer ends', [told.slice(-2), b.current()], [[['second'], null], null])
+    b.dispose()
     c.same('away85: with the name of who answered there', d.names.lead?.name, 'Main')
     c.same('away85: and leaves them out once there is something to tell', (await a.digest('day')).before, undefined)
     a.dispose()
@@ -510,7 +532,10 @@ async function unlosable(c: Ctx): Promise<void> {
     }))
   } finally {
     fs.rmSync(path.join(root, 'node_modules'), { force: true })
-    fs.rmSync(root, { recursive: true, force: true })
+    // The link by itself first, so clearing up can never reach what it leads to.
+    const link = path.join(root, 'node_modules')
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link)
+    if (!fs.lstatSync(link, { throwIfNoEntry: false })) fs.rmSync(root, { recursive: true, force: true })
   }
 }
 
@@ -592,8 +617,9 @@ async function team(c: Ctx): Promise<void> {
     c.same('away85: and its words lead to the row they stand on', row?.kind, 'turn')
     c.check('away85: with every account that worked on it, each named once', d.workers.some((w) => w.name === lead.name && w.replies > 0) && new Set(d.workers.map((w) => w.id)).size === d.workers.length && d.workers.every((w) => w.worked > 0 && w.chats === 1))
     c.check('away85: presence is on disk', fs.existsSync(path.join(dataDir, 'presence.json')))
+    const stood = hub.away.current()?.chats.length
     hub.deleteChat(chat.id)
-    c.same('away85: a deleted chat is not told about', (await hub.away.digest()).stories, [])
+    c.same('away85: a deleted chat is not told about, and not offered', [stood, (await hub.away.digest()).stories, hub.away.current()], [1, [], null])
   } finally {
     await hub.dispose()
   }

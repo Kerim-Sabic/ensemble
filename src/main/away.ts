@@ -88,7 +88,7 @@ export class Away {
     this.presence = presence
     if (back) {
       // An offer from an earlier absence gives way to this one.
-      this.pending = null
+      this.clear()
       this.save()
       await this.consider(back)
     } else if (l.now - this.saved >= SAVE_MS) this.save()
@@ -114,11 +114,25 @@ export class Away {
   answered(id: string): void {
     if (this.presence.absence?.id !== id) return
     this.presence = { ...this.presence, answered: id }
-    if (this.pending) {
-      this.pending = null
-      this.host.offer(null)
-    }
+    this.clear()
     this.save()
+  }
+
+  /** Takes the offer back, in the window too. */
+  private clear(): void {
+    if (!this.pending) return
+    this.pending = null
+    this.host.offer(null)
+  }
+
+  /** A deleted chat is in no count and in no name any more, also not in an offer that is already standing. */
+  chatGone(chatId: string): void {
+    const p = this.pending
+    if (!p?.chats.some((c) => c.chatId === chatId)) return
+    const chats = p.chats.filter((c) => c.chatId !== chatId)
+    if (!worthOffering(countsOf(chats, new Set(chats.filter((c) => this.waits(c.chatId)).map((c) => c.chatId))))) return this.clear()
+    this.pending = { ...p, chats }
+    this.host.offer(this.pending)
   }
 
   private async consider(a: Absence): Promise<void> {

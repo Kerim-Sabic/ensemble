@@ -353,7 +353,7 @@ export function checksOf(runs: CheckRun[] | undefined): AwayChecks | undefined {
 function withoutMoved(recs: TraceRecord[], tasks: Task[]): { recs: TraceRecord[]; tasks: Task[] } {
   const ids = new Set<string>()
   const parts = new Set<string>()
-  for (const r of recs) if (r.t === 'moved') (r.of.forEach((x) => ids.add(x)), r.parts.forEach((x) => parts.add(x)))
+  for (const r of recs) if (r.t === 'moved') ((r.of || []).forEach((x) => ids.add(x)), (r.parts || []).forEach((x) => parts.add(x)))
   if (!ids.size) return { recs, tasks }
   const skipping = new Set<string>()
   return {

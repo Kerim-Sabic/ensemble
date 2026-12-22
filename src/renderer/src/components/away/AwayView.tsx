@@ -61,14 +61,20 @@ function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string
 }
 
 export function AwayView() {
-  const digest = useAway((s) => s.digest)
+  const read = useAway((s) => s.digest)
+  // A chat deleted while the page is open leaves it at once, with its words.
+  const here = useStore((s) => s.chats.map((c) => c.id).join('\u0001'))
+  const digest = useMemo(() => {
+    const has = new Set(here.split('\u0001'))
+    return read && { ...read, stories: read.stories.filter((s) => has.has(s.chatId)), before: read.before?.filter((b) => has.has(b.chatId)) }
+  }, [read, here])
   const scope = useAway((s) => s.scope)
   const problem = useAway((s) => s.problem)
   const load = useAway((s) => s.load)
   const setView = useStore((s) => s.setView)
   useEffect(() => void load(), [load])
   // Kept current while it is open: when an agent starts or stops, or a chat moves on. Never while words stream in.
-  const pulse = useStore((s) => `${Object.values(s.agents).filter((a) => a.phase !== 'idle').map((a) => `${a.chatId}:${a.accountId}:${a.phase === 'waiting' || a.phase === 'error' ? a.phase : 'on'}`).sort().join()}|${Math.max(0, ...s.chats.map((c) => c.updatedAt))}`)
+  const pulse = useStore((s) => `${Object.values(s.agents).filter((a) => a.phase !== 'idle').map((a) => `${a.chatId}:${a.accountId}:${a.phase === 'waiting' || a.phase === 'error' ? a.phase : 'on'}`).sort().join()}|${s.chats.length}|${Math.max(0, ...s.chats.map((c) => c.updatedAt))}`)
   const first = useRef(true)
   useEffect(() => {
     if (first.current) {

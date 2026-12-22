@@ -164,14 +164,16 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const [query, setQuery] = useState('')
-  const [pick, setPick] = useState<string | null>(null)
   const [going, setGoing] = useState(false)
   const [changed, setChanged] = useState(0)
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const places = useMemo(() => movePlaces(chats, chatId, item?.text || '', query).slice(0, 60), [chats, chatId, item?.text, query])
   const ids = useMemo(() => [...places.map((p) => p.chat.id), NEW], [places])
-  const chosen = pick && ids.includes(pick) ? pick : ids[0]
+  // What is marked stays marked. The list may be sorted anew while it is open, or the chat may be deleted, and neither
+  // may put another chat under the button.
+  const [chosen, setPick] = useState(ids[0])
+  const lost = chosen !== NEW && !chats.some((c) => c.id === chosen)
 
   useEffect(() => {
     const t = setTimeout(() => search.current?.focus(), 30)
@@ -208,7 +210,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
   const approvals = item.attachments?.some((a) => a.nativeVideoFor || a.nativeAudioFor)
 
   const go = async (): Promise<void> => {
-    if (going) return
+    if (going || lost) return
     setGoing(true)
     try {
       const got = await api.moveMessage(chatId, accountId, itemId, target?.id ?? null)
@@ -227,9 +229,11 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
       const s = useStore.getState()
       s.setModal(null)
       if (there) await s.openChat(there)
-      else s.openDraft(chat.cwd)
+      // Deleted while it was being opened: its draft has gone on to a new chat, and that is what opens.
+      const still = !!there && useStore.getState().chats.some((c) => c.id === there)
+      if (!still) s.openDraft(chat.cwd)
       const now = useStore.getState()
-      if (there && now.view !== 'chat') now.setView('chat')
+      if (still && now.view !== 'chat') now.setView('chat')
     } catch (e) {
       toast(errorText(e), 'error')
       setGoing(false)
@@ -239,7 +243,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
     const at = ids.indexOf(chosen)
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      setPick(ids[(at + (e.key === 'ArrowDown' ? 1 : -1) + ids.length) % ids.length])
+      setPick(ids[at < 0 ? (e.key === 'ArrowDown' ? 0 : ids.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + ids.length) % ids.length])
     } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void go()
@@ -266,7 +270,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
-              setPick(null)
+              setPick(movePlaces(chats, chatId, item.text, e.target.value)[0]?.chat.id ?? NEW)
             }}
             onKeyDown={onKey}
             role="combobox"
@@ -304,11 +308,11 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
           </div>
         </div>
         </div>
-        <p className="mt-3 text-[12.5px] leading-snug text-ink-2" data-move-will>{moveWill({ name, waiting, shared: shared > 0, busy: busy > 0, tasks, changed })}</p>
+        <p role={lost ? 'alert' : undefined} className={cn('mt-3 text-[12.5px] leading-snug', lost ? 'text-warn' : 'text-ink-2')} data-move-will>{lost ? 'The chat you had picked has just been deleted. Pick another one.' : moveWill({ name, waiting, shared: shared > 0, busy: busy > 0, tasks, changed })}</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" disabled={going} onClick={() => setModal(null)}>Cancel</Button>
-          <Button variant="primary" disabled={going} onClick={() => void go()}>
-            <span className="max-w-[400px] truncate">{going ? 'Moving…' : stops ? `Stop here and move to ${label}` : `Move to ${label}`}</span> <ArrowRight className="size-3.5" />
+          <Button variant="primary" disabled={going || lost} onClick={() => void go()}>
+            <span className="max-w-[400px] truncate">{going ? 'Moving…' : lost ? 'Move' : stops ? `Stop here and move to ${label}` : `Move to ${label}`}</span> <ArrowRight className="size-3.5" />
           </Button>
         </div>
       </div>
