@@ -11,8 +11,9 @@
   --evidence: #007365;
   --related: #a95616;
   --topic: #335cc6;
+  --asked: #5f7389;
 }
-.dark .live-study { --method: #baabff; --evidence: #5cdcc3; --related: #ffc083; --topic: #8fb4ff }
+.dark .live-study { --method: #baabff; --evidence: #5cdcc3; --related: #ffc083; --topic: #8fb4ff; --asked: #a6b9cc }
 .live-head { display: flex; align-items: center; gap: 10px; padding: 10px 18px 8px 12px; flex: none }
 .live-state { color: var(--ink-3); font-weight: 600 }
 .live-state.is-live { color: var(--topic) }
@@ -42,6 +43,7 @@
 .live-keys { display: flex; flex-wrap: wrap; gap: 2px 13px; margin-left: auto; color: var(--ink-3) }
 .live-keys > span { display: flex; align-items: center; gap: 5px }
 .live-key { width: 8px; height: 8px; border-radius: 50%; background: var(--tone) }
+.live-key.is-asked { background: none; border: 1.6px solid var(--tone) }
 .live-key.is-listed { background: none; border: 1.4px dashed var(--tone) }
 .live-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--topic); flex: none }
 .live-pulse.is-bad { background: var(--bad) }
@@ -53,6 +55,9 @@
 .live-note, .live-skill { --tone: var(--related) }
 .live-mark.live-study, .live-evidence.live-study { --tone: var(--topic) }
 .live-none { --tone: var(--ink-4) }
+.live-site, .live-group { --tone: var(--evidence) }
+/* Asked for, and nothing more is known: hollow and without the green of a page that came back. */
+.live-asked, .live-key.is-asked, .live-dot.is-asked { --tone: var(--asked) }
 
 /* ── neurons ── */
 .live-dot { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; color: var(--tone); z-index: 1; transition: opacity .2s; height: 34px; overflow: visible; background: none; container-type: normal }
@@ -76,6 +81,7 @@
 .live-dot.is-small .live-core { inset: 5px; background: color-mix(in srgb, var(--tone) 62%, var(--surface)); border-width: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 10%, transparent); font-size: 9px }
 .live-dot.is-small[aria-label*="number"] .live-core { inset: 2px; background: var(--surface); border-width: 1.4px }
 .live-dot.is-listed .live-core, .live-dot.is-small.is-listed .live-core { background: var(--surface); border: 1.5px dashed var(--tone); box-shadow: none; color: var(--tone) }
+.live-dot.is-asked .live-core, .live-dot.is-small.is-asked .live-core { background: var(--surface); border: 1.6px solid var(--tone); box-shadow: none; color: var(--tone) }
 .live-dot.is-quiet .live-core { opacity: .5; box-shadow: none }
 .live-dot.is-dim { opacity: .24 }
 .live-dot.live-study { width: 66px; height: 66px; margin: -33px 0 0 -33px }
@@ -86,15 +92,31 @@
 .live-dot.is-bad { --tone: var(--bad) }
 .live-dot.is-bad .live-core { border-style: solid; background: var(--bad-soft); box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 14%, transparent) }
 .live-dot.is-saved .live-core { background: var(--tone); color: var(--surface) }
-.live-dot.live-agent .live-core { background: var(--ink-2); color: var(--surface); border-color: var(--ink-2); inset: 5px }
+.live-dot.live-agent .live-core { background: var(--surface); border: 0; box-shadow: 0 0 0 4px var(--surface); inset: 5px }
+.live-dot.live-agent[aria-pressed=true] .live-core { background: var(--surface); box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--link) }
+.live-lead { position: absolute; right: -1px; bottom: 0; display: grid; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface); background: var(--surface) }
+/* The name in the middle of an agent's pages. */
+.live-dot.live-group { width: 92px; height: 34px; margin: -17px 0 0 -46px; border-radius: 10px }
+.live-dot.live-group .live-label { inset: 0; width: auto; transform: none; align-items: center; justify-content: center; text-align: center; font-size: 12.5px }
+.live-dot.live-group .live-label > span { background: none; padding: 0; max-width: 100% }
+.live-dot.live-group .live-label b { font-weight: 650; -webkit-line-clamp: 1 }
+.live-dot.live-group:hover, .live-dot.live-group[aria-pressed=true] { background: var(--hover) }
+.live-dot.live-group:focus-visible { outline: 2px solid var(--link) }
+.live-dot.live-site .live-core { inset: 6px }
+.live-sites { display: grid; gap: 2px }
+.live-sites li { display: flex; justify-content: space-between; gap: 10px }
+.live-sites li span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.live-sites li span + span { color: var(--ink-3) }
 
-.live-label { position: absolute; display: flex; pointer-events: none; font-size: 12px; line-height: 1.3; font-weight: 500; color: var(--ink-2); overflow-wrap: anywhere; transition: opacity .2s }
+.live-label { position: absolute; display: flex; pointer-events: none; font-size: 12px; line-height: 1.3; font-weight: 500; color: var(--ink-2); overflow-wrap: break-word; transition: opacity .2s }
 /* The lines pass behind a name, never through it. */
-.live-label > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding: 0 3px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 74%, transparent) }
+.live-label b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: inherit }
+.live-label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 450; color: var(--ink-3) }
+.live-label > span { min-width: 0; max-width: 100%; padding: 0 3px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 74%, transparent) }
 .live-at-below .live-label { top: calc(100% - 1px); left: 50%; transform: translateX(-50%); width: 16cqw; justify-content: center; text-align: center }
 .live-at-right .live-label { left: calc(100% - 1px); top: 50%; transform: translateY(-50%); width: calc(25cqw - 26px); padding-left: 2px; text-align: left }
 .live-at-center .live-label { top: calc(100% + 12px); left: 50%; transform: translateX(-50%); width: 14cqw; justify-content: center; text-align: center; font-size: 14px; font-weight: 650; color: var(--ink) }
-.live-at-center .live-label > span { -webkit-line-clamp: 3 }
+.live-at-center .live-label b { -webkit-line-clamp: 3 }
 .live-dot.live-agent .live-label { width: 9cqw; font-size: 11.5px; color: var(--ink-3) }
 .live-dot.live-source.is-small .live-label { width: max-content; max-width: 200px; background: var(--raised); box-shadow: var(--shadow-float); padding: 4px 7px; border-radius: 7px; top: calc(100% + 3px) }
 .live-dot.is-bad .live-label { color: var(--bad) }
@@ -106,7 +128,13 @@
 .live-edge-opened { stroke: var(--evidence); opacity: .42 }
 .live-edge-agent { stroke: var(--ink-3); opacity: .55 }
 .live-edge-agent .live-line { stroke-width: 1.7 }
-[data-busy] .live-edge-opened { opacity: .24 }
+.live-edge-asked { stroke: var(--asked); opacity: .4 }
+.live-edge-asked:not(.is-fine) .live-line { stroke-dasharray: 5 4 }
+.live-edge-site { stroke: var(--evidence); opacity: .34 }
+[data-busy] .live-edge-opened, [data-busy] .live-edge-asked { opacity: .3 }
+[data-busy] .live-edge.is-fine { opacity: .1 }
+[data-busy] .live-edge.is-fine.is-dim { opacity: .03 }
+[data-busy] .live-edge.is-hot { opacity: .6 }
 .live-edge-listed { stroke: var(--evidence); opacity: .4 }
 .live-edge-listed .live-line { stroke-dasharray: 2 5 }
 .live-edge-part { stroke: var(--method); opacity: .6 }
@@ -173,14 +201,16 @@
 @media (prefers-reduced-motion: reduce) { .live-study *, .live-study *::after { transition: none !important; animation: none !important } }
 
 @media (min-height: 860px) {
-  .live-at-right .live-label > span { -webkit-line-clamp: 3 }
+  .live-at-right .live-label b { -webkit-line-clamp: 3 }
 }
 @container live (max-width: 860px) {
-  .live-grid { display: block; flex: none; padding-inline: 12px }
+  .live-grid { flex: none; padding-inline: 12px; gap: 0 }
   .live-side { height: auto; min-height: 0; overflow: visible; margin-top: 12px }
-  /* The evidence comes to the neuron, not the person to the evidence. */
+  /* The evidence comes to the neuron, not the person to the evidence, and lies in the half the neuron is not in. */
+  .live-grid { display: flex; flex-direction: column }
   .live-side.has-node { position: sticky; bottom: 10px; z-index: 6 }
-  .live-side.has-node .live-card { max-height: 44vh; overflow-y: auto; box-shadow: var(--shadow-float) }
+  .live-side.has-node[data-at=top] { order: -1; top: 8px; bottom: auto; height: 0; margin: 0; padding: 0 }
+  .live-side.has-node .live-card { max-height: 38vh; overflow-y: auto; box-shadow: var(--shadow-float) }
   .live-timeline ol { max-height: 340px; overflow-y: auto }
 }
 @container live (max-width: 560px) {
@@ -190,12 +220,13 @@
 @container live-canvas (max-width: 668px) {
   .live-at-below .live-label { width: 23cqw; font-size: 11.5px }
   .live-at-right .live-label { width: 84cqw }
-  .live-at-right .live-label > span { -webkit-line-clamp: 1 }
+  .live-dot.live-site .live-label > span { display: flex; align-items: baseline; gap: 8px }
+  .live-at-right .live-label b { -webkit-line-clamp: 1 }
   .live-at-center .live-label { width: 48cqw; top: calc(100% + 6px) }
-  .live-at-center .live-label > span { -webkit-line-clamp: 2 }
+  .live-at-center .live-label b { -webkit-line-clamp: 2 }
   .live-dot.live-study { width: 50px; height: 50px; margin: -25px 0 0 -25px }
   .live-dot.live-agent .live-label { width: 17cqw }
-  .live-dot.live-agent .live-label > span { -webkit-line-clamp: 1 }
+  .live-dot.live-agent .live-label b { -webkit-line-clamp: 1 }
   .live-verdict { top: 61%; right: 0 }
   .live-edge-cites { opacity: .16 }
   .live-edge-cites.is-firm { opacity: .2 }
