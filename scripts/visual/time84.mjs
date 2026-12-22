@@ -1,5 +1,5 @@
 // Time travel in Cortex, looked at in the scripted demo with an invented library of its own.
-//   node scripts/visual/time84.mjs [look|few|reduced|big|film] [--no-build]
+//   node scripts/visual/time84.mjs [look|few|reduced|big|memory|film] [--no-build]
 // No provider is called, no page is opened, and nothing outside temp folders is read or written.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -16,7 +16,7 @@ for (const f of fs.readdirSync(dir)) if (/\.(png|jpg)$/.test(f)) fs.rmSync(path.
 const file = path.join(dir, 'steps.json')
 const library = path.join(os.tmpdir(), 'ens-time84-' + mode, 'Northwind')
 const wide = [1440, 900]
-const lib = mode === 'few' ? null : makeLibrary(library, mode === 'big' ? { notes: 5000, links: 20000, days: 900, imported: 900 } : {})
+const lib = mode === 'few' ? null : makeLibrary(library, mode === 'big' || mode === 'memory' ? { notes: 5000, links: 20000, days: 900, imported: 900 } : {})
 if (mode === 'look' || mode === 'reduced') addOddDates(library)
 if (mode === 'few') {
   fs.rmSync(library, { recursive: true, force: true })
@@ -95,7 +95,16 @@ function busiest(own) {
   for (const x of own) n.set(x.day, (n.get(x.day) || 0) + 1)
   return [...n].sort((a, b) => b[1] - a[1])[0][0]
 }
-if (mode === 'big') {
+// An older note that is deleted while the app runs: it still counts on the days it was there.
+const lost = mode === 'look' && lib.own.filter((n) => n.path.startsWith('Engineering/') && n.day < DAY)[3]
+if (mode === 'memory') {
+  // Ten visits to the Graph with a day opened and the film played. After each the page is tidied up and weighed.
+  act(`window.held = []; window.weigh = async () => { await sl(900); for (let i = 0; i < 3; i++) { gc(); await sl(80) } return +(performance.memory.usedJSHeapSize / 2 ** 20).toFixed(1) }
+    st().setView('memory'); await sl(300); c().setTab('notes'); await sl(1200); return 'MEMORY before: ' + await weigh() + ' MB'`)
+  for (let i = 1; i <= 10; i++) act(`c().setTab('graph'); await until(() => find('.ct-track'), 'No timeline'); await until(() => /credits/.test(find('.cb-hud')?.innerText) && !/reparing/.test(find('.cb-hud').innerText), 'No brain'); held.push(new WeakRef(find('.cb-root canvas')))
+    c().travel('${DAY}'); await until(() => find('.ct-panel'), 'No list'); await pull(0.9, 0.3, 400); key('Escape'); await sl(200); click('.ct-play'); await sl(1200); click('.ct-play'); await sl(100)
+    c().setTab('notes'); await until(() => !find('.cb-root'), 'The Graph is still there'); return 'MEMORY after visit ${i}: ' + await weigh() + ' MB, brains still held: ' + held.filter(x => x.deref()).length + ', at ' + Date.now()`)
+} else if (mode === 'big') {
   act(graph)
   act(`const t0 = performance.now(); const a = await ensemble.cortexTime(); const t1 = performance.now(); const b = await ensemble.cortexTime({ chats: true }); const t2 = performance.now(); const one = await ensemble.cortexTime({ note: a.notes[2500].path }); return 'SPEED cortexTime ' + a.notes.length + ' notes: ' + Math.round(t1 - t0) + ' ms, with chats ' + Math.round(t2 - t1) + ' ms, one note ' + Math.round(performance.now() - t2) + ' ms'`)
   const measure = (label, run) => `
@@ -170,20 +179,30 @@ if (mode === 'big') {
     else shot(`st().setView('memory'); c().setTab('graph'); await until(() => find('.ct-play'), 'none'); await sl(6000); click('.ct-play'); await sl(5200); return fit() + ' ' + bar() + ' ' + panel()`, '14-playing-dark', { wait: 0 })
     if (mode === 'look') {
       // A chat shared while its day is open: its name is gone from the next answer and from the open list, and stays gone.
-      act(`const name = 'Checkout on phones', m = await ensemble.cortexTime({ chats: true }), n = m.notes.find(x => x.origin?.label?.startsWith(name)), id = n.origin.chatId
+      act(`if (find('.ct-play').ariaLabel === 'Pause') click('.ct-play'); await sl(300); if (find('.ct-play').ariaLabel === 'Pause') throw Error('Still playing'); const name = 'Checkout on phones', m = await ensemble.cortexTime({ chats: true }), n = m.notes.find(x => x.origin?.label?.startsWith(name)), id = n.origin.chatId
         const leaks = x => { const t = JSON.stringify(x); return t.includes(name) || t.includes(id) }
-        c().travel(n.day); await until(() => panel().includes(name), 'The chat was not named before')
+        c().travel(n.day); await until(() => panel().includes(name), 'The chat was not named before'); await sl(1800); if (!panel().includes(name)) throw Error('Not the day itself: ' + panel()); const which = find('.ct-panel h2').innerText.split('\\n')[0]
         const seen = [], t0 = performance.now(); let shared = 0, last = 0, on = true
         const watch = () => { if (find('.ct-panel')?.innerText.includes(name)) last = performance.now(); if (on) requestAnimationFrame(watch) }; watch()
         await ensemble.roomShare(id, 'Ada', 'Harbor Audio'); shared = performance.now()
         if (leaks(await ensemble.cortexTime({ chats: true }))) throw Error('The next answer still named a shared chat')
         await sl(1500); if (leaks(panel())) throw Error('The open list still names a shared chat: ' + panel())
-        const gone = Math.round(last - shared)
+        if (!panel().startsWith(which) || !panel().includes('From a shared chat')) throw Error('Another day, or no word of a shared chat: ' + panel()); on = false; window.apart = { id, leaks, path: n.path }
+        return 'shared: the name was last on screen ' + Math.round(last - shared) + ' ms after sharing was done · ' + panel()`)
+      shot(`return fit()`, '15-shared-dark', { size: wide })
+      act(`const { id, leaks, path } = apart, n = { path }
         await ensemble.roomStop(id)
         if (leaks(await ensemble.cortexTime({ chats: true })) || leaks(await ensemble.cortexTime({ note: n.path }))) throw Error('Named again once sharing stopped')
-        await sl(1500); on = false; if (leaks(panel())) throw Error('The open list names it again')
-        return 'shared: the name was last on screen ' + gone + ' ms after sharing was done · ' + panel()`)
-      shot(`return fit()`, '16-shared-light', { size: wide, theme: 'light' })
+        await sl(1500); if (leaks(panel())) throw Error('The open list names it again')
+        return 'sharing stopped: ' + panel()`)
+      shot(`return fit()`, '16-sharing-stopped-light', { theme: 'light' })
+      act(`const count = () => { const m = /^At least ([\\d,]+) notes?/.exec(find('.ct-panel .cp-sub').innerText); if (!m) throw Error('No total: ' + panel()); return find('.ct-panel h2').innerText.split('\\n')[0] + ': ' + m[1] }
+        window.count = count; c().travel('${DAY}'); await until(() => find('.ct-panel'), 'No list'); await sl(1800); window.was = count(); c().setTab('notes')
+        const one = await ensemble.cortexRead('Pricing/Autumn offer.md'); await ensemble.cortexSave(one.path, one.content + '\\nReady to delete.\\n', one.hash)
+        for (let i = 0; ; i++) { const t = await ensemble.cortexTime(); if (t.past.some(p => p.from === '${lost.day}')) break; if (i > 200) throw Error('The deletion was not noticed'); await sl(100) }
+        return 'deleted a note from ${lost.day}'`)
+      shot(`${graph}; c().travel('${DAY}'); await until(() => /deleted since/.test(find('.ct-panel .cp-sub')?.innerText), 'The deleted note is not told of: ' + panel()); await sl(1500); if (count() !== was) throw Error('The total went from ' + was + ' to ' + count()); if (!/still here/.test(find('.ct-drawn').innerText)) throw Error('Not said what is drawn'); return 'before ' + was + ', now ' + panel().slice(0, 160) + ' ' + fit()`, '17-deleted-since-light')
+      shot(`return fit()`, '18-deleted-since-small-dark', { size: [960, 660], theme: 'dark' })
     }
   }
 }
@@ -193,12 +212,13 @@ if (process.argv.includes('--no-build')) {
   // A build of another mode will do when it is newer than the source: pictures of an older app would prove nothing.
   const newest = (d) => Math.max(0, ...fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => fs.statSync(path.join(e.parentPath, e.name)).mtimeMs))
   const own = path.join(dir, 'out')
-  const built = ['look', 'few', 'reduced', 'big', 'film'].map((m) => path.resolve('.shots', 'Time84' + m, 'out')).filter((d) => fs.existsSync(d) && newest(d) > newest('src')).sort((a, b) => newest(b) - newest(a))[0]
+  const built = ['look', 'few', 'reduced', 'big', 'memory', 'film'].map((m) => path.resolve('.shots', 'Time84' + m, 'out')).filter((d) => fs.existsSync(d) && newest(d) > newest('src')).sort((a, b) => newest(b) - newest(a))[0]
   assert(built, 'Every build is older than the source: run without --no-build')
   if (built !== own) fs.cpSync(built, own, { recursive: true, force: true })
   args.push('-NoBuild')
 }
 if (mode === 'reduced') args.push('-ReducedMotion')
+if (mode === 'memory') args.push('-Memory')
 const child = spawn('powershell.exe', args, { env: { ...process.env, CUDA_VISIBLE_DEVICES: '', ENSEMBLE_REMOTE_BIND: '127.0.0.1' } })
 let out = ''
 child.stdout.on('data', (d) => (out += d))
@@ -235,6 +255,14 @@ const wait = setInterval(() => {
   fs.renameSync(path.join(library, 'Routines', 'Copy review.md'), path.join(library, 'Routines', 'Copy and tone review.md'))
   fs.rmSync(path.join(library, 'Design', 'Loose sketch.md'), { force: true })
   clearInterval(wait)
+  if (!lost) return
+  const ready = setInterval(() => {
+    const offer = path.join(library, 'Pricing', 'Autumn offer.md')
+    if (!fs.existsSync(offer) || !fs.readFileSync(offer, 'utf8').includes('Ready to delete.')) return
+    clearInterval(ready)
+    fs.rmSync(path.join(library, lost.path))
+  }, 200)
+  child.on('close', () => clearInterval(ready))
 }, 200)
 child.on('close', () => {
   clearInterval(wait)
