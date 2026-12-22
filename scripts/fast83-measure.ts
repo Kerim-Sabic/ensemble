@@ -144,11 +144,13 @@ async function idle(chatId: string): Promise<void> {
 }
 
 interface Sample { total: number; hub: number; program: number; steps: Record<string, number>; bytes: number; tools: number; effort: string }
-async function timed(chatId: string, text: string): Promise<Sample> {
+async function timed(chat: string | (() => string), text: string): Promise<Sample> {
   steps = {}
   handedAt = 0
   wanted = { text: text.slice(0, 40), at: null, bytes: 0, tools: 0, effort: '' }
   const from = traceFrom = performance.now()
+  // A brand-new chat is made by Send itself, so making it is part of the wait.
+  const chatId = typeof chat === 'string' ? chat : chat()
   await hub.send({ chatId, to: lead.id, text })
   const until = Date.now() + 90_000
   while (wanted.at === null) {
@@ -163,13 +165,14 @@ async function timed(chatId: string, text: string): Promise<Sample> {
 }
 const newChat = (): string => hub.createChat({ cwd: work, title: 'New chat' }).id
 /** What the window does while the person types (usePrepare), where this build has it. */
-async function typing(chatId: string, draft: string): Promise<void> {
+async function typing(chatId: string | null, draft: string): Promise<void> {
   const before = asked
   if (process.env.FAST83_TRACE) console.log('typing starts:', draft)
-  const prepare = (hub as unknown as { prepare?: (chatId: string, to: string, draft: string) => unknown }).prepare
-  if (prepare && draft.length >= 16) prepare.call(hub, chatId, lead.id, draft.slice(0, 16))
+  const has = hub as unknown as { prepare?: (chatId: string, to: string, draft: string) => unknown; prepareNew?: (at: { cwd: string }, to: string, draft: string) => unknown }
+  const prepare = (text: string): void => void (chatId ? has.prepare?.call(hub, chatId, lead.id, text) : has.prepareNew?.call(hub, { cwd: work }, lead.id, text))
+  if (draft.length >= 16) prepare(draft.slice(0, 16))
   await pause(300)
-  prepare?.call(hub, chatId, lead.id, draft)
+  prepare(draft)
   await pause(TYPING_MS)
   duringTyping += asked - before
   if (process.env.FAST83_TRACE) console.log('typing ends, requests:', asked - before)
@@ -197,6 +200,15 @@ for (let i = 0; i < nexts; i++) {
   await timed(a, `Add a unit test for the date parser ${i}`)
   keep('next message, program running', await timed(a, `Now rename that test to say what it checks ${i}`))
 }
+// FAST83_FRESH=n: only the first message of n brand-new chats, typed on the new-chat screen.
+const fresh = Number(process.env.FAST83_FRESH || 0)
+const make = (): string => (hub.createChat as (input: { cwd: string }, from?: { adopt: boolean }) => { id: string }).call(hub, { cwd: work }, { adopt: true }).id
+for (let i = 0; i < fresh; i++) {
+  for (const [name, text] of [['brand-new chat, work', `Add a unit test for the export retry ${i}`], ['brand-new chat, short question', 'what is a webhook?']]) {
+    await typing(null, text)
+    keep(name, await timed(make, text))
+  }
+}
 const only = Number(process.env.FAST83_FOLLOWUPS || 0)
 if (only) {
   const a = newChat()
@@ -206,7 +218,7 @@ if (only) {
     keep('small follow-up, program running', await timed(a, 'what does that mean?'))
   }
 }
-for (let round = 0; round < (only || nexts ? 0 : ROUNDS); round++) {
+for (let round = 0; round < (only || nexts || fresh ? 0 : ROUNDS); round++) {
   const a = newChat()
   keep('first message in a new chat, cold', await timed(a, `Add a unit test for the date parser ${round}`))
   keep('next message, program running', await timed(a, `Now rename that test to say what it checks ${round}`))
