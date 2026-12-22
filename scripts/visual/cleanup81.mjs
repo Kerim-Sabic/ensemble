@@ -97,6 +97,8 @@ const nav = [...dlg().querySelectorAll('[data-st-nav] button')].find(b => txt(b)
 const line = txt(btn(/^Clean up/).parentElement); btn(/^Clean up/).focus(); const focused = txt(document.activeElement); btn(/^Clean up/).click(); await sl(400); const during = txt(P()).slice(0, 90);
 await until(() => !btn(/^Clean/), 90000); await sl(1200); await fold(/^Look like/); btn(/^Remove these/).click(); await until(() => !btn(/^Look like/), 60000); await sl(1200); await fold(/^Set aside/); low(); await sl(300);
 return line + ' | focused: ' + focused + ' | during: ' + during + ' | after: ' + txt(P()).slice(0, 1100) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /freed .* now|and freed/.test(x)).join(' ')`, wait: 200, shot: 'settings-aside-light.png' },
+  { theme: 'dark', wait: 600, shot: 'settings-aside-dark.png' },
+  { theme: 'light', wait: 600 },
   { js: `${PRE} btn(/^Delete all now/).click(); btn(/^Delete now/).click(); await sl(400); low(); return 'DELETE NOW: ' + [...P().querySelectorAll('[role=group] [role=status]')].map(txt).join(' || ') + ' || ' + wide()`, wait: 300, shot: 'settings-delete-light.png' },
   { theme: 'dark', wait: 600, shot: 'settings-delete-dark.png' },
   { size: [760, 760], wait: 900, js: `${PRE} low(); await sl(300); return 'compact: ' + wide()`, shot: 'settings-delete-compact-dark.png' },

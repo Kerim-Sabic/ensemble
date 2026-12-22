@@ -31,6 +31,8 @@ const frees = (list: WorkCopy[]): string => {
   return later(list) ? `Frees ${sizeWords(now)} now and ${sizeWords(later(list))} after 30 days.` : `Frees ${sizeWords(now)}.`
 }
 const setAside = (r: RemovedCopy): boolean => !!r.held && !r.held.goneAt && !r.backAt
+/** Those that hold files with names of their own first: they are what a person would miss. The newest first within each. */
+const named = (r: RemovedCopy): number => (r.held?.items.some((x) => !kindOf(x.name)) ? 0 : 1)
 const copies = (n: number): string => (n === 1 ? '1 work copy' : `${n} work copies`)
 
 /** One line on how many there are and what they take. */
@@ -110,7 +112,7 @@ function GoneRow({ r }: { r: RemovedCopy }) {
         <div className="truncate text-[12.5px] font-medium text-ink" title={r.path}>{called}</div>
         {kept && (
           <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]" data-kept>
-            {kept.own && <span className="font-medium text-ink">{kept.own}</span>}{kept.own && kept.rest ? ', plus ' : ''}{kept.rest}
+            {kept.own ? <><span className="font-medium text-ink">{kept.own}</span>{kept.rest && `, plus ${kept.rest}`}</> : `Only ${kept.rest}`}
           </div>
         )}
         <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-3 [overflow-wrap:anywhere]">
@@ -118,11 +120,11 @@ function GoneRow({ r }: { r: RemovedCopy }) {
         </div>
         {r.held?.goneAt && !r.backAt && <div className="mt-0.5 text-[12px] leading-[1.5] text-ink-3">{over ? 'Its 30 days are over: the rest and its commit are gone.' : `Its files that were not in git were deleted ${ago(r.held.goneAt)}${r.held.goneBy === 'person' ? ' by you' : ''}.`}</div>}
         <div className="mt-0.5 text-[11px] leading-[1.5] text-ink-3 [overflow-wrap:anywhere]" title={r.path}>
-          {name} · {r.backBranch || r.branch} · {r.sha.slice(0, 7)}{r.backAt ? '' : ` · ${sizeWords(r.bytes)} freed`}
+          {name} · {r.backBranch || r.branch} · {r.sha.slice(0, 7)}{r.backAt || r.bytes < 1024 ** 2 ? '' : ` · ${sizeWords(r.bytes)} freed`}
         </div>
         {sure && held && (
           <div role="group" aria-label={`Delete what was set aside from ${called}`} className="mt-2 flex flex-wrap items-center gap-2 text-[12px] leading-[1.5] text-ink">
-            <span role="status" className="min-w-0 basis-full [overflow-wrap:anywhere]">Delete for good: {heldWords(held, 5)}? Bring back then only makes what is in git.</span>
+            <span role="status" className="min-w-0 basis-full [overflow-wrap:anywhere]">Delete for good: {heldWords(held, 5)}? After that, Bring back returns only the work of the task.</span>
             <Button size="sm" variant="danger" disabled={busy} onClick={() => void drop()}>{busy ? <Spinner className="size-3" /> : null} Delete for good</Button>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSure(false)}>Keep</Button>
           </div>
@@ -208,7 +210,7 @@ function DropAll({ list }: { list: RemovedCopy[] }) {
         Delete for good what is set aside from {copies(list.length)}, {sizeWords(bytes)}?{' '}
         {own.length > 0 && <>Look at these first: <span className="font-medium">{own.slice(0, 5).map((x) => `${x.name} from “${x.from}”${x.bytes >= 1024 ** 2 ? ` (${sizeWords(x.bytes)})` : ''}`).join(', ')}{more ? ` and ${more} more` : ''}</span>.{' '}</>}
         {largest.length > 0 && `The largest of the rest: ${largest.map((x) => `${kindOf(x.name)} from “${x.from}” (${sizeWords(x.bytes)})`).join(', ')}. `}
-        Bring back then only makes what is in git.
+        After that, Bring back returns only the work of the task.
       </span>
       <Button size="sm" variant="danger" disabled={busy} onClick={() => void drop()}>{busy ? <Spinner className="size-3" /> : null} Delete for good</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSure(false)}>Keep</Button>
@@ -226,6 +228,7 @@ export function CopiesPanel({ view }: { view: CopiesView | null }) {
   const loose = all.filter((c) => c.code === 'unclaimed')
   const kept = all.filter((c) => c.verdict !== 'safe' && c.code !== 'unclaimed').sort((a, b) => (ORDER[a.code] ?? 4) - (ORDER[b.code] ?? 4) || (b.bytes || 0) - (a.bytes || 0))
   const others = view.copies.filter((c) => !c.ours)
+  const aside = view.history.filter(setAside).sort((a, b) => named(a) - named(b))
   const cleaning = view.cleaning || asked
   const looking = view.scanning && view.scanning.total > 0 && !cleaning
   const clean = async (only?: string[]): Promise<void> => {
@@ -271,8 +274,8 @@ export function CopiesPanel({ view }: { view: CopiesView | null }) {
         } detail={frees(loose)} />
       <Fold title="Kept, and why" items={kept} row={(c) => <KeptRow key={c.path} c={c} />} />
       <Fold title="Made by you or other programs" note="Ensemble never removes these." items={others} row={(c) => <KeptRow key={c.path} c={c} />} />
-      <Fold title="Set aside" note="What removed copies held and your project’s history does not have, untouched, on the same drive. Bring back puts it where it was, with the work of the task." items={view.history.filter(setAside)} row={(r) => <GoneRow key={r.id} r={r} />}
-        action={<DropAll list={view.history.filter(setAside)} />} />
+      <Fold title="Set aside" note="What removed copies held and your project’s history does not have, untouched, on the same drive. Bring back puts it where it was, with the work of the task." items={aside} row={(r) => <GoneRow key={r.id} r={r} />}
+        action={<DropAll list={aside} />} />
       <Fold title="Removed" note="Bring back makes the folder again, with the work of the task as it was." items={view.history.filter((r) => !setAside(r))} row={(r) => <GoneRow key={r.id} r={r} />} />
     </div>
   )
