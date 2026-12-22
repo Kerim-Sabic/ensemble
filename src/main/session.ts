@@ -64,6 +64,8 @@ export interface Pending {
   run?: RunSpec
   /** Told how the turn ended, or that it never ran. */
   onDone?(ev: TurnEnd): void
+  /** The study (src/main/live-study.ts) this turn is part of, when the message asked for one. */
+  study?: string
   /** Run again once already, after the agent's process died under it. */
   retried?: boolean
   /**
@@ -126,6 +128,8 @@ export interface SessionHost {
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
   onTurnStart(session: AgentSession, pending: Pending): false | void
   onTurnEnd(session: AgentSession, pending: Pending, ev: TurnEnd): void
+  /** Everything the agent's program reports while its turn runs, before it is shown. */
+  onStep?(session: AgentSession, ev: RuntimeEvent): void
   /** What the agent's program said it takes (pictures, sound). */
   onCapabilities?(session: AgentSession, caps: { audio?: boolean; image?: boolean }): void
   reviewCheckpoints?(): boolean
@@ -581,6 +585,11 @@ export class AgentSession implements RuntimeHost {
   }
 
   /** Removes a not-yet-started task from the queue. */
+  /** Whether something lined up behind the turn under way is what `test` looks for. */
+  linedUp(test: (p: Pending) => boolean): boolean {
+    return this.queue.some(test)
+  }
+
   dequeueTask(taskId: string): boolean {
     const i = this.queue.findIndex((q) => q.taskId === taskId)
     if (i < 0) return false
@@ -1160,6 +1169,7 @@ export class AgentSession implements RuntimeHost {
     // Activity with no turn under way is from a program that already ended (or was stopped): it is not
     // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
     if (!this.current && LIVE_EVENTS.has(ev.type)) return
+    this.host.onStep?.(this, ev)
     switch (ev.type) {
       case 'steer-unconfirmed':
         if (this.followUps.get(ev.ref) === false && !this.stopping)

@@ -135,6 +135,17 @@ export function threadOptions(o: RuntimeOptions, level: PermissionLevel): Thread
 }
 
 /** Codex wraps every command in a PowerShell invocation on Windows. Show the inner command. */
+/**
+ * Codex reads the web with one tool and says in `action` what it did: a search, a page it opened, or a look
+ * for words inside a page. The SDK's types leave the field out. Without it, a search stays a search: the
+ * words alone never count as an opened page.
+ */
+export function openedPage(item: unknown): { opened?: string } {
+  const a = (item as { action?: { type?: unknown; url?: unknown } | null })?.action
+  const type = typeof a?.type === 'string' ? a.type.replace(/_/g, '').toLowerCase() : ''
+  return (type === 'openpage' || type === 'findinpage') && typeof a?.url === 'string' && /^https?:\/\//i.test(a.url) ? { opened: a.url } : {}
+}
+
 function prettyCommand(cmd: string): string {
   const m = /powershell(?:\.exe)?"?\s+(?:-NoProfile\s+)?-Command\s+(.*)$/is.exec(cmd)
   let inner = m ? m[1].trim() : cmd
@@ -400,7 +411,7 @@ export class CodexRuntime implements AgentRuntime {
             return
           }
           case 'web_search':
-            begin('WebSearch', { query: item.query })
+            begin('WebSearch', { query: item.query, ...openedPage(item) })
             if (phase === 'completed') finish('', false)
             return
           case 'todo_list':

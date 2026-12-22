@@ -256,7 +256,7 @@ export default async function checks(c: Ctx): Promise<void> {
   await c.until('the study to end with an active skill', () => hub.skills.list().some((s) => s.name === 'make-viral-thumbnails' && s.status === 'active'), 60_000)
   await c.until('the lead to be idle', () => c.idle(chat), 60_000)
   const made = hub.skills.list().find((s) => s.name === 'make-viral-thumbnails')
-  check('learn: the demo study researched, practised, proposed, was checked and ended active, with sources', made?.status === 'active' && made.sources.length === 3 && /demo check/i.test(made.checked) && made.origin === 'studied', JSON.stringify(made))
+  check('learn: the demo study researched, practised, proposed, was checked and ended active, with sources', made?.status === 'active' && made.sources.length === 4 && /demo check/i.test(made.checked) && made.origin === 'studied', JSON.stringify(made))
   const lead = c.rows(chat).filter((i) => i.kind === 'tool').map((i) => (i as { name?: string }).name || '')
   check('learn: the run used the tools in order: look, search the web, write the exercise, propose', ['skill_list', 'WebSearch', 'Write', 'skill_propose'].every((n, k, all) => lead.findIndex((x) => x.endsWith(n)) >= (k ? lead.findIndex((x) => x.endsWith(all[k - 1])) : 0) && lead.some((x) => x.endsWith(n))), lead.join(', '))
   const report = c.rows(chat).filter((i) => i.kind === 'assistant').map((i) => i.text || '').join('\n')

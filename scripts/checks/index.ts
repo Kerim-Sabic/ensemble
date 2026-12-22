@@ -60,6 +60,7 @@ import recovery61 from './recovery61'
 import context61 from './context61'
 import signals61 from './signals61'
 import learning61 from './learning61'
+import livestudy81 from './livestudy81'
 import vercel70 from './vercel70'
 import services70 from './services70'
 import youtube70 from './youtube70'
@@ -199,6 +200,7 @@ export const CHECKS: [string, Checks][] = [
   ['links in replies', links],
   ['picture work', images],
   ['skills the team has learned', skills],
+  ['live study: a study watched as it happens', livestudy81],
   ['cheaper and steadier turns (cost audit L0 to L3)', intel],
   ['keyboard travel between chats', travel],
   ['picking work up again: what waits for you, Mission control search, drafts per project', continuity],
