@@ -7,7 +7,7 @@
 // suggestion the lead may overrule; when the words say too little, there is no reading at all.
 
 import { isSmallTalk } from './auto'
-import { filmTask, type FilmTask } from './film-direction'
+import { filmBeside, filmTask, type FilmTask } from './film-direction'
 import { acceptSteps, coupling, listedParts, requirements, surfaceOf, REQUESTED_STATE, type AcceptStep, type Surface } from './outcome-fit'
 import { givenDesign, namesCode, seenFault, type VisualWork } from './verify-fit'
 
@@ -349,7 +349,8 @@ export function taskProfile(text: string): TaskProfile {
   // "The Pay button does nothing on iPhone": a failure reported with none of the usual words.
   else for (const w of count(said, FAILS_QUIETLY)) if (!hits.bug.includes(w)) hits.bug.push(w)
   // A film to make or edit is not software, whatever verb asks for it; software whose subject is video is.
-  const film = filmTask(said.slice(0, 6000), false) ?? undefined
+  // With software work beside it, the request stays software here: the film's own direction is sent with the message.
+  const film = (filmBeside(said.slice(0, 6000), false) ? null : filmTask(said.slice(0, 6000), false)) ?? undefined
   const objectiveWords = count(said, OBJECTIVE)
   const hardWords = count(said, HARD)
   const riskyWords = count(said, RISKY)

@@ -47,6 +47,7 @@ import mcp57 from './mcp57'
 import connect57 from './connect57'
 import routing57 from './routing57'
 import film57 from './film57'
+import film83 from './film83'
 import studio57 from './studio57'
 import director58 from './director58'
 import review59 from './review59'
@@ -170,6 +171,7 @@ export const CHECKS: [string, Checks][] = [
   ['Connector search, account visibility and access changes', connect57],
   ['Persistent effort in the account and model menus', effortui57],
   ['Film production, editing and review guidance', film57],
+  ['Quick replies: software work that names video is not a film', film83],
   ['Studio video review and revision drafts', studio57],
   ['Studio film planning, safe export and cancellation', director58],
   ['Studio measured cut comparison and revision notes', review59],

@@ -272,6 +272,62 @@ function subjectOf(bare: string, full: string, hasVideo: boolean): Subject {
   return { film: false, software: false, produced: false, changed: false, acts: false }
 }
 
+// ───────────── software or repair work beside a film word ─────────────
+
+/** A film asked for on its own inside a longer request: "…, and a 30 second promo video for it". */
+const FILM_NOUN = String.raw`(?:videos?|films?|movies?|trailers?|teasers?|promos?|commercials?|ads?|explainers?|reels?)\b(?!\s+${NEXT}?${AROUND}\b)`
+const JOINED = String.raw`(?:\b(?:and|then|also|plus)\b,?|[.!?;])\s+(?:(?:and|then|also|please|after that)\s+)*`
+/** With its verb and an article any film counts; otherwise only one that says what it is for or how long it runs. */
+const WORDS_BEFORE = String.raw`(?:[\w'’]+[\s-]+)`
+const SAYS_WHAT = String.raw`(?=${WORDS_BEFORE}{0,3}?(?:promo|launch|teaser|trailer|demo|explainer|marketing|announcement|\d+[- ]?(?:second|sec|minute|min)))`
+const SEPARATE_FILM = new RegExp(
+  JOINED + String.raw`(?:(?:make|create|produce|render|shoot|record|animate)\s+(?:(?:me|us)\s+)?(?:(?:an?|the|another|some)\s+|${SAYS_WHAT})|(?:an?|another)\s+${SAYS_WHAT})` + `${WORDS_BEFORE}{0,4}?${FILM_NOUN}`,
+  'i',
+)
+/** Things that get built, as the whole object of the instruction: "a video editing web app", "a tool". */
+const BUILT = String.raw`(?:web ?apps?|apps?|applications?|web ?sites?|tools?|services?|pipelines?|platforms?|extensions?|plugins?|editors?|generators?|converters?|programs?|bots?|clis?|software|librar(?:y|ies)|dashboards?|servers?)`
+const ENDS_BUILT = ends(BUILT)
+const BUILDING = /^(?:make|create|build|develop|design|put together|do|set up|write|napravi(?:te)?|kreiraj(?:te)?|izradi(?:te)?|uradi(?:te)?)$/i
+const NEED_BUILT = new RegExp(String.raw`^\s*(?:i|we)\s*(?:need|want|would like|['’]d like)\s+(?:an?\s+)?(?:[\w'’-]+\s+){0,4}?${BUILT}\s+(?:that|which|to|where|for)\b`, 'i')
+/** A recording that shows a fault is evidence: "record a video of the crash". Promo, demo or a length in between and it is a film. */
+const RECORDING = String.raw`(?:(?:me|us)\s+)?(?:(?:a|an|the)\s+)?(?:(?:short|quick|small|little|screen|video)[\s-]+){0,3}(?:video|recording|clip|screencast|capture)\s+`
+const OF_A_FAULT = new RegExp(String.raw`\b(?:record|capture|screen[- ]?record|make|take|send|attach|get)\s+${RECORDING}(?:of|showing|that shows)\s+(?:(?:the|a|an|this|that|our|my)\s+)?(?:[\w'’-]+\s+){0,2}?(?:bugs?|crash(?:es)?|errors?|issues?|problems?|glitch(?:es)?|failures?|regressions?)\b(?!\s+(?:fix(?:es|ed)?|tracker|tracking)\b)`, 'gi')
+/** The same for something shown working or failing: "record a video showing it works". */
+const AS_PROOF = new RegExp(String.raw`\b(?:record|capture|screen[- ]?record)\s+${RECORDING}(?:(?:that\s+)?show(?:ing|s)?|of)\s+[^.!?;\n]{0,60}?\b(?:works?|working|fails?|failing|fixed|broken|crash(?:es|ing)|freez(?:es|ing))\b`, 'gi')
+
+/** Whether what is asked opens by building software, whatever that software does with video. */
+function buildsSoftware(bare: string): boolean {
+  if (NEED_BUILT.test(bare)) return true
+  const m = OPENS.exec(clauses(bare.slice(0, 2000))[0]?.text ?? '')
+  return !!m && BUILDING.test(m[2]) && ENDS_BUILT.test(objectOf(m[3]).o)
+}
+
+/** Whether the request also holds software or repair work: something to build, change or fix that is not the film. */
+function softwareWork(bare: string): boolean {
+  const text = bare.slice(0, 6000)
+  let building = false
+  for (const c of clauses(text)) {
+    const m = OPENS.exec(c.text)
+    if (!m) {
+      // "…a launch video and a launch page": the second thing shares the first one's verb.
+      const o = c.and ? objectOf(c.text.trim()).o : ''
+      if (building && STARTS_DET.test(o) && ENDS_SOFT.test(o)) return true
+      continue
+    }
+    const kind = KINDS.find(([, re]) => re.test(m[2]))?.[0] ?? 'other'
+    const { o, after } = objectOf(m[3])
+    if (kind === 'make') building = true
+    if (BUILDING.test(m[2]) && ENDS_BUILT.test(o)) return true
+    if (HAS_FILM.test(o) && !ENDS_SOFT.test(o)) continue
+    // "Add dark mode to the app" changes software, whatever is added.
+    if ((kind === 'add' || kind === 'fix') && UI_PLACE.test(after)) return true
+    const role = kind === 'soft' ? 'software' : objectRole(kind, m[2], o, after, false)
+    if (role === 'software' && (ENDS_SOFT.test(o) || HAS_SOFT.test(o))) return true
+    if (kind === 'fix' && role !== 'film' && (FAILS.test(text) || /\b(?:bugs?|crash(?:es)?|errors?|broken)\b/i.test(text))) return true
+  }
+  return false
+}
+
 export type FilmTask = 'review' | 'edit' | 'make'
 
 /** What kind of video work the request is, and whether it is software about video instead. */
@@ -291,7 +347,15 @@ function readFilm(text: string, hasVideo: boolean): { task: FilmTask | null; sof
   // "Short", "hook", "music" or an aspect ratio alone are common in unrelated requests.
   const medium = MEDIUM.test(t) || /\b(?:mp4|webm|mov|mkv|b-?roll|cutdown|snimku)\b/i.test(t)
   if (!medium && !hasVideo) return no
-  const subject = subjectOf(bare, full, hasVideo)
+  // A recording asked for as evidence is part of the software work, not a film.
+  const rest = t.replace(OF_A_FAULT, ' ').replace(AS_PROOF, ' ')
+  if (rest !== t && !hasVideo && !MEDIUM.test(rest)) return { task: null, software: true }
+  const separate = SEPARATE_FILM.test(bare)
+  // "Make a tool that turns posts into short videos": the video is what the tool does.
+  if (!hasVideo && !separate && buildsSoftware(bare)) return { task: null, software: true }
+  let subject = subjectOf(bare, full, hasVideo)
+  // "A launch page for the app, and a 30 second promo video for it": the film is asked for in its own words.
+  if (separate && subject.software) subject = { film: true, software: false, produced: true, changed: false, acts: true }
   if (subject.software) return { task: null, software: true }
   // Distinguish "build an app for making launch videos" from "make a launch video for our app".
   const product = /\b(?:make|build|create|design|develop|improve|update|upgrade|fix)\s+(?:(?:a|an|the|our|my|this|new|better|web|desktop|mobile|online|video|movie|film|animation|editing|native)\s+){0,6}(?:apps?|applications?|websites?|sites?|editors?|platforms?|tools?|software|players?|libraries|plugins?|dashboards?)\b/i
@@ -325,6 +389,14 @@ function readFilm(text: string, hasVideo: boolean): { task: FilmTask | null; sof
 export function filmTask(text: string, hasVideo: boolean): FilmTask | null {
   return readFilm(text, hasVideo).task
 }
+
+/** A film is asked for and there is software or repair work too: the software keeps its own method and tests. */
+export function filmBeside(text: string, hasVideo: boolean): boolean {
+  if (!readFilm(text, hasVideo).task) return false
+  return softwareWork(ownWords(String(text || '').slice(0, 20_000)).bare)
+}
+
+const BESIDE = 'This request has software work too: do that the usual way, with its tests. What follows is for the film part only.'
 
 const PRIVACY = 'Keep the video on this computer: no upload and no online service unless the user has said so explicitly; if a step would need one, ask first.'
 const CANT_SEE = 'If you cannot watch or hear the video itself, say so plainly and work only from what you can inspect (frames, length, metadata, a transcript); never describe what you did not see or hear.'
@@ -377,7 +449,8 @@ export function filmDirection(text: string, hasVideo: boolean, nativeReview = fa
     if (BOSNIAN.test(t)) kept.push('The user wrote in Bosnian: answer in Bosnian.')
     return kept.join('\n')
   }
-  const lines = ['Follow the requested scope. For a script, plan or review alone, stop there. Never spend credits without permission.',
+  const lines = [...(filmBeside(t, hasVideo) ? [BESIDE] : []),
+    'Follow the requested scope. For a script, plan or review alone, stop there. Never spend credits without permission.',
     ...(task === 'review' ? nativeReview
       ? ['Video review: follow the approved scope below. Give timestamps. Separate returned media from inference.', ...REVIEW_STEPS.slice(1)]
       : REVIEW_STEPS : task === 'edit' ? EDIT_STEPS : MAKE_STEPS), ...extras(t, task)]
