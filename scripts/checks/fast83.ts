@@ -114,6 +114,7 @@ const checkFast: Checks = async (c) => {
   await checkTurns(c)
   await checkPrepared(c)
   await checkNewChat(c)
+  await checkPreferences(c)
   await checkStartup(c)
   await checkSignOut(c)
   await checkRuntime(c)
@@ -502,6 +503,33 @@ async function checkStartup(c: Ctx): Promise<void> {
     fs.rmSync(path.join(mine, '.mcp.json'))
     fs.rmSync(path.join(mine, '.claude'), { recursive: true })
     c.check('With the files gone the folder is plain', starts(mine))
+  } finally {
+    await h.dispose()
+  }
+}
+
+/** A quick reply has the short briefing, and still does what the person said to always do. */
+async function checkPreferences(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83-preferences')
+  const { h, claude } = t
+  try {
+    h.updateSettings({ leadId: claude.id, memoryEnabled: true })
+    const chat = t.chatIn('preferences', 'Words')
+    h['memory'].save({ title: 'Language', body: 'Always answer in Bosnian.', kind: 'preference', scope: null }, 'you')
+    h['memory'].save({ title: 'Guessed', body: 'Seems to like long answers.', kind: 'preference', scope: null, trust: 'inferred', waiting: true }, 'review')
+    h['memory'].save({ title: 'Elsewhere', body: 'Answer in French here.', kind: 'preference', scope: path.join(c.work, 'fast83-another') }, 'you')
+    t.say(chat, 'hi')
+    const quick = t.last()
+    const said = quick.sent.at(-1)!
+    const carried = said.text
+    c.check('The greeting goes the quick way', quick.o.jsonOnly === true && quick.o.tools.length === 0)
+    c.check('And carries the saved preference', carried.includes('Always answer in Bosnian.'), carried)
+    c.check('Only confirmed ones, and only for this folder', !carried.includes('long answers') && !carried.includes('French'), carried)
+    t.reply(chat, 'Bok.')
+    h.updateSettings({ memoryEnabled: false })
+    t.say(chat, 'thanks')
+    const off = t.lastSent()
+    c.check('With memory off nothing from it is sent', !off.text.includes('Bosnian'), off.text)
   } finally {
     await h.dispose()
   }

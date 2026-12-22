@@ -1977,9 +1977,11 @@ export class Hub implements SessionHost {
    */
   turnContext(session: AgentSession): string | undefined {
     if (session.account.spawned?.parallel) return undefined
-    if (session.jsonOnly || session.briefReply) return undefined
+    if (session.jsonOnly) return undefined
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
+    // A quick reply has the short briefing and no tools. What the person asked to have always done still goes with it.
+    if (session.briefReply) return this.savedPreferences(session.chat)
     const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
     const ctx = this.briefingContext(session.chat, session.account, hasTools)
     const text = turnContext(session.direct ? { ...ctx, teammates: [], spawn: 0 } : ctx)
@@ -1988,6 +1990,14 @@ export class Hub implements SessionHost {
     if (this.contextSent.get(session.key) === mark) return undefined
     this.contextSent.set(session.key, mark)
     return text
+  }
+
+  /** The person's standing preferences for this chat, confirmed ones only, as a short memory block. */
+  private savedPreferences(chat: Chat): string | undefined {
+    if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return undefined
+    const picked = this.memory.core({ scope: chat.cwd, about: this.aboutOf(chat) }).picked.filter((n) => n.kind === 'preference' || (!n.kind && !n.scope))
+    if (!picked.length) return undefined
+    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => `- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`), '</memory>'].join('\n')
   }
 
   private briefingContext(chat: Chat, account: Account, hasTools: boolean): BriefingContext {
