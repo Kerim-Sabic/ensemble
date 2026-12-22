@@ -49,8 +49,8 @@ export default async function (c: Ctx): Promise<void> {
       const rows: { what: string; a: Made; was: Record<string, string>; git: string[]; id: string }[] = []
       const w = app('ways-app', p, () => [])
       for (const [n, [what, make, said]] of ways.entries()) for (const more of [false, true]) {
-        // With something else beside it the note is kept anyway: every other one is enough.
-        if (more && n % 2) continue
+        // With something else beside it the note is kept anyway: two are enough, one staged and one with git add -N.
+        if (more && n !== 1 && n !== 6) continue
         const a = await copy(p)
         make(a.at)
         if (more) put(a.at, '.env', 'KEY=only here')
@@ -450,6 +450,58 @@ export default async function (c: Ctx): Promise<void> {
       }
     }
 
+    // ───── somebody made a folder of their own where the copy was, and it is away while Bring back is pressed ─────
+    const theirs = async (): Promise<void> => {
+      const p = project(path.join(root, 'theirs'), 'shop')
+      const list = (at: string): string => sh(at, 'ls-files', '-s')
+      for (const [n, own] of ['a branch of their own', 'the very branch of the task'].entries()) {
+        const a = await copy(p)
+        put(a.at, '.env', 'KEY=only here')
+        const w = app(`theirs-app-${n}`, p, () => [note(a)])
+        await w.clean('button')
+        const id = w.view().history[0].id
+        sh(p, 'worktree', 'add', '-q', ...(n ? [a.at, a.branch] : ['-b', 'mine', a.at]))
+        // Only git's list of that folder knows this one.
+        put(a.at, 'only staged.txt', 'three hours of work')
+        sh(a.at, 'add', '-A')
+        fs.rmSync(path.join(a.at, 'only staged.txt'))
+        const was = list(a.at)
+        // The checks' clock is 20 days ahead: it was made the day after the clean-up.
+        const day = new Date(Date.now() + 21 * DAY)
+        fs.utimesSync(path.join(adminOf(a.at), 'commondir'), day, day)
+        fs.renameSync(a.at, `${a.at}-away`)
+        let b = await w.back(id)
+        const first = b
+        if (n) b = await w.back(id, true)
+        const beside = b.ok && b.path !== a.at && fs.readFileSync(path.join(b.path, '.env'), 'utf8') === 'KEY=only here'
+        const free = !fs.existsSync(a.at)
+        if (free) fs.renameSync(`${a.at}-away`, a.at)
+        let now = ''
+        try {
+          now = list(a.at)
+        } catch (e) {
+          now = (e as Error).message
+        }
+        check(`somebody's own folder on ${own}, away for now: what they staged in it stays, and the copy comes back beside it`, free && beside && now === was && (!n || (!first.ok && !!first.moved)), JSON.stringify([first, b, now === was, now.slice(0, 200)]))
+        await w.dispose()
+      }
+
+      // What a clean-up that was cut off left on git's list is no reason to come back anywhere else.
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      const admin = adminOf(a.at)
+      // Kept outside: git takes every folder in there for one of its own.
+      const kept = path.join(root, 'left-entry')
+      fs.cpSync(admin, kept, { recursive: true, preserveTimestamps: true })
+      const w = app('left-app', p, () => [note(a)])
+      await w.clean('button')
+      fs.cpSync(kept, admin, { recursive: true, preserveTimestamps: true })
+      const on = sh(p, 'worktree', 'list', '--porcelain').includes(`branch refs/heads/${a.branch}`)
+      const b = await w.back(w.view().history[0].id)
+      check("the copy's own entry, left on git's list by a clean-up that was cut off, does not stand in the way", on && b.ok && b.path === a.at && b.branch === a.branch && fs.existsSync(path.join(a.at, '.env')), JSON.stringify([on, b]))
+      await w.dispose()
+    }
+
     // ───── the computer lost its power: the app's own list of the files is there, and is rubbish ─────
     const rubbish = async (): Promise<void> => {
       const p = project(path.join(root, 'rubbish'), 'shop')
@@ -491,7 +543,7 @@ export default async function (c: Ctx): Promise<void> {
     // The one that slows every answer of the disk is alone; the others share nothing.
     said()
     await twice()
-    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed(), returned(), begun(), rubbish()])
+    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed(), returned(), begun(), theirs(), rubbish()])
     for (const d of done) if (d.status === 'rejected') throw d.reason
   } finally {
     clear()

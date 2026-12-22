@@ -419,17 +419,32 @@ export async function forget(repo: string, at: string): Promise<boolean> {
 /** What git writes as the reason of its own lock on a folder, for as long as it is making it. */
 const MAKING = 'initializing'
 
-/** Whether git has a folder on its list, there or not, and the reason of a lock on it. Null: it is not on it, or git did not say. */
-async function onList(repo: string, at: string): Promise<{ locked?: string } | null> {
-  const placeOf = async (x: string): Promise<string> => {
-    const up = path.dirname(path.resolve(x))
-    return finish(path.join(await fs.promises.realpath(up).catch(() => up), path.basename(x)))
-  }
+/** Where a folder is, or would be, however its name is written. */
+async function placeOf(x: string): Promise<string> {
+  const up = path.dirname(path.resolve(x))
+  return finish(path.join(await fs.promises.realpath(up).catch(() => up), path.basename(x)))
+}
+
+/** Whether git has a folder on its list, there or not, with its branch and the reason of a lock on it. Null: it is not on it, or git did not say. */
+async function onList(repo: string, at: string): Promise<{ branch?: string; locked?: string } | null> {
   const mine = await placeOf(at)
   for (const block of (await git(repo, ['worktree', 'list', '--porcelain', '-z'])).out.split('\0\0')) {
     const said = block.split('\0')
     const its = said.find((l) => l.startsWith('worktree '))?.slice(9)
-    if (its && (await placeOf(its)) === mine) return { locked: said.find((l) => /^locked(?: |$)/.test(l))?.slice(7) }
+    if (its && (await placeOf(its)) === mine) return { branch: said.find((l) => l.startsWith('branch refs/heads/'))?.slice(18), locked: said.find((l) => /^locked(?: |$)/.test(l))?.slice(7) }
+  }
+  return null
+}
+
+/** When git put a folder on its list, or null. That file is written then and never again. */
+async function listedSince(repo: string, at: string): Promise<number | null> {
+  const mine = await placeOf(at)
+  const common = (await git(repo, ['rev-parse', '--git-common-dir'])).out.trim()
+  if (!common) return null
+  const all = path.join(path.resolve(repo, common), 'worktrees')
+  for (const name of (await contents(all)) || []) {
+    const to = (await fs.promises.readFile(path.join(all, name, 'gitdir'), 'utf8').catch(() => '')).trim()
+    if (to && (await placeOf(path.dirname(path.resolve(all, name, to)))) === mine) return fs.promises.stat(path.join(all, name, 'commondir')).then((s) => s.mtimeMs, () => null)
   }
   return null
 }
@@ -552,7 +567,7 @@ export type Back =
   | { ok: true; path: string; branch: string; files: 'back' | 'gone' | 'none' }
   | { ok: false; error: string; /** The branch does not hold the removed commit now, but the commit itself is there. */ moved?: boolean; /** Where the files are meanwhile. */ at?: string }
 
-export interface ToBring { path: string; repo: string; branch: string; sha: string; key?: string; held?: HeldFiles }
+export interface ToBring { path: string; repo: string; branch: string; sha: string; key?: string; held?: HeldFiles; /** When it was removed. */ at?: number }
 
 /** On the disk, not only on its way there. */
 async function flush(at: string): Promise<void> {
@@ -714,8 +729,13 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   if (wanted && !(await there(path.dirname(path.dirname(path.dirname(wanted)))))) return { ok: false, error: `The drive or folder ${path.dirname(path.dirname(path.dirname(wanted)))}, where its files are set aside, is not there now.` }
   const held = wanted && (await there(wanted)) ? wanted : null
   if (held && (await there(path.join(held, '.git')))) return { ok: false, error: 'It is still being put away. Try again in a few minutes.' }
-  // Still on git's list without a folder (a clean-up that was cut off): the branch counts as checked out there until it is off.
-  if (!fs.existsSync(r.path)) await forget(r.repo, r.path)
+  // Still on git's list without a folder (a clean-up that was cut off): the branch counts as checked out there until it
+  // is off. A folder somebody made there since, and which is only away now, is theirs: with its entry would go the only
+  // list of what they have staged.
+  if (!fs.existsSync(r.path) && (await onList(r.repo, r.path))?.branch === r.branch) {
+    const since = await listedSince(r.repo, r.path)
+    if (since !== null && since < (r.at ?? 0)) await forget(r.repo, r.path)
+  }
   let at = r.path
   // Not in the place of a folder that is only away for now either: git still has that one on its list.
   for (let n = 2; fs.existsSync(at) || (await onList(r.repo, at)); n++) at = `${r.path}-${n}`
