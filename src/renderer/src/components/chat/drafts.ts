@@ -11,13 +11,18 @@
 // anything by themselves; the message box shows them with "Put it back" (which swaps, so nothing is lost)
 // and "Discard".
 
-import type { Attachment } from '@shared/types'
+import type { Attachment, OpenMove } from '@shared/types'
 import { NO_EXTRAS, type Extras } from './composer/extras'
 
+/** A moved message that is in this draft (src/main/moves.ts): which move, and the folder it goes on in should its chat be deleted. */
+export interface MoveTag { id: string; cwd: string }
+
 /** A message kept beside the box: it did not send ('failed'), a folder pick moved another message onto it ('earlier'), or it was sent to another chat by mistake and brought here ('moved'). */
-export type Aside = { text: string; attachments: Attachment[]; extras: Extras; at: number; why: 'failed' | 'earlier' | 'moved' }
+export type Aside = { moves?: MoveTag[]; text: string; attachments: Attachment[]; extras: Extras; at: number; why: 'failed' | 'earlier' | 'moved' }
 
 export type Draft = {
+  /** Moved messages in the box. The main process keeps each of them until it hears that they have arrived. */
+  moves?: MoveTag[]
   text: string
   attachments: Attachment[]
   extras: Extras
@@ -75,12 +80,27 @@ export interface Drafts {
   setAside(slot: string, a: Omit<Aside, 'at'> & { at?: number }, cwd?: string | null): void
   /** Takes one message set aside out of its slot. */
   takeAside(slot: string, index: number): Aside | undefined
+  /** Throws one away for good. */
+  discardAside(slot: string, index: number): void
+  /** Whether a moved message is in any draft. */
+  holds(move: string): boolean
+  /** These have been sent: what is left of them here was read back from before a crash. */
+  dropSent(moves: string[]): void
+  /** The chat of this slot is deleted: moved messages in it go on as drafts for a new chat in the folder they came from. The rest goes with the chat. */
+  chatGone(slot: string, slotOf: (cwd: string) => string): void
+  /** Told which moved messages the person emptied or discarded. */
+  onGone(fn: (moves: string[]) => void): void
   /** Every draft worth keeping, newest first. */
   list(): [string, Draft][]
   /** Which slots hold something worth keeping and how many messages each has set aside, as text that changes only when that does. */
   signature(): string
   subscribe(fn: () => void): () => void
   save(now?: boolean): void
+}
+
+const tagsOf = (raw: unknown): { moves?: MoveTag[] } => {
+  const tags = Array.isArray(raw) ? raw.filter((m): m is MoveTag => !!m && typeof m.id === 'string' && typeof m.cwd === 'string') : []
+  return tags.length ? { moves: tags } : {}
 }
 
 const asideOf = (raw: unknown): Aside[] | undefined => {
@@ -93,6 +113,7 @@ const asideOf = (raw: unknown): Aside[] | undefined => {
       extras: { ...NO_EXTRAS, ...a.extras },
       at: typeof a.at === 'number' ? a.at : 0,
       why: a.why === 'earlier' || a.why === 'moved' ? a.why : ('failed' as const),
+      ...tagsOf(a.moves),
     }))
     .filter((a) => hasBox(a))
   return out.length ? out : undefined
@@ -116,6 +137,7 @@ function read(storage: Storage | null): Map<string, Draft> {
               undo: null,
               ...(typeof d.at === 'number' ? { at: d.at } : {}),
               ...(typeof d.cwd === 'string' ? { cwd: d.cwd } : {}),
+              ...tagsOf(d.moves),
               ...(aside ? { aside } : {}),
             },
           ]
@@ -127,7 +149,7 @@ function read(storage: Storage | null): Map<string, Draft> {
   }
 }
 
-const EMPTY_BOX = { text: '', attachments: [] as Attachment[], extras: NO_EXTRAS, undo: null }
+const EMPTY_BOX = { text: '', attachments: [] as Attachment[], extras: NO_EXTRAS, undo: null, moves: undefined }
 
 export function createDrafts(storage: Storage | null, opts: { now?: () => number; schedule?: (fn: () => void, ms: number) => unknown; cancel?: (t: unknown) => void } = {}): Drafts {
   const now = opts.now || Date.now
@@ -161,7 +183,7 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
         DRAFTS_KEY,
         JSON.stringify(
           Object.fromEntries(
-            kept.map(([slot, d]) => [slot, { text: d.text, attachments: d.attachments, extras: d.extras, ...(d.at ? { at: d.at } : {}), ...(d.cwd ? { cwd: d.cwd } : {}), ...(d.aside?.length ? { aside: d.aside } : {}) }]),
+            kept.map(([slot, d]) => [slot, { text: d.text, attachments: d.attachments, extras: d.extras, ...(d.at ? { at: d.at } : {}), ...(d.cwd ? { cwd: d.cwd } : {}), ...(d.moves?.length ? { moves: d.moves } : {}), ...(d.aside?.length ? { aside: d.aside } : {}) }]),
           ),
         ),
       )
@@ -174,6 +196,11 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
     saving = null
     if (immediately) write()
     else saving = schedule(write, 400)
+  }
+  let tell: (moves: string[]) => void = () => undefined
+  const gone = (tags: MoveTag[] | undefined): void => {
+    const ids = (tags || []).map((m) => m.id).filter((id) => !api.holds(id))
+    if (ids.length) tell(ids)
   }
   /** Puts a slot's draft back at the end of the order (newest), or drops it when nothing in it is worth keeping. */
   const put = (slot: string, d: Draft): void => {
@@ -201,9 +228,11 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
       // A draft goes to the end of the order when it changes, so the ones touched last are kept.
       const was = map.get(slot)
       const fresh = hasBox(d) && (!was || was.text !== d.text || was.attachments !== d.attachments || was.extras !== d.extras)
-      put(slot, { ...d, at: fresh ? now() : d.at ?? was?.at, aside: d.aside ?? was?.aside, cwd: d.cwd ?? was?.cwd })
+      put(slot, { ...d, at: fresh ? now() : d.at ?? was?.at, aside: d.aside ?? was?.aside, cwd: d.cwd ?? was?.cwd, moves: hasBox(d) ? d.moves ?? was?.moves : undefined })
       save()
       changed()
+      // Emptied by hand: the person does not want it any more.
+      if (!hasBox(d)) gone(was?.moves)
     },
     clearBox(slot) {
       const was = map.get(slot)
@@ -222,11 +251,11 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
       const src = map.get(from)
       if (!src || !hasBox(src)) return 'none'
       const dst = map.get(to)
-      const box = { text: src.text, attachments: src.attachments, extras: src.extras, undo: src.undo }
+      const box = { text: src.text, attachments: src.attachments, extras: src.extras, undo: src.undo, moves: src.moves }
       // What was set aside in the old folder stays there: it belongs to that project.
       put(from, { ...src, ...EMPTY_BOX })
       const collide = !!dst && hasBox(dst) && !sameMessage(dst, src)
-      const aside = [...(dst?.aside || []), ...(collide ? [{ text: dst!.text, attachments: dst!.attachments, extras: dst!.extras, at: dst!.at ?? now(), why: 'earlier' as const }] : [])].slice(-ASIDE_KEPT)
+      const aside = [...(dst?.aside || []), ...(collide ? [{ text: dst!.text, attachments: dst!.attachments, extras: dst!.extras, at: dst!.at ?? now(), why: 'earlier' as const, ...(dst!.moves ? { moves: dst!.moves } : {}) }] : [])].slice(-ASIDE_KEPT)
       put(to, { ...box, cwd, at: now(), ...(aside.length ? { aside } : {}) })
       if (collide) asideRev++
       save()
@@ -255,6 +284,30 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
       changed()
       return one
     },
+    discardAside(slot, index) {
+      gone(api.takeAside(slot, index)?.moves)
+    },
+    holds: (move) => [...map.values()].some((d) => d.moves?.some((m) => m.id === move) || d.aside?.some((a) => a.moves?.some((m) => m.id === move))),
+    dropSent(moves) {
+      const over = (p: { moves?: MoveTag[] }): boolean => !!p.moves?.length && p.moves.every((m) => moves.includes(m.id))
+      for (const [slot, d] of [...map]) {
+        const aside = d.aside?.filter((a) => !over(a))
+        if (!over(d) && aside?.length === d.aside?.length) continue
+        put(slot, { ...d, ...(over(d) ? EMPTY_BOX : {}), aside: aside?.length ? aside : undefined })
+        asideRev++
+      }
+      save()
+      changed()
+    },
+    chatGone(slot, slotOf) {
+      const was = map.get(slot)
+      if (!was) return
+      map.delete(slot)
+      for (const p of [was, ...(was.aside || [])]) if (p.moves?.length && hasBox(p)) api.setAside(slotOf(p.moves[0].cwd), { text: p.text, attachments: p.attachments, extras: p.extras, moves: p.moves, why: 'moved' }, p.moves[0].cwd)
+      save(true)
+      changed()
+    },
+    onGone: (fn) => void (tell = fn),
     list: () =>
       [...map]
         .filter(([, d]) => worthKeeping(d))
@@ -307,13 +360,27 @@ export function onSlotChange(from: string, to: string, pick: { seq: number; from
   return newSlot(pick.from, windows) === from && newSlot(pick.to, windows) === to ? 'carry' : 'load'
 }
 
-/** Puts a message moved from another chat in a slot's box, unsent. A draft already there keeps the box; the message waits just above it. */
-export function placeMoved(d: Drafts, slot: string, text: string, attachments: Attachment[], cwd?: string | null): 'box' | 'beside' {
+/** Puts a message moved from another chat where it goes, unsent: into the box where that is free. A draft already there keeps it, and the message waits just above. */
+export function placeMoved(d: Drafts, m: OpenMove, slotOf: (cwd: string) => string): { slot: string; how: 'box' | 'beside' } {
+  const slot = m.to ?? slotOf(m.cwd)
   const beside = hasBox(d.get(slot))
-  if (beside) d.setAside(slot, { text, attachments, extras: NO_EXTRAS, why: 'moved' }, cwd)
-  else d.set(slot, { text, attachments, extras: NO_EXTRAS, undo: null, ...(cwd ? { cwd } : {}) })
+  const piece = { text: m.text, attachments: m.files, extras: NO_EXTRAS, moves: [{ id: m.id, cwd: m.cwd }] }
+  if (beside) d.setAside(slot, { ...piece, why: 'moved' }, m.to ? null : m.cwd)
+  else d.set(slot, { ...piece, undo: null, ...(m.to ? {} : { cwd: m.cwd }) })
   d.save(true)
-  return beside ? 'beside' : 'box'
+  return { slot, how: beside ? 'beside' : 'box' }
+}
+
+/**
+ * When the window opens: moved messages the main process still keeps, against the drafts the window kept. One that is
+ * there has arrived; one that is not (the app ended before the window's storage was written) is put there now.
+ */
+export function settleMoved(d: Drafts, { open, sent }: { open: OpenMove[]; sent: string[] }, slotOf: (cwd: string) => string): { kept: string[]; placed: string[] } {
+  if (sent.length) d.dropSent(sent)
+  const kept = open.filter((m) => d.holds(m.id)).map((m) => m.id)
+  const lost = open.filter((m) => !kept.includes(m.id))
+  for (const m of lost) placeMoved(d, m, slotOf)
+  return { kept, placed: lost.map((m) => m.id) }
 }
 
 /** Where a failed message goes back to: the chat that was made for it, if any, or the slot it was written in. */

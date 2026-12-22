@@ -4,44 +4,59 @@ import type { Attachment, Chat, Item, MovedMessage, Task } from './types'
 
 type UserItem = Extract<Item, { kind: 'user' }>
 
-type Part = Pick<Task, 'id' | 'from' | 'to' | 'status' | 'createdAt' | 'startedAt'>
+// ───────────── what a message set off ─────────────
+// Every turn, part, goal and loop carries `cause`: the ids of the person's messages it is there for, handed on from
+// whoever started it (Hub.causeOf). Work nobody's message is behind carries an id of its own. So what a message set off
+// is known, never guessed from when things happened or in which order.
 
-/** Parts that came out of a message: handed out by whoever read it since then, and what those handed on. */
-function setOff<T extends Part>(tasks: T[], readers: string[], ts: number): T[] {
-  const since = tasks.filter((t) => t.createdAt >= ts)
-  const mine = since.filter((t) => readers.includes(t.from))
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const t of since) {
-      // Handed on by someone at work on one of these, since they began it. An older task of theirs is not this message's doing.
-      if (mine.includes(t) || !mine.some((m) => m.to === t.from && t.createdAt >= (m.startedAt ?? m.createdAt))) continue
-      mine.push(t)
-      grew = true
-    }
+/** The one id a message is known by, also in the copy a later lead was given. */
+export const rootOf = (row: Pick<UserItem, 'id' | 'copyOf'>): string => row.copyOf ?? row.id
+
+/** There for this message and for nothing else. One the person took back or moved as well (`gone`) does not count as something else. */
+export const onlyFor = (cause: string[] | undefined, id: string, gone: ReadonlySet<string>): boolean => !!cause?.includes(id) && cause.every((x) => x === id || gone.has(x))
+
+/** Messages that are not wanted here any more. */
+export const goneOf = (rows: Item[]): Set<string> => new Set(rows.flatMap((i) => (i.kind === 'user' && i.withdrawn ? [rootOf(i)] : [])))
+
+export interface MoveWork {
+  /** Who is at work now, and on what. */
+  agents: { id: string; cause?: string[]; taskId?: string | null }[]
+  tasks: Pick<Task, 'id' | 'status' | 'cause' | 'waitingOn'>[]
+  goal?: Pick<NonNullable<Chat['goal']>, 'id' | 'status' | 'cause'> | null
+  loops?: Pick<NonNullable<Chat['loops']>[number], 'id' | 'status' | 'cause'>[]
+  gone: ReadonlySet<string>
+}
+
+export interface MoveScope {
+  agents: string[]
+  tasks: string[]
+  goal: string | null
+  loops: string[]
+  /** Something is there for this message and for something else too. It goes on. */
+  shared: boolean
+}
+
+/** What stops when a message leaves: only what is there for it alone. */
+export function moveScope(id: string, w: MoveWork): MoveScope {
+  const mine = (cause: string[] | undefined): boolean => onlyFor(cause, id, w.gone)
+  const open = w.tasks.filter((t) => t.status === 'queued' || t.status === 'running')
+  let tasks = open.filter((t) => mine(t.cause))
+  // A part that something else is lined up behind has to finish, or that would fall with it.
+  for (let n = -1; n !== tasks.length; ) {
+    n = tasks.length
+    tasks = tasks.filter((t) => !open.some((o) => !tasks.includes(o) && o.waitingOn?.includes(t.id)))
   }
-  return mine
+  const ids = new Set(tasks.map((t) => t.id))
+  const agents = w.agents.filter((a) => mine(a.cause) && (!a.taskId || ids.has(a.taskId))).map((a) => a.id)
+  const goal = w.goal && (w.goal.status === 'active' || w.goal.status === 'paused') && mine(w.goal.cause) ? w.goal.id : null
+  const loops = (w.loops || []).filter((l) => l.status !== 'done' && mine(l.cause)).map((l) => l.id)
+  const has = (cause: string[] | undefined): boolean => !!cause?.includes(id)
+  const shared = w.agents.some((a) => has(a.cause) && !agents.includes(a.id)) || open.some((t) => has(t.cause) && !ids.has(t.id)) || (w.goal?.status === 'active' && has(w.goal.cause) && !goal) || false
+  return { agents, tasks: [...ids], goal, loops, shared }
 }
 
-/** Those of them that are still open. */
-export const movedWork = (tasks: Part[], readers: string[], ts: number): string[] =>
-  setOff(tasks, readers, ts).filter((t) => t.status === 'queued' || t.status === 'running').map((t) => t.id)
-
-/** What a goal or a loop is known by here: one the message itself set up was made in the same moment. */
-type Standing = Pick<Chat, 'goal' | 'loops'>
-export const goalOf = (chat: Standing, ts: number): NonNullable<Chat['goal']> | null => (chat.goal && chat.goal.status === 'active' && chat.goal.createdAt >= ts - 1000 ? chat.goal : null)
-export const loopsOf = (chat: Standing, ts: number): NonNullable<Chat['loops']> => (chat.loops || []).filter((l) => l.status === 'active' && l.createdAt >= ts - 1000)
-
-/**
- * Whether what its reader is doing now is this message's doing. Until a reply to it has ended, it is. After that only
- * when the message left something going: parts handed out, a goal, a loop. Otherwise the agent is on something else by
- * now (a teammate's question, an older loop), and moving the message must not stop that.
- */
-export function stillOnIt(item: Pick<Item, 'id' | 'ts'>, list: Item[], busy: boolean, tasks: Part[], reader: string, chat: Standing): boolean {
-  if (!busy) return false
-  const at = list.findIndex((i) => i.id === item.id)
-  if (!list.slice(at + 1).some((i) => i.kind === 'turn' && i.status === 'done')) return true
-  return setOff(tasks, [reader], item.ts).length > 0 || !!goalOf(chat, item.ts) || loopsOf(chat, item.ts).length > 0
-}
+/** Whether there is anything to stop. */
+export const stopsAny = (s: MoveScope): boolean => s.agents.length > 0 || s.tasks.length > 0 || !!s.goal || s.loops.length > 0
 
 /** How long after sending the offer stands beside the message without being looked for. */
 export const MOVE_SHOWN_MS = 60_000
@@ -81,19 +96,18 @@ export function movePlaces<C extends Pick<Chat, 'id' | 'title' | 'cwd' | 'update
     .sort((a, b) => b.named.length - a.named.length || b.chat.updatedAt - a.chat.updatedAt)
 }
 
-/** What moving will do, said before it is done. `changed`: files changed here since the message. */
-export function moveWill(i: { name: string; waiting: boolean; joined: boolean; busy: boolean; tasks: number; changed: number }): string {
+/** What moving will do, said before it is done. `changed`: files changed here since the message. `shared`: work that is also there for something else. */
+export function moveWill(i: { name: string; waiting: boolean; shared: boolean; busy: boolean; tasks: number; changed: number }): string {
   if (i.waiting) return `${i.name} has not read it yet, so nothing was done with it here.`
   const kept = i.changed ? ` ${i.changed === 1 ? 'One file' : `${i.changed} files`} already changed here since you sent it ${i.changed === 1 ? 'stays' : 'stay'} as ${i.changed === 1 ? 'it is' : 'they are'}.` : ' Work already done here stays.'
-  if (i.joined) return `${i.name} read it during a reply that was already under way. That reply goes on; stop it yourself if you want to.${kept}`
-  if (!i.busy && !i.tasks) return `${i.name} has already answered it.${kept}`
-  return `${i.name} stops working on it here${i.tasks ? `, and ${i.tasks === 1 ? 'the part' : `the ${i.tasks} parts`} handed to teammates ${i.tasks === 1 ? 'is' : 'are'} called off` : ''}.${kept}`
+  if (!i.busy && !i.tasks) return i.shared ? `The work under way here is also for something else, so it goes on. Stop it yourself if you want to.${kept}` : `${i.name} has already answered it.${kept}`
+  return `${i.name} stops working on it here${i.tasks ? `, and ${i.tasks === 1 ? 'the part' : `the ${i.tasks} parts`} handed to teammates ${i.tasks === 1 ? 'is' : 'are'} called off` : ''}.${i.shared ? ' What is also for something else goes on.' : ''}${kept}`
 }
 
 /** What became of it, for the small note that stays in its place. */
-export function movedNote(how: MovedMessage['how'], tasks: number, missing: string[]): string {
+export function movedNote(how: MovedMessage['how'], tasks: number, missing: string[], shared = false): string {
   const files = missing.length ? ` ${missing.length === 1 ? `${missing[0]} is` : `${missing.length} files are`} no longer on this computer and did not go along.` : ''
   if (how === 'unread') return `It is a draft there. Nothing was done with it here.${files}`
-  if (how === 'joined') return `It is a draft there. The reply under way here goes on.${files}`
-  return `It is a draft there.${how === 'stopped' ? ` The work on it here was stopped${tasks ? `, and ${tasks === 1 ? 'the part' : `the ${tasks} parts`} handed to teammates called off` : ''}.` : ''} What was already done here stays.${files}`
+  if (how === 'joined') return `It is a draft there. The work under way here is also for something else, so it goes on.${files}`
+  return `It is a draft there.${how === 'stopped' ? ` The work on it here was stopped${tasks ? `, and ${tasks === 1 ? 'the part' : `the ${tasks} parts`} handed to teammates called off` : ''}.${shared ? ' What is also for something else goes on.' : ''}` : ''} What was already done here stays.${files}`
 }

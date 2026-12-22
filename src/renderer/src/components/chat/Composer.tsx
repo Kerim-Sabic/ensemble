@@ -341,8 +341,11 @@ export function Composer() {
   const putBack = (i: number): void => {
     const one = drafts.takeAside(slot, i)
     if (!one) return
+    const had = drafts.get(slot)
     // Whatever is in the box now is set aside in its place: putting back never drops or joins anything.
-    if (hasBox({ text, attachments, extras })) drafts.setAside(slot, { text, attachments, extras, why: 'earlier' })
+    if (hasBox({ text, attachments, extras })) drafts.setAside(slot, { text, attachments, extras, why: 'earlier', moves: had?.moves })
+    // Which moved messages are in the box goes with the words, before they are drawn.
+    drafts.set(slot, { text: one.text, attachments: one.attachments, extras: one.extras, undo: null, moves: one.moves || [], ...(isNewSlot(slot) ? { cwd: draftCwd } : {}) })
     setText(one.text)
     setAttachments(one.attachments)
     setExtras(one.extras)
@@ -363,7 +366,7 @@ export function Composer() {
       if (i < 0) return d
       const one = drafts.takeAside(at, i)
       if (!one) return d
-      drafts.set(at, { ...d, text: one.text, attachments: one.attachments, extras: one.extras, undo: null, aside: drafts.get(at)?.aside || [] })
+      drafts.set(at, { ...d, text: one.text, attachments: one.attachments, extras: one.extras, undo: null, moves: one.moves, aside: drafts.get(at)?.aside || [] })
       toast('A message you wrote here did not send. It is back in the box, unsent.', 'warn')
       return drafts.get(at)
     },
@@ -473,7 +476,8 @@ export function Composer() {
       if (!d || d.chatId !== chatId) return
       const box = { text: textRef.current, attachments: filesRef.current, extras: extrasRef.current }
       if (hasBox(box)) {
-        drafts.setAside(slotRef.current, { ...box, why: 'earlier' })
+        drafts.setAside(slotRef.current, { ...box, why: 'earlier', moves: drafts.get(slotRef.current)?.moves })
+        drafts.clearBox(slotRef.current)
         toast('Your message is kept above the box.')
       }
       setText(d.text)
@@ -493,7 +497,8 @@ export function Composer() {
       const was = resumesKept.get(slotRef.current)
       const untouched = !!was && SEEDED.includes(box.text.trim()) && box.attachments.length === was.files.length && box.attachments.every((a) => was.files.some((f) => f.path === a.path)) && !hasBox({ text: '', attachments: [], extras: box.extras })
       if (hasBox(box) && !untouched) {
-        drafts.setAside(slotRef.current, { ...box, why: 'earlier' })
+        drafts.setAside(slotRef.current, { ...box, why: 'earlier', moves: drafts.get(slotRef.current)?.moves })
+        drafts.clearBox(slotRef.current)
       }
       setText(d.text)
       // Only files the engine verified come with it, as plain attachments: each is approved again for this message.
@@ -590,7 +595,9 @@ export function Composer() {
         if (leadId) to = leadId
       } else if (extras.kind === 'loop' && body) opts.loop = loopOf(extras)
     }
-    const sent: Draft = { text, attachments, extras, undo }
+    // Messages moved here from another chat arrive with this one; until it is saved there, they still count as a draft.
+    const moves = drafts.get(slot)?.moves
+    const sent: Draft = { text, attachments, extras, undo, moves }
     const sentGemini = gemini.request()
     const scope = result.value
     result.clear()
@@ -634,7 +641,7 @@ export function Composer() {
     resumesKept.delete(sentFrom)
     setResumeRef(null)
     if (work) delete opts.steer
-    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), ...(scope ? { scope } : {}), onCreated: (id) => (created = id) })
+    const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), ...(scope ? { scope } : {}), ...(moves?.length ? { moves: moves.map((m) => m.id) } : {}), onCreated: (id) => (created = id) })
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
@@ -644,13 +651,14 @@ export function Composer() {
       const showing = ref.current ? slotRef.current : null
       const box = showing ? drafts.get(showing) : undefined
       if (restoreMode(target, showing, hasBox(box)) === 'box') {
+        drafts.set(target, { ...sent, ...(isNewSlot(target) ? { cwd: draftCwd } : {}) })
         setText(sent.text)
         setAttachments(sent.attachments)
         setExtras(sent.extras)
         setUndo(sent.undo)
       } else {
         // Keep the folder from the send, including for the link in Continue working.
-        drafts.setAside(target, { text: sent.text, attachments: sent.attachments, extras: sent.extras, why: 'failed' }, isNewSlot(target) ? draftCwd : undefined)
+        drafts.setAside(target, { text: sent.text, attachments: sent.attachments, extras: sent.extras, why: 'failed', moves }, isNewSlot(target) ? draftCwd : undefined)
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
@@ -953,7 +961,7 @@ export function Composer() {
               <button type="button" onClick={() => putBack(i)} className="h-7 shrink-0 rounded-[8px] px-2.5 font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink">
                 {hasBox({ text, attachments, extras }) ? 'Swap with the box' : 'Put it back'}
               </button>
-              <button type="button" aria-label="Discard this message" onClick={() => void drafts.takeAside(slot, i)} className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-4 transition-colors hover:bg-hover hover:text-ink">
+              <button type="button" aria-label="Discard this message" onClick={() => drafts.discardAside(slot, i)} className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-4 transition-colors hover:bg-hover hover:text-ink">
                 <X className="size-3.5" />
               </button>
             </div>

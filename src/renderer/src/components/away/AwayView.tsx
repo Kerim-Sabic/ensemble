@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, FileText, GitPullRequestArrow, ImageOff, Inbox, LayoutGrid, Play, RotateCcw, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
 import { mediaKind } from '@shared/tools'
-import { awayFor, countsOf, headline, opening, partWords, type AwayDigest, type AwayMade, type AwayStory } from '@shared/away'
+import { awayFor, countsOf, endOf, headline, opening, partWords, type AwayBefore, type AwayDigest, type AwayMade, type AwayStory, type AwayTask } from '@shared/away'
 import { agentKey, leadOf, useStore, type Modal } from '@/store'
 import { useWants } from '@/lib/goto'
 import type { Want } from '@/lib/travel'
@@ -18,7 +18,7 @@ import { Orb } from '../Orb'
 import { Button } from '../ui'
 import { viewFrom } from '../Viewer'
 import { startWatches, useWatches } from '../watches/state'
-import { clock, Night, stretch, type RowEnd } from './Night'
+import { clock, Night, stretch, Timed, type AwayChip } from './Night'
 import { openAt, useAway, type AwayScope } from './state'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
@@ -32,6 +32,15 @@ const openModal = (chatId: string, modal: Modal): void => {
   void s.ensureLoaded(chatId).then(() => s.setModal(modal), () => s.toast('That chat could not be opened.', 'error'))
 }
 const several = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+/** "today", "yesterday", "on Sunday", "on 3 December". */
+function day(ts: number): string {
+  const from = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((from(new Date()) - from(new Date(ts))) / 86_400_000)
+  if (days < 2) return days < 1 ? 'today' : 'yesterday'
+  return `on ${new Date(ts).toLocaleDateString(undefined, days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' })}`
+}
+/** This many finished chats are laid out at once; the rest are a click away, and their number is said. */
+const AT_ONCE = 12
 
 /** What waits for the person now: what is new since they left first, and how many older ones there are besides. */
 function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string>; loose: number; older: number } {
@@ -52,14 +61,20 @@ function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string
 }
 
 export function AwayView() {
-  const digest = useAway((s) => s.digest)
+  const read = useAway((s) => s.digest)
+  // A chat deleted while the page is open leaves it at once, with its words.
+  const here = useStore((s) => s.chats.map((c) => c.id).join('\u0001'))
+  const digest = useMemo(() => {
+    const has = new Set(here.split('\u0001'))
+    return read && { ...read, stories: read.stories.filter((s) => has.has(s.chatId)), before: read.before?.filter((b) => has.has(b.chatId)) }
+  }, [read, here])
   const scope = useAway((s) => s.scope)
   const problem = useAway((s) => s.problem)
   const load = useAway((s) => s.load)
   const setView = useStore((s) => s.setView)
   useEffect(() => void load(), [load])
   // Kept current while it is open: when an agent starts or stops, or a chat moves on. Never while words stream in.
-  const pulse = useStore((s) => `${Object.values(s.agents).filter((a) => a.phase !== 'idle').map((a) => `${a.chatId}:${a.accountId}:${a.phase === 'waiting' || a.phase === 'error' ? a.phase : 'on'}`).sort().join()}|${Math.max(0, ...s.chats.map((c) => c.updatedAt))}`)
+  const pulse = useStore((s) => `${Object.values(s.agents).filter((a) => a.phase !== 'idle').map((a) => `${a.chatId}:${a.accountId}:${a.phase === 'waiting' || a.phase === 'error' ? a.phase : 'on'}`).sort().join()}|${s.chats.length}|${Math.max(0, ...s.chats.map((c) => c.updatedAt))}`)
   const first = useRef(true)
   useEffect(() => {
     if (first.current) {
@@ -71,6 +86,7 @@ export function AwayView() {
   }, [pulse, load])
 
   const needs = useNeeds(digest)
+  const [every, setEvery] = useState(false)
   const swept = useRef('')
   const night = digest ? `${digest.from}-${digest.absence ? digest.to : 'day'}` : ''
   const sweep = useMemo(() => {
@@ -103,41 +119,53 @@ export function AwayView() {
 
   const { stories, names, absence } = digest
   const counts = countsOf(stories, needs.chats, needs.loose)
-  const ends = new Map<string, RowEnd>(stories.map((s) => [s.chatId, needs.chats.has(s.chatId) && s.state !== 'done' ? 'waiting' : s.state === 'done' ? (s.short ? 'part' : 'done') : s.state === 'running' ? 'running' : 'broke']))
-  const broke = stories.filter((s) => (s.state === 'failed' || s.state === 'stopped') && !needs.chats.has(s.chatId))
-  const done = stories.filter((s) => s.state === 'done')
-  const running = stories.filter((s) => s.state === 'running' && !needs.chats.has(s.chatId))
-  const reviews = stories.flatMap((s) => s.tasks.filter((t) => t.review).map((t) => ({ s, t })))
-  const waits = needs.fresh.length + reviews.length > 0
+  // Each chat stands in one place: the number that counts it, its mark in the night and its list are one decision.
+  const ends = new Map(stories.map((s) => [s.chatId, endOf(s, needs.chats)]))
+  const broke = stories.filter((s) => ends.get(s.chatId) === 'broke')
+  const done = stories.filter((s) => ends.get(s.chatId) === 'done' || ends.get(s.chatId) === 'part')
+  const running = stories.filter((s) => ends.get(s.chatId) === 'running')
+  const waits = needs.fresh.length + needs.chats.size > 0
+  const laid = every || done.length <= AT_ONCE + 2 ? done : done.slice(0, AT_ONCE)
   const nothing = !waits && !broke.length && !done.length
-  const title = absence || !nothing || running.length ? headline(counts) : 'A quiet day. No work finished in the last 24 hours.'
+  const title = absence || !nothing || running.length ? headline(counts, !!absence) : 'A quiet day. No work finished in the last 24 hours.'
   const gone = awayFor(digest.to - digest.from)
   const note = absence ? `${stretch(digest.from, digest.to)} · ${absence.kind === 'gone' ? `away ${gone}` : `${gone} in other windows`}` : `The last 24 hours, since ${stretch(digest.from, digest.to).split(' to ')[0]}`
-  const go = (s: AwayStory): void => {
-    const el = document.querySelector<HTMLElement>(`[data-story="${CSS.escape(s.chatId)}"]`)
-    if (!el) return openAt(s.chatId, s.place?.agent, s.place?.item)
+  const go = (id: string, again = false): void => {
+    const s = stories.find((x) => x.chatId === id)
+    const el = document.querySelector<HTMLElement>(`[data-story="${CSS.escape(id)}"]`)
+    if (!el && !again && laid.length < done.length && s && done.includes(s)) {
+      setEvery(true)
+      requestAnimationFrame(() => requestAnimationFrame(() => go(id, true)))
+      return
+    }
+    if (!el) return openAt(id, s?.place?.agent, s?.place?.item)
     el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
     el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
   }
 
+  // By name, right under the headline: who needs the person, then what did not finish, in the order of the lists below.
+  const chips: AwayChip[] = [
+    ...(needs.loose ? [{ id: 'inbox', title: 'Inbox', end: 'waiting' as const }] : []),
+    ...[...needs.chats].map((id) => ({ id, title: stories.find((s) => s.chatId === id)?.title || useStore.getState().chats.find((c) => c.id === id)?.title || 'A chat', end: 'waiting' as const })),
+    ...broke.map((s) => ({ id: s.chatId, title: s.title, end: 'broke' as const })),
+  ]
+
   return (
     <div ref={page} tabIndex={-1} role="region" aria-label="While you were away" className="h-full overflow-y-auto bg-surface outline-none" data-away-page data-view-scope>
       <div className="@container mx-auto w-full max-w-[1120px] px-4 pt-3 pb-16 sm:px-6">
-        <Night digest={digest} title={title} note={note} ends={ends} sweep={sweep} onRow={go} corner={<ScopePick scope={scope} onPick={(v) => void load(v)} />} />
+        <Night digest={digest} title={title} note={note} ends={ends} chips={chips} sweep={sweep} onRow={(s) => go(s.chatId)} onChip={(id) => go(id)} corner={<ScopePick scope={scope} onPick={(v) => void load(v)} />} />
 
         {nothing && !running.length ? (
-          <Quiet absence={!!absence} />
+          <Quiet absence={!!absence} before={digest.before || []} names={names} />
         ) : (
           <div className="mt-9 grid grid-cols-1 gap-x-14 gap-y-10 @[900px]:grid-cols-[minmax(0,1fr)_264px]">
             <div className="min-w-0 space-y-12">
               {waits && (
                 <Section title="Needs you now">
                   <div className="space-y-8">
-                    {needs.fresh.map((w) => (
-                      <Need key={wantKey(w)} want={w} story={w.kind === 'chat' ? stories.find((s) => s.chatId === w.chatId) : undefined} />
-                    ))}
-                    {reviews.map(({ s, t }) => (
-                      <Review key={`${s.chatId}:${t.id}`} story={s} taskId={t.id} title={t.title} by={who(names, t.agent)} />
+                    {needs.fresh.filter((w) => w.kind === 'inbox').map((w) => <Need key={wantKey(w)} want={w} />)}
+                    {[...needs.chats].map((id) => (
+                      <Waiting key={id} wants={needs.fresh.filter((w) => w.kind === 'chat' && w.chatId === id)} story={stories.find((s) => s.chatId === id)} names={names} />
                     ))}
                   </div>
                 </Section>
@@ -154,17 +182,20 @@ export function AwayView() {
               {done.length > 0 && (
                 <Section title="Finished">
                   <div className="divide-y divide-line">
-                    {done.map((s, k) => (
+                    {laid.map((s, k) => (
                       <Story key={s.chatId} story={s} names={names} lead={k === 0} />
                     ))}
                   </div>
+                  {laid.length < done.length && (
+                    <Button className="mt-8" onClick={() => setEvery(true)}>Show the other {done.length - laid.length} finished chats</Button>
+                  )}
                 </Section>
               )}
               {!waits && !broke.length && !done.length && <p className="text-[14px] text-ink-2">Nothing has finished yet, and nothing waits for you.</p>}
             </div>
             <aside className="min-w-0 space-y-10 @[900px]:sticky @[900px]:top-6 @[900px]:self-start">
               {running.length > 0 && (
-                <Section title="Still running" small>
+                <Section title={running.some((s) => s.later) ? 'Running when you came back' : 'Still running'} small>
                   <ul className="-mx-2 space-y-0.5">
                     {running.map((s) => (
                       <Running key={s.chatId} story={s} />
@@ -213,7 +244,7 @@ function Section({ title, small, children }: { title: string; small?: boolean; c
   )
 }
 
-function Quiet({ absence }: { absence: boolean }) {
+function Quiet({ absence, before, names }: { absence: boolean; before: AwayBefore[]; names: Names }) {
   const setView = useStore((s) => s.setView)
   const newChat = useStore((s) => s.newChat)
   return (
@@ -225,12 +256,33 @@ function Quiet({ absence }: { absence: boolean }) {
         <Button variant="primary" onClick={() => newChat()}><SquarePen className="size-3.5" /> New chat</Button>
         <Button onClick={() => setView('now')}><LayoutGrid className="size-3.5" /> Mission control</Button>
       </div>
+      {before.length > 0 && (
+        <div className="mx-auto mt-12 max-w-[640px] text-left" data-away-before>
+          <Section title="Last finished">
+            <ul className="-mt-2 divide-y divide-line">
+              {before.map((b) => <Before key={b.chatId} was={b} names={names} />)}
+            </ul>
+          </Section>
+        </div>
+      )}
     </div>
   )
 }
 
+/** A chat from before the quiet: its name leads to the reply that finished it. */
+function Before({ was, names }: { was: AwayBefore; names: Names }) {
+  const project = useProject(was.cwd)
+  const said = was.words ? plain(opening(was.words.text, 150).text) : ''
+  return (
+    <li className="py-5 first:pt-2">
+      <Title size="small" chatId={was.chatId} title={was.title} agent={was.words?.agent} item={was.words?.item} meta={`${project} · ${was.short ? 'finished in part' : 'finished'} ${day(was.at)} at ${clock(was.at)}${was.words ? ` by ${who(names, was.words.agent).name}` : ''}`} />
+      {said && <p className="selectable mt-2 text-[13.5px] leading-[1.6] text-ink-2">{said}</p>}
+    </li>
+  )
+}
+
 /** A chat's name as the way into it, with where it lives beside it. */
-function Title({ chatId, title, agent, item, size, meta }: { chatId: string; title: string; agent?: string; item?: string; size: 'big' | 'mid' | 'small'; meta: ReactNode }) {
+function Title({ chatId, title, agent, item, size, meta }: { chatId: string; title: string; agent?: string; item?: string; size: 'big' | 'mid' | 'small'; meta: string }) {
   return (
     <div className="min-w-0">
       <h3 className={cn('font-semibold text-balance', size === 'big' ? 'text-[24px] leading-[1.18] tracking-[-0.025em]' : size === 'mid' ? 'text-[19px] leading-snug tracking-[-0.02em]' : 'text-[14.5px] leading-snug tracking-[-0.01em]')}>
@@ -238,7 +290,7 @@ function Title({ chatId, title, agent, item, size, meta }: { chatId: string; tit
           {title}
         </button>
       </h3>
-      <p className="tabular mt-1 text-[12.5px] text-ink-3">{meta}</p>
+      <p className="mt-1 text-[12.5px] text-ink-3"><Timed>{meta}</Timed></p>
     </div>
   )
 }
@@ -248,6 +300,25 @@ function useProject(cwd: string): string {
 }
 
 // ───────────── what needs the person ─────────────
+
+/** One chat that waits for the person: what it asks first, then what it had finished, so nothing of it is told twice or lost. */
+function Waiting({ wants, story, names }: { wants: Want[]; story?: AwayStory; names: Names }) {
+  const reviews = story?.tasks.filter((t) => t.review) || []
+  return (
+    <div>
+      {wants.map((w) => <Need key={wantKey(w)} want={w} story={story} />)}
+      {story && reviews.map((t, n) => <Review key={t.id} story={story} task={t} by={who(names, t.agent)} bare={wants.length > 0 || n > 0} />)}
+      {story && story.state !== 'running' && (
+        <>
+          {story.short && <Short story={story} ids={story.short} names={names} />}
+          {/* The offer to continue, and a goal that asks, say themselves what stopped. */}
+          {reviews.length > 0 && !wants.length && story.state !== 'done' && <p className="mt-3 text-[13px] text-ink-2"><span className="font-medium text-ink">It did not finish.</span> {story.state === 'failed' && !story.part ? friendlyError(story.why).text : story.why}</p>}
+          <Body story={story} names={names} before />
+        </>
+      )}
+    </div>
+  )
+}
 
 /** The question itself with its buttons, not a link to it. Anything that cannot be answered here opens at its row. */
 function Need({ want, story }: { want: Want; story?: AwayStory }) {
@@ -266,7 +337,7 @@ function Need({ want, story }: { want: Want; story?: AwayStory }) {
   const waiting = useStore((s) => (inline ? Object.values(s.agents).filter((a) => a.chatId === want.chatId && a.phase === 'waiting' && a.pendingItemId).map((a) => `${a.accountId}\u0001${a.pendingItemId}`).sort().join('\u0002') : ''))
   if (want.kind === 'inbox') {
     return (
-      <Ask icon={Inbox} title="Inbox" meta="Across your watches" text={`${several(want.count || 1, 'question waits', 'questions wait')} for an answer.`}>
+      <Ask icon={Inbox} anchor="inbox" title="Inbox" meta="Across your watches" text={`${several(want.count || 1, 'question waits', 'questions wait')} for an answer.`}>
         <Button variant="primary" size="sm" onClick={() => useStore.getState().setView('inbox')}>Open Inbox</Button>
       </Ask>
     )
@@ -302,7 +373,7 @@ function Need({ want, story }: { want: Want; story?: AwayStory }) {
   }
   if (want.why === 'goal') {
     return (
-      <Ask icon={Target} chatId={chat.id} title={chat.title} meta={[project, story ? `stopped at ${clock(story.at)}` : ''].filter(Boolean).join(' · ')} text={want.text ? plain(want.text) : 'The goal stopped and needs a decision from you.'}>
+      <Ask icon={Target} chatId={chat.id} title={chat.title} meta={[project, story?.state === 'stopped' ? `stopped at ${clock(story.at)}` : ''].filter(Boolean).join(' · ')} text={want.text ? plain(want.text) : 'The goal stopped and needs a decision from you.'}>
         <Button variant="primary" size="sm" onClick={() => openAt(chat.id, want.accountId)}>Decide in the chat</Button>
       </Ask>
     )
@@ -331,10 +402,10 @@ function Pending({ want, accountId, itemId }: { want: Extract<Want, { kind: 'cha
   )
 }
 
-function Ask({ icon: Icon, chatId, title, meta, text, more, children }: { icon: typeof Inbox; chatId?: string; title: string; meta: ReactNode; text: string; more?: ReactNode; children: ReactNode }) {
+function Ask({ icon: Icon, chatId, anchor, title, meta, text, more, bare, children }: { icon: typeof Inbox; chatId?: string; /** What leads here when it is no chat. */ anchor?: string; title: string; meta: string; /** Its chat is named right above. */ bare?: boolean; text: string; more?: ReactNode; children: ReactNode }) {
   return (
-    <div data-story={chatId} className="scroll-mt-4">
-      {chatId ? <Title size="small" chatId={chatId} title={title} meta={meta} /> : (
+    <div data-story={bare ? undefined : chatId || anchor} className="scroll-mt-4">
+      {bare ? null : chatId ? <Title size="small" chatId={chatId} title={title} meta={meta} /> : (
         <div>
           <h3 className="text-[14.5px] font-semibold tracking-[-0.01em]">{title}</h3>
           <p className="mt-1 text-[12.5px] text-ink-3">{meta}</p>
@@ -352,10 +423,10 @@ function Ask({ icon: Icon, chatId, title, meta, text, more, children }: { icon: 
   )
 }
 
-function Review({ story, taskId, title, by }: { story: AwayStory; taskId: string; title: string; by: { name: string } }) {
+function Review({ story, task, by, bare }: { story: AwayStory; task: AwayTask; by: { name: string }; bare: boolean }) {
   return (
-    <Ask icon={GitPullRequestArrow} chatId={story.chatId} title={story.title} meta={useProject(story.cwd)} text={`${by.name} finished “${title}”. The changes are kept apart until you have looked at them.`}>
-      <Button variant="primary" size="sm" onClick={() => openModal(story.chatId, { kind: 'review', chatId: story.chatId, taskId })}>Review the changes</Button>
+    <Ask icon={GitPullRequestArrow} chatId={story.chatId} title={story.title} meta={useProject(story.cwd)} bare={bare} text={`${by.name} finished “${task.title}”. The changes are kept apart until you have looked at them.`}>
+      <Button variant="primary" size="sm" onClick={() => openModal(story.chatId, { kind: 'review', chatId: story.chatId, taskId: task.id })}>Review the changes</Button>
     </Ask>
   )
 }
@@ -374,7 +445,7 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
   // The person's own last message there, when nothing has followed the error: plain words can be sent again from here.
   // One with files or approved media is opened instead, so nothing goes along that they do not see.
   const again = useStore((s): string | undefined => {
-    if (!failed || !agent || story.part) return undefined
+    if (!failed || !agent || story.part || story.later) return undefined
     const list = s.items[agentKey(story.chatId, agent)]
     const phase = s.agents[agentKey(story.chatId, agent)]?.phase
     if (!list || (phase && phase !== 'idle' && phase !== 'error')) return undefined
@@ -390,6 +461,7 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
         {failed ? <CircleAlert className="mt-px size-[17px] shrink-0 text-bad" /> : <CircleDashed className="mt-px size-[17px] shrink-0 text-ink-3" />}
         <div className="min-w-0 flex-1">
           <p className="selectable leading-snug text-ink">{said.text}</p>
+          {story.later && <p className="mt-1.5 leading-snug text-ink-2" data-later>That is how it stood when you came back. The chat has gone on since.</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {again && (
               <Button
@@ -405,7 +477,7 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
               </Button>
             )}
             {story.part && <Button variant="primary" size="sm" onClick={() => openModal(story.chatId, { kind: 'task', taskId: story.part! })}>Read its report</Button>}
-            <Button variant={again || story.part ? 'ghost' : 'primary'} size="sm" onClick={() => openAt(story.chatId, agent, story.part ? undefined : story.place?.item)}>{story.part ? 'Open the chat' : failed ? 'Open where it failed' : 'Open where it stopped'}</Button>
+            <Button variant={again || story.part ? 'ghost' : 'primary'} size="sm" onClick={() => openAt(story.chatId, agent, story.part || story.later ? undefined : story.place?.item)}>{story.part || story.later ? 'Open the chat' : failed ? 'Open where it failed' : 'Open where it stopped'}</Button>
             {again && <span className="text-[12px] text-ink-2">Sends your last message there again.</span>}
           </div>
         </div>
@@ -427,7 +499,7 @@ function Story({ story, names, lead }: { story: AwayStory; names: Names; lead: b
         title={story.title}
         agent={story.words?.agent || story.place?.agent}
         item={story.words?.item || story.place?.item}
-        meta={`${project} · ${story.short ? 'finished in part' : 'finished'} ${story.later ? 'since you came back' : `at ${clock(story.at)}`} · ${awayFor(story.worked)} of work`}
+        meta={`${project} · ${story.short ? 'finished in part' : 'finished'} at ${clock(story.at)} · ${awayFor(story.worked)} of work`}
       />
       {story.short && <Short story={story} ids={story.short} names={names} />}
       {story.goal?.status === 'met' && (
@@ -452,7 +524,7 @@ function Body({ story, names, lead, before }: { story: AwayStory; names: Names; 
           <p className={cn('selectable leading-[1.62] text-ink-2', lead ? 'text-[15.5px]' : 'text-[14px]')}>{text}</p>
           <p className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-ink-3">
             <Orb account={author} size={15} />
-            <span className="tabular">{author.name}, {clock(story.words!.at)}</span>
+            <span>{author.name}, <span className="tabular">{clock(story.words!.at)}</span></span>
             {said?.cut && (
               <button type="button" onClick={() => openAt(story.chatId, story.words?.agent, story.words?.item)} className="ml-1 rounded-[5px] font-medium text-link outline-none hover:underline focus-visible:shadow-[0_0_0_2px_var(--link)]">
                 Read it all
@@ -489,7 +561,7 @@ function Made({ story, lead }: { story: AwayStory; lead?: boolean }) {
             <Shot key={m.path} made={m} height={one ? 300 : lead ? 172 : 136} />
           ))}
           {rest > 0 && (
-            <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="tabular flex min-w-20 items-center justify-center rounded-[10px] bg-surface-2 px-3 text-[12.5px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[inset_0_0_0_2px_var(--link)]" style={{ height: lead ? 172 : 136 }}>
+            <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="flex min-w-20 items-center justify-center rounded-[10px] bg-surface-2 px-3 text-[12.5px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[inset_0_0_0_2px_var(--link)]" style={{ height: lead ? 172 : 136 }}>
               {rest} more
             </button>
           )}
@@ -545,7 +617,7 @@ function Evidence({ story }: { story: AwayStory }) {
         <span className={cn('inline-flex items-center gap-1.5 font-medium', c.state === 'passed' ? 'text-ok' : c.state === 'failed' ? 'text-bad' : 'text-warn')} data-checks={c.state}>
           {c.state === 'passed' ? <CircleCheck className="size-[15px]" /> : c.state === 'failed' ? <CircleAlert className="size-[15px]" /> : <TriangleAlert className="size-[15px]" />}
           {c.state === 'passed' ? `${what} passed` : c.state === 'failed' ? `${what} failed` : `${what} passed, then code changed`}
-          {c.line && c.state !== 'stale' && <span className="tabular max-w-[26ch] truncate font-normal text-ink-3" title={c.line}>{c.line}</span>}
+          {c.line && c.state !== 'stale' && <span className="max-w-[26ch] truncate font-normal text-ink-3" title={c.line}>{c.line}</span>}
         </span>
       )}
       {top.map((d) => (
@@ -560,7 +632,7 @@ function Evidence({ story }: { story: AwayStory }) {
         </button>
       ))}
       {story.fileCount > top.length && (
-        <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="tabular rounded-[6px] text-ink-3 outline-none hover:text-ink hover:underline focus-visible:shadow-[0_0_0_2px_var(--link)]">
+        <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="rounded-[6px] text-ink-3 outline-none hover:text-ink hover:underline focus-visible:shadow-[0_0_0_2px_var(--link)]">
           {top.length ? `${several(story.fileCount - top.length, 'more file', 'more files')}` : several(story.fileCount, 'file changed', 'files changed')}
         </button>
       )}
@@ -637,8 +709,8 @@ function Running({ story }: { story: AwayStory }) {
         <Orb account={agent} size={18} live className="mt-0.5 shrink-0" />
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium">{story.title}</span>
-          <span className="block truncate text-[12px] text-ink-3">{activity || (id ? 'At work' : story.resumesAt ? `Out of allowance. Goes on by itself at ${clock(story.resumesAt)}` : 'Waiting to start')}{Number(n) > 1 ? ` · ${n} agents` : ''}</span>
-          {since.length > 0 && <span className="tabular block text-[12px] text-ink-3">since {clock(Math.min(...since))} · {relative(Math.min(...since))}</span>}
+          <span className="block truncate text-[12px] text-ink-3">{activity || (id ? 'At work' : story.later ? 'It ended after you came back' : story.resumesAt ? `Out of allowance. Goes on by itself at ${clock(story.resumesAt)}` : 'Waiting to start')}{Number(n) > 1 ? ` · ${n} agents` : ''}</span>
+          {since.length > 0 && !story.later && <span className="block text-[12px] text-ink-3">since <span className="tabular">{clock(Math.min(...since))}</span> · {relative(Math.min(...since))}</span>}
         </span>
       </button>
     </li>
@@ -664,7 +736,7 @@ function Workers({ digest }: { digest: AwayDigest }) {
                 <div className="mt-1.5 h-[3px] rounded-full bg-hover" aria-hidden>
                   <div className="h-full min-w-1 rounded-full bg-[var(--a2)]" style={{ ...accentVars(a.accent), width: `${(w.worked / most) * 100}%` }} />
                 </div>
-                <p className="tabular mt-1.5 text-[12px] text-ink-3">{facts.join(' · ')}</p>
+                <p className="mt-1.5 text-[12px] text-ink-3">{facts.join(' · ')}</p>
               </div>
             </li>
           )

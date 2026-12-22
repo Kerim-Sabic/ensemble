@@ -146,7 +146,9 @@ export class Autopilot {
   /** Goals resumed while the lead was busy: the lead is sent back to them once free. */
   private wake = new Set<string>()
   /** Why each goal in `wake` is being sent to its lead, when it is not the user's resume. */
-  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill'>()
+  private wakeWhy = new Map<string, 'lead' | 'retry' | 'refill' | 'moved'>()
+  /** Chats in which a reply is being cut short because its message goes to another chat: that is not the person stopping the goal. */
+  readonly sparing = new Set<string>()
   /** Since when a goal's check has waited only for teammates mid-reply without a task, by goal id. */
   private others = new Map<string, number>()
   /** Replies of the lead in a row that failed for a passing reason, by goal id. */
@@ -254,7 +256,7 @@ export class Autopilot {
    * Makes `input` the chat's goal. Whoever calls this sends the lead its first message; the
    * returned text goes in front of it, so the lead knows how a goal works.
    */
-  setGoal(chat: Chat, input: Partial<GoalInput> & { text: string }, byAgent = false): { goal: Goal; intro: string } {
+  setGoal(chat: Chat, input: Partial<GoalInput> & { text: string }, byAgent = false, cause?: string[]): { goal: Goal; intro: string } {
     const lead = this.host.lead(chat)
     if (!lead) throw new Error('Add an account before setting a goal.')
     const text = input.text.trim()
@@ -273,6 +275,7 @@ export class Autopilot {
     const minutes = Number(input.minutes) > 0 ? Math.min(7 * 24 * 60, Number(input.minutes)) : 0
     const goal: Goal = {
       id: uid('G'),
+      ...(cause?.length ? { cause } : {}),
       text,
       doneWhen: input.doneWhen?.trim() || undefined,
       status: 'active',
@@ -414,6 +417,12 @@ Carry on from where things stand: do the work, check it, and end with what is no
     // A stop or a failure pauses the goal whatever the reply was about (a loop's run included):
     // otherwise it would sit there active with nothing under way.
     if (ev.status === 'interrupted') {
+      if (this.sparing.has(chat.id)) {
+        this.wake.add(goal.id)
+        this.wakeWhy.set(goal.id, 'moved')
+        this.host.changed(chat)
+        return true
+      }
       this.pauseGoal(chat, goal, lead, 'Paused when you stopped the reply.')
       return true
     }
@@ -875,6 +884,8 @@ Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
         ? 'You lead this chat now, and its goal is in play. It is not met yet.'
         : why === 'retry'
           ? `Your last reply stopped with a problem before it finished${retry ? ` (${retry})` : ''}. Nothing is lost. The goal is not met yet.`
+          : why === 'moved'
+            ? 'The message you were on has been moved to another chat, so leave that. This chat’s goal is still in play and not met yet.'
           : why === 'refill'
             ? 'The usage allowance is back, so the goal is going again. It is not met yet.'
             : 'The user set the goal going again. It is not met yet.'
@@ -906,7 +917,7 @@ Look at where things stand (what the user said since, what is already done), car
    * `byAgent` is true when an agent started it on its own (loop_start): it then runs no faster than
    * every 5 minutes and, unless it said otherwise, no more than 20 times.
    */
-  addLoop(chat: Chat, input: Partial<LoopInput> & { prompt: string }, first = true, byAgent = false): Loop {
+  addLoop(chat: Chat, input: Partial<LoopInput> & { prompt: string }, first = true, byAgent = false, cause?: string[]): Loop {
     const prompt = input.prompt.trim()
     if (!prompt) throw new Error('Say what the loop should do each time.')
     const to = (input.to && this.host.account(input.to)) || this.host.lead(chat)
@@ -919,6 +930,7 @@ Look at where things stand (what the user said since, what is already done), car
     const startNow = first && input.startNow !== false
     const loop: Loop = {
       id: uid('L'),
+      ...(cause?.length ? { cause } : {}),
       prompt,
       to: to.id,
       every: every && Number.isFinite(every) ? every : null,
@@ -1093,6 +1105,31 @@ ${lines.join(' ')}
       if (to) this.row(chat, to, { of: 'loop', event: 'resumed', ref: loop.id, title: `Loop going again · ${everyLabel(loop.every)}` })
     }
     this.host.changed(chat)
+  }
+
+  /** What a message set up here waits while that message is being moved to another chat. */
+  holdFor(chat: Chat, goalId: string | null, loops: string[]): void {
+    const goal = chat.goal
+    const lead = this.host.lead(chat)
+    const why = 'Paused while the message it came from is moved to another chat.'
+    if (goal && lead && goal.id === goalId && goal.status === 'active') this.pauseGoal(chat, goal, lead, why)
+    for (const l of chat.loops || []) if (loops.includes(l.id) && l.status === 'active') this.pauseLoop(chat, l, why)
+  }
+
+  /** And goes once the message has. Nobody is stopped by this: that has been done, for this message's own work alone. */
+  dropFor(chat: Chat, goalId: string | undefined, loops: string[]): void {
+    const goal = chat.goal
+    const lead = this.host.lead(chat)
+    if (goal && goal.id === goalId && goal.status !== 'met') {
+      goal.status = 'stopped'
+      goal.checking = false
+      goal.endedAt = Date.now()
+      if (lead) this.row(chat, lead, { of: 'goal', event: 'stopped', ref: goal.id, title: 'Goal went with its message to another chat', text: oneLine(goal.text, 300) })
+      this.forget(goal)
+      chat.goal = null
+      this.host.changed(chat)
+    }
+    for (const id of loops) this.removeLoop(chat, id)
   }
 
   removeLoop(chat: Chat, id: string): void {

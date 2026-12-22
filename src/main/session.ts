@@ -21,6 +21,8 @@ import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput 
 
 /** A turn waiting to run (or running). */
 export interface Pending {
+  /** The person's messages it is there for, or an id of its own when it is nobody's (Hub.causeOf). Set when it starts; a copy made for someone else keeps it. */
+  cause?: string[]
   /** Steps that ended past the task's limit while the agent could not be told, or inside a helper's step. In memory only. */
   pastSteps?: number
   /** One approved pass before this chat receives the message. Never persisted, steered or retried. */
@@ -168,6 +170,8 @@ export interface SessionHost {
   dropAsk(requestId: string): void
   /** Reports and notes that were waiting when the agent was stopped: kept unread for its next turn, not lost. */
   keepUnread(session: AgentSession, pending: Pending): void
+  /** What a turn is there for (Pending.cause). */
+  causeOf?(session: AgentSession, pending: Pending): string[]
   /** True for an unattended run the user stopped (src/main/guard.ts): it is handed nothing but the user's own words. */
   halted?(session: AgentSession): boolean
   /**
@@ -516,6 +520,11 @@ export class AgentSession implements RuntimeHost {
     })
   }
 
+  /** What the reply under way is there for. */
+  get cause(): string[] | undefined {
+    return this.current?.cause
+  }
+
   get currentTaskId(): string | undefined {
     return this.current?.taskId
   }
@@ -562,12 +571,15 @@ export class AgentSession implements RuntimeHost {
     this.deltas.clear()
   }
 
+  /** What the last reply was there for: helpers it started may still be at work. */
+  private lastCause?: string[]
+
   private setState(patch: Partial<AgentState>): void {
     clearTimeout(this.signalTimer)
     this.signalTimer = undefined
     // A stream or a second request must never cover up an unanswered prompt.
     if (this.underAsk) Object.assign(this.state, this.underAsk)
-    Object.assign(this.state, patch, { queued: this.queue.length, taskId: this.current?.taskId ?? null })
+    Object.assign(this.state, patch, { queued: this.queue.length, taskId: this.current?.taskId ?? null, cause: this.current?.cause })
     const first = this.openAsks.values().next().value
     this.underAsk = first ? { phase: this.state.phase, activity: this.state.activity } : undefined
     this.state.pendingItemId = first?.itemId
@@ -682,6 +694,8 @@ export class AgentSession implements RuntimeHost {
       if (item?.kind === 'user' && !item.withdrawn) item.awaitingReply = true
       this.patch(id, { queued: false })
     }
+    next.cause ??= this.host.causeOf?.(this, next)
+    this.lastCause = next.cause
     this.current = next
     this.recordReview = next.kind === 'user' && next.origin.kind === 'human' && this.account.provider === 'chatgpt' &&
       !this.chat.shared && !this.chat.watchId && this.host.reviewCheckpoints?.() === true
@@ -912,6 +926,8 @@ export class AgentSession implements RuntimeHost {
       cur.audio = { ...audio, paths: [...new Set([...previous, ...audio.paths])] }
     }
     cur.itemIds.push(...ids)
+    cur.cause = [...new Set([...(cur.cause || []), ...ids.map((id) => { const row = this.byId.get(id); return row?.kind === 'user' ? row.copyOf ?? id : id })])]
+    this.lastCause = cur.cause
     cur.text += `\n\n${words}`
     if (images?.length) cur.images = [...(cur.images || []), ...images]
     if (cur.parts) cur.parts.push({ text: words, itemIds: ids, user: true, images })
@@ -1168,6 +1184,31 @@ export class AgentSession implements RuntimeHost {
     this.haltWhy = why
     this.host.onHalt?.(this, this.current, why, limit)
     await this.interruptCurrent()
+  }
+
+  /**
+   * Takes back only what `mine` picks: the turn under way and what is lined up, when a message they were for has gone
+   * elsewhere. Everything else in the line stays and goes on. Reports and notes stay unread for the next turn.
+   */
+  async cut(mine: (p: Pending) => boolean): Promise<void> {
+    for (const p of this.queue.filter(mine)) {
+      this.queue.splice(this.queue.indexOf(p), 1)
+      if (p.kind === 'team') {
+        this.host.keepUnread(this, p)
+        continue
+      }
+      for (const id of p.itemIds) this.patch(id, { queued: false })
+      p.onDone?.({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
+    }
+    this.setState({})
+    if (this.current) {
+      if (!mine(this.current)) return
+      for (const id of [...this.openAsks.keys()]) this.host.dropAsk(id)
+      await this.interruptCurrent()
+    } else if (this.host.waits?.(this) && this.lastCause && mine({ kind: 'user', text: '', origin: { kind: 'human' }, itemIds: [], cause: this.lastCause })) {
+      this.host.onStep?.(this, { type: 'background', helpers: [], gone: true, stopped: true })
+      this.recycle()
+    }
   }
 
   async stop(): Promise<void> {

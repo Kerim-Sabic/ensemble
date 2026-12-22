@@ -1,17 +1,20 @@
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import type { Attachment, Chat, Item, Task } from '../../src/shared/types'
+import type { Attachment, Chat, Item, OpenMove, Task } from '../../src/shared/types'
+import { Hub } from '../../src/main/hub'
+import type { MoveOrder } from './away85-child'
 import type { TraceRecord } from '../../src/shared/trace'
 import {
-  AWAY, awayFor, checksOf, countsOf, covered, darkness, freshPresence, headline, hourMarks, look, opening, orderStories, readPresence, runsOf, skyStops, storyOf, trailsOf, workersOf, partWords, worthOffering,
+  AWAY, awayFor, checksOf, countsOf, covered, endOf, darkness, freshPresence, headline, hourMarks, look, opening, orderStories, readPresence, runsOf, skyStops, storyOf, trailsOf, workersOf, partWords, worthOffering,
   type AwayInput, type AwayStory, type Look, type Presence,
 } from '../../src/shared/away'
 import { Away, waitsForPerson, type AwayHost } from '../../src/main/away'
-import { canMove, movePlaces, moveWill, movedNote, movedWork, plainFiles, stillOnIt } from '../../src/shared/move'
+import { canMove, movePlaces, moveScope, moveWill, movedNote, plainFiles, type MoveWork } from '../../src/shared/move'
 import { workState } from '../../src/shared/work'
-import { ASIDE_KEPT, createDrafts, placeMoved } from '../../src/renderer/src/components/chat/drafts'
+import { ASIDE_KEPT, createDrafts, newSlot, placeMoved, settleMoved } from '../../src/renderer/src/components/chat/drafts'
 import { NO_EXTRAS } from '../../src/renderer/src/components/chat/composer/extras'
 
 // "While you were away" (8.5): when someone counts as gone, and what the page may say about it. Everything here is
@@ -111,7 +114,7 @@ function digest(c: Ctx): void {
   c.same('away85: nothing in that time, no entry', storyOf(input([end('lead', T0 - H, 'done', said)])), null)
   c.same('away85: what was done before the person left is not told as news', storyOf(input([], { tasks: [task('t1', 'done', T0 - MIN)] })), null)
   const later = storyOf(input([end('lead', T0 + H, 'error', { error: 'x', ms: MIN }), start('lead', T0 + 8 * H + 10 * MIN), end('lead', T0 + 8 * H + 20 * MIN, 'done', said)], { now: T0 + 9 * H })) as AwayStory
-  c.same('away85: a failure put right since the person came back is no longer a failure', [later.state, later.later], ['done', true])
+  c.same('away85: a failure put right since the person came back is told as what the night ended with, and that there is more by now', [later.state, later.later, later.words], ['failed', true, undefined])
   const cut = storyOf(input([start('lead', T0 + MIN), wrote('lead', T0 + 9 * MIN, 'a.ts')], { chat: { id: 'k', title: 't', cwd: 'C:/w', recovery: { at: T0 + 10 * MIN, tasks: [], agents: ['lead'] } } as unknown as Chat })) as AwayStory
   c.same('away85: work cut by closing the app is stopped, and its line ends where the record does', [cut.state, cut.why, cut.runs[0].end, cut.runs[0].to], ['stopped', 'Ensemble was closed while this was being worked on.', 'cut', T0 + 9 * MIN])
   const goal = (status: string, note?: string): AwayStory => storyOf(input([start('lead', T0 + MIN), end('lead', T0 + 30 * MIN, 'done', said)], { chat: { id: 'k', title: 't', cwd: 'C:/w', goal: { id: 'g', text: 'It passes', status, endedAt: T0 + 31 * MIN, note } } as unknown as Chat })) as AwayStory
@@ -164,9 +167,127 @@ function limits(c: Ctx): void {
   const parked = storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined, parkedUntil: at(9) }), task('t2', 'done', at(1))] })) as AwayStory
   c.same('away85: work that waits for allowance is not finished: it is still going, and says when it goes on', [parked.state, parked.resumesAt], ['running', at(9)])
   c.same('away85: after a crash the cut work is stopped, whatever its parts say', (storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined })], chat: { id: 'k', title: 't', cwd: 'C:/w', recovery: { at: at(1), tasks: ['t1'], agents: ['mate'] } } as unknown as Chat })) as AwayStory).state, 'stopped')
-  const moved = (more: TraceRecord[] = [], tasks: Task[] = []): AwayStory | null => storyOf(input([start('lead', at(1)), start('mate', at(1) + MIN), end('mate', at(1) + 3 * MIN, 'interrupted'), end('lead', at(1) + 3 * MIN, 'interrupted'), { t: 'moved', ts: at(1) + 3 * MIN + 50, agent: 'lead', from: at(1) - 100 }, ...more], { tasks }))
+  const moved = (more: TraceRecord[] = [], tasks: Task[] = [], cause = ['u1']): AwayStory | null => storyOf(input([{ ...start('lead', at(1)), cause } as TraceRecord, { ...start('mate', at(1) + MIN), task: 't1' } as TraceRecord, end('mate', at(1) + 3 * MIN, 'interrupted'), end('lead', at(1) + 3 * MIN, 'interrupted'), { t: 'moved', ts: at(1) + 3 * MIN + 50, agent: 'lead', of: ['u1'], parts: ['t1'] }, ...more], { tasks }))
   c.same('away85: a message moved to another chat leaves no unfinished work on the page', moved([], [task('t1', 'cancelled', at(1) + 3 * MIN, { createdAt: at(1) + MIN })]), null)
   c.same('away85: and what the chat did besides is still told', [moved([start('lead', at(3)), end('lead', at(3) + MIN, 'done', split)])?.state, moved([], [task('t0', 'done', at(2), { createdAt: T0 - H })])?.tasks.map((t) => t.id)], ['done', ['t0']])
+  c.same('away85: a part called off in the same minute for its own reasons, and a reply that was also for another message, stay on the page', [moved([], [task('t8', 'cancelled', at(1) + 3 * MIN)])?.tasks.map((t) => t.id), moved([], [], ['u1', 'u2'])?.state], [['t8'], 'stopped'])
+}
+
+/** Nothing false (8.5, after the independent checks): the page tells how things stood when the person came back, and counts every chat once. */
+function truth(c: Ctx): void {
+  const BACK = T0 + 8 * H
+  const after = [
+    start('lead', BACK + MIN), made('lead', BACK + 2 * MIN, 'after.png'), wrote('lead', BACK + 2 * MIN, 'src/after.ts'), run('lead', BACK + 3 * MIN, 'Tests', true, '12 passed'),
+    end('lead', BACK + 5 * MIN, 'done', { said: 'Everything is finished now.' }),
+  ]
+  const cutShort = [start('lead', T0 + MIN), end('lead', T0 + 10 * MIN, 'interrupted')]
+  const s = storyOf(input([...cutShort, ...after], { now: BACK + H })) as AwayStory
+  c.same('away85 truth: work interrupted while the person was gone stays unfinished, whatever was done after they came back', [s.state, s.at, s.why, s.later], ['stopped', T0 + 10 * MIN, 'It was stopped before it finished.', true])
+  c.same('away85 truth: and nothing made, said, changed or checked after they came back is told as the night’s', [s.words, s.madeCount, s.fileCount, s.checks, s.runs.length, s.worked], [undefined, 0, 0, undefined, 1, 9 * MIN])
+  c.same('away85 truth: what only happened after they came back is no story of the night', storyOf(input(after, { now: BACK + H })), null)
+  const still = storyOf(input([start('lead', BACK - 10 * MIN), ...after.slice(1)], { now: BACK + H })) as AwayStory
+  c.same('away85 truth: work under way when they came back is told as that, though it has ended since', [still.state, still.runs.map((r) => [r.end, r.to]), still.madeCount, still.later], ['running', [['running', BACK]], 0, true])
+  c.same('away85 truth: with no word in the record yet, somebody at work all along is still at work', storyOf(input([], { busy: new Set(['lead']) }))?.state, 'running')
+  const goalMet = { id: 'k', title: 't', cwd: 'C:/w', goal: { id: 'g', text: 'It passes', status: 'met', createdAt: T0, endedAt: BACK + 6 * MIN } } as unknown as Chat
+  c.same('away85 truth: a goal met after they came back was not met while they were gone', ((x) => [x.state, x.goal])(storyOf(input([start('lead', T0), end('lead', T0 + H), ...after], { chat: goalMet, now: BACK + H })) as AwayStory), ['running', undefined])
+
+  const answered = [start('lead', T0), start('mate', T0 + MIN), end('mate', T0 + 20 * MIN, 'interrupted'), end('lead', T0 + 30 * MIN, 'done', { said: 'The plan is written.' })]
+  const cutPart = storyOf(input(answered, { tasks: [task('t1', 'interrupted', T0 + 20 * MIN)] })) as AwayStory
+  c.same('away85 truth: a part that was interrupted leaves the chat finished in part, whatever the lead replied after it', [cutPart.state, cutPart.short, headline(countsOf([cutPart], new Set()))], ['done', ['t1'], 'One chat finished in part.'])
+  const since = task('t1', 'done', BACK + 10 * MIN, { startedAt: BACK + 2 * MIN })
+  const told = { t: 'task', ts: T0 + 20 * MIN, id: 't1', from: 'lead', to: 'mate', title: 'Part t1', status: 'interrupted' } as TraceRecord
+  c.same('away85 truth: finishing that part after they came back does not change what the night left open', (storyOf(input([...answered, told].sort((a, b) => a.ts - b.ts), { tasks: [since], now: BACK + H })) as AwayStory).short, ['t1'])
+  const some = storyOf(input(answered, { tasks: [task('t1', 'done', T0 + 20 * MIN, { result: 'Outcome: partial\nThree pages are left.' })] })) as AwayStory
+  c.same('away85 truth: a part whose own report says that something is left is not done', [some.short, some.tasks.map((t) => [t.state, partWords(t)])], [['t1'], [['stopped', 'finished only in part']]])
+  const open = (recs: TraceRecord[]): (string | undefined)[] => ((x) => [x?.state, x?.why])(storyOf(input(recs)))
+  c.same('away85 truth: work that breaks off in the record is said to, after a finished reply and on its own', [open([start('lead', T0), end('lead', T0 + H, 'done', { said: 'Done.' }), start('lead', T0 + 2 * H), wrote('lead', T0 + 2 * H + MIN, 'a.ts')]), open([start('lead', T0 + MIN), wrote('lead', T0 + 2 * MIN, 'a.ts')])], [['stopped', 'It was cut off before it finished.'], ['stopped', 'It was cut off before it finished.']])
+  c.same('away85 truth: a line that trails in after a reply is no work cut off', open([start('lead', T0), end('lead', T0 + H, 'done', { said: 'Done.' }), made('lead', T0 + H + 40, 'a.png')]), ['done', undefined])
+
+  // Eight chats: four finished, of which one also needs the person, one in part, three stopped or failed.
+  const eight = (['done', 'done', 'done', 'done', 'part', 'failed', 'stopped', 'stopped'] as const).map((x, n) => ({ chatId: `c${n}`, state: x === 'part' ? ('done' as const) : x, short: x === 'part' }))
+  const n = countsOf(eight, new Set(['c0']))
+  c.same('away85 truth: a chat that needs the person is counted there and nowhere else', [n, headline(n), n.done + (n.part || 0) + n.running + n.broke + n.waiting], [{ done: 3, part: 1, running: 0, broke: 3, waiting: 1 }, 'Three chats finished, one in part, one needs you and three did not finish.', 8])
+  const inPart = countsOf(eight, new Set(['c4']))
+  c.same('away85 truth: so is one that finished in part', [inPart.part, inPart.waiting], [undefined, 1])
+  c.same('away85 truth: its mark in the night and its list say the same as the number', eight.map((x) => endOf(x, new Set(['c0', 'c5']))), ['waiting', 'done', 'done', 'done', 'part', 'waiting', 'broke', 'broke'])
+  c.same('away85 truth: what was running is not said to run still, once that is in the past', [headline({ done: 0, running: 1, broke: 0, waiting: 0 }, true), headline({ done: 0, running: 2, broke: 0, waiting: 0 })], ['One chat was still being worked on when you came back.', 'Two chats are still being worked on.'])
+  const spring = hourMarks(new Date(2026, 2, 29, 1, 30).getTime(), new Date(2026, 2, 29, 4, 30).getTime())
+  c.check('away85 truth: on the night the clocks go forward no time stands under the line twice', spring.length > 1 && spring.every((m, k) => !k || m > spring[k - 1]) && new Set(spring).size === spring.length)
+}
+
+/** A long night: every chat is read and counted, however many there are. */
+async function many(c: Ctx): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-away85-many-'))
+  try {
+    const chats = Array.from({ length: 60 }, (_, k) => ({ id: `chat${k}`, title: `Chat ${k}`, cwd: dir }) as Chat)
+    const a = new Away({
+      dataDir: dir, now: () => T0 + 8 * H, chats: () => chats, tasks: () => [], lead: () => 'lead', atWork: () => ({ busy: [], waiting: [] }),
+      read: async (id) => ({ recs: [start('lead', T0 + 2 * MIN), end('lead', T0 + 20 * MIN + Number(id.slice(4)), 'done', { said: 'Done.' })], partial: false }),
+      writtenAt: async (id) => T0 + 20 * MIN + Number(id.slice(4)), who: (id) => ({ name: id }), base: (id) => id, offer: () => undefined,
+    })
+    await a.see({ now: T0 + MIN, idle: 0, focusedAt: T0 })
+    await a.see({ now: T0 + 8 * H, idle: 0, focusedAt: T0 + 8 * H - 1000 })
+    const d = await a.digest()
+    c.same('away85 truth: sixty finished chats are sixty, in the offer and on the page', [a.current()?.chats.length, d.stories.length, headline(countsOf(d.stories, new Set()))], [60, 60, '60 chats finished.'])
+    a.dispose()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** A night in which nothing happened still leads somewhere: to what was finished last before it. */
+async function before(c: Ctx): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-away85-before-'))
+  try {
+    const recs: Record<string, TraceRecord[]> = {
+      new: [start('lead', T0 - 2 * H), end('lead', T0 - H, 'done', { said: 'The newest.' })],
+      broken: [start('lead', T0 - 3 * H), end('lead', T0 - 2 * H, 'error')],
+      asks: [start('lead', T0 - 3 * H), end('lead', T0 - 2 * H, 'done', { said: 'Shall I?' })],
+      second: [start('lead', T0 - 6 * H), end('lead', T0 - 5 * H, 'done', { said: 'The second.' }), start('lead', T0 + 9 * H), end('lead', T0 + 10 * H, 'done', { said: 'Said in the morning.' })],
+      third: [start('lead', T0 - 50 * H), end('lead', T0 - 49 * H, 'done', { said: 'The third.' })],
+      fourth: [start('lead', T0 - 70 * H), end('lead', T0 - 69 * H, 'done', { said: 'The fourth.' })],
+    }
+    const chats = Object.keys(recs).map((id) => ({ id, title: `Chat ${id}`, cwd: dir, ...(id === 'asks' ? { goal: { id: 'g', text: 'x', status: 'blocked', createdAt: T0 - 9 * H } } : {}) }) as Chat)
+    let now = T0
+    const a = new Away({
+      dataDir: dir, now: () => now, chats: () => chats, tasks: () => [], lead: () => 'lead', atWork: () => ({ busy: [], waiting: [] }),
+      read: async (id, from) => ({ recs: recs[id].filter((r) => r.ts >= from), partial: false }),
+      writtenAt: async (id) => recs[id].at(-1)!.ts, who: (id) => ({ name: id === 'lead' ? 'Main' : id, accent: 'blue' }), base: (id) => id, offer: () => undefined,
+    })
+    await a.see({ now: T0, idle: 0, focusedAt: T0 })
+    now = T0 + 8 * H
+    await a.see({ now, idle: 0, focusedAt: now - 1000 })
+    now = T0 + 11 * H
+    const d = await a.digest()
+    c.same('away85: on a quiet night the page names the last three finished chats, none that failed or waits, as they stood then', [d.stories.length, d.before?.map((b) => [b.chatId, b.at, b.words?.text])], [0, [['new', T0 - H, 'The newest.'], ['second', T0 - 5 * H, 'The second.'], ['third', T0 - 49 * H, 'The third.']]])
+    // Two chats in an offer nobody has answered yet, and one of them is deleted.
+    const told: (string[] | null)[] = []
+    const b = new Away({
+      dataDir: fs.mkdtempSync(path.join(dir, 'gone-')), now: () => now, chats: () => chats, tasks: () => [], lead: () => 'lead', atWork: () => ({ busy: [], waiting: [] }),
+      read: async (id, from) => ({ recs: recs[id].filter((r) => r.ts >= from), partial: false }),
+      writtenAt: async (id) => recs[id].at(-1)!.ts, who: (id) => ({ name: id }), base: (id) => id, offer: (o) => told.push(o && o.chats.map((x) => x.chatId)),
+    })
+    recs.new.push(start('lead', T0 + 13 * H), end('lead', T0 + 14 * H, 'done', { said: 'One more.' }))
+    recs.third.push(start('lead', T0 + 13 * H), end('lead', T0 + 14 * H, 'done', { said: 'One more.' }))
+    const come = async (ms: number): Promise<void> => void (await b.see({ now: (now = ms), idle: 0, focusedAt: ms - 1000 }))
+    await come(T0 + 12 * H)
+    await come(T0 + 20 * H)
+    b.chatGone('new')
+    b.chatGone('new')
+    c.same('away85: a chat deleted while its offer stands is out of the offer, in the window too', [told, b.current()?.chats.map((x) => x.chatId)], [[['new', 'third'], ['third']], ['third']])
+    await come(T0 + 30 * H)
+    c.same('away85: a quiet absence after an unanswered one takes the old offer back', [told.at(-1), b.current()], [null, null])
+    recs.second.push(start('lead', T0 + 31 * H), end('lead', T0 + 32 * H))
+    await come(T0 + 40 * H)
+    b.chatGone('second')
+    c.same('away85: and with its last chat gone an offer ends', [told.slice(-2), b.current()], [[['second'], null], null])
+    b.dispose()
+    c.same('away85: with the name of who answered there', d.names.lead?.name, 'Main')
+    c.same('away85: and leaves them out once there is something to tell', (await a.digest('day')).before, undefined)
+    a.dispose()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 type UserRow = Extract<Item, { kind: 'user' }>
@@ -183,36 +304,61 @@ function moving(c: Ctx): void {
   ], [true, false, true, false, true, true])
   c.same('away85 move: never on one that was moved, taken back, answered with a button, or is empty', [asked('a', T0, { withdrawn: true }), asked('b', T0, { control: true }), asked('c', T0, { inputOnly: true }), asked('d', T0, { work: true }), asked('e', T0, { text: ' ' }), said('f', T0, 'x')].map((i) => can(i)), [false, false, false, false, false, false])
 
-  const parts = [task('old', 'running', 0, { createdAt: T0 - H }), task('mine', 'running', 0, { createdAt: T0 + MIN, startedAt: T0 + MIN }), task('sub', 'queued', 0, { from: 'mate', to: 'scout1', createdAt: T0 + 2 * MIN }), task('over', 'done', T0 + 2 * MIN, { createdAt: T0 + MIN }), task('else', 'running', 0, { from: 'other', to: 'x', createdAt: T0 + 3 * MIN })]
-  c.same('away85 move: it takes back what the message set off, two levels down, and nothing older or anyone else’s', movedWork(parts, ['lead'], T0), ['mine', 'sub'])
-  const on = (list: Item[], tasks: Task[] = [], chat: Partial<Chat> = {}, busy = true): boolean => stillOnIt(u, list, busy, tasks, 'lead', chat)
-  c.same('away85 move: the agent is stopped while it is on this message', [on([u]), on([u, turnRow('t', T0 + 1, 'error')]), on([u], [], {}, false)], [true, true, false])
-  c.same('away85 move: and left alone when it is on something else by now', [on([u, turnRow('t', T0 + 1)]), on([u, turnRow('t', T0 + 1)], [task('old', 'running', 0, { createdAt: T0 - H })]), on([u, turnRow('t', T0 + 1)], [], { goal: { status: 'active', createdAt: T0 - H } as Chat['goal'] })], [false, false, false])
-  c.same('away85 move: unless what it is on came out of the message', [on([u, turnRow('t', T0 + 1)], [task('mine', 'done', 1, { createdAt: T0 + MIN })]), on([u, turnRow('t', T0 + 1)], [], { goal: { status: 'active', createdAt: T0 } as Chat['goal'] })], [true, true])
+  // What stops with it goes by what each piece of work says it is for.
+  const work = (o: Partial<MoveWork>): ReturnType<typeof moveScope> => moveScope('u1', { agents: [], tasks: [], gone: new Set(), ...o })
+  const part = (id: string, cause: string[] | undefined, status = 'running', waitingOn?: string[]): Task => task(id, status, 0, { cause, waitingOn })
+  c.same('away85 move: the parts that are there for the message stop, however deep; older, later, finished and unmarked ones do not', work({ tasks: [part('mine', ['u1']), part('sub', ['u1'], 'queued'), part('older', ['u0']), part('later', ['u2']), part('over', ['u1'], 'done'), part('unknown', undefined)] }).tasks, ['mine', 'sub'])
+  c.same('away85 move: what is also there for another message goes on, unless that one was taken back too', [work({ tasks: [part('both', ['u1', 'u2'])], agents: [{ id: 'lead', cause: ['u2', 'u1'] }] }), work({ tasks: [part('both', ['u1', 'u2'])], gone: new Set(['u2']) }).tasks], [{ agents: [], tasks: [], goal: null, loops: [], shared: true }, ['both']])
+  c.same('away85 move: a part that something else is lined up behind is not taken from under it', [work({ tasks: [part('mine', ['u1']), part('next', ['u2'], 'queued', ['mine'])] }).tasks, work({ tasks: [part('mine', ['u1']), part('next', ['u1'], 'queued', ['mine'])] }).tasks], [[], ['mine', 'next']])
+  c.same('away85 move: of two agents at work only the one that is on the message is stopped', work({ agents: [{ id: 'lead', cause: ['u1'] }, { id: 'mate', cause: ['L7'] }] }).agents, ['lead'])
+  const standing = work({ goal: { id: 'G1', status: 'active' }, loops: [{ id: 'L1', status: 'active' }, { id: 'L2', status: 'active', cause: ['u1'] }] })
+  c.same('away85 move: a goal and a loop with no word of the message stay, one it set up goes', [standing.goal, standing.loops, work({ goal: { id: 'G1', status: 'active', cause: ['u1'] } }).goal], [null, ['L2'], 'G1'])
 
   const files = [{ path: 'C:/a.mp4', name: 'a.mp4', kind: 'file', nativeVideoFor: 'acc', nativeAudioFor: 'acc' }] as unknown as Attachment[]
   c.same('away85 move: an approval to send video or sound never goes along', plainFiles(files), [{ path: 'C:/a.mp4', name: 'a.mp4', kind: 'file' }])
   const chats = [{ id: 'here', title: 'Cover pictures', cwd: 'C:/w/launch', updatedAt: 9 }, { id: 'a', title: 'Refunds', cwd: 'C:/w/api', updatedAt: 8 }, { id: 'b', title: 'Pricing page', cwd: 'C:/w/shop', updatedAt: 1 }]
   c.same('away85 move: the chat the words name comes first, then the latest; never the one it is in', [movePlaces(chats, 'here', u.text).map((p) => [p.chat.id, p.named]), movePlaces(chats, 'here', '', 'refu').map((p) => p.chat.id)], [[['b', ['pricing']], ['a', []]], ['a']])
-  const will = (o: object): string => moveWill({ name: 'Main', waiting: false, joined: false, busy: false, tasks: 0, changed: 0, ...o })
-  c.same('away85 move: what it will do is said first, and that work already done stays', [will({ waiting: true }), will({ busy: true }), will({ busy: true, tasks: 2, changed: 1 }), will({}), will({ joined: true, busy: true })], [
+  const will = (o: object): string => moveWill({ name: 'Main', waiting: false, shared: false, busy: false, tasks: 0, changed: 0, ...o })
+  c.same('away85 move: what it will do is said first, and that work already done stays', [will({ waiting: true }), will({ busy: true }), will({ busy: true, tasks: 2, changed: 1 }), will({}), will({ shared: true }), will({ shared: true, busy: true })], [
     'Main has not read it yet, so nothing was done with it here.',
     'Main stops working on it here. Work already done here stays.',
     'Main stops working on it here, and the 2 parts handed to teammates are called off. One file already changed here since you sent it stays as it is.',
     'Main has already answered it. Work already done here stays.',
-    'Main read it during a reply that was already under way. That reply goes on; stop it yourself if you want to. Work already done here stays.',
+    'The work under way here is also for something else, so it goes on. Stop it yourself if you want to. Work already done here stays.',
+    'Main stops working on it here. What is also for something else goes on. Work already done here stays.',
   ])
   c.same('away85 move: the note left behind', [movedNote('unread', 0, []), movedNote('stopped', 1, ['a.png'])], ['It is a draft there. Nothing was done with it here.', 'It is a draft there. The work on it here was stopped, and the part handed to teammates called off. What was already done here stays. a.png is no longer on this computer and did not go along.'])
 
   // The box it lands in.
   const now = (() => { let t = 1000; return () => t++ })()
   const d = createDrafts(null, { now, schedule: (fn) => fn(), cancel: () => undefined })
-  c.same('away85 move: an empty box takes it, word for word, with its files', [placeMoved(d, 'k', '  Two\n\nlines ', plainFiles(files)), d.get('k')?.text, d.get('k')?.attachments.length], ['box', '  Two\n\nlines ', 1])
-  c.same('away85 move: a draft already there keeps the box, untouched, and the message waits beside it', [placeMoved(d, 'k', 'Second', []), d.get('k')?.text, d.get('k')?.aside?.map((a) => [a.text, a.why])], ['beside', '  Two\n\nlines ', [['Second', 'moved']]])
-  for (let n = 0; n < ASIDE_KEPT + 2; n++) placeMoved(d, 'k', `More ${n}`, [])
+  let made = 0
+  const put = (slot: string, text: string, files: Attachment[] = []): string => placeMoved(d, { id: `m${++made}`, to: slot, cwd: 'C:/w/launch', text, files }, (cwd) => `new:${cwd}`).how
+  c.same('away85 move: an empty box takes it, word for word, with its files', [put('k', '  Two\n\nlines ', plainFiles(files)), d.get('k')?.text, d.get('k')?.attachments.length], ['box', '  Two\n\nlines ', 1])
+  c.same('away85 move: a draft already there keeps the box, untouched, and the message waits beside it', [put('k', 'Second'), d.get('k')?.text, d.get('k')?.aside?.map((a) => [a.text, a.why])], ['beside', '  Two\n\nlines ', [['Second', 'moved']]])
+  for (let n = 0; n < ASIDE_KEPT + 2; n++) put('k', `More ${n}`)
   c.same('away85 move: however many wait there, none is pushed out', d.get('k')?.aside?.length, ASIDE_KEPT + 3)
   d.set('files', { text: '', attachments: plainFiles(files), extras: NO_EXTRAS, undo: null })
-  c.same('away85 move: a draft of files alone counts as one', [placeMoved(d, 'files', 'x', []), d.get('files')?.text], ['beside', ''])
+  c.same('away85 move: a draft of files alone counts as one', [put('files', 'x'), d.get('files')?.text], ['beside', ''])
+  // Which message a draft was is kept through everything that happens to it, and told once it is gone.
+  const over: string[][] = []
+  const e = createDrafts(null, { now, schedule: (fn) => fn(), cancel: () => undefined })
+  e.onGone((ids) => over.push(ids))
+  const box = (text: string): { text: string; attachments: Attachment[]; extras: typeof NO_EXTRAS; undo: null } => ({ text, attachments: [], extras: NO_EXTRAS, undo: null })
+  const m = (id: string, to: string | null = 'k'): OpenMove => ({ id, to, cwd: 'C:/w/launch', text: `words of ${id}`, files: [] })
+  const slotOf = (cwd: string): string => `new:${cwd}`
+  placeMoved(e, m('a'), slotOf)
+  e.set('k', box('words of a, and more'))
+  placeMoved(e, m('b'), slotOf)
+  c.same('away85 move: written on, or beside another draft, it is still known which message it was', [e.holds('a'), e.holds('b'), over], [true, true, []])
+  e.discardAside('k', 0)
+  e.set('k', box(''))
+  c.same('away85 move: discarded or emptied, it is told', over, [['b'], ['a']])
+  c.same('away85 move: a window that lost it gets it again, one that has it does not', [settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf), settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf), e.list().map(([slot, x]) => [slot, x.text]).sort()], [{ kept: [], placed: ['c', 'd'] }, { kept: ['c', 'd'], placed: [] }, [['k', 'words of c'], ['new:C:/w/launch', 'words of d']]])
+  e.chatGone('k', slotOf)
+  c.same('away85 move: with its chat deleted it waits where a new chat is written, beside what is there', [e.get('k'), e.get('new:C:/w/launch')?.text, e.get('new:C:/w/launch')?.aside?.map((x) => x.text), e.holds('c')], [undefined, 'words of d', ['words of c'], true])
+  settleMoved(e, { open: [], sent: ['c', 'd'] }, slotOf)
+  c.same('away85 move: a draft of one that has been sent, read back from before a crash, is not kept', e.list(), [])
 
   // The chat it left.
   const rows: Item[] = [asked('u0', T0, { text: 'Build the covers' }), turnRow('t0', T0 + 1), asked('u1', T0 + 2, { withdrawn: true, moved: { chatId: 'b', title: 'Pricing page', at: T0 + 9, note: '', ran: true } }), said('a1', T0 + 3, 'I will look.'), turnRow('t1', T0 + 4, 'interrupted')]
@@ -313,6 +459,140 @@ async function service(c: Ctx): Promise<void> {
   }
 }
 
+/** Ends the app for real at each step of a move, starts it again, and looks for the message everywhere the person can. */
+async function unlosable(c: Ctx): Promise<void> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-away85-kill-'))
+  const windows = process.platform === 'win32'
+  const slotOf = (cwd: string): string => newSlot(cwd, windows)
+  try {
+    const bundle = path.join(root, 'child.mjs')
+    const outside = ((JSON.parse(fs.readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> }).scripts['auto-test'].match(/--external \S+/g) || []).flatMap((x) => x.split(' '))
+    execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/away85-child.ts'), '--platform', 'node', '--format', 'esm', ...outside, '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+    // What the program does not carry in itself is found from here.
+    fs.symlinkSync(path.join(process.cwd(), 'node_modules'), path.join(root, 'node_modules'), 'junction')
+    const clip = path.join(root, 'notes.txt')
+    fs.writeFileSync(clip, 'x')
+    const text = 'Ask a teammate to read every page without stopping\n  and keep its two spaces'
+    const files = [{ path: clip, name: 'notes.txt', kind: 'file' }]
+    interface Case { step: string; waiting?: boolean; send?: boolean; /** The window's storage had reached the disk. */ stored?: boolean; want: 'here' | 'draft' | 'sent' }
+    const cases: Case[] = [
+      { step: 'stopped', want: 'here' }, { step: 'saved', want: 'draft' }, { step: 'withdrawn', want: 'draft' }, { step: 'left', want: 'draft' }, { step: 'returned', want: 'draft' }, { step: 'returned', stored: true, want: 'draft' },
+      { step: 'saved', waiting: true, want: 'draft' }, { step: 'withdrawn', waiting: true, want: 'draft' }, { step: 'sending', send: true, want: 'draft' }, { step: 'sent', send: true, stored: true, want: 'sent' },
+    ]
+    const one = async (k: Case, n: number): Promise<void> => {
+      const name = `away85 move: ended at “${k.step}”${k.waiting ? ', before anyone had read it' : ''}${k.stored ? ', with the draft on disk' : ''}`
+      const dataDir = path.join(root, `data-${n}`)
+      const out = path.join(root, `out-${n}.json`)
+      const order = path.join(root, `order-${n}.json`)
+      const o: MoveOrder = { dataDir, work: c.work, out, clip, step: k.step, waiting: !!k.waiting, text, send: k.send }
+      fs.writeFileSync(order, JSON.stringify(o))
+      const said = await new Promise<string>((done) => {
+        let all = ''
+        const p = spawn(process.execPath, [bundle, order], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ENSEMBLE_DEMO: '1', ENSEMBLE_DEMO_SPEED: '20' } })
+        const t = setTimeout(() => p.kill(), 30_000)
+        p.stdout.on('data', (d) => (all += d))
+        p.on('close', () => (clearTimeout(t), done(all.trim())))
+      })
+      c.same(`${name}: the app was really killed there`, said, 'killed')
+      if (said !== 'killed') return
+      const { here, there, lead } = JSON.parse(fs.readFileSync(out, 'utf8')) as { here: string; there: string; lead: string }
+      // The window's storage, as the crash left it: with the draft in it, or without.
+      const disk = new Map<string, string>()
+      const storage = { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, v: string) => void disk.set(key, v) }
+      const kept = (JSON.parse(fs.existsSync(path.join(dataDir, 'moves.json')) ? fs.readFileSync(path.join(dataDir, 'moves.json'), 'utf8') : '{}') as { open?: OpenMove[] }).open || []
+      if (k.stored) for (const m of kept) placeMoved(createDrafts(storage), m, slotOf)
+      const where = async (): Promise<unknown> => {
+        const hub = new Hub({ dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
+        await hub.start()
+        try {
+          const d = createDrafts(storage)
+          d.onGone((ids) => hub.moves.settle(ids, 'gone'))
+          const r = settleMoved(d, hub.moves.open(), slotOf)
+          hub.moves.settle(r.kept, 'kept')
+          hub.moves.settle(r.placed, 'placed')
+          d.save(true)
+          const rows = (chat: string): UserRow[] => (hub.openChat(chat).items[lead] || []).filter((i): i is UserRow => i.kind === 'user' && i.text === text)
+          const live = rows(here).filter((i) => !i.withdrawn)
+          const drafts = d.list().flatMap(([slot, x]) => [x, ...(x.aside || [])].filter((p) => p.text === text).map((p) => ({ slot, files: p.attachments })))
+          const sent = rows(there).filter((i) => !i.withdrawn)
+          const found = [...live.map((i) => ['here', i.attachments]), ...drafts.map((x) => [x.slot === there ? 'draft' : `draft in ${x.slot}`, x.files]), ...sent.map((i) => ['sent', i.attachments])]
+          return [found, rows(here).map((i) => i.moved?.chatId ?? null), hub.moves.all().length]
+        } finally {
+          await hub.dispose()
+        }
+      }
+      const note = k.want === 'here' ? null : there
+      c.same(`${name}: after the next start it is in one place, with its file, and the chat it left says which`, (await where() as unknown[]).slice(0, 2), [[[k.want, files]], [note]])
+      c.same(`${name}: and after another one still, with nothing left on the way`, await where(), [[[k.want, files]], [note], 0])
+    }
+    // Two at a time.
+    const line = cases.entries()
+    await Promise.all([0, 1].map(async () => {
+      for (const [n, k] of line) await one(k, n)
+    }))
+  } finally {
+    fs.rmSync(path.join(root, 'node_modules'), { force: true })
+    // The link by itself first, so clearing up can never reach what it leads to.
+    const link = path.join(root, 'node_modules')
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link)
+    if (!fs.lstatSync(link, { throwIfNoEntry: false })) fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
+/** Only what the message itself set off is stopped, and a chat deleted on the way takes nothing with it. */
+async function narrow(c: Ctx): Promise<void> {
+  const { hub, dataDir } = await c.freshHub('away85narrow')
+  try {
+    const lead = hub.lead()!
+    const here = hub.createChat({ cwd: c.work, title: 'Cover pictures' })
+    const row = (text: string): UserRow | undefined => hub.openChat(here.id).items[lead.id]?.find((i): i is UserRow => i.kind === 'user' && i.text === text)
+    const text = 'Ask a teammate to read every page without stopping'
+    const go = async (): Promise<string> => {
+      hub.send({ chatId: here.id, to: lead.id, text })
+      await c.until('a part to be under way', () => hub.tasksOf(here.id).some((t) => t.status === 'running'))
+      return hub.openChat(here.id).items[lead.id].findLast((i) => i.kind === 'user')!.id
+    }
+    const chat = here as Chat
+    const there = hub.createChat({ cwd: c.work, title: 'Pricing page' })
+    const id = await go()
+    // Everything the person set going by themselves in the same chat, all of it after the message.
+    hub.addLoop(here.id, { prompt: 'Look at the deploy', every: 60 * MIN, startNow: false } as Parameters<typeof hub.addLoop>[1])
+    const loop = chat.loops!.at(-1)!.id
+    const mine = hub.auto.addLoop(chat, { prompt: 'Read the pages again', every: 60 * MIN }, false, true, [id]).id
+    const other = task('t90', 'queued', 0, { chatId: here.id, from: lead.id, to: 'nobody', createdAt: Date.now(), finishedAt: undefined, cause: ['another-message'], waitingOn: ['t99'] })
+    hub.tasksOf(here.id).push(other)
+    const { goal } = hub.auto.setGoal(chat, { text: 'The covers are all in' })
+    const got = await hub.moveMessage(here.id, lead.id, id, there.id)
+    c.same('away85 move: a loop, a goal and a part that have nothing to do with the message go on', [got.how, chat.loops!.map((l) => [l.id, l.status]), chat.goal?.id === goal.id && chat.goal?.status, other.status], ['stopped', [[loop, 'active']], 'active', 'queued'])
+    c.check('away85 move: a loop the message itself had set up went with it', !chat.loops!.some((l) => l.id === mine))
+    c.same('away85 move: its own part was called off, by what it was for', hub.tasksOf(here.id).filter((t) => t !== other).map((t) => [t.cause, t.status]), [[[id], 'cancelled']])
+    hub.tasksOf(here.id).splice(hub.tasksOf(here.id).indexOf(other), 1)
+    await hub.auto.goalAction(chat, 'clear')
+    await hub.stop(here.id)
+    await c.until('everybody to stop', () => ![...hub.sessions.values()].some((x) => x.busy))
+
+    // Written on disk with the row, and gone again once the window has said that it was emptied.
+    c.same('away85 move: the draft is on disk until it has arrived', [hub.moves.open().open.map((m) => [m.id, m.to, m.text]), fs.readFileSync(path.join(dataDir, 'moves.json'), 'utf8').includes(text)], [[[got.id, there.id, text]], true])
+    await hub.deleteChat(there.id)
+    const left = hub.openChat(here.id).items[lead.id].find((i): i is UserRow => i.id === id)
+    c.same('away85 move: the chat it went to is deleted before it was sent: it becomes a draft for a new chat, and the note says so', [hub.moves.open().open.map((m) => [m.to, m.cwd]), left?.moved?.chatId, left?.moved?.title], [[[null, c.work]], null, 'a new chat'])
+    hub.moves.settle([got.id], 'gone')
+    c.same('away85 move: emptied by the person, it is not kept any longer', hub.moves.open().open, [])
+
+    // The other chat goes while the work here is being stopped.
+    const second = hub.createChat({ cwd: c.work, title: 'Harbour site' })
+    const next = await go()
+    hub.moveStep = async (s) => { if (s === 'stopped') await hub.deleteChat(second.id) }
+    const why = await hub.moveMessage(here.id, lead.id, next, second.id).then(() => 'went through', (e: Error) => e.message)
+    hub.moveStep = undefined
+    const stays = hub.openChat(here.id).items[lead.id].find((i): i is UserRow => i.id === next)
+    c.same('away85 move: the other chat deleted meanwhile: the message stays where it was, and that is said', [why, !!stays?.withdrawn, stays?.moved, stays?.text === text, hub.moves.all().length], ['“Harbour site” has been deleted, so your message stays where it was. The work on it here was stopped.', false, undefined, true, 0])
+    void row
+  } finally {
+    await hub.dispose()
+  }
+}
+
 /** The whole way through: the scripted team works while the person is gone. */
 async function team(c: Ctx): Promise<void> {
   const { hub, dataDir } = await c.freshHub('away85')
@@ -337,8 +617,9 @@ async function team(c: Ctx): Promise<void> {
     c.same('away85: and its words lead to the row they stand on', row?.kind, 'turn')
     c.check('away85: with every account that worked on it, each named once', d.workers.some((w) => w.name === lead.name && w.replies > 0) && new Set(d.workers.map((w) => w.id)).size === d.workers.length && d.workers.every((w) => w.worked > 0 && w.chats === 1))
     c.check('away85: presence is on disk', fs.existsSync(path.join(dataDir, 'presence.json')))
+    const stood = hub.away.current()?.chats.length
     hub.deleteChat(chat.id)
-    c.same('away85: a deleted chat is not told about', (await hub.away.digest()).stories, [])
+    c.same('away85: a deleted chat is not told about, and not offered', [stood, (await hub.away.digest()).stories, hub.away.current()], [1, [], null])
   } finally {
     await hub.dispose()
   }
@@ -404,10 +685,15 @@ export default async function checks(c: Ctx): Promise<void> {
   absence(c)
   digest(c)
   limits(c)
+  truth(c)
+  await many(c)
+  await before(c)
   moving(c)
   words(c)
   line(c)
   await service(c)
   await team(c)
   await move(c)
+  await narrow(c)
+  await unlosable(c)
 }

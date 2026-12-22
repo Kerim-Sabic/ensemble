@@ -44,7 +44,9 @@ import {
   type SetupStatus,
   type VaultNote,
   type WorktreeReview, type ResumedClips, type MovedMessage, baseOf } from '@shared/types'
-import { goalOf, loopsOf, movedNote, movedWork, plainFiles, stillOnIt } from '@shared/move'
+import { incompleteReport, saysDone } from '@shared/outcome'
+import { goneOf, movedNote, moveScope, onlyFor, plainFiles, rootOf, stopsAny, type MoveScope } from '@shared/move'
+import { Moves, type MoveEntry } from './moves'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
 import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
@@ -379,17 +381,7 @@ export function boundedReport(text: string, limit: number): string {
   return text.slice(0, limit - gap.length - tail) + gap + text.slice(-tail)
 }
 
-// Only an explicit first-line outcome controls scheduling. Older agents send free text. Bold, a heading or
-// words after it ("Outcome: partial. 4 pages left") do not make unfinished work done.
-const outcomeLine = (text: string): string => (text.trim().split(/\r?\n/, 1)[0] || '').replace(/[*_`]/g, '').replace(/^[\s>#-]+/, '')
-export function incompleteReport(text: string): boolean {
-  const first = outcomeLine(text)
-  return !text.trim() || /^outcome\s*[:\u2013\u2014-]\s*(?:partial(?:ly)?|blocked|incomplete|unfinished|not (?:done|finished|complete))\b/i.test(first)
-}
-/** Told to stop and report because its task was past a limit: only a report that says it is done counts as done. */
-export function saysDone(text: string): boolean {
-  return /^outcome\s*[:\u2013\u2014-]\s*(?:done|complete[d]?|finished)\b/i.test(outcomeLine(text))
-}
+export { incompleteReport, saysDone }
 
 /** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
 const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
@@ -445,6 +437,8 @@ export class Hub implements SessionHost {
   private stoppedBy = new Map<string, string>()
   /** Tasks taken back when the user stopped the lead in mid-reply, by `${chatId}:${taskId}`: however they end, the lead is not woken for it. */
   private takenBack = new Set<string>()
+  /** Messages on their way to another chat, on disk until they have arrived. */
+  readonly moves: Moves
   /** A fingerprint of the briefing each agent's running process was given, by session key. */
   private briefs = new Map<string, string>()
   /** Per session: a fingerprint of the last turn context its conversation was given (turnContext), and whether it has the team tools. */
@@ -681,6 +675,7 @@ export class Hub implements SessionHost {
       items: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || [],
       tasks: (chatId) => this.tasks.get(chatId) || [],
     })
+    this.moves = Moves.in(this.dataDir)
     this.away = new Away({
       dataDir: this.dataDir,
       chats: () => this.chatList(),
@@ -873,6 +868,7 @@ export class Hub implements SessionHost {
     } catch (e) {
       console.error('[recover]', (e as Error).message)
     }
+    this.finishMoves()
     this.auto.start()
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
@@ -1547,6 +1543,8 @@ export class Hub implements SessionHost {
     const gone = this.chats.get(id)
     if (gone) this.auto.drop(gone)
     this.chats.delete(id)
+    this.movesWithout(id)
+    this.away.chatGone(id)
     this.tasks.delete(id)
     this.handoffStore.drop(path.join(this.dataDir, 'chats', id, 'tasks.json'))
     this.boards.delete(id)
@@ -3004,7 +3002,7 @@ export class Hub implements SessionHost {
       if (warning) target.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: warning })
       target.enqueue({ ...p, mediaReview: undefined, mediaReport: undefined, audio: undefined, nativeVideoFor: undefined, nativeTimeline: undefined, nativeClips: undefined, nativeVideoNote: undefined,
         text: this.catchUp(chat, to) + (warning ? 'No media was approved for this account. Keep the files local.\n\n' : '') + p.text,
-        itemIds: [], run: undefined })
+        cause: p.cause ?? (old ? this.causeOf(old, p) : undefined), itemIds: [], run: undefined })
     }
   }
 
@@ -3012,7 +3010,7 @@ export class Hub implements SessionHost {
   private carryAsked(from: AgentSession, to: AgentSession, itemIds: string[]): void {
     for (const id of itemIds) {
       const it = from.items.find((i) => i.id === id)
-      if (it?.kind === 'user') to.add({ ...it, id: uid('u'), ts: Date.now(), queued: false })
+      if (it?.kind === 'user') to.add({ ...it, id: uid('u'), copyOf: rootOf(it), ts: Date.now(), queued: false })
     }
   }
 
@@ -3058,61 +3056,226 @@ export class Hub implements SessionHost {
   }
 
   /**
-   * A message the person sent to the wrong chat. The work it set off here is stopped (the reply, and the parts that
-   * reply handed out), and the row is marked so nothing ever runs it here again. Work already done stays as it is.
-   * The words and files go back to the window, which puts them in the other chat's message box: nothing is sent.
+   * What a turn is there for: the person's messages behind it. Handed on with the work, so that taking one message away
+   * takes only what is there for it (moveMessage). What nobody's message is behind has an id of its own.
+   */
+  causeOf(session: AgentSession, p: Pending): string[] {
+    const chat = session.chat
+    const own = (id: string, cause: string[] | undefined): string[] => (cause?.length ? cause : [id])
+    if (p.auto) return own(p.auto.ref, (p.auto.of === 'goal' ? (chat.goal?.id === p.auto.ref ? chat.goal : undefined) : chat.loops?.find((l) => l.id === p.auto!.ref))?.cause)
+    if (p.kind === 'task' && p.taskId) return own(p.taskId, this.findTask(chat.id, p.taskId)?.cause)
+    const asked = new Set<string>()
+    const rest = new Set<string>()
+    for (const id of [...p.itemIds, ...(p.about || [])]) {
+      const row = session.items.find((i) => i.id === id)
+      if (row?.kind === 'user') asked.add(rootOf(row))
+      else if (row?.kind === 'peer') for (const c of own(row.taskId || row.id, row.taskId ? this.findTask(chat.id, row.taskId)?.cause : row.cause)) rest.add(c)
+    }
+    // Notes that ride along with a message of the person's, or with a teammate's question, are not what the turn is there for.
+    if (asked.size) return [...asked]
+    if (p.kind === 'ask' && p.itemIds.length) {
+      const row = session.items.find((i) => i.id === p.itemIds.at(-1))
+      if (row?.kind === 'peer') return own(row.id, row.cause)
+    }
+    return rest.size ? [...rest] : [uid('w')]
+  }
+
+  private causeNow(chatId: string, accountId: string): { cause?: string[] } {
+    const cause = this.sessions.get(`${chatId}:${accountId}`)?.cause
+    return cause?.length ? { cause } : {}
+  }
+
+  /** For the checks of a move: told each step as it is reached, so a process can be ended right there. */
+  moveStep?: (step: 'stopped' | 'saved' | 'withdrawn' | 'left' | 'sending' | 'sent') => void | Promise<void>
+
+  /**
+   * Stops what is in this chat for one message and nothing else: replies under way, parts handed out, notes about them
+   * that wait. Its goal and loops wait until the message has really gone. Work that is also there for something else,
+   * or that something else waits on, goes on.
+   */
+  private async callOff(chat: Chat, root: string): Promise<MoveScope> {
+    const sessions = this.sessionsOf(chat.id)
+    const gone = goneOf(sessions.flatMap((s) => s.items))
+    const tasks = this.tasksOf(chat.id)
+    const scope = moveScope(root, { agents: sessions.filter((s) => s.busy).map((s) => ({ id: s.account.id, cause: s.cause, taskId: s.currentTaskId })), tasks, goal: chat.goal, loops: chat.loops, gone })
+    const mine = (s: AgentSession, p: Pending): boolean => onlyFor(p.cause ?? this.causeOf(s, p), root, gone) && (!p.taskId || scope.tasks.includes(p.taskId))
+    this.auto.holdFor(chat, scope.goal, scope.loops)
+    this.auto.sparing.add(chat.id)
+    try {
+      // Their endings are no news: nobody waits for them any more.
+      for (const id of scope.tasks) this.takenBack.add(`${chat.id}:${id}`)
+      for (const t of tasks) {
+        if (!scope.tasks.includes(t.id) || (t.status !== 'queued' && t.status !== 'running')) continue
+        const s = this.sessions.get(`${chat.id}:${t.to}`)
+        if (t.status === 'running' && !t.holding && s?.currentTaskId === t.id) {
+          this.stoppedBy.set(`${chat.id}:${t.id}`, 'you')
+          continue
+        }
+        if (t.status === 'queued') s?.dequeueTask(t.id)
+        t.holding = false
+        this.setTask(t, 'cancelled', 'Called off: the message it was for was moved to another chat.')
+      }
+      for (const [id, r] of this.awaitingBrief) if (r.chatId === chat.id && scope.agents.includes(r.by)) this.awaitingBrief.delete(id)
+      if (scope.agents.includes(this.lead(chat)?.id || '')) this.dropFloor(chat.id)
+      for (const s of sessions) {
+        if (scope.agents.includes(s.account.id)) this.hands.release(s)
+        // Reports about it that wait to wake somebody are read with their next piece of work instead.
+        const waits = this.waiting.get(s.key)
+        if (waits?.length && waits.every((w) => onlyFor(this.causeOf(s, { kind: 'team', text: '', origin: { kind: 'human' }, itemIds: w.itemIds }), root, gone))) {
+          clearTimeout(this.waitTimers.get(s.key))
+          this.waitTimers.delete(s.key)
+        }
+      }
+      await Promise.all(sessions.map((s) => s.cut((p) => mine(s, p))))
+      this.studies.stoppedFor(chat.id, root)
+    } finally {
+      this.auto.sparing.delete(chat.id)
+    }
+    return scope
+  }
+
+  /**
+   * A message the person sent to the wrong chat. What it set off here is stopped, and it goes to the other chat as a
+   * draft: nothing is sent. The order is what keeps it safe. While work is being stopped the message stands here as it
+   * was. Then the draft is written to disk (src/main/moves.ts), and only then is the message withdrawn here, so whenever
+   * the app ends it exists in one of the two places, and the next start brings it to where it was going.
    */
   async moveMessage(chatId: string, accountId: string, itemId: string, to: string | null): Promise<MovedMessage> {
     const chat = this.need(chatId)
     const target = to ? this.need(to) : null
     if (target?.id === chat.id) throw new Error('That message is already in this chat.')
-    const account = this.accounts.get(accountId)
     const session = this.sessionsOf(chatId).find((s) => s.account.id === accountId)
     const find = (): Extract<Item, { kind: 'user' }> | undefined => session?.items.find((i): i is Extract<Item, { kind: 'user' }> => i.id === itemId && i.kind === 'user')
     const row = find()
-    if (!account || !session || !row || row.withdrawn) throw new Error('That message was already moved or taken back.')
-    const place = { chatId: target?.id ?? null, title: target?.title || 'a new chat', at: Date.now() }
-    let how: MovedMessage['how'] = 'over'
-    let tasks = 0
-    let ran = false
-    if (this.dequeue(chatId, accountId, itemId)) how = 'unread'
-    else if (row.steered) how = 'joined'
-    else {
-      // Marked before anything is stopped: a stop puts unread messages back in line, and this one must not be.
-      ran = !row.unsent
-      session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: '', ran } })
-      // A teammate that took over since, because this one ran out of allowance, has the message now.
-      const readers = [accountId, ...(chat.cover?.from === accountId && chat.cover.at >= row.ts ? [chat.cover.to] : [])]
-      const open = movedWork(this.tasksOf(chatId), readers, row.ts)
-      const busy = readers.filter((id) => (id === accountId ? stillOnIt(row, session.items, session.busy, this.tasksOf(chatId), id, chat) : this.sessions.get(`${chatId}:${id}`)?.busy))
-      // A goal or a loop the message itself set up ends with it.
-      const goal = goalOf(chat, row.ts)
-      const loops = loopsOf(chat, row.ts)
-      if (busy.length || open.length || goal || loops.length) how = 'stopped'
-      tasks = open.length
-      for (const id of busy) await this.stop(chatId, id)
-      for (const id of open) await this.cancelTask(chatId, id, false)
-      if (goal && chat.goal?.id === goal.id && chat.goal.status !== 'met') await this.setGoal(chatId, null)
-      for (const l of loops) this.removeLoop(chatId, l.id)
-    }
+    if (!this.accounts.get(accountId) || !session || !row || row.withdrawn) throw new Error('That message was already moved or taken back.')
+    const root = rootOf(row)
+    const waiting = !!(row.queued || row.unsent)
+    // It may have been sent a moment ago. From here on it is on disk in one of the two chats.
+    session.flush()
+    this.saveChats.flush()
+    const scope: MoveScope = waiting ? { agents: [], tasks: [], goal: null, loops: [], shared: false } : await this.callOff(chat, root)
+    const stopped = stopsAny(scope)
+    await this.moveStep?.('stopped')
+    // Stopping took a moment, and the other chat may have been deleted in it.
+    if (target && !this.chats.has(target.id)) throw new Error(`“${target.title}” has been deleted, so your message stays where it was.${stopped ? ' The work on it here was stopped.' : ''}`)
+    if (find()?.withdrawn) throw new Error('That message was already moved or taken back.')
+    const how: MovedMessage['how'] = waiting ? 'unread' : stopped ? 'stopped' : scope.shared ? 'joined' : 'over'
     const files = row.attachments || []
     const missing = files.filter((a) => !exists(a.path)).map((a) => a.name)
-    session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: movedNote(how, tasks, missing), ...(ran ? { ran } : {}) } })
-    if (ran) this.tracer.moved(chatId, accountId, row.ts)
-    // Taken out of the line it left the window's list; it comes back there as the note.
-    const noted = find()
-    if (how === 'unread' && noted) this.emit({ type: 'item', chatId, accountId, item: noted })
-    // Whoever read it is told with their next turn, so they do not go on with it from memory. It wakes nobody.
-    if (how !== 'unread')
-      this.hold(chat, account, { text: `<note>The person moved this message of theirs to another chat, because they had sent it here by mistake: "${row.text.replace(/\s+/g, ' ').trim().slice(0, 240)}" Do not work on it here. Leave what you already changed as it is unless they ask.</note>`, itemIds: [] }, false)
-    session.flush()
-    return {
-      how,
-      tasks,
-      text: row.text,
-      // Only where the file is and what it is called: an approval holds for the one message it was given with.
+    const rows = this.sessionsOf(chatId).flatMap((s) => s.items.flatMap((i) => (i.kind === 'user' && rootOf(i) === root && !i.withdrawn ? [{ agent: s.account.id, item: i.id }] : [])))
+    rows.sort((a, b) => Number(b.item === itemId) - Number(a.item === itemId))
+    const entry: MoveEntry = {
+      id: uid('m'), at: Date.now(), from: chatId, rows, to: target?.id ?? null, title: target?.title || 'a new chat', cwd: chat.cwd, text: row.text,
+      // Only where a file is and what it is called: an approval holds for the one message it was given with.
       files: plainFiles(files.filter((a) => exists(a.path))),
-      missing,
+      how, note: movedNote(how, scope.tasks.length, missing, stopped && scope.shared), ...(waiting ? {} : { ran: true }),
+      tasks: scope.tasks, ...(scope.goal ? { goal: scope.goal } : {}), ...(scope.loops.length ? { loops: scope.loops } : {}),
+    }
+    // What was stopped is on disk before the move is: a start after a crash must not pick it up again.
+    if (this.chats.has(chatId)) {
+      this.taskWrites.flush(path.join(this.dataDir, 'chats', chatId, 'tasks.json'))
+      for (const s of this.sessionsOf(chatId)) s.flush()
+      this.saveChats.flush()
+      this.saveRunning.flush()
+    }
+    this.moves.add(entry)
+    this.moveStep?.('saved')
+    this.leave(entry)
+    const { id, cwd, text } = entry
+    return { id, to: entry.to, cwd, text, files: entry.files, how, tasks: scope.tasks.length, missing }
+  }
+
+  /** Withdraws a message whose move is written down. Every step can be done again, so the next start can finish it. */
+  private leave(e: MoveEntry): void {
+    const chat = this.chats.get(e.from)
+    if (chat) {
+      this.openChat(chat.id)
+      const [first] = e.rows
+      if (e.how === 'unread' && first) this.dequeue(chat.id, first.agent, first.item)
+      for (const r of e.rows) {
+        const s = this.sessions.get(`${chat.id}:${r.agent}`)
+        const row = s?.items.find((i) => i.id === r.item)
+        if (!s || row?.kind !== 'user') continue
+        s.patch(r.item, { queued: false, unsent: false, awaitingReply: false, withdrawn: true, moved: { chatId: e.to, title: e.title, at: e.at, note: e.note, ...(e.ran ? { ran: true } : {}) } })
+        s.flush()
+        // Taken out of the line it left the window's list; it comes back there as the note.
+        const noted = s.items.find((i) => i.id === r.item)
+        if (e.how === 'unread' && noted) this.emit({ type: 'item', chatId: chat.id, accountId: r.agent, item: noted })
+      }
+      this.moveStep?.('withdrawn')
+      this.auto.dropFor(chat, e.goal, e.loops || [])
+      this.saveChats.flush()
+      const root = first && this.sessions.get(`${chat.id}:${first.agent}`)?.items.find((i) => i.id === first.item)
+      if (e.ran && first && root?.kind === 'user') this.tracer.moved(chat.id, first.agent, [rootOf(root)], [...e.tasks, ...(e.goal ? [e.goal] : []), ...(e.loops || [])])
+      // Whoever read it is told with their next turn, so they do not go on with it from memory. It wakes nobody.
+      if (e.how !== 'unread')
+        for (const r of e.rows) {
+          const account = this.accounts.get(r.agent)
+          if (account)
+            this.hold(chat, account, { text: `<note>The person moved this message of theirs to another chat, because they had sent it here by mistake: "${e.text.replace(/\s+/g, ' ').trim().slice(0, 240)}" Do not work on it here. Leave what you already changed as it is unless they ask.</note>`, itemIds: [] }, false)
+        }
+    }
+    this.moves.mark(e.id, { left: true })
+    this.moveStep?.('left')
+  }
+
+  /** At the start: moves the last run did not finish are finished, and a draft that was being sent is looked for where it went. */
+  private finishMoves(): void {
+    for (const e of [...this.moves.all()]) {
+      try {
+        if (e.to && !this.chats.has(e.to)) this.moves.mark(e.id, { to: null, title: 'a new chat' })
+        if (!e.left) this.leave({ ...e, ...(e.to && !this.chats.has(e.to) ? { to: null, title: 'a new chat' } : {}) })
+        if (e.sent) {
+          if (this.arrived(e.sent, e.id)) this.moves.drop([e.id], true)
+          else this.moves.mark(e.id, { sent: undefined })
+        }
+      } catch (err) {
+        console.error('[moves]', (err as Error).message)
+      }
+    }
+  }
+
+  private arrived(chatId: string, move: string): boolean {
+    if (!this.chats.has(chatId)) return false
+    this.openChat(chatId)
+    return this.sessionsOf(chatId).some((s) => s.items.some((i) => i.kind === 'user' && i.movedIn?.includes(move)))
+  }
+
+  /** Sends a message that was a moved draft. The draft counts until the message is saved in this chat, and not a moment longer. */
+  private arriving<T>(req: SendRequest, run: () => T): T {
+    const ids = (Array.isArray(req.moves) ? req.moves : []).filter((id) => this.moves.all().some((e) => e.id === id))
+    if (!ids.length) return run()
+    for (const id of ids) this.moves.mark(id, { sent: req.chatId })
+    this.moveStep?.('sending')
+    let out: T
+    try {
+      out = run()
+    } catch (e) {
+      for (const id of ids) this.moves.mark(id, { sent: undefined })
+      throw e
+    }
+    for (const s of this.sessionsOf(req.chatId)) s.flush()
+    // A command or a loop leaves no row of its own. Anything else that has not come to stand here yet is looked for at the next start.
+    const command = !!req.loop || req.text.trim().startsWith('/')
+    this.moveStep?.('sent')
+    this.moves.drop(ids.filter((id) => command || this.arrived(req.chatId, id)), true)
+    return out
+  }
+
+  /** A chat is gone: messages on their way to it become drafts for a new chat, and the note they left says so. */
+  private movesWithout(chatId: string): void {
+    for (const e of this.moves.all()) {
+      if (e.to !== chatId) continue
+      this.moves.mark(e.id, { to: null, title: 'a new chat' })
+      const chat = this.chats.get(e.from)
+      if (!chat) continue
+      this.openChat(chat.id)
+      for (const r of e.rows) {
+        const s = this.sessions.get(`${chat.id}:${r.agent}`)
+        const row = s?.items.find((i) => i.id === r.item)
+        if (s && row?.kind === 'user' && row.moved) s.patch(r.item, { moved: { ...row.moved, chatId: null, title: 'a new chat' } })
+        s?.flush()
+      }
     }
   }
 
@@ -3294,6 +3457,10 @@ ${task.brief}`.slice(0, 3000)
    * click) goes the usual way through send().
    */
   steer(req: SendRequest): 'steered' | 'sent' {
+    return this.arriving(req, () => this.steerNow(req))
+  }
+
+  private steerNow(req: SendRequest): 'steered' | 'sent' {
     if (this.localProgress(req)) return 'sent'
     if (req.geminiReview || req.scope) {
       this.send(req)
@@ -3335,7 +3502,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const files = attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : ''
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true }
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined, steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
@@ -3614,6 +3781,10 @@ ${task.brief}`.slice(0, 3000)
   }
 
   send(req: SendRequest): void {
+    this.arriving(req, () => this.sendOne(req))
+  }
+
+  private sendOne(req: SendRequest): void {
     if (!req.scope && this.localProgress(req)) return
     const chat = this.need(req.chatId)
     this.guard.userSpoke(chat.id)
@@ -3782,6 +3953,7 @@ ${task.brief}`.slice(0, 3000)
       direct: mode === 'direct' || quick || answer || scope?.solo || undefined,
       ...(scope ? { scope } : {}),
       attachments: attachments.length ? attachments.map(({ path, name, kind }) => ({ path, name, kind })) : undefined,
+      ...(req.moves?.length ? { movedIn: req.moves } : {}),
       queued: session.busy,
       control: control || undefined,
     }
@@ -3888,7 +4060,7 @@ ${task.brief}`.slice(0, 3000)
     if (channel && mode !== 'plan') body = channelNote(mode === 'quick' ? 'analyze' : channel, text) + body
     if (studying) body = studyNote({ topic: topicLine(studying), team: this.teamOf(chat).length > 1, spawn: this.spawnRoom(chat, account) > 0, lead: toLead }) + body
     // A goal set in Ultra or Go crazy keeps that way of working for every round (Goal.mode).
-    if (goalIn && toLead) body = this.auto.setGoal(chat, { ...goalIn, text: goalIn.text?.trim() || text + files, mode: mode === 'ultra' || mode === 'gocrazy' ? mode : undefined }).intro + body
+    if (goalIn && toLead) body = this.auto.setGoal(chat, { ...goalIn, text: goalIn.text?.trim() || text + files, mode: mode === 'ultra' || mode === 'gocrazy' ? mode : undefined }, false, [item.id]).intro + body
     // A goal that was waiting on the user has its answer now.
     else if (toLead) body = this.auto.userSpoke(chat) + body
     if (cut && toLead && !cut.told) {
@@ -5437,7 +5609,7 @@ ${task.brief}`.slice(0, 3000)
       if (from && to) pending.text = `<recovery>\n${this.movedNote({ from, to, memory: this.memoryOf(session.chat, a) }, 'even')}\n</recovery>\n\n${pending.text}`
     }
     // Written once the agent is where this turn really runs: an agent that just moved shows its new account.
-    this.tracer.turnStart({ chatId: session.chat.id, agent: session.account, depth: this.depthOf(session.chat, session.account), kind: pending.kind, taskId: pending.taskId, model: pending.run?.model, effort: pending.run?.effort })
+    this.tracer.turnStart({ chatId: session.chat.id, agent: session.account, depth: this.depthOf(session.chat, session.account), kind: pending.kind, taskId: pending.taskId, cause: pending.cause, model: pending.run?.model, effort: pending.run?.effort })
     if (!task) return
     if (task.handoff) {
       pending.handoffAttempt = ++task.handoff.attempt
@@ -6288,6 +6460,7 @@ ${task.brief}`.slice(0, 3000)
       id: `t${list.length + 1}`,
       chatId: chat.id,
       ...(handoff ? { handoff } : {}),
+      ...this.causeNow(chat.id, from.id),
       parentTaskId: this.session(chat, from).currentTaskId,
       title: truncate(args.title.trim() || brief.split('\n')[0], 90),
       brief,
@@ -7023,11 +7196,14 @@ ${task.brief}`.slice(0, 3000)
       const n = moved.reduce((k, w) => k + Math.max(1, w.itemIds.length), 0)
       const was = auto && prev ? this.sessions.get(`${id}:${prev.id}`) : undefined
       if (was) for (const w of moved) if (w.user) this.carryAsked(was, s, w.itemIds)
+      const old = prev ? this.sessions.get(`${id}:${prev.id}`) : undefined
+      const movedFor = old ? this.causeOf(old, { kind: user ? 'user' : 'team', text: '', origin: { kind: 'human' }, itemIds: moved.flatMap((w) => w.itemIds) }) : undefined
       if (!auto) s.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `Passed on what was waiting for ${prev?.name || 'the old lead'}: ${n} ${n === 1 ? 'message or report' : 'messages and reports'}.` })
       s.enqueue({
         kind: user ? 'user' : 'team',
         text: `${this.catchUp(chat, next)}${moved.map((w) => w.text).join('\n\n')}`,
         origin: user ? { kind: 'human' } : { kind: 'peer', name: prev?.name || 'the team' },
+        cause: movedFor,
         itemIds: [],
       })
     } else if (retry && prev) {
@@ -7097,7 +7273,7 @@ ${task.brief}`.slice(0, 3000)
 
     this.session(chat, from).add({ id: uid('o'), kind: 'outgoing', ts: now, to: to.id, text })
     const target = this.session(chat, to)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'message', text, queued: target.busy }
+    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'message', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
     const dry = this.accounts.limitedUntil(to.id)
     if (dry) {
       item.queued = true
@@ -7149,7 +7325,7 @@ ${task.brief}`.slice(0, 3000)
     const card: Item = { id: uid('k'), kind: 'ask', ts: now, to: to.id, text, status: 'waiting' }
     asker.add(card)
     asker.note(`Waiting for ${to.name}'s answer`)
-    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'question', text, queued: target.busy }
+    const item: Item = { id: uid('g'), kind: 'peer', ts: now, from: from.id, tag: 'question', ...this.causeNow(chat.id, from.id), text, queued: target.busy }
     target.add(item)
     this.asking.set(me, them)
     // A quick question does not need the teammate's heaviest model. A careful one does.
@@ -7478,7 +7654,7 @@ ${task.brief}`.slice(0, 3000)
           run: async (a) => {
             const text = String(a.goal || '').trim()
             if (!text) return 'Say what the goal is.'
-            const { goal } = this.auto.setGoal(chat, { text, doneWhen: a.done_when ? String(a.done_when) : undefined, maxRounds: typeof a.max_rounds === 'number' ? a.max_rounds : undefined, minutes: typeof a.minutes === 'number' ? a.minutes : undefined, mode: this.ultraRun.get(chat.id) }, true)
+            const { goal } = this.auto.setGoal(chat, { text, doneWhen: a.done_when ? String(a.done_when) : undefined, maxRounds: typeof a.max_rounds === 'number' ? a.max_rounds : undefined, minutes: typeof a.minutes === 'number' ? a.minutes : undefined, mode: this.ultraRun.get(chat.id) }, true, this.causeNow(chat.id, me.id).cause)
             return `The goal is set (up to ${goal.maxRounds} rounds). Tell the user in a line, then work on it now and keep going until it is done. End each reply with what is done, the evidence, and what is left of the goal (say 'nothing' when it is done); call goal_report with "met" and the evidence when it is, or with "blocked" if only the user can unblock it.`
           },
         },
@@ -7496,7 +7672,7 @@ ${task.brief}`.slice(0, 3000)
             const prompt = String(a.prompt || '').trim()
             if (!prompt) return 'Say what the loop should do each time.'
             try {
-              const loop = this.auto.addLoop(chat, { prompt, every: typeof a.every_minutes === 'number' && a.every_minutes > 0 ? a.every_minutes * 60_000 : null, until: a.until ? String(a.until) : undefined, maxRuns: typeof a.max_runs === 'number' ? a.max_runs : null, to: me.id }, false, true)
+              const loop = this.auto.addLoop(chat, { prompt, every: typeof a.every_minutes === 'number' && a.every_minutes > 0 ? a.every_minutes * 60_000 : null, until: a.until ? String(a.until) : undefined, maxRuns: typeof a.max_runs === 'number' ? a.max_runs : null, to: me.id }, false, true, this.causeNow(chat.id, me.id).cause)
               return `Loop ${loop.id} is going (${everyLabel(loop.every)}); its next run is in ${span((loop.nextAt || Date.now()) - Date.now())}. Tell the user in a line what will happen and how to stop it (the loop bar above the message box, or /loop stop).`
             } catch (e) {
               return (e as Error).message

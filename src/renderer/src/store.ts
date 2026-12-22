@@ -36,6 +36,8 @@ import type { LiveStudy, LiveSummary } from '@shared/live-study'
 import type { GeminiReview } from '@shared/gemini-review'
 import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
+import { drafts, newSlot } from './components/chat/drafts'
+import { settleMoves } from './components/chat/moves'
 import { appendStream, takeStream } from './lib/streams'
 
 /**
@@ -200,6 +202,8 @@ export interface SendOptions {
   liveGemini?: true
   /** Told the id of the chat this message started, as soon as it exists (before the message itself is sent). */
   onCreated?: (chatId: string) => void
+  /** Messages moved here from other chats whose draft this was (SendRequest.moves). */
+  moves?: string[]
   /** The person picked media for Gemini review on this message. Sent once with it; never steers the reply under way. */
   geminiReview?: GeminiReview
   scope?: SendRequest['scope']
@@ -351,6 +355,8 @@ export const useStore = create<State>((set, get) => {
           localStorage.removeItem(compareKey(ev.chatId))
           for (const path of reviewPaths(ev.chatId, Object.keys(localStorage))) localStorage.removeItem(reviewKey(ev.chatId, path))
         } catch { /* Local storage may be unavailable. */ }
+        // A message that was moved there and never sent is not lost with the chat.
+        drafts.chatGone(ev.chatId, (cwd) => newSlot(cwd, s.env.platform === 'win32'))
         return {
           chats: s.chats.filter((c) => c.id !== ev.chatId),
           chatId: s.chatId === ev.chatId ? null : s.chatId,
@@ -600,6 +606,7 @@ export const useStore = create<State>((set, get) => {
       api.onEvent(receive)
       startFrames()
       const b = await api.bootstrap()
+      await settleMoves(b.env.platform === 'win32')
       const mq = window.matchMedia('(prefers-color-scheme: dark)')
       mq.addEventListener('change', (e) => set({ dark: e.matches }))
       set({
@@ -792,6 +799,7 @@ export const useStore = create<State>((set, get) => {
           set((st) => ({ focus: { ...st.focus, [chatId as string]: to } }))
         }
         const req: SendRequest = { chatId, to: target, text, attachments }
+        if (opts?.moves?.length) req.moves = opts.moves
         if (opts?.mode && opts.mode !== 'chat') req.mode = opts.mode
         if (opts?.goal) req.goal = opts.goal
         else if (opts?.loop) req.loop = opts.loop

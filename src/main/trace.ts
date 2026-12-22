@@ -90,6 +90,8 @@ export interface TurnStart {
   depth: number
   kind: Extract<TraceRecord, { t: 'turn-start' }>['kind']
   taskId?: string
+  /** The person's messages this turn runs for. */
+  cause?: string[]
   model?: string | null
   effort?: string | null
 }
@@ -258,10 +260,10 @@ export class Tracer {
     }
   }
 
-  /** A message moved to another chat, with when it was sent here. */
-  moved(chatId: string, agent: string, from: number): void {
+  /** A message moved to another chat, with the parts that were handed out for it. */
+  moved(chatId: string, agent: string, of: string[], parts: string[]): void {
     try {
-      this.write(chatId, { t: 'moved', ts: Date.now(), agent, from })
+      this.write(chatId, { t: 'moved', ts: Date.now(), agent, of, parts })
     } catch {
       this.failures++
     }
@@ -357,6 +359,7 @@ export class Tracer {
         depth: t.depth,
         kind: t.kind,
         task: t.taskId,
+        cause: t.cause?.length ? t.cause : undefined,
         model: t.model || a.model || undefined,
         effort: t.effort || a.effort || undefined,
         permission: chat.permission,
@@ -403,7 +406,7 @@ export class Tracer {
         return
       }
       case 'auto':
-        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max })
+        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, ref: it.ref, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max })
         return
       case 'image':
         this.write(chatId, { t: 'made', ts: it.ts, agent, path: it.path, media: it.media })
@@ -486,7 +489,7 @@ export class Tracer {
     const parent = this.host.tasks(t.chatId).find((x) => x.to === t.from && x.id !== t.id && (x.status === 'running' || x.status === 'queued'))?.id
     // A finished task keeps what its owner reported: a reviewer's findings are evidence of their own.
     const result = (t.status === 'done' || t.status === 'failed') && t.result ? clip(redact(t.result), 1600) : undefined
-    this.write(t.chatId, { t: 'task', ts: Date.now(), id: t.id, from: t.from, to: t.to, title: clip(t.title, 200), status: t.status, waitingOn: t.waitingOn?.length ? t.waitingOn : undefined, model: t.ranOn || t.model, effort: t.effort, retried: t.retried || undefined, parent, result })
+    this.write(t.chatId, { t: 'task', ts: Date.now(), id: t.id, from: t.from, to: t.to, title: clip(t.title, 200), status: t.status, waitingOn: t.waitingOn?.length ? t.waitingOn : undefined, model: t.ranOn || t.model, effort: t.effort, retried: t.retried || undefined, parent, result, stopped: (t.status === 'failed' && t.stopped) || undefined })
   }
 
   // ----- reading it back -----

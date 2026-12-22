@@ -92,7 +92,7 @@ export function AwayOffer() {
         <Sky from={offer.from} to={offer.to} />
         <div className="px-4 pt-3.5 pb-4">
           <div className="flex items-start justify-between gap-3">
-            <p className="tabular pt-0.5 text-[12.5px] text-white/80">{offer.kind === 'gone' ? `You were away ${gone}` : `${gone} since you were last here`}</p>
+            <p className="pt-0.5 text-[12.5px] text-white/80">{offer.kind === 'gone' ? `You were away ${gone}` : `${gone} since you were last here`}</p>
             <button type="button" aria-label="Dismiss. It stays in Mission control" title="Dismiss. It stays in Mission control" onClick={dismissAway} className="-mt-1 -mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-[8px] text-white/75 outline-none hover:bg-white/10 hover:text-white focus-visible:shadow-[0_0_0_2px_#fff]">
               <X className="size-4" />
             </button>

@@ -826,6 +826,12 @@ function registerIpc(): void {
     runWatch: (id: string) => hub.watches.runNow(String(id)),
     inbox: () => hub.watches.inbox(),
     moveMessage: (chatId, accountId, itemId, to) => hub.moveMessage(chatId, accountId, itemId, to),
+    openMoves: () => hub.moves.open(),
+    settleMoves: (ids: string[], how: 'placed' | 'kept' | 'gone') => {
+      hub.moves.settle(Array.isArray(ids) ? ids.map(String) : [], how === 'placed' || how === 'kept' ? how : 'gone')
+      // The window's own storage is written out some seconds later by itself. Asked for now, there is less to put right after a crash.
+      if (how === 'placed') void session.defaultSession.flushStorageData()
+    },
     awayOffer: () => hub.away.current(),
     awayDigest: (scope) => hub.away.digest(scope === 'day' ? 'day' : 'last'),
     awayAnswered: (id) => hub.away.answered(String(id)),

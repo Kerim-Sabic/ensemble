@@ -8,8 +8,8 @@ import type { TurnUsage } from './usage'
 
 /** One line of a chat's trace file. `ts` is when it happened; `agent` is who did it. */
 export type TraceRecord =
-  /** The person moved a message to another chat: what this agent did on it from `from` until now was meant for elsewhere (hub.moveMessage). */
-  | { t: 'moved'; ts: number; agent: string; from: number }
+  /** The person moved a message to another chat (hub.moveMessage): the turns that ran for it (`cause`) and these parts were meant for elsewhere. */
+  | { t: 'moved'; ts: number; agent: string; of: string[]; /** Tasks, and the goal and loops it had set up. */ parts: string[] }
   | {
       t: 'turn-start'
       ts: number
@@ -22,6 +22,8 @@ export type TraceRecord =
       /** What set the turn off: the person, a task, a teammate's note or question, a goal round or loop run. */
       kind: 'user' | 'task' | 'team' | 'ask' | 'auto'
       task?: string
+      /** The person's messages it ran for: their row ids. */
+      cause?: string[]
       /** The exact model the turn was asked to run on, when one was chosen for it. */
       model?: string
       effort?: string
@@ -90,8 +92,10 @@ export type TraceRecord =
       parent?: string
       /** What its owner reported, for a task that finished, clipped and with secrets taken out. */
       result?: string
+      /** A failed one the app itself stopped: past its limit, or going round in circles. */
+      stopped?: 'limit' | 'loop'
     }
-  | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop'; event: string; title: string; text?: string; round?: number; max?: number }
+  | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop'; /** Which goal or loop. */ ref?: string; event: string; title: string; text?: string; round?: number; max?: number }
   | { t: 'made'; ts: number; agent: string; path: string; media?: string }
   | { t: 'ask'; ts: number; agent: string; what: 'permission' | 'question'; title: string; answer?: string }
   | {
