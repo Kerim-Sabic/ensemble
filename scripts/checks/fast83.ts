@@ -489,6 +489,12 @@ async function checkStartup(c: Ctx): Promise<void> {
     const inside = path.join(parent, 'packages', 'app')
     fs.mkdirSync(inside, { recursive: true })
     c.check('A file in a parent below the home folder counts', !starts(inside))
+    const rules = '{"permissions":{"allow":["Bash(npm test)"]}}'
+    c.check('Settings holding only permission rules start nothing by themselves: early', starts(folder('rules', '.claude/settings.json', rules)) && starts(folder('rules-local', '.claude/settings.local.json', '\uFEFF' + rules)))
+    c.check('Rules beside anything else count', !starts(folder('rules-env', '.claude/settings.json', '{"permissions":{},"env":{"A":"1"}}')))
+    c.check('A settings file that cannot be understood counts', !starts(folder('broken', '.claude/settings.json', '{"permissions":')))
+    c.check('A plain skill is not a plugin', starts(folder('skill', '.claude/skills/notes/SKILL.md', 'Take notes.')))
+    c.check('A plugin among the skills: typing starts nothing', !starts(folder('plugin', '.claude/skills/tools/.claude-plugin/plugin.json', '{"name":"tools"}')))
 
     const mine = folder('mine', '.claude/settings.json')
     const chat = chatAt(mine)

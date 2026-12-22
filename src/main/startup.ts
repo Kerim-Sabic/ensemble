@@ -35,14 +35,43 @@ function folders(cwd: string, stop?: string): string[] {
   return out
 }
 
-function entry(file: string): string | null {
+const absent = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')
+
+/** A settings file holding nothing but permission rules runs nothing as a program starts. */
+function onlyRules(data: Buffer): boolean {
+  try {
+    const held: unknown = JSON.parse(data.toString('utf8').replace(/^\uFEFF/, ''))
+    return !!held && typeof held === 'object' && !Array.isArray(held) && Object.keys(held).every((key) => key === 'permissions')
+  } catch {
+    return false
+  }
+}
+
+/** `skipRules`: leave out a settings file that only holds permission rules. */
+function entry(file: string, skipRules = false): string | null {
   try {
     const data = fs.readFileSync(file)
+    if (skipRules && onlyRules(data)) return null
     return `${file}\n${data.length}\n${createHash('sha1').update(data).digest('hex')}`
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    return code === 'ENOENT' || code === 'ENOTDIR' ? null : `${file}\n${UNREADABLE}`
+    return absent(error) ? null : `${file}\n${UNREADABLE}`
   }
+}
+
+/** A plugin kept among a folder's skills brings its own hooks and MCP servers once the folder is trusted. */
+function plugins(dir: string): (string | null)[] {
+  const skills = path.join(dir, '.claude', 'skills')
+  let names: string[]
+  try {
+    names = fs.readdirSync(skills).sort()
+  } catch (error) {
+    return absent(error) ? [] : [`${skills}\n${UNREADABLE}`]
+  }
+  return names.flatMap((name) => {
+    const at = (file: string): string | null => entry(path.join(skills, name, file))
+    const manifest = at('.claude-plugin/plugin.json')
+    return manifest ? [manifest, at('hooks/hooks.json'), at('.mcp.json')] : []
+  })
 }
 
 const mark = (entries: (string | null)[]): string => {
@@ -55,8 +84,11 @@ const mark = (entries: (string | null)[]): string => {
 /** '' for a plain folder; otherwise a mark of each file there, or above it below the home folder, that can run something at start. */
 export function startupMark(cwd: string, home = os.homedir()): string {
   const stop = path.resolve(home)
-  // In the home folder itself, .claude/settings*.json are the person's own settings, not a folder's.
-  return mark(folders(cwd, stop).flatMap((dir) => RUNS.filter((name) => !same(dir, stop) || name === '.mcp.json').map((name) => entry(path.join(dir, name)))))
+  return mark(folders(cwd, stop).flatMap((dir) => {
+    // In the home folder itself, .claude/ is the person's own, not a folder's.
+    if (same(dir, stop)) return [entry(path.join(dir, '.mcp.json'))]
+    return [...RUNS.map((name) => entry(path.join(dir, name), name !== '.mcp.json')), ...plugins(dir)]
+  }))
 }
 
 /** Changes whenever anything a program read as it started does: the folders' files, and the sign-in folder's own. */
