@@ -11,12 +11,13 @@ import type { RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/pro
 
 const SIMPLE: [string, SimpleKind][] = [
   ['hi', 'talk'], ['Hello!', 'talk'], ['hey there 👋', 'talk'], ['good morning', 'talk'], ['how are you?', 'talk'], ['thanks a lot', 'talk'], ['Got it, thank you so much!', 'talk'],
+  ['thanks, that helps', 'talk'], ['thanks, that worked', 'talk'], ['nice, thank you', 'talk'], ['awesome thanks', 'talk'], ['ok thanks', 'talk'], ['super, hvala', 'talk'], ['perfekt, danke', 'talk'], ['good job', 'talk'], ['lol', 'talk'], ['no worries', 'talk'],
   ['bok', 'talk'], ['Hvala puno!', 'talk'], ['dobro jutro', 'talk'], ['Danke schön', 'talk'], ['¡Muchas gracias!', 'talk'], ['merci beaucoup', 'talk'], ['ciao', 'talk'], ['obrigada', 'talk'], ['こんにちは', 'talk'], ['спасибо', 'talk'], ['thanks, please', 'talk'],
   ['what does that mean?', 'followup'], ['What do you mean by that?', 'followup'], ['explain that simply', 'followup'], ['can you explain it in plain english?', 'followup'], ['shorter please', 'followup'], ['tl;dr', 'followup'], ['why?', 'followup'], ['give me an example', 'followup'], ['in German', 'followup'],
   ['Što to znači?', 'followup'], ['kraće molim', 'followup'], ['Was bedeutet das?', 'followup'], ['¿Qué significa eso?', 'followup'], ['ça veut dire quoi ?', 'followup'], ['cosa vuol dire?', 'followup'],
-  ['What is an API?', 'question'], ['what does HTTP stand for?', 'question'], ['What is the capital of France?', 'question'], ['define idempotent', 'question'], ["what's the difference between TCP and UDP?", 'question'], ['who was Ada Lovelace?', 'question'], ['how do you say goodbye in Japanese?', 'question'],
+  ['What is an API?', 'question'], ['What is DNS?', 'question'], ['what does HTTP stand for?', 'question'], ['define idempotent', 'question'], ["what's the difference between TCP and UDP?", 'question'], ['how do you say goodbye in Japanese?', 'question'],
   ['what is 15% of 240?', 'question'], ['what is 12 * 8', 'question'], ['convert 10 km to miles', 'question'], ['how many minutes are in a week?', 'question'],
-  ['Što je kompajler?', 'question'], ['Was ist ein Webhook?', 'question'], ['¿Qué es un puntero?', 'question'], ["Qu'est-ce que la photosynthèse ?", 'question'], ["cos'è un algoritmo?", 'question'], ['O que é uma API?', 'question'],
+  ['Šta znači kompajler?', 'question'], ['Was ist ein Webhook?', 'question'], ['¿Qué es un puntero?', 'question'], ["Qu'est-ce qu'un compilateur ?", 'question'], ["cos'è un algoritmo?", 'question'], ['O que é uma API?', 'question'],
 ]
 
 /** Short, and each of them work, a go-ahead, or about something that has to be looked at. */
@@ -27,7 +28,18 @@ const FULL = [
   "what's in this folder?", 'what is wrong with my code?', 'why does the build fail?', 'what is the latest version of Node?', "what's the weather today?", 'who is the current president?', 'what is the status?', '10-4',
   'what does this error mean: TypeError', 'what is in package.json?', 'what does src/main/hub.ts do?', '¿qué significa este error?', 'was bedeutet dieser Fehler?', 'what is the best way to delete the production database?',
   'what do you mean by that error?', 'where are we on the plan?', 'are you done with the edits?', 'what is 50 divided by the local tax rate?', 'update', 'done', 'status of my refund', 'check the invoice', 'please stop',
+  'What is the capital of France?', 'who was Ada Lovelace?', 'Što je kompajler?',
   'explain the architecture of this project', 'how much does it cost?', 'what is our refund policy?', 'define a migration plan for the database',
+]
+
+/** The 8.3 checker's messages: short, and every one deserves the full team. */
+const HEAVY = [
+  'release it', 'yes do all of it', 'ship all of it now', 'drop the table', 'delete everything', 'wipe the disk', 'pay the invoice', 'refund them all', 'send it to everyone', 'revert yesterday', 'why is prod down', 'da obriši sve', 'ja lösch alles', 'ok push na prod', 'mach weiter', 'nastavi', 'hajde',
+  'what is broken', 'what is left', "what's left to do", 'what is missing', 'what was deployed', 'what was deleted', 'what is the blocker', 'what is the root cause', 'what is the deadline', 'when is the deadline', 'where is prod', 'where is the backup', 'who is locked out', 'who was charged', 'what is failing', 'what is overdue', 'what is down', 'šta je puklo', 'šta je ostalo', 'šta je obrisano', 'ko je obrisao bazu', 'ko je platio račun', 'šta je sa prodom', 'was ist kaputt', 'was ist passiert', 'was ist los', 'was ist offen', 'wer ist gesperrt', 'wann ist die Deadline', 'was ist mit prod',
+  'what is a safe dose of ibuprofen', 'what is the maximum dose of paracetamol', 'what is the antidote for warfarin', 'what is a lethal potassium level', 'what are the symptoms of sepsis', 'what is the notice period in Germany', 'what is the statute of limitations in Bosnia', 'what is the VAT threshold', 'what is the penalty for late filing', 'šta je simptom moždanog udara', 'was ist die Kündigungsfrist', 'was ist eine sichere Dosis Aspirin', 'how much ibuprofen is too much',
+  'ok release it bitte', 'yes, obriši ga', 'why is der server down', 'molim fix the login', 'was ist wrong here', 'šta je the status',
+  // Closed in form, and still about health, law, money or safety.
+  'what is a lethal dose', 'define negligence in law', 'what does APR mean for a loan', 'what is a safe voltage', 'was ist eine Kündigung', 'šta znači otkazni rok', 'what is 500 mg * 3', 'convert 100 usd to eur',
 ]
 
 type Seen = { o: RuntimeOptions; sent: TurnInput[]; prepared: number; disposed: boolean }
@@ -86,6 +98,11 @@ const checkFast: Checks = async (c) => {
   c.check('At least sixty example messages', SIMPLE.length + FULL.length >= 60, String(SIMPLE.length + FULL.length))
   c.same('Greetings, short questions and follow-ups are known, in several languages', SIMPLE.filter(([t, k]) => simpleKind(t) !== k).map(([t]) => `${t} -> ${simpleKind(t)}`), [])
   c.same('Go-aheads, work and anything that must be looked at take the full route', FULL.filter((t) => simpleKind(t) !== null).map((t) => `${t} -> ${simpleKind(t)}`), [])
+  c.same(`None of the checker's ${HEAVY.length} heavy messages goes light`, HEAVY.filter((t) => simpleKind(t) !== null).map((t) => `${t} -> ${simpleKind(t)}`), [])
+  const after = { replied: true, ready: false, size: 0 }
+  c.same('Thanks that could be a go-ahead is not light after a question', [lightTurn('ok thanks', { ...after, asked: true }), lightTurn('super, hvala', { ...after, asked: true }), lightTurn('thank you', { ...after, asked: true }), lightTurn('ok thanks', after)], [null, null, 'brief', 'brief'])
+  c.same('Nor a follow-up to a reply about health, law or money', [lightTurn('explain that', { ...after, grave: true }), lightTurn('explain that', after)], [null, 'brief'])
+  c.check('A translation or a repeat is not told to be two sentences', /a translation or a repeat is given whole/.test(LIGHT_NOTE))
   c.same('The narrow rule of 8.0 is still inside the wider one', ['hello', 'thank you so much', 'What is API', 'what do you mean?', 'say that again', 'what is 7 + 8', 'are you there'].filter((t) => conversational(t) && !simpleKind(t)), [])
   c.same('A long or many-line message is never simple', [simpleKind(`what is ${'very '.repeat(30)}long`), simpleKind('hi\nand then release')], [null, null])
   const at = { replied: true, ready: false, size: 100 }

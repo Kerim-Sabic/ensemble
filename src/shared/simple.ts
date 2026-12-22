@@ -7,15 +7,21 @@
 
 export type SimpleKind = 'talk' | 'question' | 'followup'
 
+/** A word of praise ahead of thanks: "nice, thank you", "super, hvala". */
+const PRAISE = '(?:nice|awesome|great|ok(?:ay)?|cool|super|perfect|perfekt|brilliant|amazing|klasse|toll|odlično)'
+/** Thanks that could also be a go-ahead when the last reply asked something. */
+const COULD_APPROVE = /(?<![\p{L}])(?:ok|okay|super|perfect|perfekt|nice|great|good|awesome|cool|klasse|toll|odlično|brilliant|amazing|works|helps|worries)(?![\p{L}])/u
+
 /** Thanks, greetings and goodbyes. "ok", "great", "yes" are not here: each can be a go-ahead. */
 const TALK = new RegExp('^(?:' + [
   // English
   '(?:hi|hey|hello|hiya|yo)(?: there| all| team| claude)?', 'good (?:morning|afternoon|evening|night)', 'morning', 'how are you(?: doing)?(?: today)?', 'are (?:you|u) there', '(?:you|u) there',
-  '(?:got it,? )?(?:thank you|thanks|thank u|thx|tnx|ty)(?: so much| a lot| very much| again| claude| team| all)?', 'many thanks', 'cheers', 'bye', 'goodbye', 'see (?:you|ya)(?: later| tomorrow)?',
+  `(?:got it,? |${PRAISE},? )?(?:thank you|thanks|thank u|thx|tnx|ty)(?: so much| a lot| very much| again| claude| team| all)?(?:,? (?:that|it) (?:helps|helped|worked))?`, 'many thanks', 'cheers', 'bye', 'goodbye', 'see (?:you|ya)(?: later| tomorrow)?',
+  '(?:good|great|nice) (?:job|work)', 'well done', 'no worries', 'lol', '(?:ha){2,4}',
   // Croatian, Bosnian, Serbian
-  'bok', 'ćao', 'cao', 'zdravo', 'pozdrav', 'dobro jutro', 'dobar dan', 'dobra večer', 'dobro veče', 'laku noć', 'kako si', '(?:hvala|fala)(?: ti| vam)?(?: puno| lijepa| najljepša)?',
+  'bok', 'ćao', 'cao', 'zdravo', 'pozdrav', 'dobro jutro', 'dobar dan', 'dobra večer', 'dobro veče', 'laku noć', 'kako si', `(?:${PRAISE},? )?(?:hvala|fala)(?: ti| vam)?(?: puno| lijepa| najljepša)?`,
   // German, Spanish, French, Italian, Portuguese
-  'hallo', 'servus', 'guten (?:morgen|tag|abend)', 'gute nacht', 'danke(?: schön| sehr| dir)?', 'vielen dank', 'tschüss', "wie geht(?:'s| es dir)",
+  'hallo', 'servus', 'guten (?:morgen|tag|abend)', 'gute nacht', `(?:${PRAISE},? )?danke(?: schön| sehr| dir)?`, 'vielen dank', 'tschüss', "wie geht(?:'s| es dir)",
   'hola', 'buenos días', 'buenas (?:tardes|noches)', '(?:muchas )?gracias', 'adiós', 'qué tal',
   'bonjour', 'salut', 'bonsoir', 'merci(?: beaucoup)?', 'au revoir',
   'ciao', 'buongiorno', 'buonasera', 'grazie(?: mille)?', 'arrivederci',
@@ -63,27 +69,52 @@ const TIED = new RegExp('(?<![\\p{L}\\p{N}])(?:' + [
   'make', 'fix', 'add', 'write', 'create', 'run', 'check', 'release', 'delete', 'remove', 'send', 'post', 'publish', 'install', 'refactor', 'review', 'search', 'find', 'look', 'open', 'read', 'download', 'upload', 'push', 'merge', 'book', 'buy', 'pay', 'cancel', 'implement', 'design', 'generate', 'please', 'and then', 'then',
 ].join('|') + ')(?![\\p{L}\\p{N}])', 'u')
 
-/** General questions. Each captured term must be short and free of the words above. */
+/**
+ * Questions with a closed form: what is a or an X, what does X mean, define, the difference between
+ * two things, how do you say. "What is broken", "what was deleted" and "ko je obrisao bazu" have none:
+ * a question that could be about the work takes the full route. Each captured term must be short and
+ * free of the words above.
+ */
 const QUESTIONS: RegExp[] = [
-  /^what(?:'s| is| are| was| were) (?:an? |the )?(.+?)(?: mean| stand for)?$/u,
+  /^what(?:'s| is) an? (.+)$/u,
   /^what does (.+?) (?:mean|stand for)$/u,
-  /^define (.+)$/u,
+  /^define (?:an? )?(?!the )(.+)$/u,
   /^what(?:'s| is) the difference between (.+?) and (.+)$/u,
-  /^who (?:is|was|are|were) (.+)$/u,
-  /^(?:when|where) (?:is|was|did) (.+)$/u,
-  /^how do you (?:say|spell) (.+?)(?: in \p{L}+)?$/u,
-  /^how (?:many|much) (.+?) (?:are |is )?(?:in|there in) (.+)$/u,
-  /^(?:što|šta|sto|sta) (?:je|su|znači) (.+)$/u,
+  /^how (?:do (?:you|i)|would you) (?:say|spell) (.+?)(?: in \p{L}+)?$/u,
+  /^how many (seconds|minutes|hours|days|weeks|months|bytes|meters|metres|feet|inches|grams|ounces) (?:are (?:there )?)?in (?:an? |one )?((?:leap )?(?:minute|hour|day|week|month|year|decade|century|kilobyte|megabyte|gigabyte|meter|metre|kilometer|mile|foot|yard|kilogram|pound))$/u,
+  /^(?:što|šta|sto|sta) (?:znači|znaci) (.+)$/u,
   /^koja je razlika između (.+?) i (.+)$/u,
-  /^ko(?:ji)? je (.+)$/u,
-  /^was (?:ist|sind|bedeutet|heißt|heisst) (?:ein(?:e)? |der |die |das )?(.+)$/u,
+  /^kako se (?:kaže|kaze) (.+?)(?: na \p{L}+)?$/u,
+  /^was ist eine? (.+)$/u,
+  /^was (?:bedeutet|heißt|heisst) (?:ein(?:e)? |der |die |das )?(.+)$/u,
   /^was ist der unterschied zwischen (.+?) und (.+)$/u,
-  /^wer (?:ist|war) (.+)$/u,
-  /^¿?(?:qué|que) (?:es|significa) (?:un[a]? |el |la )?(.+)$/u,
-  /^(?:qu'est-ce qu(?:'|e )|c'est quoi |que signifie )(?:une? |le |la |l')?(.+)$/u,
-  /^(?:che )?(?:cos'è|cosa è|cosa significa) (?:una? |il |la )?(.+)$/u,
-  /^o que (?:é|significa) (?:uma? |o |a )?(.+)$/u,
+  /^wie sagt man (.+?)(?: auf \p{L}+)?$/u,
+  /^(?:qué|que) es un[a]? (.+)$/u,
+  /^(?:qué|que) significa (?:un[a]? |el |la )?(.+)$/u,
+  /^(?:qu'est-ce qu'une? |c'est quoi une? )(.+)$/u,
+  /^que signifie (?:une? |le |la |l')?(.+)$/u,
+  /^(?:che )?(?:cos'è|cosa è) (?:un[a]? |un')(.+)$/u,
+  /^(?:che )?cosa significa (?:una? |il |la )?(.+)$/u,
+  /^o que é uma? (.+)$/u,
+  /^o que significa (?:uma? |o |a )?(.+)$/u,
 ]
+/** "What is DNS": an abbreviation needs no article. Read from the words as typed, in capitals. */
+const ACRONYM = /^[Ww](?:hat(?:'s| is)|HAT IS) (?!(?:UP|DOWN|LEFT|DUE|NEW|ON|OFF|OUT|OPEN|DONE|PROD)\b)([A-Z]{2,6})\s*\??$/
+
+/**
+ * Health, law, money and safety, in the languages the closed forms cover. A question holding one is never
+ * light: a wrong quick answer there costs more than a slow right one.
+ */
+const GRAVE = new RegExp('(?<![\\p{L}])(?:' + [
+  // Health
+  'dos(?:e|es|age|ing|is)(?![\\p{L}])', 'doz[aeiu]', 'medic', 'medik', 'drugs?(?![\\p{L}])', 'symptom', 'simptom', 'diagnos', 'dijagnoz', 'disease', 'illness', 'treatment', 'therap', 'terap', 'antidot', 'overdos', 'lethal', 'letal', 'toxic', 'poison', 'pregnan', 'trudno', 'schwanger', 'ibuprofen', 'paracetamol', 'aspirin', 'warfarin', 'insulin', 'vaccin', 'vakcin', 'cjepiv', 'impf', 'potassium', 'kalium', 'blood', 'krv', 'blut', 'pain', 'fever', 'cancer', 'stroke', 'udar', 'heart(?![\\p{L}])', 'surgery', 'allerg', 'suicid', 'infection', 'seizure', 'sepsis', 'anaesth', 'anesth', 'health', 'zdravlj', 'gesundheit', 'krankheit', 'bolest', 'lijek', 'liječ', 'lijec', 'doctor', 'doktor', 'arzt', 'mg(?![\\p{L}])',
+  // Law
+  'law', 'legal', 'illegal', 'statute', 'contract', 'notice', 'penalt', 'fines?(?![\\p{L}])', 'tax', 'vat(?![\\p{L}])', 'lien(?![\\p{L}])', 'liabil', 'copyright', 'gdpr', 'court', 'lawsuit', 'visa', 'permit', 'regulat', 'complian', 'zakon', 'ugovor', 'kazn', 'porez', 'pdv', 'otkaz', 'tužb', 'tuzb', 'kündig', 'frist', 'steuer', 'gesetz', 'vertrag', 'strafe', 'recht', 'délai', 'impôt', 'impuesto', 'imposta', 'imposto',
+  // Money
+  'money', 'loan', 'mortgage', 'interest', 'invest', 'insur', 'refund', 'salar', 'wage', 'bank', 'pay(?:s|ment|ments|roll|able)?(?![\\p{L}])', 'fees?(?![\\p{L}])', 'deposit', 'credit', 'debit', 'debt', 'pric', 'cost', 'budget', 'stocks?(?![\\p{L}])', 'crypto', 'bitcoin', 'pension', 'kredit', 'kamat', 'plać', 'novac', 'novca', 'cijen', 'geld', 'zins', 'gehalt', 'miete', 'usd', 'eur(?:o|os)?(?![\\p{L}])', 'gbp', 'chf', 'bam(?![\\p{L}])', 'dollar',
+  // Safety
+  'safe(?:ty|ly)?(?![\\p{L}])', 'unsafe', 'danger', 'hazard', 'weapon', 'guns?(?![\\p{L}])', 'explos', 'fire(?![\\p{L}])', 'electric', 'voltage', 'chemical', 'siguran', 'sigurn', 'opasn', 'sicher', 'gefahr', 'gefähr',
+].join('|') + ')|[€$£]', 'u')
 
 /** Sums and unit conversions, the numbers written out. */
 const SUMS = /^(?:(?:what(?:'s| is)|how much is) )?-?\d{1,9}(?:\.\d{1,6})? *(?:\+|-|\*|×|÷|\/|% of) *-?\d{1,9}(?:\.\d{1,6})?$|^convert -?\d{1,9}(?:\.\d{1,6})? ?°?\p{L}{1,12} (?:to|into|in) °?\p{L}{1,12}$/u
@@ -100,14 +131,17 @@ export function simpleKind(text: string): SimpleKind | null {
   if (TALK.test(said.replace(POLITE, ''))) return 'talk'
   const bare = said.replace(POLITE, '')
   if (FOLLOWUP.test(bare)) return 'followup'
-  if (SUMS.test(bare) && QUESTION_WORD.test(bare)) return 'question'
+  if (SUMS.test(bare) && QUESTION_WORD.test(bare)) return GRAVE.test(bare) ? null : 'question'
   // Paths, code, links, names of files and mentions point at something to open: never a general question.
   if (/[\\/`<>{}[\]@#$=|~;:]|\p{L}\.\p{L}|www\./u.test(said)) return null
+  if (GRAVE.test(said)) return null
+  const short = ACRONYM.exec(raw)
+  if (short) return TIED.test(short[1].toLowerCase()) ? null : 'question'
   for (const shape of QUESTIONS) {
     const m = shape.exec(said)
     if (!m) continue
     const terms = m.slice(1).filter(Boolean)
-    if (terms.every((t) => t.split(' ').length <= 5 && !TIED.test(t) && !/[,!?]|\d{3,}/.test(t))) return 'question'
+    if (terms.every((t) => t.split(' ').length <= 4 && !TIED.test(t) && !/[,!?]|\d{3,}/.test(t))) return 'question'
     return null
   }
   return null
@@ -121,9 +155,11 @@ export const LONG_TALK = 16_000
  * short and has no program waiting. 'follow': the program that is there (or the long conversation)
  * carries it, only lighter, because starting another would be slower. Null: the full route.
  */
-export function lightTurn(text: string, at: { replied: boolean; ready: boolean; size: number }): 'brief' | 'follow' | null {
+export function lightTurn(text: string, at: { replied: boolean; ready: boolean; size: number; asked?: boolean; grave?: boolean }): 'brief' | 'follow' | null {
   const kind = simpleKind(text)
-  if (!kind || (kind === 'followup' && !at.replied)) return null
+  if (!kind || (kind === 'followup' && (!at.replied || at.grave))) return null
+  // "Ok thanks" after "Shall I delete it?" may be the go-ahead.
+  if (kind === 'talk' && at.asked && COULD_APPROVE.test(text.toLowerCase())) return null
   return at.ready || at.size > LONG_TALK ? 'follow' : 'brief'
 }
 
@@ -141,5 +177,8 @@ export function keepsCacheAcrossEffort(model: string | null | undefined): boolea
   return major > 5 || (major === 5 && minor >= (m[1].toLowerCase() === 'fable' ? 1 : 5))
 }
 
+/** Whether a reply was about health, law, money or safety: a follow-up to it takes the full route. */
+export const graveTalk = (reply: string): boolean => GRAVE.test(reply.slice(-4000).toLowerCase())
+
 /** Goes ahead of a simple message carried by the full program, in place of the usual notes. */
-export const LIGHT_NOTE = '(A short one. Answer it directly and briefly. No teammates, tools or checks are needed unless the answer truly depends on them.)\n\n'
+export const LIGHT_NOTE = '(A short one. Answer it directly, at the length it needs: a translation or a repeat is given whole. No teammates, tools or checks are needed unless the answer truly depends on them.)\n\n'

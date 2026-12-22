@@ -83,7 +83,7 @@ import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/wo
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
 import { StartupSeen } from './startup'
-import { keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind } from '@shared/simple'
+import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -2123,7 +2123,7 @@ export class Hub implements SessionHost {
       : this.connectors.forClaude(base, account.provider === 'claude' ? ownConnectors(base) : undefined)
     const briefing = group ? 'Work only inside the approved Git checkout. Respect the project rules and file list. Never delegate or use other accounts. Report changes, checks actually run, their output and any uncertainty.' :
       textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
-      (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message in a sentence or two. Use only the conversation. Take no action and never claim unverified progress.' : '')
+      (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message briefly: a greeting or a short question in a sentence or two; a translation, a repeat or an explanation as fully as it needs. Use only the conversation. Take no action and never claim unverified progress.' : '')
       : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
@@ -3236,9 +3236,16 @@ ${task.brief}`.slice(0, 3000)
   private warmed: AgentSession | null = null
 
   /** What a simple message is judged against (src/shared/simple.ts lightTurn). */
-  private said(session: AgentSession, ready: boolean): { replied: boolean; ready: boolean; size: number } {
+  private said(session: AgentSession, ready: boolean): { replied: boolean; ready: boolean; size: number; asked: boolean; grave: boolean } {
+    let last = ''
+    for (let n = session.items.length - 1; n >= 0 && !last; n--) {
+      const i = session.items[n]
+      if (i.kind === 'assistant') last = i.text || ''
+    }
     return {
-      replied: session.items.some((i) => i.kind === 'assistant' && !!i.text),
+      replied: !!last,
+      asked: /[?？]/.test(last.slice(-300)),
+      grave: graveTalk(last),
       ready,
       size: session.items.reduce((n, i) => n + ('text' in i ? i.text?.length || 0 : 0) + ('output' in i ? i.output?.length || 0 : 0), 0),
     }
