@@ -13,15 +13,22 @@ export default async function (c: Ctx): Promise<void> {
   const before = (a: string, b: string, text: string): boolean => text.indexOf(a) >= 0 && text.indexOf(b) > text.indexOf(a)
 
   // ───────────── the hook: the window is the one-click installer's only, never the uninstaller's ─────────────
-  check('setup: the window is added only for the installer (not the uninstaller) and only in one-click mode', before('!ifndef BUILD_UNINSTALLER', '!ifdef ONE_CLICK', hook) && before('!ifdef ONE_CLICK', '!macro customHeader', hook))
-  check('setup: the installer declares DPI awareness, so Windows draws it crisp instead of stretching a small picture', before('!macro customHeader', 'ManifestDPIAware true', hook) && before('ManifestDPIAware true', '!macroend', hook), hook)
+  check('setup: the window is added only for the installer (not the uninstaller) and only in one-click mode', hook.split('\n!else\n').length === 2 && before('!ifdef BUILD_UNINSTALLER', '\n!else\n', hook) && !hook.split('\n!else\n')[0].includes('!include') && before('!ifdef ONE_CLICK', '!macro customHeader', hook.split('\n!else\n')[1]))
+  check('setup: the installer declares DPI awareness, so Windows draws it crisp instead of stretching a small picture', /!macro customHeader\n((?!!macroend)[\s\S])*ManifestDPIAware true/.test(hook), hook)
   check('setup: the declaration comes with the window file, inside the same guarded macro', before('ManifestDPIAware true', '!include "${BUILD_RESOURCES_DIR}\\setup-window.nsh"', hook) && hook.split('ManifestDPIAware').length === 2)
 
   // ───────────── the stock checks and silent updates ─────────────
   const m = /!macro customCheckAppRunning\n([\s\S]*?)!macroend/.exec(win)?.[1] ?? ''
   const lines = m.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
-  // 7.0.1: then the room check (build/setup-room.nsh), after the old app has exited and before anything is touched.
-  same('setup: the window is skipped when silent, then both stock checks run in their original order, then the room check', lines, ['IfSilent +2', 'Call EnsembleWindow', '!insertmacro IS_POWERSHELL_AVAILABLE', '!insertmacro _CHECK_APP_RUNNING', '!ifndef ENSEMBLE_PREVIEW_SCALE', '!insertmacro ensembleRoomCheck', '!endif'])
+  // 8.6: the installer puts the new version in place as a whole (build/setup-swap.nsh); only the preview has the bare checks.
+  same('setup: the window is skipped when silent, then the new version is put in place as a whole', lines, ['IfSilent +2', 'Call EnsembleWindow', '!ifdef ENSEMBLE_PREVIEW_SCALE', '!insertmacro IS_POWERSHELL_AVAILABLE', '!insertmacro _CHECK_APP_RUNNING', '!else', '!insertmacro ensembleSwapInstall', '!endif'])
+  const swap = fs.readFileSync(path.join(root, 'build', 'setup-swap.nsh'), 'utf8').replace(/\r\n/g, '\n')
+  const install = /!macro ensembleSwapInstall\n([\s\S]*?)\n!macroend/.exec(swap)?.[1] ?? ''
+  const order = (...steps: string[]): boolean => steps.every((x, i) => install.indexOf(x) >= 0 && (i === 0 || install.indexOf(x) > install.indexOf(steps[i - 1])))
+  check('setup: both stock checks keep their order when the app has to be closed', order('  ens_close:', '!insertmacro IS_POWERSHELL_AVAILABLE', '!insertmacro _CHECK_APP_RUNNING', '  ens_ready:'))
+  check('setup: room is checked before unpacking, and everything is unpacked before the installed folder is moved', order('  ens_ready:', '!insertmacro ensembleSwapRoom', '!insertmacro ensembleUnpackNext\n  StrCmp $ensReady "" ens_stock', '  ens_swap:', 'Rename "$INSTDIR" "$ensOld"', 'Rename "$ensNext" "$INSTDIR"'))
+  check('setup: the way back is noted with Windows before the installed folder is moved, and taken away once the new one is there', order('!insertmacro ensembleWayBack', 'Rename "$INSTDIR" "$ensOld"', 'Rename "$ensNext" "$INSTDIR"', '!insertmacro ensembleNoWayBack'))
+  check('setup: the way back is taken away in the person\'s own part of Windows, where it was noted, also when Ensemble is uninstalled', !/HKLM|SHELL_CONTEXT "\$\{ENSEMBLE_SIGN_IN/.test(swap) && swap.split('HKCU "${ENSEMBLE_SIGN_IN}" "!${PRODUCT_NAME}"').length === 3 && hook.split('\n!else\n')[0].includes('DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce" "!${PRODUCT_NAME}"'))
 
   // ───────────── no pretend progress, no extra steps ─────────────
   check('setup: the progress position is the stock installer\'s own: nothing sets, steps or animates it, and there is no timer', !/0x40[2-5A]|0x40a|SetTimer|nsDialogs::CreateTimer|Sleep /i.test(win.replace(/#.*$/gm, '')), 'a progress message or timer in setup-window.nsh')

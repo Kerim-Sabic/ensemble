@@ -6,6 +6,8 @@
     ${ifNot} ${isUpdated}
       RMDir /r "$INSTDIR.next"
       RMDir /r "$INSTDIR.old"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\RunOnce" "!${PRODUCT_NAME}"
+      ClearErrors
     ${endIf}
   !macroend
 !else

@@ -9,6 +9,9 @@
 #
 #   Ensemble-Setup-x.exe /S --prepare    unpacks and checks only, while Ensemble runs. The update after it only swaps.
 #
+# While the folders change names there is a moment without an "ensemble" folder. Should the power go just then, a line
+# left with Windows puts the old one back at the next sign-in (ensembleWayBack).
+#
 # What cannot be swapped (the folder is a link, or something holds it open) goes the builder's own way, file by file,
 # with the checks of setup-room.nsh. scripts/check-windows-swap.mjs runs all of it with a stand-in app.
 
@@ -53,6 +56,40 @@
   ${andIf} $ensStatus != ""
     SendMessage $ensStatus ${WM_SETTEXT} 0 "STR:${TEXT}"
   ${endIf}
+!macroend
+
+# The way back from a swap that was cut off, noted with Windows before the first folder is moved and taken away once the
+# app is in its place. At the next sign-in it gives "ensemble.old" its name back, and only when there is no "ensemble"
+# folder and the old one has its program and its code: a version that is in place is never touched, and running it again
+# does nothing. "ren" cannot write over a folder either.
+#
+# Microsoft, "Run and RunOnce registry keys" (21 Feb 2026): a line may have 260 characters; without the "!" before its name
+# it would be gone before it has run; one for the whole computer waits until an administrator signs in. Ensemble installs
+# for one person (perMachine: false), administrator or not, so the line is that person's, like the entry in the list of apps.
+!define ENSEMBLE_SIGN_IN "Software\Microsoft\Windows\CurrentVersion\RunOnce"
+!macro ensembleWayBack
+  Push $R9
+  Push $R8
+  ${StdUtils.GetParentPath} $R9 "$INSTDIR"
+  ${StdUtils.GetFileNamePart} $R8 "$INSTDIR"
+  StrCpy $R9 `cmd.exe /d /c cd /d "$R9"&&if not exist "$R8" if exist "$R8.old\${APP_EXECUTABLE_FILENAME}" if exist "$R8.old\resources\app.asar" ren "$R8.old" "$R8"`
+  StrLen $R8 $R9
+  ${if} $R8 > 259
+    !insertmacro ensembleNote "no way back noted: the path is too long"
+  ${else}
+    WriteRegStr HKCU "${ENSEMBLE_SIGN_IN}" "!${PRODUCT_NAME}" $R9
+    # On the disk before the first folder is moved: Windows itself takes its time to write it.
+    System::Call 'advapi32::RegFlushKey(p 0x80000001)'
+  ${endIf}
+  ClearErrors
+  Pop $R8
+  Pop $R9
+!macroend
+!macro ensembleNoWayBack
+  ${if} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    DeleteRegValue HKCU "${ENSEMBLE_SIGN_IN}" "!${PRODUCT_NAME}"
+  ${endIf}
+  ClearErrors
 !macroend
 
 # Is every file there in FOLDER? Leaves the first that is not in $ensMissing.
@@ -288,6 +325,7 @@
       Rename "$ensOld" "$PLUGINSDIR\older"
       RMDir /r "$ensOld"
     ${endIf}
+    !insertmacro ensembleWayBack
     ens_aside:
       ClearErrors
       Rename "$INSTDIR" "$ensOld"
@@ -318,6 +356,7 @@
       Rename "$ensOld" "$INSTDIR"
       Goto ens_stock
     ${endIf}
+  !insertmacro ensembleNoWayBack
 
   Delete "$INSTDIR\ensemble-ready.txt"
   # The app takes this away once its window is there (src/main/update-ready.ts).
@@ -348,6 +387,7 @@
   ens_stock:
   # The builder's own way from here on, as before 8.6.
   !insertmacro ensembleNote "file by file"
+  !insertmacro ensembleNoWayBack
   RMDir /r "$ensNext"
   SetOutPath $INSTDIR
   ClearErrors
@@ -392,6 +432,7 @@
   ${endIf}
 
   RMDir /r "$ensNext"
+  !insertmacro ensembleWayBack
   StrCpy $ensTries 0
   ens_undo:
     ClearErrors
@@ -403,9 +444,20 @@
         Goto ens_undo
       ${endIf}
       !insertmacro ensembleNote "could not be undone"
+      !insertmacro ensembleNoWayBack
       Goto ens_opened
     ${endIf}
-  Rename "$ensOld" "$INSTDIR"
+  StrCpy $ensTries 0
+  ens_back:
+    ClearErrors
+    Rename "$ensOld" "$INSTDIR"
+    ${if} ${Errors}
+    ${andIf} $ensTries < 40
+      IntOp $ensTries $ensTries + 1
+      Sleep 250
+      Goto ens_back
+    ${endIf}
+  !insertmacro ensembleNoWayBack
   !insertmacro ensembleNote "undone"
   ${if} $ensWas != ""
     WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion" "$ensWas"
