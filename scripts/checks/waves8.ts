@@ -524,16 +524,17 @@ async function integration(c:Parameters<Checks>[0]) {
     await h.stop(tryAgain.id)
 
     // Check fresh parent names with and without an entry in the existing tree.
+    let why=''
     const proposalFor=async (a:string,b:string) => {
       try {
         await baseline(other,path.join(dataDir,'checkout'),neighbors.jobs.map((j,i)=>({...j,reads:[],writes:[i===0?a:b]})))
         return true
-      } catch {return false}
+      } catch (e) {why=(e as Error).message;return false}
     }
     c.check('Never invent two spellings of a new directory',
       !await proposalFor('fresh/Capital/notes/q1','fresh/capital/notes/q2'))
     c.check('New files under one consistent new directory remain valid',
-      await proposalFor('fresh/Capital/notes/q1','fresh/Capital/notes/q2'))
+      await proposalFor('fresh/Capital/notes/q1','fresh/Capital/notes/q2'),why)
     c.check('The tree itself supplies the case even for a previously unread input',
       !await proposalFor('CORE/Zone/tuesday.md','summary/tuesday.md'))
   } finally { await h.dispose() }
