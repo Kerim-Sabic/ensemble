@@ -7693,19 +7693,6 @@ ${task.brief}`.slice(0, 3000)
     return { waiting, stale: this.staleWorktrees().length, freeGb: freeGb(at || this.settings.worktreeRoot || this.dataDir) }
   }
 
-  async worktreeCleanup(): Promise<number> {
-    let n = 0
-    for (const t of this.staleWorktrees()) {
-      if ((await removeWorktree(t.worktree!)).ok) {
-        t.worktree!.state = 'discarded'
-        t.worktree!.closedAt = Date.now()
-        this.commitTask(t)
-        n++
-      }
-    }
-    return n
-  }
-
   async fileDiff(chatId: string, rel: string): Promise<string> {
     const chat = this.need(chatId)
     if (this.host.demo) return demoDiff(rel)

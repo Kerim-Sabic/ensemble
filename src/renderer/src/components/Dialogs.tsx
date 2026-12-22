@@ -303,14 +303,13 @@ function WorktreeRows() {
   const toast = useStore((s) => s.toast)
   const set = (patch: Partial<Settings>): void => void api.updateSettings(patch)
   const [summary, setSummary] = useState<{ waiting: number; stale: number; freeGb: number | null } | null>(null)
-  const [cleaning, setCleaning] = useState(false)
   useEffect(() => {
     let live = true
     void api.worktreeSummary().then((s) => live && setSummary(s), () => {})
     return () => {
       live = false
     }
-  }, [cleaning])
+  }, [])
   const on = settings.worktrees !== false
   return (
     <>
@@ -342,7 +341,7 @@ function WorktreeRows() {
       {on && summary && (summary.waiting > 0 || summary.stale > 0 || (summary.freeGb !== null && summary.freeGb < 10)) && (
         <SRow
           label="Task worktrees"
-          keywords="git stale clean up cleanup remove delete disk space review"
+          keywords="git stale disk space review"
           hint={[
             summary.waiting ? `${summary.waiting} waiting for your review.` : '',
             summary.stale ? `${summary.stale} stale: their task stopped or failed, or the folder is gone.` : '',
@@ -351,23 +350,7 @@ function WorktreeRows() {
             .filter(Boolean)
             .join(' ')}
         >
-          {summary.stale > 0 && (
-            <Button
-              size="sm"
-              disabled={cleaning}
-              onClick={async () => {
-                setCleaning(true)
-                try {
-                  const n = await api.worktreeCleanup()
-                  toast(n === 1 ? 'Removed 1 stale worktree.' : `Removed ${n} stale worktrees.`)
-                } finally {
-                  setCleaning(false)
-                }
-              }}
-            >
-              Clean up
-            </Button>
-          )}
+          {null}
         </SRow>
       )}
     </>

@@ -1608,8 +1608,6 @@ export interface EnsembleApi extends OperatorBridge {
   worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }>
   /** Worktrees waiting for review, stale ones, and free space, for Settings. */
   worktreeSummary(): Promise<{ waiting: number; stale: number; freeGb: number | null }>
-  /** Remove stale worktrees (their tasks stopped or failed, or the folder is gone). Returns how many. */
-  worktreeCleanup(): Promise<number>
   /** From GitHub (read only): the repository of a folder or a pasted address, with its open issues, open pull requests and failed runs. */
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */

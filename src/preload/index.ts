@@ -172,7 +172,6 @@ const METHODS = [
   'worktreeChanges',
   'worktreeDiscard',
   'worktreeSummary',
-  'worktreeCleanup',
   'githubList',
   'githubItem',
   'watches',

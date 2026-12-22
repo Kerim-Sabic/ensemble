@@ -48,7 +48,7 @@ Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent
 
 1. **[Download the installer](https://github.com/Kerim-Sabic/ensemble/releases/latest)** for Windows. It has no verified Windows publisher yet. [Check your download](#check-a-download) before you run it.
 2. **Try the demo team** for a scripted walkthrough with no account. For live work, sign in with Claude, ChatGPT or [Gemini](#using-gemini). You can select supported accounts already on the computer. Windows setup can install the Claude and Gemini helpers when needed.
-3. **Start a chat** in a project folder you trust. Open **Team → Network** at the top to follow the handoffs. In a narrow window, find **Team** in the **Chat** menu. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
+3. **Start a chat** in a project folder you trust. Open **Team** at the top to follow the handoffs. In a narrow window, find **Team** in the **Chat** menu. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
 
 Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** to install and reopen Ensemble, or choose **Later**. Later hides the card for that version and leaves installation for when you quit.
 
@@ -125,9 +125,11 @@ If the app closed during a merge, reopen its review. **Record existing merge** c
 - **Deep teams.** A builder can ask for a separate test or review. An empty, partial or blocked report stops dependent tasks and sends the issue back to the assigning agent. A task stays open until its helpers have reported.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/network-done-dark.png" />
-  <img src="screenshots/network-done.png" alt="The network after a Go crazy request: scouts sent home and faded, builders with their critics and testers, a fact-checker three levels deep, a verifier under a judge" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/team-stage-dark.png" />
+  <img src="screenshots/team-stage.png" alt="The Team tab with the demo team: the lead at the top, teammates and their helpers below with what each is doing, one waiting for an OK, and three finished agents in a row" width="100%" />
 </picture>
+
+**Team** shows the lead at the top and everyone working below, with what each is doing and for how long. When someone needs your OK, **Review** takes you to the question. Finished agents move to a row at the bottom, and larger teams group by the kind of work. **List** shows the same team in rows. Open **Between them** for the messages, or **Replay** to watch the handoffs again.
 
 ### The brain view
 
@@ -420,7 +422,18 @@ Everything the team keeps between chats says where it came from, so you can chec
 
 ### Follow a study in Cortex
 
-Try `/learn how to test checkout flows`. Once a study is saved, choose **Open learning map** in the conversation or open **Cortex → Learning map**. You can see the study without creating a folder. Check its status first. A proposal needs review, and a pending update leaves the earlier checked method in use.
+Try `/learn how to test checkout flows`, then choose **Watch in Cortex** above the message box.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/learning-live-dark.png" />
+  <img src="screenshots/learning-live.png" alt="A finished study in the demo: the topic in the middle, the pages its agents opened or requested on the left, the steps of the method on the right, and a list of what happened" width="100%" />
+</picture>
+
+The map grows from what the agents report: a page they open, a step of the method, the result of the check. Select anything to see where it came from. ChatGPT reports the pages it asks for but not whether they loaded, so those are marked **Requested, not confirmed**. An opened page isn't a verified fact. If the check sends a step back, you see it change. **Watch again** replays the study in the order it happened.
+
+When the check passes and notes are set to automatic, the study is saved as a note in your library. Otherwise you choose. **Undo** removes that note while it's unchanged. In a shared chat, Ensemble always asks first.
+
+You can also open a saved study from **Cortex → Learning map**, without creating a folder. Check its status first. A proposal needs review, and a pending update leaves the earlier checked method in use.
 
 Use **Trace links** to reveal the sources, the steps that cite them and the connections to other studies and notes. Select a dot or use the lists below the diagram. The map shows a selection to keep labels readable. In a large library, use **Next** or **Previous** for more matches. Dotted lines follow explicit citations. A shared URL explains a connection. It does not establish that the claim is true. The sequence shows how the links fit together. Use the version menu to see actual saved changes.
 

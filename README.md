@@ -48,7 +48,7 @@ page for Northwind with
 a yearly price switch.
 ```
 
-Follow real handoffs in **Team → Network** at the top. In a narrow window, open the **Chat** menu first to find **Team**.
+Follow real handoffs in **Team** at the top. In a narrow window, open the **Chat** menu first to find **Team**.
 
 Back in **Chat**, find **Version B, the winner**. Switch to **Yearly** to see the price drop from $12 to $10 a month. Try **Preview a week → Fri** to see what’s on the calendar.
 
