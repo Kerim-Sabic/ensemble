@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { Activity, ArrowUpRight, Check, ChevronUp, Clock3, Hourglass, MessageCircleQuestion, Monitor, RefreshCw, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import type { AgentState } from '@shared/types'
-import { activeRuns, compareActivity, runActivity, runClock, sinceEvent, type LocalCheck } from '@shared/run-activity'
+import { activeRuns, canRefreshActivity, compareActivity, runActivity, runClock, sinceEvent, type LocalCheck } from '@shared/run-activity'
 import { agentKey, focusOf, useChatAgents, useStore } from '@/store'
 import { api, cn, effortLabel, prettyModel } from '@/lib/util'
 import { Orb } from '../Orb'
@@ -18,9 +18,10 @@ const answers: Record<LocalCheck, string> = {
 
 /** Only mounted when a person opens details. Never ping a provider or retry a prompt. */
 function LocalStatus({ state }: { state: AgentState }) {
-  const [attempt, setAttempt] = useState(0)
+  const [attempt, setAttempt] = useState({ refresh: false })
   const [result, setResult] = useState<{ status: LocalCheck; time: string }>()
   const { chatId, accountId, runId } = state
+  const refresh = result?.status === 'ended' || result?.status === 'changed'
   useEffect(() => {
     let pending = true
     const finish = (status: LocalCheck): void => {
@@ -30,8 +31,16 @@ function LocalStatus({ state }: { state: AgentState }) {
       setResult({ status, time: new Date().toLocaleTimeString() })
     }
     const timeout = setTimeout(() => finish('unavailable'), 4000)
-    api.checkActivity(chatId, accountId).then(
-      current => finish(compareActivity(state, current)),
+    api.checkActivity(chatId, accountId, attempt.refresh).then(
+      current => {
+        if (!pending) return
+        if (!attempt.refresh) return finish(compareActivity(state, current))
+        if (!current) return finish('unavailable')
+        const k = agentKey(chatId, accountId)
+        useStore.setState(s => s.chatId === chatId && canRefreshActivity(s.agents[k], state, current)
+          ? { agents: { ...s.agents, [k]: current } } : s)
+        finish(compareActivity(state, current))
+      },
       () => finish('unavailable'),
     )
     return () => { pending = false; clearTimeout(timeout) }
@@ -46,9 +55,9 @@ function LocalStatus({ state }: { state: AgentState }) {
           </div>
           <div className="mt-0.5 text-[11.5px] text-ink-3">{result ? 'Checked at ' + result.time : 'Local check'}</div>
         </div>
-        <button type="button" disabled={!result} onClick={() => { setResult(undefined); setAttempt(n => n + 1) }}
-          className="run-action shrink-0" aria-label="Check local run again">
-          <RefreshCw className={cn('size-3', !result && 'motion-safe:animate-spin')} /> Check again
+        <button type="button" disabled={!result} onClick={() => { setResult(undefined); setAttempt({ refresh }) }}
+          className="run-action shrink-0" aria-label={refresh ? 'Refresh displayed status' : 'Check local run again'}>
+          <RefreshCw className={cn('size-3', !result && 'motion-safe:animate-spin')} /> {refresh ? 'Refresh status' : 'Check again'}
         </button>
       </div>
       <p className="mt-2 text-[11.5px] leading-[1.5] text-ink-3">
@@ -56,6 +65,26 @@ function LocalStatus({ state }: { state: AgentState }) {
       </p>
     </div>
   )
+}
+
+function latestLabel(at: number | undefined) {
+  if (at === undefined || !Number.isFinite(at) || at < 0) return 'No label'
+  const ms = Math.floor(at * 1000 + 1e-6)
+  return runClock(ms) + '.' + String(ms % 1000).padStart(3, '0')
+}
+
+function ReviewTimes({ step }: { step: NonNullable<AgentState['reviewActivity']> }) {
+  return <div data-review-times className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
+    <p className="flex items-center justify-between gap-2">
+      <span className="font-medium text-ink">Clip {step.clip} of {step.total}</span>
+      <span className="text-ink-3">{step.pages} {step.pages === 1 ? 'page' : 'pages'} returned</span>
+    </p>
+    <dl className="mt-1 grid grid-cols-2 gap-x-2 text-ink-2">
+      <div><dt>Last picture</dt><dd className="text-[14px] font-medium text-ink tabular-nums">{latestLabel(step.picture)}</dd></div>
+      <div><dt>Last sound end</dt><dd className="text-[14px] font-medium text-ink tabular-nums">{step.silent ? 'No audio track' : latestLabel(step.sound)}</dd></div>
+    </dl>
+    <p className="mt-1 leading-snug text-ink-3">{step.shortened ? 'Some records were shortened. ' : ''}Time labels can have gaps. The next chat save includes a restart point.</p>
+  </div>
 }
 
 function Details({ selected, all, now, choose, show }: {
@@ -105,7 +134,8 @@ function Details({ selected, all, now, choose, show }: {
         {info.quiet && !info.waiting && <p className="mt-2 text-[12px] leading-[1.5] text-ink-2">
           {info.toolAlive ? 'The tool is checking in while you wait for output.' : 'Long reasoning and commands can go quiet. You can keep working while you wait.'}
         </p>}
-        {previous.length > 0 && <div className="mt-2 border-t border-line pt-1.5 text-[12px] text-ink-3">
+        {selected.reviewActivity && <ReviewTimes step={selected.reviewActivity} />}
+        {previous.length > 0 && !selected.reviewActivity && <div className="mt-2 border-t border-line pt-1.5 text-[12px] text-ink-3">
           {previous.map((step, i) => <div className="flex items-baseline gap-2" key={i}>
             <span className="shrink-0 tabular-nums">{runClock(step.ts - (selected.turnStartedAt || step.ts))}</span>
             <span className="truncate" title={step.text}>{step.text}</span>
@@ -158,7 +188,7 @@ function ActivityBar({ runs }: { runs: AgentState[] }) {
             <Icon aria-hidden className={cn('size-4 shrink-0', info.waiting ? 'text-warn' : quiet ? 'text-ink-2' : 'text-link')} />
             <span className="run-person truncate font-medium text-ink">{who}</span>
             {others > 0 && <span className="run-count">+{others}</span>}
-            <span className="min-w-0 flex-1 truncate text-ink-2" title={info.label}>{info.label}</span>
+            <span className="min-w-0 flex-1 truncate text-ink-2" title={info.label}>{first.reviewActivity && !info.waiting && <span data-review-step>Clip {first.reviewActivity.clip}/{first.reviewActivity.total} &middot; </span>}{info.label}</span>
             {!!first.queued && <span className="run-queue shrink-0">{first.queued} queued</span>}
             <span className={cn('run-freshness shrink-0', info.waiting ? 'font-medium text-warn' : quiet && 'font-medium text-ink-2')}>
               {needs > 1 ? needs + ' need you' : info.summary}

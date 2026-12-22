@@ -27,11 +27,19 @@ import astra63 from './astra63'
 import live64 from './live64'
 import channel64 from './channel64'
 import gemini65 from './gemini65'
+import placement8 from './placement8'
+import waves8 from './waves8'
+import conversation8 from './conversation8'
+import request8 from './request8'
+import gemini8 from './gemini8'
+import handoff8 from './handoff8'
+import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
 import social65 from './social65'
 import socialui65 from './socialui65'
 import progress65 from './progress65'
 import astra57 from './astra57'
+import mediaReceipts8 from './mediareceipts8'
 import videoAccounts from './video-accounts'
 import connectorScope from './connector-scope'
 import mcp57 from './mcp57'
@@ -52,6 +60,7 @@ import recovery61 from './recovery61'
 import context61 from './context61'
 import signals61 from './signals61'
 import learning61 from './learning61'
+import livestudy81 from './livestudy81'
 import vercel70 from './vercel70'
 import services70 from './services70'
 import youtube70 from './youtube70'
@@ -60,6 +69,7 @@ import scan58 from './scan58'
 import cutui58 from './cutui58'
 import filmlab58 from './filmlab58'
 import activity57 from './activity57'
+import team81 from './team81'
 import lab57 from './lab57'
 import effortui57 from './effortui57'
 import watches from './watches'
@@ -102,9 +112,16 @@ import sound166 from './sound166'
 import avrevoke707 from './avrevoke707'
 import playback168 from './playback168'
 import nativeMedia from './native-media'
+import work8 from './work8'
+import resume176 from './resume176'
+import ready180 from './ready180'
+import estimate from './review-estimate8'
+import stress189 from './stress189'
 import browser652 from './browser652'
+import modelRefresh from './model-refresh'
 
 export const CHECKS: [string, Checks][] = [
+  ['Live model discovery and Claude aliases', modelRefresh],
   ['state integrity and the tool server', integrity],
   ['measured resources and team size', resources],
   ['model routing', routing],
@@ -132,11 +149,19 @@ export const CHECKS: [string, Checks][] = [
   ['Live run activity and local checks', live64],
   ['Channel comparisons and timing beyond the top five', channel64],
   ['Gemini accounts, attachments, permissions and conversation recovery', gemini65],
+  ['Idle account placement and the signed-in Gemini model', placement8],
+  ['Reviewed parallel work and exact Git ownership', waves8],
+  ['Quick replies and local activity checks', conversation8],
+  ['Choosing a result for one message', request8],
+  ['Gemini live follow-ups on a single ACP turn', gemini8],
+  ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
+  ['Native video repair of separate timestamped picture and sound gaps', mediaIntervals8],
   ['Connector browser sign-in and cancellation', signin65],
   ['Social and ad requests, reviews and account isolation', social65],
   ['Social connection setup, scope and access', socialui65],
   ['In-chat work recaps and delegated tasks', progress65],
   ['Astra native effort and video attachments', astra57],
+  ['Astra shortened media labels and cursor boundaries', mediaReceipts8],
   ['Video attachments across multiple accounts', videoAccounts],
   ['Connector changes across multiple accounts', connectorScope],
   ['Connector checks across sign-ins and service changes', mcp57],
@@ -165,6 +190,7 @@ export const CHECKS: [string, Checks][] = [
   ['Studio analysis timeline and blind playback', cutui58],
   ['Studio blind film review benchmark', filmlab58],
   ['Activity groups and returning to a chat', activity57],
+  ['Team stage: where everyone stands, the lines between them, and what passes along', team81],
   ['Intelligence Lab offline paired comparisons', lab57],
   ['routing by measured cost', routing57],
   ['watches and the inbox', watches],
@@ -176,6 +202,7 @@ export const CHECKS: [string, Checks][] = [
   ['links in replies', links],
   ['picture work', images],
   ['skills the team has learned', skills],
+  ['live study: a study watched as it happens', livestudy81],
   ['cheaper and steadier turns (cost audit L0 to L3)', intel],
   ['keyboard travel between chats', travel],
   ['picking work up again: what waits for you, Mission control search, drafts per project', continuity],
@@ -209,4 +236,9 @@ export const CHECKS: [string, Checks][] = [
   ['offline revokes approved sound and native video at once (7.0.7)', avrevoke707],
   ['YouTube playback after review: offline directions, stopped tools, caption tracks', playback168],
   ['Native media review with Gemini across chat providers', nativeMedia],
+  ['Work: where the latest job stands, from the record, and what the model is told when you carry on', work8],
+  ['Resume review: a native review’s checkpoint, kept through Stop and reload, and picking one clip up again', resume176],
+  ['Native video readiness: clips above the published size, unreadable sizes and long batches, said before a review starts', ready180],
+  ['Local review estimate for picture and sound before a full pass', estimate],
+  ['Native review handoff under stress: 16 clips picked up across replies, orders, renamed twins, replaced files, older receipts, accounts, offline and a restart', stress189],
 ]

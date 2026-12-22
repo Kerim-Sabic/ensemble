@@ -1,4 +1,4 @@
-import { activeRuns, compareActivity, QUIET_MS, runActivity, runClock, sinceEvent } from '../../src/shared/run-activity'
+import { activeRuns, canRefreshActivity, compareActivity, QUIET_MS, runActivity, runClock, sinceEvent } from '../../src/shared/run-activity'
 import type { AgentState } from '../../src/shared/types'
 import { CodexRuntime } from '../../src/main/providers/codex'
 import { ClaudeRuntime } from '../../src/main/providers/claude'
@@ -86,9 +86,12 @@ export default async function live64(c: Ctx) {
       emit(ev)
     }
     const probe = () => hub.checkActivity(chat.id,a.id)
+    const refresh = () => hub.checkActivity(chat.id,a.id,true)
     const start = () => s.enqueue({kind:'user',text:'Test run status',origin:{kind:'human'},itemIds:[]})
     const end = () => s.emit({type:'turn-end',status:'done',durationMs:100,resultText:'Ready'})
     const count = hub['sessions'].size
+    check('Refresh cannot create a chat or wake a second account',
+      !hub.checkActivity('missing',a.id,true) && !hub.checkActivity(chat.id,'missing',true) && count===hub['sessions'].size && !sends)
     check('A lookup cannot create a session',!hub.checkActivity('absent',a.id) && !probe() && count===hub['sessions'].size)
     start()
     const opened = probe()!
@@ -126,6 +129,8 @@ export default async function live64(c: Ctx) {
     same('A stream and another prompt cannot hide the first question',[probe()?.phase,probe()?.pendingItemId,probe()?.toolHeartbeatAt],['waiting',q.id,undefined])
     hub.respondQuestion(q.requestId,null)
     same('Next request replaces the answered one',probe()?.pendingItemId,sign.id)
+    const asking=refresh()!
+    same('Refresh preserves the current question and does not restart work',[asking.phase,asking.pendingItemId,sends],['waiting',sign.id,1])
     const received = s.state.lastSignalAt
     hub.respondQuestion(sign.requestId,null)
     await Promise.all([first,next])
@@ -135,15 +140,32 @@ export default async function live64(c: Ctx) {
     check('A streaming reply has its own signal',probe()?.signalKind==='writing' && !!s['signalTimer'])
     start()
     same('Queued messages cannot displace the active run',[probe()?.runId,probe()?.queued],[opened.runId,1])
+    const nBusy=pushed.length
+    same('Refresh preserves the queue and never emits',[refresh()?.runId,refresh()?.queued,sends,pushed.length],[opened.runId,1,1,nBusy])
     end()
     const second = probe()!
     check('Back-to-back runs have separate clocks',second.runId && second.runId!==opened.runId && !second.lastSignalAt && !second.signalKind && !second.resumedAt && !s['signalTimer'])
     same('A late check fails closed',compareActivity(opened,second),'changed')
+    check('A stale window can display the authoritative replacement',canRefreshActivity(opened,opened,refresh()))
+    const old={...opened,phase:'idle' as const}
+    same('A late refresh cannot replace an event or another account',[
+      canRefreshActivity(second,opened,old),
+      canRefreshActivity({...opened},opened,old),
+      canRefreshActivity(asking,opened,old),
+      canRefreshActivity(undefined,opened,old),
+      canRefreshActivity(opened,opened,null),
+      canRefreshActivity(opened,opened,{...old,accountId:'other'}),
+      canRefreshActivity(opened,opened,{...old,chatId:'other'}),
+    ],Array(7).fill(false))
     s.emit({type:'progress',kind:'accepted'})
     s.emit({type:'progress',kind:'accepted'})
     end()
     s.emit({type:'progress',kind:'thinking'})
     check('Completion clears activity, coalescer and pending state',!probe() && s.state.phase==='idle' && !s.state.turnStartedAt && !s.state.lastSignalAt && !s.state.runId && !s['signalTimer'])
     same('Probing did not add any requests',sends,2)
+    const nIdle=pushed.length
+    const idle=refresh()!
+    check('Reconcile an ended run with its real idle state',idle.phase==='idle' && !idle.runId && canRefreshActivity(second,second,idle))
+    same('Refreshing leaves history and provider untouched',[pushed.length,sends],[nIdle,2])
   } finally { await hub.dispose() }
 }

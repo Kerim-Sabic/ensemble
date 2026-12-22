@@ -4,13 +4,15 @@ How a release is built, what signs and checks what, and the one-time setup that 
 
 ## To release
 
-Bump `version` in `package.json`, commit, and push a tag:
+Bump `version` in `package.json` and add a matching section to `CHANGELOG.md` under a heading like `## 8.0.0 (2026-12-20)`. The updater links to the GitHub release. Its draft starts with the matching section above GitHub’s generated notes. Use absolute links so they work outside the repository. An unmatched version gets just the generated notes. Reusing a draft preserves any edits to its notes.
+
+Commit the release and push a tag.
 
 ```bash
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-[`.github/workflows/release.yml`](../.github/workflows/release.yml) then:
+The [release workflow](../.github/workflows/release.yml) runs [CI](../.github/workflows/ci.yml) on the tagged commit in parallel with the installer builds. The test job has read-only access and receives no signing keys. Publication requires the Windows CI checks, including the demo suite, release checks and update tests. The separate macOS demo run is advisory. All three installer builds are mandatory.
 
 1. **Windows** (`windows-latest`): type-check, `pnpm audit --prod --audit-level high` (a high or critical advisory stops the release), build the NSIS installer, signed if signing secrets exist.
 2. **macOS** (`macos-15` for arm64, `macos-15-intel` for x64): build a `.dmg` and a `.zip` each, ad-hoc signed. Both processors and Windows must build successfully before publication.
@@ -25,6 +27,12 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 A manual workflow run stops after local validation. Rerunning a failed tag build reuses a single matching draft and skips identical uploads. It refuses to overwrite an existing public release. If the final check detects a mismatch, the workflow attempts to withdraw the release and reports whether that succeeded. Check GitHub directly if the result is uncertain.
 
 Run `node --test scripts/release-check.test.mjs` to test these checks offline.
+
+### Native media transport on Windows
+
+Run `pnpm av:loopback` in a Windows x64 checkout with Node 22.15 or newer. After building the installer, run `pnpm av:loopback --packed` to check the executable in the build. CI runs the first check and the Windows release job runs the second.
+
+The fixture uses an isolated Codex profile, local tool server and local model endpoint. It compares each synthetic picture and sound block byte for byte, checks their order, and verifies that a shortened activity log neither pauses the turn nor exposes the media. It also checks a single player picture. It requires no account or API key. A passing run says nothing about workspace access, live model quality or continuous playback.
 
 ### Windows setup and update checks
 

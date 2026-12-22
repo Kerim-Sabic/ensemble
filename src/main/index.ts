@@ -1,5 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { spawnSync } from 'node:child_process'
+import { clipSizes } from './clip-sizes'
+import { ReviewEstimator } from './review-estimator'
 import { Readable } from 'node:stream'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -371,6 +373,7 @@ function createWindow(): void {
   }
   win.webContents.on('render-process-gone', (_e, d) => {
     filmJobs.stopAll()
+    estimates.cancel()
     hub?.screenViewersGone()
     if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason})`)
   })
@@ -380,6 +383,7 @@ function createWindow(): void {
     if (details.isMainFrame && !details.isSameDocument) {
       leave()
       filmJobs.stopAll()
+      estimates.cancel()
       hub?.screenViewersGone()
     }
   })
@@ -405,6 +409,7 @@ function createWindow(): void {
   // Agents' browsers are windows too, hidden ones. When ours is gone for good, so are they.
   win.on('closed', () => {
     filmJobs.stopAll()
+    estimates.cancel()
     win = null
     void hub?.dispose().finally(() => app.quit())
   })
@@ -473,7 +478,10 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
           const mods = parts.map((m) => ({ ctrl: 'control', cmd: 'meta' } as Record<string, string>)[m.toLowerCase()] || m.toLowerCase()) as ('control' | 'shift' | 'alt' | 'meta')[]
           w.webContents.focus()
           w.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: mods })
-          if (keyCode.length === 1 && !mods.some((m) => m === 'control' || m === 'alt' || m === 'meta')) w.webContents.sendInputEvent({ type: 'char', keyCode, modifiers: mods })
+          // Chromium activates a focused native button on the return character.
+          // A synthetic down/up pair alone misses this part of an Enter press.
+          const character = keyCode === 'Enter' || keyCode === 'Return' ? '\r' : keyCode
+          if (character.length === 1 && !mods.some((m) => m === 'control' || m === 'alt' || m === 'meta')) w.webContents.sendInputEvent({ type: 'char', keyCode: character, modifiers: mods })
           w.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: mods })
           await new Promise((r) => setTimeout(r, 450))
         }
@@ -540,6 +548,7 @@ function switchDemo(on: boolean): void {
 }
 
 const filmJobs = new FilmJobs(scanFilm)
+const estimates = new ReviewEstimator()
 // The person's own browser, through the Ensemble extension. Made once the app is ready: the real bridge, a pretend
 // one for the demo team, and none at all for a test run on real accounts (which must not open a port or pair).
 let brave: BraveBridge | null = null
@@ -547,6 +556,7 @@ const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, f
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
     ...cortexApi({
+      skills: hub.skills,
       vaultPath: () => hub.vaultInfo()?.path ?? null,
       stateDir: path.join(dataDir, 'cortex'),
       send: (channel, payload) => toWindow(channel, payload),
@@ -561,6 +571,9 @@ function registerIpc(): void {
       engine: () => hub.vaultEngine(),
       embed: (texts) => hub.vaultEmbed(texts),
     }),
+    liveStudy: (id: string) => hub.studies.get(String(id)),
+    liveStudySave: (id: string, makeLibrary?: boolean) => hub.studies.saveNote(id, makeLibrary === true),
+    liveStudyUndo: (id: string) => hub.studies.undoNote(id),
     // Cortex in Claude Code and Claude Desktop. A test or demo run gets a home of its own, so it never
     // touches the real Claude config of the computer it runs on.
     ...connectApi(() => ({
@@ -590,6 +603,7 @@ function registerIpc(): void {
     updateAccount: (id: string, patch: Parameters<typeof hub.updateAccount>[1]) => hub.updateAccount(id, patch),
     removeAccount: (id: string) => hub.removeAccount(id),
     refreshAccounts: (id?: string) => hub.accounts.refresh(id),
+    refreshModels: (id: string) => hub.accounts.refreshModels(id),
     login: (id: string) => hub.accounts.login(id),
     submitLoginCode: (id: string, code: string) => hub.accounts.submitLoginCode(id, code),
     cancelLogin: (id: string) => hub.accounts.cancelLogin(id),
@@ -632,7 +646,7 @@ function registerIpc(): void {
     resetLearning: () => hub.learning.reset(),
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
     openChat: (id: string) => hub.openChat(id),
-    checkActivity: (chatId: string, accountId: string) => hub.checkActivity(chatId, accountId),
+    checkActivity: (chatId: string, accountId: string, includeSettled?: boolean) => hub.checkActivity(chatId, accountId, includeSettled === true),
     updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
     deleteChat: (id: string) => hub.deleteChat(id),
     searchChats: (q: string) => hub.search(q),
@@ -679,6 +693,9 @@ function registerIpc(): void {
     steer: async (req: Parameters<typeof hub.steer>[0]) => hub.steer(req),
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
+    resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
+    olderClips: async (chatId: string, noticeId: string) => hub.olderClips(String(chatId), String(noticeId)),
+    reuseClips: async (chatId: string, accountId: string, itemId: string) => hub.reuseClips(String(chatId), String(accountId), String(itemId)),
     folderChanges: (id: string) => hub.folderChanges(id),
     folderProbe: (dir: string | null) => folderProbe(dir),
     // Demo and test runs never write into the person's real Documents.
@@ -711,6 +728,10 @@ function registerIpc(): void {
       return { file }
     },
     videoCapability: (id: string) => hub.videoCapability(id),
+    previewPlacement: (id: string) => hub.previewPlacement(id),
+    clipSizes: (paths: string[]) => clipSizes(paths),
+    estimateClips: (id: string, paths: string[]) => estimates.start(id, paths),
+    cancelEstimate: (id: string) => estimates.cancel(id),
     soundReach: async (id: string, model?: string) => hub.soundReach(String(id), typeof model === 'string' ? model : undefined),
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
@@ -765,12 +786,11 @@ function registerIpc(): void {
     // Task worktrees: each coding task's own checkout, reviewed and merged from the window (src/main/worktrees.ts).
     setChatWorktrees: (chatId: string, on: boolean) => hub.setChatWorktrees(String(chatId), !!on),
     worktreeReview: (chatId: string, taskId: string) => hub.worktreeReview(String(chatId), String(taskId)),
-    worktreeDiff: (chatId: string, taskId: string, rel: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || '')),
-    worktreeMerge: (chatId: string, taskId: string) => hub.worktreeMerge(String(chatId), String(taskId)),
+    worktreeDiff: (chatId: string, taskId: string, rel: string, stamp?: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || ''), stamp),
+    worktreeMerge: (chatId: string, taskId: string, stamp?: string) => hub.worktreeMerge(String(chatId), String(taskId), stamp),
     worktreeChanges: (chatId: string, taskId: string, feedback: string) => hub.worktreeChanges(String(chatId), String(taskId), String(feedback || '')),
     worktreeDiscard: (chatId: string, taskId: string) => hub.worktreeDiscard(String(chatId), String(taskId)),
     worktreeSummary: () => hub.worktreeSummary(),
-    worktreeCleanup: () => hub.worktreeCleanup(),
     githubList: (q: { cwd?: string | null; address?: string | null }) => github.list({ cwd: q?.cwd ? String(q.cwd) : null, address: q?.address ? String(q.address) : null }),
     // Watches and the inbox. The window speaks for the user: a watch saved here is the user's own.
     watches: () => hub.watches.list(),
@@ -797,6 +817,7 @@ function registerIpc(): void {
       if (brave && exists(brave.folder)) shell.showItemInFolder(brave.folder)
     },
     respondQuestion: (id: string, answers: Record<string, string> | null) => hub.respondQuestion(id, answers),
+    respondParallel: (id: string, count: number) => hub.respondParallel(String(id), count),
     cancelTask: (chatId: string, id: string) => hub.cancelTask(chatId, id, true).then(() => undefined),
 
     saveMemory: (note: { id?: string; title: string; body: string; kind?: 'preference' | 'fact' | 'decision' | 'lesson'; scope?: string | null }) =>
@@ -876,7 +897,7 @@ function registerIpc(): void {
   }
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
-    if (['scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
+    if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
     if (!fn) throw new Error(`Unknown method ${method}`)
@@ -967,6 +988,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
 
   app.on('before-quit', (event) => {
     filmJobs.stopAll()
+    estimates.cancel()
     if (!quitting && !TESTING) note('lifecycle', { event: 'quitting', pid: process.pid })
     try { hub?.flushBeforeUpdate() } catch (error) { note('shutdown', error) }
     if (updateStatus?.state === 'installing') {

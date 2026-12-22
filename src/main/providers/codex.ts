@@ -135,6 +135,19 @@ export function threadOptions(o: RuntimeOptions, level: PermissionLevel): Thread
 }
 
 /** Codex wraps every command in a PowerShell invocation on Windows. Show the inner command. */
+/**
+ * Codex reads the web with one tool and says in `action` what it did: a search, a page it opened, or a look
+ * for words inside a page. The SDK's types leave the field out. Without it, a search stays a search: the
+ * words alone never count as an opened page.
+ */
+export function openedPage(item: unknown): { opened?: string; reading?: true; queries?: string[] } {
+  const a = (item as { action?: { type?: unknown; url?: unknown; queries?: unknown } | null })?.action
+  const type = typeof a?.type === 'string' ? a.type.replace(/_/g, '').toLowerCase() : ''
+  if (type === 'openpage' || type === 'findinpage') return { reading: true, ...(typeof a?.url === 'string' && /^https?:\/\//i.test(a.url) ? { opened: a.url } : {}) }
+  const queries = Array.isArray(a?.queries) ? a.queries.filter((q): q is string => typeof q === 'string' && !!q.trim()) : []
+  return queries.length > 1 ? { queries } : {}
+}
+
 function prettyCommand(cmd: string): string {
   const m = /powershell(?:\.exe)?"?\s+(?:-NoProfile\s+)?-Command\s+(.*)$/is.exec(cmd)
   let inner = m ? m[1].trim() : cmd
@@ -173,8 +186,15 @@ export class CodexRuntime implements AgentRuntime {
   private videoCut: string | null = null
   /** Set when the person asks for offline work during the run: native video stays off until the run ends. */
   private offlineCut = false
+  /**
+   * This turn's native timeline, until its receipt is given. A run that is let go (Stop past its grace, the app
+   * closing) gives the receipt on the way out instead, so the checkpoint is kept (dispose).
+   */
+  private timeline: NativeTimeline | null = null
   /** How long a run that was asked to stop gets to do so before the app moves on without it. Never applies to a run nobody asked to stop. */
   static abortGraceMs = 15_000
+  /** Reads an approved clip's own timing before its review (ffprobe on the local file). Checks give fixed timing here. */
+  static clipTiming: ConstructorParameters<typeof NativeTimeline>[0] = undefined
   private briefed: boolean
   private level: PermissionLevel
   private threadId: string | null
@@ -255,14 +275,16 @@ export class CodexRuntime implements AgentRuntime {
     let views = 0
     let limitsInRow = 0
     const windows = new Map<string, number>()
-    const timeline = new NativeTimeline()
+    const timeline = new NativeTimeline(CodexRuntime.clipTiming, this.o.host.reviewCheckpoints?.() === true)
+    this.timeline = timeline
     const watchVideo = (kind: VideoToolKind, args: Record<string, unknown> | undefined, failed: boolean,
       result: Extract<ThreadItem, { type: 'mcp_tool_call' }>['result'], message?: string, record?: MediaRecord): void => {
       const parts = failed ? [] : result?.content || []
       limitsInRow = failed && rateLimited(message) ? limitsInRow + 1 : 0
       if (limitsInRow >= VIDEO_BOUNDS.limitsInRow) return this.cutVideo('OpenAI rate-limited ' + limitsInRow + ' video calls in a row')
+      // A failed call delivered nothing, whatever its result holds: it binds no reference and advances nothing.
       if (kind === 'metadata') {
-        timeline.metadata(failed ? undefined : args, parts, result?.structured_content)
+        timeline.metadata(failed ? undefined : args, parts, failed ? undefined : result?.structured_content)
         if (!failed) clips++
         return
       }
@@ -270,8 +292,16 @@ export class CodexRuntime implements AgentRuntime {
       const key = createHash('sha1').update(JSON.stringify([args?.source_ref, args?.start, args?.end, args?.fps, args?.modalities, args?.cursor])).digest('hex')
       const seen = (windows.get(key) || 0) + 1
       windows.set(key, seen)
-      const page = timeline.view(args, parts, failed ? undefined : result?.structured_content, record)
+      const page = failed ? undefined : timeline.view(args, parts, result?.structured_content, record)
+      if (page && !this.disposed && this.timeline === timeline && this.o.host.reviewActivity) {
+        const step = timeline.activity()
+        if (step) this.o.host.reviewActivity(step)
+      }
       if (page?.stop) return this.cutVideo(page.stop)
+      if (page?.advanced) {
+        windows.delete(key)
+        return
+      }
       if (!page) views++
       const budget = videoBudget(clips)
       const why = seen >= VIDEO_BOUNDS.repeats ? `the same video window was requested ${seen} times`
@@ -383,7 +413,7 @@ export class CodexRuntime implements AgentRuntime {
             return
           }
           case 'web_search':
-            begin('WebSearch', { query: item.query })
+            begin('WebSearch', { query: item.query, ...openedPage(item) })
             if (phase === 'completed') finish('', false)
             return
           case 'todo_list':
@@ -408,13 +438,19 @@ export class CodexRuntime implements AgentRuntime {
         if (allowed && input.nativeTimeline?.length) {
           preparingVideo = true
           const signal = this.abort.signal
-          const timing = await timeline.prepare(input.nativeTimeline, signal)
+          const timing = await timeline.prepare(input.nativeTimeline, signal, input.nativeClips)
           signal.throwIfAborted()
           if (timing) text = timing + text
           preparingVideo = false
         }
         // A different teammate can receive the offline direction during the local probe,
         // before the first client with video access has even been constructed.
+        if (allowed && timeline.changed()) {
+          allowed = false
+          this.videoCut = 'an approved file changed before review'
+          this.emit({ type: 'notice', level: 'warn', text: 'A clip changed before review started. The video connector is off. Attach the current file and approve it again.' })
+          text = opening + 'Keep media local. The approved file changed before review. Do not open it or use online media tools.\n\n' + (input.localText ?? input.text)
+        }
         if (this.offlineCut) {
           allowed = false
           text = opening + 'Media approval was withdrawn. Keep all clips local and do not use online media tools.\n\n' +
@@ -516,6 +552,7 @@ export class CodexRuntime implements AgentRuntime {
       input = {
         nativeVideoFor: keep && !this.videoCut ? this.o.account.id : undefined,
         nativeTimeline: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeTimeline || []),
+        nativeClips: this.offlineCut ? [] : more.filter(m => allowNativeVideo(this.o, m)).flatMap(m => m.nativeClips || []),
         text: said.join('\n\n'),
         images: [...(preparingVideo ? input.images || [] : []), ...more.flatMap((m) => m.images || [])],
         origin: { kind: 'human' },
@@ -525,7 +562,8 @@ export class CodexRuntime implements AgentRuntime {
 
     for (const id of open) this.emit({ type: 'tool-end', id, output: '', isError: false })
     for (const p of this.newImages(started)) this.emit({ type: 'image', path: p })
-    const receipt = timeline.receipt()
+    this.timeline = null
+    const receipt = timeline.receipt(this.interrupted ? 'stopped' : error ? 'error' : this.videoCut ? 'paused' : 'done')
     if (receipt) this.emit({ type: 'notice', ...receipt })
 
     const limit = !!error && (/usage limit|rate limit|quota|too many requests/i.test(error) || isLimitText(error))
@@ -586,6 +624,10 @@ export class CodexRuntime implements AgentRuntime {
     this.stopRun()
   }
 
+  reviewCheckpoint() {
+    return this.timeline?.liveSnapshot()
+  }
+
   async setPermission(level: PermissionLevel): Promise<void> {
     this.level = level
     this.o.permission = level
@@ -596,6 +638,11 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   dispose(): void {
+    // A review under way keeps its checkpoint: told once, before anything else of this run stops being heard.
+    const left = this.timeline
+    this.timeline = null
+    const receipt = left?.receipt(this.interrupted ? 'stopped' : 'closed')
+    if (receipt && !this.disposed) this.o.host.emit({ type: 'notice', ...receipt })
     this.disposed = true
     try {
       this.abort?.abort()

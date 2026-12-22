@@ -116,6 +116,8 @@ export type EvidenceRef =
   | { kind: 'task'; taskId: string }
   /** The chat's goal: from when it was set until now, or until it ended. */
   | { kind: 'goal' }
+  /** Everything the team did in the chat since a moment (the person's request, for Work). */
+  | { kind: 'since'; from: number }
 
 export interface Evidence {
   /** The stretch of time it covers. */
@@ -148,6 +150,8 @@ export interface Evidence {
   /** Who worked on it, for the record. */
   agents: string[]
   models: string[]
+  /** The record does not reach back to the start: older trace files were trimmed. */
+  partial?: boolean
 }
 
 export const NO_EVIDENCE: Evidence = { from: 0, to: 0, changed: [], ran: [], runs: [], passed: [], uncertain: [], reviewed: [], agents: [], models: [] }
@@ -159,36 +163,337 @@ export const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'Shell', 'BashOutput']
 /** Tools that write or change files. */
 export const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'FileChange'])
 
+// Telling a check that really ran from one that was only named, listed, installed or echoed.
+// A shell command is read the way the shell reads it: split into the commands it runs one after
+// another, wrappers peeled off (cd, env, npx, pnpm exec, poetry run, python -m, bash -c, docker
+// compose run ...), and only the program that actually runs is matched against the known check
+// runners. So `git log --grep="pnpm test"`, `Write-Host "pnpm test"`, `npm install vitest` or a
+// PowerShell header in front of `Get-Content vitest.config.ts` are not test runs. Pure, and linear
+// in the length of the command.
+
+/** The check runners, by kind, in the order a command that names several is told by. */
 const RUNNERS: { what: string; match: RegExp }[] = [
   { what: 'Type check', match: /\b(tsc|typecheck|type-check|mypy|pyright)\b/i },
-  { what: 'Tests', match: /\b(node --test|vitest|jest|mocha|ava|playwright test|cypress run|pytest|py\.test|unittest|tox|nox|go test|cargo test|dotnet test|mvn (?:\S+ )*test|gradle\w* (?:\S+ )*test|rspec|phpunit|ctest|deno test|bun test)\b/i },
+  { what: 'Tests', match: /\b(node --test|vitest|jest|mocha|ava|playwright test|cypress run|pytest|py\.test|unittest|tox|nox|go test|cargo test|dotnet test|mvnw? (?:\S+ )*test|gradle\w* (?:\S+ )*test|rspec|phpunit|ctest|deno test|bun test)\b/i },
   { what: 'Tests', match: /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(test|tests|test:\S+|auto-test|e2e|check)\b/i },
-  { what: 'Lint', match: /\b(eslint|biome (check|lint)|ruff( check)?|flake8|pylint|clippy|golangci-lint|stylelint)\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?lint\b/i },
-  { what: 'Build', match: /\b(npm|pnpm|yarn|bun)\s+(run\s+)?build\b|\b(vite build|next build|webpack|rollup -c|cargo build|go build|dotnet build|mvn (?:\S+ )*package|gradle\w* (?:\S+ )*build|make( all)?|cmake --build|msbuild)\b/i },
+  { what: 'Lint', match: /\b(eslint|biome (check|lint)|ruff( check)?|flake8|pylint|cargo clippy|clippy|golangci-lint|stylelint)\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?lint\b/i },
+  { what: 'Build', match: /\b(npm|pnpm|yarn|bun)\s+(run\s+)?build\b|\b(vite build|next build|webpack|rollup -c|cargo build|go build|dotnet build|mvnw? (?:\S+ )*package|gradle\w* (?:\S+ )*build|make( all)?|cmake --build|msbuild)\b/i },
 ]
+/** The same, matched only where the running program starts. */
+const AT_START = RUNNERS.map((r) => ({ what: r.what, match: new RegExp(`^(?:${r.match.source})`, r.match.flags.replace('g', '')) }))
 
-/** A test, build, lint or type-check run, told from its command. null for any other command. */
-export function runOf(command: string): string | null {
-  const c = command.replace(/\s+/g, ' ')
-  // Looking at a tool is not running it.
-  if (/^\s*(cat|type|less|more|head|tail|grep|rg|findstr|ls|dir|echo|which|where|Get-Content|Select-String)\b/i.test(c) && !/[;&|]\s*(npm|pnpm|yarn|bun|npx|pytest|cargo|go|tsc)\b/i.test(c)) return null
-  return RUNNERS.find((r) => r.match.test(c))?.what || null
+/** One command of a command line, where it sits, and what follows it (';', '&&', '|', '&' ...). */
+interface Piece { text: string; start: number; end: number; sep: string }
+
+/** The check a command line runs: which kind, the command that runs it, and where that command ends. */
+interface RunPart {
+  what: string
+  /** A successful outer command can skip an optional script or a fallback entirely. */
+  optional: boolean
+  pipefail: boolean
+  /** The command that runs the check, as written. */
+  text: string
+  /** The running program and its words, wrappers peeled off ("vitest run src/a.test.ts"). */
+  core: string
+  /** Where the first check command ends in the whole line: what comes after decides whose exit code the line has. */
+  end: number
+  /** Started in the background (`&`, Start-Job, start /b): its result was not waited for. */
+  background: boolean
 }
 
-/** The line of a run's output that says how it went ("12 passed", "3 failed", "0 errors"), when there is one. */
+/** Splits a command line into the commands the shell runs one after another, minding quotes. */
+function piecesOf(line: string, offset: number): Piece[] {
+  const out: Piece[] = []
+  let start = 0
+  let quote = ''
+  const push = (end: number, sep: string): void => {
+    const text = line.slice(start, end)
+    if (text.trim()) out.push({ text, start: offset + start, end: offset + end, sep })
+  }
+  for (let i = 0; i < line.length; ) {
+    const ch = line[i]
+    if (quote) {
+      if (quote === '"' && (ch === '\\' || ch === '`') && i + 1 < line.length) i += 2
+      else {
+        if (ch === quote) quote = ''
+        i++
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      i++
+      continue
+    }
+    let n = 0
+    if (ch === '\n' || ch === '\r' || ch === ';') n = 1
+    else if (ch === '|') n = line[i + 1] === '|' || line[i + 1] === '&' ? 2 : 1
+    else if (ch === '&') {
+      if (line[i + 1] === '&') n = 2
+      // 2>&1, >&2 and &> are redirections; an `&` that starts a command is PowerShell's call operator.
+      else if (line[i - 1] !== '>' && line[i + 1] !== '>' && line.slice(start, i).trim()) n = 1
+    }
+    if (n) {
+      push(i, line.slice(i, i + n))
+      i += n
+      start = i
+    } else i++
+  }
+  push(line.length, '')
+  return out
+}
+
+interface Word { value: string; start: number; quoted: boolean }
+
+/** The words of one command, quotes taken off, with where each starts. */
+function wordsOf(text: string): Word[] {
+  const out: Word[] = []
+  let i = 0
+  while (i < text.length) {
+    while (i < text.length && /\s/.test(text[i])) i++
+    if (i >= text.length) break
+    const start = i
+    let value = ''
+    let quoted = false
+    while (i < text.length && !/\s/.test(text[i])) {
+      const ch = text[i]
+      if (ch === '"' || ch === "'") {
+        quoted = true
+        i++
+        while (i < text.length && text[i] !== ch) {
+          if (ch === '"' && (text[i] === '\\' || text[i] === '`') && /["\\`]/.test(text[i + 1] || '')) i++
+          value += text[i++]
+        }
+        i++
+      } else value += text[i++]
+    }
+    out.push({ value, start, quoted })
+  }
+  return out
+}
+
+/** A program's own name: no path, no extension, lower case. */
+function nameOf(word: string): string {
+  const w = word.replace(/^[({&]+/, '').replace(/[)}]+$/, '')
+  return (w.split(/[\\/]/).pop() || '').toLowerCase().replace(/\.(exe|cmd|bat|ps1|js|mjs|cjs)$/, '')
+}
+
+const PMS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+/** Flags of a package manager that take the next word as their value. */
+const PM_VALUED = new Set(['--filter', '-f', '--prefix', '-c', '--dir', '--workspace', '--cwd', '--config'])
+/** Programs that only start the next one: time, env, sudo ... */
+const PASS_THROUGH = new Set(['&', 'call', 'time', 'nice', 'nohup', 'sudo', 'exec', 'builtin', 'stdbuf', 'xvfb-run', 'caffeinate', 'wsl', 'env', 'cross-env', 'cross-env-shell'])
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell'])
+const RUNS_IN = new Set(['poetry', 'pipenv', 'pdm', 'hatch', 'rye', 'uv', 'pixi', 'conda', 'mamba', 'micromamba', 'pipx'])
+const PYTHONS = /^(python[\d.]*|py|pythonw)$/
+
+/** Past the flags from k on; those in `valued` take the next word too. */
+function pastFlags(ws: Word[], k: number, valued: Set<string> = new Set()): number {
+  while (k < ws.length && /^-/.test(ws[k].value) && ws[k].value !== '--') {
+    const flag = ws[k].value.toLowerCase()
+    k += valued.has(flag) && !flag.includes('=') ? 2 : 1
+  }
+  return k
+}
+
+interface Found { cands: string[]; text: string; core: string; start: number; end: number; background: boolean; fallback?: boolean; pipefail?: boolean }
+
+/** What one command really runs, with its wrappers peeled off. Several when it hands a whole line to another shell. */
+function runsOf(piece: Piece, line: string, depth: number): Found[] {
+  const ws = wordsOf(piece.text)
+  let background = piece.sep === '&'
+  let i = 0
+  const inner = (k: number): Found[] => {
+    // A shell given a line to run: the line is read as its own command line.
+    if (depth > 3 || k >= ws.length) return []
+    const w = ws[k]
+    const at = piece.start + w.start
+    const sub = k === ws.length - 1 ? (w.quoted ? { text: w.value, at: at + 1 } : { text: w.value, at }) : { text: piece.text.slice(w.start), at }
+    return findRuns(sub.text, sub.at, depth + 1).map((f) => ({ ...f, background: f.background || background }))
+  }
+  for (let guard = 0; guard < 16 && i < ws.length; guard++) {
+    const raw = ws[i].value
+    if (!ws[i].quoted && /^[({]+$/.test(raw)) {
+      i++
+      continue
+    }
+    if (!ws[i].quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) {
+      i++ // FOO=bar before the program
+      continue
+    }
+    const n = nameOf(raw)
+    const next = ws[i + 1]?.value.toLowerCase()
+    if (PASS_THROUGH.has(n) || raw === '&') {
+      if (n === 'nohup') background = background || piece.sep === '&'
+      i = pastFlags(ws, i + 1, new Set(['-u', '-n', '-g', '-c']))
+    } else if (n === 'timeout') {
+      i = pastFlags(ws, i + 1, new Set(['-s', '-k', '--signal', '--kill-after']))
+      if (/^\d/.test(ws[i]?.value || '')) i++
+    } else if (n === 'dotenv') {
+      const dash = ws.findIndex((w, k) => k > i && w.value === '--')
+      i = dash > 0 ? dash + 1 : pastFlags(ws, i + 1, new Set(['-e', '-c', '-v']))
+    } else if (n === 'command') {
+      if (next === '-v') return [] // names the program, runs nothing
+      i++
+    } else if (n === 'cmd' && next && /^\/[ck]$/.test(next)) {
+      return inner(i + 2)
+    } else if (SHELLS.has(n)) {
+      let k = i + 1
+      while (k < ws.length && /^-/.test(ws[k].value)) {
+        const f = ws[k].value.toLowerCase()
+        if (/^-[a-z]*c$/.test(f) || f === '-command' || f === '--command') return inner(k + 1)
+        k++
+      }
+      return [] // a script file, or encoded: what it runs is not in the record
+    } else if (n === 'invoke-expression' || n === 'iex') {
+      return inner(i + 1)
+    } else if (n === 'start-job' || n === 'start-threadjob') {
+      background = !/\b(Wait-Job|Receive-Job\b[^|;]*-Wait)\b/i.test(line)
+      i = pastFlags(ws, i + 1, new Set(['-name', '-argumentlist']))
+      if (/^-scriptblock$/i.test(ws[i]?.value || '')) i++
+    } else if (n === 'start' && next && /^\//.test(next)) {
+      background = background || !ws.some((w) => /^\/wait$/i.test(w.value))
+      i++
+      while (i < ws.length && /^\//.test(ws[i].value)) i++
+    } else if (n === 'npx' || n === 'bunx' || n === 'pnpx' || n === 'uvx') {
+      i = pastFlags(ws, i + 1, new Set(['-p', '--package', '--from', '--with']))
+    } else if (RUNS_IN.has(n) && next === 'run') {
+      i = pastFlags(ws, i + 2, new Set(['-n', '--name', '-p', '--prefix', '--with', '--python', '-e', '--env', '--group', '--extra', '--package']))
+      if (ws[i]?.value === '--') i++
+    } else if (n === 'bundle' && next === 'exec') {
+      i += 2
+    } else if (PYTHONS.test(n)) {
+      let k = i + 1
+      while (k < ws.length && /^-/.test(ws[k].value) && ws[k].value !== '-m' && ws[k].value !== '-c') k += /^-[XW]$/.test(ws[k].value) ? 2 : 1
+      if (ws[k]?.value === '-c') return [] // a line of code: whatever it mentions, it is not a check run
+      if (ws[k]?.value !== '-m') break
+      i = k + 1
+    } else if (n === 'node' || n === 'tsx' || n === 'ts-node') {
+      let k = i + 1
+      let test = false
+      while (k < ws.length && /^-/.test(ws[k].value)) {
+        const f = ws[k].value
+        if (/^(-e|-p|-pe|--eval|--print)(=|$)/.test(f)) return []
+        if (f === '--test') test = true
+        k += /^(-r|--require|--import|--loader|-C|--conditions)$/.test(f) ? 2 : 1
+      }
+      if (test) {
+        const rest = ws.slice(i + 1).map((w) => w.value).filter((v) => v !== '--test')
+        return [{ cands: [['node --test', ...rest].join(' ')], text: piece.text, core: ['node --test', ...rest].join(' '), start: piece.start, end: piece.end, background }]
+      }
+      if (k >= ws.length) break
+      i = k // node path/to/jest.js: the script is the program
+    } else if (n === 'docker' || n === 'podman' || n === 'docker-compose') {
+      let k = i + 1
+      if (ws[k]?.value === 'compose') k++
+      if (!/^(run|exec)$/.test(ws[k]?.value || '')) break
+      k = pastFlags(ws, k + 1, new Set(['-e', '--env', '-w', '--workdir', '-u', '--user', '--name', '-v', '--volume', '-p', '--publish', '--entrypoint', '--env-file', '--network', '-l', '--label']))
+      i = k + 1
+    } else if (PMS.has(n)) {
+      // pnpm exec X, pnpm dlx X, yarn dlx X, npm exec -- X: X is the program.
+      let k = pastFlags(ws, i + 1, PM_VALUED)
+      if (ws[k]?.value === 'workspace') k = pastFlags(ws, k + 2, PM_VALUED)
+      const sub = ws[k]?.value
+      if (sub === 'exec' || sub === 'dlx' || sub === 'x') {
+        i = pastFlags(ws, k + 1, PM_VALUED)
+        if (ws[i]?.value === '--') i++
+        continue
+      }
+      const rest = ws.slice(k).map((w) => w.value)
+      const own = rest[0] === 'run' || rest[0] === 'run-script' ? rest.slice(1) : rest
+      return [{ cands: [[n, ...ws.slice(i + 1).map((w) => w.value)].join(' '), [n, ...rest].join(' '), own.join(' ')], text: piece.text, core: [n, ...rest].join(' '), start: piece.start, end: piece.end, background }]
+    } else break
+  }
+  if (i >= ws.length) return []
+  const core = [nameOf(ws[i].value), ...ws.slice(i + 1).map((w) => w.value)].join(' ')
+  return [{ cands: [core], text: piece.text, core, start: piece.start, end: piece.end, background }]
+}
+
+function findRuns(line: string, offset: number, depth: number): Found[] {
+  let fallback = false
+  let pipefail = false
+  return piecesOf(line, offset).flatMap((p) => {
+    const option = /^\s*set\s+([-+])[a-z]*o\s+pipefail\s*$/.exec(p.text)
+    if (option && !fallback) pipefail = option[1] === '-'
+    const found = runsOf(p, line, depth)
+    for (const f of found) {
+      if (fallback) f.fallback = true
+      // Only a setting in the same shell changes the exit status of its pipelines.
+      if (pipefail && f.start === p.start) f.pipefail = true
+    }
+    if (p.sep !== '|' && p.sep !== '|&') fallback = p.sep === '||'
+    return found
+  })
+}
+
+/** Listing, describing or planning the checks instead of running them. */
+const NOT_RUN = /\s(--help|-h|--version|--listTests|--list-tests|--list|-list|--listFilesOnly|--collect-only|--co|--dry-run|--dryRun|--showConfig|--show-config|--no-run|--init|--fixtures|--markers)(?=\s|=|$)/i
+/** Whether a check command only lists, describes or plans the checks. */
+function listsOnly(text: string, core = ''): boolean {
+  return NOT_RUN.test(` ${text}`) || /^vitest list\b/i.test(core)
+}
+
+/**
+ * The check a command line really runs, or null when it runs none: naming a runner in a string,
+ * a commit message, a path or an install is not running it. When it runs several, the kind is told
+ * in the order of RUNNERS (a type check, then tests, lint, build), as before.
+ */
+function runPart(command: string): RunPart | null {
+  if (!command || !command.trim()) return null
+  const found = findRuns(command, 0, 0)
+  const kinds = found.map((f) => AT_START.find((r) => f.cands.some((c) => r.match.test(c)))?.what)
+  let best = -1
+  let first = -1
+  for (let k = 0; k < found.length; k++) {
+    const what = kinds[k]
+    if (!what) continue
+    if (first < 0) first = k
+    const rank = RUNNERS.findIndex((r) => r.what === what)
+    const bestRank = best < 0 ? Infinity : RUNNERS.findIndex((r) => r.what === kinds[best])
+    // The highest kind wins; within a kind, a command that really runs beats one that only lists.
+    if (rank < bestRank || (rank === bestRank && listsOnly(found[best].text, found[best].core) && !listsOnly(found[k].text, found[k].core))) best = k
+  }
+  if (best < 0) return null
+  const f = found[best]
+  const optional = !!f.fallback || /(?:^|\s)--if-present(?:=true)?(?=\s|$)/i.test(f.text)
+  return { what: kinds[best] as string, text: f.text, core: f.core, end: found[first].end,
+    background: f.background, optional, pipefail: !!found[first].pipefail }
+}
+
+/**
+ * A test, build, lint or type-check run, told from its command. null for any other command: one
+ * that only names, installs, lists the files of or echoes a runner is not a run (runPart).
+ */
+export function runOf(command: string): string | null {
+  return runPart(command)?.what || null
+}
+
+/** How many lines at the end of a run's output are read for its result line. */
+const TAIL_LINES = 40
+
+/**
+ * The line of a run's output that says how it went ("12 passed", "3 failed", "0 errors"), when there is one.
+ * Failures come first, wherever they are: in the last lines, or as a runner's own failure total further
+ * up (a long log after it must not hide it). Then a run in which nothing was tested (no tests found, all
+ * skipped, none selected), then the count of passes. One pass over the output.
+ */
 export function runSummary(output: string): string | undefined {
   const lines = output.split(/\r?\n/).map((l) => l.replace(/\u001b\[[0-9;]*m/g, '').trim()).filter(Boolean)
-  let summary: string | undefined
-  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 40; i--) {
-    const l = lines[i]
-    // A trailing successful step must not hide an empty run or a failure count.
-    if (FAILS.test(l) || NO_TESTS.test(l)) {
-      const start = Math.max(0, l.search(FAILS.test(l) ? FAILS : NO_TESTS) - 50)
-      return l.slice(start, start + 140)
-    }
-    if (!summary && (PASSES.test(l) || /\b\d+\s+(passed|passing|failed|failing|errors?|tests?)\b/i.test(l) || /\b(passed|failed)[, ]+\d+/i.test(l))) summary = l.length > 140 ? l.slice(0, 139) + '…' : l
+  const from = Math.max(0, lines.length - TAIL_LINES)
+  const clip = (l: string, re: RegExp): string => {
+    const start = Math.max(0, l.search(re) - 50)
+    return l.slice(start, start + 140)
   }
-  return summary
+  for (let i = lines.length - 1; i >= from; i--) if (failLine(lines[i])) return clip(lines[i], FAILS)
+  for (let i = from - 1; i >= 0; i--) if (FAIL_TOTAL.test(lines[i])) return lines[i].slice(0, 140)
+  for (let i = lines.length - 1; i >= from; i--) if (noneLine(lines[i])) return clip(lines[i], /\S/)
+  for (let i = lines.length - 1; i >= from; i--) {
+    const l = lines[i]
+    if (PASSES.test(l) || /\b\d+\s+(passed|passing|failed|failing|errors?|tests?)\b/i.test(l) || /\b(passed|failed)[, ]+\d+/i.test(l)) return l.length > 140 ? l.slice(0, 139) + '…' : l
+  }
+  // "[no test files]" for one package says nothing about the others; alone, it says nothing ran.
+  for (let i = lines.length - 1; i >= from; i--) if (NO_FILES.test(lines[i])) return lines[i].slice(0, 140)
+  return undefined
 }
 
 // ───────────── what a run really showed ─────────────
@@ -210,24 +515,33 @@ export interface CheckRun {
   ts: number
 }
 
-/** Flags that list, describe or plan the work instead of doing it. */
-const NOT_RUN = /\s(--help|--version|--listTests|--list-tests|--collect-only|--co|--dry-run|--dryRun|--showConfig|--show-config)(?=\s|=|$)/i
 /** Output that says nothing was tested. */
 const NO_TESTS = /^# tests 0$|\b(no tests? (were |was )?(found|ran|run|to run|collected|executed)|no test files? found|no test suites? found|collected 0 items|ran 0 tests|0 tests? (passed|ran|run|executed)|tests?:?\s+0 (passed|total))\b/i
 /** Output that counts failures above zero. */
 const FAILS = /\b[1-9]\d*\s+(failed|failing|failures?|errors?)\b|\b(failed|failures|errors)\s*[:=]\s*[1-9]\d*\b|^# fail [1-9]\d*\b|^\s*FAIL\b|\bFound [1-9]\d* errors?\b/i
 /** Output that counts passes above zero. */
 const PASSES = /\b[1-9]\d*\s+(passed|passing|tests? passed|tests? ok)\b|^# pass [1-9]\d*\b|^\s*(ok|PASS)\b|\bFound 0 errors\b|\b0 errors?\b/i
-
-/** Where the check itself sits in a command: the first runner it names. */
-function runnerEnd(command: string): number {
-  let end = -1
-  for (const r of RUNNERS) {
-    const m = new RegExp(r.match.source, r.match.flags.replace('g', '')).exec(command)
-    if (m && (end < 0 || m.index + m[0].length < end)) end = m.index + m[0].length
-  }
-  return end
+/** A line that names a test that passed ("✓ shows 2 failed payments"): its words are the test's name, not a count. */
+const PASS_MARK = /^(✓|✔|√|ok\b|PASS\b)/
+/** A runner's own failure total, as it prints it. Read anywhere in the output, so only in these exact shapes. */
+const FAIL_TOTAL = /^(?:(?:Tests?|Test Files|Test Suites|Suites):?\s+.*\b[1-9]\d*\s+failed\b|[1-9]\d*\s+(?:failed|failing)(?:$|\s*[,;|(]|\s+\d)|=+ .*\b[1-9]\d* (?:failed|errors?)\b.* =+$|# fail [1-9]\d*$|FAILED \((?:failures|errors)=[1-9]|test result: FAILED\b|Found [1-9]\d* errors?\b|--- FAIL\b|FAIL(?:\s|$)|✖ [1-9]\d* problems?\b)/
+/** "[no test files]": one package of several had none. */
+const NO_FILES = /\[no test files\]/i
+/** A line that counts failures. */
+const failLine = (l: string): boolean => FAILS.test(l) && !PASS_MARK.test(l)
+/**
+ * A line that says the whole run tested nothing: no tests found, nothing selected, every test
+ * skipped or pending. A mixed total ("2 skipped, 7 passed") is not one.
+ */
+function noneLine(l: string): boolean {
+  if (/^No projects matched the filters?\b/i.test(l)) return true
+  if (NO_TESTS.test(l) || /^0 passing\b/.test(l) || /^# pass 0$/.test(l) || /(^|[\s/])0 selected\b/.test(l)) return true
+  const counted = /\b[1-9]\d*\s+(passed|failed|errors?|xfailed|xpassed)\b/i.test(l)
+  if (/^(Tests?|Test Files|Test Suites):?\s/.test(l) && /\b[1-9]\d*\s+(skipped|todo|pending)\b/.test(l) && !counted) return true
+  return /^=+ .*\bin [\d.]+m?s\b.*=+$/.test(l) && /\b(skipped|deselected)\b/.test(l) && !counted
 }
+/** A result line that says nothing was tested. */
+const noTests = (l: string): boolean => noneLine(l) || NO_FILES.test(l)
 
 /**
  * Whether a run's exit code is its own. 'piped': its output went through `| tail` and the like, so
@@ -235,11 +549,15 @@ function runnerEnd(command: string): number {
  * command after `;` decides the exit, so a failure would not show.
  */
 export function exitOf(command: string): 'direct' | 'piped' | 'masked' {
-  const end = runnerEnd(command)
+  return commandExit(command, runPart(command))
+}
+
+function commandExit(command: string, part: RunPart | null): 'direct' | 'piped' | 'masked' {
+  const end = part?.end ?? -1
   const rest = (end < 0 ? command : command.slice(end)).replace(/\d?>&\d|\d?>\s*\S+/g, ' ')
-  if (/\|\|/.test(rest)) return 'masked'
-  if (/(^|[^|])\|(?!\|)/.test(rest)) return /pipefail/i.test(command) ? 'direct' : 'piped'
+  if (part?.optional || /\|\|/.test(rest)) return 'masked'
   if (/;\s*\S|\n\s*\S|(^|[^&])&(?!&)\s*\S/.test(rest)) return 'masked'
+  if (/(^|[^|])\|(?!\|)/.test(rest)) return part?.pipefail ? 'direct' : 'piped'
   return 'direct'
 }
 
@@ -249,11 +567,14 @@ export function exitOf(command: string): 'direct' | 'piped' | 'masked' {
  * when the exit was hidden, a count of passes in the output), no failures counted, and some tests run.
  */
 export function runVerdict(command: string, ok: boolean, summary?: string): { state: RunState; why?: string } {
-  if (NOT_RUN.test(command)) return { state: 'not-run', why: 'It only listed, described or planned the checks; nothing was run.' }
+  const part = runPart(command)
+  if (part ? listsOnly(part.text, part.core) : listsOnly(command)) return { state: 'not-run', why: 'It only listed, described or planned the checks; nothing was run.' }
   const s = summary || ''
-  const fails = FAILS.test(s)
-  const none = NO_TESTS.test(s)
-  const exit = exitOf(command)
+  const fails = failLine(s) || FAIL_TOTAL.test(s)
+  const none = noTests(s)
+  // Started in the background: the command came back before the run did. A failure seen is still one.
+  if (part?.background) return fails ? { state: 'failed', why: `The output says "${s}".` } : { state: 'unknown', why: 'It was started in the background, so its result was not waited for.' }
+  const exit = commandExit(command, part)
   if (exit === 'direct') {
     if (!ok && !none) return { state: 'failed' }
     if (fails) return { state: 'failed', why: `The output says "${s}", although the command ended without an error.` }
@@ -263,6 +584,10 @@ export function runVerdict(command: string, ok: boolean, summary?: string): { st
   if (fails) return { state: 'failed', why: `The output says "${s}".` }
   if (none) return { state: 'unknown', why: `No tests ran ("${s}").` }
   if (!ok) return { state: 'failed' }
+  if (part?.optional && !PASSES.test(s)) return { state: 'unknown', why: 'The command could have skipped this check. No pass count was recorded.' }
+  if (exit === 'masked' && /(?:\|\||[;\n])\s*(?:echo|printf|write-(?:host|output))\b/i.test(command.slice(part?.end ?? 0))) {
+    return { state: 'unknown', why: 'A later command could have printed the result and hidden a failure.' }
+  }
   if (PASSES.test(s)) return { state: 'passed', why: `Read from its output ("${s}"): its exit code was not its own.` }
   return { state: 'unknown', why: exit === 'piped' ? 'Its output went through a pipe, so the exit code was not its own, and no count of passes was seen.' : 'The command would have ended without an error even if it failed ("|| …", or a later command decides the exit).' }
 }
@@ -276,7 +601,7 @@ export function runVerdict(command: string, ok: boolean, summary?: string): { st
 export function runPassed(ok: boolean, summary?: string, command?: string): boolean {
   if (command !== undefined) return runVerdict(command, ok, summary).state === 'passed'
   const s = summary || ''
-  return ok && !FAILS.test(s) && !NO_TESTS.test(s)
+  return ok && !failLine(s) && !FAIL_TOTAL.test(s) && !noTests(s)
 }
 
 /** The suite a check command runs, so a retry of the same one replaces it and a different one does not. */
@@ -481,9 +806,11 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   const who = new Set<string>()
   const models = new Set<string>()
   /** The latest run of each check suite, and when code (not words or pictures) last changed, and which file. */
-  const lastRun = new Map<string, { what: string; ts: number; command: string; summary?: string; by: string; state: RunState; why?: string }>()
-  let lastChange = 0
-  let lastChanged = ''
+  const lastRun = new Map<string, { what: string; ts: number; start: number; at: number; command: string; summary?: string; by: string; state: RunState; why?: string }>()
+  // Code changes, in record order: a run is current only if none came after it, or while it ran.
+  const codeChanges: { ts: number; at: number; path: string }[] = []
+  let lastChangeAt = -1
+  let latestChange = 0
   const failedSteps: { name: string; input: string; tail?: string; by: string; agent: string; ts: number; command?: string }[] = []
   let lastSaid = ''
   /** Turns that were stopped, and tasks that did not finish: told together, after the records are read. */
@@ -496,7 +823,8 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   /** Each reviewer's or judge's finished task, the last record of it. */
   const reviews = new Map<string, { by: string; title: string; result: string; ts: number }>()
 
-  for (const r of recs) {
+  for (let at = 0; at < recs.length; at++) {
+    const r = recs[at]
     if (r.t === 'turn-start') {
       who.add(nameOf(r.agent))
       if (r.model) models.add(r.model)
@@ -512,8 +840,9 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
       if (r.paths?.length && r.ok) {
         const code = r.paths.find(codeFile)
         if (code) {
-          lastChange = r.ts
-          lastChanged = code
+          codeChanges.push({ ts: r.ts, at, path: code })
+          lastChangeAt = at
+          latestChange = Math.max(latestChange, r.ts)
         }
         r.paths.forEach((p, i) => {
           const e = changed.find((c) => same(c.path, p))
@@ -526,12 +855,15 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
         })
       }
       if (r.command) {
-        const what = r.run?.what || runOf(r.command)
+        // Told from the command itself: a run recorded by an older reading of commands (r.run) that
+        // only named a runner is not one, and its recorded "passed" is decided again from the exit and output.
+        const what = runOf(r.command)
         if (what) {
           const summary = r.run?.summary || (r.tail ? runSummary(r.tail) : undefined)
           const v = runVerdict(r.command, r.ok, summary)
           ran.push({ command: r.command, ok: r.ok, ms: r.ms, by, ts: r.ts, verdict: v.state })
-          lastRun.set(`${what}|${suiteOf(r.command)}`, { what, ts: r.ts, command: r.command, summary, by, state: v.state, why: v.why })
+          // A step is recorded when it ends; it began its duration earlier.
+          lastRun.set(`${what}|${suiteOf(r.command)}`, { what, ts: r.ts, start: r.ts - Math.max(0, r.ms || 0), at, command: r.command, summary, by, state: v.state, why: v.why })
         } else ran.push({ command: r.command, ok: r.ok, ms: r.ms, by, ts: r.ts })
       }
       if (!r.ok) failedSteps.push({ name: r.name, input: r.input, tail: r.tail, by, agent: r.agent, ts: r.ts, command: r.command })
@@ -540,11 +872,10 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
       else if (r.event === 'check' && r.text) checks.push({ met: false, text: r.text, round: r.round, ts: r.ts })
     } else if (r.t === 'task') {
       if (r.status === 'running') began.add(r.id)
-      if (r.status === 'failed' || r.status === 'interrupted' || r.status === 'cancelled') {
-        const i = unfinished.findIndex((u) => u.id === r.id)
-        if (i >= 0) unfinished.splice(i, 1)
-        unfinished.push({ id: r.id, to: r.to, title: r.title, status: r.status })
-      }
+      // The task's latest status is where it stands: one taken up again (or finished) after it failed or was stopped is not left unfinished.
+      const i = unfinished.findIndex((u) => u.id === r.id)
+      if (i >= 0) unfinished.splice(i, 1)
+      if (r.status === 'failed' || r.status === 'interrupted' || r.status === 'cancelled') unfinished.push({ id: r.id, to: r.to, title: r.title, status: r.status })
       else if (r.status === 'done' && r.result && REVIEW_TASK.test(r.title)) reviews.set(r.id, { by: nameOf(r.to), title: r.title, result: r.result, ts: r.ts })
     }
   }
@@ -570,11 +901,22 @@ export function evidenceOf(records: TraceRecord[], from: number, to: number, nam
   // same command with fewer narrowing words (the whole suite after one file) covers the narrower one.
   const suites = [...lastRun.entries()].map(([key, r]) => ({ key: key.slice(r.what.length + 1), ...r }))
   const runs: CheckRun[] = []
+  // Code that changed after a run was recorded, or while it ran (it began before the change was made),
+  // was not what it checked. Same timestamps are told apart by record order.
+  const changedSince = (s: { start: number; at: number }): boolean => lastChangeAt > s.at || latestChange > s.start
+  const changeAfter = (s: { start: number; at: number }): string => {
+    for (let k = codeChanges.length - 1; k >= 0; k--) {
+      const c = codeChanges[k]
+      if (c.at > s.at) return `${c.path} changed after it passed, and it was not run again.`
+      if (c.ts > s.start) return `${c.path} changed while it was running, and it was not run again.`
+    }
+    return ''
+  }
   for (const s of suites) {
     // A later pass that covers it settles it, as long as that pass itself was on the final code.
-    if (suites.some((o) => o !== s && o.what === s.what && o.state === 'passed' && o.ts > s.ts && o.ts >= lastChange && (covers(o.key, s.key) || (s.state === 'passed' && refreshes(o.key, s.key))))) continue
-    const stale = s.state === 'passed' && lastChange > s.ts
-    runs.push({ what: s.what, command: s.command, state: stale ? 'stale' : s.state, summary: s.summary, why: stale ? `${lastChanged} changed after it passed, and it was not run again.` : s.why, by: s.by, ts: s.ts })
+    if (suites.some((o) => o !== s && o.what === s.what && o.state === 'passed' && o.at > s.at && !changedSince(o) && (covers(o.key, s.key) || (s.state === 'passed' && refreshes(o.key, s.key))))) continue
+    const stale = s.state === 'passed' && changedSince(s)
+    runs.push({ what: s.what, command: s.command, state: stale ? 'stale' : s.state, summary: s.summary, why: stale ? changeAfter(s) : s.why, by: s.by, ts: s.ts })
   }
   runs.sort((a, b) => a.ts - b.ts)
   const several = (what: string): boolean => runs.filter((r) => r.what === what).length > 1

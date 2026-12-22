@@ -17,6 +17,7 @@ export const MODE_ICON: Record<WorkMode, ComponentType<LucideProps>> = {
 
 /** The icon for each of the app's own slash commands. */
 export const COMMAND_ICON: Record<string, ComponentType<LucideProps>> = {
+  progress: Eye,
   goal: Target,
   loop: Repeat,
   plan: ListChecks,

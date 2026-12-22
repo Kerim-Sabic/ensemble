@@ -18,10 +18,64 @@ export const TRACE_MAX_BYTES = 4 * 1024 * 1024
 export const TRACE_KEEP_FILES = 4
 /** Files larger than this are not hashed. */
 const HASH_MAX_BYTES = 4 * 1024 * 1024
+/**
+ * At most this much of a chat's trace is read for Work (the window's panel and a message that carries on
+ * with the job), newest first. A long job past it is read from its latest part and marked partial.
+ */
+export const WORK_READ_BYTES = 2 * 1024 * 1024
+
+/**
+ * A chat's trace read backwards for Work: newest file first, each from its end, until the records reach
+ * `from` or the byte budget is spent. A file cut by the budget starts at its first whole line. A file that
+ * is missing (never written, or rotated away meanwhile) is passed over; one that rotated while being read
+ * would be read twice, so records an older file repeats are dropped.
+ */
+class ReadBack {
+  private chunks: TraceRecord[][] = []
+  reached = false
+  cut = false
+  left: number
+  constructor(readonly from: number, budget: number) {
+    this.left = budget
+  }
+  get done(): boolean {
+    return this.reached || this.cut || this.left <= 0
+  }
+  /** How much of a file of `size` bytes to read: its last `take` bytes. */
+  take(size: number): number {
+    return Math.max(0, Math.min(size, this.left))
+  }
+  add(buf: Buffer, size: number): void {
+    const take = buf.length
+    this.left -= take
+    let text = buf.toString('utf8')
+    // Cut by the budget: the first line is only the end of one. Spent exactly: older files are not read either.
+    if (take < size) text = text.slice(text.indexOf('\n') + 1)
+    if (take < size || this.left <= 0) this.cut = true
+    let recs: TraceRecord[] = []
+    for (const line of text.split('\n')) {
+      if (!line) continue
+      try {
+        recs.push(JSON.parse(line) as TraceRecord)
+      } catch {
+        /* a line cut short by a crash */
+      }
+    }
+    const newer = this.chunks[0]?.[0]?.ts
+    if (newer !== undefined && recs.length && recs[recs.length - 1].ts > newer) recs = recs.filter((r) => r.ts < newer)
+    this.chunks.unshift(recs)
+    if (recs.length && recs[0].ts <= this.from) this.reached = true
+  }
+  records(): TraceRecord[] {
+    return this.chunks.flat()
+  }
+}
 
 /** What the tracer asks the hub for. */
 export interface TraceHost {
   dataDir: string
+  /** E.g. the owning chat was deleted while a worker was closing. */
+  accepts?(chatId: string): boolean
   chat(id: string): Chat | undefined
   /** An account, or an agent started in a chat, by id. */
   who(id: string): Account | undefined
@@ -211,6 +265,7 @@ export class Tracer {
   }
 
   private write(chatId: string, rec: TraceRecord): void {
+    if (this.host.accepts?.(chatId) === false) return
     let body: string
     try {
       body = JSON.stringify(rec)
@@ -221,6 +276,7 @@ export class Tracer {
     const prev = this.lines.get(chatId) || Promise.resolve()
     const next = prev
       .then(async () => {
+        if (this.host.accepts?.(chatId) === false) return
         if (this.breakWrites) throw new Error('trace writes are switched off')
         const file = this.file(chatId)
         let size = this.sizes.get(chatId)
@@ -443,6 +499,66 @@ export class Tracer {
     return q.limit && out.length > q.limit ? out.slice(-q.limit) : out
   }
 
+  /** Everything the team did since a moment (Work: since the person's request), marked partial when the records read do not reach back to it. */
+  private since(recs: TraceRecord[], from: number, partial: boolean): Evidence {
+    const nameOf = (id: string): string => this.host.who(id)?.name || id
+    const e = evidenceOf(recs, from, Date.now(), nameOf)
+    return partial ? { ...e, partial: true } : e
+  }
+
+  /**
+   * What the team did since `from`, read now, for a message being sent (Work's record goes with it): newest
+   * first, only as far back as `from`, and never more than `budget` bytes (ReadBack). Writes still on their
+   * way are not in it.
+   */
+  evidenceSinceNow(chatId: string, from: number, budget = WORK_READ_BYTES): Evidence {
+    const back = new ReadBack(from, budget)
+    for (let n = 0; n <= TRACE_KEEP_FILES && !back.done; n++) {
+      let fd: number | undefined
+      try {
+        fd = fs.openSync(n ? this.file(chatId, n) : this.file(chatId), 'r')
+        const size = fs.fstatSync(fd).size
+        const buf = Buffer.alloc(back.take(size))
+        const got = buf.length ? fs.readSync(fd, buf, 0, buf.length, size - buf.length) : 0
+        back.add(buf.subarray(0, got), size)
+      } catch {
+        /* not there (never written, or rotated away meanwhile) */
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd)
+      }
+    }
+    return this.sinceOf(chatId, back)
+  }
+
+  /** The same for the window, without holding up the main process: read with promises, after the writes queued so far. */
+  private async evidenceSince(chatId: string, from: number, budget = WORK_READ_BYTES): Promise<Evidence> {
+    await this.flush(chatId)
+    const back = new ReadBack(from, budget)
+    for (let n = 0; n <= TRACE_KEEP_FILES && !back.done; n++) {
+      let fh: fs.promises.FileHandle | undefined
+      try {
+        fh = await fs.promises.open(n ? this.file(chatId, n) : this.file(chatId), 'r')
+        const size = (await fh.stat()).size
+        const buf = Buffer.alloc(back.take(size))
+        const got = buf.length ? (await fh.read(buf, 0, buf.length, size - buf.length)).bytesRead : 0
+        back.add(buf.subarray(0, got), size)
+      } catch {
+        /* not there */
+      } finally {
+        await fh?.close().catch(() => undefined)
+      }
+    }
+    return this.sinceOf(chatId, back)
+  }
+
+  /** Evidence from a read back: partial when it does not reach `from` and older records exist (trimmed, or past the budget). */
+  private sinceOf(chatId: string, back: ReadBack): Evidence {
+    const recs = back.records()
+    const partial = !back.reached && (back.cut || fs.existsSync(this.file(chatId, TRACE_KEEP_FILES)))
+    if (!recs.length) return { ...NO_EVIDENCE, from: back.from, partial: partial || undefined }
+    return this.since(recs, back.from, partial)
+  }
+
   /** An agent and whoever it started (and they started) in a stretch of the trace. */
   private family(recs: TraceRecord[], owner: string, from: number, to: number): Set<string> {
     const agents = new Set<string>([owner])
@@ -460,6 +576,7 @@ export class Tracer {
 
   /** What changed, what ran, what passed and what is still uncertain, for a reply, a task or the chat's goal. */
   async evidence(chatId: string, ref: EvidenceRef): Promise<Evidence> {
+    if (ref.kind === 'since') return this.evidenceSince(chatId, ref.from)
     const recs = await this.read(chatId)
     if (!recs.length) return NO_EVIDENCE
     const nameOf = (id: string): string => this.host.who(id)?.name || id

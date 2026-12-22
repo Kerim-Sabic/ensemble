@@ -1,4 +1,5 @@
 import type { TurnUsage, UsageTotal } from './usage'
+import type { ParallelAcceptance, ParallelClaim, ParallelInspection, ParallelPreview } from './parallel'
 import type { CortexUndoResult, CortexAcceptResult, CortexActivity, CortexDiagnosis, CortexTumor, CortexTumorAction, CortexTumorResult, CortexGraphData, CortexHit, CortexLibraryInfo, CortexNote, CortexNoteRow, CortexRelated, CortexResortOptions, CortexResortReport, CortexResortProgress, CortexDiagnoseProgress, CortexSaveResult, CortexTreeNode, ReviewItem } from './cortex-types'
 import type { OperatorBridge, OperatorHubEvent } from './operator-ui'
 import type { TaskLimits } from './runaway'
@@ -40,6 +41,8 @@ export interface Account {
 }
 
 export interface SpawnInfo {
+  /** Permanent binding for a person-reviewed parallel assignment. */
+  parallel?: boolean
   chatId: string
   /** The account whose sign-in and allowance it uses. */
   base: string
@@ -59,6 +62,8 @@ export const baseOf = (a: Pick<Account, 'id' | 'spawned'>): string => a.spawned?
 
 export interface ModelOption {
   value: string
+  /** The provider's current target of an alias. The saved selection remains the alias. */
+  resolvedModel?: string
   inputModalities?: string[]
   label: string
   description?: string
@@ -138,6 +143,11 @@ export interface Supply {
   window?: 'session' | 'weekly'
 }
 
+export interface Placement {
+  next?: string
+  rows: { id: string; reason: string; open: boolean }[]
+}
+
 /**
  * A lead that ran out (or was about to) and the teammate who took over by itself. Kept on the
  * chat until the lead changes again, so the window can say "covered by" and offer to hand back.
@@ -161,6 +171,8 @@ export interface Settings {
   defaultPermission: PermissionLevel
   defaultCwd: string | null
   claudePath: string | null
+  /** Only the standard user installation, and only after an explicit opt-in. */
+  autoUpdateClaude?: boolean
   onboarded: boolean
   memoryEnabled: boolean
   /** Memory with receipts: after a chat goes quiet, one short look back on the lightest model proposes notes, each resting on an exact quote. */
@@ -225,6 +237,16 @@ export interface Settings {
    * An account with a model picked by hand is left alone.
    */
   smartModels: boolean
+  /** Opt in to one automatic worker per free sign-in, keeping the lead's sign-in clear. */
+  idleAccounts?: boolean
+  /** A lighter reply for simple messages in Auto, and activity checks without a provider. */
+  quickReplies?: boolean
+  /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
+  reviewCheckpoints?: boolean
+  /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
+  protectedHandoffs?: boolean
+  /** Ask before starting one group of independent work in a clean repository. */
+  parallelWork?: boolean
   /** How many extra agents the team may start in one chat. 0 means none, -1 lets the app decide from the allowance left. */
   maxAgents: number
   /** How many agents any one agent may start. */
@@ -289,6 +311,8 @@ export interface Folder {
 }
 
 export interface Chat {
+  /** This chat includes protected assignments and needs to be checked even after a long absence. */
+  protectedHistory?: boolean
   id: string
   title: string
   /** A request to keep video work offline carries over to follow-ups and helpers. */
@@ -492,6 +516,7 @@ export interface AgentState {
   requestedEffort?: string
   lastSignalAt?: number
   signalKind?: RunSignal
+  reviewActivity?: import('./review-progress').ReviewActivity
   toolHeartbeatAt?: number
   resumedAt?: number
   pendingItemId?: string
@@ -522,6 +547,15 @@ export interface Attachment {
   kind: 'image' | 'file'
 }
 
+/** Clips put back for the message box (resumeClips, reuseClips, olderClips), in order. Never with an approval, and never with a time to restart at. */
+export interface ResumedClips {
+  files: { name: string; path: string; kind: 'file' }[]
+  /** For each file, the clip of the earlier review it is (resumeClips only). */
+  clips: { n: number }[]
+  /** Clips that could not be put back, and why, in fixed words. 'finished since': a later review in this chat has all of it. */
+  left: { n: number; why: 'not recorded' | 'changed or missing' | 'not found' | 'ambiguous' | 'finished since' }[]
+}
+
 export interface QuestionSpec {
   question: string
   header?: string
@@ -536,8 +570,9 @@ interface ItemBase {
 
 export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
-   * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself. */
-  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; unsent?: boolean })
+   * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
+   * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -603,6 +638,7 @@ export type Item =
       kind: 'question'
       requestId: string
       questions: QuestionSpec[]
+      parallel?: ParallelPreview
       status: 'pending' | 'answered' | 'expired'
       answers?: Record<string, string>
     })
@@ -614,6 +650,12 @@ export type Item =
       action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean }
       /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
       handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
+      /**
+       * A native video review's checkpoint: per clip, what came back of pictures and sound, as bounded numbers
+       * (src/shared/review-progress.ts). `text` keeps the 7.0.8 wording for older readers. Read only through
+       * reviewProgress(), which drops anything that is not a number or a known state.
+       */
+      review?: import('./review-progress').ReviewProgress
     })
   | (ItemBase & {
       /**
@@ -678,6 +720,15 @@ export type ItemKind = Item['kind']
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
 
 export interface Task {
+  parallel?: ParallelClaim
+  /** An idempotency key digest and a per-dispatch generation. Never an account credential. */
+  handoff?: {
+    key?: string
+    signature: string
+    attempt: number
+    /** A result on disk whose chat row may still be in transit. Never a request to run the model again. */
+    pendingReport?: string
+  }
   id: string
   chatId: string
   /** Which assignment this work belongs to, if delegated from a running task. */
@@ -750,12 +801,14 @@ export interface TaskWorktree {
   baseSha: string
   /** The top folder of the project checkout. */
   repo: string
-  state: 'active' | 'merged' | 'discarded'
+  state: 'active' | 'merged' | 'discarded' | 'kept'
   createdAt: number
-  /** When it was merged or discarded. */
+  /** When it was merged, set aside for manual use, or discarded. */
   closedAt?: number
   /** The merge commit. */
   mergeSha?: string
+  /** A merge may already be in Git. Only reconcile it, never repeat it. */
+  accepting?: ParallelAcceptance
   /** Rounds of "ask for changes" so far. */
   rounds?: number
 }
@@ -769,6 +822,7 @@ export interface WorktreeCommit {
 
 /** What the review pane shows for a task's worktree. */
 export interface WorktreeReview {
+  parallel?: ParallelInspection
   path: string
   branch: string
   base: string
@@ -844,6 +898,7 @@ export interface AccountCandidate {
 
 /** What a new computer already has, for the first-run screens. */
 export interface SetupStatus {
+  claudeCanUpdate?: boolean
   /** Claude Code can be found (installed, or set in Settings). */
   claude: boolean
   /** The ChatGPT runtime is bundled, so this is normally true. */
@@ -1055,6 +1110,7 @@ export interface Bootstrap {
   memory: MemoryNote[]
   /** The skills library (curated and learned). Absent in a build from before it. */
   skills?: import('./skills').SkillInfo[]
+  studies?: import('./live-study').LiveSummary[]
   screens: ScreenState[]
   vault: VaultInfo | null
   env: {
@@ -1147,6 +1203,9 @@ export type HubEvent =
   | { type: 'task'; task: Task }
   | { type: 'memory'; notes: MemoryNote[] }
   | { type: 'skills'; skills: import('./skills').SkillInfo[] }
+  /** A study moved on (src/shared/live-study.ts), or its chat was deleted. */
+  | { type: 'study'; study: import('./live-study').LiveSummary; record: import('./live-study').LiveStudy }
+  | { type: 'study-gone'; id: string }
   | { type: 'toast'; level: 'info' | 'warn' | 'error'; text: string }
   | { type: 'crazy-launch'; chatId: string }
   | { type: 'theme'; dark: boolean }
@@ -1164,8 +1223,17 @@ export type HubEvent =
   | { type: 'summon'; fresh?: boolean }
 
 export interface SendRequest {
+  /** Chosen locally for this message. Carries no approvals. */
+  scope?: import('./request-scope').RequestScope
+  /** The person chose to steer a busy Gemini session for this message only. */
+  liveGemini?: true
   /** One optional, user-approved Google media request. Never part of the saved message. */
   geminiReview?: import('./gemini-review').GeminiReview
+  /**
+   * Sent from a Work move (src/shared/work.ts): the request it follows up, by its row id in this chat's
+   * lead transcript. The engine then gives the lead the app's record of that work with the message.
+   */
+  work?: { requestId: string }
   chatId: string
   to: string
   text: string
@@ -1239,6 +1307,7 @@ export interface EnsembleApi extends OperatorBridge {
   onEvent(cb: (ev: HubEvent) => void): () => void
 
   updateSettings(patch: Partial<Settings>): Promise<Settings>
+  previewPlacement(chatId: string): Promise<Placement | null>
 
   discoverAccounts(): Promise<AccountCandidate[]>
   setupStatus(): Promise<SetupStatus>
@@ -1248,6 +1317,7 @@ export interface EnsembleApi extends OperatorBridge {
   updateAccount(id: string, patch: Partial<Pick<Account, 'name' | 'accent' | 'model' | 'effort' | 'role' | 'enabled'>>): Promise<Account>
   removeAccount(id: string): Promise<void>
   refreshAccounts(id?: string): Promise<void>
+  refreshModels(id: string): Promise<boolean>
   login(id: string): Promise<void>
   submitLoginCode(id: string, code: string): Promise<void>
   cancelLogin(id: string): Promise<void>
@@ -1256,7 +1326,7 @@ export interface EnsembleApi extends OperatorBridge {
   createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Promise<Chat>
   openChat(id: string): Promise<ChatSnapshot>
   /** Read only the current local run. Does not create a session or contact an account. */
-  checkActivity(chatId: string, accountId: string): Promise<AgentState | null>
+  checkActivity(chatId: string, accountId: string, includeSettled?: boolean): Promise<AgentState | null>
   updateChat(id: string, patch: Partial<Pick<Chat, 'title' | 'cwd' | 'permission' | 'pinned' | 'folderId'>>): Promise<Chat>
   deleteChat(id: string): Promise<void>
 
@@ -1362,6 +1432,19 @@ export interface EnsembleApi extends OperatorBridge {
   resumeChat(id: string): Promise<void>
   /** Leaves what was cut short as it is. */
   dismissRecovery(id: string): Promise<void>
+  /**
+   * A native review's clips put back for the message box, from the checkpoint notice `noticeId` in this chat: each the
+   * very file the person attached then, checked to be unchanged. Without `clips`, the ones still to be picked up as
+   * each stands now. Unapproved: nothing is sent or approved here.
+   */
+  resumeClips(chatId: string, noticeId: string, clips?: number[]): Promise<ResumedClips>
+  /**
+   * For a receipt from before checkpoints (7.0.8), which names no file: the clips of the person's own message it
+   * most likely followed, still there and unapproved. It cannot say which clip is which or whether one changed.
+   */
+  olderClips(chatId: string, noticeId: string): Promise<ResumedClips>
+  /** The clips attached to one of the person's own messages in this chat, still there and unapproved, to attach again. */
+  reuseClips(chatId: string, accountId: string, itemId: string): Promise<ResumedClips>
   exportChat(id: string): Promise<string | null>
   folderChanges(id: string): Promise<FolderChanges>
   /** First run: a folder's top-level names and whether it is a git repository (read only). */
@@ -1374,6 +1457,10 @@ export interface EnsembleApi extends OperatorBridge {
   previewDeliverable(id: string, path: string): Promise<FilePreview>
   saveDeliverableCopy(id: string, folder: string, name: string, text: string): Promise<{ file: string; relative?: string } | null>
   videoCapability(accountId: string): Promise<'ready' | 'unavailable' | 'unknown'>
+  /** Sizes of MP4 or WebM files already attached in the message box, for native video readiness: one local stat each, in order, never a path back. */
+  clipSizes(paths: string[]): Promise<import('./clip-readiness').ClipSize[]>
+  estimateClips(id: string, paths: string[]): Promise<import('./review-estimate').ClipTimingResult[]>
+  cancelEstimate(id: string): Promise<void>
   /** How this account's model (or the one named, for this message only) can take a sound: src/shared/media.ts. */
   soundReach(accountId: string, model?: string): Promise<import('./media').SoundReach>
   /** Puts files back to how they were before a reply. `apply: false` only previews. */
@@ -1406,6 +1493,12 @@ export interface EnsembleApi extends OperatorBridge {
 
   // ───────────── Cortex (src/main/cortex) ─────────────
   cortexLibrary(): Promise<CortexLibraryInfo | null>
+  cortexStudy(name: string, page?: number): Promise<import('./study-map').StudySnapshot | null>
+  cortexSaveStudy(name: string, fingerprint: string): Promise<import('./study-map').StudySaved>
+  /** The live record of a study; saving what it learned as a note (in a new library when asked for one), and taking that note back. */
+  liveStudy(id: string): Promise<import('./live-study').LiveStudy | null>
+  liveStudySave(id: string, makeLibrary?: boolean): Promise<{ ok: true; path?: string } | { ok: false; error: string }>
+  liveStudyUndo(id: string): Promise<{ ok: true; path?: string } | { ok: false; error: string }>
   cortexTree(): Promise<CortexTreeNode | null>
   cortexList(folder: string): Promise<CortexNoteRow[]>
   cortexRecent(): Promise<CortexNoteRow[]>
@@ -1506,17 +1599,15 @@ export interface EnsembleApi extends OperatorBridge {
   /** Task worktrees on or off for one chat. */
   setChatWorktrees(chatId: string, on: boolean): Promise<Chat>
   worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null>
-  worktreeDiff(chatId: string, taskId: string, path: string): Promise<string>
+  worktreeDiff(chatId: string, taskId: string, path: string, stamp?: string): Promise<string>
   /** Merge a task's branch into its base. Nothing changes when it would conflict. */
-  worktreeMerge(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
+  worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
   /** Send the task back to its teammate with feedback, in the same worktree. */
   worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }>
   /** Remove a task's worktree and branch, and the work in them. */
   worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }>
   /** Worktrees waiting for review, stale ones, and free space, for Settings. */
   worktreeSummary(): Promise<{ waiting: number; stale: number; freeGb: number | null }>
-  /** Remove stale worktrees (their tasks stopped or failed, or the folder is gone). Returns how many. */
-  worktreeCleanup(): Promise<number>
   /** From GitHub (read only): the repository of a folder or a pasted address, with its open issues, open pull requests and failed runs. */
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */
@@ -1534,6 +1625,7 @@ export interface EnsembleApi extends OperatorBridge {
   respondPermission(requestId: string, decision: PermissionDecision, note?: string): Promise<void>
   respondSocial(requestId: string, approve: boolean): Promise<boolean>
   respondQuestion(requestId: string, answers: Record<string, string> | null): Promise<void>
+  respondParallel(requestId: string, count: number): Promise<boolean>
   cancelTask(chatId: string, taskId: string): Promise<void>
 
   saveMemory(note: { id?: string; title: string; body: string; kind?: import('./memory').NoteKind; scope?: string | null }): Promise<MemoryNote>

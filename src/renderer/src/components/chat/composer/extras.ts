@@ -101,6 +101,8 @@ const GOAL_ACTION: Record<string, { label: string; hint: string }> = {
 export function previewOf(cmd: AppCommand | null, ultra = false): Preview | null {
   if (!cmd) return null
   switch (cmd.kind) {
+    case 'progress':
+      return { tone: 'mode', mode: 'quick', label: 'Check activity', hint: 'Local to this chat. No model calls.' }
     case 'goal':
       return { tone: 'goal', label: 'Goal', hint: 'The team keeps working until this is done' }
     case 'goal-action':

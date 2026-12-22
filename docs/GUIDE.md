@@ -48,7 +48,7 @@ Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent
 
 1. **[Download the installer](https://github.com/Kerim-Sabic/ensemble/releases/latest)** for Windows. It has no verified Windows publisher yet. [Check your download](#check-a-download) before you run it.
 2. **Try the demo team** for a scripted walkthrough with no account. For live work, sign in with Claude, ChatGPT or [Gemini](#using-gemini). You can select supported accounts already on the computer. Windows setup can install the Claude and Gemini helpers when needed.
-3. **Start a chat** in a project folder you trust. Open **Team → Network** at the top to follow the handoffs. In a narrow window, find **Team** in the **Chat** menu. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
+3. **Start a chat** in a project folder you trust. Open **Team** at the top to follow the handoffs. In a narrow window, find **Team** in the **Chat** menu. Try a small task first, such as finding the command that runs your tests. Check the permission level before asking for changes.
 
 Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** to install and reopen Ensemble, or choose **Later**. Later hides the card for that version and leaves installation for when you quit.
 
@@ -92,6 +92,28 @@ If even the controls are missing, quit Ensemble with **Command+Q**. From Termina
 
 Use **Direct** in the message menu or type `/direct` before a request for full-depth work by the selected account. Ensemble removes its delegation tools for that turn. Quick still favors short answers. Existing background tasks continue independently.
 
+### Ask for a short answer
+
+Choose **Quick** for a single message. For simple questions in Auto, opt into **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
+
+### Ask for one specific result
+
+Type a message to the lead in a private chat. Open **Auto** and select **Choose a result**. If the app would add film instructions, you can see that before sending. For a crash in a video editor, choose **Build or fix software**. You can ask for a real workflow, restart, retry, invalid input, narrow screen or interaction check. Select **Keep it with one owner** to remove the delegation tools.
+
+For a quick explanation, choose **Answer only**. The lead gets the message without Ensemble tools or connectors. The selected model can still use allowance. For production work, choose review, editing or creation. Media permissions stay separate.
+
+The choice appears above your words. You can reopen it, clear it or send it once. Editing the message or changing files or accounts clears it. If a reply is in progress, the chosen result starts with the next reply. Commands, goals, loops, pinned Max and shared chats keep their existing controls.
+
+### Review a small team before work starts
+
+Under **Settings → Team**, **Protect handoffs** saves each new assignment before it starts. When the worker stops unexpectedly or runs out of allowance, check the files and any outside effects before you decide to continue.
+
+**Review parallel work** lets the lead propose a group of independent coding tasks in a clean Git project with worktrees enabled. Each proposed job shows its owner, files and requested check. Expand the suggested worker count for the timing assumptions. You can approve a smaller group or keep the job together. Each worker uses its own sign-in's allowance and a separate folder. The first group gets protected handoffs even when protection for ordinary assignments is off. Further work needs another decision.
+
+Open a finished task's review to read the exact changes and the evidence for the check you asked for. Git verifies the proposed file changes. Run the project tests to check behavior. **Ask for changes** keeps the same owner and folder. **Set aside** keeps the branch and files on disk. Merge only when you're satisfied with the result.
+
+If the app closed during a merge, reopen its review. **Record existing merge** closes the record when Git confirms both original commits and the resulting file tree. This leaves your project untouched. If Git cannot confirm the result, compare the listed commits with the project's history, then choose **Check Git again**. Ensemble leaves the branch available and never repeats an uncertain merge.
+
 ### Max, Go crazy and deep teams
 
 <img src="media/ensemble-loop.webp" alt="One /gocrazy message: the network of agents forms, four versions are built and judged, and the winning page runs inside the answer. A 14-second loop, sped up" width="100%" />
@@ -103,9 +125,11 @@ Use **Direct** in the message menu or type `/direct` before a request for full-d
 - **Deep teams.** A builder can ask for a separate test or review. An empty, partial or blocked report stops dependent tasks and sends the issue back to the assigning agent. A task stays open until its helpers have reported.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/network-done-dark.png" />
-  <img src="screenshots/network-done.png" alt="The network after a Go crazy request: scouts sent home and faded, builders with their critics and testers, a fact-checker three levels deep, a verifier under a judge" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/team-stage-dark.png" />
+  <img src="screenshots/team-stage.png" alt="The Team tab with the demo team: the lead at the top, teammates and their helpers below with what each is doing, one waiting for an OK, and three finished agents in a row" width="100%" />
 </picture>
+
+**Team** shows the lead at the top and everyone working below, with what each is doing and for how long. When someone needs your OK, **Review** takes you to the question. Finished agents move to a row at the bottom, or stay as one line under a teammate who is still working, and larger teams group by the kind of work. **List** shows the same team in rows. Open **Between them** for the messages, or **Replay** to watch the handoffs again.
 
 ### The brain view
 
@@ -152,6 +176,14 @@ Open **Team** at the bottom left, select an account and scroll to **Team lead**.
 
 **Design work with real images.** When the team has a ChatGPT account, design requests get an image agent of their own. It makes a moodboard of clearly different directions first, then the pictures and assets the builders need. The builders put them in place, and the judges see the screens with the real images.
 
+### Find new models
+
+Open the model menu beside the message box or under **Team → account → Model**. Ensemble asks the signed-in provider for its latest list. **Refresh models** repeats the check without sending a message. If the check fails, the existing list stays available. Each account can have different access.
+
+Claude shortcuts such as **Opus** follow the version Claude Code reports. The picker shows that version and keeps your chosen shortcut and effort. If an update changes the model during a reply, the current reply can finish before the next one uses the new version.
+
+For a standard native Claude Code installation, **Team → Claude account → Keep Claude Code updated** lets Ensemble run Claude’s updater on this computer. This optional setting is off by default. It checks when enabled, at startup and every 30 minutes while Ensemble is open with a Claude account enabled. It applies to all accounts using that installation. Manage custom installations separately. A provider can still roll out access at different times for different accounts.
+
 ### Using Gemini
 
 1. Open **Team → Add an account** and choose **Gemini**. On a new installation you can also choose Gemini on the welcome screen.
@@ -161,6 +193,10 @@ Open **Team** at the bottom left, select an account and scroll to **Team lead**.
 ![Gemini leading a Windows demo chat with the model menu open](screenshots/gemini-menu.png)
 
 *The demo uses simulated models. Live choices and reasoning levels come from your account.*
+
+While Gemini is busy, Enter queues the next message. To correct the current reply, type your correction, click **After the reply** so it reads **Steers now**, then press Enter. A queued text message can also join with **Send now**. The choice applies once. Files and commands wait for their own reply. If you see **Delivery unconfirmed**, check the response before trying again. The session may already have received your words.
+
+To let Ensemble choose a free, signed-in Gemini for automatic work, open **Settings → Team → Use idle accounts** and review the eligible accounts. To make a direct request, choose Gemini in the chat itself. Neither requires the paid media connector.
 
 Ensemble shares **one Google sign-in** with Antigravity CLI on this computer. Signing out here also signs out that CLI. Gemini can lead or help in attended chats. For unattended checks use a supported Claude or ChatGPT account.
 
@@ -200,6 +236,10 @@ The connector returns pages of media. It cannot promise uninterrupted synchroniz
 Large pages can reach the model even when the activity record is shortened. Ensemble uses the connector’s page count for pictures when available and marks uncertain counts as “at least” or “unknown”. A shortened record alone does not pause review. If a review stops, check the agent’s last confirmed picture and sound times separately. Approve the clip again, select **Full timeline + sound**, and specify where each stream should resume. A timestamp in the activity record identifies a returned block and cannot establish that the model inspected every earlier moment.
 
 Repeated calls, empty results, rate limits and a finite page allowance can stop a review. A full review can use up to 2,048 productive pages per file, with a smaller limit based on the duration and frame count when known, and 4,096 across a reply. The agent is asked to name any gaps. You can request a narrower interval in another message. For public YouTube links with sound, see [Gemini media review](#gemini-media-review).
+
+**Settings → Video and sound → Keep progress during review** adds a restart point to the next ordinary chat save during a new full review. Open **Run details** to see the latest picture label and sound end separately. A gap can precede either one. After an unexpected exit you can use the saved report, approve the same unchanged files again on the same account in this chat, and ask to resume at the gaps. The newest work may be missing if the app closed before a save completed. This option starts off. It saves the timing record without granting any future media access.
+
+With **Keep progress during review** on, a shortened record can still give a usable restart point. Ensemble keeps times only for matching picture or sound blocks. New times can keep review moving even when the record omitted part of a page. The omitted portion stays uncertain. A repeated cursor or a real stall can still pause review.
 
 ### Sound files and what each model can take
 
@@ -256,7 +296,9 @@ During a turn, the bar above the message box follows the work even when you scro
 
 After a minute without new output the bar can show **No update for …**. Long reasoning or a command can go quiet. Click the bar to see the account, model, requested effort, last event and any available details. With several runs open, switch between them to find the one that needs attention.
 
-**Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate. If the turn has changed, reopen the details before deciding whether to stop it.
+**Check again** asks the local app whether it still has the same run open. It consumes no model allowance. It cannot confirm what the remote provider is doing. A tool can check in while there is still no new output. The two signals stay separate.
+
+If the panel reports that the reply ended or a different one started, choose **Refresh status**. This updates the activity indicators from this computer without sending a message or stopping a newer reply.
 
 ## Connect your projects and channels
 
@@ -377,6 +419,25 @@ Everything the team keeps between chats says where it came from, so you can chec
 - **Undo and Forget.** Undo any change; Forget removes a note everywhere.
 - **A small memory for each chat.** Each chat starts with at most 300 words chosen for it. Everything else, including the real messages of earlier chats, is searched when needed.
 - **A look back after a chat goes quiet.** The fastest model keeps only what a quote in the chat backs, up to 12 times a day, with a switch in Settings.
+
+### Follow a study in Cortex
+
+Try `/learn how to test checkout flows`, then choose **Watch in Cortex** above the message box.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/learning-live-dark.png" />
+  <img src="screenshots/learning-live.png" alt="A finished study in the demo: the topic in the middle, the pages its agents opened or requested on the left, the steps of the method on the right, and a list of what happened" width="100%" />
+</picture>
+
+The map grows from what the agents report: a page they open, a step of the method, the result of the check. Select anything to see where it came from. ChatGPT reports the pages it asks for but not whether they loaded, so those are marked **Requested, not confirmed**. An opened page isn't a verified fact. If the check sends a step back, you see it change. **Watch again** replays the study in the order it happened.
+
+When the check passes and notes are set to automatic, the study is saved as a note in your library. Otherwise you choose. **Undo** removes that note while it's unchanged. In a shared chat, Ensemble always asks first.
+
+You can also open a saved study from **Cortex → Learning map**, without creating a folder. Check its status first. A proposal needs review, and a pending update leaves the earlier checked method in use.
+
+Use **Trace links** to reveal the sources, the steps that cite them and the connections to other studies and notes. Select a dot or use the lists below the diagram. The map shows a selection to keep labels readable. In a large library, use **Next** or **Previous** for more matches. Dotted lines follow explicit citations. A shared URL explains a connection. It does not establish that the claim is true. The sequence shows how the links fit together. Use the version menu to see actual saved changes.
+
+**Preview as note** shows the exact Markdown and destination. **Create note** makes a separate copy of the current checked method, including links to up to 20 notes with a common source. If another note already uses the name, it stays untouched. Later edits to the skill leave your copy alone. Viewing the map itself runs locally and does not fetch the sources.
 
 ### Studying a YouTube channel
 

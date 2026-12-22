@@ -16,16 +16,19 @@ const keyOf = (chatId: string, ref: EvidenceRef): string => `${chatId}|${JSON.st
 /**
  * The evidence for a reply, a task or the goal. null until it has been read. `stamp` is what it
  * depends on (see evidenceStamp): when it changes, because a goal was checked, a task reported or
- * more was done, it is read again. What was read before stays on screen until the new one is in.
+ * more was done, it is read again. A reply can keep its own details during a refresh.
+ * Work offers actions, so it must wait for evidence matching the current request and revision.
  */
 export function useEvidence(chatId: string, ref: EvidenceRef | null, on = true, stamp = ''): Evidence | null {
-  const k = ref ? `${keyOf(chatId, ref)}|${stamp}` : ''
-  const [ev, setEv] = useState<Evidence | null>(() => (k ? cache.get(k) || null : null))
+  const id = ref ? keyOf(chatId, ref) : ''
+  const k = id ? `${id}|${stamp}` : ''
+  const scope = ref?.kind === 'since' ? k : id
+  const [entry, setEntry] = useState<{ scope: string; value: Evidence } | null>(null)
   useEffect(() => {
     if (!ref || !on) return
     const hit = cache.get(k)
     if (hit) {
-      setEv(hit)
+      setEntry({ scope, value: hit })
       return
     }
     let live = true
@@ -36,7 +39,7 @@ export function useEvidence(chatId: string, ref: EvidenceRef | null, on = true, 
           (e) => {
             cache.set(k, e)
             if (cache.size > 200) cache.delete(cache.keys().next().value as string)
-            if (live) setEv(e)
+            if (live) setEntry({ scope, value: e })
           },
           () => undefined,
         ),
@@ -48,8 +51,8 @@ export function useEvidence(chatId: string, ref: EvidenceRef | null, on = true, 
     }
     // The ref is rebuilt on every render; its text is what identifies it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, k, on])
-  return ev
+  }, [chatId, k, on, scope])
+  return cache.get(k) ?? (entry?.scope === scope ? entry.value : null)
 }
 
 /** How many transcript rows a chat has across everyone in it: one more means more was recorded. */

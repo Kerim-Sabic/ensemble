@@ -140,6 +140,7 @@ export function Switcher() {
       { id: 'go-today', label: 'Go to Today', icon: <House />, run: today },
       { id: 'go-review', label: 'Go to Review', icon: <ListChecks />, run: () => setTab('review') },
       { id: 'go-graph', label: 'Go to the graph', icon: <Network />, run: () => setTab('graph') },
+      { id: 'go-studies', label: 'Open the learning map', icon: <Network />, run: () => setTab('studies') },
       { id: 'go-learned', label: 'Go to What I learned', icon: <Lightbulb />, run: () => setTab('learned') },
       { id: 'rewire', label: 'Rewire the brain', hint: 'Places every note in a lobe and finds the links it should have', icon: <GitFork />, run: openResort },
       { id: 'diagnose', label: 'Diagnose: what is going wrong?', icon: <ScanSearch />, run: () => openDiagnose() },

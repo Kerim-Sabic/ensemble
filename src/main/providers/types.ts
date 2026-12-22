@@ -11,6 +11,8 @@ export interface TurnInput {
   nativeVideoFor?: string
   /** Approved files for the full timeline, held for this turn only. */
   nativeTimeline?: string[]
+  /** For those files: where each came from in the chat and any resume start the person sent. In memory only, never persisted. */
+  nativeClips?: import('@shared/review-progress').NativeClip[]
   images?: string[]
   /**
    * Sound files the person approved for this account to hear, with this human message only (src/shared/media.ts).
@@ -24,6 +26,8 @@ export interface TurnInput {
   origin: { kind: 'human' } | { kind: 'peer'; name: string }
   /** For a message steered into a turn under way: the transcript row it belongs to. */
   ref?: string
+  /** The person opted into holding ambiguous work for confirmation. */
+  holdOnLoss?: true
 }
 
 /** Said with a message the user sends into a turn under way, where the model reads it between steps. */
@@ -58,8 +62,15 @@ export type RuntimeEvent =
   | { type: 'tool-input'; id: string; input: unknown }
   | { type: 'tool-end'; id: string; output: string; isError: boolean }
   | { type: 'image'; path: string }
+  /**
+   * The helpers this agent's program still has at work in the background, by the step that started each (Claude Code
+   * lets them work on after the reply has ended). `waking`: the step whose helper just reported back between replies,
+   * while the program acts on it by itself. `gone`: the program was let go, and them with it (`stopped`: by the person).
+   */
+  | { type: 'background'; helpers: string[]; waking?: string | null; gone?: boolean; stopped?: boolean }
   | { type: 'usage'; usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> }
-  | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string }
+  /** review: a native review's checkpoint as typed numbers (src/shared/review-progress.ts), beside the text older readers show. */
+  | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; review?: import('@shared/review-progress').ReviewProgress }
   /** How full the agent's context window is after the latest reply. */
   | { type: 'context'; used: number; max: number }
   /** A likely next message from the person, offered after a reply. */
@@ -90,14 +101,20 @@ export type RuntimeEvent =
       /** Why it failed, when we can tell. */
       reason?: 'limit' | 'auth' | 'other'
       error?: string
-      /** Messages steered into this turn that never reached the agent (it was stopped, or failed, first): their refs. */
+      /** Unconfirmed follow-ups. The server may have seen them before the connection broke. */
       missed?: string[]
+      /** A reply may already have taken effect. Never send a second copy automatically. */
+      noReplay?: boolean
     }
-  /** A message steered into the turn under way has reached the agent. */
+  /** The provider acknowledged the follow-up. This cannot prove the model followed it. */
   | { type: 'steered'; ref: string }
+  | { type: 'steer-unconfirmed'; ref: string }
   | { type: 'exit'; error?: string }
 
 export interface RuntimeHost {
+  /** Sample once per turn. A cached runtime may serve multiple turns. */
+  reviewCheckpoints?(): boolean
+  reviewActivity?(step: import('@shared/review-progress').ReviewActivity): void
   emit(ev: RuntimeEvent): void
   /**
    * `auto` is set when nobody was asked: at Full access the step was decided at once by a second
@@ -159,7 +176,7 @@ export interface RuntimeOptions {
   forkSession?: boolean
   /** Role and team briefing appended to the agent's own instructions. */
   direct?: boolean
-  /** JSON-only response to a self-contained prompt. */
+  /** Self-contained response, no connectors or actions. The prompt sets the output format. */
   jsonOnly?: boolean
   briefing: string
   /**
@@ -195,14 +212,12 @@ export interface ToolGate {
 }
 
 export interface AgentRuntime {
+  /** Current full review at transcript save time. Never creates a media grant. */
+  reviewCheckpoint?(): import('@shared/review-progress').ReviewProgress | undefined
   /** Begin a turn. The caller guarantees the previous turn has ended. */
   send(input: TurnInput): void
-  /**
-   * Hands the turn under way a message from the user. True when the runtime took it: it reaches
-   * the agent within this turn (reported by a 'steered' event), or is listed as missed when the
-   * turn ends. False when no turn is under way or the runtime cannot: the caller queues it instead.
-   */
-  steer?(input: TurnInput): boolean
+  /** If true, use turn-local receipt IDs and wait for a separate acknowledgement. */
+  readonly confirmsSteers?: boolean
   /**
    * Words for the turn under way, from the person, while the agent works. The runtime gets them
    * into this same turn (between its steps, or by stopping at a safe point and carrying on at once

@@ -26,8 +26,16 @@ export function videoModel(model?: ModelOption): boolean {
   return !!model && model.inputModalities?.includes('audio') === true && model.inputModalities.includes('image')
 }
 
+/** Explicit media restrictions also cover the browser and tools on later turns.
+ * A quoted feature name or a question about offline playback cannot opt a chat back in. */
+export function withdrawsMedia(text: string): boolean {
+  const normalized = text.trim().replaceAll('’', "'").replace(/[ \t]+/g, ' ')
+  return /(?:^|[.!?;:,\n]\s*|\b(?:please|also|and|now) )(?:media (?:approval|consent|permission) (?:was|is|has been) (?:withdrawn|revoked)|(?:withdraw|revoke) (?:my |all )?media (?:approval|consent|permission)|keep (?:all |the |these |my |all my |all the )?(?:clips?|videos?|media|sound|audio|footage) (?:local(?:ly)?|on (?:this|my) (?:computer|device|mac|pc))|(?:do not|don't|never) use (?:any )?online media (?:tools|services))\b/i.test(normalized)
+}
+
 /** Use the same offline rule for channel research and for an attached video. */
 export function localSourcesOnly(text: string): boolean {
+  if (withdrawsMedia(text)) return true
   return /\b(?:offline|local(?:ly)?[- ]only|only local(?:ly)?|(?:files?|exports?|sources?|clips?|data|footage) only|no (?:web|network|internet|online)|without (?:the )?(?:internet|network|web)|(?:do not|don'?t|never) (?:go online|use (?:the )?(?:internet|web|network)|browse)|bez interneta|lokalno)\b/i.test(text.replaceAll('’', "'"))
 }
 
@@ -55,12 +63,13 @@ export function timelinePaths(files: Attachment[], text: string, accountId?: str
   return paths.length ? [...new Set(paths)] : undefined
 }
 
-export function videoContext(files: Attachment[], text: string, accountId?: string, channelStudy = false): string {
+export function videoContext(files: Attachment[], text: string, accountId?: string, channelStudy = false, requested?: import('./film-direction').FilmTask | null): string {
   const videos = files.filter(f => videoFile(f.path))
   const selected = approvedVideos(videos, text, accountId)
-  const guidance = channelStudy ? '' : filmDirection(text, !!videos.length, !!selected.length)
+  const guidance = channelStudy ? '' : filmDirection(text, !!videos.length, !!selected.length, requested)
   const production = guidance ? '<film-direction>\n' + guidance + '\n</film-direction>\n\n' : ''
   if (!videos.length) return production
+  if (requested === null && !selected.length) return 'Keep attached clips local. They supply context only. Do not upload, review, edit or produce media.\n\n'
   const lines = ['<video-review>']
   if (selected.length) {
     const timeline = timelinePaths(selected, text, accountId)

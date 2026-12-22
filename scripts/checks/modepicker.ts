@@ -10,8 +10,8 @@ export default async function modePickerChecks(c: Ctx): Promise<void> {
   const S = (mode: WorkMode, pinned = false): ModeState => ({ mode, pinned })
   const after = (choices: ModeChoice[], from: ModeState = S('chat')): ModeState => choices.reduce((s, x) => pickMode(x, s), from)
 
-  same('mode picker: Auto, Direct and Max come first', PRIMARY_MODES, ['chat', 'direct', 'ultra'])
-  same('mode picker: every older way is kept, one level down', [...SPECIALIST_MODES].sort(), ['council', 'plan', 'quick', 'research', 'thorough'])
+  same('mode picker: Quick is visible next to Auto', PRIMARY_MODES, ['chat', 'quick', 'direct', 'ultra'])
+  same('mode picker: the specialised modes are one level down', [...SPECIALIST_MODES].sort(), ['council', 'plan', 'research', 'thorough'])
   check('mode picker: every way of working is reachable', WORK_MODES.every((m) => PRIMARY_MODES.includes(m) || SPECIALIST_MODES.includes(m) || m === 'gocrazy'))
 
   same('mode picker: the pill names the way', [pillLabel(S('chat')), pillLabel(S('direct')), pillLabel(S('ultra')), pillLabel(S('plan')), pillLabel(S('chat', true)), pillLabel(S('direct', true))], ['Auto', 'Direct', 'Max', 'Plan first', 'Max · pinned', 'Direct'])

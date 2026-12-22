@@ -8,7 +8,7 @@ import { parseAddress } from './github'
 export const MODE_INFO: Record<WorkMode, { label: string; hint: string }> = {
   chat: { label: 'Auto', hint: 'Work directly or split up independent tasks as needed' },
   direct: { label: 'Direct', hint: 'Solve and verify the full task with the selected model, without handoffs' },
-  quick: { label: 'Quick', hint: 'Answered now, without the team' },
+  quick: { label: 'Quick', hint: 'Short answer, lighter effort when available' },
   plan: { label: 'Plan first', hint: 'You get a plan to approve before any work starts' },
   thorough: { label: 'Verified', hint: 'The team does it, a reviewer who did none of the work checks it, and you see the evidence' },
   council: { label: 'Council', hint: 'Every model answers on its own, then the lead compares them' },
@@ -145,6 +145,7 @@ export const APP_COMMANDS: { name: string; description: string; hint?: string }[
   { name: 'direct', description: MODE_INFO.direct.hint, hint: '<request>' },
   { name: 'max', description: MODE_INFO.ultra.hint, hint: 'on | off  ·  <request>' },
   { name: 'quick', description: MODE_INFO.quick.hint, hint: '<request>' },
+  { name: 'progress', description: 'Check this chat’s activity without interrupting it' },
   { name: 'verified', description: MODE_INFO.thorough.hint, hint: '<request>' },
   { name: 'goal', description: 'Keep working until this is done, checking after every reply', hint: '<what done looks like>  ·  pause | resume | stop' },
   { name: 'loop', description: 'Send this again by itself, on a timer or when the lead judges it is time', hint: '[5m | 2h | 1d] <what to do>  ·  stop' },
@@ -160,6 +161,7 @@ export const APP_COMMANDS: { name: string; description: string; hint?: string }[
 ]
 
 export type AppCommand =
+  | { kind: 'progress' }
   | { kind: 'goal'; text: string }
   | { kind: 'goal-action'; action: GoalAction | 'clear' }
   | { kind: 'loop'; every: number | null; prompt: string }
@@ -188,6 +190,7 @@ export type AppCommand =
  * Returns null for anything else, which is then sent as it is.
  */
 export function parseCommand(text: string): AppCommand | null {
+  if (/^\/progress$/i.test(text.trim())) return { kind: 'progress' }
   const m = /^\/(goal|loop|plan|quick|direct|team|auto|max|verified|thorough|council|research|ultra|gocrazy|go-crazy|github|watch|learn)(?:\s+([\s\S]*))?$/i.exec(text.trim())
   if (!m) return null
   const name = m[1].toLowerCase()

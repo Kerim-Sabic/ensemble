@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { makeLatest, assertRelease, checkLocal, checkRemote, installersOf, parseFeed, parseSums, plan, readDist, requiredAssets, tagOf, uploads } from './release-check.mjs'
+import { makeLatest, assertRelease, checkLocal, checkRemote, installersOf, parseFeed, parseSums, plan, readDist, releaseNotes, requiredAssets, tagOf, uploads } from './release-check.mjs'
 import { mergeMacFeeds } from './mac-feed.mjs'
 import { signRelease } from './update-sign.mjs'
 
@@ -193,6 +193,15 @@ test('tags: a version gives its tag and title; a prerelease is never made latest
   assert.throws(() => tagOf('5.6'), /not a version/)
 })
 
+test('the desktop update link leads to notes for this exact version', () => {
+  const log = ['# Changelog', '## 8.0.10', 'Another release', '## 8.0.1 (2026-12-20)', '',
+    '- Try **Work**', '', '### More', 'The guide', '## 8.0.1-beta.1', 'Preview'].join('\r\n')
+  assert.equal(releaseNotes(log, 'v8.0.1'), '## What’s new\n\n- Try **Work**\n\n### More\nThe guide')
+  assert.equal(releaseNotes(log, 'v8.0.1-beta.1'), '## What’s new\n\nPreview')
+  assert.equal(releaseNotes(log, 'v8.0.0'), '')
+  assert.throws(() => releaseNotes(log, 'v8.*'), /not a version/)
+})
+
 test('the feed reader reads the shape electron-builder writes, signatures included', () => {
   const f = parseFeed(`version: ${V}\nfiles:\n  - url: a.zip\n    sha512: AAA=\n    size: 12\n  - url: b.dmg\n    sha512: BBB=\n    size: 34\npath: a.zip\nsha512: AAA=\nreleaseDate: '2026-12-12T00:00:00.000Z'\nensembleSignatures:\n  'a.zip': 'c2ln'\n  'b.dmg': 'c2ln'\n`)
   assert.equal(f.version, V)
@@ -221,6 +230,30 @@ test('publishing a maintenance release never supersedes a newer stable version',
 
 // ----- the workflow -----
 
+test('a release runs the same mandatory checks as a branch, on its own commit, without release credentials', () => {
+  const workflow = (name) => fs.readFileSync(path.join(root, '.github', 'workflows', name), 'utf8')
+  const ci = workflow('ci.yml')
+  const verify = workflow('release.yml').split('\n  verify:\n')[1]?.split('\n  windows:\n')[0]
+  assert.ok(verify, 'the release has a verification job')
+  assert.match(verify, /^    uses: \.\/\.github\/workflows\/ci\.yml$/m)
+  assert.match(verify, /^      contents: read$/m)
+  assert.doesNotMatch(verify, /secrets:|: write|continue-on-error|\bif:/)
+  assert.match(ci, /^  workflow_call:/m)
+  assert.match(ci, /^    branches: \['\*\*'\]/m, 'branch pushes still trigger CI')
+  assert.match(ci, /^    tags-ignore: \['v\*'\]/m, 'the release already runs CI on version tags')
+  assert.match(ci, /^  pull_request:/m)
+  const required = ci.split('\n  windows:\n')[1]?.split('\n  macos:\n')[0]
+  assert.ok(required)
+  assert.doesNotMatch(required, /continue-on-error|\bif:|ENSEMBLE_ONLY/)
+  for (const cmd of [
+    'pnpm typecheck', 'node --test scripts/release-check.test.mjs', 'node --test scripts/packaging-deps.test.mjs',
+    'pnpm update:loopback', 'pnpm av:loopback', 'pnpm av:loopback --labelled',
+    'pnpm audit --prod --audit-level high', 'pnpm auto-test'
+  ]) {
+    assert.ok(required.split('\n').some((line) => line.trim().replace(/^- /, '') === 'run: ' + cmd), cmd)
+  }
+})
+
 test('the workflow stages a draft, checks it, and publishes only a complete release from a pushed tag', () => {
   const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'release.yml'), 'utf8')
   const job = (name) => {
@@ -230,15 +263,20 @@ test('the workflow stages a draft, checks it, and publishes only a complete rele
   }
   const mac = job('mac')
   const pub = job('publish')
+  assert.match(job('windows'), /^        run: pnpm av:loopback --packed$/m)
+  assert.match(job('windows'), /^        run: pnpm --dir vendor\/operator audit --prod --audit-level high$/m)
+  assert.match(job('windows'), /^        run: node --test scripts\/operator\/selector-deps.test.mjs$/m)
   assert.ok(!/continue-on-error/.test(mac), 'a Mac build may not fail quietly')
   assert.ok(/fail-fast:\s*false/.test(mac), 'both Mac builds run to the end, so a re-run redoes only the failed one')
-  assert.ok(/needs:\s*\[windows, mac\]/.test(pub))
-  assert.ok(pub.includes("needs.windows.result == 'success' && needs.mac.result == 'success'"), 'publishing needs every build')
+  assert.ok(/needs:\s*\[verify, windows, mac\]/.test(pub))
+  assert.ok(pub.includes("!cancelled() && needs.verify.result == 'success' && needs.windows.result == 'success' && needs.mac.result == 'success'"), 'publishing needs passing checks and every build')
   assert.ok(pub.includes("STAGE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}"), 'only a pushed tag stages')
   assert.ok(!/--clobber/.test(wf), 'nothing is ever overwritten blindly')
   assert.ok(!/gh release (create|upload)/.test(pub), 'no shortcut that publishes or uploads outside the draft')
   const create = pub.slice(pub.indexOf('-X POST "repos/$GITHUB_REPOSITORY/releases"'), pub.indexOf('--jq .id'))
   assert.ok(create.length > 0 && /-F draft=true/.test(create) && !/draft=false/.test(create), 'the release is created as a draft')
+  assert.ok(pub.includes('release-check.mjs notes "$TAG" CHANGELOG.md') && create.includes('-f body="$notes"'),
+    'only the selected section is sent as a raw field on creation')
   assert.equal((pub.match(/-F draft=false/g) || []).length, 1, 'exactly one step makes it public')
   const order = ['release-check.mjs local dist', 'release-check.mjs plan', 'release-check.mjs uploads', 'release-check.mjs remote dist release.json', '-F draft=false']
   let at = -1

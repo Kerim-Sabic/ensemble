@@ -5,8 +5,8 @@
 import { WORK_MODES, type WorkMode } from '@shared/types'
 import { MODE_INFO } from '@shared/auto'
 
-/** The three ways most messages go: Auto (the team, 'chat'), Direct (one model) and Max ('ultra'). */
-export const PRIMARY_MODES: WorkMode[] = ['chat', 'direct', 'ultra']
+/** Keep a short answer one click away, next to the usual team and single-model options. */
+export const PRIMARY_MODES: WorkMode[] = ['chat', 'quick', 'direct', 'ultra']
 /** The older, more specialised ways, one level down. Go crazy sits apart: it needs pinned Max. */
 export const SPECIALIST_MODES: WorkMode[] = WORK_MODES.filter((m) => !PRIMARY_MODES.includes(m) && m !== 'gocrazy')
 

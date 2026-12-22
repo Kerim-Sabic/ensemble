@@ -20,6 +20,8 @@ import type {
   ReviewItem,
 } from '../../shared/cortex-types'
 import { Library } from './library'
+import { saveStudy, studySnapshot } from './study'
+import type { SkillLibrary } from '../skills'
 import type { CortexNoteSettings } from '@shared/cortex-types'
 
 /** Reads .obsidian/<file>.json, else the copy an import keeps in .cortex/obsidian-settings/. Anything unreadable counts as absent. */
@@ -48,6 +50,7 @@ import { resortApi, rewiredOnGraph } from './resort-ipc'
 import { diagnoseApi, tumorsOnGraph } from './diagnose-ipc'
 
 export interface CortexCtx {
+  skills?: Pick<SkillLibrary, 'scan' | 'list' | 'studyRevisions'>
   /** The vault the team uses, or null. */
   vaultPath(): string | null
   /** Where Cortex keeps what is not the user's notes: review decisions. */
@@ -97,6 +100,21 @@ export function cortexApi(ctx: CortexCtx) {
   }
   return {
     cortexLibrary: (): CortexLibraryInfo | null => lib()?.info() ?? null,
+    cortexStudy: async (name: string, page?: number) => {
+      if (!ctx.skills) return null
+      const library = lib()
+      await library?.prepareStudyLinks()
+      if (library !== lib()) return null
+      return studySnapshot(ctx.skills, library, String(name), page)
+    },
+    cortexSaveStudy: (name: string, fingerprint: string): import('../../shared/study-map').StudySaved => {
+      if (!ctx.skills) return { ok: false, error: 'Learning is unavailable.' }
+      const result = saveStudy(ctx.skills, lib(), String(name), String(fingerprint))
+      if (result.ok && !result.existing) {
+        try { ctx.noted?.(result.path) } catch { /* The local index also watches this folder. */ }
+      }
+      return result
+    },
     cortexTree: (): CortexTreeNode | null => lib()?.tree() ?? null,
     cortexList: (folder: string): CortexNoteRow[] => lib()?.list(String(folder || ''), Infinity) ?? [],
     cortexRecent: (): CortexNoteRow[] => lib()?.recent() ?? [],

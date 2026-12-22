@@ -200,17 +200,10 @@ export function readProbe(json: string): Probe | null {
   return { duration: round(duration), width: quarter ? h : w, height: quarter ? w : h, fps: rate(v?.avg_frame_rate) || rate(v?.r_frame_rate), hasAudio: !!a, hasVideo: !!v, rotation }
 }
 
-export interface TimelineFacts {
-  duration: number
-  fps: number
-  frames?: number
-  videoEnd?: number
-  audioEnd?: number
-  hasAudio: boolean
-}
+export type TimelineFacts = import('@shared/review-estimate').ClipTiming
 
 /** Optional, local planning metadata only. No frame extraction or transfer. Preserve different track ends. */
-export function timelineFacts(json: string): TimelineFacts | undefined {
+export function timelineFacts(json: string, audioTail?: number): TimelineFacts | undefined {
   const probe = readProbe(json)
   if (!probe?.hasVideo || !probe.duration || probe.duration < 0) return
   const streams: Record<string, unknown>[] = JSON.parse(json).streams
@@ -222,12 +215,57 @@ export function timelineFacts(json: string): TimelineFacts | undefined {
   }
   const frames = num(video?.nb_frames)
   const videoEnd = end(video)
-  const audioEnd = end(audio)
+  // Where the sound really ends, when the last packets were read to the end of the stream (audioTailEnd): an AAC
+  // stream's header length can count encoder priming that is never played. Otherwise the header, as before.
+  const measured = audio && Number.isFinite(audioTail) && audioTail !== undefined && audioTail > 0 ? Math.round(audioTail * 1e6) / 1e6 : undefined
+  const audioEnd = measured ?? end(audio)
+  // The container's own length is the longest stream's header length, priming included: with the sound measured, the
+  // recording runs to its last picture or its last sound, whichever is later.
+  const longest = measured !== undefined ? (videoEnd ?? probe.duration) : probe.duration
   return {
-    duration: Math.max(probe.duration, videoEnd ?? 0, audioEnd ?? 0),
+    duration: Math.max(longest, videoEnd ?? 0, audioEnd ?? 0),
     fps: probe.fps, frames: frames && frames > 0 && Number.isSafeInteger(frames) ? frames : undefined,
     videoEnd, audioEnd, hasAudio: probe.hasAudio,
   }
+}
+
+/** How many audio packets the tail read may return. Reaching this many means it did not reach the end, so it is not used. */
+export const TAIL_PACKETS = 512
+/** The tail read starts this long before the header's audio end (ffprobe seeks to a packet at or before it). */
+export const TAIL_SECONDS = 4
+
+/**
+ * The end of the last audio packet, from a bounded read of the stream's tail (`-select_streams a:0 -read_intervals`):
+ * its presentation time plus its duration, in the stream's own time base. Used only as proof of where playable sound
+ * ends: the read must have finished at the end of the stream (fewer packets than asked for), the last packet must have
+ * a time and a duration, and the end must be no later than the header allows (plus a few seconds' slack for a header
+ * that is short) and after where the read started. Anything else, including an empty, failed or cut-off read, gives
+ * undefined, and the header stands. Priming is never subtracted: packet times already place it before 0.
+ */
+export function audioTailEnd(json: string, o: { from: number; header?: number; max?: number }): number | undefined {
+  let parsed: { streams?: { time_base?: unknown }[]; packets?: { pts?: unknown; duration?: unknown }[] }
+  try {
+    parsed = JSON.parse(json)
+  } catch {
+    return
+  }
+  const tb = /^(\d+)\/(\d+)$/.exec(String(parsed.streams?.[0]?.time_base ?? ''))
+  if (!tb || !Number(tb[1]) || !Number(tb[2])) return
+  const unit = Number(tb[1]) / Number(tb[2])
+  const packets = Array.isArray(parsed.packets) ? parsed.packets : []
+  if (!packets.length || packets.length >= (o.max ?? TAIL_PACKETS)) return
+  let last: number | undefined
+  for (const p of packets) {
+    const pts = num(p.pts)
+    const duration = num(p.duration)
+    if (pts === undefined || duration === undefined || duration < 0 || !Number.isSafeInteger(pts) || !Number.isSafeInteger(duration)) continue
+    last = Math.max(last ?? -Infinity, (pts + duration) * unit)
+  }
+  if (last === undefined || !Number.isFinite(last) || last <= 0) return
+  // A read that ended before where it was asked to start did not reach the tail.
+  if (last < o.from - 0.001) return
+  if (o.header !== undefined && last > o.header + TAIL_SECONDS) return
+  return Math.round(last * 1e6) / 1e6
 }
 
 export async function probeTimeline(file: string, signal: AbortSignal): Promise<TimelineFacts | undefined> {
@@ -237,11 +275,20 @@ export async function probeTimeline(file: string, signal: AbortSignal): Promise<
     if (typeof checked === 'string') return
     const exe = findTool('ffprobe')
     if (!exe) return
-    const result = await run(exe, ['-v', 'error', '-protocol_whitelist', 'file',
-      '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm', '-of', 'json',
+    const base = ['-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm', '-of', 'json']
+    const result = await run(exe, [...base,
       '-show_entries', 'format=duration:stream=codec_type,avg_frame_rate,r_frame_rate,nb_frames,start_time,duration:stream_disposition=attached_pic',
       'file:' + checked.real], { stdout: true, signal, timeoutMs: 3500 })
-    if (result.code === 0 && !result.cancelled && !result.timedOut) return timelineFacts(result.out)
+    if (result.code !== 0 || result.cancelled || result.timedOut || result.clipped) return
+    const header = timelineFacts(result.out)
+    if (!header?.hasAudio || header.audioEnd === undefined || signal.aborted) return header
+    // The last few seconds of the first audio stream only: packet times and durations, no decoding, no other stream.
+    const from = Math.max(0, header.audioEnd - TAIL_SECONDS)
+    const tail = await run(exe, [...base, '-select_streams', 'a:0', '-read_intervals', `${from.toFixed(3)}%+#${TAIL_PACKETS}`,
+      '-show_entries', 'stream=time_base:packet=pts,duration', 'file:' + checked.real], { stdout: true, signal, timeoutMs: 1500 })
+    if (tail.code !== 0 || tail.cancelled || tail.timedOut || tail.clipped) return header
+    const measured = audioTailEnd(tail.out, { from, header: header.audioEnd })
+    return measured === undefined ? header : timelineFacts(result.out, measured)
   } catch {
     // Missing or unsupported local probe. The connector can still supply its own metadata.
   }

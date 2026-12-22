@@ -32,6 +32,7 @@ import type {
   WorkMode,
 } from '@shared/types'
 import type { SkillInfo } from '@shared/skills'
+import type { LiveStudy, LiveSummary } from '@shared/live-study'
 import type { GeminiReview } from '@shared/gemini-review'
 import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
@@ -99,6 +100,9 @@ export interface State {
   members: Record<string, Account>
   memory: MemoryNote[]
   skills: SkillInfo[]
+  /** Studies, newest first, and the whole record of the ones that moved or were opened in this window. */
+  studies: LiveSummary[]
+  studyRecords: Record<string, LiveStudy>
   /** Keyed by `${chatId}:${accountId}`. */
   agents: Record<string, AgentState>
   /** The last few things each agent was seen doing in its current reply. Keyed like `agents`. */
@@ -190,10 +194,14 @@ export interface SendOptions {
   fromControl?: boolean
   /** For an agent at work: reach the work under way now instead of waiting for the reply to end. */
   steer?: boolean
+  liveGemini?: true
   /** Told the id of the chat this message started, as soon as it exists (before the message itself is sent). */
   onCreated?: (chatId: string) => void
   /** The person picked media for Gemini review on this message. Sent once with it; never steers the reply under way. */
   geminiReview?: GeminiReview
+  scope?: SendRequest['scope']
+  /** Sent from a Work move: the request it follows up (SendRequest.work). */
+  work?: { requestId: string }
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`
@@ -379,6 +387,15 @@ export const useStore = create<State>((set, get) => {
         return { memory: ev.notes }
       case 'skills':
         return { skills: ev.skills }
+      case 'study':
+        return {
+          studies: s.studies.some((x) => x.id === ev.study.id) ? s.studies.map((x) => (x.id === ev.study.id ? ev.study : x)) : [ev.study, ...s.studies],
+          studyRecords: { ...s.studyRecords, [ev.study.id]: ev.record },
+        }
+      case 'study-gone': {
+        const { [ev.id]: _gone, ...studyRecords } = s.studyRecords
+        return { studies: s.studies.filter((x) => x.id !== ev.id), studyRecords }
+      }
       case 'screen':
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }
       case 'screen-closed': {
@@ -539,6 +556,8 @@ export const useStore = create<State>((set, get) => {
     members: {},
     memory: [],
     skills: [],
+    studies: [],
+    studyRecords: {},
     agents: {},
     trail: {},
     items: {},
@@ -589,6 +608,7 @@ export const useStore = create<State>((set, get) => {
         members: membersOf(b.accounts, b.chats),
         memory: b.memory,
         skills: b.skills || [],
+        studies: b.studies || [],
         agents: Object.fromEntries(b.states.map((s) => [key(s.chatId, s.accountId), s])),
         screens: Object.fromEntries(b.screens.map((sc) => [screenKey(sc.chatId, sc.accountId, sc.kind), sc])),
         vault: b.vault,
@@ -768,9 +788,14 @@ export const useStore = create<State>((set, get) => {
         else if (opts?.loop) req.loop = opts.loop
         if (opts?.fromControl) req.fromControl = true
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
+        if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
+        if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope
         // Steering goes only as plain words: anything with a way of working, a goal or a loop is sent as usual.
-        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview) {
+        if (opts?.steer && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.geminiReview && !req.scope) {
+          if (opts.liveGemini) req.liveGemini = true
           const how = await api.steer(req)
+          if (how === 'sent' && req.liveGemini && isBusy(get().agents[key(chatId, target)]))
+            get().toast('Gemini could not take this mid-reply. It is queued.')
           // Approved clips that could not join the reply under way wait for it: said, so "Steer" never misleads.
           if (how === 'sent' && attachments?.some((a) => a.nativeVideoFor) && isBusy(get().agents[key(chatId, target)]))
             get().toast('The native review waits for the current reply. Choose Send now on the queued message to start it at once.')

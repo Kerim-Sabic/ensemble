@@ -94,12 +94,12 @@ export function money(usd: number): string {
   return `$${usd.toFixed(2)}`
 }
 
-/** One line for a report or a tooltip: "3 turns, 41k in (88% cached), 2k out, $0.42". */
+/** Reports go to a person and to the lead. A provider estimate cannot establish a debit. */
 export function usageLine(t: UsageTotal | undefined): string {
   if (!t || !t.turns) return ''
   const share = cacheShare(t)
   const parts = [`${t.turns} ${t.turns === 1 ? 'turn' : 'turns'}`, `${k(inputOf(t))} in${share !== null && inputOf(t) ? ` (${Math.round(share * 100)}% cached)` : ''}`, `${k(t.output)} out`]
-  if (t.usd > 0) parts.push(`${money(t.usd)}${t.unpriced ? ` + ${t.unpriced} unpriced` : ''}`)
+  if (t.usd > 0) parts.push(`${money(t.usd)} API estimate (billing unknown)${t.unpriced ? ` + ${t.unpriced} unpriced` : ''}`)
   else if (t.unpriced) parts.push('no cost reported')
   return parts.join(', ')
 }

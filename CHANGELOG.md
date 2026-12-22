@@ -2,6 +2,29 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.1.0 (2026-12-22)
+
+- **See your whole team at work.** The Team tab now shows the lead, everyone below and what each is doing. A bar at the top takes you to anything that needs your OK. Finished agents move out of the way, and larger teams group by the kind of work. This view replaces Groups, Map and Network.
+- **Watch the team learn in Cortex.** Ask the team to learn something and choose **Watch in Cortex**. The map grows as agents report the pages they open, write the method and check it. Pages that ChatGPT requests without confirming are marked. Replay a study in the order it happened.
+- **Keep what the team learns.** With automatic notes on, a study that passes its check is saved in your Cortex library with links to related notes. You can undo it. Shared chats always ask first.
+- **The old worktree cleanup is gone.** The **Clean up** button in Settings could remove uncommitted work and unmerged branches from stopped tasks, so it has been removed. A safer version is in progress.
+
+## 8.0.1 (2026-12-22)
+
+- **See new models when you open the picker.** Chat and team settings refresh the list for your Claude, ChatGPT or Gemini account. You can retry without losing your selection.
+- **See which Claude version you’re using.** The picker names the current version behind Opus and Sonnet. This release includes Claude Code 2.1.354 for Opus 5.6 and Sonnet 5.6 on eligible accounts. For a standard native installation, you can turn on **Keep Claude Code updated** in the account settings.
+
+## 8.0.0 (2026-12-20)
+
+- **Choose the result you need.** Open Auto and choose a quick reply, an answer without team tools, or a specific deliverable with checks. Type `/progress` to see how work is going without interrupting it.
+- **Pick up interrupted video reviews.** Estimate a full pass locally before sending. Run details separate the latest picture and sound times. Optional checkpoints help you resume selected clips, even after reordering them. Native review still works in sections and requires fresh approval.
+- **Find a setting by what you want to do.** Search across Settings, see which accounts are eligible for a handoff, and choose when to involve a signed-in Gemini. You can correct Gemini during a reply or queue a follow-up.
+- **Review parallel changes before they land.** Opt into separate Git checkouts, inspect the proposed work and its checks, and recover a verified merge after an interruption. Uncertain results stay open for review.
+- **Follow what the team learned.** Open a saved study in the Cortex learning map to see its sources, changes and linked notes.
+- **See what a run used.** Usage separates API-price estimates from billing and shows which accounts and models contributed.
+
+[What to try in Ensemble 8](https://github.com/Kerim-Sabic/ensemble/blob/v8.0.0/docs/ENSEMBLE-8.md) · [Measurements and limits](https://github.com/Kerim-Sabic/ensemble/blob/v8.0.0/docs/research/orchestration-8/README.md)
+
 ## 7.0.8 (2026-12-20)
 
 - **Astra keeps reviewing large video pages.** Ensemble could mistake three shortened activity records in a row for empty results, even when the model received pictures and sound. Full timeline reviews now keep going and flag uncertain counts. Actual repeated cursors, empty results and rate limits still stop a loop.

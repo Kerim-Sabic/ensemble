@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { clearLine, closePane, closeTab, current, cycleTab, emptyLayout, focusPane, goBack, goToday, loadLayout, openNote, saveLayout, selectTab, setEdit as setTabEdit, setScroll, type Layout, type Where } from './tabsState'
 
-export type CortexTab = 'notes' | 'review' | 'graph' | 'learned'
+export type CortexTab = 'notes' | 'review' | 'graph' | 'learned' | 'studies'
 
 const PINS = 'cortex.pins'
 const loadPins = (): string[] => {
@@ -54,6 +54,11 @@ interface CortexState {
   reviewFocus: string | null
   today(): void
   setTab(t: CortexTab): void
+  studyName: string | null
+  study(name: string | null): void
+  /** The study being watched as it happens, or again: 'off' when the person went to the other studies while one runs. */
+  liveId: string | null
+  watch(id: string): void
   /**
    * The Diagnose panel ("What is going wrong?"), which lives in the Graph tab. Anything in Cortex can open it:
    * openDiagnose() switches to the Graph tab and opens it, with the person's words filled in when given;
@@ -198,6 +203,10 @@ export const useCortex = create<CortexState>((set, get) => ({
     set({ tab: 'notes', ...front(layout) })
   },
   setTab: (tab) => set({ tab }),
+  studyName: null,
+  study: (studyName) => set({ tab: 'studies', studyName, liveId: 'off' }),
+  liveId: null,
+  watch: (liveId) => set({ tab: 'studies', liveId }),
   diagnoseOpen: false,
   diagnoseSymptom: '',
   openDiagnose: (symptom) => set({ tab: 'graph', diagnoseOpen: true, diagnoseSymptom: symptom ?? '' }),

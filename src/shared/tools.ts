@@ -91,6 +91,7 @@ export function describeTool(name: string, input: unknown): ToolSummary {
       return { icon: 'web', doing: step || 'Working on an errand', done: step || 'Worked on an errand', target: '' }
     }
     case 'WebSearch':
+      if (i.reading === true || str(i.opened)) return { icon: 'web', doing: 'Reading', done: 'Read', target: str(i.opened) ? host(str(i.opened)) : 'a page' }
       return { icon: 'web', doing: 'Searching the web', done: 'Searched the web', target: oneLine(str(i.query), 70) }
     case 'WebFetch':
       return { icon: 'web', doing: 'Reading', done: 'Read', target: host(str(i.url)) }

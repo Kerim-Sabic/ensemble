@@ -250,21 +250,22 @@ export function Spend({ range, recordedFrom }: { range: Range; recordedFrom: num
   return (
     <div>
       {/* The two-second answer. */}
-      <section aria-label="What everything cost" className="mt-4 rounded-[14px] bg-surface px-5 py-4.5 shadow-card">
+      <section aria-label="API price estimates" className="mt-4 rounded-[14px] bg-surface px-5 py-4.5 shadow-card">
+        <h2 className="mb-3 text-[14px] font-semibold">Estimated value at API prices</h2>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
           <Figure label={`${monthName} so far`} value={usd(m.usd)} sub={m.unpricedTokens ? `and ${tokens(m.unpricedTokens)} tokens with no list price` : `${m.turns.toLocaleString()} turns${m.requests ? `, ${m.requests.toLocaleString()} earlier requests` : ''}`} />
           <Figure label="Month end, at this pace" value={m.projectedUsd !== null ? usd(m.projectedUsd) : 'Too early'} sub={m.projectedUsd !== null ? `average so far × ${m.daysInMonth} days` : 'needs three days of the month'} quiet={m.projectedUsd === null} />
           <Figure label="All time" value={usd(all.allTime.usd)} sub={since ? `since ${new Date(since).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}` : undefined} />
         </div>
         <p className="mt-4 mb-0 border-t border-line pt-3.5 text-[13.5px] leading-relaxed text-ink-2">
-          Your plans cost <b className="tabular font-semibold text-ink">{sentence.plans}</b>. The same work on the API would be <b className="tabular font-semibold text-ink">{sentence.api}</b>
+          Your plans are listed at <b className="tabular font-semibold text-ink">{sentence.plans}</b>. The API estimate for this work is <b className="tabular font-semibold text-ink">{sentence.api}</b>
           {sentence.ratio ? <>, {sentence.ratio} the plans.</> : '.'}
           {sentence.unknown && <span className="ml-1.5 text-[12px] text-ink-3">({sentence.unknown}: set it below.)</span>}
         </p>
         <div className="mt-2 flex items-start gap-1.5 text-[12px] text-ink-3">
           <Info className="mt-px size-3.5 shrink-0" />
           <span>
-            Official API list prices, read {all.prices.read}. On a plan you are not charged them.{' '}
+            List prices checked {all.prices.read}. Subscriptions can include usage. Check your provider’s billing page for actual charges and extra credits.{' '}
             <button className="text-link hover:underline" onClick={() => setNotesOpen((v) => !v)}>{notesOpen ? 'Less' : 'What these numbers cannot say'}</button>
           </span>
         </div>

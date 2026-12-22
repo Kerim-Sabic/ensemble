@@ -1,0 +1,14 @@
+diff --git a/rimraf.js b/rimraf.js
+--- a/rimraf.js
++++ b/rimraf.js
+@@ -69,2 +69,2 @@
+-    glob(p, options.glob, afterGlob)
++    require("util").callbackify(glob.glob)(p, options.glob, afterGlob)
+   })
+@@ -278,5 +278,5 @@
+       results = [p]
+     } catch (er) {
+-      results = glob.sync(p, options.glob)
++      results = glob.globSync(p, options.glob)
+     }
+   }

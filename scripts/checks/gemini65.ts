@@ -107,6 +107,8 @@ function fakeCli(dir: string): { exe: string; cwd: string; set(name: string, on:
     "if (fs.existsSync(at('hang'))) setInterval(() => {}, 1000)",
     "else if (!fs.existsSync(at('declined'))) fs.writeFileSync(at('signed-in'), '')",
   ]
+  // Node resolves "login" to login.js. Keep the CLI fixture independent of any ESM checkout above TEMP.
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ private: true, type: 'commonjs' }))
   fs.writeFileSync(path.join(dir, 'login.js'), lines.join('\n'))
   return {
     exe: process.execPath, cwd: dir,

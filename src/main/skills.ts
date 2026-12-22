@@ -21,7 +21,8 @@ import {
   type SkillStatus,
   type SkillUsage,
 } from '@shared/skills'
-import { readJson, truncate, writeJson } from './util'
+import { demoSpeed, readJson, truncate, writeJson } from './util'
+import type { StudyRevision } from '../shared/study-map'
 
 // The skills library: curated skills that ship with the app (resources/skills/<name>/SKILL.md) and the
 // ones the team studied (<dataDir>/skills/<name>/SKILL.md), each with its earlier versions, a record of
@@ -81,6 +82,12 @@ export interface ProposeInput {
   sources: string[]
   /** A short dated lesson added to a skill that is in use, rather than a skill studied from scratch. */
   lesson?: boolean
+}
+
+/** Told as a proposal goes: once it is written down, and once the check has answered. */
+export interface ProposeWatch {
+  draft(skill: SkillFile): void
+  checked(skill: SkillFile, check: SkillCheck): void
 }
 
 const RECENT_READS = 30
@@ -365,6 +372,25 @@ export class SkillLibrary {
     return out
   }
 
+  /** On demand for Cortex. Opening this must never count as a team read, restore a version
+   * or turn a failed proposal into the active method. File names come from the library. */
+  studyRevisions(name: string): { revisions: StudyRevision[]; missing: number } | null {
+    this.fresh()
+    const e = this.entries.get(name)
+    if (!e || e.curated) return null
+    const revisions: StudyRevision[] = []
+    const kept = this.versionFiles(e.dir).slice(-SKILL_VERSIONS_KEPT)
+    for (const n of kept) {
+      const parsed = parseSkill(this.readText(path.join(e.dir, 'versions', n + '.md')), name, { curated: false })
+      if (parsed.ok) revisions.push({ n, role: 'past', file: parsed.skill })
+    }
+    const n = (kept.at(-1) || 0) + 1
+    const missing = n - revisions.length - 1
+    revisions.push({ n, role: e.file.meta.status === 'proposed' ? 'proposal' : 'current', file: e.file })
+    if (e.proposed) revisions.push({ n: n + 1, role: 'proposal', file: e.proposed })
+    return { revisions, missing }
+  }
+
   /** Brings an earlier version back. The one in use is kept as a version, so this can be undone too. */
   restore(name: string, n: number): boolean {
     this.fresh()
@@ -392,7 +418,7 @@ export class SkillLibrary {
    * A skill the team studied, or a lesson for one: written as a proposal, then checked once by a model
    * that did none of the work. It is in use only when the check passes. Returns what the agent is told.
    */
-  async propose(input: ProposeInput): Promise<string> {
+  async propose(input: ProposeInput, watch?: ProposeWatch): Promise<string> {
     this.fresh()
     const name = String(input.name || '').trim()
     if (!SKILL_NAME.test(name) || name.length > 48) return `"${truncate(name, 60)}" is not a usable skill name. Use lower-case words joined by hyphens, up to 48 characters, for example make-viral-thumbnails.`
@@ -424,12 +450,14 @@ export class SkillLibrary {
     try {
       const dir = path.join(this.root, name)
       this.writeFile(path.join(dir, 'proposed.md'), text)
+      watch?.draft(parsed.skill)
       const verdict = await this.judge(parsed.skill)
       const check: SkillCheck = { at: this.now(), ok: verdict.ok, said: verdict.said, fix: verdict.fix, by: verdict.by }
       writeJson(path.join(dir, 'check.json'), check)
       if (!verdict.ok) {
         this.scan()
         this.changed()
+        watch?.checked(parsed.skill, check)
         const fix = verdict.fix.length ? `\nFix:\n${verdict.fix.map((f) => `- ${f}`).join('\n')}` : ''
         return `The check did not pass, so "${name}" stays a proposal and is not in use. ${verdict.said}${fix}\n\nChange exactly what it names and call skill_propose again with the same name${verdict.by === 'the rules' ? ' (no model was asked yet: these rules come first)' : ''}. Tell the user in your report that the check failed and why.`
       }
@@ -444,6 +472,7 @@ export class SkillLibrary {
       }
       this.scan()
       this.changed()
+      watch?.checked(accepted, check)
       const v = this.entries.get(name)?.versions || 0
       return `The check passed: "${name}" is in use now${v ? ` (version ${v + 1}; the earlier ones are kept)` : ''}. ${verdict.said} Say in your report that it was checked, by whom, and what it said.`
     } finally {
@@ -460,6 +489,14 @@ export class SkillLibrary {
     if (this.state.checks.n >= SKILL_CHECKS_PER_DAY) return { ok: false, said: `Today's limit of ${SKILL_CHECKS_PER_DAY} checks is used, so this proposal waits. It is kept; propose it again tomorrow, or ask the user.`, fix: [], by: 'the daily limit' }
     this.state.checks.n += 1
     this.saveState()
+    if (this.host.demo) {
+      // A check takes a moment, and that moment is part of what a study looks like.
+      await new Promise((r) => setTimeout(r, 2600 / demoSpeed()))
+      // The scripted check sends back the one thing the scripted team gets wrong: a taste stated as a fact, with no source.
+      const loose = s.body.split('\n').find((l) => /^\d+\. Everyone prefers\b/.test(l) && !/\[\d/.test(l))
+      const m = loose && /^(\d+)\. ([^,.]+)/.exec(loose)
+      if (m) return { ok: false, said: `Step ${m[1]} states a preference as a fact, and none of the listed sources is behind it.`, fix: [`Step ${m[1]}: "${m[2]}" has no source. Cite one, or replace the step.`], by: 'The demo check' }
+    }
     if (this.host.demo) return { ok: true, said: 'In the demo the check is scripted: it found the sources listed, the steps concrete and nothing risky.', fix: [], by: 'The demo check' }
     try {
       const r = await this.host.judge(CHECK_SYSTEM, checkPrompt(s))

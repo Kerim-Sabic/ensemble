@@ -82,7 +82,7 @@ export async function discoverModels(read: (cursor?: string) => Promise<ModelPag
  * plan offers and how much allowance is left. Nothing is sent to a model, so it
  * costs no usage. `what: 'usage'` asks for the allowance alone.
  */
-export function probeCodex(executable: string, configDir: string | null, what: 'all' | 'usage' | 'video' = 'all'): Promise<CodexProbe> {
+export function probeCodex(executable: string, configDir: string | null, what: 'all' | 'usage' | 'video' | 'models' = 'all'): Promise<CodexProbe> {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ['app-server'], { env: codexEnv(configDir), windowsHide: true })
     const pending = new Map<number, (m: { result?: unknown; error?: { message?: string } }) => void>()
@@ -140,6 +140,12 @@ export function probeCodex(executable: string, configDir: string | null, what: '
         await call('initialize', { clientInfo: { name: 'ensemble', title: 'Ensemble', version: '3.0.0' }, capabilities: null })
         child.stdin?.write(`${JSON.stringify({ method: 'initialized' })}\n`)
         const out: CodexProbe = { models: [], usage: null }
+        const models = () => discoverModels(cursor => call<ModelPage>('model/list', { includeHidden: false, cursor }))
+        if (what === 'models') {
+          out.models = await models()
+          finish(() => resolve(out))
+          return
+        }
         // Only when a clip is attached. Do not delay model discovery or send
         // a file path, user prompt or media to the account probe.
         if (what === 'video') {
@@ -189,8 +195,7 @@ export function probeCodex(executable: string, configDir: string | null, what: '
               },
               () => undefined,
             ),
-            discoverModels(cursor => call<ModelPage>('model/list', { includeHidden: false, cursor }))
-              .then(models => { if (!settled) out.models = models }),
+            models().then(list => { if (!settled) out.models = list }),
           )
         }
         await Promise.all(jobs)

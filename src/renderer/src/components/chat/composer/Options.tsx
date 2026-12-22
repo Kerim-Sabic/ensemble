@@ -21,7 +21,7 @@ const icon = (m: WorkMode) => {
  * and Max pinned for the whole chat (the chat's Ultra switch, Alt+U). The message's way goes back to
  * Auto once it is sent; the pin stays until it is turned off.
  */
-export function ModePill({ mode, onChange, ultra, onUltra }: { mode: WorkMode; onChange(m: WorkMode): void; ultra: boolean; onUltra(on: boolean): void }) {
+export function ModePill({ mode, onChange, ultra, onUltra, chooseResult }: { mode: WorkMode; chooseResult?: () => void; onChange(m: WorkMode): void; ultra: boolean; onUltra(on: boolean): void }) {
   const state: ModeState = { mode, pinned: ultra }
   const active = activeMode(state)
   const Icon = MODE_ICON[active]
@@ -57,6 +57,7 @@ export function ModePill({ mode, onChange, ultra, onUltra }: { mode: WorkMode; o
     >
       <MenuLabel>{ultra ? 'Max is pinned for this chat' : 'Way of working for this message'}</MenuLabel>
       {PRIMARY_MODES.map(item)}
+      {chooseResult && <MenuItem icon={<Target className="size-[15px]" />} hint="Answer, software, video or checks" onSelect={chooseResult}>Choose a result</MenuItem>}
       <DropdownMenu.Sub>
         <DropdownMenu.SubTrigger
           aria-label={'More ways of working' + (specialist ? ', ' + modeLabel(active) + ' chosen' : '')}

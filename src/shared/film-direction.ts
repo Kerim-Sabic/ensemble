@@ -363,8 +363,12 @@ function extras(t: string, task: FilmTask): string[] {
  * file. Compact by design: only what this kind of task needs, plus privacy and honesty lines.
  * A video attached to software work gets those two lines and what it is there for, not a film brief.
  */
-export function filmDirection(text: string, hasVideo: boolean, nativeReview = false): string {
-  const { task, software } = readFilm(text, hasVideo)
+export function filmDirection(text: string, hasVideo: boolean, nativeReview = false, requested?: FilmTask | null): string {
+  // What the person picked for this message wins over what its words look like.
+  if (requested === null) return ''
+  const read = readFilm(text, hasVideo)
+  const task = requested ?? read.task
+  const software = read.software
   const t = String(text || '')
   if (!task) {
     if (!hasVideo || !software) return ''

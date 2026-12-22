@@ -15,7 +15,7 @@ export class LaterWrites {
   /** Writes done, for the checks. */
   written = 0
 
-  constructor(private ms = WRITE_LATER_MS) {}
+  constructor(private ms = WRITE_LATER_MS, private save = writeJson) {}
 
   /** `file` changed: it is written within `ms`, with what `get` returns then. */
   put(file: string, get: () => unknown): void {
@@ -32,7 +32,7 @@ export class LaterWrites {
     if (!d) return
     clearTimeout(d.timer)
     this.due.delete(file)
-    writeJson(file, d.get())
+    this.save(file, d.get())
     this.written++
   }
 

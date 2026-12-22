@@ -1,16 +1,19 @@
 name: CI
 
-# Every push and pull request: install, type-check, check production dependencies, and run the
-# engine's checks against the scripted demo team (no account, no allowance used).
+# Branches, pull requests and non-release tags run here directly. A version tag
+# calls this same workflow from release.yml so publication waits for these checks.
 on:
   push:
+    branches: ['**']
+    tags-ignore: ['v*']
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,9 +35,17 @@ jobs:
       - run: pnpm typecheck
       - name: Check release staging and update feeds
         run: node --test scripts/release-check.test.mjs
+      - name: Check the frozen installation and update packages
+        run: node --test scripts/packaging-deps.test.mjs
       - name: Exercise stalled and corrupt Windows downloads on localhost
         timeout-minutes: 3
         run: pnpm update:loopback
+      - name: Verify picture and audio transport with the bundled Codex client on localhost
+        timeout-minutes: 3
+        run: pnpm av:loopback
+      - name: Check partial activity records against actual local media delivery
+        timeout-minutes: 3
+        run: pnpm av:loopback --labelled
       - name: Check production dependencies for known vulnerabilities
         run: pnpm audit --prod --audit-level high
       - name: Engine checks against the demo team

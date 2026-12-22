@@ -1,0 +1,236 @@
+/* A study while it happens. The colours are the finished map's (studies.css), so one becomes the other. */
+.live-study {
+  container: live / inline-size;
+  height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  background: var(--surface-2);
+  --method: #6950be;
+  --evidence: #007365;
+  --related: #a95616;
+  --topic: #335cc6;
+  --asked: #5f7389;
+}
+.dark .live-study { --method: #baabff; --evidence: #5cdcc3; --related: #ffc083; --topic: #8fb4ff; --asked: #a6b9cc }
+.live-head { display: flex; align-items: center; gap: 10px; padding: 10px 18px 8px 12px; flex: none }
+.live-state { color: var(--ink-3); font-weight: 600 }
+.live-state.is-live { color: var(--topic) }
+.live-state.is-ok { color: var(--ok) }
+.live-replay { display: flex; align-items: center; gap: 8px; flex: none }
+.live-replay input { width: clamp(80px, 16cqw, 220px); accent-color: var(--topic) }
+.live-grid { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) clamp(262px, 27cqw, 340px); gap: 14px; padding: 0 16px 12px; min-height: 0 }
+.live-main { display: flex; min-width: 0 }
+.live-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; position: relative; height: 0; min-height: 100%; overflow-y: auto; padding: 1px 1px 4px }
+
+.live-canvas {
+  container: live-canvas / inline-size;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+  background-image: radial-gradient(ellipse 46% 52% at 60% 44%, color-mix(in srgb, var(--topic) 9%, transparent), transparent 72%), radial-gradient(ellipse 40% 60% at 22% 45%, color-mix(in srgb, var(--evidence) 6%, transparent), transparent 75%);
+}
+.live-plot { position: relative; flex: 1; min-height: clamp(400px, calc(100vh - 230px), 860px); margin: 12px 14px 6px }
+.live-plot.is-tall { min-height: 680px }
+.live-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 7px 16px 11px; font-size: 12px; color: var(--ink-2) }
+.live-keys { display: flex; flex-wrap: wrap; gap: 2px 13px; margin-left: auto; color: var(--ink-3) }
+.live-keys > span { display: flex; align-items: center; gap: 5px }
+.live-key { width: 8px; height: 8px; border-radius: 50%; background: var(--tone) }
+.live-key.is-asked { background: none; border: 1.6px solid var(--tone) }
+.live-key.is-listed { background: none; border: 1.4px dashed var(--tone) }
+.live-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--topic); flex: none }
+.live-pulse.is-bad { background: var(--bad) }
+
+.live-study .live-study-tone, .live-dot.live-study { --tone: var(--topic) }
+.live-agent { --tone: var(--ink-2) }
+.live-source { --tone: var(--evidence) }
+.live-line-key, .live-dot.live-line, .live-evidence.live-line, .live-mark.live-line { --tone: var(--method) }
+.live-note, .live-skill { --tone: var(--related) }
+.live-mark.live-study, .live-evidence.live-study { --tone: var(--topic) }
+.live-none { --tone: var(--ink-4) }
+.live-site, .live-group { --tone: var(--evidence) }
+/* Asked for, and nothing more is known: hollow and without the green of a page that came back. */
+.live-asked, .live-key.is-asked, .live-dot.is-asked { --tone: var(--asked) }
+
+/* ── neurons ── */
+.live-dot { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; color: var(--tone); z-index: 1; transition: opacity .2s; height: 34px; overflow: visible; background: none; container-type: normal }
+.live-dot:hover, .live-dot:focus-visible, .live-dot[aria-pressed=true] { z-index: 4 }
+.live-dot:focus-visible { outline: none }
+.live-dot:focus-visible .live-core { outline: 2px solid var(--link); outline-offset: 3px }
+.live-core {
+  position: absolute; inset: 4px;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tone) 12%, var(--surface));
+  border: 1.6px solid var(--tone);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 8%, transparent);
+  font-size: 11.5px; font-weight: 650; line-height: 1;
+  transition: transform .2s, background-color .35s, border-color .35s, color .35s, opacity .35s;
+}
+.live-dot:hover .live-core { transform: scale(1.12) }
+.live-dot[aria-pressed=true] .live-core { background: var(--tone); color: var(--surface) }
+.live-dot.live-source.is-firm .live-core { background: var(--tone); color: var(--surface) }
+.live-dot.is-small { width: 22px; height: 22px; margin: -11px 0 0 -11px }
+.live-dot.is-small .live-core { inset: 5px; background: color-mix(in srgb, var(--tone) 62%, var(--surface)); border-width: 0; box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 10%, transparent); font-size: 9px }
+.live-dot.is-small[aria-label*="number"] .live-core { inset: 2px; background: var(--surface); border-width: 1.4px }
+.live-dot.is-listed .live-core, .live-dot.is-small.is-listed .live-core { background: var(--surface); border: 1.5px dashed var(--tone); box-shadow: none; color: var(--tone) }
+.live-dot.is-asked .live-core, .live-dot.is-small.is-asked .live-core { background: var(--surface); border: 1.6px solid var(--tone); box-shadow: none; color: var(--tone) }
+.live-dot.is-quiet .live-core { opacity: .5; box-shadow: none }
+.live-dot.is-dim { opacity: .24 }
+.live-dot.live-study { width: 66px; height: 66px; margin: -33px 0 0 -33px }
+.live-dot.live-study .live-core { inset: 6px; background: var(--surface); box-shadow: 0 0 0 8px color-mix(in srgb, var(--tone) 11%, transparent), 0 0 0 17px color-mix(in srgb, var(--tone) 6%, transparent), 0 0 46px color-mix(in srgb, var(--tone) 22%, transparent) }
+.live-dot.live-study.is-firm .live-core { background: var(--tone); color: var(--surface) }
+.live-dot.live-line .live-core { inset: 6px; border-style: dashed }
+.live-dot.live-line.is-firm .live-core { border-style: solid; background: color-mix(in srgb, var(--tone) 20%, var(--surface)) }
+.live-dot.is-bad { --tone: var(--bad) }
+.live-dot.is-bad .live-core { border-style: solid; background: var(--bad-soft); box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 14%, transparent) }
+.live-dot.is-saved .live-core { background: var(--tone); color: var(--surface) }
+.live-dot.live-agent .live-core { background: var(--surface); border: 0; box-shadow: 0 0 0 4px var(--surface); inset: 5px }
+.live-dot.live-agent[aria-pressed=true] .live-core { background: var(--surface); box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--link) }
+.live-lead { position: absolute; right: -1px; bottom: 0; display: grid; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface); background: var(--surface) }
+/* The name in the middle of an agent's pages. */
+.live-dot.live-group { width: 92px; height: 34px; margin: -17px 0 0 -46px; border-radius: 10px }
+.live-dot.live-group .live-label { inset: 0; width: auto; transform: none; align-items: center; justify-content: center; text-align: center; font-size: 12.5px }
+.live-dot.live-group .live-label > span { background: none; padding: 0; max-width: 100% }
+.live-dot.live-group .live-label b { font-weight: 650; -webkit-line-clamp: 1 }
+.live-dot.live-group:hover, .live-dot.live-group[aria-pressed=true] { background: var(--hover) }
+.live-dot.live-group:focus-visible { outline: 2px solid var(--link) }
+.live-dot.live-site .live-core { inset: 6px }
+.live-sites { display: grid; gap: 2px }
+.live-sites li { display: flex; justify-content: space-between; gap: 10px }
+.live-sites li span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.live-sites li span + span { color: var(--ink-3) }
+
+.live-label { position: absolute; display: flex; pointer-events: none; font-size: 12px; line-height: 1.3; font-weight: 500; color: var(--ink-2); overflow-wrap: break-word; transition: opacity .2s }
+/* The lines pass behind a name, never through it. */
+.live-label b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: inherit }
+.live-label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 450; color: var(--ink-3) }
+.live-label > span { min-width: 0; max-width: 100%; padding: 0 3px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 74%, transparent) }
+.live-at-below .live-label { top: calc(100% - 1px); left: 50%; transform: translateX(-50%); width: 16cqw; justify-content: center; text-align: center }
+.live-at-right .live-label { left: calc(100% - 1px); top: 50%; transform: translateY(-50%); width: calc(25cqw - 26px); padding-left: 2px; text-align: left }
+.live-at-center .live-label { top: calc(100% + 12px); left: 50%; transform: translateX(-50%); width: 14cqw; justify-content: center; text-align: center; font-size: 14px; font-weight: 650; color: var(--ink) }
+.live-at-center .live-label b { -webkit-line-clamp: 3 }
+.live-dot.live-agent .live-label { width: 9cqw; font-size: 11.5px; color: var(--ink-3) }
+.live-dot.live-source.is-small .live-label { width: max-content; max-width: 200px; background: var(--raised); box-shadow: var(--shadow-float); padding: 4px 7px; border-radius: 7px; top: calc(100% + 3px) }
+.live-dot.is-bad .live-label { color: var(--bad) }
+.live-dot:hover .live-label, .live-dot[aria-pressed=true] .live-label { color: var(--ink) }
+
+/* ── connections ── */
+.live-edge { stroke: var(--ink-4); fill: none; transition: opacity .2s; opacity: .5 }
+.live-line { stroke-width: 1.2; transition: stroke .35s }
+.live-edge-opened { stroke: var(--evidence); opacity: .42 }
+.live-edge-agent { stroke: var(--ink-3); opacity: .55 }
+.live-edge-agent .live-line { stroke-width: 1.7 }
+.live-edge-asked { stroke: var(--asked); opacity: .4 }
+.live-edge-asked:not(.is-fine) .live-line { stroke-dasharray: 5 4 }
+.live-edge-site { stroke: var(--evidence); opacity: .34 }
+[data-busy] .live-edge-opened, [data-busy] .live-edge-asked { opacity: .3 }
+[data-busy] .live-edge.is-fine { opacity: .1 }
+[data-busy] .live-edge.is-fine.is-dim { opacity: .03 }
+[data-busy] .live-edge.is-hot { opacity: .6 }
+.live-edge-listed { stroke: var(--evidence); opacity: .4 }
+.live-edge-listed .live-line { stroke-dasharray: 2 5 }
+.live-edge-part { stroke: var(--method); opacity: .6 }
+.live-edge-cites { stroke: var(--method); opacity: .38 }
+.live-edge-cites .live-line { stroke-dasharray: 2 4 }
+.live-edge-cites.is-firm { opacity: .5 }
+.live-edge-read, .live-edge-shared, .live-edge-saved { stroke: var(--related); opacity: .55 }
+.live-edge-shared .live-line { stroke-dasharray: 2 4 }
+.live-edge-saved .live-line { stroke-width: 1.9 }
+.live-edge.is-bad { stroke: var(--bad); opacity: .75 }
+.live-edge.is-dim { opacity: .07 }
+.live-edge.is-hot { opacity: 1 }
+.live-edge.is-hot .live-line { stroke-width: 2.2 }
+.live-signal { display: none }
+
+.live-verdict { position: absolute; right: 0; top: -4px; padding: 3px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 600; color: var(--bad); background: var(--bad-soft); z-index: 5 }
+
+/* ── what happened ── */
+.live-side-title { padding: 2px 8px 6px; font-size: 12.5px; font-weight: 600 }
+.live-timeline ol { font-size: 12.5px; line-height: 1.4 }
+.live-timeline li > * { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 5px 8px; border-radius: 8px; text-align: left; color: var(--ink-2) }
+.live-timeline li:first-child > * { color: var(--ink) }
+.live-timeline li > button:hover { background: var(--hover) }
+.live-timeline time { font-size: 11.5px; padding-top: 1px }
+.live-mark { width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--tone); flex: none }
+.live-mark.is-ok { --tone: var(--ok) }
+.live-mark.is-bad { --tone: var(--bad) }
+.live-card { flex: none; background: var(--surface); box-shadow: var(--shadow-card); border-radius: 14px; padding: 13px 14px; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); display: grid; gap: 7px }
+.live-card h3 { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 650; color: var(--ink) }
+.live-card.is-ok h3 > svg { color: var(--ok) }
+.live-card.is-bad { box-shadow: 0 0 0 1px color-mix(in srgb, var(--bad) 40%, var(--line)) }
+.live-note-line { display: flex; gap: 7px } .live-note-line svg { margin-top: 2px; flex: none; color: var(--related) }
+.live-evidence-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent) }
+.live-around { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 9px }
+.live-around h4 { font-weight: 600; margin-bottom: 3px }
+.live-around button, .live-lists button { display: flex; gap: 8px; width: 100%; text-align: left; padding: 6px 5px; border-radius: 7px; color: var(--ink-2) }
+.live-around button:hover, .live-lists button:hover { background: var(--hover) }
+.live-lists { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 20px; padding: 0 24px 14px; font-size: 12.5px; color: var(--ink-2) }
+.live-lists details[open] { flex-basis: 100% }
+.live-lists summary { cursor: pointer; padding: 4px 0; font-weight: 500 }
+.live-lists ul { max-height: 300px; overflow: auto; max-width: 900px }
+
+/* Movement is only ever something arriving. Without it, the same things are simply there. */
+@media (prefers-reduced-motion: no-preference) {
+  .live-dot.is-new .live-core { animation: live-grow .62s cubic-bezier(.2, 1.4, .4, 1) both; animation-delay: calc(var(--late) + .2s) }
+  .live-dot.is-new::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; border: 1.5px solid var(--tone); opacity: 0; pointer-events: none; animation: live-ring .95s ease-out both; animation-delay: calc(var(--late) + .3s) }
+  .live-dot.is-new .live-label { animation: live-in .5s ease-out both; animation-delay: calc(var(--late) + .42s) }
+  .live-edge.is-new .live-line { animation: live-in .6s ease-out both; animation-delay: var(--late) }
+  .live-edge.is-new .live-signal { display: inline; stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: .16 2; stroke-dashoffset: .16; opacity: 0; animation: live-signal .85s ease-in-out both; animation-delay: var(--late) }
+  .live-dot.is-checking .live-core { animation: live-wait 1.8s ease-in-out infinite; animation-delay: calc(var(--late) * 1) }
+  .live-dot.is-new.is-checking .live-core { animation: live-grow .62s cubic-bezier(.2, 1.4, .4, 1) both, live-wait 1.8s ease-in-out infinite; animation-delay: calc(var(--late) + .2s), calc(var(--late) + 1s) }
+  .live-canvas[data-live] .live-dot.live-study .live-core { animation: live-breathe 3.6s ease-in-out infinite }
+  .live-pulse { animation: live-blink 1.8s ease-in-out infinite }
+  .live-timeline li.is-new { animation: live-row .32s ease-out }
+  @keyframes live-grow { from { transform: scale(0) } }
+  @keyframes live-ring { 0% { transform: scale(.7); opacity: .8 } 100% { transform: scale(2.3); opacity: 0 } }
+  @keyframes live-in { from { opacity: 0 } }
+  @keyframes live-signal { 0% { stroke-dashoffset: .16; opacity: 1 } 85% { opacity: 1 } 100% { stroke-dashoffset: -1; opacity: 0 } }
+  @keyframes live-wait { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--tone) 16%, transparent) } }
+  @keyframes live-breathe { 50% { box-shadow: 0 0 0 11px color-mix(in srgb, var(--tone) 13%, transparent), 0 0 0 23px color-mix(in srgb, var(--tone) 6%, transparent), 0 0 60px color-mix(in srgb, var(--tone) 28%, transparent) } }
+  @keyframes live-blink { 50% { opacity: .35 } }
+  @keyframes live-row { from { opacity: 0; transform: translateY(-6px) } }
+}
+@media (prefers-reduced-motion: reduce) { .live-study *, .live-study *::after { transition: none !important; animation: none !important } }
+
+@media (min-height: 860px) {
+  .live-at-right .live-label b { -webkit-line-clamp: 3 }
+}
+@container live (max-width: 860px) {
+  .live-grid { flex: none; padding-inline: 12px; gap: 0 }
+  .live-side { height: auto; min-height: 0; overflow: visible; margin-top: 12px }
+  /* The evidence comes to the neuron, not the person to the evidence, and lies in the half the neuron is not in. */
+  .live-grid { display: flex; flex-direction: column }
+  .live-side.has-node { position: sticky; bottom: 10px; z-index: 6 }
+  .live-side.has-node[data-at=top] { order: -1; top: 8px; bottom: auto; height: 0; margin: 0; padding: 0 }
+  .live-side.has-node .live-card { max-height: 38vh; overflow-y: auto; box-shadow: var(--shadow-float) }
+  .live-timeline ol { max-height: 340px; overflow-y: auto }
+}
+@container live (max-width: 560px) {
+  .live-head { flex-wrap: wrap }
+  .live-replay { width: 100%; padding-left: 40px }
+}
+@container live-canvas (max-width: 668px) {
+  .live-at-below .live-label { width: 23cqw; font-size: 11.5px }
+  .live-at-right .live-label { width: 84cqw }
+  .live-dot.live-site .live-label > span { display: flex; align-items: baseline; gap: 8px }
+  .live-at-right .live-label b { -webkit-line-clamp: 1 }
+  .live-at-center .live-label { width: 48cqw; top: calc(100% + 6px) }
+  .live-at-center .live-label b { -webkit-line-clamp: 2 }
+  .live-dot.live-study { width: 50px; height: 50px; margin: -25px 0 0 -25px }
+  .live-dot.live-agent .live-label { width: 17cqw }
+  .live-dot.live-agent .live-label b { -webkit-line-clamp: 1 }
+  .live-verdict { top: 61%; right: 0 }
+  .live-edge-cites { opacity: .16 }
+  .live-edge-cites.is-firm { opacity: .2 }
+  .live-edge-part { opacity: .36 }
+  .live-edge.is-hot { opacity: 1 }
+  .live-edge.is-dim { opacity: .06 }
+}

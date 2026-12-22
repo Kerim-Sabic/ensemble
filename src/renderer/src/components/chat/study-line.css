@@ -1,0 +1,12 @@
+.learning-line { display: flex; align-items: center; gap: 8px; min-height: 30px; font-size: 12.5px; color: var(--ink-2) }
+.learning-line-text { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.learning-line-live { color: var(--link) }
+.learning-line-act { display: inline-flex; align-items: center; gap: 3px; flex: none; min-height: 26px; padding: 2px 8px; border-radius: 8px; font-weight: 500; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2) }
+.study-line-act.is-link { color: var(--link); box-shadow: none }
+.learning-line-act:hover, .learning-line-hide:hover { background: var(--hover) }
+.learning-line-hide { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; color: var(--ink-3); flex: none }
+.learning-line button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px }
+@media (prefers-reduced-motion: no-preference) {
+  .learning-line-live { animation: learning-line-live 2.4s ease-in-out infinite }
+  @keyframes learning-line-live { 50% { opacity: .45 } }
+}

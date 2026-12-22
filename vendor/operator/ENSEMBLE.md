@@ -62,6 +62,10 @@ telemetry or hosted-service call shows up in `check-strings.mjs` or in the live 
   `ws` (8.23.1), and `package.json` takes `tar` 8.1.4 (used only by `desktop/scripts/runtime-pack.mjs`, which
   Ensemble does not run). The audit is clean; the lockfile changed with it, so the Operator's computer
   rebuilds its images once. Drop an override when upstream's own lockfile carries the fixed version.
+- **2026-12-20.** The production lock now resolves both HTML readers to `css-what` 8.1.0
+  and updates `semver` to 7.8.6. After a frozen production install, run
+  `node --test scripts/operator/selector-deps.test.mjs` from the repository root.
+  Release builds check the engine lock separately from the desktop app.
 
 Files that cannot carry a comment and were changed: `package.json`, `tsconfig.json`, `pnpm-workspace.yaml`,
 `src/apps/*/plugin.json` and `app.json`/`contract.json`, `src/runtime/skills/**/*.md`,

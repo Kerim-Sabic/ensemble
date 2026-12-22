@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import type { HubEvent, SetupStatus } from '@shared/types'
 import { findClaude, findCodex } from './locate'
 import { canDownloadGemini, findGemini } from './providers/gemini-cli'
-import { exists } from './util'
+import { cleanEnv, exists } from './util'
 import { here, obsidianPlaces } from './platform'
 
 /**
@@ -40,8 +40,46 @@ function gitBashFound(): boolean {
 }
 
 export function setupStatus(demo: boolean, claudePath: string | null, dataDir?: string): SetupStatus {
-  if (demo) return { claude: NEW_USER ? demoInstalled : true, chatgpt: true, gemini: !NEW_USER, geminiCanDownload: true, obsidian: !NEW_USER, gitBash: true }
-  return { claude: !!findClaude(claudePath), chatgpt: !!findCodex(), gemini: !!dataDir && !!findGemini(dataDir), geminiCanDownload: canDownloadGemini(), obsidian: obsidianInstalled(), gitBash: gitBashFound() }
+  if (demo) return { claude: NEW_USER ? demoInstalled : true, claudeCanUpdate: !claudePath, chatgpt: true, gemini: !NEW_USER, geminiCanDownload: true, obsidian: !NEW_USER, gitBash: true }
+  return { claude: !!findClaude(claudePath), claudeCanUpdate: !claudePath && !!nativeClaude(), chatgpt: !!findCodex(), gemini: !!dataDir && !!findGemini(dataDir), geminiCanDownload: canDownloadGemini(), obsidian: obsidianInstalled(), gitBash: gitBashFound() }
+}
+
+// Updating the bundled copy, a custom path or a package-manager installation is outside
+// the scope of this switch. Use the official native updater and its existing channel.
+function nativeClaude(): string | null {
+  if (process.env.DISABLE_AUTOUPDATER || process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC) return null
+  const file = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')
+  return findClaude() === file ? file : null
+}
+
+function updateNativeClaude(file: string): Promise<boolean> {
+  return new Promise(resolve => {
+    execFile(file, ['update'], { windowsHide: true, cwd: os.homedir(), env: cleanEnv(), timeout: 300_000 },
+      err => resolve(!err))
+  })
+}
+
+/** One installation serves all profiles. Reuse the account heartbeat, including after sleep. */
+export class ClaudeUpdates {
+  private nextCheck = 0
+  private busy = false
+
+  constructor(private locate = nativeClaude, private update = updateNativeClaude) {}
+
+  async check(enabled: boolean, custom: string | null, demo: boolean, now = Date.now()): Promise<boolean | undefined> {
+    if (!enabled || custom || demo || this.busy || now < this.nextCheck) return
+    const file = this.locate()
+    if (!file) return
+    this.busy = true
+    this.nextCheck = now + 30 * 60_000
+    try {
+      return await this.update(file)
+    } catch {
+      return false
+    } finally {
+      this.busy = false
+    }
+  }
 }
 
 type Emit = (ev: HubEvent) => void
