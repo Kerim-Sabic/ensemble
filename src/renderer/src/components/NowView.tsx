@@ -223,7 +223,7 @@ function NetworkCard({ chatId, ultra, onOpen }: { chatId: string; ultra: boolean
           onClick={() => openNetwork(chatId)}
           className="flex h-6 shrink-0 items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink"
         >
-          <Maximize2 className="size-3" /> Open network
+          <Maximize2 className="size-3" /> See the whole team
         </button>
       </div>
       <NeuralNetwork chatId={chatId} variant="card" height={cardHeight(net)} bg={ultra ? 'var(--surface)' : 'var(--surface-2)'} onOpen={onOpen} />
@@ -317,9 +317,9 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
             {working.length > 0 && started > 0 && elapsed >= 1000 && <span className="tabular shrink-0 text-ink-4">· {duration(elapsed)}</span>}
           </div>
         </div>
-        <Tip label="See the team map for this chat" side="top">
+        <Tip label="Who is doing what in this chat" side="top">
           <button onClick={() => go(undefined, 'flow')} className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
-            Team map
+            Team
           </button>
         </Tip>
         {working.length > 0 && (

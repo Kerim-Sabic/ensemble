@@ -136,12 +136,18 @@ export function sections(team: Account[], leadId: string | undefined, statusFor:
   return out
 }
 
-/**
- * Columns for a section: never more than fit, and spread so the rows are as even as they can be
- * (8 cards in room for 5 make two rows of 4, not 5 and 3).
- */
-export function columnsFor(count: number, fit: number): number {
-  if (count <= 0) return 1
-  const rows = Math.ceil(count / Math.max(1, fit))
-  return Math.min(fit, Math.ceil(count / rows))
+export interface Tally {
+  /** Tasks handed out, the called-off ones left out, and how many are done. */
+  tasks: number
+  done: number
+  working: number
+  queued: number
+  problem: number
+}
+
+/** The numbers in the header: tasks from the chat's own record, people from what each is doing now. */
+export function tally(tasks: Task[], statuses: Status[]): Tally {
+  const n = (s: Status): number => statuses.filter((x) => x === s).length
+  const kept = tasks.filter((t) => t.status !== 'cancelled')
+  return { tasks: kept.length, done: kept.filter((t) => t.status === 'done').length, working: n('working'), queued: n('queued'), problem: n('problem') }
 }

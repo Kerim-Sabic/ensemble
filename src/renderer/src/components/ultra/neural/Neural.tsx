@@ -18,7 +18,7 @@ import { plain } from '../../auto/plain'
 const NO_TASKS: Task[] = []
 const NO_AGENTS: Account[] = []
 
-export type Variant = 'full' | 'card' | 'strip' | 'mini'
+export type Variant = 'card' | 'strip' | 'mini'
 
 /** True while the window is in its dark look. */
 export function useDark(): boolean {
@@ -128,27 +128,8 @@ export function useNeural(chatId: string) {
 // ───────────── shapes per size ─────────────
 
 function shapeFor(variant: Variant, count: number, w: number, h: number): Shape & { labels: boolean; groups: boolean; subW: number } {
-  const few = count <= 12
   const many = count > 24
   switch (variant) {
-    case 'full': {
-      const span = Math.max(1, h - 100)
-      return {
-        width: w,
-        height: h,
-        padX: Math.max(64, Math.min(110, w * 0.06)),
-        padTop: 58,
-        padBottom: 42,
-        gap: many ? 28 : 34,
-        // Short columns spread out over the height they have, instead of huddling in the middle.
-        maxGap: Math.max(70, span / (few ? 5 : 8)),
-        radius: few ? [24, 14, 11] : many ? [19, 10, 8.5] : [22, 12, 10],
-        maxStep: 520,
-        subW: 96,
-        labels: true,
-        groups: true,
-      }
-    }
     case 'card':
       return { width: w, height: h, padX: 46, padTop: 36, padBottom: 26, gap: 26, maxGap: 56, radius: many ? [13, 7.5, 6.5] : [15, 9, 7.5], maxStep: 320, subW: 82, labels: true, groups: true }
     case 'strip':
@@ -354,7 +335,7 @@ function route(net: Net, layout: Layout): Routes {
 }
 
 /**
- * The network itself, at one of four sizes: `full` for the Team tab, `card` for mission control,
+ * The network itself, at one of three sizes: `card` for mission control,
  * `strip` for the band above a chat, `mini` for the one-line summary.
  */
 export const NeuralNetwork = memo(function NeuralNetwork({
@@ -498,7 +479,7 @@ export const NeuralNetwork = memo(function NeuralNetwork({
     const kept: R[] = []
     if (shape.groups) {
       for (const g of layout.groups) {
-        const w = textWidth(`${g.label}s · ${g.count}`, variant === 'full' ? 11 : 10) + 8
+        const w = textWidth(`${g.label}s · ${g.count}`, 10) + 8
         const r: R = { l: g.x - w / 2, t: g.y - 24, r: g.x + w / 2, b: g.y - 8 }
         if (r.l < 2 || r.r > shape.width - 2 || r.t < 0) continue
         if (kept.some((k) => hit(k, r)) || boxes.some((k) => hit(k, r))) continue
@@ -670,7 +651,7 @@ export const NeuralNetwork = memo(function NeuralNetwork({
                 y={g.y - 12}
                 textAnchor="middle"
                 className="nn-label fill-ink-3 font-medium"
-                style={{ fontSize: variant === 'full' ? 11 : 10, letterSpacing: '0.02em', paintOrder: 'stroke', stroke: 'var(--nn-bg)', strokeWidth: 3 }}
+                style={{ fontSize: 10, letterSpacing: '0.02em', paintOrder: 'stroke', stroke: 'var(--nn-bg)', strokeWidth: 3 }}
               >
                 {plural(g.label.charAt(0).toUpperCase() + g.label.slice(1))} · {g.count}
               </text>
@@ -814,58 +795,6 @@ export function NeuronCard({ chatId, n, st, x, y, r, w, h, by }: { chatId: strin
 }
 
 // ───────────── legend and numbers ─────────────
-
-function Dot({ st }: { st: NeuronState }) {
-  const r = 5
-  return (
-    <svg width={22} height={22} viewBox="-11 -11 22 22" aria-hidden className="shrink-0">
-      {st === 'working' && <circle r={9} opacity={0.18} style={{ fill: 'var(--ux-2)' }} />}
-      {st === 'asking' && <circle r={8} fill="none" strokeWidth={1.4} style={{ stroke: 'var(--warn)' }} />}
-      {st === 'gone' ? (
-        <>
-          <circle r={r} opacity={0.32} style={{ fill: 'var(--ink-2)' }} />
-          <circle r={r + 2} fill="none" strokeWidth={1} strokeDasharray="2 2" style={{ stroke: 'var(--ink-3)' }} />
-        </>
-      ) : st === 'waiting' ? (
-        <>
-          <circle r={r} strokeWidth={1.4} style={{ fill: 'var(--nn-bg)', stroke: 'var(--ink-2)' }} />
-          <circle r={1.5} style={{ fill: 'var(--ink-2)' }} />
-        </>
-      ) : (
-        <circle r={r} opacity={st === 'idle' ? 0.45 : 1} style={{ fill: 'var(--ink-2)' }} />
-      )}
-      {st === 'working' && <circle r={7.6} fill="none" strokeWidth={1.3} strokeDasharray="7 20" strokeLinecap="round" style={{ stroke: 'var(--ink-2)' }} />}
-      {st === 'done' && <circle r={7.4} fill="none" strokeOpacity={0.4} strokeWidth={1} style={{ stroke: 'var(--ink-2)' }} />}
-      {st === 'trouble' && <circle r={7.6} fill="none" strokeWidth={1.4} style={{ stroke: 'var(--bad)' }} />}
-    </svg>
-  )
-}
-
-export function NeuralLegend({ className }: { className?: string }) {
-  const states: NeuronState[] = ['working', 'waiting', 'done', 'asking', 'trouble', 'gone']
-  return (
-    <div className={cn('flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px] text-ink-3', className)} style={{ ['--nn-bg' as string]: 'var(--surface-2)' }}>
-      {states.map((s) => (
-        <span key={s} className="flex items-center gap-1">
-          <Dot st={s} />
-          {WORD[s]}
-        </span>
-      ))}
-      <span className="flex items-center gap-1.5">
-        <svg width={22} height={8} aria-hidden>
-          <path d="M1 4 H21" strokeWidth={1.4} strokeLinecap="round" style={{ stroke: 'var(--ink-2)' }} />
-        </svg>
-        Hand-off
-      </span>
-      <span className="flex items-center gap-1.5">
-        <svg width={22} height={8} aria-hidden>
-          <path d="M1 4 H21" strokeWidth={1} strokeDasharray="2 3" strokeLinecap="round" style={{ stroke: 'var(--ink-3)' }} />
-        </svg>
-        Waits for
-      </span>
-    </div>
-  )
-}
 
 /** "22 agents · 9 working · 14 of 22 tasks done · 3 levels" */
 export function useNeuralNumbers(chatId: string) {
