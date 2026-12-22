@@ -554,8 +554,9 @@ async function fill(at: string, about: About | null, between?: MoveHooks['betwee
     }
     const odd = need.find((f) => !real.has(path.posix.dirname(f)))
     if (odd) throw new Error(`something else is in the place of the folder of ${odd}`)
-    for (let i = 0; i < need.length; i += 32) {
-      await Promise.all(need.slice(i, i + 32).map((f) => place(at, f)))
+    // Three at a time: more get in each other's way in one folder, and the app's other file work has to wait behind them.
+    for (let i = 0; i < need.length; i += 3) {
+      await Promise.all(need.slice(i, i + 3).map((f) => place(at, f)))
       if (i === 0) await between?.('placing', at)
     }
     await deleteTree(aside)
