@@ -124,6 +124,23 @@ jobs:
           node scripts/check-windows-room.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check-windows-restart.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-windows-swap.mjs
+      # Every installed copy tries a new version this way before it installs it (src/main/update-ready.ts), so a build that
+      # fails here would be refused by all of them.
+      - name: Start the packed app the way an update tries it
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'ensemble-start-check'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:ENSEMBLE_DEMO = '1'
+          $env:ENSEMBLE_HIDDEN = '1'
+          $env:ENSEMBLE_DATA = Join-Path $dir 'data'
+          $out = Join-Path $dir 'start.json'
+          $p = Start-Process -FilePath 'dist\win-unpacked\Ensemble.exe' -ArgumentList "--start-check=$out" -PassThru -Wait
+          if (Test-Path $out) { Get-Content $out } else { Write-Output 'No start report was written.' }
+          if ($p.ExitCode -ne 0) { throw "The packed app did not open its window (exit $($p.ExitCode))." }
       # The packed app checks its own Cortex and Operator parts (src/main/selftest.ts): it indexes and
       # searches a sample vault by words and by meaning, starts the Operator engine, checks its health and
       # stops it. A build that fails here is never published.

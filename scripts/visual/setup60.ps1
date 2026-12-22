@@ -35,12 +35,19 @@ foreach ($scale in 96,144) {
     $theme = if ($light) { 'light' } else { 'dark' }
     $exe = "$folder\preview-$scale-$theme.exe"
     $image = "$folder\setup-$scale-$theme.png"
-    & $compiler /V2 "/DBUILD_RESOURCES_DIR=$root\build" "/DVERSION=$version-preview" "/DOUTPUT=$exe" "/DPLUGINS=$plugins" "/DENSEMBLE_PREVIEW_LIGHT=$light" "/DENSEMBLE_PREVIEW_SCALE=$scale" "$PSScriptRoot\setup60.nsi"
+    & $compiler /V2 "/DBUILD_RESOURCES_DIR=$root\build" "/DVERSION=$version-preview" "/DOUTPUT=$exe" "/DPLUGINS=$plugins" "/DENSEMBLE_PREVIEW_LIGHT=$light" "/DENSEMBLE_PREVIEW_SCALE=$scale" "/DPREVIEW_HOLD_MS=3000" "$PSScriptRoot\setup60.nsi"
     if ($LASTEXITCODE) { throw 'NSIS compile failed' }
     $job = Start-Process -WindowStyle Hidden -FilePath $exe -PassThru
-    Start-Sleep -Milliseconds 800
-    $job.Refresh()
-    [SetupCapture]::Take($job.MainWindowHandle,$image,$scale)
+    # A busy computer takes longer to show the window and lay it out: tried until it is there.
+    $why = 'No preview window'
+    for ($i = 0; $i -lt 60 -and $why; $i++) {
+      Start-Sleep -Milliseconds 150
+      $job.Refresh()
+      if ($job.HasExited) { break }
+      if ($job.MainWindowHandle -eq 0) { continue }
+      try { [SetupCapture]::Take($job.MainWindowHandle,$image,$scale); $why = $null } catch { $why = $_.Exception.InnerException.Message }
+    }
+    if ($why) { throw $why }
     if (!$job.WaitForExit(8000) -or $job.ExitCode) { throw 'Preview failed' }
     $quiet = Start-Process -WindowStyle Hidden -FilePath $exe -ArgumentList '/S' -PassThru
     if (!$quiet.WaitForExit(8000) -or $quiet.ExitCode) { throw 'Silent check failed' }

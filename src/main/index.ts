@@ -67,8 +67,9 @@ const TESTING = !!process.env.ENSEMBLE_DATA || DEMO
 /** Tried by its predecessor before it is installed (start-check.ts). Never with the person's own data. */
 const START_CHECK = startCheckTarget(process.argv)
 if (START_CHECK && !(DEMO && process.env.ENSEMBLE_DATA && process.env.ENSEMBLE_HIDDEN === '1')) process.exit(2)
-/** The folder of the installed app on Windows, whose updates are made ready beside it (update-ready.ts). */
-const INSTALLED = process.platform === 'win32' && app.isPackaged && !TESTING ? path.dirname(process.execPath) : null
+/** The folder of the packed app on Windows. INSTALLED: the same, but not in a test run: updates are made ready beside it (update-ready.ts). */
+const PACKED = process.platform === 'win32' && app.isPackaged ? path.dirname(process.execPath) : null
+const INSTALLED = TESTING ? null : PACKED
 
 app.setName('Ensemble')
 // Windows re-points Start Menu and taskbar shortcuts at whichever program last ran under an
@@ -437,12 +438,12 @@ function createWindow(): void {
   initialWindow.once('ready-to-show', present)
   // A new version has opened: its installer, which watches for this, may finish. The version before it is kept a minute
   // longer, and then goes.
-  if (INSTALLED && !settled) {
+  if (PACKED && !settled) {
     settled = true
     void pageShows(initialWindow, 120_000).then(async ({ shows }) => {
       if (!shows) return
-      await opened(INSTALLED)
-      setTimeout(() => void tidy(INSTALLED, app.getVersion(), 'old', originalFs).catch((error) => note('update', error)), 60_000).unref()
+      await opened(PACKED)
+      if (INSTALLED) setTimeout(() => void tidy(INSTALLED, app.getVersion(), 'old', originalFs).catch((error) => note('update', error)), 60_000).unref()
     }).catch((error) => note('update', error))
   }
   // If Chromium misses the first paint during a restart, still show the loaded window.

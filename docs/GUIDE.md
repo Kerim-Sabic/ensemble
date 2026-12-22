@@ -52,6 +52,8 @@ Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent
 
 Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** to install and reopen Ensemble, or choose **Later**. Later hides the card for that version and leaves installation for when you quit.
 
+While you keep working, Ensemble unpacks the new version beside the one you use and starts it once out of sight, so the restart takes seconds. This needs about 2 GB of free space until the update is in; with less, the update installs at the restart as before. A version that cannot start on your computer is not installed. If one still fails to open after a restart, the version you had comes back by itself. Your chats and notes are kept elsewhere and are not touched. Read **What’s new** in the logo's menu.
+
 ### On a Mac (new, lightly tested)
 
 The macOS build is available for Apple silicon and Intel. It has less testing than the Windows build.

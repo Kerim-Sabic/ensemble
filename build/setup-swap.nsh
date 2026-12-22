@@ -12,6 +12,9 @@
 # What cannot be swapped (the folder is a link, or something holds it open) goes the builder's own way, file by file,
 # with the checks of setup-room.nsh. scripts/check-windows-swap.mjs runs all of it with a stand-in app.
 
+!include WordFunc.nsh
+!insertmacro VersionCompare
+
 !macro ensembleSwapVars
   Var /GLOBAL ensNext
   Var /GLOBAL ensOld
@@ -408,12 +411,17 @@
     WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion" "$ensWas"
   ${endIf}
   !insertmacro ensembleOpen "--update-undone=${VERSION}"
+  !insertmacro ensembleNote "opened the one before"
   ${ifNot} ${Silent}
     HideWindow
   ${endIf}
   RMDir /r "$ensNext"
-  # The version that is back says it too (--update-undone); before 8.6 it did not know the word.
-  MessageBox MB_OK|MB_ICONEXCLAMATION|MB_TOPMOST "Ensemble ${VERSION} could not start on this computer, so the version you had is back. Your chats and notes were not touched." /SD IDOK
+  !insertmacro ensembleNote "tidied"
+  # The version that is back says it itself (--update-undone). One from before 8.6 does not know the word.
+  ${VersionCompare} "$ensWas" "8.5.999" $0
+  ${if} $0 != 1
+    MessageBox MB_OK|MB_ICONEXCLAMATION|MB_TOPMOST "Ensemble ${VERSION} could not start on this computer, so the version you had is back. Your chats and notes were not touched." /SD IDOK
+  ${endIf}
   SetErrorLevel 5
   Quit
   ens_opened:

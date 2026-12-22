@@ -18,11 +18,15 @@ const { build, Platform, Arch } = require('electron-builder')
 const yaml = require('js-yaml')
 const root = process.cwd()
 const NAME = 'Ensemble Setup Check'
+// Versions from 9.1 on: one from before 8.6 would put a message on the screen when it is brought back.
 const EXE = NAME + '.exe'
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'))
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'Ensemble swap test '))
 const app = path.join(temp, 'Programs', 'ensemble-check')
 const log = path.join(temp, 'started.txt')
+// With administrator rights (a build machine), the installer hands the start to Windows, which knows nothing of this run's
+// log: whatever depends on the stand-in being opened is left out there.
+const elevated = process.env.ENSEMBLE_CHECK_ELEVATED === '1' || spawnSync('net', ['session'], { stdio: 'ignore', windowsHide: true }).status === 0
 let passed = 0
 const began = Date.now()
 const ok = (what) => (passed++, console.log(`OK  ${what}  (${((Date.now() - began) / 1000).toFixed(0)} s)`))
@@ -114,9 +118,9 @@ const cases = {
   async 'first install'() {
     fs.mkdirSync(path.dirname(app), { recursive: true })
     assert.equal(run(one, ['/S'], 'first install'), 0)
-    whole('1.0.0')
+    whole('9.1.0')
     assert.equal(beside(), '', 'nothing left beside the app')
-    assert.equal(listed(), '1.0.0')
+    assert.equal(listed(), '9.1.0')
     assert(fs.existsSync(shortcut), 'a Start menu shortcut')
     assert(fs.existsSync(path.join(app, `Uninstall ${NAME}.exe`)) && !fs.existsSync(path.join(app, 'ensemble-ready.txt')))
     assert.deepEqual(started(), [], 'a silent install opens nothing')
@@ -125,27 +129,34 @@ const cases = {
   async 'update on quit'() {
     await reset()
     assert.equal(run(two, ['--updated', '/S'], 'update on quit, not made ready'), 0)
-    whole('2.0.0')
-    assert.equal(listed(), '2.0.0')
+    whole('9.2.0')
+    assert.equal(listed(), '9.2.0')
     assert.equal(beside(), '.old', 'the old version is kept until the new one has opened')
-    assert.equal(fs.readFileSync(app + '.old/resources/version.txt', 'utf8'), '1.0.0')
+    assert.equal(fs.readFileSync(app + '.old/resources/version.txt', 'utf8'), '9.1.0')
     assert.deepEqual(started(), [])
     assert(fs.existsSync(path.join(app, 'first-start.txt')))
     ok('an update on quit: the new version is in place whole, the old one is kept beside it, nothing opens')
   },
   async 'made ready'() {
     await reset()
+    const was = installed()
     const running = open(20_000)
     await sleep(600)
     assert.equal(run(three, ['/S', '--prepare'], 'made ready while the app runs'), 0)
     assert.equal(running.exitCode, null, 'the running app is not closed')
-    assert.equal(installed(), '2.0.0', 'nor changed')
-    assert.equal(listed(), '2.0.0')
+    assert.equal(installed(), was, 'nor changed')
+    assert.equal(listed(), was)
     assert.equal(beside(), '.next')
     assert.equal(run(three, ['/S', '--prepare'], 'made ready again'), 0)
     ok('made ready while the app runs: unpacked and checked beside it, the app goes on, asking twice does no harm')
-    // Restart now: the app closes while the installer is already there.
     clear()
+    if (elevated) {
+      running.kill()
+      assert.equal(run(three, ['--updated', '/S'], 'update on quit, made ready'), 0)
+      whole('9.3.0')
+      return ok('An update on quit after that only swaps (opening it is left out: administrator rights)')
+    }
+    // Restart now: the app closes while the installer is already there.
     const exits = sleep(700).then(() => running.kill())
     const t = Date.now()
     const setup = spawn(three, ['--updated', '--force-run', '/D=' + app], { env, stdio: 'ignore', windowsVerbatimArguments: true })
@@ -154,9 +165,9 @@ const cases = {
     timed.push(`restart, made ready: the new version starts ${((Date.now() - t) / 1000).toFixed(1)} s after the click`)
     const code = await new Promise((r) => (setup.exitCode !== null ? r(setup.exitCode) : setup.once('exit', r)))
     assert.equal(code, 0)
-    whole('3.0.0')
-    assert.deepEqual(started(), ['3.0.0 --updated'], 'opened once, as updated')
-    assert(!fs.existsSync(path.join(app, 'first-start.txt')) && listed() === '3.0.0')
+    whole('9.3.0')
+    assert.deepEqual(started(), ['9.3.0 --updated'], 'opened once, as updated')
+    assert(!fs.existsSync(path.join(app, 'first-start.txt')) && listed() === '9.3.0')
     ok('Restart after that only swaps: the new version opens once')
   },
   async 'damaged while waiting'() {
@@ -164,23 +175,24 @@ const cases = {
     assert.equal(run(two, ['/S', '--prepare']), 0)
     fs.rmSync(app + '.next/resources/operator/node_modules/p7/f7.js')
     assert.equal(run(two, ['--updated', '/S']), 0)
-    whole('2.0.0')
+    whole('9.2.0')
     ok('a file taken away from the version that waits is noticed, and it is unpacked again')
     await reset()
     fs.mkdirSync(app + '.next')
-    fs.writeFileSync(app + '.next/ensemble-ready.txt', '3.0.0 something else')
+    fs.writeFileSync(app + '.next/ensemble-ready.txt', '9.3.0 something else')
     assert.equal(run(three, ['--updated', '/S']), 0)
-    whole('3.0.0')
+    whole('9.3.0')
     ok('another build under the same name is not taken for this one')
   },
   async 'cannot start'() {
+    if (elevated) return console.log('--  a version that cannot start: left out, this run has administrator rights')
     await reset()
     const keep = installed()
     assert.equal(run(broken, ['--updated', '--force-run', '/S'], 'a version that cannot start is undone'), 5)
     assert.equal(installed(), keep, 'the version before is back')
     whole(keep)
     assert.equal(listed(), keep)
-    assert.deepEqual(started(), ['4.0.0 --updated', `${keep} --update-undone=4.0.0`])
+    assert.deepEqual(started(), ['9.4.0 --updated', `${keep} --update-undone=9.4.0`])
     assert.equal(beside(), '')
     ok('a version that ends before it has opened is undone: the one before is back, opened again and told why')
   },
@@ -194,7 +206,7 @@ const cases = {
       const code = run(two, ['--updated', '/S'], 'the app does not close by itself')
       assert(running.exitCode !== null || running.signalCode || (await sleep(300), running.exitCode !== null), 'its programs are closed')
       assert([0, 2].includes(code), 'code ' + code)
-      if (code === 0) whole('2.0.0')
+      if (code === 0) whole('9.2.0')
       else whole(before)
     } finally {
       fs.closeSync(file)
@@ -212,7 +224,7 @@ const cases = {
   },
 }
 try {
-  ;[one, two, three, broken] = await Promise.all([installer('1.0.0', 'ok'), installer('2.0.0', 'ok'), installer('3.0.0', 'slow'), installer('4.0.0', 'dies')])
+  ;[one, two, three, broken] = await Promise.all([installer('9.1.0', 'ok'), installer('9.2.0', 'ok'), installer('9.3.0', 'slow'), installer('9.4.0', 'dies')])
   console.log(`four installers built (${((Date.now() - began) / 1000).toFixed(0)} s)`)
   for (const [name, go] of Object.entries(cases)) if (!only.length || name === 'first install' || name === 'uninstall' || only.some((o) => name.includes(o))) await go()
   console.log('\n' + timed.join('\n'))
