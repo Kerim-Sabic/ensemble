@@ -433,6 +433,93 @@ export default async function (c: Ctx): Promise<void> {
         await two.dispose()
       }
 
+      // Ended between making the file that names the project and writing it: from then on git refuses every command about
+      // folders in this project, also the ones that would take that entry off its list.
+      const half = (admin: string, at: string, whole = true): void => {
+        fs.writeFileSync(path.join(admin, 'locked'), 'initializing')
+        fs.writeFileSync(path.join(admin, 'commondir'), '')
+        for (const f of fs.readdirSync(admin)) if (!['locked', 'commondir', 'gitdir', 'HEAD', 'refs'].includes(f)) fs.rmSync(path.join(admin, f), { recursive: true })
+        fs.rmSync(at, { recursive: true, force: true })
+        if (whole) put(at, '.git', `gitdir: ${admin.replace(/\\/g, '/')}\n`)
+      }
+      const lists = (at: string): string => {
+        try {
+          return sh(at, 'worktree', 'list', '--porcelain')
+        } catch {
+          return 'git refuses'
+        }
+      }
+      for (const [n, what] of ['the app ended with it', 'the app ended with it, and nothing was set aside', 'the app ran on'].entries()) {
+        const at = project(path.join(root, `half-${n}`), 'shop')
+        const a = await copy(at)
+        if (n !== 1) put(a.at, '.env', 'KEY=only here')
+        const was = picture(a.at, listed(a.at), [])
+        const name = `half-app-${n}`
+        const one = app(name, at, () => [note(a)])
+        await one.clean('button')
+        const id = one.view().history[0].id
+        const admin = path.join(at, '.git/worktrees', path.basename(a.at))
+        const saved = path.join(root, `${name}.json`)
+        one.between = (s) => {
+          if (s !== 'added') return
+          half(admin, a.at)
+          fs.copyFileSync(path.join(root, name, 'work-copies.json'), saved)
+          throw new Error('git was ended')
+        }
+        await one.back(id).catch(() => undefined)
+        one.between = undefined
+        let w = one
+        if (n < 2) {
+          await one.dispose()
+          // What the app did after it "ended" is taken back.
+          const cut = path.join(root, `${name}-cut`)
+          fs.mkdirSync(cut, { recursive: true })
+          fs.copyFileSync(saved, path.join(cut, 'work-copies.json'))
+          if (!fs.existsSync(admin)) sh(at, 'worktree', 'add', '-q', '-f', '--no-checkout', a.at, a.branch)
+          half(admin, a.at)
+          w = app(`${name}-cut`, at, () => [note(a)])
+        }
+        const refused = n === 2 || lists(at) === 'git refuses'
+        if (n < 2) await w.recover()
+        const free = lists(at) !== 'git refuses'
+        const b = w.view().history[0].backAt ? { ok: true as const, path: w.view().history[0].backPath! } : await w.back(id)
+        same(`git ended with its file about the project still empty, ${what}: git answers in the project again, and Bring back returns the copy where it was`, b.ok ? [refused, free, b.path, differences(was, picture(a.at, listed(a.at), [])), sh(a.at, 'status', '--porcelain'), fs.existsSync(path.join(adminOf(a.at), 'locked'))] : [free, b], [true, true, a.at, [], '', false])
+        await w.dispose()
+      }
+      {
+        // Left by 8.4, which took the folder away and could not take the entry off the list: one press is enough.
+        const at = project(path.join(root, 'half-old'), 'shop')
+        const a = await copy(at)
+        put(a.at, '.env', 'KEY=only here')
+        const w = app('half-old-app', at, () => [note(a)])
+        await w.clean('button')
+        const other = await copy(at)
+        const admin = path.join(at, '.git/worktrees', path.basename(a.at))
+        const lay = (): void => {
+          sh(at, 'worktree', 'add', '-q', '-f', '--no-checkout', a.at, a.branch)
+          half(admin, a.at, false)
+        }
+        // One that is not surely git's own beginning of this very folder is left alone, whatever that costs.
+        const keeps: boolean[] = []
+        for (const make of [
+          () => fs.writeFileSync(path.join(admin, 'locked'), 'on a stick in my drawer'),
+          () => fs.writeFileSync(path.join(admin, 'gitdir'), `${path.join(root, 'half-old', 'elsewhere', '.git').replace(/\\/g, '/')}\n`),
+          () => fs.writeFileSync(path.join(admin, 'index'), 'what somebody has staged'),
+        ]) {
+          lay()
+          make()
+          const no = await w.back(w.view().history[0].id)
+          keeps.push(!no.ok && fs.existsSync(path.join(admin, 'commondir')) && fs.existsSync(path.join(w.view().history[0].held!.dir, '.env')))
+          fs.rmSync(admin, { recursive: true })
+        }
+        same('an entry with a lock of somebody, of another place, or with something staged is left alone, and nothing set aside is lost', keeps, [true, true, true])
+        lay()
+        const before = lists(at)
+        const b = await w.back(w.view().history[0].id)
+        check('the same left behind by an older Ensemble: the first Bring back works, and the other copies of the project stay on the list', before === 'git refuses' && b.ok && b.path === a.at && fs.existsSync(path.join(a.at, '.env')) && lists(at).includes(`branch refs/heads/${other.branch}`), JSON.stringify([before, b, lists(at)]))
+        await w.dispose()
+      }
+
       // A lock somebody made, whatever it says, is not the app's to take away.
       for (const why of ['on a stick in my drawer', '']) {
         const a = await copy(p)
@@ -454,21 +541,26 @@ export default async function (c: Ctx): Promise<void> {
     const theirs = async (): Promise<void> => {
       const p = project(path.join(root, 'theirs'), 'shop')
       const list = (at: string): string => sh(at, 'ls-files', '-s')
-      for (const [n, own] of ['a branch of their own', 'the very branch of the task'].entries()) {
+      for (const [n, own] of ['a branch of their own', 'the very branch of the task', 'the very branch of the task, made before the clean-up and moved there'].entries()) {
         const a = await copy(p)
         put(a.at, '.env', 'KEY=only here')
+        const before = path.join(root, 'theirs', 'made before')
+        if (n === 2) sh(p, 'worktree', 'add', '-q', '-b', 'older', before)
         const w = app(`theirs-app-${n}`, p, () => [note(a)])
         await w.clean('button')
         const id = w.view().history[0].id
-        sh(p, 'worktree', 'add', '-q', ...(n ? [a.at, a.branch] : ['-b', 'mine', a.at]))
+        if (n === 2) {
+          sh(p, 'worktree', 'move', before, a.at)
+          sh(a.at, 'checkout', '-q', a.branch)
+        } else sh(p, 'worktree', 'add', '-q', ...(n ? [a.at, a.branch] : ['-b', 'mine', a.at]))
         // Only git's list of that folder knows this one.
         put(a.at, 'only staged.txt', 'three hours of work')
         sh(a.at, 'add', '-A')
         fs.rmSync(path.join(a.at, 'only staged.txt'))
         const was = list(a.at)
-        // The checks' clock is 20 days ahead: it was made the day after the clean-up.
+        // The checks' clock is 20 days ahead: it was made, or got that branch, the day after the clean-up.
         const day = new Date(Date.now() + 21 * DAY)
-        fs.utimesSync(path.join(adminOf(a.at), 'commondir'), day, day)
+        fs.utimesSync(path.join(adminOf(a.at), n === 2 ? 'HEAD' : 'commondir'), day, day)
         fs.renameSync(a.at, `${a.at}-away`)
         let b = await w.back(id)
         const first = b

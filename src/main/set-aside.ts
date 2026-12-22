@@ -436,15 +436,35 @@ async function onList(repo: string, at: string): Promise<{ branch?: string; lock
   return null
 }
 
-/** When git put a folder on its list, or null. That file is written then and never again. */
-async function listedSince(repo: string, at: string): Promise<number | null> {
+/** The folders in which git keeps what it knows of the copy at a place, read without asking git for its list. */
+async function entriesOf(repo: string, at: string): Promise<string[]> {
   const mine = await placeOf(at)
   const common = (await git(repo, ['rev-parse', '--git-common-dir'])).out.trim()
-  if (!common) return null
+  if (!common) return []
   const all = path.join(path.resolve(repo, common), 'worktrees')
+  const out: string[] = []
   for (const name of (await contents(all)) || []) {
     const to = (await fs.promises.readFile(path.join(all, name, 'gitdir'), 'utf8').catch(() => '')).trim()
-    if (to && (await placeOf(path.dirname(path.resolve(all, name, to)))) === mine) return fs.promises.stat(path.join(all, name, 'commondir')).then((s) => s.mtimeMs, () => null)
+    if (to && (await placeOf(path.dirname(path.resolve(all, name, to)))) === mine) out.push(path.join(all, name))
+  }
+  return out
+}
+
+/** When git last put a folder on its list, moved it to this place or gave it another branch, or null. */
+async function listedSince(repo: string, at: string): Promise<number | null> {
+  const files = (await entriesOf(repo, at)).flatMap((entry) => ['commondir', 'gitdir', 'HEAD'].map((f) => path.join(entry, f)))
+  return Math.max(0, ...(await Promise.all(files.map((f) => fs.promises.stat(f).then((s) => s.mtimeMs, () => 0))))) || null
+}
+
+/**
+ * Git was ended between making the file that names the project and writing it. Every command about copies in that project
+ * stops at such a file, the ones that would take the entry away too, so it is found and deleted by hand. Only one that
+ * git had not finished making, for this very place, and with nothing staged in it.
+ */
+async function halfMade(repo: string, at: string): Promise<string | null> {
+  for (const entry of await entriesOf(repo, at)) {
+    const says = (f: string): Promise<string | null> => fs.promises.readFile(path.join(entry, f), 'utf8').then((x) => x.trim(), () => null)
+    if ((await says('commondir')) === '' && (await says('locked')) === MAKING && !(await there(path.join(entry, 'index')))) return entry
   }
   return null
 }
@@ -699,7 +719,7 @@ async function fill(at: string, repo: string, key: string, about: About | null, 
 async function undoReturn(j: Journal, over = false): Promise<void> {
   // Git was ended while it made the folder, and its own lock is left on it. The place was free when this began, so a lock
   // with that reason is from then; one with any other is somebody's. A git that outlived the app is through in a moment.
-  const cut = async (): Promise<boolean> => (await onList(j.repo, j.path))?.locked === MAKING
+  const cut = async (): Promise<boolean> => !!(await halfMade(j.repo, j.path)) || (await onList(j.repo, j.path))?.locked === MAKING
   let left = await cut()
   for (let k = 0; left && !over && k < 6; k++) {
     await new Promise((r) => setTimeout(r, 500))
@@ -711,7 +731,9 @@ async function undoReturn(j: Journal, over = false): Promise<void> {
     await fs.promises.unlink(path.join(j.path, '.git')).catch(() => undefined)
     await fs.promises.rmdir(j.path).catch(() => undefined)
   }
-  if (left && !fs.existsSync(j.path)) await git(j.repo, ['worktree', 'remove', '--force', '--force', j.path])
+  const half = left ? await halfMade(j.repo, j.path) : null
+  if (half) await fs.promises.rm(half, { recursive: true, force: true, maxRetries: 3 })
+  else if (left && !fs.existsSync(j.path)) await git(j.repo, ['worktree', 'remove', '--force', '--force', j.path])
   else await forget(j.repo, j.path)
   if (j.made) await git(j.repo, ['update-ref', '-d', `refs/heads/${j.branch}`, j.sha])
 }
@@ -747,6 +769,10 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   if (wanted && !(await there(path.dirname(path.dirname(path.dirname(wanted)))))) return { ok: false, error: `The drive or folder ${path.dirname(path.dirname(path.dirname(wanted)))}, where its files are set aside, is not there now.` }
   const held = wanted && (await there(wanted)) ? wanted : null
   if (held && (await there(path.join(held, '.git')))) return { ok: false, error: 'It is still being put away. Try again in a few minutes.' }
+  // An entry that git never finished, left by an Ensemble that could not take it off, is no folder of anybody: git makes the
+  // folder before it gets that far.
+  const half = fs.existsSync(r.path) ? null : await halfMade(r.repo, r.path)
+  if (half) await fs.promises.rm(half, { recursive: true, force: true, maxRetries: 3 })
   // Still on git's list without a folder (a clean-up that was cut off): the branch counts as checked out there until it
   // is off. A folder somebody made there since, and which is only away now, is theirs: with its entry would go the only
   // list of what they have staged.
