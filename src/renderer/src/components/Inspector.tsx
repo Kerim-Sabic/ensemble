@@ -911,7 +911,7 @@ export function TaskDialog() {
                   : task.worktree.state === 'discarded'
                     ? 'discarded'
                     : task.worktree.state === 'kept'
-                      ? 'set aside with its branch and files'
+                      ? task.worktree.cleanedAt ? 'folder cleaned up, its work is kept' : 'set aside with its branch and files'
                     : awaitsReview(task)
                       ? `waiting for your review before it goes into ${task.worktree.base}`
                       : `its own worktree, from ${task.worktree.base}`}

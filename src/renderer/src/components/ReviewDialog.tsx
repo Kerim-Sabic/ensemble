@@ -182,7 +182,7 @@ export function ReviewDialog() {
 
       {wt.state === 'kept' && (
         <div className="max-h-24 select-text overflow-y-auto border-b border-line px-5 py-2 text-[12px] break-all">
-          <span className="font-medium">Set aside · branch and files kept for manual review</span>
+          <span className="font-medium">{wt.cleanedAt ? 'Folder cleaned up · its work is kept on its branch. Bring the folder back in Settings, Work copies.' : 'Set aside · branch and files kept for manual review'}</span>
           <div className="font-mono text-ink-2">{wt.path}</div>
         </div>
       )}
@@ -232,7 +232,7 @@ export function ReviewDialog() {
             </div>
           ) : !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
+              {wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
             </div>
           ) : (
             <>

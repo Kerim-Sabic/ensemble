@@ -121,6 +121,7 @@ export interface State {
   setup: { stage: 'download' | 'install' | 'done' | 'failed'; pct?: number; message?: string } | null
   /** Bumped when connectors change in the background, so an open Connectors window re-reads them. */
   connectorsTick: number
+  copiesTick: number
   /** null means the blank "new chat" screen. */
   chatId: string | null
   /** Which teammate each chat is showing. */
@@ -400,6 +401,8 @@ export const useStore = create<State>((set, get) => {
         return { setup: { stage: ev.stage, pct: ev.pct, message: ev.message } }
       case 'connectors':
         return { connectorsTick: s.connectorsTick + 1 }
+      case 'copies':
+        return { copiesTick: s.copiesTick + 1 }
       case 'crazy-launch':
         // Presentation only. Never replay a launch from a transcript.
         later.push(() => {
@@ -564,6 +567,7 @@ export const useStore = create<State>((set, get) => {
     update: null,
     setup: null,
     connectorsTick: 0,
+    copiesTick: 0,
     view: 'chat',
     modal: null,
     viewer: null,

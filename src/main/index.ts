@@ -788,7 +788,9 @@ function registerIpc(): void {
     worktreeChanges: (chatId: string, taskId: string, feedback: string) => hub.worktreeChanges(String(chatId), String(taskId), String(feedback || '')),
     worktreeDiscard: (chatId: string, taskId: string) => hub.worktreeDiscard(String(chatId), String(taskId)),
     worktreeSummary: () => hub.worktreeSummary(),
-    worktreeCleanup: () => hub.worktreeCleanup(),
+    workCopies: async (refresh?: boolean) => hub.copies.show(refresh === true),
+    cleanWorkCopies: () => hub.copies.clean(false),
+    bringBackCopy: (id: string) => hub.copies.back(String(id)),
     githubList: (q: { cwd?: string | null; address?: string | null }) => github.list({ cwd: q?.cwd ? String(q.cwd) : null, address: q?.address ? String(q.address) : null }),
     // Watches and the inbox. The window speaks for the user: a watch saved here is the user's own.
     watches: () => hub.watches.list(),

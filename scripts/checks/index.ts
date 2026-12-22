@@ -115,6 +115,7 @@ import resume176 from './resume176'
 import ready180 from './ready180'
 import estimate from './review-estimate8'
 import stress189 from './stress189'
+import cleanup81 from './cleanup81'
 import browser652 from './browser652'
 import modelRefresh from './model-refresh'
 
@@ -237,4 +238,5 @@ export const CHECKS: [string, Checks][] = [
   ['Native video readiness: clips above the published size, unreadable sizes and long batches, said before a review starts', ready180],
   ['Local review estimate for picture and sound before a full pass', estimate],
   ['Native review handoff under stress: 16 clips picked up across replies, orders, renamed twins, replaced files, older receipts, accounts, offline and a restart', stress189],
+  ['Cleaning up old work copies: every reason to keep one, links, races, crashes, and everything committed can come back', cleanup81],
 ]

@@ -11,6 +11,8 @@ import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
+import { CopiesPanel, copiesLine, useCopies } from './settings/WorkCopies'
+import { CLEAN_DAYS, cleanDays } from '@shared/work-copies'
 import { YourBrowserCard } from './YourBrowser'
 import { Orb } from './Orb'
 import { CortexConnectRows } from './CortexConnect'
@@ -297,20 +299,12 @@ function TaskLimitRows() {
   )
 }
 
-/** Task worktrees: on or off, where they go, and the ones nobody will review. */
+/** Task worktrees: on or off, where they go, and cleaning up the old ones. */
 function WorktreeRows() {
   const settings = useStore((s) => s.settings)
-  const toast = useStore((s) => s.toast)
   const set = (patch: Partial<Settings>): void => void api.updateSettings(patch)
-  const [summary, setSummary] = useState<{ waiting: number; stale: number; freeGb: number | null } | null>(null)
-  const [cleaning, setCleaning] = useState(false)
-  useEffect(() => {
-    let live = true
-    void api.worktreeSummary().then((s) => live && setSummary(s), () => {})
-    return () => {
-      live = false
-    }
-  }, [cleaning])
+  const copies = useCopies()
+  const days = cleanDays(settings.cleanWorkCopies)
   const on = settings.worktrees !== false
   return (
     <>
@@ -339,37 +333,20 @@ function WorktreeRows() {
           </Button>
         </SRow>
       )}
-      {on && summary && (summary.waiting > 0 || summary.stale > 0 || (summary.freeGb !== null && summary.freeGb < 10)) && (
-        <SRow
-          label="Task worktrees"
-          keywords="git stale clean up cleanup remove delete disk space review"
-          hint={[
-            summary.waiting ? `${summary.waiting} waiting for your review.` : '',
-            summary.stale ? `${summary.stale} stale: their task stopped or failed, or the folder is gone.` : '',
-            summary.freeGb !== null && summary.freeGb < 10 ? `Only ${summary.freeGb} GB free on that drive.` : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
-        >
-          {summary.stale > 0 && (
-            <Button
-              size="sm"
-              disabled={cleaning}
-              onClick={async () => {
-                setCleaning(true)
-                try {
-                  const n = await api.worktreeCleanup()
-                  toast(n === 1 ? 'Removed 1 stale worktree.' : `Removed ${n} stale worktrees.`)
-                } finally {
-                  setCleaning(false)
-                }
-              }}
-            >
-              Clean up
-            </Button>
-          )}
-        </SRow>
-      )}
+      <SRow
+        label="Clean up finished work copies"
+        keywords="git worktree worktrees stale old clean up cleanup remove delete disk space drive full automatic folders"
+        hint="Each coding task works in a copy of your project. Once a copy is finished, saved and unused for this long, its folder is removed. The work stays in your project, and you can bring the folder back."
+      >
+        <Segmented<string>
+          value={String(days)}
+          onChange={(v) => set({ cleanWorkCopies: v === 'null' ? null : Number(v) })}
+          options={[...CLEAN_DAYS.map((d) => ({ value: String(d), label: `${d} days` })), { value: 'null', label: 'Never' }]}
+        />
+      </SRow>
+      <SRow wide label="Work copies" keywords="git worktree worktrees stale old clean up cleanup remove delete disk space drive full free bring back restore history folders" hint={copiesLine(copies)}>
+        <CopiesPanel view={copies} />
+      </SRow>
     </>
   )
 }

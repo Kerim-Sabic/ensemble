@@ -12,8 +12,6 @@ import type { ChangedFile, TaskWorktree, WorktreeCommit, WorktreeReview } from '
 export const MIN_FREE_GB = 3
 /** Below this, the review and Settings say the drive is getting full. */
 export const WARN_FREE_GB = 10
-/** A worktree whose task ended without being reviewed (stopped, failed) counts as stale after this long. */
-export const STALE_MS = 3 * 86_400_000
 
 interface Run {
   ok: boolean
@@ -335,7 +333,11 @@ export function unlinkLinks(dir: string): number {
   return n
 }
 
-/** Takes the worktree folder and its branch away. After a merge the branch is deleted only if git agrees it is fully merged. */
+/**
+ * Takes the worktree folder and its branch away, uncommitted work included: only for a merge that went in, or for the
+ * person's own Discard. Cleaning up old copies never comes here (worktree-clean.ts keeps the branch and checks first).
+ * After a merge the branch is deleted only if git agrees it is fully merged.
+ */
 export async function removeWorktree(wt: TaskWorktree, opts: { merged?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
   if (fs.existsSync(wt.path)) {
     // Links first, so nothing below can delete through them into the project or anywhere else.
@@ -350,7 +352,8 @@ export async function removeWorktree(wt: TaskWorktree, opts: { merged?: boolean 
       }
     }
   }
-  await runGit(wt.repo, ['worktree', 'prune'])
+  // This one only: `worktree prune` would also forget copies on a drive that is just not plugged in.
+  if (!fs.existsSync(wt.path)) await runGit(wt.repo, ['worktree', 'remove', '--force', wt.path])
   if (!opts.merged) await runGit(wt.repo, ['branch', '-D', wt.branch])
   else await runGit(wt.repo, ['branch', '-d', wt.branch])
   return { ok: true }

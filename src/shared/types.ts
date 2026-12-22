@@ -275,6 +275,8 @@ export interface Settings {
   worktrees?: boolean
   /** Where task worktrees go. Unset: next to the project folder. */
   worktreeRoot?: string | null
+  /** Clean up finished work copies this many days after their last use: 7 (unset), 14 or 30. Null: never. Their branches always stay. */
+  cleanWorkCopies?: number | null
   /** Phone and remote: a small server on the local network a paired phone can reach. Off until switched on. */
   remote: boolean
   /** Voice in the message box: the language spoken (the speech model's name for it) and whether a few spoken commands act. Unset: English, commands on. */
@@ -805,6 +807,8 @@ export interface TaskWorktree {
   createdAt: number
   /** When it was merged, set aside for manual use, or discarded. */
   closedAt?: number
+  /** Its folder was cleaned up (src/main/copies.ts). The branch is still there, and Settings can bring the folder back. */
+  cleanedAt?: number
   /** The merge commit. */
   mergeSha?: string
   /** A merge may already be in Git. Only reconcile it, never repeat it. */
@@ -1215,6 +1219,8 @@ export type HubEvent =
   | { type: 'setup'; stage: 'download' | 'install' | 'done' | 'failed'; pct?: number; message?: string }
   /** Connectors changed in the background (a sign-in renewed or ran out): the window re-reads them. */
   | { type: 'connectors' }
+  /** What is known of old work copies changed (Settings asks again). */
+  | { type: 'copies' }
   /** The window was brought up from the tray or the global shortcut. */
   | { type: 'summon'; fresh?: boolean }
 
@@ -1599,9 +1605,13 @@ export interface EnsembleApi extends OperatorBridge {
   /** Remove a task's worktree and branch, and the work in them. */
   worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }>
   /** Worktrees waiting for review, stale ones, and free space, for Settings. */
-  worktreeSummary(): Promise<{ waiting: number; stale: number; freeGb: number | null }>
-  /** Remove stale worktrees (their tasks stopped or failed, or the folder is gone). Returns how many. */
-  worktreeCleanup(): Promise<number>
+  worktreeSummary(): Promise<{ waiting: number; freeGb: number | null }>
+  /** Old work copies, why each one stays, and what was cleaned up. Answers at once; looking goes on in the background ('copies' events). */
+  workCopies(refresh?: boolean): Promise<import('./work-copies').CopiesView>
+  /** Removes the folders of the copies that are safe to go now. Every branch stays. */
+  cleanWorkCopies(): Promise<import('./work-copies').CopiesResult>
+  /** Makes a cleaned-up copy's folder again from its branch. */
+  bringBackCopy(id: string): Promise<{ ok: boolean; path?: string; error?: string }>
   /** From GitHub (read only): the repository of a folder or a pasted address, with its open issues, open pull requests and failed runs. */
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */

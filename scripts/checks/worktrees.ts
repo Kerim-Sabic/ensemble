@@ -226,7 +226,7 @@ const checks: Checks = async (c) => {
     const d = await hub.worktreeDiscard(chat.id, 't5')
     check('discarding from the review removes the folder and branch', d.ok && !fs.existsSync(w5.path) && !sh(proj, 'branch', '--list', w5.branch) && task('t5').worktree!.state === 'discarded', JSON.stringify(d))
     const sum = await hub.worktreeSummary()
-    check('Settings can count what waits and what is stale', typeof sum.waiting === 'number' && typeof sum.stale === 'number')
+    check('Settings can count what waits', typeof sum.waiting === 'number')
     await c.until('the chat to be quiet', () => c.idle(chat), 60_000)
   } finally {
     drive.mock.restore()
