@@ -178,6 +178,7 @@ const METHODS = [
   'saveWatch',
   'removeWatch',
   'runWatch',
+  'moveMessage',
   'awayOffer',
   'awayDigest',
   'awayAnswered',

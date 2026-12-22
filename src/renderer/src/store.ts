@@ -72,6 +72,8 @@ export type Modal =
   | { kind: 'diff'; chatId: string; path: string }
   | { kind: 'review'; chatId: string; taskId: string }
   | { kind: 'shortcuts' }
+  /** A message sent to the wrong chat: where it should go instead. */
+  | { kind: 'move'; chatId: string; accountId: string; itemId: string }
   | { kind: 'import' }
   | { kind: 'folder'; id: string }
   | { kind: 'connectors' }
@@ -302,7 +304,7 @@ const loading = new Map<string, Promise<void>>()
 const held = new Map<string, HubEvent[]>()
 
 /** A message taken back before it started: it is no longer part of the conversation. */
-const withdrawn = (i: Item): boolean => i.kind === 'user' && !!i.withdrawn
+const withdrawn = (i: Item): boolean => i.kind === 'user' && !!i.withdrawn && !i.moved
 
 export const useStore = create<State>((set, get) => {
   /**
@@ -468,7 +470,7 @@ export const useStore = create<State>((set, get) => {
     while (i >= 0 && list[i].id !== ev.id) i--
     if (i < 0) return null
     // A message taken back before it started leaves the transcript.
-    if ('withdrawn' in ev.patch && ev.patch.withdrawn) return { items: { ...s.items, [k]: list.filter((x) => x.id !== ev.id) } }
+    if ('withdrawn' in ev.patch && ev.patch.withdrawn && !('moved' in ev.patch)) return { items: { ...s.items, [k]: list.filter((x) => x.id !== ev.id) } }
     const was = list[i]
     const next = list.slice()
     next[i] = { ...was, ...(more && 'text' in was && !('text' in ev.patch) ? { text: was.text + more } : null), ...ev.patch } as Item

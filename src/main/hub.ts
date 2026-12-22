@@ -43,7 +43,8 @@ import {
   type VaultInfo,
   type SetupStatus,
   type VaultNote,
-  type WorktreeReview, type ResumedClips, baseOf } from '@shared/types'
+  type WorktreeReview, type ResumedClips, type MovedMessage, baseOf } from '@shared/types'
+import { movedNote, movedWork, plainFiles } from '@shared/move'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
 import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
@@ -2910,6 +2911,62 @@ export class Hub implements SessionHost {
     session.patch(itemId, { queued: false, withdrawn: true })
     session.flush()
     return true
+  }
+
+  /**
+   * A message the person sent to the wrong chat. The work it set off here is stopped (the reply, and the parts that
+   * reply handed out), and the row is marked so nothing ever runs it here again. Work already done stays as it is.
+   * The words and files go back to the window, which puts them in the other chat's message box: nothing is sent.
+   */
+  async moveMessage(chatId: string, accountId: string, itemId: string, to: string | null): Promise<MovedMessage> {
+    const chat = this.need(chatId)
+    const target = to ? this.need(to) : null
+    if (target?.id === chat.id) throw new Error('That message is already in this chat.')
+    const account = this.accounts.get(accountId)
+    const session = this.sessionsOf(chatId).find((s) => s.account.id === accountId)
+    const find = (): Extract<Item, { kind: 'user' }> | undefined => session?.items.find((i): i is Extract<Item, { kind: 'user' }> => i.id === itemId && i.kind === 'user')
+    const row = find()
+    if (!account || !session || !row || row.withdrawn) throw new Error('That message was already moved or taken back.')
+    const place = { chatId: target?.id ?? null, title: target?.title || 'a new chat', at: Date.now() }
+    let how: MovedMessage['how'] = 'over'
+    let tasks = 0
+    if (this.dequeue(chatId, accountId, itemId)) how = 'unread'
+    else if (row.steered) how = 'joined'
+    else {
+      // Marked before anything is stopped: a stop puts unread messages back in line, and this one must not be.
+      session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: '' } })
+      // A teammate that took over since, because this one ran out of allowance, has the message now.
+      const readers = [accountId, ...(chat.cover?.from === accountId && chat.cover.at >= row.ts ? [chat.cover.to] : [])]
+      const open = movedWork(this.tasksOf(chatId), readers, row.ts)
+      const busy = readers.filter((id) => this.sessions.get(`${chatId}:${id}`)?.busy)
+      // A goal or a loop the message itself set up ends with it.
+      const goal = chat.goal && chat.goal.status === 'active' && chat.goal.createdAt >= row.ts - 1000 ? chat.goal : null
+      const loops = (chat.loops || []).filter((l) => l.status === 'active' && l.createdAt >= row.ts - 1000)
+      if (busy.length || open.length || goal || loops.length) how = 'stopped'
+      tasks = open.length
+      for (const id of busy) await this.stop(chatId, id)
+      for (const id of open) await this.cancelTask(chatId, id, false)
+      if (goal && chat.goal?.id === goal.id && chat.goal.status !== 'met') await this.setGoal(chatId, null)
+      for (const l of loops) this.removeLoop(chatId, l.id)
+    }
+    const files = row.attachments || []
+    const missing = files.filter((a) => !exists(a.path)).map((a) => a.name)
+    session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: movedNote(how, tasks, missing) } })
+    // Taken out of the line it left the window's list; it comes back there as the note.
+    const noted = find()
+    if (how === 'unread' && noted) this.emit({ type: 'item', chatId, accountId, item: noted })
+    // Whoever read it is told with their next turn, so they do not go on with it from memory. It wakes nobody.
+    if (how !== 'unread')
+      this.hold(chat, account, { text: `<note>The person moved this message of theirs to another chat, because they had sent it here by mistake: "${row.text.replace(/\s+/g, ' ').trim().slice(0, 240)}" Do not work on it here. Leave what you already changed as it is unless they ask.</note>`, itemIds: [] }, false)
+    session.flush()
+    return {
+      how,
+      tasks,
+      text: row.text,
+      // Only where the file is and what it is called: an approval holds for the one message it was given with.
+      files: plainFiles(files.filter((a) => exists(a.path))),
+      missing,
+    }
   }
 
   /** Reports and notes that were lined up when the agent was stopped: they stay unread for its next turn. */

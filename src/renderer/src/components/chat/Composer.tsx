@@ -942,7 +942,7 @@ export function Composer() {
             <div key={`${a.at}-${i}`} className="flex min-w-0 items-center gap-2.5 py-0.5">
               {a.why === 'failed' ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warn" strokeWidth={2} /> : <FileText aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />}
               <span className="min-w-0 flex-1 truncate text-ink-2">
-                <span className="font-medium text-ink">{a.why === 'failed' ? 'Did not send:' : 'Kept aside:'}</span> {draftLine({ ...a, aside: undefined }, 70)}
+                <span className="font-medium text-ink">{a.why === 'failed' ? 'Did not send:' : a.why === 'moved' ? 'Moved here:' : 'Kept aside:'}</span> {draftLine({ ...a, aside: undefined }, 70)}
                 {a.attachments.length > 0 && <span className="text-ink-3"> · {a.attachments.length} {a.attachments.length === 1 ? 'file' : 'files'}</span>}
               </span>
               <button type="button" onClick={() => putBack(i)} className="h-7 shrink-0 rounded-[8px] px-2.5 font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink">

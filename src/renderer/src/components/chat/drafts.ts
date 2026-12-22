@@ -14,8 +14,8 @@
 import type { Attachment } from '@shared/types'
 import { NO_EXTRAS, type Extras } from './composer/extras'
 
-/** A message kept beside the box: it did not send ('failed'), or a folder pick moved another message onto it ('earlier'). */
-export type Aside = { text: string; attachments: Attachment[]; extras: Extras; at: number; why: 'failed' | 'earlier' }
+/** A message kept beside the box: it did not send ('failed'), a folder pick moved another message onto it ('earlier'), or it was sent to another chat by mistake and brought here ('moved'). */
+export type Aside = { text: string; attachments: Attachment[]; extras: Extras; at: number; why: 'failed' | 'earlier' | 'moved' }
 
 export type Draft = {
   text: string
@@ -92,7 +92,7 @@ const asideOf = (raw: unknown): Aside[] | undefined => {
       attachments: Array.isArray(a.attachments) ? a.attachments : [],
       extras: { ...NO_EXTRAS, ...a.extras },
       at: typeof a.at === 'number' ? a.at : 0,
-      why: a.why === 'earlier' ? ('earlier' as const) : ('failed' as const),
+      why: a.why === 'earlier' || a.why === 'moved' ? a.why : ('failed' as const),
     }))
     .filter((a) => hasBox(a))
   return out.length ? out : undefined
@@ -290,7 +290,7 @@ export function draftLine(d: Pick<Draft, 'text' | 'attachments' | 'aside'>, max 
   if (line) return line.length > max ? `${line.slice(0, max - 1)}…` : line
   if (d.attachments.length) return `${d.attachments.length} ${d.attachments.length === 1 ? 'file' : 'files'}`
   const kept = d.aside?.[d.aside.length - 1]
-  if (kept) return (kept.why === 'failed' ? 'Did not send: ' : 'Kept aside: ') + draftLine({ ...kept, aside: undefined }, max - 14)
+  if (kept) return (kept.why === 'failed' ? 'Did not send: ' : kept.why === 'moved' ? 'Moved here: ' : 'Kept aside: ') + draftLine({ ...kept, aside: undefined }, max - 14)
   return 'Options set, no words yet'
 }
 

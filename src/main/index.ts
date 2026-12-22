@@ -799,6 +799,7 @@ function registerIpc(): void {
     removeWatch: (id: string) => hub.watches.remove(String(id)),
     runWatch: (id: string) => hub.watches.runNow(String(id)),
     inbox: () => hub.watches.inbox(),
+    moveMessage: (chatId, accountId, itemId, to) => hub.moveMessage(chatId, accountId, itemId, to),
     awayOffer: () => hub.away.current(),
     awayDigest: (scope) => hub.away.digest(scope === 'day' ? 'day' : 'last'),
     awayAnswered: (id) => hub.away.answered(String(id)),

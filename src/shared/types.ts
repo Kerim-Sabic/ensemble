@@ -547,6 +547,19 @@ export interface Attachment {
   kind: 'image' | 'file'
 }
 
+/** What became of a message moved to another chat (hub.moveMessage). */
+export interface MovedMessage {
+  /** 'unread': nobody had read it. 'stopped': the work it had set off was stopped. 'joined': it had gone into a reply already under way, which goes on. 'over': its reply had ended. */
+  how: 'unread' | 'stopped' | 'joined' | 'over'
+  /** Parts handed to teammates because of it that were called off. */
+  tasks: number
+  text: string
+  /** Its files that are still there, as plain files: no approval to upload anything goes with them. */
+  files: Attachment[]
+  /** Names of files that are no longer there. */
+  missing: string[]
+}
+
 /** Clips put back for the message box (resumeClips, reuseClips, olderClips), in order. Never with an approval, and never with a time to restart at. */
 export interface ResumedClips {
   files: { name: string; path: string; kind: 'file' }[]
@@ -572,7 +585,7 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean })
+  | (ItemBase & { kind: 'user'; text: string; direct?: boolean; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string }; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -1621,6 +1634,11 @@ export interface EnsembleApi extends OperatorBridge {
   removeWatch(id: string): Promise<void>
   /** Looks now, whatever the schedule; resolves when the run is over. */
   runWatch(id: string): Promise<import('./watches').Watch>
+  /**
+   * A message sent to the wrong chat: stops the work it set off here and marks it as moved, so it never runs here
+   * again. Sends nothing anywhere; the window puts what comes back into the other chat's message box. `to` null: a new chat.
+   */
+  moveMessage(chatId: string, accountId: string, itemId: string, to: string | null): Promise<MovedMessage>
   /** The offer to show what happened while the person was away, when one is open. Changes arrive as `away` events. */
   awayOffer(): Promise<import('./away').AwayOffer | null>
   /** What happened in the last absence ('last'), or in the last 24 hours ('day', and when no absence is on record). */

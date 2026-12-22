@@ -23,6 +23,7 @@ import { WatchEditor } from './components/watches/WatchEditor'
 import { DiffDialog, TaskDialog } from './components/Inspector'
 import { ReviewDialog } from './components/ReviewDialog'
 import { AccountSheet, AddAccountDialog } from './components/Accounts'
+import { MoveDialog } from './components/chat/MoveMessage'
 import { AwayOffer } from './components/away/AwayOffer'
 import { AwayView } from './components/away/AwayView'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
@@ -178,6 +179,7 @@ export function App() {
       <DiffDialog />
       <ReviewDialog />
       <ConfirmDialog />
+      <MoveDialog />
       <HistoryDialog />
       <DeliverablesDialog />
       <StudioDialog director={(chatId, path) => useStore.getState().setModal({ kind: 'director', chatId, path })} />
