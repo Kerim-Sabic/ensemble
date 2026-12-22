@@ -267,6 +267,15 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
   }, [])
 
+  // Rows above are left out on a guess of their height. If the blank standing in for them is still on screen
+  // once the drawn rows are measured, choose again: a chat that fits never scrolls, so nothing else would.
+  const fill = useCallback(() => {
+    const el = ref.current
+    const now = spanRef.current
+    // Only ever to draw more, so this cannot go round for ever.
+    if (el && el.scrollTop < now.top && spanFor(blocksRef.current).start < now.start) setTick((t) => t + 1)
+  }, [spanFor])
+
   // New transcript on screen: start at the latest message.
   useLayoutEffect(() => {
     stick.current = true
@@ -277,7 +286,8 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   useLayoutEffect(() => {
     measure()
     if (stick.current) toBottom()
-  }, [items, state?.activity, busy, span, measure, toBottom])
+    fill()
+  }, [items, state?.activity, busy, span, measure, toBottom, fill])
 
   // Text is written into rows without this component hearing of it, and pictures load late:
   // whenever what is drawn gets taller while you are at the end, stay at the end. The width
@@ -294,12 +304,13 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
       measure()
       if (stick.current) toBottom()
       if (resized) setTick((t) => t + 1)
+      else fill()
     })
     ro.observe(el)
     // The window onto the chat gets shorter too, when something opens above or below it.
     ro.observe(view)
     return () => ro.disconnect()
-  }, [toBottom, measure])
+  }, [toBottom, measure, fill])
 
   useEffect(() => {
     const el = ref.current

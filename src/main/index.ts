@@ -375,7 +375,7 @@ function createWindow(): void {
     filmJobs.stopAll()
     estimates.cancel()
     hub?.screenViewersGone()
-    if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason})`)
+    if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason}, exit code ${d.exitCode})`)
   })
   // A page that is replaced (reload, a crash that was reloaded) runs no cleanup, so the viewers it had of the
   // agents' browsers were never taken off: without this, those browsers are never closed when unused.
