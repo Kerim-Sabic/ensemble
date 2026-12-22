@@ -154,7 +154,11 @@ if (mode === 'big') {
     shot(`find('.ct-panel .cp-body').scrollTop = 0; await sl(1400); const cv = find('.ct-bars'); if (![...cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data].some(v => v)) throw Error('No bars in the small window'); return fit() + ' ' + bar()`, '8-small-dark', { size: [960, 660], theme: 'dark' })
     shot(`await sl(900); return fit()`, '9-small-light', { theme: 'light' })
     shot(`click('.ct-panel [aria-label="Back to today"]'); await sl(1500); return fit() + ' ' + bar()`, '10-small-today-light')
-    shot(`st().setView('memory'); c().open(told.path); await until(() => find('.ct-story li'), 'No story in the reader'); await sl(900); find('.ct-story').scrollIntoView({ block: 'center' }); return find('.ct-story').innerText.replace(/\\n+/g, ' | ')`, '11-story-light', { size: wide })
+    // The window made small while the camera still swings round: the whole brain ends up beside the list.
+    act(`c().setTab('notes'); await sl(400); ${graph.replace('await sl(5600)', '0')}; c().travel('${DAY}'); await until(() => find('.ct-panel'), 'No list')`, { wait: 1000, size: wide, theme: 'dark' })
+    shot(`const whole = [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Whole brain'); if (whole.getAttribute('aria-pressed') === 'false' || whole.getAttribute('aria-checked') === 'false') throw Error('Not the whole brain'); return innerWidth + ' × ' + innerHeight + ' ' + fit()`, '10b-made-small-dark', { size: [960, 660] })
+    shot(`await sl(2500); return fit()`, '10c-made-small-later-dark')
+    shot(`st().setView('memory'); c().open(told.path); await until(() => find('.ct-story li'), 'No story in the reader'); await sl(900); find('.ct-story').scrollIntoView({ block: 'center' }); return find('.ct-story').innerText.replace(/\\n+/g, ' | ')`, '11-story-light', { size: wide, theme: 'light' })
     shot(`return 'dark'`, '12-story-dark', { theme: 'dark' })
     act(`click('.ct-story button.ct-day'); await until(() => c().tab === 'graph' && find('.ct-panel'), 'The day did not open from the story'); return 'from the story: ' + find('.ct-panel h2').innerText`)
     shot(`click('.ct-panel [aria-label="Back to today"]'); await sl(300); c().showInGraph(told.path); await until(() => find('.ct-why summary'), 'No card'); find('.ct-why').open = true; await until(() => find('.cb-hud').innerText.includes('credits'), 'No brain'); await sl(2500); return fit() + ' ' + find('.ct-why').innerText.replace(/\\n+/g, ' | ')`, '13-card-dark')
@@ -165,10 +169,6 @@ if (mode === 'big') {
     if (mode === 'reduced') act(`st().setView('memory'); c().setTab('graph'); await until(() => find('.ct-play'), 'none'); await sl(1500); click('.ct-play'); const seen = new Set(); for (let i = 0; i < 40; i++) { seen.add(find('.ct-now b').innerText); await sl(100) } click('.ct-play'); return 'reduced ' + matchMedia('(prefers-reduced-motion: reduce)').matches + ': in 4 s it stood on ' + [...seen].join(', ')`)
     else shot(`st().setView('memory'); c().setTab('graph'); await until(() => find('.ct-play'), 'none'); await sl(6000); click('.ct-play'); await sl(5200); return fit() + ' ' + bar() + ' ' + panel()`, '14-playing-dark', { wait: 0 })
     if (mode === 'look') {
-      // The window made small while the camera still swings round: the whole brain ends up beside the list.
-      act(`if (find('.ct-play')?.ariaLabel === 'Pause') click('.ct-play'); c().setTab('notes'); await sl(400); ${graph.replace('await sl(5600)', '0')}; c().travel('${DAY}'); await until(() => find('.ct-panel'), 'No list')`, { wait: 1000 })
-      shot(`return innerWidth + ' × ' + innerHeight + ' ' + fit()`, '15-made-small-dark', { size: [960, 660] })
-      shot(`await sl(2500); return fit()`, '15b-made-small-later-dark')
       // A chat shared while its day is open: its name is gone from the next answer and from the open list, and stays gone.
       act(`const name = 'Checkout on phones', m = await ensemble.cortexTime({ chats: true }), n = m.notes.find(x => x.origin?.label?.startsWith(name)), id = n.origin.chatId
         const leaks = x => { const t = JSON.stringify(x); return t.includes(name) || t.includes(id) }
