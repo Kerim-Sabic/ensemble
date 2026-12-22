@@ -68,6 +68,7 @@ import scan58 from './scan58'
 import cutui58 from './cutui58'
 import filmlab58 from './filmlab58'
 import activity57 from './activity57'
+import team81 from './team81'
 import lab57 from './lab57'
 import effortui57 from './effortui57'
 import watches from './watches'
@@ -188,6 +189,7 @@ export const CHECKS: [string, Checks][] = [
   ['Studio analysis timeline and blind playback', cutui58],
   ['Studio blind film review benchmark', filmlab58],
   ['Activity groups and returning to a chat', activity57],
+  ['Team stage: where everyone stands, the lines between them, and what passes along', team81],
   ['Intelligence Lab offline paired comparisons', lab57],
   ['routing by measured cost', routing57],
   ['watches and the inbox', watches],
