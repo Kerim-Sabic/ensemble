@@ -55,6 +55,7 @@ export class BrainRenderer {
   readonly scene = new THREE.Scene()
   readonly camera: THREE.PerspectiveCamera
   readonly controls: OrbitControls
+  private readonly controlsRoot: Node
   private composer: EffectComposer
   private bloom: UnrealBloomPass | null
   private clock = new THREE.Clock()
@@ -143,6 +144,7 @@ export class BrainRenderer {
     // A narrow field of view: less perspective, so the far hemisphere does not look like a second shell.
     this.camera = new THREE.PerspectiveCamera(32, aspect, 1, 20000)
     this.camera.position.set(0, 0, 300)
+    this.controlsRoot = this.renderer.domElement.getRootNode()
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
@@ -1259,6 +1261,14 @@ export class BrainRenderer {
     cancelAnimationFrame(this.raf)
     this.clearMeshes()
     this.controls.dispose()
+    // Three r180 checks the canvas's current root on dispose, after React may have detached it.
+    // Remove both Control listeners from the original root in case the key is still held.
+    const { _interceptControlDown, _interceptControlUp } = this.controls as OrbitControls & {
+      _interceptControlDown: EventListener
+      _interceptControlUp: EventListener
+    }
+    this.controlsRoot.removeEventListener('keydown', _interceptControlDown, true)
+    this.controlsRoot.removeEventListener('keyup', _interceptControlUp, true)
     this.composer.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()
