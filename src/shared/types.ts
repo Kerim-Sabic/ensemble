@@ -86,6 +86,8 @@ export interface AccountStatus {
   state: 'checking' | 'ready' | 'signed-out' | 'error'
   email?: string
   plan?: string
+  /** How this sign-in pays, when it says so: with a plan, or by use through the API (src/shared/billing.ts). */
+  pays?: import('./billing').Pays
   organization?: string
   error?: string
   models?: ModelOption[]

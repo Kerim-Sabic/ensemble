@@ -2,7 +2,9 @@
 // usageSpend() report), the plan resets, and the most expensive tasks (src/shared/usage-report.ts).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import { estimatedCost, taskUsageLine, usageReport, type LedgerRow, type TaskGroup } from '@shared/usage-report'
+import { usageLine } from '@shared/usage'
+import { costFigure } from '@shared/billing'
+import { usageReport, type LedgerRow, type TaskGroup } from '@shared/usage-report'
 import { useStore } from '@/store'
 import { api, cn } from '@/lib/util'
 import { Segmented } from './ui'
@@ -28,16 +30,20 @@ function useLedger(): LedgerRow[] | null {
 }
 
 function TaskRow({ t, open }: { t: TaskGroup; open(t: TaskGroup): void }) {
+  const cost = costFigure(t.total)
   return (
     <li>
       <button onClick={() => open(t)} className="group/t -mx-2 flex w-[calc(100%+16px)] items-start gap-3 rounded-[9px] px-2 py-2 text-left transition-colors hover:bg-hover">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{t.label}</span>
           <span className="block truncate text-[11.5px] text-ink-3">
-            {t.chat} · {taskUsageLine(t.total)}
+            {t.chat} · {usageLine(t.total)}
           </span>
         </span>
-        <span className={cn('tabular max-w-[42%] shrink-0 text-right text-[13px]', t.total.usd > 0 ? 'text-ink' : 'text-ink-3')}>{estimatedCost(t.total)}</span>
+        <span className="max-w-[42%] shrink-0 text-right">
+          <span className={cn('tabular block text-[13px]', t.total.usd > 0 ? 'text-ink' : 'text-ink-3')}>{cost.amount}</span>
+          <span className="block text-[11.5px] text-ink-3">{cost.kind}</span>
+        </span>
         <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 text-ink-4 opacity-0 transition-opacity group-hover/t:opacity-100" />
       </button>
     </li>

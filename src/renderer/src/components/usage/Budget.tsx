@@ -17,7 +17,7 @@ export function Budget({ budget, set }: { budget: number | null; set(v: number |
       }}
     >
       <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
-        Monthly budget
+        Monthly budget, at API prices
         <span className="relative">
           <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[13px] text-ink-3">$</span>
           <input value={text} onChange={(e) => setText(e.target.value)} inputMode="decimal" placeholder="none" aria-label="Monthly budget in US dollars" className={cn(inputClass, 'h-8 w-24 pl-6 text-[12.5px]')} />

@@ -88,7 +88,7 @@ export function needLine(n: Need, name: string): string {
     case 'approval':
       return n.activity?.trim() || `${name} is waiting for your OK`
     case 'failed':
-      return `${name} could not finish it`
+      return n.task?.stopped === 'limit' ? 'Stopped at its limit. Its report says what is there and how to go on' : `${name} could not finish it`
     case 'interrupted':
       return 'Cut short when the app closed. It can pick up again'
     case 'stopped':

@@ -37,5 +37,6 @@ export function activityFor(tasks: Task[], since: number | undefined) {
 export function taskLabel(task: Task): string {
   if (task.status === 'queued') return task.waitingFor ? 'Waiting for ' + task.waitingFor : task.parkedUntil ? 'Waiting for allowance' : 'Queued'
   if (task.status === 'running' && task.holding) return 'Waiting for reports'
+  if (task.status === 'failed' && task.stopped === 'limit') return 'Stopped at its limit'
   return { failed: 'Failed', interrupted: 'Interrupted', running: 'Working', done: 'Done', cancelled: 'Cancelled' }[task.status]
 }

@@ -248,7 +248,7 @@ const LIMIT_ROWS: { key: keyof TaskLimits; label: string; hint: string; min: num
   { key: 'failuresInRow', label: 'Steps failing in a row', hint: 'Stops a task when this many steps in a row fail.', min: 2, unit: 'steps', words: 'errors failures stuck retry retries runaway guard' },
   { key: 'steps', label: 'Steps in one task', hint: 'Tool steps over all of a task’s turns.', min: 1, unit: 'steps', words: 'maximum max tool calls long runaway guard' },
   { key: 'minutes', label: 'Time for one task', hint: 'Counted while its teammate is working on it.', min: 1, unit: 'minutes', words: 'timeout time limit duration maximum max long runaway guard' },
-  { key: 'usd', label: 'Cost of one task', hint: 'The provider’s estimate at API prices. 0 means no limit.', min: 0, unit: 'dollars', words: 'budget money price spend spending cap maximum max guard' },
+  { key: 'usd', label: 'Cost of one task', hint: 'Counted at API prices, also for work your plan covers. A cap on use, not a bill. 0 means no limit.', min: 0, unit: 'dollars', words: 'budget money price spend spending cap maximum max guard' },
 ]
 
 /** One limit as a number box that saves when you leave it. A value that is not a number, or too small, goes back to what it was. */

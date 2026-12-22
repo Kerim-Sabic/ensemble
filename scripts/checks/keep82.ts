@@ -16,13 +16,18 @@ import type { TurnInput } from '../../src/main/providers/types'
 import { askNote, isAsk, type AskItem } from '../../src/shared/asks'
 import { limitsOf, nearLimits } from '../../src/shared/runaway'
 import { stoppedReport } from '../../src/shared/limit-report'
+import { claudePays, codexPays, costFigure, costLine, paidBy, paidWords, splitWords, usedLine } from '../../src/shared/billing'
+import { addUsage, type Paid, type UsageTotal } from '../../src/shared/usage'
+import { taskUsageLine } from '../../src/shared/usage-report'
+import { spendReport } from '../../src/shared/spend'
+import { ClaudeRuntime } from '../../src/main/providers/claude'
 import type { Account, Chat, HubEvent, Item, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
 type Inside = { sessions: Map<string, AgentSession>; host: { emit(ev: HubEvent): void }; asks: Map<string, unknown>; session(c: Chat, a: Account): AgentSession; assign(c: Chat, from: Account, t: { to: string; title: string; brief: string }): Promise<unknown> }
 const inside = (h: Hub): Inside => h as unknown as Inside
 
-const root = path.join(os.tmpdir(), 'ensemble-auto-keep82-copies')
+const root = path.join(os.tmpdir(), `ensemble-auto-keep82-copies${process.env.KEEP82_PART || ''}`)
 let copies = 0
 /** What the disk holds right now, for a new hub to start on. */
 const crash = (from: string): string => {
@@ -56,6 +61,7 @@ export default async function keep82(c: Ctx): Promise<void> {
   const part = process.env.KEEP82_PART // one part on its own while working on it
   if (!part || part === '1') await requests(c)
   if (!part || part === '2') await limits(c)
+  if (!part || part === '3') await costs(c)
   fs.rmSync(root, { recursive: true, force: true })
 }
 
@@ -325,7 +331,7 @@ async function limits(c: Ctx): Promise<void> {
   hub.settings.taskLimits = { ...hub.settings.taskLimits, steps: 400 }
   for (const [what, set, near, reason] of [
     ['time', (t: Task, f: number) => { t.startedAt = Date.now() - 120 * 60_000 * f }, /\d+ of 120 minutes used/, /it ran for 12\d minutes \(the limit is 120\)/],
-    ['cost', (t: Task, f: number) => { t.usage = { turns: 1, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, unpriced: 0, usd: 25 * f } }, /about \$21\.25 of \$25 used, estimated at API prices/, /it used about \$26\.25 at API prices \(the limit is \$25\)/],
+    ['cost', (t: Task, f: number) => { t.usage = { turns: 1, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, unpriced: 0, usd: 25 * f } }, /about \$21\.25 of \$25 used, estimated at API prices/, /it used about \$26\.25 at API prices, billing not known \(the limit is \$25\)/],
   ] as [string, (t: Task, f: number) => void, RegExp, RegExp][]) {
     const x = await give(mate, 'Give every page a proper second-level heading. Carry on regardless.')
     set(x.task(), 0.85)
@@ -395,6 +401,102 @@ async function limits(c: Ctx): Promise<void> {
   check('a check that passed before the code changed is not called passed, and a failed one is called failed', /`npm test`: passed, but code changed after it/.test(text) && /`npm run build`: failed/.test(text), text)
   check('a loop, its own copy of the project and what it handed out are all said', /going round in circles/.test(text) && text.includes('`src/pay.ts`') && text.includes('`task/t4-pay`') && /Nothing was merged/.test(text) && /t9 to Scout, "Look it up": still under way/.test(text))
   check('and nothing that looks like a key is repeated', !text.includes('abcdefghijklmnop'), text)
+}
+
+// ───────────── 3. a dollar figure says what kind of figure it is ─────────────
+
+async function costs(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const spent = (...turns: [usd: number | undefined, paid?: Paid][]): UsageTotal =>
+    turns.reduce<UsageTotal | undefined>((t, [usd, paid]) => addUsage(t, { input: 1000, cacheWrite: 0, cacheRead: 0, output: 100, usd, paid }), undefined) as UsageTotal
+
+  // What a sign-in says about who pays, and what it does not say.
+  same('Claude: a subscription is a plan; an API key or a cloud provider is charged by use; a company gateway or nothing said is not known',
+    [claudePays({ subscriptionType: 'max', apiProvider: 'firstParty' }), claudePays({ subscriptionType: 'max', apiKeySource: 'none' }), claudePays({ apiKeySource: '/login managed key' }), claudePays({ subscriptionType: 'max', apiKeySource: 'ANTHROPIC_API_KEY' }), claudePays({ apiProvider: 'bedrock' }), claudePays({ subscriptionType: 'team', apiProvider: 'gateway' }), claudePays({}), claudePays(null)],
+    ['plan', 'plan', 'api', 'api', 'api', undefined, undefined, undefined])
+  same('ChatGPT: a ChatGPT sign-in is a plan, an API key is charged by use, anything else is not known', [codexPays('chatgpt'), codexPays('apiKey'), codexPays('amazonBedrock'), codexPays('later'), codexPays(undefined)], ['plan', 'api', 'api', undefined, undefined])
+
+  const turn = { input: 1, cacheWrite: 0, cacheRead: 0, output: 1, usd: 1 }
+  const now = Date.UTC(2026, 11, 22)
+  const left = (session: number, weekly = 0.3, top = 0.2, resetsAt: number | null = now + 3_600_000) => ({ accountId: 'a', updatedAt: now, session: { utilization: session, resetsAt }, weekly: { utilization: weekly, resetsAt }, scoped: [{ label: 'Opus', utilization: top, resetsAt }] })
+  same('a turn on a plan is covered while there is allowance; with none left, credits may have paid, so it is not known',
+    [paidBy(turn, 'plan', left(0.5), 'claude-opus-5-5', now), paidBy(turn, 'plan', undefined, undefined, now), paidBy(turn, 'plan', left(1), 'claude-opus-5-5', now), paidBy(turn, 'plan', left(0.5, 0.99), 'claude-opus-5-5', now), paidBy(turn, 'plan', left(0.5, 0.3, 1), 'claude-opus-5-5', now), paidBy(turn, 'plan', left(0.5, 0.3, 1), 'claude-sonnet-5-5', now), paidBy(turn, 'plan', left(1, 1, 1, now - 1), 'claude-opus-5-5', now)],
+    ['plan', 'plan', undefined, undefined, undefined, 'plan', 'plan'])
+  same('the provider’s own word wins, and an unknown sign-in stays unknown', [paidBy({ ...turn, paid: 'extra' }, 'plan', left(0.5), '', now), paidBy(turn, 'api', left(1), '', now), paidBy(turn, undefined, left(0.1), '', now)], ['extra', 'api', undefined])
+
+  // The words.
+  same('each kind of figure says what it is', [spent([0.42, 'plan']), spent([1.2, 'api']), spent([3, 'extra']), spent([0.42])].map((t) => costLine(t)),
+    ['Covered by your plan (about $0.42 at API prices)', 'About $1.20 charged to your API account', 'Up to $3.00 of extra usage beyond your plan', 'About $0.42 at API prices, billing not known'])
+  same('a mix says each part, and turns without a figure are said', [costLine(spent([3, 'plan'], [1.2, 'api'], [0.3])), costLine(spent([3, 'plan'], [undefined, 'plan'])), costLine(spent([undefined, 'plan'])), costLine(spent([undefined])), costLine(undefined)],
+    ['Covered by your plan (about $3.00 at API prices); about $1.20 charged to your API account; about $0.30 at API prices, billing not known', 'Covered by your plan (about $3.00 at API prices), 1 turn without a dollar figure', 'Covered by your plan (no dollar figure given)', 'No dollar figure, billing not known', ''])
+  same('the narrow column says the same', [spent([0.42, 'plan']), spent([1.2, 'api']), spent([undefined, 'plan']), spent([3, 'plan'], [1, 'extra']), spent([3, 'plan'], [1])].map((t) => costFigure(t)),
+    [{ amount: '$0.42', kind: 'covered by your plan' }, { amount: 'about $1.20', kind: 'charged to your API account' }, { amount: 'No figure', kind: 'covered by your plan' }, { amount: '$4.00', kind: 'part of it charged' }, { amount: '$4.00', kind: 'billing partly not known' }])
+  same('the lead is told whose bill it is, if any, so it cannot pass an estimate on as a charge', usedLine(spent([32.61, 'plan'])), '1 turn, 1k in (0% cached), 100 out. Cost estimate, not a bill: Covered by the user’s plan (about $32.61 at API prices)')
+  const old = { turns: 4, input: 10, cacheWrite: 0, cacheRead: 0, output: 5, usd: 2, unpriced: 0 }
+  same('a total from before this was kept is not known, and one more turn does not change that for the old part', [costLine(old), costLine(addUsage(old, { ...turn, paid: 'plan' }))], ['About $2.00 at API prices, billing not known', 'Covered by your plan (about $1.00 at API prices); about $2.00 at API prices, billing not known'])
+  const said = [costLine(old), ...(['plan', 'extra', 'api', undefined] as const).flatMap((p) => [costLine(spent([1, p])), costLine(spent([undefined, p])), paidWords(spent([1, p]))])].join(' ')
+  check('and no words ever say free or not charged', !/\bfree\b|not charged|no charge|\$0/i.test(said), said)
+
+  // The spend page: by how each turn was paid, else by how the account's sign-in pays now.
+  const day = 86_400_000
+  const row = (accountId: string, usd: number, paid?: Paid, src?: 'history') => ({ ts: now - (src ? 9 : 1) * day, chatId: 'c', chat: 'Launch', accountId, account: accountId, model: 'claude-opus-5-5', provider: 'claude', usage: { input: usd * 1_000_000, cacheWrite: 0, cacheRead: 0, output: 0, paid }, ...(src ? { src } : {}) })
+  const report = spendReport({
+    ledger: [row('north', 1, 'plan'), row('north', 2, 'extra'), row('key', 1), row('mystery', 1), row('gone', 1)], history: [row('north', 3, undefined, 'history')],
+    accounts: [{ id: 'north', name: 'North', provider: 'claude', plan: 'Max', pays: 'plan' }, { id: 'key', name: 'Key', provider: 'claude', pays: 'api' }, { id: 'mystery', name: 'Mystery', provider: 'claude' }], now,
+  }, { days: 'all' })
+  const unit = report.accounts.find((a) => a.id === 'key')!.usd
+  same('the spend page splits its dollars by who paid; a removed account and a silent sign-in stay not known', [report.total.paid, Math.round((report.total.usd / unit) * 10) / 10], [{ plan: 4 * unit, extra: 2 * unit, api: unit }, 9])
+  same('an account charged by use is not asked for the price of its plan', report.plans.unknown, ['Mystery'])
+  const usd = (v: number): string => `$${v}`
+  same('its first sentence says so', [splitWords(9, { plan: 9, extra: 0, api: 0 }, usd), splitWords(9, { plan: 4, extra: 2, api: 1 }, usd), splitWords(9, undefined, usd), splitWords(9, { plan: 0, extra: 0, api: 9 }, usd), splitWords(0, undefined, usd)],
+    ['All of this ran on accounts with a plan. The dollars show what the same work would cost at API prices.', 'Of $9, $4 ran on accounts with a plan, up to $2 was extra usage beyond a plan, about $1 was charged to an API account and for $2 the app was not told who pays.', 'The app was not told who pays for this work.', 'All of this ran on API accounts, which charge by use.', ''])
+
+  // Claude says when a turn is past the plan's allowance: that turn is extra usage, the next one after it ended is not.
+  {
+    const ends: unknown[] = []
+    const claude = Object.assign(Object.create(ClaudeRuntime.prototype), { o: { host: { emit: (e: { type: string; usage?: { paid?: string } }) => e.type === 'turn-end' && ends.push(e.usage?.paid) } }, inTurn: true, moved: true, extra: false, blocks: new Map(), steered: new Map(), seenTools: new Set() }) as { onMessage(m: unknown): void; inTurn: boolean }
+    const result = { type: 'result', subtype: 'success', num_turns: 1, result: 'Done.', total_cost_usd: 1, usage: { input_tokens: 5, output_tokens: 5 } }
+    for (const over of [undefined, true, undefined, false]) {
+      claude.inTurn = true
+      if (over !== undefined) claude.onMessage({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', isUsingOverage: over } })
+      claude.onMessage(result)
+    }
+    same('Claude’s own word on extra usage is kept with the turn, until it says that ended', ends, [null, 'extra', 'extra', null].map((x) => x ?? undefined))
+  }
+
+  // Whole turns in the app: written down with the turn, for its task, its chat and the usage page.
+  const { hub } = await c.freshHub('keep82-cost')
+  try {
+    hub.accounts.login(hub.accounts.add({ name: 'Gemini', provider: 'gemini' }).id)
+    await hub.accounts.refresh()
+    const [claude, chatgpt, gemini] = (['claude', 'chatgpt', 'gemini'] as const).map((p) => hub.accounts.accounts.find((a) => a.provider === p && hub.accounts.statuses.get(a.id)?.state === 'ready')!)
+    const h = inside(hub)
+    const run = async (to: Account, title: string): Promise<Task> => {
+      const lead = hub.accounts.accounts.find((a) => a.provider === 'claude' && a.id !== to.id)!
+      const chat = hub.createChat({ cwd: c.work })
+      await hub.setChatLead(chat.id, lead.id)
+      await h.assign(chat, lead, { to: to.name, title, brief: 'Read the notes and report.' })
+      const mine = (): Task => hub.tasksOf(chat.id).find((t) => t.title === title)!
+      await c.until(`${title} to end`, () => !!mine() && ['done', 'failed'].includes(mine().status))
+      return mine()
+    }
+    const status = (a: Account, pays: 'plan' | 'api' | undefined): void => void hub.accounts.statuses.set(a.id, { ...hub.accounts.statuses.get(a.id)!, pays })
+    const plan = await run(claude, 'On a plan')
+    check('Claude on a plan: the task says it is covered by the plan', /· Covered by your plan \(about \$\d/.test(taskUsageLine(plan.usage)), taskUsageLine(plan.usage))
+    const gpt = await run(chatgpt, 'ChatGPT on a plan')
+    check('ChatGPT on a plan: covered, and no dollar figure is made up', /· Covered by your plan \(no dollar figure given\)$/.test(taskUsageLine(gpt.usage)), taskUsageLine(gpt.usage))
+    status(claude, 'api')
+    const api = await run(claude, 'On an API key')
+    check('the same account on an API key: the task says it was charged there', /· About \$\d.* charged to your API account$/.test(taskUsageLine(api.usage)), taskUsageLine(api.usage))
+    status(claude, undefined)
+    const silent = await run(claude, 'Nobody said')
+    check('a sign-in that does not say: billing not known', /at API prices, billing not known$/.test(taskUsageLine(silent.usage)), taskUsageLine(silent.usage))
+    const google = await run(gemini, 'On Google')
+    check('Gemini does not say who pays: not known, and nothing is called covered or charged', /billing not known$/.test(taskUsageLine(google.usage)) && !/covered|charged/i.test(taskUsageLine(google.usage)), taskUsageLine(google.usage))
+    same('and the usage log keeps it with each turn', [plan, api, silent].map((t) => hub.usageLedger(2).find((r) => r.chatId === t.chatId && r.taskId === t.id)?.usage.paid), ['plan', 'api', undefined])
+  } finally {
+    await hub.dispose()
+  }
 }
 
 /** The folder of open requests holds no request any more. */

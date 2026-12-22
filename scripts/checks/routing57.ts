@@ -254,7 +254,7 @@ export default async function (c: Ctx): Promise<void> {
     c.same(`sparse costs: ${COST_MIN - 1} measured attempts on the usual model are too few for cost to stop a step down`, learn.decide('mid', chore('probe3'), TIERS).tier, 'light')
     learn.outcome('sonnet', true, { ...chore('d-last'), usage: { usd: 0.1 }, startedAt: now - 60_000 })
     const kept = learn.decide('mid', chore('probe4'), TIERS)
-    c.check(`sparse costs: with ${COST_MIN} it can, and the reason is given in plain words with both figures`, kept.tier === 'mid' && /measured use says a finished task costs about as much there \(\$0\.9\d against \$0\.1\d, misses redone\)/.test(kept.why), kept.why)
+    c.check(`sparse costs: with ${COST_MIN} it can, and the reason is given in plain words with both figures`, kept.tier === 'mid' && /measured use says a finished task costs about as much there \(\$0\.9\d against \$0\.1\d at API prices, misses redone\)/.test(kept.why), kept.why)
     // Stale: the same evidence a year and a half on has faded below what a move needs.
     now += 540 * 86_400_000
     c.same('stale: evidence from a year and a half ago no longer moves the model', learn.decide('mid', chore('probe5'), TIERS).tier, 'mid')
@@ -279,7 +279,7 @@ export default async function (c: Ctx): Promise<void> {
     c.check('measured: tokens with no dollar figure are priced at the list price of the model that ran', (at('tokens').Sonnet.cost || 0) > 0, String(at('tokens').Sonnet.cost))
     const again = new Learning(dir, () => now)
     c.same('measured: cost and time survive a restart', again.measured().find((m) => m.family === 'Opus'), { family: 'Opus', n: 1, usd: null, minutes: null })
-    c.check('measured: the line the lead reads says what a task took, only where enough were measured', /- Sonnet: finished 7 of 7 attempts; a task took about \$\d\.\d\d and 5 min \(7 measured\)/.test(again.summary()) && !/(Haiku|Opus)[^\n]*took about/.test(again.summary()), again.summary())
+    c.check('measured: the line the lead reads says what a task took, only where enough were measured', /- Sonnet: finished 7 of 7 attempts; a task took about \$\d\.\d\d at API prices and 5 min \(7 measured\)/.test(again.summary()) && !/(Haiku|Opus)[^\n]*took about/.test(again.summary()), again.summary())
     c.check('kept: the file holds numbers about attempts, and no brief, usage record or path', !/"usage"|"brief"|"title"|totals\.ts|cart\.ts/.test(fs.readFileSync(path.join(dir, 'learning.json'), 'utf8')))
   } finally {
     fs.rmSync(base, { recursive: true, force: true })

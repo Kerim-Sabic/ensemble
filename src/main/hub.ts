@@ -134,7 +134,8 @@ import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { createWorktree, diffOf, freeGb, mergeWorktree, removeWorktree, reviewWorktree, STALE_MS } from './worktrees'
 import { gitRoot } from './repository'
-import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } from '@shared/usage'
+import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
+import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
@@ -527,7 +528,7 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       ledger: () => this.ledger.read(400),
       accounts: () => [
-        ...this.accounts.accounts.map((a) => ({ id: a.id, name: a.name, provider: a.provider, plan: this.accounts.statuses.get(a.id)?.plan, configDir: a.configDir })),
+        ...this.accounts.accounts.map((a) => ({ id: a.id, name: a.name, provider: a.provider, plan: this.accounts.statuses.get(a.id)?.plan, pays: this.accounts.statuses.get(a.id)?.pays, configDir: a.configDir })),
         ...[...this.chats.values()].flatMap((c) => (c.agents || []).map((a) => ({ id: a.id, name: a.name, provider: a.provider, base: baseOf(a) }))),
       ],
       planPrices: () => this.settings.planPrices,
@@ -2195,8 +2196,8 @@ export class Hub implements SessionHost {
     return overLimits(used, this.taskLimits())
   }
 
-  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number } {
-    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0 }
+  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
+    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
   }
 
   /**
@@ -2274,6 +2275,14 @@ export class Hub implements SessionHost {
 
   /** This turn's usage with its cost: the difference between the provider's running total and the last one kept (src/shared/usage.ts). */
   meter(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
+    const own = this.metered(session, ev)
+    if (!own) return own
+    // How it was paid is written down now: the sign-in and its allowance may be different tomorrow.
+    const paid = paidBy(own, this.accounts.statuses.get(this.accounts.baseId(session.account.id))?.pays, this.accounts.usage.get(this.accounts.baseId(session.account.id)), session.state.model)
+    return paid ? { ...own, paid } : own
+  }
+
+  private metered(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
     const entry = session.chat.sessions[session.account.id]
     const usd = costDelta(ev.costTotal, entry?.costBase)
     if (entry && typeof ev.costTotal === 'number') entry.costBase = nextBase(ev.costTotal, entry.costBase)
@@ -5391,7 +5400,7 @@ ${task.brief}`.slice(0, 3000)
       if (task.handoff?.pendingReport === item.id) s.afterSaved(item.id, () => this.delivered(task, item.id))
     }
     const open = this.tasksOf(chat.id).filter((t) => t.from === from.id && (t.status === 'running' || t.status === 'queued'))
-    const used = usageLine(task.usage)
+    const used = usedLine(task.usage)
     const block = `<task-result id="${task.id}" from="${esc(to.name)}" title="${esc(task.title)}" status="${task.status}"${used ? ` used="${esc(used)}"` : ''}>\n${result}\n</task-result>`
     // No allowance left to read it with: it waits for the refill, or for a new lead.
     const dry = this.accounts.limitedUntil(from.id)

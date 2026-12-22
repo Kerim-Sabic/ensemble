@@ -43,6 +43,8 @@ export interface SpendTotal {
    */
   sdkUsd: number | null
   sdkListUsd: number | null
+  /** The part of `usd` whose way of paying is known, by that way. The rest is not known. */
+  paid?: import('./billing').PaidSplit
 }
 
 export interface SpendAccount extends SpendTotal {
@@ -55,6 +57,8 @@ export interface SpendAccount extends SpendTotal {
   /** The plan as the account reports it ("Max", "Team", "Plus"), and the row of the price table it matched. */
   plan?: string
   planLabel?: string
+  /** How its sign-in pays, when it says so. */
+  pays?: import('./billing').Pays
   /** What the plan costs a month, in effect: the person's own figure when set, else the table's. Null: not known. */
   planUsd: number | null
   /** The table's figure, its page and the day it was read. */

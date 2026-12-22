@@ -40,10 +40,10 @@ const steps=[
     st().setModal({kind:'task',taskId:'t1'})
     await sl(380)
     const details=document.querySelector('[data-estimate-details]')
-    if(!details || !details.parentElement.innerText.includes('API estimate')) throw Error('Unlabelled estimate')
+    if(!details || !details.parentElement.innerText.includes('at API prices')) throw Error('Unlabelled estimate')
     details.querySelector('summary').click()
     await sl(480)
-    for(const word of ['Claude 3','ChatGPT','claude-sonnet-5-5','gpt-6.2-sol','unpriced','provider can confirm']) if(!details.innerText.includes(word)) throw Error('Missing '+word)
+    for(const word of ['Claude 3','ChatGPT','claude-sonnet-5-5','gpt-6.2-sol','without a dollar figure','billing page has the real charges']) if(!details.innerText.includes(word)) throw Error('Missing '+word)
     return 'Task sources verified'
   `,shot:'sources-light.png',wait:400},
   {js:`

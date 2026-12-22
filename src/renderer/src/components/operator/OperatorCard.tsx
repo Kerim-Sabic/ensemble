@@ -59,7 +59,7 @@ export function OperatorCard({ account }: { account: Account }) {
       </div>
       <div className="mt-2.5">
         <div className="flex items-baseline justify-between gap-2 text-[11px]">
-          <span className="truncate text-ink-3">This month</span>
+          <span className="truncate text-ink-3">API cost this month</span>
           <span className="tabular shrink-0 text-ink-2">{spend ? `${usd(spend.month)}${spend.limit !== null ? ` of ${usd(spend.limit)}` : ''}` : '–'}</span>
         </div>
         <div className="mt-1 h-[4px] overflow-hidden rounded-full bg-line">
