@@ -30,7 +30,7 @@ const AssistantText = memo(function AssistantText({ item, compact, shown, replyT
   const media = useMemo(() => (item.streaming ? [] : mediaPathsIn(item.text).filter((p) => !shown.has(p.toLowerCase()))), [item.streaming, item.text, shown])
   return (
     <div className="group/a relative py-1">
-      <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} />
+      <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} msg={item.id} />
       <MediaStrip paths={media} />
       {/* At the end of the reply, in the margin, on hover: nothing moves. */}
       {!item.streaming && item.text.trim() && (

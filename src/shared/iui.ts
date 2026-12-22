@@ -14,6 +14,8 @@ export interface ChartSeries {
   name: string
   /** One value per label in `x`, null where there is none. */
   data: (number | null)[]
+  /** The words of values that are not certain numbers, by place; their `data` is null. Left out when every value could be read. */
+  as?: (string | null)[]
   /** Scatter only: the points themselves. */
   points?: [number, number][]
 }
@@ -41,6 +43,8 @@ export interface TableColumn {
   align: 'left' | 'right' | 'center'
   format: Format
   unit?: string
+  /** It holds figures that can be read two ways: shown as written, never sorted or compared. */
+  unsure?: boolean
 }
 export type Cell = string | number | boolean | null
 export interface TableBlock {
@@ -74,6 +78,8 @@ export interface CompareOption {
   score?: number
   /** One figure per criterion, in the order of the block's `criteria`; null where none was given. */
   scores?: (number | null)[]
+  /** Scores that are not certain numbers, as written; null where there is a figure or nothing. */
+  as?: (string | null)[]
   pick?: boolean
 }
 export interface CompareBlock {
@@ -184,7 +190,7 @@ export const BLOCK_TYPES: BlockType[] = ['chart', 'table', 'stats', 'compare', '
 export type Parsed = { ok: true; block: Block; notes: string[] } | { ok: false; reason: string }
 
 // Limits that keep one block from swamping the window.
-export const LIMITS = { points: 200, series: 8, rows: 500, columns: 14, items: 40, options: 12, nodes: 60, fields: 20, tabs: 8, inputs: 12, outputs: 10, text: 4000 }
+export const LIMITS = { compared: 20, points: 200, series: 8, rows: 500, columns: 14, items: 40, options: 12, nodes: 60, fields: 20, tabs: 8, inputs: 12, outputs: 10, text: 4000 }
 
 // ───────────── reading JSON the way models write it ─────────────
 
@@ -336,13 +342,27 @@ export function text(v: unknown, max = 300): string {
 }
 const opt = (v: unknown, max = 300): string | undefined => text(v, max) || undefined
 
-const SUFFIX: Record<string, number> = { k: 1e3, K: 1e3, m: 1e6, M: 1e6, b: 1e9, B: 1e9, bn: 1e9, t: 1e12, T: 1e12 }
+const SUFFIX: Record<string, number> = { k: 1e3, K: 1e3, m: 1e6, M: 1e6, b: 1e9, B: 1e9, bn: 1e9, Bn: 1e9, t: 1e12, T: 1e12 }
+/** Letters that are as often a unit as a size: 45m is minutes, metres or millions. The rest of the column says which, or nobody does. */
+const EITHER: Record<string, { big: string; unit: string; units: RegExp; with: string[] }> = {
+  m: { big: 'million', unit: 'm', units: /^(m|mins?|minutes?|met(er|re)s?)$/i, with: ['k', 'K', 'M', 'bn', 'Bn', 'b', 'B'] },
+  b: { big: 'billion', unit: 'b', units: /^(b|bytes?|bits?)$/i, with: ['m', 'M', 'bn', 'Bn'] },
+  B: { big: 'billion', unit: 'bytes', units: /^(b|bytes?)$/i, with: ['m', 'M', 'bn', 'Bn'] },
+  t: { big: 'trillion', unit: 't', units: /^(t|tons?|tonnes?)$/i, with: ['b', 'B', 'bn', 'Bn', 'M'] },
+  T: { big: 'trillion', unit: 'T', units: /^(t|tons?|tonnes?)$/i, with: ['b', 'B', 'bn', 'Bn', 'M'] },
+}
+/** What stands for "nothing here" rather than for a value. */
+const NOTHING = /^(|[-–—]|n\.?\/?a\.?|none|null|nil|\?)$/i
 
-/** A number from what a model wrote: 12, "12", "1,234.5", "$12", "45%", "1.2k", "-3". Null if it is not one. */
-export function num(v: unknown): number | null {
-  if (typeof v === 'number') return Number.isFinite(v) ? v : null
-  if (typeof v === 'boolean') return v ? 1 : 0
-  if (typeof v !== 'string') return null
+/** A written number taken apart, before anyone decides what it means. */
+interface Written {
+  neg: boolean
+  cur: string
+  pct: boolean
+  digits: string
+  suffix: string
+}
+function takeApart(v: string): Written | null {
   let s = v.trim().replace(/[−–]/g, '-').replace(/\s+/g, '')
   if (!s) return null
   let neg = false
@@ -355,13 +375,146 @@ export function num(v: unknown): number | null {
     neg = !neg
     s = s.slice(1)
   }
-  s = s.replace(/^(?:[$€£¥₹]|USD|EUR|GBP|KM|BAM)/i, '').replace(/(?:[$€£¥₹%]|USD|EUR|GBP|KM|BAM)$/i, '')
-  const m = /^(\d{1,3}(?:,\d{3})+|\d*)(\.\d+)?(k|K|m|M|bn|b|B|t|T)?$/.exec(s)
-  if (!m || (!m[1] && !m[2])) return null
-  const base = Number((m[1] || '0').replace(/,/g, '') + (m[2] || ''))
-  if (!Number.isFinite(base)) return null
-  const out = base * (m[3] ? SUFFIX[m[3]] : 1)
-  return neg ? -out : out
+  // KM is money (Convertible Marks); km is a distance.
+  const front = /^(?:[$€£¥₹]|KM|(?:USD|EUR|GBP|BAM)(?![a-z]))/i.exec(s)
+  let cur = front && !/^km$/i.test(front[0]) ? front[0] : front?.[0] === 'KM' ? 'KM' : ''
+  s = s.slice(cur.length)
+  const back = /(?:[$€£¥₹]|USD|EUR|GBP|BAM|KM|%)$/i.exec(s)
+  let pct = false
+  if (back && (!/^km$/i.test(back[0]) || back[0] === 'KM')) {
+    pct = back[0] === '%'
+    if (!pct) cur ||= back[0]
+    s = s.slice(0, -back[0].length)
+  }
+  const m = /^(\d[\d.,]*|\.\d+)([^\d.,]{0,14})$/.exec(s)
+  if (!m || /[.,]$/.test(m[1])) return null
+  return { neg, cur, pct, digits: m[1], suffix: m[2] }
+}
+
+/** The digits as a number. `either`: the two numbers it could be, when a point or a comma can mean two things. `style`: which mark is seen to be the decimal one. */
+function digitsOf(d: string): { n?: number; either?: [number, number]; comma3?: boolean; style?: 'point' | 'comma' } | null {
+  const en = (s: string): number => Number(s.replace(/,/g, ''))
+  const eu = (s: string): number => Number(s.replace(/\./g, '').replace(',', '.'))
+  if (/^\d+$/.test(d)) return { n: Number(d) }
+  if (/^[1-9]\d{0,2}\.\d{3}$/.test(d)) return { either: [en(d), eu(d)] }
+  if (/^[1-9]\d{0,2},\d{3}$/.test(d)) return { either: [en(d), eu(d)], comma3: true }
+  if (/^\d*\.\d+$/.test(d)) return { n: en(d), style: 'point' }
+  if (/^\d+,\d+$/.test(d)) return { n: eu(d), style: 'comma' }
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(d)) return { n: en(d), style: 'point' }
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(d)) return { n: eu(d), style: 'comma' }
+  return null
+}
+
+export interface Reading {
+  /** The numbers, where they are certain. */
+  n: (number | null)[]
+  /** The words of every value that is not a certain number, as they were written; null where there is a number or nothing at all. */
+  as: (string | null)[]
+  /** Which of those could be a number, but can be read in two ways. */
+  unsure: boolean[]
+  /** What the values are counted in, when every one of them says the same: m, km, kg. */
+  unit?: string
+  percent?: boolean
+  money?: string
+}
+
+/**
+ * Values that belong together (a series, a column), read together: one of them often settles what the others
+ * mean. "1.200" is 1.2 or 1,200, unless "2.5" or "1.200,50" stands beside it. What stays open is not guessed.
+ * `units`: any unit the values share is taken off them, not only the ones that could be mistaken for a size.
+ */
+export function readNumbers(vals: readonly unknown[], o: { unit?: string; money?: boolean; percent?: boolean; units?: boolean } = {}): Reading {
+  const parts = vals.map((v) => (typeof v === 'string' ? takeApart(v) : null))
+  const seen = parts.map((p) => p && digitsOf(p.digits))
+  const own = parts.filter((p, i): p is Written => !!p && !!seen[i])
+  const styles = new Set(seen.map((s) => s?.style).filter(Boolean))
+  const money = !!o.money || own.some((p) => p.cur)
+  const suffixes = new Set(own.map((p) => p.suffix))
+  const bare = vals.some((v) => typeof v === 'number')
+  const shared = !bare && suffixes.size === 1 ? own[0]?.suffix : undefined
+  const given = o.unit?.trim()
+  let unit: string | undefined
+  /** What a suffix multiplies by, null when it is only a unit that cannot stand here, undefined when nobody can say. */
+  const size = (s: string, cur: string): number | null | undefined => {
+    if (!s) return 1
+    const e = EITHER[s]
+    if (given && !money && (e ? e.units.test(given) : given.toLowerCase() === s.toLowerCase())) return 1
+    if (e) {
+      if (money || e.with.some((x) => suffixes.has(x))) return SUFFIX[s]
+      if (shared !== s) return undefined
+      unit = given ? `${s} ${given}` : s
+      return 1
+    }
+    if (SUFFIX[s]) return SUFFIX[s]
+    if (cur || shared !== s || (given && o.units) || (!o.units && s.toLowerCase() !== 'km')) return null
+    unit = s
+    return 1
+  }
+  const n: (number | null)[] = []
+  const as: (string | null)[] = []
+  const unsure: boolean[] = []
+  vals.forEach((v, i) => {
+    let out: number | null = null
+    let open = false
+    if (typeof v === 'number') out = Number.isFinite(v) ? v : null
+    else if (typeof v === 'boolean') out = v ? 1 : 0
+    const p = parts[i]
+    const d = seen[i]
+    if (p && d) {
+      const by = size(p.suffix, p.cur)
+      let base = d.n
+      if (d.either) {
+        const [point, comma] = d.either
+        if (d.comma3) base = styles.has('comma') ? undefined : point
+        else if (p.pct || o.percent || (styles.has('point') && !styles.has('comma'))) base = point
+        else if (styles.has('comma') && !styles.has('point')) base = comma
+      }
+      if (by === undefined || (by !== null && base === undefined)) open = true
+      else if (by !== null) out = (p.neg ? -1 : 1) * base! * by
+      if (out === 0) out = 0
+    }
+    n.push(out)
+    unsure.push(open)
+    as.push(out == null && typeof v === 'string' && !NOTHING.test(v.trim()) ? v.trim().slice(0, 60) : null)
+  })
+  const curs = new Set(own.map((p) => p.cur))
+  return {
+    n,
+    as,
+    unsure,
+    unit,
+    percent: own.length > 0 && !bare && own.every((p) => p.pct),
+    money: own.length > 0 && !bare && curs.size === 1 ? own[0].cur || undefined : undefined,
+  }
+}
+
+/** The two things a value left open can mean, in words: 1.2 or 1,200. Empty when it is not such a value. */
+export function twoWays(v: string): string {
+  const p = takeApart(v)
+  const d = p && digitsOf(p.digits)
+  if (!p || !d) return ''
+  const w = (n: number): string => nf({ maximumFractionDigits: 6 }).format(p.neg ? -n : n)
+  const e = EITHER[p.suffix]
+  if (e) return `${d.n != null ? w(d.n) : p.digits} ${e.big} or ${d.n != null ? w(d.n) : p.digits} ${e.unit}`
+  return d.either ? `${w(d.either[0])} or ${w(d.either[1])}` : ''
+}
+
+/** "“1.200” and “2.500” can be read two ways (1.2 or 1,200)". Each value once, three at most. */
+export function openWords(raws: readonly string[]): string {
+  const all = [...new Set(raws)]
+  const some = all.slice(0, 3).map((r) => `“${r}”`)
+  const said = all.length > 3 ? `${some.join(', ')} and ${all.length - 3} more` : some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some[some.length - 1]}` : some[0]
+  const ways = twoWays(all[0])
+  return `${said} can be read two ways${ways ? ` (${ways})` : ''}`
+}
+
+/**
+ * A number from what a model wrote: 12, "12", "1,234.5", "$12", "45%", "1.2k", "-3". Null if it is not one, and
+ * null when it could be two different ones ("1.200", "45m"): nobody downstream can then take a guess for a fact.
+ */
+export function num(v: unknown): number | null {
+  if (typeof v === 'string' && EITHER[takeApart(v)?.suffix || ''] && !takeApart(v)?.cur) return null
+  return readNumbers([v]).n[0]
 }
 
 const bool = (v: unknown): boolean => v === true || v === 1 || (typeof v === 'string' && /^(true|yes|1|done|x|checked)$/i.test(v.trim()))
@@ -411,7 +564,7 @@ function nf(opts: Intl.NumberFormatOptions): Intl.NumberFormat {
 const CURRENCY_SIGN = /^[$€£¥₹]$/
 
 /** How many decimals a value deserves: fewer as it grows. */
-function digitsFor(n: number): number {
+export function digitsFor(n: number): number {
   const a = Math.abs(n)
   if (a === 0 || a >= 100) return 0
   if (a >= 10) return 1
@@ -445,12 +598,14 @@ export function formatValue(n: number | null | undefined, fmt: Format = 'number'
 /**
  * A short form for axes and tight spaces: 950, 12.5K, 4.2M. `big`: other values on the same
  * axis reach 10,000, so thousands are shortened too and the axis reads in one style.
+ * `digits`: written out in full with that many decimals at most.
  */
-export function formatCompact(n: number, fmt: Format = 'number', unit?: string, big = false): string {
+export function formatCompact(n: number, fmt: Format = 'number', unit?: string, big = false, digits?: number): string {
   if (!Number.isFinite(n)) return 'n/a'
   const a = Math.abs(n)
   let body: string
-  if (a >= 1e4 || (big && a >= 1e3)) body = nf({ notation: 'compact', maximumFractionDigits: a >= 1e5 && a < 1e6 ? 0 : 1 }).format(n)
+  if (digits != null) body = nf({ maximumFractionDigits: digits }).format(n)
+  else if (a >= 1e4 || (big && a >= 1e3)) body = nf({ notation: 'compact', maximumFractionDigits: a >= 1e5 && a < 1e6 ? 0 : 1 }).format(n)
   else body = nf({ maximumFractionDigits: a >= 100 ? 0 : a >= 10 ? 1 : 2 }).format(n)
   if (fmt === 'percent') return `${body}%`
   const u = unit?.trim()
@@ -489,6 +644,28 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
   const out: number[] = []
   for (let v = start; v <= end + step / 2 && out.length < 50; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(12)))
   return out
+}
+
+/** How many decimals it takes to write a number as it is. */
+export function decimalsOf(n: number, max = 8): number {
+  for (let d = 0; d < max; d++) {
+    const s = Math.abs(n) * 10 ** d
+    if (Math.abs(s - Math.round(s)) <= 1e-6 * Math.max(1, s * 1e-6)) return d
+  }
+  return max
+}
+
+/** The labels of a scale: as many decimals as its step needs, so no two marks read the same. Shortened (12.5K) only where that is exact. */
+export function tickLabels(ticks: number[], fmt: Format = 'number', unit?: string, big = false): string[] {
+  const step = ticks.length > 1 ? Math.abs(ticks[1] - ticks[0]) : 1
+  const digits = Math.max(decimalsOf(step), decimalsOf(ticks[0] || 0))
+  const large = (t: number): boolean => Math.abs(t) >= 1e4 || (big && Math.abs(t) >= 1e3)
+  const exact = ticks.filter(large).every((t) => {
+    const a = Math.abs(t)
+    const by = 10 ** (3 * Math.floor(Math.log10(a) / 3)) / (a >= 1e5 && a < 1e6 ? 1 : 10)
+    return Math.abs(Math.round(a / by) * by - a) < step * 1e-6
+  })
+  return ticks.map((t) => (large(t) && exact ? formatCompact(t, fmt, unit, big) : formatCompact(t, fmt, unit, false, digits)))
 }
 
 // ───────────── the formula language of calc ─────────────
@@ -789,58 +966,82 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
   }
   const x0 = list(o.x ?? o.labels ?? o.categories)
   const out: ChartSeries[] = []
+  /** The values of each series as they were written. */
+  const raws: unknown[][] = []
   for (const [i, s] of series.entries()) {
     if (Array.isArray(s)) {
-      out.push({ name: `Series ${i + 1}`, data: s.map(num) })
+      out.push({ name: `Series ${i + 1}`, data: [] })
+      raws.push(s)
       continue
     }
     if (!isObj(s)) continue
     const raw = list(s.data ?? s.values ?? s.y ?? s.points)
     if (kind === 'scatter') {
       const pts: [number, number][] = []
-      for (const [j, p] of raw.entries()) {
-        if (Array.isArray(p)) {
-          const a = num(p[0])
-          const b = num(p[1])
-          if (a != null && b != null) pts.push([a, b])
-        } else if (isObj(p)) {
-          const a = num(p.x)
-          const b = num(p.y)
-          if (a != null && b != null) pts.push([a, b])
-        } else {
-          const a = num(x0[j])
-          const b = num(p)
-          if (a != null && b != null) pts.push([a, b])
-        }
-      }
+      const pairs = raw.map((p, j) => (Array.isArray(p) ? [p[0], p[1]] : isObj(p) ? [p.x, p.y] : [x0[j], p]))
+      const xs = readNumbers(pairs.map((p) => p[0]))
+      const ys = readNumbers(pairs.map((p) => p[1]))
+      pairs.forEach((_, j) => {
+        const a = xs.n[j]
+        const b = ys.n[j]
+        if (a != null && b != null) pts.push([a, b])
+      })
+      const open = pairs.flatMap((_, j) => [xs.unsure[j] ? xs.as[j]! : '', ys.unsure[j] ? ys.as[j]! : '']).filter(Boolean)
+      if (open.length) notes.push(`Points left out: ${openWords(open)}`)
       out.push({ name: text(s.name ?? s.label) || `Series ${i + 1}`, data: [], points: pts.slice(0, LIMITS.points) })
       if (pts.length > LIMITS.points) notes.push(`Showing the first ${LIMITS.points} points`)
       continue
     }
-    out.push({ name: text(s.name ?? s.label) || `Series ${i + 1}`, data: raw.map((v) => (isObj(v) ? num(v.y ?? v.value) : num(v))) })
+    out.push({ name: text(s.name ?? s.label) || `Series ${i + 1}`, data: [] })
+    raws.push(raw.map((v) => (isObj(v) ? v.y ?? v.value : v)))
   }
   need(out.length, 'A chart needs at least one series with numbers')
   if (out.length > LIMITS.series) {
     notes.push(`Showing the first ${LIMITS.series} of ${out.length} series`)
     out.length = LIMITS.series
+    raws.length = Math.min(raws.length, LIMITS.series)
+  }
+  let unit = opt(o.unit, 12)
+  let fmt = format(o.format)
+  if (!fmt && unit && CURRENCY_SIGN.test(unit)) fmt = 'money'
+  if (!fmt && unit === '%') fmt = 'percent'
+  if (kind !== 'scatter') {
+    // One scale, so all its values are read together.
+    const r = readNumbers(raws.flat(), { unit, money: fmt === 'money' || /^(KM|USD|EUR|GBP|BAM)$/.test(unit || ''), percent: fmt === 'percent', units: true })
+    let at = 0
+    out.forEach((s, i) => {
+      const to = at + raws[i].length
+      s.data = r.n.slice(at, to)
+      if (r.as.slice(at, to).some(Boolean)) s.as = r.as.slice(at, to)
+      at = to
+    })
+    if (r.unit) unit = r.unit
+    else if (!fmt && !unit && r.percent) fmt = 'percent'
+    else if (!fmt && !unit && r.money) [fmt, unit] = ['money', r.money]
   }
   let x = x0.map((v) => text(v, 80))
   if (kind !== 'scatter') {
     const longest = Math.max(...out.map((s) => s.data.length))
     need(longest > 0, 'The chart has no values')
+    // More places than can be drawn is said below; more values than labels is another matter.
+    const labelled = x.length && x.length <= LIMITS.points ? x.length : 0
     if (!x.length) x = Array.from({ length: longest }, (_, i) => String(i + 1))
     if (x.length > LIMITS.points) {
       notes.push(`Showing the first ${LIMITS.points} of ${x.length} points`)
       x = x.slice(0, LIMITS.points)
     }
-    let uneven = false
-    for (const s of out) {
-      if (s.data.length !== x.length) uneven = true
+    // Values with no label to stand over are named; a place without a value says so itself.
+    const over: string[] = []
+    out.forEach((s, i) => {
+      const extra = raws[i].slice(x.length)
+      if (extra.length && labelled) over.push(`${out.length > 1 ? `${s.name}: ` : ''}${extra.slice(0, 4).map((v) => text(isObj(v) ? v.y ?? v.value : v, 40) || 'nothing').join(', ')}${extra.length > 4 ? ` and ${extra.length - 4} more` : ''}`)
       s.data = Array.from({ length: x.length }, (_, j) => s.data[j] ?? null)
-    }
-    if (uneven) notes.push('Some series were shorter or longer than the labels')
+      if (s.as) s.as = Array.from({ length: x.length }, (_, j) => s.as![j] ?? null)
+      if (s.as && !s.as.some(Boolean)) delete s.as
+    })
+    if (over.length) notes.push(`There are more values than the ${labelled} labels. Left out: ${over.join('; ')}`)
     need(
-      out.some((s) => s.data.some((v) => v != null)),
+      out.some((s) => s.data.some((v) => v != null) || s.as?.some((v) => v && twoWays(v))),
       'The chart has no values that are numbers',
     )
   } else {
@@ -849,10 +1050,6 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
       'A scatter chart needs points as [x, y] pairs',
     )
   }
-  const unit = opt(o.unit, 12)
-  let fmt = format(o.format)
-  if (!fmt && unit && CURRENCY_SIGN.test(unit)) fmt = 'money'
-  if (!fmt && unit === '%') fmt = 'percent'
   const b: ChartBlock = {
     type: 'chart',
     kind,
@@ -909,6 +1106,24 @@ function readTable(o: Obj, notes: string[]): TableBlock {
     rows.push(row)
   }
   if (rawRows.length > LIMITS.rows) notes.push(`Showing the first ${LIMITS.rows} rows`)
+  // A column is read as one: cells that can be two different numbers stay as written, and the column is not sorted.
+  for (const c of columns as (TableColumn & { _auto?: boolean })[]) {
+    if (!c._auto && c.format === 'text') continue
+    const cells = rows.map((r) => r[c.key])
+    const r = readNumbers(cells, { unit: c.unit, money: c.format === 'money', percent: c.format === 'percent' })
+    const open = cells.filter((_, i) => r.unsure[i]).map(String)
+    if (r.as.some((v, i) => v && !r.unsure[i]) && c._auto) continue
+    if (open.length) {
+      Object.assign(c, { format: 'text', align: 'right', unsure: true, _auto: false })
+      notes.push(`${c.label} is shown as written and cannot be sorted: ${openWords(open)}`)
+      continue
+    }
+    // Read with the others' help, or carrying a unit they all share: the number itself from here on.
+    if (r.unit) c.unit = r.unit
+    rows.forEach((row, i) => {
+      if (typeof cells[i] === 'string' && r.n[i] != null && (r.unit || num(cells[i]) !== r.n[i])) row[c.key] = r.n[i]
+    })
+  }
   // A column whose cells are all numbers is a number column, set to the right.
   for (const c of columns as (TableColumn & { _auto?: boolean })[]) {
     if (c._auto) {
@@ -955,7 +1170,7 @@ function readStats(o: Obj): StatsBlock {
   return { type: 'stats', title: opt(o.title, 160), items }
 }
 
-function readCompare(o: Obj): CompareBlock {
+function readCompare(o: Obj, notes: string[]): CompareBlock {
   const options: CompareOption[] = []
   const criteria: { name: string; weight: number }[] = []
   for (const c of list(o.criteria ?? o.priorities).slice(0, 8)) {
@@ -964,8 +1179,11 @@ function readCompare(o: Obj): CompareBlock {
     const w = isObj(c) ? num(c.weight ?? c.importance) : null
     criteria.push({ name, weight: w == null ? 2 : Math.max(0, Math.min(3, Math.round(w))) })
   }
-  for (const it of list(o.options ?? o.items).slice(0, 6)) {
-    if (!isObj(it)) continue
+  const given = list(o.options ?? o.items).filter((it) => isObj(it) && text(it.name ?? it.label ?? it.title, 80)) as Obj[]
+  if (given.length > LIMITS.compared) notes.push(`Showing the first ${LIMITS.compared} of ${given.length} options. Left out: ${given.slice(LIMITS.compared, LIMITS.compared + 6).map((it) => text(it.name ?? it.label ?? it.title, 60)).join(', ')}${given.length > LIMITS.compared + 6 ? ` and ${given.length - LIMITS.compared - 6} more` : ''}`)
+  const judgedBy = given.slice(0, LIMITS.compared).map((it) => rawScores(it.scores ?? it.ratings, criteria.map((c) => c.name)))
+  const columns = criteria.map((_, j) => readNumbers(judgedBy.map((s) => s[j])))
+  for (const [at, it] of given.slice(0, LIMITS.compared).entries()) {
     const name = text(it.name ?? it.label ?? it.title, 80)
     if (!name) continue
     let score: number | undefined
@@ -974,7 +1192,7 @@ function readCompare(o: Obj): CompareBlock {
       const m = /^\s*([\d.]+)\s*\/\s*([\d.]+)/.exec(s)
       score = m ? (Number(m[1]) / Number(m[2])) * 10 : num(it.score) ?? undefined
     }
-    options.push({ name, summary: opt(it.summary ?? it.description ?? it.detail, 400), pros: strings(it.pros ?? it.good), cons: strings(it.cons ?? it.bad), score, scores: criteria.length ? scoresOf(it.scores ?? it.ratings, criteria.map((c) => c.name)) : undefined, pick: bool(it.pick ?? it.recommended ?? it.best) })
+    options.push({ name, summary: opt(it.summary ?? it.description ?? it.detail, 400), pros: strings(it.pros ?? it.good), cons: strings(it.cons ?? it.bad), score, scores: criteria.length ? columns.map((c) => (c.n[at] == null || c.n[at]! < 0 ? null : c.n[at])) : undefined, as: columns.some((c) => c.as[at]) ? columns.map((c) => c.as[at]) : undefined, pick: bool(it.pick ?? it.recommended ?? it.best) })
   }
   need(options.length >= 1, 'Compare needs options with a name')
   // At most one pick: the first one marked.
@@ -986,6 +1204,8 @@ function readCompare(o: Obj): CompareBlock {
   // Criteria nobody was judged by say nothing: the comparison is then drawn without them.
   const judged = options.some((x) => x.scores?.some((v) => v != null))
   if (!judged) for (const op of options) delete op.scores
+  const open = columns.flatMap((c) => c.as.filter((v, i): v is string => !!v && c.unsure[i]))
+  if (open.length) notes.push(`Not counted: ${openWords(open)}`)
   const scores = (judged ? options.flatMap((x) => x.scores || []) : options.map((x) => x.score)).filter((x): x is number => x != null)
   const top = scores.length ? Math.max(...scores) : undefined
   // Out of what: as said, else 10 (what the briefing asks for). Single scores from before criteria keep their old guess.
@@ -994,16 +1214,12 @@ function readCompare(o: Obj): CompareBlock {
   return { type: 'compare', title: opt(o.title, 160), options, criteria: judged ? criteria : undefined, scale }
 }
 
-/** Figures by criterion, written as a list in order or as names with figures. Below zero is not a score. */
-function scoresOf(v: unknown, names: string[]): (number | null)[] {
-  const at = (x: unknown): number | null => {
-    const n = num(x)
-    return n == null || n < 0 ? null : n
-  }
-  if (Array.isArray(v)) return names.map((_, i) => at(v[i]))
+/** What was written for each criterion, as a list in order or as names with figures. Below zero is not a score. */
+function rawScores(v: unknown, names: string[]): unknown[] {
+  if (Array.isArray(v)) return names.map((_, i) => v[i])
   if (!isObj(v)) return names.map(() => null)
   const keys = Object.keys(v)
-  return names.map((n) => at(v[n] ?? v[keys.find((k) => k.trim().toLowerCase() === n.toLowerCase()) || '']))
+  return names.map((n) => v[n] ?? v[keys.find((k) => k.trim().toLowerCase() === n.toLowerCase()) || ''])
 }
 
 function stepStatus(v: unknown): StepStatus {
@@ -1130,7 +1346,7 @@ function readForm(o: Obj): FormBlock {
       max: num(f.max) ?? undefined,
       step: num(f.step) ?? undefined,
       required: bool(f.required),
-      hint: opt(f.hint ?? f.help ?? f.description, 240),
+      hint: opt(f.hint ?? f.help ?? f.description, 240) || (typeof d === 'string' && (type === 'number' || type === 'range') && twoWays(d) && num(d) == null ? `Left empty: ${openWords([d])}` : undefined),
       placeholder: opt(f.placeholder, 120),
     })
   }
@@ -1157,7 +1373,11 @@ function readCalc(o: Obj, notes: string[]): CalcBlock {
     const max = num(f.max) ?? undefined
     if (type === 'range' && (min == null || max == null)) type = 'number'
     let def = num(f.default ?? f.value)
-    if (def == null) def = type === 'select' ? options[0].value : min ?? 0
+    if (def == null) {
+      def = type === 'select' ? options[0].value : min ?? 0
+      const wrote = f.default ?? f.value
+      if (typeof wrote === 'string' && twoWays(wrote)) notes.push(`${label} starts at ${def}, because ${openWords([wrote])}`)
+    }
     inputs.push({ name, label, type, default: def, min, max, step: num(f.step) ?? undefined, unit: opt(f.unit, 16), options: type === 'select' ? options.slice(0, 40) : undefined })
   }
   need(inputs.length, 'A calculator needs inputs')

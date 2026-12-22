@@ -6,8 +6,8 @@
 // marks are drawn grey and without figures: a shape that is coming, not a claim.
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { BarChart3, Table2 } from 'lucide-react'
-import { formatCompact, formatValue, niceTicks, type ChartBlock, type Format } from '@shared/iui'
-import { askAboutPoint, blockCsv, chartDigits, chartReading, fileName, missingWords, pointFacts, toTsv } from '@shared/iui-live'
+import { decimalsOf, formatCompact, formatValue, niceTicks, tickLabels as scaleLabels, type ChartBlock, type Format } from '@shared/iui'
+import { askAboutPoint, asWritten, blockCsv, canDraw, chartDigits, chartReading, fileName, leftWords, missingWords, pointFacts, shownAt, sumName, toTsv } from '@shared/iui-live'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { Card, copyText, Do, Foot, Notes, offer, saveFile, Sheet, Take, Writing } from './kit'
@@ -66,6 +66,9 @@ function bar(x: number, y: number, w: number, h: number, end: 'up' | 'down' | 'r
 type Fmt = { format: Format; unit?: string; big?: boolean; digits?: number }
 const full = (v: number | null | undefined, f: Fmt): string => (v == null ? 'no figure' : formatValue(v, f.format, f.unit, f.digits))
 const short = (v: number, f: Fmt): string => formatCompact(v, f.format, f.unit, f.big)
+const scale = (ticks: number[], f: Fmt): string[] => scaleLabels(ticks, f.format, f.unit, f.big)
+/** What the parts of a stack add up to; not known when one of them is not. */
+const added = (b: ChartBlock, i: number, f: Fmt): string => (b.series.some((s) => s.data[i] == null) ? 'not known' : full(b.series.reduce((t, s) => t + (s.data[i] as number), 0), f))
 
 /** How a chart's numbers are written. One style per chart: if any value reaches 10,000, thousands are shortened everywhere. */
 export function fmtOf(b: ChartBlock): Fmt {
@@ -137,7 +140,10 @@ export function summarize(b: ChartBlock, f: Fmt): string {
     return parts.join(' ')
   }
   parts.push(`${b.x.length} ${b.x.length === 1 ? 'value' : 'values'}${b.x.length > 1 ? ` from ${b.x[0]} to ${b.x[b.x.length - 1]}` : ''}.`)
-  for (const s of b.series) {
+  const left = leftWords(b)
+  if (left) parts.push(`${left}.`)
+  // With a value left out, the highest of the rest may not be the highest.
+  for (const s of left ? [] : b.series) {
     let lo = -1
     let hi = -1
     s.data.forEach((v, i) => {
@@ -197,7 +203,7 @@ function DataTable({ b, f }: { b: ChartBlock; f: Fmt }) {
               <td>{x}</td>
               {b.series.map((s, j) => (
                 <td key={j} className="tabular text-right">
-                  {s.data[i] == null ? <span className="text-ink-3">no figure</span> : full(s.data[i], f)}
+                  {s.data[i] == null ? asWritten(b, j, i) ? shownAt(b, j, i) : <span className="text-ink-3">no figure</span> : full(s.data[i], f)}
                 </td>
               ))}
             </tr>
@@ -297,7 +303,7 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
   const ticks = useMemo(() => niceTicks(lo, hi, height < 240 ? 4 : 5), [lo, hi, height])
   const y0 = ticks[0]
   const y1 = ticks[ticks.length - 1]
-  const tickLabels = ticks.map((t) => short(t, f))
+  const tickLabels = scale(ticks, f)
   const left = Math.ceil(Math.max(...tickLabels.map((t) => textWidth(t, AXIS_FONT)))) + 10
   const k = b.series.length
   // Totals on stacked bars, values on the bars of a single series: read straight off, not from the scale.
@@ -323,7 +329,8 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
       const lo0 = vals[0]
       const hi0 = vals[vals.length - 1]
       const ticks = niceTicks(lo0, hi0, Math.max(2, Math.min(8, Math.floor(pw / 80)))).filter((t) => t >= lo0 - 1e-9 && t <= hi0 + 1e-9)
-      return ticks.map((t) => ({ i: ((t - lo0) / (hi0 - lo0 || 1)) * (n - 1), text: formatCompact(t, 'number', b.xNum!.unit === '%' ? undefined : b.xNum!.unit) + (b.xNum!.unit === '%' ? '%' : '') }))
+      const said = scaleLabels(ticks, 'number', b.xNum.unit)
+      return ticks.map((t, k) => ({ i: ((t - lo0) / (hi0 - lo0 || 1)) * (n - 1), text: said[k] }))
     }
     const widest = Math.max(...b.x.map((x) => textWidth(x, AXIS_FONT)))
     const room = isBar ? band : pw / Math.max(1, n - 1)
@@ -441,7 +448,8 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
     if (!arriving)
       b.x.forEach((_, i) => {
         if (b.series.some((s) => s.data[i] != null)) return
-        const words = band > 62 ? 'no figure' : band > 16 ? '–' : ''
+        const wrote = k === 1 ? asWritten(b, 0, i) : undefined
+        const words = wrote && band > 34 ? fit(`“${wrote}”`, band - 6, 11) : band > 62 ? 'no figure' : band > 16 ? '–' : ''
         if (words) labels.push(<text key={`m${i}`} x={cx(i)} y={zero - 7} textAnchor="middle" fontSize={11} fill="var(--ink-3)">{words}</text>)
       })
   } else {
@@ -524,10 +532,9 @@ function Cartesian({ b, f, width, hoverSeries, label, picked, onPick, arriving }
   const tipRows =
     at == null
       ? []
-      : b.series.map((s, j) => ({ color: seriesColor(j), name: s.name, value: full(s.data[at], f) }))
+      : b.series.map((s, j) => ({ color: seriesColor(j), name: s.name, value: shownAt(b, j, at, f.digits) }))
   if (at != null && stacked && k > 1) {
-    const total = b.series.reduce((t, s) => t + (s.data[at] || 0), 0)
-    tipRows.push({ color: 'transparent', name: 'Total', value: full(total, f), strong: true } as (typeof tipRows)[number] & { strong: boolean })
+    tipRows.push({ color: 'transparent', name: sumName(b), value: added(b, at, f), strong: true } as (typeof tipRows)[number] & { strong: boolean })
   }
   const live = at == null ? '' : `${b.x[at]}: ${tipRows.map((r) => `${r.name} ${r.value}`).join(', ')}`
 
@@ -653,7 +660,7 @@ function Horizontal({ b, f, width, hoverSeries, label, picked, onPick, arriving 
   const ticks = niceTicks(lo, hi, width < 520 ? 3 : 5)
   const x0 = ticks[0]
   const x1 = ticks[ticks.length - 1]
-  const valueRoom = valued ? Math.max(...b.x.map((_, i) => (total(i) == null ? textWidth('no figure', 11) : textWidth(full(total(i), f), 12, 560)))) + 14 : 8
+  const valueRoom = valued ? Math.max(...b.x.map((_, i) => (total(i) == null ? textWidth(k === 1 ? shownAt(b, 0, i) : 'no figure', 11) : textWidth(full(total(i), f), 12, 560)))) + 14 : 8
   const pl = labelW
   const pw = Math.max(40, width - pl - valueRoom - 4)
   const top = 4
@@ -700,7 +707,7 @@ function Horizontal({ b, f, width, hoverSeries, label, picked, onPick, arriving 
     if (valued)
       marks.push(
         <text key={`t${i}`} x={v == null ? zero + 6 : v >= 0 ? sx(v) + 8 : sx(v) - 8} y={ry + rowH / 2} dy="0.35em" textAnchor={v != null && v < 0 ? 'end' : 'start'} fontSize={v == null ? 11 : 12} fontWeight={v == null ? 400 : 560} fill={v == null ? 'var(--ink-3)' : 'var(--ink)'} className="iui-mark" data-on={picked == null || picked === i}>
-          {full(v, f)}
+          {v == null && k === 1 ? shownAt(b, 0, i) : full(v, f)}
         </text>,
       )
   }
@@ -725,8 +732,9 @@ function Horizontal({ b, f, width, hoverSeries, label, picked, onPick, arriving 
       onPick?.(null)
     }
   }
-  const rows = at == null ? [] : b.series.map((s, j) => ({ color: seriesColor(j), name: s.name, value: full(s.data[at], f) }))
-  if (at != null && stacked) rows.push({ color: 'transparent', name: 'Total', value: full(b.series.reduce((t, s) => t + (s.data[at] || 0), 0), f) })
+  const rows = at == null ? [] : b.series.map((s, j) => ({ color: seriesColor(j), name: s.name, value: shownAt(b, j, at, f.digits) }))
+  if (at != null && stacked && k > 1) rows.push({ color: 'transparent', name: sumName(b), value: added(b, at, f) })
+  const marksAt = scale(ticks, f)
   return (
     <div className="relative" onPointerLeave={() => (setAt(null), setPointer(null))}>
       <svg ref={svgRef} width={width} height={height} role="img" aria-label={label} className={cn('block touch-pan-y overflow-visible', onPick && !arriving && 'cursor-pointer')} onPointerMove={onMove} onPointerDown={onMove} onClick={() => !arriving && at != null && onPick?.(at === picked ? null : at)}>
@@ -736,7 +744,7 @@ function Horizontal({ b, f, width, hoverSeries, label, picked, onPick, arriving 
             <line x1={sx(t)} x2={sx(t)} y1={top} y2={top + n * rowH} stroke={t === 0 ? 'var(--axis)' : 'var(--grid)'} shapeRendering="crispEdges" />
             {!arriving && !valued && (
               <text x={sx(t)} y={height - 6} textAnchor={i === 0 ? 'start' : i === ticks.length - 1 && valueRoom < 20 ? 'end' : 'middle'} fontSize={AXIS_FONT} fill="var(--ink-3)">
-                {short(t, f)}
+                {marksAt[ticks.indexOf(t)]}
               </text>
             )}
           </g>
@@ -794,7 +802,12 @@ function Pie({ b, f, width, label, picked, onPick, arriving }: Omit<PlotProps, '
     if (ri <= 0) return `M${c},${c}L${p(start, ro)}A${ro},${ro} 0 ${large} 1 ${p(end, ro)}Z`
     return `M${p(start, ro)}A${ro},${ro} 0 ${large} 1 ${p(end, ro)}L${p(end, ri)}A${ri},${ri} 0 ${large} 0 ${p(start, ri)}Z`
   }
-  const pct = (v: number): string => `${((v / (total || 1)) * 100).toFixed(v / (total || 1) < 0.1 ? 1 : 0)}%`
+  const pct = (v: number): string => {
+    const p = (v / (total || 1)) * 100
+    const s = p.toFixed(p < 10 ? 1 : 0)
+    // Nearly all is not all, and very little is not nothing.
+    return s === '100' && v < total ? 'over 99%' : s === '0.0' && v > 0 ? 'under 0.1%' : `${s}%`
+  }
   const onKey = (e: KeyboardEvent): void => {
     if (['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(e.key)) {
       e.preventDefault()
@@ -881,7 +894,8 @@ function Scatter({ b, f, width, hoverSeries, label, arriving }: PlotProps) {
   const ys = pts.map((p) => p.y)
   const xt = niceTicks(Math.min(...xs), Math.max(...xs), width < 520 ? 4 : 6)
   const yt = niceTicks(Math.min(...ys), Math.max(...ys), 5)
-  const ylabels = yt.map((t) => short(t, f))
+  const ylabels = scale(yt, f)
+  const xlabels = scaleLabels(xt)
   const left = Math.ceil(Math.max(...ylabels.map((t) => textWidth(t, AXIS_FONT)))) + 10
   // The height says what it measures above the scale, level with it, so nobody has to tilt their head.
   const top = b.yLabel ? 26 : 10
@@ -918,7 +932,6 @@ function Scatter({ b, f, width, hoverSeries, label, arriving }: PlotProps) {
     } else if (e.key === 'Escape') setAt(null)
   }
   const p = at != null ? pts[at] : null
-  const xFmt = (v: number): string => formatCompact(v)
   return (
     <div className="relative" onPointerLeave={() => setAt(null)}>
       <svg ref={svgRef} width={width} height={height} role="img" aria-label={label} className="block touch-pan-y overflow-visible" onPointerMove={onMove} onPointerDown={onMove}>
@@ -937,7 +950,7 @@ function Scatter({ b, f, width, hoverSeries, label, arriving }: PlotProps) {
         ))}
         {(arriving ? [] : xt).map((t, i) => (
           <text key={`x${i}`} x={sx(t)} y={top + ph + 17} textAnchor={i === 0 ? 'start' : i === xt.length - 1 ? 'end' : 'middle'} fontSize={AXIS_FONT} fill="var(--ink-3)">
-            {xFmt(t)}
+            {xlabels[i]}
           </text>
         ))}
         {b.xLabel && !arriving && (
@@ -998,7 +1011,7 @@ export function cropped(b: ChartBlock): string | undefined {
   const hi = Math.max(...vals)
   if (!vals.length || lo <= 0 || lo < hi * 0.35) return undefined
   const from = niceTicks(lo, hi, 5)[0]
-  return from > 0 ? `The scale starts at ${formatValue(from, b.format || 'number', b.unit, Number.isInteger(from) ? 0 : undefined)}, not at zero` : undefined
+  return from > 0 ? `The scale starts at ${formatValue(from, b.format || 'number', b.unit, decimalsOf(from))}, not at zero` : undefined
 }
 
 function TableToggle({ on, onClick, controls }: { on: boolean; onClick(): void; controls: string }) {
@@ -1044,6 +1057,9 @@ export function ChartSheet({ block, notes, arriving, title }: { block?: ChartBlo
       </Sheet>
     )
   const one = lone(block)
+  // Too much of it can be read two ways: the values as written, instead of a drawing that takes sides.
+  const drawn = canDraw(block)
+  const asTable = table || !drawn
   const f = fmtOf(block)
   const p = picked != null && picked < block.x.length ? pointFacts(block, picked) : null
   const unit = block.unit && block.format !== 'money' && !/^[$€£¥₹%]$/.test(block.unit) ? `in ${block.unit}` : undefined
@@ -1075,7 +1091,7 @@ export function ChartSheet({ block, notes, arriving, title }: { block?: ChartBlo
       label="Chart"
       aside={
         <span data-nopic className="flex items-center">
-          {one == null && <TableToggle on={table} onClick={() => setTable((t) => !t)} controls={id} />}
+          {one == null && drawn && <TableToggle on={table} onClick={() => setTable((t) => !t)} controls={id} />}
           {take}
         </span>
       }
@@ -1089,13 +1105,13 @@ export function ChartSheet({ block, notes, arriving, title }: { block?: ChartBlo
               {block.x[0]}
             </span>
           </div>
-        ) : table ? (
+        ) : asTable ? (
           <DataTable b={block} f={f} />
         ) : (
           <ChartPlot block={block} picked={picked} onPick={block.kind === 'scatter' ? undefined : setPicked} />
         )}
       </div>
-      {one == null && !table && block.kind !== 'scatter' && (
+      {one == null && !asTable && block.kind !== 'scatter' && (
         <Foot action={p ? <span data-nopic><Do onClick={() => void offer(askAboutPoint(block, picked!))} title="Puts a question in the message box. You send it.">Ask about {p.name}</Do></span> : undefined}>
           {p ? (
             <span className="tabular">
@@ -1107,7 +1123,7 @@ export function ChartSheet({ block, notes, arriving, title }: { block?: ChartBlo
           )}
         </Foot>
       )}
-      <Notes facts={[missingWords(block), table ? undefined : cropped(block), ...(notes || []).filter((x) => !/shorter or longer/.test(x))]} note={block.note} />
+      <Notes facts={[leftWords(block), missingWords(block), asTable ? undefined : cropped(block), ...(notes || [])]} note={block.note} />
     </Sheet>
   )
 }

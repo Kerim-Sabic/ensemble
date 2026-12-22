@@ -1,7 +1,7 @@
 // What live answers can do beyond being drawn: be read while they are still being written, be put in
 // another order by what matters to the reader, be asked about, and be taken along as data. Pure
 // functions only, checked by scripts/checks/iui85.ts. Text from an agent stays text throughout.
-import { BLOCK_TYPES, formatValue, looseJson, parseBlock, text, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
+import { BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, niceTicks, openWords, parseBlock, text, twoWays, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
 
 // ───────────── a block that is still being written ─────────────
 
@@ -199,9 +199,36 @@ export function rankCompare(b: CompareBlock, weights: readonly number[]): Rankin
   return { order, totals, missing }
 }
 
+export interface Standing extends Ranking {
+  /** The options nobody else beats, when at least two were scored on everything that counts. Empty when that cannot be said. */
+  best: number[]
+}
+
+/**
+ * The order a comparison is shown in. Scored options go best first, those with a figure missing after the ones
+ * that have them all; without scores the agent's own order stands and nothing is called best.
+ */
+export function standing(b: CompareBlock, weights: readonly number[]): Standing {
+  const own = b.options.map((o) => o.score ?? null)
+  const r: Ranking = b.criteria?.length ? rankCompare(b, weights) : { order: b.options.map((_, i) => i), totals: own, missing: own.map(() => 0) }
+  const known = r.totals.filter((t) => t != null).length
+  if (known < 2 || (!b.criteria?.length && known < b.options.length)) return { ...r, order: b.options.map((_, i) => i), best: [] }
+  const group = (i: number): number => (r.totals[i] == null ? 2 : r.missing[i] ? 1 : 0)
+  const order = b.options.map((_, i) => i).sort((x, y) => {
+    if (group(x) !== group(y)) return group(x) - group(y)
+    const d = (r.totals[y] ?? 0) - (r.totals[x] ?? 0)
+    // As good as each other: the one the agent picked, then the one it named first.
+    return Math.abs(d) >= 1e-9 ? d : Number(!!b.options[y].pick) - Number(!!b.options[x].pick) || x - y
+  })
+  const top = r.totals[order[0]]
+  const best = r.missing[order[0]] ? [] : b.options.map((_, i) => i).filter((i) => !r.missing[i] && r.totals[i] != null && Math.abs(r.totals[i]! - top!) < 1e-9)
+  // All the same is no best.
+  return { ...r, order, best: best.length === b.options.length ? [] : best }
+}
+
 /** The message offered after someone set their own priorities. */
 export function prioritiesText(b: CompareBlock, weights: readonly number[]): string {
-  const { order, totals } = rankCompare(b, weights)
+  const { order, totals } = standing(b, weights)
   const named = (w: number): string[] => (b.criteria || []).filter((_, j) => weights[j] === w).map((c) => c.name)
   const parts = [
     named(3).length ? `most: ${named(3).join(', ')}` : '',
@@ -217,19 +244,69 @@ export function prioritiesText(b: CompareBlock, weights: readonly number[]): str
 
 // ───────────── a chart: what it says, honestly ─────────────
 
-/** Amounts of money that are all whole are written whole: €383, not €383.00. */
+/**
+ * How many decimals a chart's figures take, when the usual number would hide something. Amounts of money that are
+ * all whole are written whole: €383, not €383.00. Values that lie close together get as many decimals as the
+ * steps of a scale over them, so 99.91% and 99.99% are not both 100%.
+ */
 export function chartDigits(b: ChartBlock): number | undefined {
-  if (b.format !== 'money') return undefined
-  return b.series.every((s) => (s.points ? s.points.map((p) => p[1]) : s.data).every((v) => v == null || Number.isInteger(v))) ? 0 : undefined
+  const vals = b.series.flatMap((s) => (s.points ? s.points.map((p) => p[1]) : s.data)).filter((v): v is number => v != null)
+  if (!vals.length) return undefined
+  const money = b.format === 'money'
+  if (money && vals.every((v) => Number.isInteger(v))) return 0
+  // What the values themselves are written with; a worked-out value has more than anyone wrote.
+  const own = Math.max(...vals.map((v) => decimalsOf(v, 4)))
+  if (!own) return undefined
+  const lo = Math.min(...vals)
+  const hi = Math.max(...vals)
+  const top = Math.max(Math.abs(lo), Math.abs(hi))
+  const usual = b.format === 'percent' ? (top >= 10 ? 0 : 1) : money ? (top >= 1000 ? 0 : 2) : digitsFor(top)
+  const ticks = lo === hi ? [] : niceTicks(lo, hi, 5)
+  const step = ticks.length ? decimalsOf(ticks[1] - ticks[0]) : 1
+  const want = Math.min(own, b.format === 'percent' ? Math.max(1, step) : step)
+  return want > usual ? (money ? Math.max(2, want) : want) : undefined
+}
+
+/** Money or stock going in and out, stacked: what the parts add up to is a net figure, not a total. */
+export const isNet = (b: ChartBlock): boolean => !!b.stacked && b.series.length > 1 && b.series.some((s) => s.data.some((v) => v != null && v < 0)) && b.series.some((s) => s.data.some((v) => v != null && v > 0))
+export const sumName = (b: ChartBlock): string => (isNet(b) ? 'Net' : 'Total')
+
+/** The words of a value that is not a certain number, as they were written. */
+export const asWritten = (b: ChartBlock, j: number, i: number): string | undefined => b.series[j].as?.[i] || undefined
+
+/** One figure of one series, or the words that stand in its place. */
+export const shownAt = (b: ChartBlock, j: number, i: number, digits = chartDigits(b)): string => {
+  const w = asWritten(b, j, i)
+  return b.series[j].data[i] == null && w ? `“${w}”` : chartValue(b, b.series[j].data[i], digits)
+}
+
+/** Whether a drawing would say something true: not with fewer than two certain values, nor as shares of a whole that is not known. */
+export function canDraw(b: ChartBlock): boolean {
+  if (b.kind === 'scatter' || !b.series.some((s) => s.as?.some(Boolean))) return true
+  if (b.kind === 'pie' || b.kind === 'donut') return false
+  return b.series.reduce((t, s) => t + s.data.filter((v) => v != null).length, 0) >= 2
+}
+
+const listed = (l: string[], max = 4): string => (l.length > max ? `${l.slice(0, max).join(', ')} and ${l.length - max} more` : l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}` : l[0])
+
+/** Which values were left out of a drawing, as they were written, and why. */
+export function leftWords(b: ChartBlock): string | undefined {
+  const all = b.series.flatMap((s) => (s.as || []).map((w, i) => ({ w, at: `“${w}” for ${b.x[i]}${b.series.length > 1 ? ` (${s.name})` : ''}` })).filter((q) => q.w))
+  const open = all.filter((q) => twoWays(q.w!))
+  const words = all.filter((q) => !twoWays(q.w!))
+  const said: string[] = []
+  if (open.length) said.push(`${listed(open.map((q) => q.at))} can be read two ways (${twoWays(open[0].w!)}), so ${open.length > 1 ? 'they are' : 'it is'} shown as written and left out of the drawing`)
+  if (words.length) said.push(`${listed(words.map((q) => q.at))} ${words.length > 1 ? 'are not numbers' : 'is not a number'}`)
+  return said.length ? said.join('. ') : undefined
 }
 
 /** One figure of a chart, written out in full. */
 export const chartValue = (b: ChartBlock, v: number | null | undefined, digits = chartDigits(b)): string => (v == null ? 'no figure' : formatValue(v, b.format || 'number', b.unit, digits))
 
-/** Where a chart is silent: values that are missing between or beside others, counted by label. */
+/** Where a chart is silent: values that are missing between or beside others, counted by label. A value left out for how it is written is not missing (leftWords). */
 export function missingAt(b: ChartBlock): string[] {
   if (b.kind === 'scatter') return []
-  return b.x.filter((_, i) => b.series.some((s) => s.data[i] == null))
+  return b.x.filter((_, i) => b.series.some((s) => s.data[i] == null && !s.as?.[i]))
 }
 
 /** In plain words, and whose figures they are; nothing when every value is there. */
@@ -238,7 +315,7 @@ export function missingWords(b: ChartBlock): string | undefined {
   if (!at.length) return undefined
   const names = at.slice(0, 3).join(', ')
   const where = at.length <= 3 ? names : `${at.length} of ${b.x.length}: ${names} and others`
-  const whose = b.series.filter((s) => s.data.some((v) => v == null)).map((s) => s.name)
+  const whose = b.series.filter((s) => s.data.some((v, i) => v == null && !s.as?.[i])).map((s) => s.name)
   if (b.series.length > 1 && whose.length < b.series.length && whose.length <= 2) return `${whose.join(' and ')} ${whose.length > 1 ? 'have' : 'has'} no figure for ${where}`
   return `${b.series.length > 1 && whose.length < b.series.length ? 'Some figures are missing' : 'No figure'} for ${where}`
 }
@@ -261,26 +338,31 @@ export interface PointFacts {
 export function pointFacts(b: ChartBlock, i: number): PointFacts {
   const percent = b.format === 'percent'
   const digits = chartDigits(b)
+  const net = isNet(b)
   const show = (v: number | null): string => chartValue(b, v, digits)
   const name = b.x[i]
+  const each = (): string => b.series.map((s, j) => `${s.name} ${shownAt(b, j, i, digits)}`).join(', ')
   const many = b.series.length > 1
   const summed = b.kind === 'pie' || b.kind === 'donut'
   const total = (k: number): number | null => {
     const vals = b.series.map((s) => s.data[k])
     return vals.some((v) => v == null) ? null : vals.reduce<number>((t, v) => t + (v as number), 0)
   }
-  if (many && !b.stacked) return { name, value: b.series.map((s) => `${s.name} ${show(s.data[i])}`).join(', ') }
+  if (many && !b.stacked) return { name, value: each() }
   const at = (k: number): number | null => (many ? total(k) : b.series[0].data[k])
   const v = at(i)
-  if (v == null) return { name, value: many ? b.series.map((s) => `${s.name} ${show(s.data[i])}`).join(', ') : 'no figure' }
-  const value = show(v)
+  const wrote = many ? undefined : asWritten(b, 0, i)
+  if (v == null) return { name, value: many ? each() : shownAt(b, 0, i), more: wrote ? (twoWays(wrote) ? `can be ${twoWays(wrote)}, so it is not compared` : 'not a number') : undefined }
+  const value = net ? `net ${show(v)}` : show(v)
+  const left = b.series.some((s) => s.as?.some(Boolean))
   if (summed) {
+    if (left) return { name, value }
     const all = b.series[0].data.reduce<number>((t, x) => t + Math.max(0, x ?? 0), 0)
     return { name, value, more: all ? `${formatValue((v / all) * 100, 'percent')} of ${show(all)}` : undefined }
   }
   if (isOrdered(b) && i > 0) {
     const was = at(i - 1)
-    if (was == null) return { name, value, more: `no figure for ${b.x[i - 1]} to compare with` }
+    if (was == null) return { name, value, more: b.series.some((s) => s.as?.[i - 1]) ? `not compared with ${b.x[i - 1]}, which is not a certain number` : `no figure for ${b.x[i - 1]} to compare with` }
     const d = v - was
     if (Math.abs(d) < 1e-9) return { name, value, more: `the same as ${b.x[i - 1]}` }
     const size = percent ? `${formatValue(Math.abs(d), 'number')} points` : show(Math.abs(d))
@@ -288,7 +370,8 @@ export function pointFacts(b: ChartBlock, i: number): PointFacts {
     return { name, value, more: `${size} ${d > 0 ? 'more' : 'less'} than ${b.x[i - 1]}${pct}` }
   }
   const known = b.x.map((_, k) => at(k)).filter((x): x is number => x != null)
-  if (known.length < 2) return { name, value }
+  // With a value left out nobody knows the order.
+  if (known.length < 2 || left) return { name, value }
   const rank = known.filter((x) => x > v).length + 1
   return { name, value, more: rank === known.length && known.filter((x) => x === v).length === 1 ? `lowest of ${known.length}` : `${nth(rank)} of ${known.length}` }
 }
@@ -297,7 +380,11 @@ export function pointFacts(b: ChartBlock, i: number): PointFacts {
 export function askAboutPoint(b: ChartBlock, i: number): string {
   const p = pointFacts(b, i)
   const where = b.title ? `In "${b.title}", ` : 'In the chart, '
-  const parts = b.series.length > 1 && b.stacked && p.value !== 'no figure' ? ` (${b.series.map((s) => `${s.name} ${chartValue(b, s.data[i])}`).join(', ')})` : ''
+  const wrote = b.series.length === 1 ? asWritten(b, 0, i) : undefined
+  if (wrote && twoWays(wrote)) return `${where}${p.name} is written as “${wrote}”, which can be ${twoWays(wrote)}. Which is it?`
+  if (wrote) return `${where}${p.name} is written as “${wrote}”. Do you have a figure for it?`
+  const summedUp = b.series.length > 1 && b.stacked && b.series.every((s) => s.data[i] != null)
+  const parts = summedUp ? ` (${b.series.map((s) => `${s.name} ${chartValue(b, s.data[i])}`).join(', ')})` : ''
   if (/no figure/.test(p.value) && b.series.length === 1) return `${where}there is no figure for ${p.name}. Do you know why?`
   return `${where}${p.name} is ${p.value}${parts}${p.more ? `, ${p.more}` : ''}. What is behind that?`
 }
@@ -319,12 +406,12 @@ export function blockCsv(b: Block): string | null {
   if (b.type === 'chart') {
     const unit = b.unit ? ` (${b.unit})` : b.format === 'percent' ? ' (%)' : ''
     if (b.kind === 'scatter') return [line(['Series', b.xLabel || 'x', `${b.yLabel || 'y'}${unit}`]), ...b.series.flatMap((s) => (s.points || []).map((p) => line([s.name, p[0], p[1]])))].join('\r\n')
-    return [line([b.xLabel || '', ...b.series.map((s) => s.name + unit)]), ...b.x.map((x, i) => line([x, ...b.series.map((s) => s.data[i])]))].join('\r\n')
+    return [line([b.xLabel || '', ...b.series.map((s) => s.name + unit)]), ...b.x.map((x, i) => line([x, ...b.series.map((s) => s.data[i] ?? s.as?.[i])]))].join('\r\n')
   }
   if (b.type === 'table') return tableCsv(b, b.rows)
   if (b.type === 'compare') {
     const crit = b.criteria || []
-    return [line(['Option', ...crit.map((c) => c.name), 'For', 'Against']), ...b.options.map((o) => line([o.name, ...crit.map((_, j) => o.scores?.[j] ?? null), o.pros.join('; '), o.cons.join('; ')]))].join('\r\n')
+    return [line(['Option', ...crit.map((c) => c.name), 'For', 'Against']), ...b.options.map((o) => line([o.name, ...crit.map((_, j) => o.scores?.[j] ?? o.as?.[j] ?? null), o.pros.join('; '), o.cons.join('; ')]))].join('\r\n')
   }
   return null
 }
@@ -338,16 +425,19 @@ export const fileName = (title: string | undefined, ext: string): string => `${(
 export function chartReading(b: ChartBlock): string {
   if (b.kind === 'scatter' || b.x.length < 2) return ''
   const digits = chartDigits(b)
-  const show = (v: number): string => chartValue(b, v, digits)
+  const show = (v: number): string => `${isNet(b) ? 'net ' : ''}${chartValue(b, v, digits)}`
+  const left = b.series.some((s) => s.as?.some(Boolean))
   const sums = b.x.map((_, i) => (b.series.some((s) => s.data[i] == null) ? null : b.series.reduce((t, s) => t + (s.data[i] as number), 0)))
   if (b.kind === 'pie' || b.kind === 'donut') {
+    if (left) return ''
     const all = sums.reduce<number>((t, v) => t + Math.max(0, v ?? 0), 0)
     const top = sums.reduce<number>((k, v, i) => ((v ?? -1) > (sums[k] ?? -1) ? i : k), 0)
     return all && sums[top] != null ? `Largest: ${b.x[top]}, ${formatValue(((sums[top] as number) / all) * 100, 'percent')} of ${show(all)}` : ''
   }
   const ends = (vals: (number | null)[]): string => {
     const known = vals.map((v, i) => [v, i] as const).filter((p): p is readonly [number, number] => p[0] != null)
-    return known.length > 1 ? `${show(known[0][0])} to ${show(known[known.length - 1][0])}` : ''
+    // Only from the first place to the last: anything else would name the wrong ends.
+    return known.length > 1 && vals[0] != null && vals[vals.length - 1] != null ? `${show(known[0][0])} to ${show(known[known.length - 1][0])}` : ''
   }
   if (b.series.length > 1 && !b.stacked) {
     if (!isOrdered(b) || b.series.length > 3) return ''
@@ -358,6 +448,8 @@ export function chartReading(b: ChartBlock): string {
     const e = ends(sums)
     return e && sums[0] != null && sums[sums.length - 1] != null ? `${b.x[0]} to ${b.x[b.x.length - 1]}: ${e}` : ''
   }
+  // The highest of the ones that could be read may not be the highest.
+  if (left) return ''
   let hi = -1
   let lo = -1
   sums.forEach((v, i) => {
@@ -366,6 +458,96 @@ export function chartReading(b: ChartBlock): string {
     if (lo < 0 || v < (sums[lo] as number)) lo = i
   })
   return hi >= 0 && hi !== lo ? `Highest: ${b.x[hi]}, ${show(sums[hi] as number)}. Lowest: ${b.x[lo]}, ${show(sums[lo] as number)}` : ''
+}
+
+// ───────────── a message somebody else wrote, with nothing hidden in it ─────────────
+
+/** A piece of a message: words as they are, or a mark for something the eye would miss. The mark "line" is a line break. */
+export interface Sight {
+  text?: string
+  mark?: string
+}
+
+const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200D\u2060-\u2065\u206A-\u206F\u2028\u2029\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E0FFF}]/u
+const TURNS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
+const EMOJI = /\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}#*0-9]/u
+const many = (n: number, one: string): string => (n === 1 ? `1 ${one}` : `${n} ${one}s`)
+
+/**
+ * A message as it would be sent, cut into words and marks: every line break, every character that does not show
+ * (zero-width, tags, controls), marks that turn the reading direction round, long runs of spaces or empty lines
+ * that push the rest out of sight, and letters of another alphabet that pass for Latin ones inside a word.
+ */
+export function inPlainSight(src: string): Sight[] {
+  const out: Sight[] = []
+  const say = (t: string): void => {
+    const last = out[out.length - 1]
+    if (last?.text != null) last.text += t
+    else out.push({ text: t })
+  }
+  const s = [...src.replace(/\r\n?/g, '\n')]
+  const latin = /[A-Za-z]/
+  const lookalike = /[\u0370-\u03FF\u0400-\u052F]/
+  let i = 0
+  while (i < s.length) {
+    const ch = s[i]
+    if (ch === '\n') {
+      let n = 0
+      let j = i
+      while (j < s.length && /[\n \t]/.test(s[j])) if (s[j++] === '\n') n++
+      // Lines with nothing but spaces count as empty ones.
+      const end = s.slice(i, j).lastIndexOf('\n') + i + 1
+      if (n > 2) out.push({ mark: 'line' }, { mark: many(n - 1, 'empty line') }, { mark: 'line' })
+      else for (let k = 0; k < n; k++) out.push({ mark: 'line' })
+      i = end
+    } else if (/\s/.test(ch) && !HIDDEN.test(ch)) {
+      let j = i
+      while (j < s.length && /\s/.test(s[j]) && s[j] !== '\n' && !HIDDEN.test(s[j])) j++
+      if (j - i > 8) out.push({ mark: many(j - i, 'space') })
+      else say(s.slice(i, j).join(''))
+      i = j
+    } else if (TURNS.test(ch)) {
+      let j = i
+      while (j < s.length && TURNS.test(s[j])) j++
+      out.push({ mark: j - i > 1 ? `${j - i} marks that turn the reading direction` : 'turns the reading direction' })
+      i = j
+    } else if (HIDDEN.test(ch)) {
+      // What holds an emoji together, or gives it its colours, belongs to it.
+      if (/[\u200D\uFE0E\uFE0F]/.test(ch) && i > 0 && (EMOJI.test(s[i - 1]) || /[\uFE0F]/.test(s[i - 1])) && (ch !== '\u200D' || (i + 1 < s.length && EMOJI.test(s[i + 1])))) {
+        say(ch)
+        i++
+        continue
+      }
+      let j = i
+      while (j < s.length && HIDDEN.test(s[j]) && s[j] !== '\n') j++
+      // Tag characters spell out letters nobody sees.
+      const spelt = s.slice(i, j).map((q) => q.codePointAt(0)!).filter((p) => p >= 0xe0020 && p <= 0xe007e).map((p) => String.fromCharCode(p - 0xe0000)).join('')
+      out.push({ mark: `${many(j - i, 'hidden character')}${spelt ? `: “${spelt}”` : ''}` })
+      i = j
+    } else if (/\p{M}/u.test(ch)) {
+      let j = i
+      while (j < s.length && /\p{M}/u.test(s[j])) j++
+      if (j - i > 3) out.push({ mark: many(j - i, 'stacked accent') })
+      else say(s.slice(i, j).join(''))
+      i = j
+    } else if (/\p{L}/u.test(ch)) {
+      let j = i
+      while (j < s.length && /[\p{L}\p{M}\p{N}]/u.test(s[j]) && !HIDDEN.test(s[j])) j++
+      const word = s.slice(i, j)
+      const mixed = word.some((q) => latin.test(q)) && word.some((q) => lookalike.test(q))
+      let k = i
+      while (k < j) {
+        if (mixed && lookalike.test(s[k])) out.push({ mark: `${/[\u0400-\u052F]/.test(s[k]) ? 'Cyrillic' : 'Greek'} ${s[k++]}` })
+        else if (/\p{M}/u.test(s[k])) break
+        else say(s[k++])
+      }
+      i = Math.max(k, i + 1)
+    } else {
+      say(ch)
+      i++
+    }
+  }
+  return out
 }
 
 /** Tab-separated, which is what a spreadsheet takes from the clipboard. */

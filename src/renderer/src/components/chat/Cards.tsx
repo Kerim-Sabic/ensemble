@@ -42,13 +42,13 @@ export function useElapsed(since?: number): number {
   return since ? Date.now() - since : 0
 }
 
-function Clamp({ text, lines = 5, compact, replyTo }: { text: string; lines?: number; compact?: boolean; replyTo?: string }) {
+function Clamp({ text, lines = 5, compact, replyTo, msg }: { text: string; lines?: number; compact?: boolean; replyTo?: string; msg?: string }) {
   const [open, setOpen] = useState(false)
   const long = text.length > lines * 90 || text.split('\n').length > lines
   return (
     <div>
       <div className={cn(!open && long && 'relative overflow-hidden')} style={!open && long ? { maxHeight: `${lines * 1.6}em` } : undefined}>
-        <Markdown text={text} compact={compact} replyTo={replyTo} />
+        <Markdown text={text} compact={compact} replyTo={replyTo} msg={msg} />
         {!open && long && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--clamp-bg,var(--surface))] to-transparent" />}
       </div>
       {long && (
@@ -281,7 +281,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             <span className="truncate">{name}</span>
           </button>
         </div>
-        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} /></div>}
+        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={item.id} /></div>}
       </div>
     )
   }
@@ -320,7 +320,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             </Tip>
           )}
         </div>
-        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} />
+        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} msg={item.id} />
       </div>
     </div>
   )
@@ -594,7 +594,7 @@ export const AskCard = memo(function AskCard({ item, onOpen }: { item: Of<'ask'>
           className={cn('mt-1.5 ml-[23px] rounded-[12px] px-3.5 py-2.5', item.status === 'answered' ? 'bg-[var(--a-soft)] shadow-[inset_0_0_0_1px_var(--a-line)]' : 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]')}
           style={{ ['--clamp-bg' as string]: item.status === 'answered' ? 'color-mix(in oklab, var(--a2) 9%, var(--surface))' : 'var(--surface-2)' }}
         >
-          {item.status === 'answered' ? <Clamp text={item.answer} lines={6} compact replyTo={item.to} /> : <span className="text-[12.5px] text-ink-3">{item.answer}</span>}
+          {item.status === 'answered' ? <Clamp text={item.answer} lines={6} compact replyTo={item.to} msg={item.id} /> : <span className="text-[12.5px] text-ink-3">{item.answer}</span>}
         </div>
       )}
     </div>

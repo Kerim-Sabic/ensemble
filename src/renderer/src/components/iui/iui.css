@@ -34,11 +34,11 @@
   --axis: color-mix(in oklab, var(--ink) 20%, transparent);
 }
 
-/* A live answer sits on the page: one strong rule above, room around it, no box. */
+/* A live answer sits on the page: one quiet rule above, a little firmer than the hairlines inside it, no box. */
 .iui-sheet {
   margin: 1.5em 0 1.75em;
   padding-top: 9px;
-  border-top: 1px solid color-mix(in oklab, var(--ink) 82%, transparent);
+  border-top: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
   font-size: 13px;
 }
 .md > .iui-sheet:first-child,

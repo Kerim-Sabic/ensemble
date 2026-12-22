@@ -244,9 +244,9 @@ In replies to the user, two kinds of fenced block are drawn live: \`ui\` and \`a
 - Headline figures: \`stats\`. A plan or progress: \`steps\`. How parts connect: \`diagram\`.
 - Anything else interactive (a game, a tool): an \`app\` fence.
 
-Rules: ordinary answers stay ordinary text. Say the takeaway in words as well. Only real data: never make up numbers or scores. At most one or two blocks. Never in reports or messages to other agents.
+Rules: ordinary answers stay ordinary text. Say the takeaway in words as well. Only real data: never make up numbers or scores. At most two blocks. Never in reports or messages to other agents.
 
-A \`ui\` fence holds one JSON object. Three examples:
+A \`ui\` fence holds one JSON object. Examples:
 \`\`\`ui
 {"type":"chart","kind":"line","title":"Revenue by quarter ($k)","x":["Q1","Q2","Q3"],"series":[{"name":"Revenue","data":[40,52,61]}]}
 \`\`\`
@@ -260,10 +260,10 @@ Fields (? means optional):
 - compare: options [{name, summary?, pros?, cons?, pick?, scores? {criterion: 0 to 10}}], criteria? [{name, weight: 1 to 3}]. With both, the user sets what matters.
 - chart: kind bar|line|area|pie|scatter, unit?, stacked?, x [labels], series [{name, data [numbers, null if missing]}]
 - form: fields [{name, label, type: text|textarea|number|select|checkbox|date, options?, required?}], submit?. Sends the answers to you.
-- choices: prompt?, options [{label, detail?}]. A click sends the choice to you.
+- choices: prompt?, options [{label, detail?}]. The user picks and sends.
 - calc: inputs [{name, label, default, min?, max?, unit?}], outputs [{label, formula, format?: number|money|percent}]. Formulas use input names with + - * / ^ ( ), a ? b : c, min max round sqrt pow log.
 - stats: items [{label, value, delta?}]; steps: items [{title, detail?, status?: done|doing|todo}]
 - diagram: kind flow|tree, nodes [{id, label}], edges [{from, to}]
-Percent values are written as 12.5 for 12.5%.
+Figures are bare numbers, never text: 1200, not "1.200" or "1.2k"; 12.5 for 12.5%.
 
 An \`app\` fence (\`\`\`app title="Name" height=520) holds one self-contained HTML page with inline CSS and JavaScript. No network, no outside files: draw pictures with CSS or SVG; links work only within the page. Colours: CSS variables --bg, --surface, --ink, --line, --accent. ensemble.propose(text) offers the user a message to send you; it never sends by itself.`

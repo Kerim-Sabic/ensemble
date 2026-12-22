@@ -40,6 +40,7 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
     return out
   }, [block, sort, query])
 
+  // A column that can be read two ways (c.unsure) has no order to offer.
   const cycle = (key: string): void =>
     setSort((s) => (!s || s.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null))
 
@@ -75,8 +76,8 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
                 const on = sort?.key === c.key
                 const Icon = on ? (sort!.dir === 1 ? ArrowUp : ArrowDown) : ChevronsUpDown
                 return (
-                  <th key={c.key} style={{ textAlign: c.align }} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : block.sortable ? 'none' : undefined}>
-                    {block.sortable && !arriving ? (
+                  <th key={c.key} style={{ textAlign: c.align }} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : block.sortable && !c.unsure ? 'none' : undefined}>
+                    {block.sortable && !arriving && !c.unsure ? (
                       <button
                         onClick={() => cycle(c.key)}
                         className={cn('group/s -mx-1 inline-flex items-center gap-1 rounded-[5px] px-1 hover:text-ink', on && 'text-ink', c.align === 'right' && 'flex-row-reverse')}
@@ -96,7 +97,7 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
             {rows.map((r, i) => (
               <tr key={i}>
                 {block.columns.map((c, j) => (
-                  <td key={c.key} className={cn(c.format !== 'text' && 'tabular', j === 0 ? 'font-medium text-ink' : 'text-ink-2', 'max-w-[360px]')} style={{ textAlign: c.align }}>
+                  <td key={c.key} className={cn((c.format !== 'text' || c.unsure) && 'tabular', j === 0 ? 'font-medium text-ink' : 'text-ink-2', 'max-w-[360px]')} style={{ textAlign: c.align }}>
                     {show(r[c.key], c) || (!arriving && <span className="text-[12px] font-normal text-ink-3">not given</span>)}
                   </td>
                 ))}

@@ -5,7 +5,9 @@ import path from 'node:path'
 import { answersText, askAboutPoint, blockCsv, chartReading, changesText, csvCell, fileName, formProblem, formStart, missingWords, outline, pointFacts, prioritiesText, rankCompare, readArriving, settledJson, tableCsv, toTsv } from '../../src/shared/iui-live'
 import { looseJson, parseBlock, type Block, type ChartBlock, type CompareBlock, type FormBlock, type TableBlock } from '../../src/shared/iui'
 import { APP_CSP, appPage, holdApp, IUI_BRIEFING, IUI_PRIVILEGES } from '../../src/main/iui'
-import { createKeep, KEEP_ALL, KEEP_KEY, KEEP_MAX, KEEP_ONE, keepKey } from '../../src/renderer/src/components/iui/keep'
+import * as keeping from '../../src/renderer/src/components/iui/keep'
+import * as live from '../../src/shared/iui-live'
+import * as iui from '../../src/shared/iui'
 import { REPLIES } from '../visual/iui85-replies.mjs'
 import type { Checks } from './ctx'
 
@@ -23,6 +25,8 @@ function leaves(v: unknown, out: { nums: Set<number>; texts: Set<string> } = { n
   else if (v && typeof v === 'object') for (const q of Object.values(v)) leaves(q, out)
   return out
 }
+
+const { createKeep, KEEP_ALL, KEEP_KEY, KEEP_MAX, KEEP_ONE, keepKey } = keeping
 
 const checks: Checks = async (c) => {
   const replies = REPLIES as Record<string, string>
@@ -179,6 +183,174 @@ const checks: Checks = async (c) => {
   for (let n = 0; n < 200; n++) readArriving(long.slice(0, Math.round((long.length * n) / 200)))
   const each = (performance.now() - t1) / 200
   c.check('reading a large block while it is written takes a few milliseconds a time', each < 12, `${each.toFixed(2)} ms each`)
+
+  // ── after the second review ──
+  /** One check that may also throw, so a missing piece fails its own check and not the rest. */
+  const holds = (name: string, fn: () => unknown): void => {
+    let got: unknown
+    try {
+      got = fn()
+    } catch (e) {
+      got = `threw ${(e as Error).message}`
+    }
+    c.check(name, got === true, typeof got === 'string' ? got : JSON.stringify(got))
+  }
+  const chartOf = (o: Record<string, unknown>): { b: ChartBlock; notes: string[] } => {
+    const r = parseBlock(JSON.stringify({ type: 'chart', kind: 'bar', ...o }))
+    if (!r.ok) throw new Error(r.reason)
+    return { b: r.block as ChartBlock, notes: r.notes }
+  }
+
+  // 1. Each message's block is its own.
+  const twice = 'Ready.\n\n```ui\n{"type":"choices","options":["Yes","No"]}\n```\n\nAnd again:\n\n- a list\n\n  ```ui\n  {"type":"choices","options":["Yes","No"]}\n  ```\n'
+  const spot = (n: number): number => [...twice.matchAll(/```ui/g)][n].index
+  holds('the same question in another message, or twice in one, is kept apart', () => {
+    const at = (msg: string, n: number): string => keeping.blockKey({ chat: 'c1', msg, place: keeping.placeOf(twice, spot(n)), kind: 'choices', source: 'same' })
+    return new Set([at('m1', 0), at('m2', 0), at('m1', 1)]).size === 3 && at('m1', 0) === at('m1', 0)
+  })
+  holds('a block keeps its place while the rest of its message is still being written', () => {
+    for (let n = spot(1) + 5; n <= twice.length; n++) if (keeping.placeOf(twice.slice(0, n), spot(1)) !== keeping.placeOf(twice, spot(1))) return `moved at ${n}`
+    return keeping.placeOf(twice, spot(0)) !== keeping.placeOf(twice, spot(1))
+  })
+  holds('answers saved the old way, without a message, never attach to a message', () => {
+    const d = new Map([['ensemble.iui', JSON.stringify([['c1/choices:lead:same', { sent: ['Yes'] }]])]])
+    const k = createKeep({ getItem: (x) => d.get(x) ?? null, setItem: (x, y) => void d.set(x, y) }, (fn) => fn())
+    return KEEP_KEY !== 'ensemble.iui' && !k.has('c1/choices:lead:same')
+  })
+  const md = fs.readFileSync('src/renderer/src/components/Markdown.tsx', 'utf8')
+  const chatFiles = ['chat/Transcript.tsx', 'chat/Cards.tsx', 'Inspector.tsx', 'ultra/ActivityList.tsx'].map((f) => fs.readFileSync(path.resolve('src/renderer/src/components', f), 'utf8'))
+  c.check('and every reply on screen says which message it is', /msg\?: string/.test(md) && chatFiles.every((s) => [...s.matchAll(/<(?:Markdown|Clamp)\b[^>]*replyTo=[^>]*>/g)].every((m) => /\smsg=/.test(m[0]))) && /blockKey\(/.test(ui('kit.tsx')))
+
+  // 2. A number that can be read two ways is shown as written and nothing is said about it.
+  holds('minutes are not millions', () => {
+    const { b } = chartOf({ title: 'Time per step (minutes)', x: ['Build', 'Test', 'Ship'], series: [{ name: 'Time', data: ['45m', '90m', '12m'] }] })
+    const said = `${chartReading(b)} ${askAboutPoint(b, 0)}`
+    return JSON.stringify(b.series[0].data) === '[45,90,12]' && b.unit === 'm' && !/000/.test(said) && /45 m\b/.test(said) ? true : [b, said]
+  })
+  holds('millions still are, where the values say so', () => {
+    const a = chartOf({ x: ['a', 'b'], series: [{ name: 'n', data: ['$45m', '$1.2bn'] }] }).b.series[0].data
+    const e = chartOf({ x: ['a', 'b'], unit: '€', series: [{ name: 'n', data: ['45m', '90m'] }] }).b.series[0].data
+    const f = chartOf({ x: ['a', 'b'], series: [{ name: 'n', data: ['900k', '1.2m'] }] }).b.series[0].data
+    return JSON.stringify([a, e, f]) === '[[45000000,1200000000],[45000000,90000000],[900000,1200000]]' ? true : [a, e, f]
+  })
+  const km = (data: unknown[]): { b: ChartBlock; notes: string[] } => chartOf({ title: 'Cost in KM', x: ['Plan A', 'Plan B', 'Plan C'], series: [{ name: 'Cost', data }] })
+  holds('"1.200" beside "950" is not plotted, ranked or put in words, and is shown as written', () => {
+    const { b } = km(['1.200', '950', '2.500'])
+    const all = [chartReading(b), pointFacts(b, 0).value, pointFacts(b, 0).more, pointFacts(b, 1).more, askAboutPoint(b, 0), live.leftWords(b)].join(' | ')
+    return b.series[0].data[0] === null && b.series[0].data[2] === null && !chartReading(b) && !pointFacts(b, 1).more && /“1\.200”/.test(pointFacts(b, 0).value) && /1\.2 or 1,200/.test(askAboutPoint(b, 0)) && /“1\.200” for Plan A and “2\.500” for Plan C/.test(live.leftWords(b) || '') && !live.canDraw(b) ? true : all
+  })
+  holds('the other values settle it where they can', () => {
+    const dot = km(['1.250', '2.5', '3.125']).b.series[0].data
+    const comma = km(['1.200,50', '950', '2.500']).b.series[0].data
+    const parts = km(['12,5', '7,25', '3']).b.series[0].data
+    return JSON.stringify([dot, comma, parts]) === '[[1.25,2.5,3.125],[1200.5,950,2500],[12.5,7.25,3]]' ? true : [dot, comma, parts]
+  })
+  holds('kilometres are not Convertible Marks', () => {
+    const t = read({ type: 'table', columns: ['Route', 'Length'], rows: [['A', '1.200 km'], ['B', '950 km'], ['C', '2.500 km']] }) as TableBlock
+    const plain = read({ type: 'table', columns: ['Route', 'Length'], rows: [['A', '12 km'], ['B', '9 km']] }) as TableBlock
+    return iui.num('1.200 km') === null && iui.num('1.200') === null && t.columns[1].unsure === true && t.rows[0].Length === '1.200 km' && plain.columns[1].unit === 'km' && plain.rows[0].Length === 12 ? true : [t, plain]
+  })
+  holds('a table column that can be read two ways stays as written, cannot be sorted, and says why', () => {
+    const r = parseBlock(JSON.stringify({ type: 'table', columns: ['Supplier', { key: 'Cost', format: 'money' }], rows: [['A', '1.200'], ['B', '950'], ['C', '2.500']] }))
+    const t = r.ok ? (r.block as TableBlock) : undefined
+    return t?.columns[1].unsure === true && t.rows[0].Cost === '1.200' && r.ok && r.notes.some((n) => /“1\.200”/.test(n) && /1\.2 or 1,200/.test(n)) && /unsure/.test(ui('Table.tsx')) && /unsure/.test(ui('MdTable.tsx')) ? true : r
+  })
+  holds('a score, a default and a pie are not guessed either', () => {
+    const cmp = read({ type: 'compare', criteria: ['Distance'], options: [{ name: 'A', scores: ['1.200'] }, { name: 'B', scores: [900] }] }) as CompareBlock
+    const calc = parseBlock(JSON.stringify({ type: 'calc', inputs: [{ name: 'a', label: 'Price', default: '1.200' }], outputs: [{ label: 'Twice', formula: 'a*2' }] }))
+    const pie = chartOf({ kind: 'pie', x: ['A', 'B', 'C'], series: [{ name: 'n', data: ['1.200', 950, 800] }] }).b
+    return cmp.options[0].scores![0] === null && calc.ok && calc.notes.some((n) => /“1\.200”/.test(n)) && !live.canDraw(pie) && !chartReading(pie) ? true : [cmp, calc, pie]
+  })
+  holds('a word among the values is named, not passed off as missing', () => {
+    const { b } = chartOf({ x: ['Jan', 'Feb', 'Mar', 'Apr'], series: [{ name: 'Sales', data: [12, 'TBD', 'n/a', 9] }] })
+    return /“TBD” for Feb/.test(live.leftWords(b) || '') && missingWords(b) === 'No figure for Mar' ? true : [live.leftWords(b), missingWords(b)]
+  })
+
+  // 3. A message a mini app offers, all of it, with nothing hidden.
+  holds('hidden and odd characters in an offered message are made visible', () => {
+    const t = 'Fine.\u200B\u202Eterces\u202C ok\n\n\n\n\nand' + ' '.repeat(40) + 'more \u{E0068}\u{E0069} p\u0430y'
+    const parts = live.inPlainSight(t)
+    const marks = parts.filter((p) => p.mark).map((p) => p.mark)
+    const all = marks.join(' | ')
+    return /hidden/.test(all) && /direction/.test(all) && /4 empty lines/.test(all) && /40 spaces/.test(all) && /“hi”/.test(all) && /Cyrillic/.test(all) && parts.filter((p) => p.text).map((p) => p.text).join('').includes('terces') ? true : all
+  })
+  holds('ordinary words, accents, emoji and other alphabets carry no marks', () => {
+    const t = 'Größe, čćžšđ, 日本語, Привет мир, ❤️ 👩‍👩‍👧 and 5 × 3.\n- one\n- two\tthree'
+    const p = live.inPlainSight(t)
+    return p.every((x) => !x.mark || x.mark === 'line') && p.map((x) => x.text || (x.mark === 'line' ? '\n' : '')).join('') === t ? true : p.filter((x) => x.mark)
+  })
+  const offerUi = ui('AppFrame.tsx')
+  c.check('the offered message is never cut, says the mini app wrote it, and waits until it could be read', !/line-clamp/.test(offerUi) && /inPlainSight\(/.test(offerUi) && /written by the mini app/i.test(offerUi) && /disabled=\{!read/.test(offerUi) && /scrollHeight/.test(offerUi))
+
+  // 4. Values beyond the labels.
+  holds('values without a label are named, not dropped in silence', () => {
+    const { b, notes } = chartOf({ title: 'Orders', x: ['Q1', 'Q2', 'Q3'], series: [{ name: 'Orders', data: [120, 140, 160, 980] }] })
+    return b.series[0].data.length === 3 && notes.some((n) => /980/.test(n) && /3 labels/.test(n)) && !/shorter or longer/.test(ui('Chart.tsx')) ? true : notes
+  })
+
+  // 5. A scale close to 100 %.
+  const up = chartOf({ kind: 'line', title: 'Uptime', unit: '%', x: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], series: [{ name: 'API', data: [99.91, 99.97, null, 99.94, 99.99] }] }).b
+  holds('no two marks on a scale carry the same label', () => {
+    const sets: [number, number, 'percent' | 'number' | 'money'][] = [[99.91, 99.99, 'percent'], [99.5, 100, 'percent'], [1000.1, 1000.6, 'number'], [12_000, 12_040, 'money'], [0.0001, 0.0009, 'number'], [-3, 2, 'percent']]
+    for (const [lo, hi, f] of sets) {
+      const t = iui.niceTicks(lo, hi, 5)
+      const l = iui.tickLabels(t, f)
+      if (new Set(l).size !== t.length) return `${lo} to ${hi}: ${l.join(' ')}`
+    }
+    return JSON.stringify(iui.tickLabels([0, 50, 100], 'percent')) === '["0%","50%","100%"]'
+  })
+  c.same('and the words give both ends as they are', chartReading(up), 'Mon to Fri: 99.91% to 99.99%')
+  holds('nothing short of 100 % is called 100 %', () => {
+    const b = chartOf({ unit: '%', x: ['a', 'b', 'c'], series: [{ name: 'n', data: [99.6, 40, 20] }] }).b
+    return /99\.6%/.test(chartReading(b)) ? true : chartReading(b)
+  })
+
+  // 6. One answer too long to keep.
+  holds('one answer too long to keep does not take the others with it, and is named', () => {
+    const d = new Map<string, string>()
+    const st = { getItem: (x: string) => d.get(x) ?? null, setItem: (x: string, y: string) => void d.set(x, y) }
+    const one = createKeep(st, (fn) => fn())
+    const v1 = { typed: { hours: '12', notes: 'n'.repeat(KEEP_ONE + 10), ok: true } }
+    one.set('c1/f', v1)
+    const back = createKeep(st, (fn) => fn()).get('c1/f') as { typed: Record<string, unknown>; tooLong?: string[] }
+    const now1 = (one.get('c1/f') as typeof v1).typed.notes.length
+    return back?.typed.hours === '12' && back.typed.ok === true && !('notes' in back.typed) && JSON.stringify(back.tooLong) === '["notes"]' && now1 === KEEP_ONE + 10 && JSON.stringify(keeping.tooLong(v1)) === '["notes"]' && !keeping.tooLong({ typed: { hours: '1' } }).length ? true : back
+  })
+  c.check('and the form says so', /tooLong/.test(ui('Interactive.tsx')) && /too long to keep/i.test(ui('Interactive.tsx')))
+
+  // 7. The best first, however many there are.
+  holds('with eight options the best comes first, is marked, and none is lost', () => {
+    const r = parseBlock(JSON.stringify({ type: 'compare', criteria: [{ name: 'Price', weight: 3 }, { name: 'Distance', weight: 2 }], options: Array.from({ length: 8 }, (_, i) => ({ name: `Hall ${i}`, scores: { Price: 3 + (i % 7), Distance: 10 - i } })) }))
+    if (!r.ok) return r.reason
+    const b = r.block as CompareBlock
+    const at = live.standing(b, b.criteria!.map((x) => x.weight))
+    const totals = at.order.map((i) => at.totals[i] as number)
+    return b.options.length === 8 && at.order[0] === 6 && totals.every((t, i) => !i || t <= totals[i - 1]) && at.best.join() === '6' ? true : [b.options.length, at]
+  })
+  holds('more options than fit are named; ties share the mark; the agent’s order stands without scores', () => {
+    const r = parseBlock(JSON.stringify({ type: 'compare', options: Array.from({ length: 23 }, (_, i) => ({ name: `Hall ${i}` })) }))
+    const tie = read({ type: 'compare', criteria: ['P'], options: [{ name: 'A', scores: [5] }, { name: 'B', scores: [7] }, { name: 'C', scores: [7] }] }) as CompareBlock
+    const old1 = read({ type: 'compare', options: [{ name: 'A', score: 6 }, { name: 'B', score: 8 }] }) as CompareBlock
+    const bare1 = read({ type: 'compare', options: [{ name: 'A' }, { name: 'B', pick: true }] }) as CompareBlock
+    const gapped = read({ type: 'compare', criteria: ['P', 'Q'], options: [{ name: 'A', scores: [9] }, { name: 'B', scores: [6, 6] }] }) as CompareBlock
+    const s = [live.standing(tie, [2]), live.standing(old1, []), live.standing(bare1, []), live.standing(gapped, [2, 2])].map((x) => [x.order.join(), x.best.join()])
+    return r.ok && r.notes.some((n) => /Hall 22/.test(n)) && JSON.stringify(s) === '[["1,2,0","1,2"],["1,0","1"],["0,1",""],["1,0","1"]]' ? true : [r.ok && r.notes, s]
+  })
+  c.check('and the screen uses that order and mark', /standing\(/.test(ui('Compare.tsx')) && /Highest/.test(ui('Compare.tsx')))
+
+  // 8. A long unbroken name.
+  c.check('a long unbroken name wraps instead of being cut off', /data-name[^>]*\[overflow-wrap:anywhere\]|\[overflow-wrap:anywhere\][^>]*data-name/.test(ui('Compare.tsx')) && /role="heading"[^>]*\[overflow-wrap:anywhere\]/.test(ui('kit.tsx')))
+
+  // Also: net, a softer rule, choices that wait for Send.
+  holds('money in and out adds up to a net figure, and says net', () => {
+    const b = chartOf({ stacked: true, unit: '€', x: ['Jan', 'Feb', 'Mar'], series: [{ name: 'In', data: [900, 700, 1100] }, { name: 'Out', data: [-600, -800, -300] }] }).b
+    const s = [pointFacts(b, 0).value, askAboutPoint(b, 1), chartReading(b)]
+    return s[0] === 'net €300' && /Feb is net -€100 \(In €700, Out -€800\)/.test(s[1]) && /net €300 to net €800/.test(s[2]) && /sumName\(/.test(ui('Chart.tsx')) && !/net/.test(chartReading(cost)) ? true : s
+  })
+  const rule = /\.iui-sheet \{[^}]*border-top:[^;]*var\(--ink\) (\d+)%/.exec(ui('iui.css'))
+  c.check('the rule above a block is a soft one', !!rule && Number(rule[1]) <= 30, rule?.[0])
+  const choosing = ui('Interactive.tsx').slice(ui('Interactive.tsx').indexOf('export function Choices'), ui('Interactive.tsx').indexOf('// ───────────── form'))
+  c.check('picking a choice, by click, space or arrow, only picks; one button sends', (choosing.match(/void go\(/g) || []).length === 1 && /<Button[^>]*onClick=\{\(\) => void go\(/.test(choosing.replace(/\n\s*/g, ' ')) && /ArrowDown/.test(choosing) && !/click sends the choice/.test(IUI_BRIEFING))
 
   // ── what agents are told ──
   const taught = fences(IUI_BRIEFING).map((s) => parseBlock(s))

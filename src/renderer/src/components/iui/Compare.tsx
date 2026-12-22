@@ -2,11 +2,11 @@
 // judged them by, the reader can say how much each of those matters to them, and the order follows.
 import { useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import type { CompareBlock } from '@shared/iui'
-import { blockCsv, prioritiesText, rankCompare, toTsv, WEIGHT_WORDS } from '@shared/iui-live'
+import { blockCsv, prioritiesText, standing, toTsv, WEIGHT_WORDS } from '@shared/iui-live'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { useWidth } from './Chart'
-import { copyText, Do, Foot, offer, Sheet, Take, useKept, useKeepKey, Writing } from './kit'
+import { copyText, Do, Foot, Notes, offer, Sheet, Take, useKept, useKeepKey, Writing } from './kit'
 import { pictureOf } from './picture'
 
 const LABEL = 150
@@ -32,8 +32,8 @@ function Weight({ name, value, onChange }: { name: string; value: number; onChan
 }
 
 /** One figure: dots where they can be counted, a line where they cannot, and always the number. */
-function Score({ v, scale, best, lead }: { v: number | null; scale: number; best: boolean; lead: boolean }) {
-  if (v == null) return <span className="text-[12px] text-ink-3">no figure</span>
+function Score({ v, as, scale, best, lead }: { v: number | null; as?: string | null; scale: number; best: boolean; lead: boolean }) {
+  if (v == null) return <span className="text-[12px] [overflow-wrap:anywhere] text-ink-3">{as ? `“${as}”` : 'no figure'}</span>
   const tone = lead ? 'var(--s1)' : 'var(--ink-3)'
   return (
     <span className="inline-flex items-center gap-2">
@@ -61,13 +61,13 @@ const Points = ({ list, against }: { list: string[]; against?: boolean }): React
           <span className={cn('w-2 shrink-0 font-medium', against ? 'text-bad' : 'text-ok')} aria-label={against ? 'Against' : 'For'}>
             {against ? '−' : '+'}
           </span>
-          <span className="min-w-0 break-words">{p}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{p}</span>
         </li>
       ))}
     </ul>
   )
 
-export function Compare({ block, source, arriving }: { block: CompareBlock; source: string; arriving?: boolean }) {
+export function Compare({ block, source, notes, arriving }: { block: CompareBlock; source: string; notes?: string[]; arriving?: boolean }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const id = useId()
   const crit = block.criteria || []
@@ -75,9 +75,10 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
   const [mine, setMine] = useKept<number[] | null>(useKeepKey('compare', source), null)
   const weights = mine && mine.length === crit.length ? mine : start
   const touched = weights.some((w, i) => w !== start[i])
-  const rank = useMemo(() => rankCompare(block, weights), [block, weights])
-  // Until the reader says otherwise the agent's own order stands.
-  const order = touched ? rank.order : block.options.map((_, i) => i)
+  const rank = useMemo(() => standing(block, weights), [block, weights])
+  // The best comes first, by the agent's own scores until the reader says what matters. While it is still being written nothing changes place.
+  const order = arriving ? block.options.map((_, i) => i) : rank.order
+  const isBest = (i: number): boolean => !arriving && rank.best.includes(i)
   const n = block.options.length
   const scale = block.scale || 10
   const columns = width >= (crit.length ? LABEL + n * 146 : n * 176)
@@ -104,7 +105,9 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
     const v = judged ? rank.totals[i] : block.options[i].score
     return v == null ? null : (
       <span className="tabular text-[13px] text-ink-3">
-        <span className={cn('font-semibold', i === lead ? 'text-ink' : 'text-ink-2')}>{v.toFixed(scale > 10 ? 0 : 1)}</span> of {scale}
+        <span className={cn('font-semibold', isBest(i) ? 'text-ink' : 'text-ink-2')}>{v.toFixed(scale > 10 ? 0 : 1)}</span> of {scale}
+        {isBest(i) && <span className="ml-1.5 font-medium text-ink">{rank.best.length > 1 ? 'Joint highest' : 'Highest'}{touched ? ' for you' : ''}</span>}
+        {judged && rank.missing[i] > 0 && <span className="ml-1.5">{rank.missing[i] === 1 ? 'a figure is missing' : `${rank.missing[i]} figures missing`}</span>}
       </span>
     )
   }
@@ -112,12 +115,12 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
     const o = block.options[i]
     return (
       <>
-        <div className="text-[15px] leading-snug font-semibold tracking-[-0.012em] text-pretty text-ink">{o.name}</div>
+        <div data-name className="text-[15px] leading-snug font-semibold tracking-[-0.012em] text-pretty [overflow-wrap:anywhere] text-ink">{o.name}</div>
         <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2.5">
           {!arriving && total(i)}
           {o.pick && <span className="text-[12.5px] font-medium text-link">Recommended</span>}
         </div>
-        {o.summary && <div className="mt-1 text-[13px] leading-snug text-ink-2">{o.summary}</div>}
+        {o.summary && <div className="mt-1 text-[13px] leading-snug [overflow-wrap:anywhere] text-ink-2">{o.summary}</div>}
       </>
     )
   }
@@ -161,7 +164,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
             <div className="grid gap-x-6" style={{ gridTemplateColumns: `${judged ? `${LABEL - 24}px ` : ''}repeat(${n}, minmax(0, 1fr))` }}>
               {crit.map((c, j) => (
                 <div key={c.name} className={cn(hair, 'pb-2')} style={{ gridColumn: 1, gridRow: rowOf + j }}>
-                  <div className="text-[13px] leading-snug text-ink">{c.name}</div>
+                  <div className="text-[13px] leading-snug [overflow-wrap:anywhere] text-ink">{c.name}</div>
                   {arriving ? <div className="h-6" aria-hidden /> : <Weight name={c.name} value={weights[j]} onChange={(v) => setWeight(j, v)} />}
                 </div>
               ))}
@@ -176,7 +179,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
                   ...crit.map((c, j) => (
                     <div key={`${i}-${j}`} data-opt={`${i}-${j}`} aria-label={`${o.name}, ${c.name}`} className={cn(hair, 'min-w-0 transition-opacity', weights[j] === 0 && 'opacity-35')} style={{ gridColumn: col, gridRow: rowOf + j }}>
                       {/* Not written yet is not the same as missing. */}
-                      {!(arriving && o.scores?.[j] == null) && <Score v={o.scores?.[j] ?? null} scale={scale} best={!arriving && o.scores?.[j] != null && o.scores[j] === best[j]} lead={i === lead} />}
+                      {!(arriving && o.scores?.[j] == null) && <Score v={o.scores?.[j] ?? null} as={o.as?.[j]} scale={scale} best={!arriving && o.scores?.[j] != null && o.scores[j] === best[j]} lead={isBest(i)} />}
                     </div>
                   )),
                   <div key={`p${i}`} data-opt={`p${i}`} className={cn(hair, 'min-w-0 space-y-1')} style={{ gridColumn: col, gridRow: last }}>
@@ -211,7 +214,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
                         <div className="tabular mt-1.5 flex flex-wrap gap-x-3 text-[12.5px] text-ink-3">
                           {crit.map((c, j) => (
                             <span key={c.name} className={cn(weights[j] === 0 && 'opacity-45')}>
-                              {c.name} <span className={cn(o.scores?.[j] != null && o.scores[j] === best[j] ? 'font-semibold text-ink' : 'text-ink-2')}>{o.scores?.[j] ?? (arriving ? '' : 'no figure')}</span>
+                              {c.name} <span className={cn(o.scores?.[j] != null && o.scores[j] === best[j] ? 'font-semibold text-ink' : 'text-ink-2')}>{o.scores?.[j] ?? (arriving ? '' : o.as?.[j] ? `“${o.as[j]}”` : 'no figure')}</span>
                             </span>
                           ))}
                         </div>
@@ -250,19 +253,24 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
           >
             <span aria-live="polite">
               {!touched ? (
-                <span data-nopic>Set how much each row matters to you, and the order follows.</span>
+                <span data-nopic>{rank.best.length ? 'Highest first. ' : ''}Set how much each {columns ? 'row' : 'point'} matters to you, and the order follows.</span>
               ) : rank.totals[lead] == null ? (
-                'Nothing counts at the moment, so the order is as it was.'
+                'Nothing counts at the moment, so the order is the one it was written in.'
+              ) : rank.best.length > 1 ? (
+                <>
+                  For you <span className="font-semibold text-ink">{rank.best.map((i) => block.options[i].name).join(' and ')}</span> are level at the top.
+                </>
               ) : (
                 <>
                   For you <span className="font-semibold text-ink">{block.options[lead].name}</span> comes first
-                  {rank.missing.some((m, i) => m && i === lead) ? ', though a figure for it is missing' : ''}.
+                  {rank.missing[lead] ? ', though a figure for it is missing' : ''}.
                 </>
               )}
             </span>
           </Foot>
         )
       )}
+      {!arriving && <Notes facts={notes} />}
     </Sheet>
   )
 }

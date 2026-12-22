@@ -29,7 +29,7 @@ function draw(b: Block, source: string, notes: string[], arriving?: boolean): Re
     case 'stats':
       return <Stats block={b} arriving={arriving} />
     case 'compare':
-      return <Compare block={b} source={source} arriving={arriving} />
+      return <Compare block={b} source={source} notes={notes} arriving={arriving} />
     case 'steps':
       return <Steps block={b} arriving={arriving} />
     case 'diagram':

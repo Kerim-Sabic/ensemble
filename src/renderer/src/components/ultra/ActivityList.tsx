@@ -51,7 +51,7 @@ function ActivityRow({ task, group, onOpen }: { task: Task; group: string; onOpe
 function ActivityDetail({ task, canOpen, onOpen }: { task: Task; canOpen: boolean; onOpen?(id: string): void }) {
   return (
     <div className="pr-4 pb-3 pl-8 text-[12.5px] leading-relaxed text-ink-2 [overflow-wrap:anywhere]">
-      <Markdown text={task.result || task.brief} compact replyTo={task.result ? task.to : undefined} />
+      <Markdown text={task.result || task.brief} compact replyTo={task.result ? task.to : undefined} msg={task.id} />
       {task.modelWhy && <details className="mt-1.5 text-ink-3"><summary className="cursor-pointer text-[12px] hover:text-ink">Why this model?</summary>{task.modelWhy}</details>}
       {canOpen && onOpen && <button className="mt-1 font-medium text-link hover:underline" onClick={() => onOpen(task.to)}>Open conversation</button>}
       {!ongoing(task) && <EvidenceBlock chatId={task.chatId} evidenceRef={{kind: 'task', taskId: task.id}} stamp={String(task.finishedAt)} className="mt-2" />}

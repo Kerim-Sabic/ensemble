@@ -3,9 +3,10 @@
 // a frame sandboxed with scripts only. It can talk to us in exactly three ways (its size, a
 // message it offers, an error), each checked to come from its own frame and kept short. It can
 // never send anything by itself: an offered message waits for a click.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { AppWindow, Check, Maximize2, RotateCcw, Send, TriangleAlert, X } from 'lucide-react'
 import { APP_LIMITS } from '@shared/iui'
+import { inPlainSight } from '@shared/iui-live'
 import { api, cn } from '@/lib/util'
 import { Button, IconButton, Modal, Spinner } from '../ui'
 import { useAnswer, useDark, useNear } from './kit'
@@ -43,7 +44,7 @@ function themeVars(dark: boolean): Record<string, string> {
   return out
 }
 
-function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill, onChecks }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string): void; onError(m: string): void; onNote(m: string): void; fill?: boolean; onChecks?(counts: unknown): void }) {
+function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill, onChecks }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string, cut: boolean): void; onError(m: string): void; onNote(m: string): void; fill?: boolean; onChecks?(counts: unknown): void }) {
   const dark = useDark()
   const ref = useRef<HTMLIFrameElement>(null)
   const [url, setUrl] = useState<string | null>(null)
@@ -79,7 +80,7 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
         if (Number.isFinite(h)) setHeight(Math.max(APP_LIMITS.minHeight, Math.min(APP_LIMITS.maxHeight, Math.round(h))))
       } else if (d.kind === 'propose' && typeof d.text === 'string') {
         const t = d.text.slice(0, APP_LIMITS.propose).trim()
-        if (t) onPropose(t)
+        if (t) onPropose(t, d.text.trim().length > APP_LIMITS.propose)
       } else if (d.kind === 'error' && typeof d.message === 'string') onError(d.message.slice(0, 200))
       else if (d.kind === 'note' && typeof d.message === 'string') onNote(d.message.slice(0, 80))
     }
@@ -170,17 +171,113 @@ function useBreakout(ref: RefObject<HTMLElement | null>): CSSProperties | undefi
   return style
 }
 
+/** How long a message stands on screen before it can be sent, so that one swapped in under the pointer is not sent by a click meant for another. */
+const LOOK_FIRST = 900
+
+/**
+ * A message the mini app wrote, all of it, with what the eye would miss made visible. A long one scrolls. Send
+ * wakes up once its end has been on screen: nobody signs what they could not have read.
+ */
+function Offer({ text, cut, by, to, sent, onSend, onDismiss }: { text: string; cut?: boolean; by: string; to?: string; sent?: boolean; onSend(): void; onDismiss(): void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const parts = useMemo(() => inPlainSight(text), [text])
+  const odd = parts.some((p) => p.mark && p.mark !== 'line')
+  const [atEnd, setAtEnd] = useState(false)
+  const [stood, setStood] = useState(false)
+  const look = useCallback(() => {
+    const el = box.current
+    if (el && el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 8) setAtEnd(true)
+  }, [])
+  useEffect(() => {
+    look()
+    const t = setTimeout(() => setStood(true), LOOK_FIRST)
+    return () => clearTimeout(t)
+  }, [look])
+  const read = atEnd && stood
+  return (
+    <div className="animate-fade-in border-t border-line bg-surface-2 px-3 py-2.5" data-offer>
+      <div className="flex items-baseline gap-2 text-[12px] leading-snug">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-ink-2">
+          {sent ? (
+            <>Sent{to ? ` to ${to}` : ''}. Written by the mini app “{by}”</>
+          ) : (
+            <>
+              <span className="font-semibold text-ink">Written by the mini app “{by}”, not by you.</span> It goes out as your message{to ? ` to ${to}` : ''} if you send it.
+            </>
+          )}
+        </span>
+      </div>
+      {(odd || cut) && !sent && (
+        <div className="mt-1 flex items-baseline gap-1.5 text-[12px] leading-snug text-warn">
+          <TriangleAlert className="size-3 shrink-0 translate-y-[1.5px]" aria-hidden />
+          <span>
+            {odd && 'It holds something a message does not show. That is marked below. '}
+            {cut && `It was longer than ${APP_LIMITS.propose.toLocaleString('en-US')} characters. Only what stands here would be sent.`}
+          </span>
+        </div>
+      )}
+      <div
+        ref={box}
+        onScroll={look}
+        tabIndex={0}
+        role="region"
+        aria-label="The whole message"
+        className="mt-1.5 max-h-[168px] overflow-y-auto rounded-[8px] bg-surface px-2.5 py-2 text-[13px] leading-[1.5] [overflow-wrap:anywhere] whitespace-pre-wrap text-ink shadow-[inset_0_0_0_1px_var(--line)] select-text"
+      >
+        {parts.map((p, i) =>
+          p.mark === 'line' ? (
+            <span key={i}>
+              <span className="text-ink-4 select-none" aria-hidden>
+                ↵
+              </span>
+              {'\n'}
+            </span>
+          ) : p.mark ? (
+            <span key={i} className="mx-px rounded-[4px] bg-[color-mix(in_oklab,var(--warn)_18%,transparent)] px-1 py-px text-[11.5px] font-medium text-ink">
+              {p.mark}
+            </span>
+          ) : (
+            <bdi key={i}>{p.text}</bdi>
+          ),
+        )}
+      </div>
+      <div className="mt-2 flex min-h-7 items-center gap-1.5">
+        {sent ? (
+          <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-2" role="status">
+            <Check className="size-3.5 text-ok" aria-hidden />
+            Sent
+          </span>
+        ) : (
+          <>
+            <span className="min-w-0 flex-1 text-[12px] text-ink-3" role="status">
+              {atEnd ? '' : 'Scroll to its end to send it'}
+            </span>
+            <IconButton label="Dismiss" onClick={onDismiss} className="size-7">
+              <X className="size-3.5" />
+            </IconButton>
+            <Button size="sm" variant="primary" disabled={!read} onClick={onSend}>
+              <Send className="size-3.5" />
+              Send
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function AppFrame({ html, title, height, fixedHeight }: { html: string; title: string; height: number; fixedHeight: boolean }) {
   const [ref, near] = useNear<HTMLDivElement>(500)
   const wide = useBreakout(ref)
   const [run, setRun] = useState(0)
   const [big, setBig] = useState(false)
-  const [offer, setOffer] = useState<string | null>(null)
+  /** `n` counts the offers: another one, even in the same words, has to be read again. */
+  const [offer, setOffer] = useState<{ text: string; cut: boolean; n: number } | null>(null)
   const [sent, setSent] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { send, name } = useAnswer()
-  const onPropose = useCallback((t: string) => {
-    setOffer(t)
+  const onPropose = useCallback((text: string, cut: boolean) => {
+    setOffer((was) => (was?.text === text ? was : { text, cut, n: (was?.n ?? 0) + 1 }))
     setSent(null)
   }, [])
   const onError = useCallback((m: string) => setError(m), [])
@@ -200,14 +297,19 @@ export function AppFrame({ html, title, height, fixedHeight }: { html: string; t
   }
   const doSend = async (): Promise<void> => {
     if (!offer) return
-    const t = offer
-    setSent(t)
+    const was = offer
+    setSent(was.text)
     setOffer(null)
-    if (!(await send(t))) {
+    if (!(await send(was.text))) {
       setSent(null)
-      setOffer(t)
+      setOffer(was)
     }
   }
+  const strip = offer ? (
+    <Offer key={offer.n} text={offer.text} cut={offer.cut} by={title} to={name} onSend={() => void doSend()} onDismiss={() => setOffer(null)} />
+  ) : sent ? (
+    <Offer key="sent" text={sent} by={title} to={name} sent onSend={() => {}} onDismiss={() => {}} />
+  ) : null
   return (
     <section ref={ref} aria-label={`Mini app: ${title}`} style={wide} className="iui my-3 overflow-hidden rounded-[12px] bg-surface shadow-card">
       <header className="flex h-9 items-center gap-2 border-b border-line pr-1.5 pl-3">
@@ -235,32 +337,13 @@ export function AppFrame({ html, title, height, fixedHeight }: { html: string; t
         </IconButton>
       </header>
       {near ? <Frame key={run} html={html} title={title} height={height} fixedHeight={fixedHeight} onPropose={onPropose} onError={onError} onNote={onNote} /> : <div style={{ height }} className="bg-surface" />}
-      {(offer || sent) && (
-        <div className="flex animate-fade-in items-start gap-2.5 border-t border-line bg-surface-2 px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <div className="text-[11px] font-medium text-ink-3">{sent ? `Sent${name ? ` to ${name}` : ''}` : 'The app offers a message'}</div>
-            <div className="line-clamp-3 text-[12.5px] leading-snug whitespace-pre-wrap text-ink select-text">{sent || offer}</div>
-          </div>
-          {offer ? (
-            <div className="flex shrink-0 items-center gap-1 self-center">
-              <IconButton label="Dismiss" onClick={() => setOffer(null)} className="size-7">
-                <X className="size-3.5" />
-              </IconButton>
-              <Button size="sm" variant="primary" onClick={() => void doSend()}>
-                <Send className="size-3.5" />
-                Send
-              </Button>
-            </div>
-          ) : (
-            <Check className={cn('mt-1 size-4 shrink-0 self-center text-ok')} aria-hidden />
-          )}
-        </div>
-      )}
+      {strip}
       {big && (
         <Modal open onClose={() => setBig(false)} title={title} width={Math.min(1180, Math.round(window.innerWidth * 0.92))}>
           <div className="mx-6 mt-3 mb-6 overflow-hidden rounded-[12px] shadow-card" style={{ height: Math.round(window.innerHeight * 0.72) }}>
             <Frame html={html} title={title} height={Math.round(window.innerHeight * 0.72)} fixedHeight onPropose={onPropose} onError={onError} onNote={onNote} fill />
           </div>
+          {strip && <div className="-mt-3 mx-6 mb-6 overflow-hidden rounded-[12px] shadow-card">{strip}</div>}
         </Modal>
       )}
     </section>

@@ -1,13 +1,14 @@
-// Blocks that answer the agent: choices and form. They send only on a real click (or Enter in the form), as
+// Blocks that answer the agent: choices and form. They send only with their Send button (or Enter in the form), as
 // an ordinary message from the user, then show what was sent. What was typed is kept through a restart, and an
 // answer can be changed after it was sent: only what changed goes out, again on a click.
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { Check, CornerDownLeft, Send } from 'lucide-react'
+import { Check, Send } from 'lucide-react'
 import type { ChoicesBlock, FormBlock, FormField } from '@shared/iui'
 import { answersText, changesText, formProblem, formShown, formStart, type FormValues } from '@shared/iui-live'
 import { cn } from '@/lib/util'
 import { Button, Spinner, inputClass } from '../ui'
 import { useWidth } from './Chart'
+import { tooLong } from './keep'
 import { Do, Foot, Sheet, useAnswer, useKeepKey, useKept, Writing } from './kit'
 
 const SentNote = ({ name }: { name?: string }): ReactNode => (
@@ -27,15 +28,21 @@ const StillWriting = ({ kind }: { kind: string }): ReactNode => (
 
 // ───────────── choices ─────────────
 
-type Chosen = { sent: string[] | null; again?: boolean }
+/** `picked`: chosen but not sent yet. */
+type Chosen = { sent: string[] | null; again?: boolean; picked?: string[] }
 
 export function Choices({ block, source, arriving }: { block: ChoicesBlock; source: string; arriving?: boolean }) {
   const { send, name } = useAnswer()
   const [kept, setKept] = useKept<Chosen>(useKeepKey('choices', source), { sent: null })
   const sent = kept.sent
   const locked = !!sent && !kept.again
-  const [picked, setPicked] = useState<string[]>([])
+  const picked = kept.picked || []
   const [busy, setBusy] = useState(false)
+  const pick = (label: string): void =>
+    setKept((k) => {
+      const was = k.picked || []
+      return { ...k, picked: !block.multiple ? [label] : was.includes(label) ? was.filter((x) => x !== label) : [...was, label] }
+    })
   const go = async (labels: string[]): Promise<void> => {
     if (!labels.length || locked || busy || arriving) return
     // The same answer again says nothing new.
@@ -44,22 +51,33 @@ export function Choices({ block, source, arriving }: { block: ChoicesBlock; sour
     setKept({ sent: labels })
     const ok = await send(sent ? `Changed my choice: ${labels.join(', ')}, not ${sent.join(', ')}` : `Chose: ${labels.join(', ')}`)
     setBusy(false)
-    if (!ok) setKept(sent ? { sent, again: true } : { sent: null })
+    if (!ok) setKept(sent ? { sent, again: true, picked: labels } : { sent: null, picked: labels })
   }
-  const chosen = locked ? sent! : block.multiple ? picked : sent || []
+  const chosen = locked ? sent! : picked
   return (
     <Sheet title={block.prompt} label="Choices">
       <div role={block.multiple ? 'group' : 'radiogroup'} aria-label={block.prompt || 'Choices'}>
         {block.options.map((o, i) => {
           const on = chosen.includes(o.label)
+          const reach = block.multiple || (chosen.length ? on : i === 0)
           return (
             <button
               key={o.label}
               type="button"
               role={block.multiple ? 'checkbox' : 'radio'}
               aria-checked={on}
+              tabIndex={reach ? 0 : -1}
               disabled={locked || busy || arriving}
-              onClick={() => (block.multiple ? setPicked((p) => (p.includes(o.label) ? p.filter((x) => x !== o.label) : [...p, o.label])) : void go([o.label]))}
+              // A click, Space or an arrow only picks. Nothing leaves before Send.
+              onClick={() => pick(o.label)}
+              onKeyDown={(e) => {
+                const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
+                if (!d) return
+                e.preventDefault()
+                const to = (i + d + block.options.length) % block.options.length
+                if (!block.multiple) pick(block.options[to].label)
+                ;(e.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus()
+              }}
               className={cn(
                 'group/o relative -mx-2 flex w-[calc(100%+1rem)] items-start gap-3 rounded-[8px] px-2 py-2.5 text-left transition-[background,opacity] disabled:cursor-default',
                 'enabled:hover:bg-hover',
@@ -78,14 +96,9 @@ export function Choices({ block, source, arriving }: { block: ChoicesBlock; sour
                 {on && <Check className="size-2.5 text-inverse" strokeWidth={3.5} />}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] leading-snug font-medium break-words text-ink">{o.label}</span>
+                <span className="block text-[14px] leading-snug font-medium [overflow-wrap:anywhere] text-ink">{o.label}</span>
                 {o.detail && <span className="mt-0.5 block text-[13px] leading-snug text-ink-3">{o.detail}</span>}
               </span>
-              {!block.multiple && !locked && !arriving && !busy && (
-                <span className="mt-px flex shrink-0 items-center gap-1.5 text-[12px] text-ink-3 opacity-0 transition-opacity group-hover/o:opacity-100 group-focus-visible/o:opacity-100" aria-hidden>
-                  Send <CornerDownLeft className="size-3.5" />
-                </span>
-              )}
               {busy && on && <Spinner />}
             </button>
           )
@@ -94,26 +107,24 @@ export function Choices({ block, source, arriving }: { block: ChoicesBlock; sour
       {arriving ? (
         <StillWriting kind="choices" />
       ) : locked ? (
-        <Foot action={!busy && <Do onClick={() => (setPicked(sent!), setKept({ sent, again: true }))}>Change</Do>}>
+        <Foot action={!busy && <Do onClick={() => setKept({ sent, again: true, picked: sent! })}>Change</Do>}>
           <SentNote name={name} />
         </Foot>
-      ) : block.multiple || kept.again ? (
+      ) : (
         <Foot
           action={
             <span className="flex items-center gap-3">
               {kept.again && <Do onClick={() => setKept({ sent })}>Keep it</Do>}
-              {block.multiple && (
-                <Button size="sm" variant="primary" disabled={!picked.length || busy} onClick={() => void go(picked)}>
-                  <Send className="size-3.5" />
-                  {kept.again ? 'Send the change' : 'Send'}
-                </Button>
-              )}
+              <Button size="sm" variant="primary" disabled={!picked.length || busy} onClick={() => void go(picked)}>
+                <Send className="size-3.5" />
+                {kept.again ? 'Send the change' : 'Send'}
+              </Button>
             </span>
           }
         >
-          {kept.again ? 'Choose again to send the change' : picked.length ? `${picked.length} picked` : 'Pick any that apply'}
+          {!picked.length ? (block.multiple ? 'Pick any that apply, then send' : 'Pick one, then send') : block.multiple && picked.length > 1 ? `${picked.length} picked` : name ? `Goes to ${name}` : 'Picked, not sent yet'}
         </Foot>
-      ) : null}
+      )}
     </Sheet>
   )
 }
@@ -128,7 +139,8 @@ const day = (v: string): string => {
   return Number.isNaN(d.getTime()) ? v : d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
-type FormState = { typed?: FormValues; sent?: FormValues; editing?: boolean }
+/** `tooLong`: the fields whose answers were too long to be kept through a restart (keep.ts). */
+type FormState = { typed?: FormValues; sent?: FormValues; editing?: boolean; tooLong?: string[] }
 
 /** Which field had the cursor, so a form drawn again while someone types (the reply around it finished) gives it back. */
 let cursor: { key: string; field: string; at: number } | null = null
@@ -144,6 +156,9 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
   const start = formStart(block.fields)
   const sent = state.sent
   const locked = !!sent && !state.editing
+  const lost = state.tooLong || []
+  // What the storage has no room for would be gone after a restart: said while it can still be helped.
+  const long = tooLong(state).filter((n) => !lost.includes(n))
   // Answers kept from before are laid over the form's own defaults, so a field they do not know still has one.
   const values: FormValues = { ...start, ...(state.typed || sent || {}) }
   const problems = Object.fromEntries(block.fields.map((f) => [f.name, formProblem(f, values[f.name])]))
@@ -167,7 +182,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
       document.getElementById(`${id}-${open[0].name}`)?.focus()
       return
     }
-    if (sent && !changed) return setState({ sent })
+    if (sent && !changed) return setState({ sent, tooLong: state.tooLong })
     setBusy(true)
     setState({ sent: values })
     const ok = await send(sent ? changed : answersText(block.fields, values))
@@ -177,7 +192,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
   }
   const set = (k: string, v: string | boolean): void => {
     cursor = { key, field: k, at: Date.now() }
-    setState((p) => ({ ...p, typed: { ...start, ...(p.typed || p.sent || {}), [k]: v } }))
+    setState((p) => ({ ...p, typed: { ...start, ...(p.typed || p.sent || {}), [k]: v }, tooLong: p.tooLong?.filter((n) => n !== k) }))
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -289,7 +304,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
                 )}
                 <div className="min-w-0">
                   {locked ? (
-                    <div className={cn('text-[13.5px] leading-snug font-medium break-words whitespace-pre-wrap', said ? 'text-ink' : 'text-ink-3')}>{said ? (f.type === 'date' ? day(said) : f.type === 'checkbox' ? (said === 'yes' ? 'Yes' : 'No') : said) : 'Not answered'}</div>
+                    <div className={cn('text-[13.5px] leading-snug font-medium break-words whitespace-pre-wrap', said ? 'text-ink' : 'text-ink-3')}>{said ? (f.type === 'date' ? day(said) : f.type === 'checkbox' ? (said === 'yes' ? 'Yes' : 'No') : said) : lost.includes(f.name) ? 'Too long to keep here. All of it is in the message you sent.' : 'Not answered'}</div>
                   ) : (
                     control(f, fid, describedBy, err)
                   )}
@@ -297,6 +312,9 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
                     <div id={`${fid}-h`} className="mt-1 text-[12px] leading-snug text-ink-3">
                       {f.hint}
                     </div>
+                  )}
+                  {!locked && lost.includes(f.name) && (
+                    <div className="mt-1 text-[12px] leading-snug text-warn">What you wrote here was too long to keep. Write or paste it again.</div>
                   )}
                   {err && (
                     <div id={`${fid}-e`} className="mt-1 text-[12px] text-bad" role="alert">
@@ -311,7 +329,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
         {arriving ? (
           <StillWriting kind="form" />
         ) : locked ? (
-          <Foot action={!busy && <Do onClick={() => setState({ sent, typed: sent, editing: true })}>Change answers</Do>}>
+          <Foot action={!busy && <Do onClick={() => setState({ sent, typed: sent, editing: true, tooLong: state.tooLong })}>Change answers</Do>}>
             <SentNote name={name} />
           </Foot>
         ) : (
@@ -319,7 +337,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
             className="mt-1"
             action={
               <span className="flex items-center gap-3.5">
-                {sent && <Do onClick={() => (setTried(false), setState({ sent }))}>Keep as sent</Do>}
+                {sent && <Do onClick={() => (setTried(false), setState({ sent, tooLong: state.tooLong }))}>Keep as sent</Do>}
                 <Button type="submit" size="sm" variant="primary" disabled={busy || (!!sent && !changed)}>
                   {busy ? <Spinner className="text-inverse" /> : <Send className="size-3.5" />}
                   {sent ? 'Send the change' : block.submit}
@@ -327,7 +345,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
               </span>
             }
           >
-            {tried && open.length ? `${open.length === 1 ? 'One answer still needs' : `${open.length} answers still need`} you` : sent ? 'Only what you change is sent' : state.typed ? `Kept here until you send it${name ? ` to ${name}` : ''}` : name ? `Goes to ${name}` : ''}
+            {tried && open.length ? `${open.length === 1 ? 'One answer still needs' : `${open.length} answers still need`} you` : sent ? 'Only what you change is sent' : state.typed ? `Kept here until you send it${name ? ` to ${name}` : ''}${long.length ? `, except ${long.map((n) => `“${block.fields.find((f) => f.name === n)?.label || n}”`).join(' and ')}: too long to keep if you close the app` : ''}` : name ? `Goes to ${name}` : ''}
           </Foot>
         )}
       </form>

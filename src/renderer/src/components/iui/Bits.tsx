@@ -1,10 +1,10 @@
 // The quieter blocks: stats, steps, checklist and tabs.
-import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useContext, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowDownRight, ArrowUpRight, Check } from 'lucide-react'
 import type { ChecklistBlock, StatsBlock, StepsBlock, TabsBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { Markdown } from '../Markdown'
-import { Foot, Sheet, useKeepKey, useKept, Writing } from './kit'
+import { Foot, PlaceContext, Sheet, useKeepKey, useKept, Writing } from './kit'
 
 const StillWriting = ({ kind }: { kind: string }) => (
   <Foot>
@@ -134,6 +134,7 @@ export function Checklist({ block, source, arriving }: { block: ChecklistBlock; 
 
 export function Tabs({ block, compact }: { block: TabsBlock; compact?: boolean }) {
   const [on, setOn] = useState(0)
+  const place = useContext(PlaceContext)
   const id = useId()
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const onKey = (e: KeyboardEvent): void => {
@@ -174,7 +175,9 @@ export function Tabs({ block, compact }: { block: TabsBlock; compact?: boolean }
         ))}
       </div>
       <div role="tabpanel" id={`${id}-p${on}`} aria-labelledby={`${id}-t${on}`} className="py-3">
-        <Markdown text={block.tabs[on].content} compact={compact ?? true} />
+        <PlaceContext.Provider value={`${place}t${on}`}>
+          <Markdown key={on} text={block.tabs[on].content} compact={compact ?? true} />
+        </PlaceContext.Provider>
       </div>
     </Sheet>
   )

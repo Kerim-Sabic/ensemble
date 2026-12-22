@@ -6,10 +6,14 @@ import { outline } from '@shared/iui-live'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { Menu, MenuItem } from '../ui'
-import { createKeep, keepKey } from './keep'
+import { blockKey, createKeep } from './keep'
 
-/** Who wrote the text the blocks are in, so an answer goes back to them. */
-export const IuiContext = createContext<{ replyTo?: string }>({})
+export { hash } from './keep'
+
+/** Who wrote the text the blocks are in, so an answer goes back to them, and which message it is, so each asking has its own answer. */
+export const IuiContext = createContext<{ replyTo?: string; msg?: string }>({})
+/** Which of the message's live answers a block is (keep.ts, placeOf). */
+export const PlaceContext = createContext('')
 
 /** The window is dark: blocks that paint colours themselves need to know. */
 export function useDark(): boolean {
@@ -23,16 +27,6 @@ export function useDark(): boolean {
   return dark
 }
 
-/** A short fingerprint of a text, for keys. */
-export function hash(s: string): string {
-  let h = 2166136261
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return (h >>> 0).toString(36)
-}
-
 // What a block remembers (ticks, what was typed in a form or sent from it), even when the chat scrolls it out
 // of the drawn part and back, and through a restart (keep.ts).
 const kept = createKeep(typeof localStorage === 'undefined' ? null : localStorage)
@@ -44,25 +38,30 @@ if (typeof window !== 'undefined') {
   })
 }
 
-/** Where this block's answers are kept: under the chat on screen and the agent who wrote it. */
+/** Where this block's answers are kept: under the chat on screen, the message and the block's place in it. */
 export function useKeepKey(kind: string, source: string): string {
-  const { replyTo } = useContext(IuiContext)
+  const { msg } = useContext(IuiContext)
+  const place = useContext(PlaceContext)
   const chat = useStore((s) => s.chatId)
-  return keepKey(chat, `${kind}:${replyTo || ''}:${hash(source)}`)
+  return blockKey({ chat, msg, place, kind, source })
 }
 
 export function useKept<T>(key: string, init: T | (() => T)): [T, (v: T | ((p: T) => T)) => void] {
-  const [v, setV] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : typeof init === 'function' ? (init as () => T)() : init))
+  const read = (): { key: string; v: T } => ({ key, v: kept.has(key) ? (kept.get(key) as T) : typeof init === 'function' ? (init as () => T)() : init })
+  const [held, setHeld] = useState(read)
+  // Another block in the same spot (another tab, another chat) has its own answers, never those of the one before.
+  const now = held.key === key ? held : read()
+  if (now !== held) setHeld(now)
   const set = useCallback(
     (next: T | ((p: T) => T)) =>
-      setV((p) => {
-        const n = typeof next === 'function' ? (next as (p: T) => T)(p) : next
+      setHeld((p) => {
+        const n = typeof next === 'function' ? (next as (p: T) => T)(p.v) : next
         kept.set(key, n)
-        return n
+        return { key, v: n }
       }),
     [key],
   )
-  return [v, set]
+  return [now.v, set]
 }
 
 /** Send an ordinary message to the agent whose reply the block is in. Only ever called from a real click. */
@@ -146,7 +145,7 @@ export function useNear<T extends HTMLElement>(margin = 600): [React.RefObject<T
 }
 
 /**
- * How a live answer sits in a reply: on the page itself, under one strong rule, with its name and the few things
+ * How a live answer sits in a reply: on the page itself, under one quiet rule, with its name and the few things
  * that can be done with it on the same line. No box: the figures belong to the text around them.
  */
 export function Sheet({ title, unit, aside, children, label, className }: { title?: string; unit?: string; aside?: ReactNode; children: ReactNode; label: string; className?: string }) {
@@ -154,7 +153,7 @@ export function Sheet({ title, unit, aside, children, label, className }: { titl
     <section aria-label={title || label} className={cn('iui iui-sheet group/sheet min-w-0 select-text', className)}>
       {(title || unit || aside) && (
         <header className="flex min-h-7 items-start gap-3 pb-2.5">
-          <div role="heading" aria-level={4} className="m-0 min-w-0 flex-1 pt-[3px] text-[14px] leading-snug font-semibold tracking-[-0.008em] text-pretty text-ink">
+          <div role="heading" aria-level={4} className="m-0 min-w-0 flex-1 pt-[3px] text-[14px] leading-snug font-semibold tracking-[-0.008em] text-pretty [overflow-wrap:anywhere] text-ink">
             {title}
             {unit && <span className="font-normal text-ink-3">{title ? `, ${unit}` : unit}</span>}
           </div>
