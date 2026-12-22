@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.4.0 (2026-12-22)
+
+- **Messages set off sooner.** Ensemble gets an agent ready while you type, and keeps its program open between messages. In our local test, a follow-up message reached it in about 0.1 seconds instead of 1, and the first message of a new chat in about 0.25 seconds instead of 1.8. The time a model spends thinking is not part of this.
+- **Typing never runs a project's own scripts.** If a folder has its own Claude settings or tool servers, nothing starts there until you have sent a message in it. If those files change, Ensemble waits for you again.
+- **Quick replies are on.** Short, simple questions in Auto get a short answer without the long thinking. The reply says **Quick reply**, and **Think longer** asks again the full way. Work, and questions about health, law, money or safety, keep full effort. Turn it off in **Settings → Team → Quick replies**.
+- **The right method for the job.** Asking for an app with a video in it, or a film with a screen in it, is now read more accurately, so software keeps its tests and films keep their review.
+- **A clearer report near a limit.** When a task ends past its limit without saying that it is done, the lead is told why it isn't counted as finished.
+
 ## 8.3.0 (2026-12-22)
 
 - **Travel through time in your notes.** The Cortex graph has a timeline. Drag it to any day to see the notes and links you had then, or press play and watch the graph grow. Each day lists what was new, changed, linked, moved and deleted.

@@ -5541,7 +5541,8 @@ ${task.brief}`.slice(0, 3000)
       if (task && (task.status === 'running' || task.status === 'queued')) {
         // A finished task, or one that failed at its work, says something about the model. A stop or a limit does not.
         const waiting = ev.status === 'done' && this.outFrom(chat, session.account).length > 0
-        const incomplete = ev.status === 'done' && (incompleteReport(ev.resultText) || (!!task.nearLimit?.past && task.nearLimit.to === session.account.id && !saysDone(ev.resultText)))
+        const unsaid = ev.status === 'done' && !incompleteReport(ev.resultText) && !!task.nearLimit?.past && task.nearLimit.to === session.account.id && !saysDone(ev.resultText)
+        const incomplete = ev.status === 'done' && (unsaid || incompleteReport(ev.resultText))
         if (ev.status === 'done' && !waiting && !incomplete) {
           this.learning.outcome(session.state.model, true, task)
           // Finishing is not evidence of good work: a test or build its own work ran (from the trace) is.
@@ -5563,7 +5564,7 @@ ${task.brief}`.slice(0, 3000)
           this.commitTask(task)
         } else if (ev.status === 'done') {
           task.holding = false
-          this.setTask(task, incomplete ? 'failed' : 'done', ev.resultText.trim() || 'No report returned. Inspect any changes before retrying. Dependent work was stopped.')
+          this.setTask(task, incomplete ? 'failed' : 'done', ev.resultText.trim() ? ev.resultText.trim() + (unsaid ? '\n\n(From Ensemble: this task was past its limit and its report does not begin with "Outcome: done", so it is not counted as finished. Check what is left before handing it out again.)' : '') : 'No report returned. Inspect any changes before retrying. Dependent work was stopped.')
           this.reportBack(task)
         } else if (ev.status === 'interrupted' && this.haltedTasks.has(`${chat.id}:${task.id}`)) {
           // The app stopped it (a loop, or past its limits): the assigner gets what was seen of it, why, and how to go on.
@@ -8312,7 +8313,7 @@ ${task.brief}`.slice(0, 3000)
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
     this.spare.drop()
-    for (const s of this.sessions.values()) { s.abandonPreparation(); s.closeForApp() }
+    for (const s of this.sessions.values()) s.closeForApp()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.operator.dispose()

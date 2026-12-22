@@ -94,7 +94,7 @@ Use **Direct** in the message menu or type `/direct` before a request for full-d
 
 ### Ask for a short answer
 
-Choose **Quick** for a single message. For simple questions in Auto, opt into **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
+Choose **Quick** for a single message. Simple questions in Auto get a quick reply by themselves. The reply says so, and **Think longer** asks the same again the full way. Work, and questions about health, law, money or safety, keep full effort. You can turn this off in **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
 
 ### Ask for one specific result
 
