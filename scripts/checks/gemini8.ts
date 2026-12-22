@@ -150,6 +150,12 @@ const checkGemini: Checks = async c => {
     const q = {chatId:ch.id,to:ac.id}
     const row = (text:string,session=s) => session.items.find(i=>i.kind==='user'&&i.text===text) as Extract<typeof s.items[number],{kind:'user'}>
     const restore = () => new AgentSession(h,ch,ac)
+    /** What a restart finds once the app's own save of this state has landed (it is written in the background). No save is forced here. */
+    const restoredOnce = async (text:string,delivery:string) => {
+      let back = restore()
+      for (const end = Date.now()+15_000; row(text,back)?.delivery!==delivery && Date.now()<end; back = restore()) await new Promise(r=>setTimeout(r,20))
+      return back
+    }
     const until = (n:number)=>c.until('Gemini request '+n,()=>transport.seen.length===n)
     const live = (text:string)=>h.steer({...q,text,liveGemini:true})
     h.send({...q,text:'First request'})
@@ -163,10 +169,10 @@ const checkGemini: Checks = async c => {
     c.same('The same queued row cannot send twice',await h.sendNow(ch.id,ac.id,queued.id),'gone')
     c.same('Explicit live words join the reply',live('New detail'),'steered')
     await until(3)
-    c.same('An outstanding send is visibly uncertain on restart',row('New detail',restore()).delivery,'unconfirmed')
+    c.same('An outstanding send is visibly uncertain on restart',row('New detail',await restoredOnce('New detail','unconfirmed'))?.delivery,'unconfirmed')
     transport.seen[2].finish()
     await c.until('confirmed row',()=>row('New detail').delivery==='confirmed')
-    const restored = restore()
+    const restored = await restoredOnce('New detail','confirmed')
     c.same('Two simultaneous prompts survive restart separately',[row('Queued',restored).delivery,row('New detail',restored).delivery],['unconfirmed','confirmed'])
     c.check('Neither correction is in the replay list',!restored.unfinished?.inputs.some(i=>i.id===queued.id||i.id===row('New detail').id))
     transport.seen[1].reject()

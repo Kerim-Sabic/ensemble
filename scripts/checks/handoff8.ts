@@ -80,6 +80,8 @@ export default async function handoff8(c: Ctx) {
     await h.stop(x.chat.id)
     for (const status of ['queued','running','done']) {
       const trial = make()
+      let disk: Task['status'][] = []
+      let handled = false
       if (status !== 'done') fail = status
       trial.assign()
       if (status === 'done') {
@@ -87,13 +89,17 @@ export default async function handoff8(c: Ctx) {
         trial.assign('B', {after:['t1']})
         fail = status
         trial.session.emit(done)
+        // Read in the same step as the failed save: a snapshot that was already waiting on its timer may be written after
+        // it, and replaces the old record with the paused one, as it should.
+        disk = recorded(trial.chat.id).map(t => t.status)
+        handled = trial.rows().every(t => t.status === 'interrupted')
       }
       await c.pause(22)
       fail = undefined
       same('storage failure at ' + status + ' prevents dispatch past that boundary', trial.sent().length, status === 'done' ? 1 : 0)
       check('storage failure at ' + status + ' is visible', h['session'](trial.chat,trial.from).items.some(i => i.kind === 'notice' && /free space/.test(i.text)))
       check('no false success at ' + status, trial.rows().every(t => t.status === 'interrupted') && !trial.session.busy)
-      if (status === 'done') same('the old disk record remains available after the failed result', recorded(trial.chat.id).map(t => t.status), ['running','queued'])
+      if (status === 'done') same('the old disk record remains available after the failed result', [handled, disk], [true, ['running','queued']])
       await h.stop(trial.chat.id)
     }
     for (const failure of ['dead','limit']) {
