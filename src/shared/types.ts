@@ -1186,6 +1186,8 @@ export type HubEvent =
   | { type: 'capacity'; capacity: Capacity }
   /** The watches changed (made, changed, ran, removed). */
   | { type: 'watches'; watches: import('./watches').Watch[] }
+  /** Someone came back to work that finished or waits (or answered that offer: null). src/shared/away.ts. */
+  | { type: 'away'; offer: import('./away').AwayOffer | null }
   /** The inbox changed: a finding, something that needs the user, a watch that keeps failing. */
   | { type: 'inbox'; items: import('./watches').InboxItem[] }
   | { type: 'settings'; settings: Settings }
@@ -1619,6 +1621,12 @@ export interface EnsembleApi extends OperatorBridge {
   removeWatch(id: string): Promise<void>
   /** Looks now, whatever the schedule; resolves when the run is over. */
   runWatch(id: string): Promise<import('./watches').Watch>
+  /** The offer to show what happened while the person was away, when one is open. Changes arrive as `away` events. */
+  awayOffer(): Promise<import('./away').AwayOffer | null>
+  /** What happened in the last absence ('last'), or in the last 24 hours ('day', and when no absence is on record). */
+  awayDigest(scope?: 'last' | 'day'): Promise<import('./away').AwayDigest>
+  /** The person opened or dismissed that offer: it does not come back. */
+  awayAnswered(id: string): Promise<void>
   /** The inbox, newest first. Each change also arrives as an `inbox` event. */
   inbox(): Promise<import('./watches').InboxItem[]>
   markInbox(id: string, patch: { read?: boolean; done?: boolean }): Promise<import('./watches').InboxItem[]>

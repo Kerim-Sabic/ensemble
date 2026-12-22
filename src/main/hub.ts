@@ -115,6 +115,7 @@ import { recoveryPlan } from './recovery-plan'
 import { projectRequest, type ReadProject } from './project-context'
 import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
+import { Away } from './away'
 import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
@@ -500,6 +501,8 @@ export class Hub implements SessionHost {
   /** Watches each account's usage and moves work on before it runs out, or as soon as it has. */
   readonly failover: Failover
   readonly hands: Hands
+  /** When the person was last here, and what happened since (src/main/away.ts). */
+  readonly away: Away
   private vault: Vault | null = null
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
@@ -651,6 +654,21 @@ export class Hub implements SessionHost {
       who: (id) => this.accounts.get(id),
       items: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || [],
       tasks: (chatId) => this.tasks.get(chatId) || [],
+    })
+    this.away = new Away({
+      dataDir: this.dataDir,
+      chats: () => this.chatList(),
+      tasks: (chatId) => this.tasksOf(chatId),
+      lead: (chat) => this.lead(chat)?.id,
+      atWork: (chatId) => {
+        const on = [...this.sessions.values()].filter((s) => s.chat.id === chatId && s.busy)
+        return { busy: on.map((s) => s.account.id), waiting: on.filter((s) => s.state.phase === 'waiting').map((s) => s.account.id) }
+      },
+      read: (chatId, from, budget) => this.tracer.recent(chatId, from, budget),
+      writtenAt: (chatId) => this.tracer.writtenAt(chatId),
+      who: (id) => this.accounts.get(id),
+      base: (id) => this.accounts.get(id)?.spawned?.base || id,
+      offer: (offer) => this.emit({ type: 'away', offer }),
     })
     this.fullAccess = new FullAccess({
       dataDir: this.dataDir,
@@ -835,6 +853,7 @@ export class Hub implements SessionHost {
     this.guard.start()
     this.watches.start()
     this.operator.start()
+    void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
     if (!this.host.demo) this.resources.start(() => [...this.sessions.values()].some((x) => x.busy))
     if (this.host.trial && this.host.demo) await this.setUpTrial()
@@ -7941,6 +7960,7 @@ ${task.brief}`.slice(0, 3000)
   private async closeHub(): Promise<void> {
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
+    this.away.dispose()
     for (const s of this.sessions.values()) s.abandonPreparation()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }

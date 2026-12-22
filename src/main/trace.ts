@@ -532,6 +532,22 @@ export class Tracer {
 
   /** The same for the window, without holding up the main process: read with promises, after the writes queued so far. */
   private async evidenceSince(chatId: string, from: number, budget = WORK_READ_BYTES): Promise<Evidence> {
+    return this.sinceOf(chatId, await this.back(chatId, from, budget))
+  }
+
+  /** A chat's records since a moment, newest file first and never more than `budget` bytes; `partial` when older ones were left out. */
+  async recent(chatId: string, from: number, budget = WORK_READ_BYTES): Promise<{ recs: TraceRecord[]; partial: boolean }> {
+    const back = await this.back(chatId, from, budget)
+    return { recs: back.records(), partial: !back.reached && (back.cut || fs.existsSync(this.file(chatId, TRACE_KEEP_FILES))) }
+  }
+
+  /** When this chat's record was last written to, 0 when it has none. */
+  async writtenAt(chatId: string): Promise<number> {
+    await this.flush(chatId)
+    return fs.promises.stat(this.file(chatId)).then((s) => s.mtimeMs, () => 0)
+  }
+
+  private async back(chatId: string, from: number, budget: number): Promise<ReadBack> {
     await this.flush(chatId)
     const back = new ReadBack(from, budget)
     for (let n = 0; n <= TRACE_KEEP_FILES && !back.done; n++) {
@@ -548,7 +564,7 @@ export class Tracer {
         await fh?.close().catch(() => undefined)
       }
     }
-    return this.sinceOf(chatId, back)
+    return back
   }
 
   /** Evidence from a read back: partial when it does not reach `from` and older records exist (trimmed, or past the budget). */

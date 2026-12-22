@@ -2,6 +2,7 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
+import away85 from './away85'
 import resources from './resources'
 import routing from './routing'
 import trace from './trace'
@@ -241,4 +242,5 @@ export const CHECKS: [string, Checks][] = [
   ['Native video readiness: clips above the published size, unreadable sizes and long batches, said before a review starts', ready180],
   ['Local review estimate for picture and sound before a full pass', estimate],
   ['Native review handoff under stress: 16 clips picked up across replies, orders, renamed twins, replaced files, older receipts, accounts, offline and a restart', stress189],
+  ['away85: while you were away, and a message moved to another chat', away85],
 ]
