@@ -6,8 +6,10 @@ import fs from 'node:fs'
 import { mock } from 'node:test'
 import os from 'node:os'
 import path from 'node:path'
-import type { Account, Chat, Task } from '../../src/shared/types'
-import { createWorktree, diffOf, mergeWorktree, removeWorktree, repoOf, reviewWorktree, slug } from '../../src/main/worktrees'
+import type { Account, Chat, Task, TaskWorktree } from '../../src/shared/types'
+import { WorkCopies } from '../../src/main/copies'
+import { dropMerged } from '../../src/main/worktree-clean'
+import { createWorktree, diffOf, mergeWorktree, repoOf, reviewWorktree, slug } from '../../src/main/worktrees'
 import type { Checks } from './ctx'
 import { gitRoot } from '../replay/extract'
 
@@ -43,6 +45,18 @@ const checks: Checks = async (c) => {
     }
     return result
   })
+  const copies = new WorkCopies({
+    dataDir: path.join(root, 'copies-data'), demo: true, folders: () => [], known: () => ({ tasks: [], uses: [] }), days: () => null, busy: () => false,
+    changed: () => undefined, toast: () => undefined, onRemoved: () => undefined, onBack: () => undefined,
+  })
+  /** As the person's Discard does it: shown what goes, then confirmed. */
+  const discard = async (wt: TaskWorktree) => copies.discard(wt, (await copies.loss(wt)).stamp)
+  /** As a finished merge does it. */
+  const settle = async (wt: TaskWorktree) => {
+    const r = await copies.settle(wt)
+    if (r.ok) await dropMerged(wt)
+    return r
+  }
   try {
     // ───── the git side ─────
     same('a slug is short, lowercase and plain', slug('Fix the Čekout bug: totals & VAT!'), 'fix-the-cekout-bug-totals-vat')
@@ -64,7 +78,7 @@ const checks: Checks = async (c) => {
     check('the project folder itself is untouched', sh(shop, 'status', '--porcelain') === '' && sh(shop, 'branch', '--show-current') === 'main')
     const again = await createWorktree({ cwd: shop, taskId: 't1', title: 'Raise the price' })
     check('a second worktree for the same task id gets a free name and branch', again.path !== wt.path && again.branch !== wt.branch, `${again.path} ${again.branch}`)
-    await removeWorktree(again)
+    await discard(again)
 
     // Work in the worktree: one commit, one file left uncommitted.
     fs.writeFileSync(path.join(wt.path, 'app.js'), 'export const price = 12\n')
@@ -86,7 +100,7 @@ const checks: Checks = async (c) => {
     check('merging into main, which the project folder has checked out, works there', merged.ok && merged.how === 'checkout', JSON.stringify(merged))
     check('the project folder now has the work, uncommitted leftovers included', fs.readFileSync(path.join(shop, 'app.js'), 'utf8').includes('12') && fs.existsSync(path.join(shop, 'NOTES.md')))
     check('as a merge commit', sh(shop, 'log', '-1', '--format=%s %P').startsWith('Merge task t1 ') && sh(shop, 'log', '-1', '--format=%P').split(' ').length === 2)
-    await removeWorktree(wt, { merged: true })
+    await settle(wt)
     check('afterwards the worktree folder and its branch are gone', !fs.existsSync(wt.path) && !sh(shop, 'branch', '--list', wt.branch))
 
     // ───── a conflict: nothing changes ─────
@@ -106,7 +120,7 @@ const checks: Checks = async (c) => {
     check('and changes nothing: main, the project folder and the worktree are as they were', sh(shop, 'rev-parse', 'HEAD') === head && sh(shop, 'status', '--porcelain') === '' && fs.existsSync(wt2.path))
 
     // ───── discard ─────
-    const gone = await removeWorktree(wt2)
+    const gone = await discard(wt2)
     check('discarding removes the worktree and deletes its branch, work and all', gone.ok && !fs.existsSync(wt2.path) && !sh(shop, 'branch', '--list', wt2.branch))
 
     // A teammate linked a folder outside into its worktree (node_modules to the project's copy, say):
@@ -117,7 +131,7 @@ const checks: Checks = async (c) => {
     const linked = await createWorktree({ cwd: shop, taskId: 't9', title: 'Linked dependencies' })
     fs.mkdirSync(path.join(linked.path, 'node_modules', 'electron'), { recursive: true })
     fs.symlinkSync(precious, path.join(linked.path, 'node_modules', 'electron', 'dist'), 'junction')
-    const unlinked = await removeWorktree(linked)
+    const unlinked = await discard(linked)
     check('removing a worktree with a junction in it leaves the junction target untouched', unlinked.ok && !fs.existsSync(linked.path) && fs.readFileSync(path.join(precious, 'electron.exe'), 'utf8') === 'not to be lost')
 
     // ───── a base branch that is not checked out anywhere ─────
@@ -129,7 +143,7 @@ const checks: Checks = async (c) => {
     const viaRef = await mergeWorktree(wt3, 'Merge task t3')
     check('with main checked out nowhere, the merge moves the branch in git alone', viaRef.ok && viaRef.how === 'ref' && sh(shop, 'show', 'main:app.test.js').includes('price'), JSON.stringify(viaRef))
     check('and the project folder, on another branch, is left alone', sh(shop, 'branch', '--show-current') === 'dev' && !fs.existsSync(path.join(shop, 'app.test.js')))
-    await removeWorktree(wt3, { merged: true })
+    await settle(wt3)
     sh(shop, 'switch', '-q', 'main')
 
     // Detached HEAD: no branch to come back to.
@@ -223,13 +237,18 @@ const checks: Checks = async (c) => {
     const w5 = task('t5').worktree!
     // The demo writes and commits its "work" just after the task ends; discarding in the middle of that commit would find the folder busy.
     await c.until('the demo work to be committed in the worktree', () => sh(proj, 'rev-list', '--count', `main..${w5.branch}`) !== '0' && sh(w5.path, 'status', '--porcelain') === '', 30_000)
-    const d = await hub.worktreeDiscard(chat.id, 't5')
+    const confirm = async () => hub.worktreeDiscard(chat.id, 't5', (await hub.worktreeLoss(chat.id, 't5'))?.stamp)
+    let d = await confirm()
+    // The scripted team makes the very same commit on another task's branch, in the same second. What only this branch
+    // holds then changes under the question, which is shown again, as in the window.
+    if (!d.ok && d.loss && !d.loss.blocked) d = await confirm()
     check('discarding from the review removes the folder and branch', d.ok && !fs.existsSync(w5.path) && !sh(proj, 'branch', '--list', w5.branch) && task('t5').worktree!.state === 'discarded', JSON.stringify(d))
     const sum = await hub.worktreeSummary()
-    check('Settings can count what waits and what is stale', typeof sum.waiting === 'number' && typeof sum.stale === 'number')
+    check('Settings can count what waits', typeof sum.waiting === 'number')
     await c.until('the chat to be quiet', () => c.idle(chat), 60_000)
   } finally {
     drive.mock.restore()
+    await copies.dispose()
     try {
       fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 })
     } catch {
