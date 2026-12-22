@@ -538,7 +538,8 @@ ${member ? hub.briefingFor(chat.id, member.id) : ''}
       check('ultra: the Astra version goes to the ChatGPT teammate, the other to a Claude teammate on its strongest model there', hub.accounts.get(astra?.to || '')?.provider === 'chatgpt' && fromLead.some((t) => t.title.startsWith('Build:') && /fable|opus/i.test(t.model || '') && hub.accounts.get(t.to)?.provider === 'claude'), fromLead.map((t) => `${t.title}:${t.model}@${hub.accounts.get(t.to)?.name}`).join(', '))
     }
     const swept = await hub.sweepIdle(chat, 0)
-    check('ultra: agents left idle after the run are sent home', swept.length > 0 && (chat.agents || []).every((a) => a.spawned?.gone), swept.join(', '))
+    // On a slow computer the app's own round has already sent some, or all, of them home.
+    check('ultra: agents left idle after the run are sent home', !!chat.agents?.length && chat.agents.every((a) => a.spawned?.gone), `${swept.join(', ')} | still here: ${(chat.agents || []).filter((a) => !a.spawned?.gone).map((a) => a.name).join(', ')}`)
     check('and the lead is told who went', rows(chat).some((i) => i.kind === 'notice' && /home after a few minutes idle/.test(i.text)))
     const builds = staged.filter((t) => t.title.startsWith('Build'))
     check('what a task waits for is said in names, never task ids', builds.length > 0 && builds.every((t) => /^4 scouts( and Image maker)?$/.test(t.afterFor || '')) && staged.every((t) => !/\bt\d+\b/.test(`${t.afterFor || ''} ${t.waitingFor || ''}`)), builds.map((t) => t.afterFor).join(' | '))
