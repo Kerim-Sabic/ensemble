@@ -746,11 +746,13 @@ export class AccountManager {
     if (this.host.demo) said = { state: 'answered', text: DEMO_GEMINI_USAGE }
     else {
       const exe = this.google.find(this.host.dataDir)
+      if (!exe) this.dropUsage(accountId)
       if (!exe || !this.google.usage) return { state: exe ? 'not-offered' : 'signed-out', at: Date.now() }
       said = await this.google.usage(exe, geminiCheckDir(this.host.dataDir), AbortSignal.timeout(30_000))
     }
     if (said.state !== 'answered') {
-      if (said.state === 'not-offered') this.setGoogleUsage(accountId, {})
+      // Signed out elsewhere, too: an old figure must not stand in the sidebar as if it were today's.
+      if (said.state === 'not-offered' || said.state === 'signed-out') this.setGoogleUsage(accountId, {})
       return { state: said.state, at: Date.now() }
     }
     const read = readGeminiUsage(said.text)

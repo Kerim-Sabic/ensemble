@@ -74,6 +74,11 @@ const checks: Checks = async (c) => {
   c.same('Nonsense gives nothing', [short(''), short('%%% week 5h'), readGeminiUsage('Gemini weekly 400% left', now)], [[null, null], [null, null], {}])
 
   c.same('The end of a longer number, a range or a minus is not a share', ['1000% left', '1,000% left', '1 000% left', '-5% left', '5-71% left', '400% used'].map((x) => short(`Gemini\nWeekly limit ${x}`)), Array(6).fill([null, null]))
+  const ranges = ['35 - 65% remaining', '35 – 65% remaining', '35-65% remaining', '35 to 65% remaining', '35% to 65% remaining', '65% - 70 remaining', '65%-70% remaining', '- 15% remaining', '− 15% remaining', '– 15% remaining', '+ 15% remaining', '± 15% remaining', '~ 65% remaining', '> 65% remaining', 'up to 65% remaining', 'less than 5% remaining', 'about 65% remaining', '35 65% remaining', '35 | 65% remaining', '**-** 15% remaining']
+  c.same('Ranges, signs and "about", with spaces or without, stay Google’s words', ranges.flatMap((x) => [`Weekly limit: ${x}`, `Weekly limit ${x}`]).filter((x) => short(`Gemini\n${x}`).some(Boolean)), [])
+  c.same('A line with a dash before the figure is not guessed either', short('Gemini\nWeekly limit - 65% remaining'), [null, null])
+  c.same('One line about both limits is not given to one of them', short('Gemini\nWeekly limit 65% remaining, five-hour limit not used'), [null, null])
+  c.same('The plain ways to write it are read', ['Weekly limit: 65% remaining', 'Weekly limit (65% left)', 'Weekly = 65% left', 'Remaining this week: 65%', 'Weekly limit [██████░░░░] 65% remaining', 'Weekly 65% remaining - resets in 2 days', '65% of weekly limit remaining', '> Weekly limit: 65% remaining'].map((x) => short(`Gemini\n${x}`)[1]?.[0]), Array(8).fill(0.35))
   c.same('Two shares in one line: which is which is not guessed', ['35% used, 65% remaining', '65% remaining (35% used)', '71% left, five-hour 88% left'].map((x) => short(`Gemini\nWeekly limit ${x}`)), Array(3).fill([null, null]))
   c.same('Nothing left, and all of it left, are read', short('Gemini\nWeekly 0% left, resets in 2 days\n5h limit 100% left'), [[0, null], [1, 48]])
 
@@ -98,9 +103,10 @@ const checks: Checks = async (c) => {
   let asked = 0
   let text = LIST
   let broken = false
+  let away = false
   const m = new AccountManager({ demo: false, dataDir, claudePath: () => null, emit: (e: HubEvent) => events.push(e) } as unknown as ConstructorParameters<typeof AccountManager>[0], {
     find: () => 'stand-in', probe: async () => [{ value: 'gemini-pro-example', label: 'Gemini Pro', isDefault: true }], account: async () => true,
-    download: async () => 'stand-in', usage: async () => { asked++; if (broken) throw new Error('no answer'); return { state: 'answered' as const, text } },
+    download: async () => 'stand-in', usage: async () => { asked++; if (broken) throw new Error('no answer'); if (away) return { state: 'signed-out' as const }; return { state: 'answered' as const, text } },
   })
   try {
     const a = m.accounts.find((x) => x.provider === 'gemini') || m.add({ name: 'Gemini', provider: 'gemini' })
@@ -138,6 +144,11 @@ const checks: Checks = async (c) => {
     ], [['read', null, 0.2, null, null], ['words', null, null, null, null], ['read', 0.5, null, 0.5, null]])
     const before = m.usage.get(a.id)?.updatedAt
     c.same('No answer leaves the last one, with its own time', [await next(null), m.usage.get(a.id)?.updatedAt === before], [['failed', null, null, 0.5, null], true])
+    // Signed out in Google's own program, while the account still counts as ready here.
+    away = true
+    c.same('A signed-out answer leaves no old figure anywhere', [await next(LIST), events.filter((e) => e.type === 'account-usage').at(-1)], [['signed-out', null, null, null, null], { type: 'account-usage', usage: { accountId: a.id, updatedAt: (events.filter((e) => e.type === 'account-usage').at(-1) as { usage: { updatedAt: number } }).usage.updatedAt } }])
+    away = false
+    await next('Gemini models\n  Five-hour limit   50% remaining   Resets in 4h')
     const disk = JSON.parse(fs.readFileSync(path.join(dataDir, 'usage.json'), 'utf8')) as { accountId: string; weekly?: unknown }[]
     c.same('On disk too', disk.filter((u) => u.accountId === a.id).map((u) => u.weekly ?? null), [null])
   } finally {

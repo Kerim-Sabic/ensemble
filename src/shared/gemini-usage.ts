@@ -17,7 +17,7 @@ const HOUR = 3_600_000
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
 /** Plain text of one line: no colours, no table lines, no bold. */
-const plain = (line: string): string => line.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/[|│┃*`_#>]+/g, ' ').replace(/[█▓▒░▏▎▍▌▋▊▉■□─-╿]+/g, ' ').replace(/\s+/g, ' ').trim()
+const plain = (line: string): string => line.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/^\s*>+/, ' ').replace(/[|│┃*`_#]+/g, ' ').replace(/[█▓▒░▏▎▍▌▋▊▉■□─-╿]+/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** When a limit refills, from "in 3h 12m", "Dec 28, 3:15 PM", "15:30" or an ISO time. Null when it does not say. */
 export function resetTime(text: string, now: number): number | null {
@@ -50,8 +50,15 @@ export function resetTime(text: string, now: number): number | null {
   return today > now ? today : time(new Date(now + 24 * HOUR))
 }
 
-/** A share of 100, whole: not the end of a longer number ("1000%", "1,000%"), of a range or of something below zero. */
-const SHARE = /(?<![\d.,\-–−])(100|\d{1,2})(?:[.,](\d{1,2}))?\s*%/
+/** A share of 100, whole: not the end of a longer number ("1000%", "1,000%"). */
+const SHARE = /(?<![\d.,])(100|\d{1,2})(?:[.,](\d{1,2}))?\s*%/
+/**
+ * What may stand right before the share: a word that names the limit or the direction, a colon, "=" or a bracket. Whatever
+ * else is there (a range, a sign, "to", "about", another number) makes it something other than one plain figure.
+ */
+const BEFORE = /(?:^|[:=()[\]]|\b(?:limit|quota|allowance|usage|window|left|remaining|available|used|consumed|week|weekly|days?|hrs?|hours?|\d+h))\s*$/i
+/** A figure that goes on after the share: "65% - 70", "65% to 70". */
+const GOES_ON = /^\s*(?:[-–—−~±+/]|to\b|or\b|of\b)\s*[~<>≤≥]?\s*\d/i
 
 /** The Gemini limits in Google's answer. A group of other models (Claude, GPT) in the same list is not this account's. */
 export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
@@ -70,9 +77,11 @@ export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
     if (!pct || group !== 'gemini') continue
     const cut = line.search(/\b(?:resets?|refresh(?:es)?|refills?|renews?)\b/i)
     const what = cut > pct.index ? line.slice(0, cut) : line
-    const kind = /\bweek(?:ly)?\b|\b7[- ]?days?\b/i.test(what) ? 'weekly' : /\b(?:5|five)[- ]?(?:h|hrs?|hours?)\b/i.test(what) ? 'session' : null
+    const weekly = /\bweek(?:ly)?\b|\b7[- ]?days?\b/i.test(what)
+    const short = /\b(?:5|five)[- ]?(?:h|hrs?|hours?)\b/i.test(what)
+    const kind = weekly === short ? null : weekly ? 'weekly' : 'session'
     // "35% used, 65% remaining", or two limits in one line: which number is which is not for us to say.
-    if (SHARE.test(what.slice(pct.index + pct[0].length))) continue
+    if (what.split('%').length !== 2 || !BEFORE.test(what.slice(0, pct.index)) || GOES_ON.test(line.slice(pct.index + pct[0].length))) continue
     const way = left.test(what) && used.test(what) ? null : left.test(what) ? 'left' : used.test(what) ? 'used' : overall
     const value = Number(`${pct[1]}.${pct[2] || 0}`) / 100
     if (!kind || !way || !(value >= 0 && value <= 1) || out[kind]) continue
