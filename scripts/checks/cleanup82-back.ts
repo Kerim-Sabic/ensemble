@@ -271,6 +271,38 @@ export default async function (c: Ctx): Promise<void> {
         await two.dispose()
       }
       check('most of them were really ended', real >= 4, `${real} of 6`)
+
+      // Git outlives the app that started it: it may still be writing when the next start clears what it left. Here it is
+      // played by a program that goes on writing for a second and a half, so it happens every time.
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      const was = picture(a.at, listed(a.at), [])
+      const one = app('kill-late', p, () => [note(a)])
+      await one.clean('button')
+      const id = one.view().history[0].id
+      await one.dispose()
+      const order = put(root, 'orders/kill-late.json', JSON.stringify({ dataDir: path.join(root, 'kill-late'), project: p, tasks: [note(a)], act: 'back', id, step: 'written' }))
+      const said = await new Promise<string>((done) => {
+        let out = ''
+        const k = spawn(process.execPath, [bundle, order], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+        k.stdout.on('data', (d) => (out += d))
+        k.on('close', () => done(out.trim()))
+      })
+      const aside = path.join(a.at, WRITING)
+      const left = fs.existsSync(aside)
+      const late = spawn(process.execPath, ['-e', `const fs = require('fs'), path = require('path'), d = path.join(process.argv[1], 'many'), end = Date.now() + 1500
+        let n = 0
+        const go = () => { for (let k = 0; k < 5; k++) try { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'late' + n++), 'git') } catch {} ; if (!(n % 100)) console.log(n); if (Date.now() < end) setTimeout(go, 2) }
+        console.log('on'); go()`, aside], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+      const over = new Promise<void>((done) => late.on('close', () => done()))
+      await new Promise<void>((done) => late.stdout.once('data', () => done()))
+      const two = app('kill-late', p, () => [note(a)])
+      await two.recover()
+      const trouble = two.view().trouble
+      const by = two.view().history[0].backAt ? 'the start' : (await two.back(id)).ok ? 'a press' : 'nothing'
+      await over
+      same('git still at work after the app ended is waited for: the next start makes the copy whole, and says nothing went wrong', [said, left, trouble, by, differences(was, picture(a.at, listed(a.at), [])).slice(0, 3), sh(a.at, 'status', '--porcelain'), fs.existsSync(aside), two['saved'].journals.length], ['killed', true, undefined, by, [], '', false, 0])
+      await two.dispose()
     }
 
     // ───── the project's folder gets another name during the 30 days ─────

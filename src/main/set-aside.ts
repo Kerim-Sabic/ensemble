@@ -663,6 +663,31 @@ async function listing(at: string, admin: string, repo: string, key: string, abo
   return true
 }
 
+/** How long a git that outlived the app gets to finish what it was writing. */
+const OUTLIVED = 10_000
+
+/**
+ * Takes away what git had written when bringing back was cut off. That git may outlive the app and still be writing
+ * (Windows cannot say who has a folder open): it is over when the folder is gone and stays gone. Only `aside` is
+ * touched, and nothing in it is anything but what git wrote.
+ */
+async function clearWritten(aside: string): Promise<void> {
+  const end = Date.now() + OUTLIVED
+  while (await there(aside)) {
+    if (await heldOpen(aside)) {
+      if (Date.now() > end) throw new Error('git is still at work in it. Try again when it has finished.')
+    } else {
+      try {
+        await deleteTree(aside)
+      } catch (e) {
+        // Something came while it was being emptied, or went by itself.
+        if (Date.now() > end || !['ENOTEMPTY', 'ENOENT'].includes((e as NodeJS.ErrnoException).code || '')) throw e
+      }
+    }
+    await new Promise((r) => setTimeout(r, 250))
+  }
+}
+
 /** Writes the files git has into a folder that has the others. A file that is there is never written over. `begun`: the list was made just now. */
 async function fill(at: string, repo: string, key: string, about: About | null, begun = false, between?: MoveHooks['between']): Promise<void> {
   const admin = await pointer(at)
@@ -679,10 +704,7 @@ async function fill(at: string, repo: string, key: string, about: About | null, 
   }
   const aside = path.join(at, WRITING)
   // From a time before that was cut off.
-  if (await there(aside)) {
-    if (await heldOpen(aside)) throw new Error('git is still at work in it. Try again when it has finished.')
-    await deleteTree(aside)
-  }
+  await clearWritten(aside)
   if (need.length) {
     await feed(at, ['checkout-index', '-z', '--stdin', `--prefix=${WRITING}/`], need.join('\0') + '\0', env)
     await between?.('written', at)
