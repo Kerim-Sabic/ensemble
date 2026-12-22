@@ -23,6 +23,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
   // Why the app chose the model it is running, when nobody picked one by hand.
   const why = useStore((s) => (s.chatId && !account.model ? s.agents[agentKey(s.chatId, account.id)]?.modelWhy : undefined))
   const smart = useStore((s) => s.settings.smartModels)
+  const replying = useStore((s) => !!s.chatId && !['idle', 'error', undefined].includes(s.agents[agentKey(s.chatId, account.id)]?.phase))
   const run = useStore((s) => s.run)
   const forAll = useEffortForAll(account)
   // An agent started inside a chat has no settings of its own: it shows what it runs, and why.
@@ -128,6 +129,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
           <EffortStrip efforts={plain} value={missing || account.effort || ''} onPick={(effort) => set({ effort })} />
           <div className="px-2.5 pt-1.5 pb-1 text-[11.5px] leading-snug text-ink-3" role="status">
             <Hint>{automatic ? `Max mode runs it at ${effortLabel(automatic)} until you choose` : effortSays(account.effort, missing, modelName)}</Hint>
+            {replying && <span className="block">A change starts with the next reply. The one under way keeps its effort.</span>}
           </div>
           {forAll && (
             <DropdownMenu.Item
