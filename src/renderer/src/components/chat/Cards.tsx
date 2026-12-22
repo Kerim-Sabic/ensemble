@@ -19,6 +19,7 @@ import { nativeClip } from '@shared/astra'
 import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
 import { Markdown } from '../Markdown'
+import { useMessage } from '../iui/kit'
 import { began, Done, rendered } from '@/lib/perf'
 import { lapseLine } from '../watches/words'
 import { friendlyError } from '@/lib/friendlyError'
@@ -44,13 +45,13 @@ export function useElapsed(since?: number): number {
   return since ? Date.now() - since : 0
 }
 
-function Clamp({ text, lines = 5, compact, replyTo }: { text: string; lines?: number; compact?: boolean; replyTo?: string }) {
+function Clamp({ text, lines = 5, compact, replyTo, msg }: { text: string; lines?: number; compact?: boolean; replyTo?: string; msg?: string }) {
   const [open, setOpen] = useState(false)
   const long = text.length > lines * 90 || text.split('\n').length > lines
   return (
     <div>
       <div className={cn(!open && long && 'relative overflow-hidden')} style={!open && long ? { maxHeight: `${lines * 1.6}em` } : undefined}>
-        <Markdown text={text} compact={compact} replyTo={replyTo} />
+        <Markdown text={text} compact={compact} replyTo={replyTo} msg={msg} />
         {!open && long && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--clamp-bg,var(--surface))] to-transparent" />}
       </div>
       {long && (
@@ -266,6 +267,8 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
   // A returned report is available in full on demand. Keep questions, failures
   // and other messages visible, since those can require an immediate decision.
   const [expanded, setExpanded] = useState(false)
+  // A report is one asking wherever it is shown; anything else is a message of its own.
+  const msg = useMessage(item.tag === 'result' ? item : { ...item, taskId: undefined }, item.tag === 'result' ? item.from : undefined)
   if (item.tag === 'result' && item.status === 'done' && item.title) {
     return (
       <div className="my-1 text-[12.5px]" style={accentVars(from?.accent)}>
@@ -283,7 +286,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             <span className="truncate">{name}</span>
           </button>
         </div>
-        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} /></div>}
+        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={msg} /></div>}
       </div>
     )
   }
@@ -322,7 +325,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             </Tip>
           )}
         </div>
-        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} />
+        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} msg={msg} />
       </div>
     </div>
   )
@@ -600,7 +603,7 @@ export const AskCard = memo(function AskCard({ item, onOpen }: { item: Of<'ask'>
           className={cn('mt-1.5 ml-[23px] rounded-[12px] px-3.5 py-2.5', item.status === 'answered' ? 'bg-[var(--a-soft)] shadow-[inset_0_0_0_1px_var(--a-line)]' : 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]')}
           style={{ ['--clamp-bg' as string]: item.status === 'answered' ? 'color-mix(in oklab, var(--a2) 9%, var(--surface))' : 'var(--surface-2)' }}
         >
-          {item.status === 'answered' ? <Clamp text={item.answer} lines={6} compact replyTo={item.to} /> : <span className="text-[12.5px] text-ink-3">{item.answer}</span>}
+          {item.status === 'answered' ? <Clamp text={item.answer} lines={6} compact replyTo={item.to} msg={item.id} /> : <span className="text-[12.5px] text-ink-3">{item.answer}</span>}
         </div>
       )}
     </div>

@@ -781,7 +781,8 @@ export const useStore = create<State>((set, get) => {
               tasks: { ...st.tasks, [chat.id]: [] },
             }
           })
-        } else if (to && s.focus[chatId] !== to) {
+          // An answer given in a teammate's card leaves the person where they are.
+        } else if (to && !opts?.fromControl && s.focus[chatId] !== to) {
           set((st) => ({ focus: { ...st.focus, [chatId as string]: to } }))
         }
         const req: SendRequest = { chatId, to: target, text, attachments }

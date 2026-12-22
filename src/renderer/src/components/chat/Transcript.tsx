@@ -9,6 +9,7 @@ import { mediaPathsIn } from '@shared/tools'
 import { MediaStrip } from '../Media'
 import { Orb } from '../Orb'
 import { Markdown } from '../Markdown'
+import { useMessage } from '../iui/kit'
 import { ActivityGroup } from './ToolRows'
 import { ScreenCard } from '../screen/ScreenCard'
 import { CopyButton } from './MessageActions'
@@ -27,11 +28,12 @@ const AssistantText = memo(function AssistantText({ item, compact, shown, replyT
   rendered('AssistantText')
   // While it is being written the words arrive here directly, without the rest of the chat hearing of it.
   const text = useStreamed(item.id, item.text, item.streaming)
+  const msg = useMessage(item, replyTo)
   // Files it mentions are shown with it, once it has finished writing, unless they are already on show.
   const media = useMemo(() => (item.streaming ? [] : mediaPathsIn(item.text).filter((p) => !shown.has(p.toLowerCase()))), [item.streaming, item.text, shown])
   return (
     <div className="group/a relative py-1">
-      <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} />
+      <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} msg={msg} />
       <MediaStrip paths={media} />
       {/* At the end of the reply, in the margin, on hover: nothing moves. */}
       {!item.streaming && item.text.trim() && (

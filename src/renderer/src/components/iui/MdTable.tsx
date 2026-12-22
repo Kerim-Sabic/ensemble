@@ -4,10 +4,10 @@
 // Markdown until touched, so it works for any model, whether or not it writes Live answer blocks.
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BarChart3, Check, Table2 } from 'lucide-react'
-import { num, type ChartBlock, type Format } from '@shared/iui'
+import { mixedWords, openWords, readNumbers, type ChartBlock, type Format } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { ChartPlot } from './Chart'
-import { hash, useKept } from './kit'
+import { hash, useKeepKey, useKept } from './kit'
 
 type El = ReactElement<{ children?: ReactNode; style?: CSSProperties; className?: string }>
 
@@ -26,17 +26,22 @@ const EMPTY = /^(|-|–|—|n\/a|na|none|null|\?)$/i
 const YEAR = /^(19|20)\d{2}$/
 const TIME = /^((jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s+'?\d{2,4})?|q[1-4](\s+'?\d{2,4})?|(19|20)\d{2}([-/]\d{1,2}([-/]\d{1,2})?)?|w(eek)?\s?\d{1,2}|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|h[12](\s+\d{2,4})?|\d{1,2}:\d{2})$/i
 
-type Col = { label: string; numeric: boolean; format: Format; unit?: string; top: number }
+/** `n`: each cell as a number. `unsure`: why the column has no order and no drawing: its cells can be read two ways. */
+type Col = { label: string; numeric: boolean; format: Format; unit?: string; top: number; n: (number | null)[]; unsure?: string }
 
 /** What a column holds, from its cells alone. */
 function columnOf(label: string, cells: string[], first: boolean): Col {
   const vals = cells.map((c) => c.trim()).filter((c) => !EMPTY.test(c))
-  const nums = vals.map(num)
+  const read = readNumbers(cells.map((c) => (EMPTY.test(c.trim()) ? null : c.trim())))
+  const nums = read.n.filter((n) => n != null)
+  const open = read.as.filter((v, i): v is string => !!v && read.unsure[i])
+  const unsure = open.length > 0 && open.length + nums.length === vals.length ? `Cannot be sorted: ${openWords(open)}` : undefined
+  // Euros beside dollars have no order and no common scale.
+  if (read.mixed && cells.filter((c) => readNumbers([c.trim()]).n[0] != null).length * 2 >= vals.length) return { label, numeric: false, format: 'text', top: 0, n: read.n, unsure: `Cannot be sorted: the values are ${mixedWords(read.mixed)}` }
   // A first column of years is the row labels, not figures.
-  const numeric = vals.length > 0 && nums.every((n) => n != null) && !(first && vals.every((v) => YEAR.test(v)))
-  const cur = vals.map((v) => /[$€£¥₹]/.exec(v)?.[0]).find(Boolean)
-  const format: Format = !numeric ? 'text' : cur ? 'money' : vals.every((v) => /%\s*$/.test(v)) ? 'percent' : 'number'
-  return { label, numeric, format, unit: cur, top: numeric ? Math.max(...nums.map((n) => Math.abs(n as number))) : 0 }
+  const numeric = vals.length > 0 && nums.length === vals.length && !(first && vals.every((v) => YEAR.test(v)))
+  const format: Format = !numeric ? 'text' : read.money ? 'money' : vals.every((v) => /%\s*$/.test(v)) ? 'percent' : 'number'
+  return { label, numeric, format, unit: read.money || read.unit, top: numeric ? Math.max(...nums.map((n) => Math.abs(n))) : 0, n: read.n, unsure }
 }
 
 export function MdTable({ children }: { children?: ReactNode }) {
@@ -78,9 +83,9 @@ export function MdTable({ children }: { children?: ReactNode }) {
       type: 'chart',
       kind: time ? 'line' : 'bar',
       x,
-      series: shown.map((j) => ({ name: cols[j].label || `Column ${j + 1}`, data: texts.map((r) => (EMPTY.test((r[j] ?? '').trim()) ? null : num(r[j]))) })),
+      series: shown.map((j) => ({ name: cols[j].label || `Column ${j + 1}`, data: texts.map((_, i) => cols[j].n[i]) })),
       format: c0.format === 'text' ? 'number' : c0.format,
-      unit: c0.format === 'money' ? c0.unit : undefined,
+      unit: c0.unit,
     }
   }, [chart, chartable, key, shown.join()]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -93,7 +98,7 @@ export function MdTable({ children }: { children?: ReactNode }) {
       const x = val(a)
       const y = val(b)
       if (EMPTY.test(x) || EMPTY.test(y)) return EMPTY.test(x) === EMPTY.test(y) ? 0 : EMPTY.test(x) ? 1 : -1
-      if (c.numeric) return ((num(x) as number) - (num(y) as number)) * sort.dir
+      if (c.numeric) return ((c.n[a] as number) - (c.n[b] as number)) * sort.dir
       return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) * sort.dir
     })
   }, [sort, key]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -101,7 +106,7 @@ export function MdTable({ children }: { children?: ReactNode }) {
   // Not the shape of a table we understand: leave it exactly as it was.
   if (!headCells.length) return <table>{children}</table>
 
-  const align = (j: number, style?: CSSProperties): CSSProperties | undefined => (style?.textAlign ? style : cols[j]?.numeric ? { ...style, textAlign: 'right' } : style)
+  const align = (j: number, style?: CSSProperties): CSSProperties | undefined => (style?.textAlign ? style : cols[j]?.numeric || cols[j]?.unsure ? { ...style, textAlign: 'right' } : style)
   const cycle = (j: number): void => setSort((s) => (!s || s.col !== j ? { col: j, dir: 1 } : s.dir === 1 ? { col: j, dir: -1 } : null))
 
   const toggle = chartable && (
@@ -150,8 +155,8 @@ export function MdTable({ children }: { children?: ReactNode }) {
               const Icon = on && sort!.dir === -1 ? ArrowDown : ArrowUp
               const last = j === headCells.length - 1
               return (
-                <th key={j} style={{ ...align(j, c.props.style), ...(last && chartable ? { paddingRight: 34 } : null) }} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : rows.length > 1 ? 'none' : undefined}>
-                  {rows.length > 1 ? (
+                <th key={j} style={{ ...align(j, c.props.style), ...(last && chartable ? { paddingRight: 34 } : null) }} title={cols[j]?.unsure} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : rows.length > 1 && !cols[j]?.unsure ? 'none' : undefined}>
+                  {rows.length > 1 && !cols[j]?.unsure ? (
                     <button onClick={() => cycle(j)} className={cn('group/s inline-flex items-center gap-1 font-[inherit] text-[length:inherit] hover:text-ink', on && 'text-ink', cols[j]?.numeric && 'flex-row-reverse')}>
                       {c.props.children}
                       <Icon className={cn('size-3 shrink-0', on ? 'opacity-80' : 'opacity-0 group-hover/s:opacity-40')} aria-hidden />
@@ -181,13 +186,13 @@ export function MdTable({ children }: { children?: ReactNode }) {
   )
 }
 
-/** The text a task list lives in, so a tick is remembered while the app is open. */
+/** The text a task list lives in, so a tick is remembered (keep.ts). */
 export const TaskScope = createContext('')
 
 /** A [ ] or [x] in a task list, tickable. A tick is for the reader; nothing is sent. */
 export function TaskBox({ checked, at }: { checked?: boolean; at: number }) {
   const scope = useContext(TaskScope)
-  const [on, setOn] = useKept<boolean>(`task:${scope}:${at}`, !!checked)
+  const [on, setOn] = useKept<boolean>(useKeepKey(`task${at}`, scope), !!checked)
   return (
     <button
       type="button"
@@ -197,7 +202,7 @@ export function TaskBox({ checked, at }: { checked?: boolean; at: number }) {
       onClick={() => setOn((v) => !v)}
       className={cn(
         'relative top-[2px] mr-2 inline-flex size-[15px] items-center justify-center rounded-[4px] align-baseline transition-colors',
-        on ? 'bg-ok text-white' : 'shadow-[inset_0_0_0_1.25px_var(--ink-4)] hover:shadow-[inset_0_0_0_1.25px_var(--ink-3)]',
+        on ? 'bg-ink text-inverse' : 'shadow-[inset_0_0_0_1.25px_var(--ink-4)] hover:shadow-[inset_0_0_0_1.25px_var(--ink-3)]',
       )}
     >
       {on && <Check className="size-[11px]" strokeWidth={3} />}

@@ -3,12 +3,14 @@
 // a frame sandboxed with scripts only. It can talk to us in exactly three ways (its size, a
 // message it offers, an error), each checked to come from its own frame and kept short. It can
 // never send anything by itself: an offered message waits for a click.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { AppWindow, Check, Maximize2, RotateCcw, Send, TriangleAlert, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { AppWindow, Maximize2, RotateCcw, Send, TriangleAlert, X } from 'lucide-react'
 import { APP_LIMITS } from '@shared/iui'
+import { inPlainSight, type Sight } from '@shared/iui-live'
+import { canSend, isLocked, MAX_SWAPS, NO_OFFER, offerNext, wordChanges, type Offered } from '@shared/iui-offer'
 import { api, cn } from '@/lib/util'
 import { Button, IconButton, Modal, Spinner } from '../ui'
-import { useAnswer, useDark, useNear } from './kit'
+import { SentTo, useAnswer, useDark, useNear } from './kit'
 
 const TOKENS: [string, string][] = [
   ['--bg', '--surface'],
@@ -24,8 +26,9 @@ const TOKENS: [string, string][] = [
   ['--warn', '--warn'],
   ['--bad', '--bad'],
 ]
-const SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
-const SERIES_DARK = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767']
+// The same eight as the charts (iui.css), so a mini app beside a chart speaks the same colours.
+const SERIES = ['#3b5bdb', '#e2673f', '#12a08a', '#c98a12', '#8b5cd6', '#4c8f2f', '#d45a90', '#1f8fbf']
+const SERIES_DARK = ['#6d8dff', '#e0714a', '#1fa892', '#c08a1e', '#a87be8', '#5a9c3e', '#d8689a', '#3a9fcb']
 
 /** The app's colours, as the CSS variables a mini app is promised. */
 function themeVars(dark: boolean): Record<string, string> {
@@ -42,7 +45,7 @@ function themeVars(dark: boolean): Record<string, string> {
   return out
 }
 
-function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill, onChecks }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string): void; onError(m: string): void; onNote(m: string): void; fill?: boolean; onChecks?(counts: unknown): void }) {
+function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, onNote, fill, onChecks }: { html: string; title: string; height: number; fixedHeight: boolean; onPropose(t: string, cut: boolean): void; onError(m: string): void; onNote(m: string): void; fill?: boolean; onChecks?(counts: unknown): void }) {
   const dark = useDark()
   const ref = useRef<HTMLIFrameElement>(null)
   const [url, setUrl] = useState<string | null>(null)
@@ -78,7 +81,7 @@ function Frame({ html, title, height: initial, fixedHeight, onPropose, onError, 
         if (Number.isFinite(h)) setHeight(Math.max(APP_LIMITS.minHeight, Math.min(APP_LIMITS.maxHeight, Math.round(h))))
       } else if (d.kind === 'propose' && typeof d.text === 'string') {
         const t = d.text.slice(0, APP_LIMITS.propose).trim()
-        if (t) onPropose(t)
+        if (t) onPropose(t, d.text.trim().length > APP_LIMITS.propose)
       } else if (d.kind === 'error' && typeof d.message === 'string') onError(d.message.slice(0, 200))
       else if (d.kind === 'note' && typeof d.message === 'string') onNote(d.message.slice(0, 80))
     }
@@ -169,17 +172,157 @@ function useBreakout(ref: RefObject<HTMLElement | null>): CSSProperties | undefi
   return style
 }
 
+/** How long a message stands on screen before it can be sent, so that one swapped in under the pointer is not sent by a click meant for another. */
+const LOOK_FIRST = 900
+
+/** A message's words and marks, with what is new in it on a tint of its own. */
+const Plain = ({ parts }: { parts: (Sight & { fresh?: boolean })[] }): ReactNode =>
+  parts.map((p, i) =>
+    p.mark === 'line' ? (
+      <span key={i}>
+        <span className="text-ink-4 select-none" aria-hidden>
+          ↵
+        </span>
+        {'\n'}
+      </span>
+    ) : p.mark ? (
+      <span key={i} className="mx-px rounded-[4px] bg-[color-mix(in_oklab,var(--warn)_18%,transparent)] px-1 py-px text-[11.5px] font-medium text-ink">
+        {p.mark}
+      </span>
+    ) : p.fresh ? (
+      <ins key={i} data-fresh className="rounded-[3px] bg-[color-mix(in_oklab,var(--link)_20%,transparent)] box-decoration-clone px-px font-medium text-ink no-underline">
+        <bdi>{p.text}</bdi>
+      </ins>
+    ) : (
+      <bdi key={i}>{p.text}</bdi>
+    ),
+  )
+
+/**
+ * A message the mini app wrote, all of it, with what the eye would miss made visible. A long one scrolls. Send
+ * wakes up once its end has been on screen: nobody signs what they could not have read. One the app changed while
+ * it stood here has no Send at all until the reader says they have seen what is new.
+ */
+function Offer({ offer, by, to, name, sent, locked, sendable, onRead, onSend, onDismiss }: { offer: Offered; by: string; to?: string; name?: string; sent?: boolean; locked?: boolean; sendable?: boolean; onRead(): void; onSend(): void; onDismiss(): void }) {
+  const { text, cut } = offer
+  const box = useRef<HTMLDivElement>(null)
+  const change = useMemo(() => (offer.from != null && !sent ? wordChanges(offer.from, text) : null), [offer.from, text, sent])
+  const parts = useMemo(() => (change ? change.words.flatMap((w) => inPlainSight(w.text).map((p) => ({ ...p, fresh: w.fresh }))) : inPlainSight(text)), [change, text])
+  const gone = useMemo(() => change?.gone.map((g) => (g.length > 160 ? `${g.slice(0, 160)}…` : g)), [change])
+  const odd = parts.some((p) => p.mark && p.mark !== 'line')
+  const [atEnd, setAtEnd] = useState(false)
+  const [stood, setStood] = useState(false)
+  const look = useCallback(() => {
+    const el = box.current
+    if (el && el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 8) setAtEnd(true)
+  }, [])
+  useEffect(() => {
+    look()
+    setStood(false)
+    const t = setTimeout(() => setStood(true), LOOK_FIRST)
+    return () => clearTimeout(t)
+  }, [look, sendable])
+  // What is new is brought into view, inside its own box only.
+  useLayoutEffect(() => {
+    const el = box.current
+    const first = el?.querySelector<HTMLElement>('[data-fresh]')
+    if (el && first && first.offsetTop - el.offsetTop > el.clientHeight - 24) el.scrollTop = first.offsetTop - el.offsetTop - 32
+  }, [])
+  const read = atEnd && stood
+  return (
+    <div className="animate-fade-in border-t border-line bg-surface-2 px-3 py-2.5" data-offer>
+      <div className="flex items-baseline gap-2 text-[12px] leading-snug">
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-ink-2">
+          {sent ? (
+            <>Written by the mini app “{by}”</>
+          ) : (
+            <>
+              <span className="font-semibold text-ink">Written by the mini app “{by}”, not by you.</span> It goes out as your message{name ? ` to ${name}` : ''} if you send it.
+            </>
+          )}
+        </span>
+      </div>
+      {offer.from != null && !sent && (
+        <div className="mt-1.5 text-[12.5px] leading-snug text-ink" role="alert" data-changed>
+          <span className="font-semibold">{locked ? `The mini app has changed this message ${MAX_SWAPS} times by itself, so it cannot be sent.` : 'The mini app changed this message while you had it here.'}</span>{' '}
+          <span className="text-ink-2">{locked ? 'Restart the mini app to start again.' : change?.words.some((w) => w.fresh) ? 'What is new is marked.' : gone?.length ? 'Some words were taken out.' : 'The words are the same as before.'}</span>
+          {!!gone?.length && (
+            <div className="mt-0.5 [overflow-wrap:anywhere] text-ink-2">
+              Taken out:{' '}
+              {gone.slice(0, 4).map((g, i) => (
+                <span key={i}>
+                  {i > 0 && ', '}“<Plain parts={inPlainSight(g).map((p) => (p.mark === 'line' ? { text: ' ' } : p))} />”
+                </span>
+              ))}
+              {gone.length > 4 && ` and ${gone.length - 4} more`}
+            </div>
+          )}
+        </div>
+      )}
+      {(odd || cut) && !sent && (
+        <div className="mt-1 flex items-baseline gap-1.5 text-[12px] leading-snug text-warn">
+          <TriangleAlert className="size-3 shrink-0 translate-y-[1.5px]" aria-hidden />
+          <span>
+            {odd && 'It holds something a message does not show. That is marked below. '}
+            {cut && `It was longer than ${APP_LIMITS.propose.toLocaleString('en-US')} characters. Only what stands here would be sent.`}
+          </span>
+        </div>
+      )}
+      <div
+        ref={box}
+        onScroll={look}
+        tabIndex={0}
+        role="region"
+        aria-label="The whole message"
+        className="mt-1.5 max-h-[168px] overflow-y-auto rounded-[8px] bg-surface px-2.5 py-2 text-[13px] leading-[1.5] [overflow-wrap:anywhere] whitespace-pre-wrap text-ink shadow-[inset_0_0_0_1px_var(--line)] select-text"
+      >
+        <Plain parts={parts} />
+      </div>
+      <div className="mt-2 flex min-h-7 items-center gap-1.5">
+        {sent ? (
+          <span className="text-[12.5px]">
+            <SentTo to={to} name={name} />
+          </span>
+        ) : (
+          <>
+            <span className="min-w-0 flex-1 text-[12px] text-ink-3" role="status">
+              {locked || atEnd ? '' : 'Scroll to its end to send it'}
+            </span>
+            <IconButton label="Dismiss" onClick={onDismiss} className="size-7">
+              <X className="size-3.5" />
+            </IconButton>
+            {locked ? null : sendable ? (
+              <Button size="sm" variant="primary" disabled={!read} onClick={onSend}>
+                <Send className="size-3.5" />
+                Send
+              </Button>
+            ) : (
+              <Button size="sm" variant="secondary" disabled={!read} onClick={onRead} title="Send comes back after this">
+                I have read the change
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function AppFrame({ html, title, height, fixedHeight }: { html: string; title: string; height: number; fixedHeight: boolean }) {
   const [ref, near] = useNear<HTMLDivElement>(500)
   const wide = useBreakout(ref)
   const [run, setRun] = useState(0)
   const [big, setBig] = useState(false)
-  const [offer, setOffer] = useState<string | null>(null)
-  const [sent, setSent] = useState<string | null>(null)
+  const [state, setState] = useState(NO_OFFER)
+  const { offer } = state
+  const locked = isLocked(state)
+  const [sent, setSent] = useState<Offered | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const { send, name } = useAnswer()
-  const onPropose = useCallback((t: string) => {
-    setOffer(t)
+  const { send, to, name } = useAnswer()
+  const onPropose = useCallback((text: string, cut: boolean) => {
+    // A click in the app's frame counts as a click in this window; one that went to our own buttons leaves the frame.
+    const asked = !!navigator.userActivation?.isActive && document.activeElement instanceof HTMLIFrameElement
+    setState((s) => offerNext(s, text, cut, asked))
     setSent(null)
   }, [])
   const onError = useCallback((m: string) => setError(m), [])
@@ -195,18 +338,35 @@ export function AppFrame({ html, title, height, fixedHeight }: { html: string; t
   const restart = (): void => {
     setRun((r) => r + 1)
     setError(null)
-    setOffer(null)
+    setState((s) => ({ ...NO_OFFER, n: s.n }))
   }
   const doSend = async (): Promise<void> => {
-    if (!offer) return
-    const t = offer
-    setSent(t)
-    setOffer(null)
-    if (!(await send(t))) {
+    // What is sent is what this click was on, whatever the app has said since.
+    if (!offer || !canSend(state)) return
+    const was = offer
+    setSent(was)
+    setState((s) => (s.offer?.n === was.n ? { ...s, offer: null } : s))
+    if (!(await send(was.text))) {
       setSent(null)
-      setOffer(t)
+      setState((s) => (s.offer ? s : { ...s, offer: was }))
     }
   }
+  const strip = offer ? (
+    <Offer
+      key={offer.n}
+      offer={offer}
+      by={title}
+      to={to}
+      name={name}
+      locked={locked}
+      sendable={canSend(state)}
+      onRead={() => setState((s) => (s.offer?.n === offer.n ? { ...s, offer: { ...s.offer, read: true } } : s))}
+      onSend={() => void doSend()}
+      onDismiss={() => setState((s) => ({ ...s, offer: null }))}
+    />
+  ) : sent ? (
+    <Offer key="sent" offer={sent} by={title} to={to} name={name} sent onRead={() => {}} onSend={() => {}} onDismiss={() => {}} />
+  ) : null
   return (
     <section ref={ref} aria-label={`Mini app: ${title}`} style={wide} className="iui my-3 overflow-hidden rounded-[12px] bg-surface shadow-card">
       <header className="flex h-9 items-center gap-2 border-b border-line pr-1.5 pl-3">
@@ -234,32 +394,13 @@ export function AppFrame({ html, title, height, fixedHeight }: { html: string; t
         </IconButton>
       </header>
       {near ? <Frame key={run} html={html} title={title} height={height} fixedHeight={fixedHeight} onPropose={onPropose} onError={onError} onNote={onNote} /> : <div style={{ height }} className="bg-surface" />}
-      {(offer || sent) && (
-        <div className="flex animate-fade-in items-start gap-2.5 border-t border-line bg-surface-2 px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <div className="text-[11px] font-medium text-ink-3">{sent ? `Sent${name ? ` to ${name}` : ''}` : 'The app offers a message'}</div>
-            <div className="line-clamp-3 text-[12.5px] leading-snug whitespace-pre-wrap text-ink select-text">{sent || offer}</div>
-          </div>
-          {offer ? (
-            <div className="flex shrink-0 items-center gap-1 self-center">
-              <IconButton label="Dismiss" onClick={() => setOffer(null)} className="size-7">
-                <X className="size-3.5" />
-              </IconButton>
-              <Button size="sm" variant="primary" onClick={() => void doSend()}>
-                <Send className="size-3.5" />
-                Send
-              </Button>
-            </div>
-          ) : (
-            <Check className={cn('mt-1 size-4 shrink-0 self-center text-ok')} aria-hidden />
-          )}
-        </div>
-      )}
+      {strip}
       {big && (
         <Modal open onClose={() => setBig(false)} title={title} width={Math.min(1180, Math.round(window.innerWidth * 0.92))}>
           <div className="mx-6 mt-3 mb-6 overflow-hidden rounded-[12px] shadow-card" style={{ height: Math.round(window.innerHeight * 0.72) }}>
             <Frame html={html} title={title} height={Math.round(window.innerHeight * 0.72)} fixedHeight onPropose={onPropose} onError={onError} onNote={onNote} fill />
           </div>
+          {strip && <div className="-mt-3 mx-6 mb-6 overflow-hidden rounded-[12px] shadow-card">{strip}</div>}
         </Modal>
       )}
     </section>
