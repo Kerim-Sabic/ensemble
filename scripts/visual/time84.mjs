@@ -185,9 +185,10 @@ if (mode === 'memory') {
         const seen = [], t0 = performance.now(); let shared = 0, last = 0, on = true
         const watch = () => { if (find('.ct-panel')?.innerText.includes(name)) last = performance.now(); if (on) requestAnimationFrame(watch) }; watch()
         await ensemble.roomShare(id, 'Ada', 'Harbor Audio'); shared = performance.now()
+        if (leaks(panel())) throw Error('Still named at the moment sharing was done')
         if (leaks(await ensemble.cortexTime({ chats: true }))) throw Error('The next answer still named a shared chat')
         await sl(1500); if (leaks(panel())) throw Error('The open list still names a shared chat: ' + panel())
-        if (!panel().startsWith(which) || !panel().includes('From a shared chat')) throw Error('Another day, or no word of a shared chat: ' + panel()); on = false; window.apart = { id, leaks, path: n.path }
+        if (!panel().startsWith(which) || !panel().includes('From a shared chat')) throw Error('Another day, or no word of a shared chat: ' + panel()); on = false; if (last > shared) throw Error('Named for ' + (last - shared) + ' ms after sharing was done'); window.apart = { id, leaks, path: n.path }
         return 'shared: the name was last on screen ' + Math.round(last - shared) + ' ms after sharing was done · ' + panel()`)
       shot(`return fit()`, '15-shared-dark', { size: wide })
       act(`const { id, leaks, path } = apart, n = { path }
@@ -203,11 +204,17 @@ if (mode === 'memory') {
         return 'deleted a note from ${lost.day}'`)
       shot(`${graph}; c().travel('${DAY}'); await until(() => /deleted since/.test(find('.ct-panel .cp-sub')?.innerText), 'The deleted note is not told of: ' + panel()); await sl(1500); if (count() !== was) throw Error('The total went from ' + was + ' to ' + count()); if (!/still here/.test(find('.ct-drawn').innerText)) throw Error('Not said what is drawn'); return 'before ' + was + ', now ' + panel().slice(0, 160) + ' ' + fit()`, '17-deleted-since-light')
       shot(`return fit()`, '18-deleted-since-small-dark', { size: [960, 660], theme: 'dark' })
+      // Most of the folders are away for a while, as on a drive that was pulled out.
+      act(`c().setTab('notes'); const one = await ensemble.cortexRead('Pricing/Autumn offer.md'); await ensemble.cortexSave(one.path, one.content + '\\nReady to unplug.\\n', one.hash)
+        for (let i = 0; ; i++) { const t = await ensemble.cortexTime(); if (t.away > 200) return t.away + ' notes away, ' + t.notes.length + ' here, ' + t.events.filter(e => e.kind === 'gone').length + ' told as deleted'; if (i > 200) throw Error('Nobody noticed'); await sl(100) }`, { size: wide })
+      shot(`${graph}; c().travel('${DAY}'); await until(() => /cannot be found right now/.test(find('.ct-panel')?.innerText), 'Not said that notes are away'); await sl(1500); if (count() !== was) throw Error('The total went from ' + was + ' to ' + count()); return 'away: ' + panel().slice(0, 300) + ' ' + fit()`, '19-folders-away-dark')
+      shot(`click('.ct-panel [aria-label="Back to today"]'); await sl(1500); return 'away today: ' + bar() + ' ' + fit()`, '20-folders-away-today-light', { theme: 'light' })
     }
   }
 }
 fs.writeFileSync(file, JSON.stringify(steps))
-const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', file, '-Fresh', '-Speed', '3', '-TimeoutSec', mode === 'film' ? '600' : '240']
+fs.rmSync(path.join(path.dirname(library), 'Unplugged'), { recursive: true, force: true })
+const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/shoot-own.ps1', '-Name', name, '-Script', file, '-Fresh', '-Speed', '3', '-TimeoutSec', mode === 'film' ? '600' : '270']
 if (process.argv.includes('--no-build')) {
   // A build of another mode will do when it is newer than the source: pictures of an older app would prove nothing.
   const newest = (d) => Math.max(0, ...fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => fs.statSync(path.join(e.parentPath, e.name)).mtimeMs))
@@ -264,7 +271,15 @@ const wait = setInterval(() => {
     clearInterval(ready)
     fs.rmSync(path.join(library, lost.path))
   }, 200)
-  child.on('close', () => clearInterval(ready))
+  const pulled = setInterval(() => {
+    const offer = path.join(library, 'Pricing', 'Autumn offer.md')
+    if (!fs.existsSync(offer) || !fs.readFileSync(offer, 'utf8').includes('Ready to unplug.')) return
+    clearInterval(pulled)
+    const to = path.join(path.dirname(library), 'Unplugged')
+    fs.mkdirSync(to, { recursive: true })
+    for (const f of ['Old wiki', 'Checkout', 'Customers', 'Design']) fs.renameSync(path.join(library, f), path.join(to, f))
+  }, 200)
+  child.on('close', () => (clearInterval(ready), clearInterval(pulled)))
 }, 200)
 child.on('close', () => {
   clearInterval(wait)
