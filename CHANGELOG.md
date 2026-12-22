@@ -2,6 +2,15 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.7.0 (2026-12-22)
+
+- **Pictures open over the whole window.** A new viewer with a round close button that is easy to hit, and one row of buttons that shows how far you have zoomed in. Click a picture to go closer and drag to move around. **Esc** or a click beside the picture closes it.
+- **Drop files anywhere.** Drag files, folders or pictures onto any page and they go into your message. Before, only the message box took them. You can also drag a picture from the chat into your message. Nothing is sent until you press Send.
+- **Esc asks before it stops several agents.** When a stop would end the work of more than one agent, the first press only says so and the second one does it. A single reply still stops at once.
+- **Your allowance in plain words.** Mission control says how much each account has left and when it refills, for example "81% left" and "refills in 3 h".
+- **Easier on the eyes.** On dark pages, cards stand out from the background. Small grey text is easier to read. The sidebar, the search, the account window and lists to choose from are tidier.
+- **Previews start where a sentence starts.** The last words on an agent's card could begin in the middle of a word or show code. The page about your time away no longer runs headings into the text.
+
 ## 8.6.0 (2026-12-22)
 
 - **Restarting into an update takes seconds, not minutes.** Ensemble unpacks and checks the new version while you work, so **Restart now** only has to put it in place. In our test that took 16 seconds, where 8.5 took over four minutes. The card shows the size and the time left. This is for Windows, starts with the update after this one and needs about 2 GB of free space.

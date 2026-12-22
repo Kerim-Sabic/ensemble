@@ -10,7 +10,7 @@ on:
     inputs:
       from:
         description: The published version to update from
-        default: 8.5.0
+        default: 8.6.0
   push:
     branches: ['check/windows-setup']
 
@@ -69,7 +69,7 @@ jobs:
     permissions:
       contents: read
     env:
-      FROM: ${{ inputs.from || '8.5.0' }}
+      FROM: ${{ inputs.from || '8.6.0' }}
       LOGS: ${{ github.workspace }}\.setup-check\logs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
