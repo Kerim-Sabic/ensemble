@@ -25,6 +25,9 @@ export default async function (c: Ctx): Promise<void> {
   const swap = fs.readFileSync(path.join(root, 'build', 'setup-swap.nsh'), 'utf8').replace(/\r\n/g, '\n')
   const install = /!macro ensembleSwapInstall\n([\s\S]*?)\n!macroend/.exec(swap)?.[1] ?? ''
   const order = (...steps: string[]): boolean => steps.every((x, i) => install.indexOf(x) >= 0 && (i === 0 || install.indexOf(x) > install.indexOf(steps[i - 1])))
+  const room = fs.readFileSync(path.join(root, 'build', 'setup-room.nsh'), 'utf8').replace(/\r\n/g, '\n')
+  check('setup: the list of 35,000 files is gone through in a function, where it does not move the progress bar each time', /Function ensembleCheckList\n[\s\S]*GetFileAttributesExW[\s\S]*FunctionEnd/.test(room) && room.includes('Call ensembleCheckList') && !/insertmacro ensembleCheckList/.test(room + swap))
+  check('setup: an app that was opened again is asked after before anything is closed, on both ways', order('  ens_close:\n  !insertmacro ensembleLeaveOpen', '!insertmacro _CHECK_APP_RUNNING', '  ens_stock:\n  !insertmacro ensembleLeaveOpen'))
   check('setup: both stock checks keep their order when the app has to be closed', order('  ens_close:', '!insertmacro IS_POWERSHELL_AVAILABLE', '!insertmacro _CHECK_APP_RUNNING', '  ens_ready:'))
   check('setup: room is checked before unpacking, and everything is unpacked before the installed folder is moved', order('  ens_ready:', '!insertmacro ensembleSwapRoom', '!insertmacro ensembleUnpackNext\n  StrCmp $ensReady "" ens_stock', '  ens_swap:', 'Rename "$INSTDIR" "$ensOld"', 'Rename "$ensNext" "$INSTDIR"'))
   check('setup: the way back is noted with Windows before the installed folder is moved, and taken away once the new one is there', order('!insertmacro ensembleWayBack', 'Rename "$INSTDIR" "$ensOld"', 'Rename "$ensNext" "$INSTDIR"', '!insertmacro ensembleNoWayBack'))

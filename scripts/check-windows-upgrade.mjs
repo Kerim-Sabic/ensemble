@@ -66,6 +66,7 @@ const restart = async () => {
   assert.equal(code, 0)
   assert(opened, 'the new version opened its window')
   assert(running() > 0, 'and it is running')
+  return Number.parseFloat(placed)
 }
 
 try {
@@ -87,7 +88,10 @@ try {
   notes()
   assert(running() > 0, 'the app stays open meanwhile')
   assert.equal(version(app + '.next'), now)
-  await restart()
+  const seconds = await restart()
+  // Nothing is left to do but look at the list of files and change two names. It took 195 s when the look moved the
+  // progress bar for each instruction (22 Dec 2026).
+  assert(seconds < 30, `the app is away for ${seconds} s`)
   assert.equal(version(), now)
   assert(!fs.existsSync(app + '.next'))
   ok('an update made ready while the app was open only changes places at Restart now')

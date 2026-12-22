@@ -9,6 +9,9 @@
 #
 #   Ensemble-Setup-x.exe /S --prepare    unpacks and checks only, while Ensemble runs. The update after it only swaps.
 #
+# It ends with 0 done, 2 no room, 3 files missing afterwards, 4 could not be made ready, 5 taken back because it did not
+# open, 6 the folder is a link and nothing can be made ready beside it, 7 Ensemble is open and nobody asked for a restart.
+#
 # While the folders change names there is a moment without an "ensemble" folder. Should the power go just then, a line
 # left with Windows puts the old one back at the next sign-in (ensembleWayBack).
 #
@@ -29,6 +32,7 @@
   Var /GLOBAL ensProcess
   Var /GLOBAL ensLog
   Var /GLOBAL ensBegan
+  Var /GLOBAL ensUndone
 !macroend
 
 # One line in "setup-log.txt" next to the kept installer, for the day an update goes wrong. It stays on this computer
@@ -209,6 +213,75 @@
   ${endIf}
 !macroend
 
+# Is Ensemble itself open from $INSTDIR? Its helpers are the same program, started with a script: the Cortex connection
+# that Claude Code keeps open for as long as it runs itself, the team's tools, the Operator's engine. They are not somebody
+# at work in Ensemble. $0 is 7 when it is open and 8 when it is not.
+!macro ensembleInUse
+  System::Call 'kernel32::SetEnvironmentVariableW(w "ENSEMBLE_DIR", w "$INSTDIR\")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "ENSEMBLE_EXE", w "${APP_EXECUTABLE_FILENAME}")'
+  nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-CimInstance Win32_Process -ErrorAction Stop | ? {$$_.Name -eq $$env:ENSEMBLE_EXE -and $$_.Path -and $$_.Path.StartsWith($$env:ENSEMBLE_DIR, 'OrdinalIgnoreCase') -and $$_.CommandLine -notmatch '\.[cm]?js\W*(\s|$$)'}) { exit 7 } else { exit 8 }"`
+  Pop $0
+  ${if} $0 != 7
+  ${andIf} $0 != 8
+    # Without PowerShell: any of them counts.
+    ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $0
+    ${if} $0 == 0
+      StrCpy $0 7
+    ${else}
+      StrCpy $0 8
+    ${endIf}
+  ${endIf}
+!macroend
+
+# Ends whatever still runs from $INSTDIR, helpers too.
+!macro ensembleEndAll
+  System::Call 'kernel32::SetEnvironmentVariableW(w "ENSEMBLE_DIR", w "$INSTDIR\")'
+  nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith($$env:ENSEMBLE_DIR, 'OrdinalIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId -Force }"`
+  Pop $0
+!macroend
+
+# An update on a plain quit, with nobody waiting for it. When Ensemble was opened again meanwhile it is left alone: the
+# version that is ready stays beside it for the next quit. An app that is still closing gets some 15 seconds first.
+!macro ensembleLeaveOpen
+  ${if} ${isUpdated}
+  ${andIf} ${Silent}
+  ${andIfNot} ${isForceRun}
+    StrCpy $1 0
+    ${Do}
+      !insertmacro ensembleInUse
+      IntOp $1 $1 + 1
+      ${if} $0 != 7
+      ${orIf} $1 > 10
+        ${ExitDo}
+      ${endIf}
+      Sleep 1500
+    ${Loop}
+    ${if} $0 == 7
+      !insertmacro ensembleNote "opened again meanwhile, left for the next quit"
+      !insertmacro ensembleNoWayBack
+      SetErrorLevel 7
+      Quit
+    ${endIf}
+  ${endIf}
+!macroend
+
+# Whether $INSTDIR may be set aside as a whole: it holds Ensemble, or is where Windows says it is. Somebody who chooses a
+# folder with other things in it (/D=) keeps them where they are. $0 is "yes" or "".
+!macro ensembleOurs
+  StrCpy $0 ""
+  ${if} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${orIf} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
+    StrCpy $0 "yes"
+  ${else}
+    ClearErrors
+    ReadRegStr $1 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${if} $1 == $INSTDIR
+      StrCpy $0 "yes"
+    ${endIf}
+    ClearErrors
+  ${endIf}
+!macroend
+
 # Room for the new version beside the old one. An app that is still closing is waited for before it is opened again.
 !macro ensembleSwapRoom
   ${if} ${isUpdated}
@@ -229,7 +302,6 @@
 
 !macro ensembleSwapInstall
   !insertmacro ensembleSwapVars
-  !insertmacro ensembleFileVars
   !insertmacro ensembleEmbedChecklist
   !define ENSEMBLE_LISTED
 
@@ -239,11 +311,33 @@
   ${StdUtils.TestParameter} $ensPrepare "prepare"
   ${GetParent} "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}" $ensLog
   CreateDirectory "$ensLog"
+  StrCpy $ensUndone "$ensLog\undone.txt"
   StrCpy $ensLog "$ensLog\setup-log.txt"
   Delete "$ensLog"
   System::Call 'kernel32::GetTickCount()i.s'
   Pop $ensBegan
   !insertmacro ensembleNote "${VERSION} ${APP_64_HASH}, prepare: $ensPrepare"
+
+  # This very build could not start here and was taken back. Up to 8.5 Ensemble does not know that and offers it again: it
+  # is installed when somebody asks for it, not by itself on a quit, where nobody would see it fail.
+  ${if} ${isUpdated}
+  ${andIf} ${Silent}
+  ${andIfNot} ${isForceRun}
+  ${andIf} $ensPrepare != "true"
+    ClearErrors
+    StrCpy $1 ""
+    FileOpen $0 "$ensUndone" r
+    ${ifNot} ${Errors}
+      FileRead $0 $1
+      FileClose $0
+    ${endIf}
+    ClearErrors
+    ${if} $1 == "${VERSION} ${APP_64_HASH}"
+      !insertmacro ensembleNote "it was taken back before: not installed by itself"
+      SetErrorLevel 5
+      Quit
+    ${endIf}
+  ${endIf}
 
   # A folder that is a link to another place: renaming would bring the app back to this drive. The builder's way.
   System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR")i.r0'
@@ -285,13 +379,12 @@
   Goto ens_ready
 
   ens_close:
+  !insertmacro ensembleLeaveOpen
   !insertmacro ensembleNote "closing the app"
   !insertmacro IS_POWERSHELL_AVAILABLE
   !insertmacro _CHECK_APP_RUNNING
   # The check above counts its finds in a way that misses a single one, such as a helper that outlived the app.
-  System::Call 'kernel32::SetEnvironmentVariableW(w "ENSEMBLE_DIR", w "$INSTDIR\")'
-  nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith($$env:ENSEMBLE_DIR, 'OrdinalIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId -Force }"`
-  Pop $0
+  !insertmacro ensembleEndAll
   StrCpy $ensTries -40
 
   ens_ready:
@@ -301,6 +394,12 @@
   ${if} $0 != -1
     IntOp $0 $0 & 0x400
     StrCmp $0 0 0 ens_stock
+    # An empty folder goes (RMDir takes no other).
+    RMDir "$INSTDIR"
+    ${if} ${FileExists} "$INSTDIR\*.*"
+      !insertmacro ensembleOurs
+      StrCmp $0 "" ens_stock
+    ${endIf}
   ${endIf}
   !insertmacro ensembleNote "unpacking"
   !insertmacro ensembleUnpackNext
@@ -321,6 +420,8 @@
   # A folder that is empty (made for a first install) goes; one with anything in it is kept beside.
   RMDir "$INSTDIR"
   ${if} ${FileExists} "$INSTDIR\*.*"
+    !insertmacro ensembleOurs
+    StrCmp $0 "" ens_stock
     ${if} ${FileExists} "$ensOld\*.*"
       Rename "$ensOld" "$PLUGINSDIR\older"
       RMDir /r "$ensOld"
@@ -385,6 +486,7 @@
   !insertmacro quitSuccess
 
   ens_stock:
+  !insertmacro ensembleLeaveOpen
   # The builder's own way from here on, as before 8.6.
   !insertmacro ensembleNote "file by file"
   !insertmacro ensembleNoWayBack
@@ -422,9 +524,9 @@
       Sleep 200
       Goto ens_ended
     ${endIf}
-  ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $0
-  !insertmacro ensembleNote "ended before it had opened, others running: $0"
-  ${if} $0 == 0
+  !insertmacro ensembleInUse
+  !insertmacro ensembleNote "ended before it had opened, another one open (7) or not (8): $0"
+  ${if} $0 == 7
     Goto ens_opened
   ${endIf}
   ${ifNot} ${FileExists} "$ensOld\${APP_EXECUTABLE_FILENAME}"
@@ -432,6 +534,8 @@
   ${endIf}
 
   RMDir /r "$ensNext"
+  # A helper started from the new version meanwhile would hold its folder.
+  !insertmacro ensembleEndAll
   !insertmacro ensembleWayBack
   StrCpy $ensTries 0
   ens_undo:
@@ -459,6 +563,13 @@
     ${endIf}
   !insertmacro ensembleNoWayBack
   !insertmacro ensembleNote "undone"
+  ClearErrors
+  FileOpen $0 "$ensUndone" w
+  ${ifNot} ${Errors}
+    FileWrite $0 "${VERSION} ${APP_64_HASH}"
+    FileClose $0
+  ${endIf}
+  ClearErrors
   ${if} $ensWas != ""
     WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion" "$ensWas"
   ${endIf}
@@ -477,4 +588,7 @@
   SetErrorLevel 5
   Quit
   ens_opened:
+  ${ifNot} ${FileExists} "$INSTDIR\first-start.txt"
+    Delete "$ensUndone"
+  ${endIf}
 !macroend

@@ -1,6 +1,7 @@
 // The Windows installer from end to end, with a stand-in app: first install, an update, one made ready while the app
-// runs, one that is cut off while the folders change names, a version that cannot start, a folder that is held open, a
-// damaged package, uninstalling.
+// runs, one that is cut off while the folders change names, a version that cannot start and what the next quit does with
+// it, an app that was opened again meanwhile, a folder that is held open, a damaged package, uninstalling, a folder that
+// holds other things.
 //
 // The installers are built by electron-builder from electron-builder.yml and build/*.nsh as the real one is, but under a
 // name, an id and a folder of their own ("Ensemble Setup Check", in the temp folder). They are installed for real and
@@ -283,6 +284,47 @@ const cases = {
     assert.deepEqual(started(), ['9.4.0 --updated', `${keep} --update-undone=9.4.0`])
     assert.equal(beside(), '')
     ok('a version that ends before it has opened is undone: the one before is back, opened again and told why')
+    await reset()
+    assert.equal(run(broken, ['--updated', '/S'], 'the same one on the next quit'), 5)
+    whole(keep)
+    assert.equal(beside(), '', 'it is not even unpacked')
+    assert.deepEqual(started(), [])
+    assert.equal(run(broken, ['--updated', '--force-run', '/S']), 5)
+    whole(keep)
+    assert.deepEqual(started(), ['9.4.0 --updated', `${keep} --update-undone=9.4.0`])
+    await reset()
+    const [next, to] = keep === '9.3.0' ? [two, '9.2.0'] : [three, '9.3.0']
+    assert.equal(run(next, ['--updated', '/S']), 0)
+    whole(to)
+    ok('it is not installed by itself on a later quit; asked for, it is tried again; another version goes in as usual')
+  },
+  async 'opened again'() {
+    await reset()
+    const was = installed()
+    const [next, to] = was === '9.3.0' ? [two, '9.2.0'] : [three, '9.3.0']
+    const running = open(120_000)
+    await sleep(500)
+    assert.equal(run(next, ['--updated', '/S'], 'an update on quit gives way to an app that was opened again'), 7)
+    assert(running.exitCode === null && !running.signalCode, 'the app the person opened goes on')
+    whole(was)
+    assert.equal(beside(), '.next', 'the new version waits beside it')
+    const gone = new Promise((r) => running.once('exit', r))
+    running.kill()
+    await gone
+    assert.equal(run(next, ['--updated', '/S'], 'the quit after that'), 0)
+    whole(to)
+    ok('an app opened again while an update on quit is at work is left alone, and the next quit installs it')
+
+    // A helper is the same program with a script, and may run as long as another app does. It does not hold updates back.
+    await reset()
+    const [then, last] = to === '9.3.0' ? [two, '9.2.0'] : [three, '9.3.0']
+    const helper = spawn(path.join(app, EXE), [path.join(app, 'resources', 'app.asar', 'out', 'cortex-mcp.js'), '--stay=120000'], { env, cwd: temp, stdio: 'ignore' })
+    await sleep(500)
+    assert.equal(run(then, ['--updated', '/S'], 'an update on quit with a helper still running'), 0)
+    whole(last)
+    await sleep(300)
+    assert(helper.exitCode !== null || helper.signalCode, 'the helper is closed')
+    ok('a helper that another app keeps open does not hold an update back')
   },
   async 'held open'() {
     await reset()
@@ -291,7 +333,7 @@ const cases = {
     try {
       const running = open(60_000)
       await sleep(500)
-      const code = run(two, ['--updated', '/S'], 'the app does not close by itself')
+      const code = run(two, ['/S'], 'installed by hand while the app is open')
       assert(running.exitCode !== null || running.signalCode || (await sleep(300), running.exitCode !== null), 'its programs are closed')
       assert([0, 2].includes(code), 'code ' + code)
       if (code === 0) whole('9.2.0')
@@ -310,11 +352,21 @@ const cases = {
     assert.equal(listed(), null)
     ok('uninstalling removes the app, what an update left beside it, the shortcut and the entry in Windows')
   },
+  async 'uninstalled, then a folder that holds other things'() {
+    await reset()
+    fs.mkdirSync(path.join(app, 'photos'), { recursive: true })
+    fs.writeFileSync(path.join(app, 'photos', 'mine.txt'), 'mine')
+    assert.equal(run(one, ['/S']), 0)
+    whole('9.1.0')
+    assert.equal(fs.readFileSync(path.join(app, 'photos', 'mine.txt'), 'utf8'), 'mine', 'what was there stays where it was')
+    assert.equal(beside(), '')
+    ok('a folder that already holds other things is not set aside, they stay in their place')
+  },
 }
 try {
   ;[one, two, three, broken] = await Promise.all([installer('9.1.0', 'ok'), installer('9.2.0', 'ok'), installer('9.3.0', 'slow'), installer('9.4.0', 'dies')])
   console.log(`four installers built (${((Date.now() - began) / 1000).toFixed(0)} s)`)
-  for (const [name, go] of Object.entries(cases)) if (!only.length || name === 'first install' || name === 'uninstall' || only.some((o) => name.includes(o))) {
+  for (const [name, go] of Object.entries(cases)) if (!only.length || name === 'first install' || name.startsWith('uninstall') || only.some((o) => name.includes(o))) {
     await go()
     assert.equal(wayBack(), null, `${name}: nothing is left for the next sign-in`)
   }

@@ -24,7 +24,7 @@ try {
     'Name "Ensemble package check"', 'OutFile "check.exe"', '!include LogicLib.nsh',
     '!define BUILD_RESOURCES_DIR "' + build + '"', '!define APP_64 "' + archive + '"',
     '!define APP_EXECUTABLE_FILENAME "Ensemble.exe"', '!include "' + build + '\\setup-room.nsh"',
-    'Var ensMissing', 'Var ensHandle', 'Var ensSize',
+    '!insertmacro ensembleFileCheck',
     'Section', ' InitPluginsDir', ' StrCpy $INSTDIR "' + installed.replaceAll('$', '$$$$') + '"',
     ' !insertmacro ensembleEmbedChecklist', ' !insertmacro ensembleComplete',
     ' FileOpen $9 "$EXEDIR\\verdict.txt" w', ' FileWriteUTF16LE $9 "result=[$ensMissing]"',

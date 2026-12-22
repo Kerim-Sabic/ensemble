@@ -148,7 +148,7 @@ try {
     compile(name, [
       ...head(['!define APP_EXECUTABLE_FILENAME "Ensemble.exe"', '!define APP_64 "' + path.join(temp, 'whole.7z') + '"']),
       '!include "' + path.join(root, 'build', 'setup-room.nsh') + '"',
-      'Var packageArch',
+      '!insertmacro ensembleFileCheck', 'Var packageArch',
       'Section', ' StrCpy $INSTDIR "$EXEDIR\\app"', ' InitPluginsDir', ' StrCpy $packageArch "64"',
       ' File "/oname=$PLUGINSDIR\\app-64.7z" "' + path.join(temp, sevenZ) + '"',
       // What the failed update left: a temporary copy still in place, and the folder without its last files.

@@ -152,75 +152,77 @@
   # The last file of the archive.
   !insertmacro ensembleHas "vulkan-1.dll" 100000
   ${if} $ensMissing == ""
-    !insertmacro ensembleCheckList
+    Call ensembleCheckList
   ${endIf}
 !macroend
 
 # Read names as data, never as installer commands. GetFileAttributesExW checks the real
 # size without opening the file for reading. An unrelated extra file is harmless.
-!macro ensembleCheckList
-  System::Store S
-  ClearErrors
-  FileOpen $0 "$PLUGINSDIR\ensemble-files.txt" r
-  ${if} ${Errors}
-    StrCpy $ensMissing "Setup could not read its file list"
-  ${else}
-    System::Alloc 36
-    Pop $3
-    ${if} $3 == 0
-      StrCpy $ensMissing "Setup could not allocate memory to check the files"
+#
+# A function, not a macro: in a section with a window, setup tells the progress bar about every single instruction, and
+# this list has some 35,000 files. Made ready beforehand, an update still took over three minutes that way on a build
+# machine (22 Dec 2026). What is reached through Call moves no bar. Insert this outside of sections.
+!macro ensembleFileCheck
+  Var ensMissing
+  Var ensHandle
+  Var ensSize
+  Function ensembleCheckList
+    System::Store S
+    ClearErrors
+    FileOpen $0 "$PLUGINSDIR\ensemble-files.txt" r
+    ${if} ${Errors}
+      StrCpy $ensMissing "Setup could not read its file list"
     ${else}
-      ${Do}
-        ClearErrors
-        FileReadUTF16LE $0 $1
-        ${if} ${Errors}
-          StrCpy $ensMissing "Setup could not read its complete file list"
-          ${ExitDo}
-        ${endIf}
-        ${if} $1 == "END$\r$\n"
-          ${ExitDo}
-        ${endIf}
-        # 0x12345678, a space, a relative path, then CRLF.
-        StrCpy $2 $1 10
-        StrCpy $1 $1 -2 11
-        System::Call 'kernel32::GetFileAttributesExW(w "$INSTDIR\$1", i 0, p r3)i.r4'
-        ${if} $4 == 0
-          StrCpy $ensMissing "Setup could not find or read $1"
-          ${ExitDo}
-        ${endIf}
-        # WIN32_FILE_ATTRIBUTE_DATA: attributes, three FILETIMEs, high and low size.
-        System::Call '*$3(i.r4, l, l, l, i.r5, i.r6)'
-        IntOp $4 $4 & 0x10
-        ${if} $4 != 0
-          StrCpy $ensMissing "A folder is blocking the file $1"
-          ${ExitDo}
-        ${endIf}
-        # Compare bits, since the list uses hex and System returns decimal.
-        IntOp $6 $6 ^ $2
-        ${if} $5 != 0
-        ${orIf} $6 != 0
-          StrCpy $ensMissing "$1 has an unexpected size"
-          ${ExitDo}
-        ${endIf}
-      ${Loop}
-      System::Free $3
+      System::Alloc 36
+      Pop $3
+      ${if} $3 == 0
+        StrCpy $ensMissing "Setup could not allocate memory to check the files"
+      ${else}
+        ${Do}
+          ClearErrors
+          FileReadUTF16LE $0 $1
+          ${if} ${Errors}
+            StrCpy $ensMissing "Setup could not read its complete file list"
+            ${ExitDo}
+          ${endIf}
+          ${if} $1 == "END$\r$\n"
+            ${ExitDo}
+          ${endIf}
+          # 0x12345678, a space, a relative path, then CRLF.
+          StrCpy $2 $1 10
+          StrCpy $1 $1 -2 11
+          System::Call 'kernel32::GetFileAttributesExW(w "$INSTDIR\$1", i 0, p r3)i.r4'
+          ${if} $4 == 0
+            StrCpy $ensMissing "Setup could not find or read $1"
+            ${ExitDo}
+          ${endIf}
+          # WIN32_FILE_ATTRIBUTE_DATA: attributes, three FILETIMEs, high and low size.
+          System::Call '*$3(i.r4, l, l, l, i.r5, i.r6)'
+          IntOp $4 $4 & 0x10
+          ${if} $4 != 0
+            StrCpy $ensMissing "A folder is blocking the file $1"
+            ${ExitDo}
+          ${endIf}
+          # Compare bits, since the list uses hex and System returns decimal.
+          IntOp $6 $6 ^ $2
+          ${if} $5 != 0
+          ${orIf} $6 != 0
+            StrCpy $ensMissing "$1 has an unexpected size"
+            ${ExitDo}
+          ${endIf}
+        ${Loop}
+        System::Free $3
+      ${endIf}
+      FileClose $0
     ${endIf}
-    FileClose $0
-  ${endIf}
-  System::Store L
-  ClearErrors
-!macroend
-
-!macro ensembleFileVars
-  Var /GLOBAL ensMissing
-  Var /GLOBAL ensHandle
-  Var /GLOBAL ensSize
+    System::Store L
+    ClearErrors
+  FunctionEnd
 !macroend
 
 !macro customFiles_x64
-  # In the real installer setup-swap.nsh, which comes first, has both already.
+  # In the real installer setup-swap.nsh, which comes first, has it already.
   !ifndef ENSEMBLE_LISTED
-    !insertmacro ensembleFileVars
     !insertmacro ensembleEmbedChecklist
   !endif
   !insertmacro ensembleComplete

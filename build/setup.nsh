@@ -13,7 +13,11 @@
 !else
   !ifdef ONE_CLICK
     # Free space before anything is removed, and every file in place after copying (setup-room.nsh).
+    !include LogicLib.nsh
     !include "${BUILD_RESOURCES_DIR}\setup-room.nsh"
+    !ifndef ENSEMBLE_PREVIEW_SCALE
+      !insertmacro ensembleFileCheck
+    !endif
     # The new version is made ready beside the installed one, then two folders change names.
     !include "${BUILD_RESOURCES_DIR}\setup-swap.nsh"
     !macro customHeader
