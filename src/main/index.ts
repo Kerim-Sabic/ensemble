@@ -600,6 +600,7 @@ function registerIpc(): void {
     updateAccount: (id: string, patch: Parameters<typeof hub.updateAccount>[1]) => hub.updateAccount(id, patch),
     removeAccount: (id: string) => hub.removeAccount(id),
     refreshAccounts: (id?: string) => hub.accounts.refresh(id),
+    refreshModels: (id: string) => hub.accounts.refreshModels(id),
     login: (id: string) => hub.accounts.login(id),
     submitLoginCode: (id: string, code: string) => hub.accounts.submitLoginCode(id, code),
     cancelLogin: (id: string) => hub.accounts.cancelLogin(id),

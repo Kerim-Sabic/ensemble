@@ -116,8 +116,10 @@ import ready180 from './ready180'
 import estimate from './review-estimate8'
 import stress189 from './stress189'
 import browser652 from './browser652'
+import modelRefresh from './model-refresh'
 
 export const CHECKS: [string, Checks][] = [
+  ['Live model discovery and Claude aliases', modelRefresh],
   ['state integrity and the tool server', integrity],
   ['measured resources and team size', resources],
   ['model routing', routing],

@@ -62,6 +62,8 @@ export const baseOf = (a: Pick<Account, 'id' | 'spawned'>): string => a.spawned?
 
 export interface ModelOption {
   value: string
+  /** The provider's current target of an alias. The saved selection remains the alias. */
+  resolvedModel?: string
   inputModalities?: string[]
   label: string
   description?: string
@@ -169,6 +171,8 @@ export interface Settings {
   defaultPermission: PermissionLevel
   defaultCwd: string | null
   claudePath: string | null
+  /** Only the standard user installation, and only after an explicit opt-in. */
+  autoUpdateClaude?: boolean
   onboarded: boolean
   memoryEnabled: boolean
   /** Memory with receipts: after a chat goes quiet, one short look back on the lightest model proposes notes, each resting on an exact quote. */
@@ -894,6 +898,7 @@ export interface AccountCandidate {
 
 /** What a new computer already has, for the first-run screens. */
 export interface SetupStatus {
+  claudeCanUpdate?: boolean
   /** Claude Code can be found (installed, or set in Settings). */
   claude: boolean
   /** The ChatGPT runtime is bundled, so this is normally true. */
@@ -1308,6 +1313,7 @@ export interface EnsembleApi extends OperatorBridge {
   updateAccount(id: string, patch: Partial<Pick<Account, 'name' | 'accent' | 'model' | 'effort' | 'role' | 'enabled'>>): Promise<Account>
   removeAccount(id: string): Promise<void>
   refreshAccounts(id?: string): Promise<void>
+  refreshModels(id: string): Promise<boolean>
   login(id: string): Promise<void>
   submitLoginCode(id: string, code: string): Promise<void>
   cancelLogin(id: string): Promise<void>

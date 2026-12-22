@@ -174,6 +174,14 @@ Open **Team** at the bottom left, select an account and scroll to **Team lead**.
 
 **Design work with real images.** When the team has a ChatGPT account, design requests get an image agent of their own. It makes a moodboard of clearly different directions first, then the pictures and assets the builders need. The builders put them in place, and the judges see the screens with the real images.
 
+### Find new models
+
+Open the model menu beside the message box or under **Team → account → Model**. Ensemble asks the signed-in provider for its latest list. **Refresh models** repeats the check without sending a message. If the check fails, the existing list stays available. Each account can have different access.
+
+Claude shortcuts such as **Opus** follow the version Claude Code reports. The picker shows that version and keeps your chosen shortcut and effort. If an update changes the model during a reply, the current reply can finish before the next one uses the new version.
+
+For a standard native Claude Code installation, **Team → Claude account → Keep Claude Code updated** lets Ensemble run Claude’s updater on this computer. This optional setting is off by default. It checks when enabled, at startup and every 30 minutes while Ensemble is open with a Claude account enabled. It applies to all accounts using that installation. Manage custom installations separately. A provider can still roll out access at different times for different accounts.
+
 ### Using Gemini
 
 1. Open **Team → Add an account** and choose **Gemini**. On a new installation you can also choose Gemini on the welcome screen.

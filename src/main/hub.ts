@@ -123,7 +123,7 @@ import { reviewTarget, VideoChecks } from '@shared/video-accounts'
 import { approvedSounds, soundContext, soundFile, soundReach, type SoundApproval, type SoundReach } from '@shared/media'
 import { ListenError, ListenStopped, listenWindow } from './audio'
 import { clock as secs } from '@shared/youtube'
-import { NEW_USER, installClaude, setupStatus } from './setup'
+import { ClaudeUpdates, NEW_USER, installClaude, setupStatus } from './setup'
 import { geminiAlone, GeminiRuntime } from './providers/gemini'
 import { findGemini } from './providers/gemini-cli'
 import { ToolServer } from './toolserver'
@@ -499,6 +499,7 @@ export class Hub implements SessionHost {
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
   private timer: NodeJS.Timeout | null = null
+  private claudeUpdates = new ClaudeUpdates()
   private renewTimer: ReturnType<typeof setInterval> | null = null
 
   readonly dataDir: string
@@ -563,6 +564,9 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       demo: host.demo,
       googleDisconnected: (id) => this.disconnectGoogle(id),
+      modelsChanged: (id) => {
+        for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) s.recycle()
+      },
       emit: (ev) => {
         this.emit(ev)
         // Every change in an account's usage is a chance to move work on before it fails.
@@ -849,6 +853,8 @@ export class Hub implements SessionHost {
     const before = this.settings.version
     const updated = before !== this.host.version
     this.upgraded = !!before && updated && !this.host.demo
+    this.accounts.watchClaude()
+    this.checkClaudeUpdate()
     void this.accounts.refresh().then(
       () => {
         if (!updated && !restarted) return
@@ -864,11 +870,13 @@ export class Hub implements SessionHost {
     // Keep plan usage fresh without spending any of it.
     this.failover.sweep(this.accounts.accounts.map((a) => a.id))
     this.timer = setInterval(() => {
+      this.checkClaudeUpdate()
       for (const a of this.accounts.accounts) {
         // Google exposes its current models in a session, not a background allowance endpoint.
         if (a.provider === 'gemini') continue
         const u = this.accounts.usage.get(a.id)
         if (!u || Date.now() - u.updatedAt > 4 * 60 * 1000) void this.accounts.refresh(a.id)
+        else if (!this.host.demo && a.enabled) void this.accounts.refreshModels(a.id)
       }
       // Windows refill with nothing reported: look at every account again.
       this.failover.sweep(this.accounts.accounts.map((a) => a.id))
@@ -974,6 +982,11 @@ export class Hub implements SessionHost {
     // Who led each chat that follows the usual lead, before the change.
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
+    if (patch.autoUpdateClaude && !before.autoUpdateClaude) this.checkClaudeUpdate(true)
+    if (this.settings.claudePath !== before.claudePath) {
+      this.accounts.watchClaude()
+      void this.accounts.refreshClaudeModels()
+    }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
@@ -2428,7 +2441,7 @@ export class Hub implements SessionHost {
   /** The models an account can actually choose between: no "default" entry, no retired generations. */
   private choices(a: Account): ModelOption[] {
     const all = (this.accounts.statuses.get(a.id)?.models || []).filter((m) => m.value && m.value !== 'default')
-    const current = all.filter((m) => !/^claude-/.test(m.value) && !/^(older|previous)\b/i.test(m.description || ''))
+    const current = all.filter((m) => !/^(older|previous)\b/i.test(m.description || ''))
     return current.length ? current : all
   }
 
@@ -2471,7 +2484,7 @@ export class Hub implements SessionHost {
       const squash = (v: string): string => v.toLowerCase().replace(/[\s._-]+/g, '')
       const version = /^astra[ ._-]*(\d+)(?:\.(\d+))?$/i.exec(k)
       const explicit = version ? 'gpt-' + version[1] + (version[2] ? '.' + version[2] : '') + '-astra' : undefined
-      chosen = explicit ? list.find(x => x.value === explicit) : (k === 'astra' ? newestAstra(list) : undefined) || list.find((x) => x.value.toLowerCase() === k || x.label.toLowerCase() === k) || list.find((x) => squash(x.label) === squash(k) || squash(x.value) === squash(k)) || list.find((x) => squash(x.value).includes(squash(k)) || squash(x.label).includes(squash(k)))
+      chosen = explicit ? list.find(x => x.value === explicit) : (k === 'astra' ? newestAstra(list) : undefined) || list.find((x) => x.value.toLowerCase() === k || x.label.toLowerCase() === k) || list.find((x) => x.resolvedModel?.toLowerCase() === k) || list.find((x) => squash(x.label) === squash(k) || squash(x.value) === squash(k)) || list.find((x) => squash(x.value).includes(squash(k)) || squash(x.label).includes(squash(k)))
       if (!chosen && list.length) return `${a.name} cannot run "${m}". Their models are: ${list.map((x) => x.value).join(', ')}. Leave model out to use the one they are set to.`
       // The strongest model has an allowance of its own, and this account's is gone.
       if (chosen && this.isTop(`${chosen.value} ${chosen.label}`) && this.topOut(a)) {
@@ -6115,6 +6128,13 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Installs Claude Code, then re-checks every Claude account, which may have been waiting for it. */
+  private checkClaudeUpdate(manual = false): void {
+    const enabled = this.settings.autoUpdateClaude === true && this.accounts.accounts.some(a => a.enabled && a.provider === 'claude')
+    void this.claudeUpdates.check(enabled, this.settings.claudePath, !!this.host.demo).then(ok => {
+      if (manual && ok === false) this.emit({ type: 'toast', level: 'warn', text: 'Claude Code could not update. Your models are unchanged. Ensemble will try again later.' })
+    })
+  }
+
   async installClaude(): Promise<boolean> {
     const ok = await installClaude((ev) => this.emit(ev), this.host.demo, this.settings.claudePath)
     if (ok) void this.accounts.refresh()

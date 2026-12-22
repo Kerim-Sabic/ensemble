@@ -20,7 +20,7 @@ import {
 import { supplyNow, supplyOf } from '@shared/failover'
 import { claudeResets } from '@shared/resets'
 import { exists, readJson, slugify, writeJson } from './util'
-import { claudeEnv, probeClaude } from './providers/claude'
+import { claudeEnv, claudeModelOption, probeClaude } from './providers/claude'
 import { codexEnv, codexLoginStatus, codexOwnModel } from './providers/codex'
 import { probeCodex } from './providers/codex-probe'
 import { probeGemini } from './providers/gemini-acp'
@@ -53,6 +53,13 @@ function planLabel(raw?: string | null): string | undefined {
 // Offered until the account itself reports its list.
 const CHATGPT_MODELS: ModelOption[] = [{ value: '', label: 'Default' }]
 
+function codexChoices(models: ModelOption[], configDir: string | null): ModelOption[] {
+  if (!models.length) return []
+  const own = codexOwnModel(configDir)
+  if (own && models.some(m => m.value === own)) for (const m of models) m.isDefault = m.value === own
+  return [{ value: '', label: 'Default', description: models.find(m => m.isDefault)?.label }, ...models]
+}
+
 export interface AccountHost {
   dataDir: string
   /** Demo mode never touches real accounts: everything below is canned. */
@@ -63,6 +70,7 @@ export interface AccountHost {
   leadId?(): string | null
   /** A different Google sign-in must not inherit a previous provider conversation. */
   googleDisconnected?(id: string): void
+  modelsChanged?(id: string): void
 }
 
 /**
@@ -88,10 +96,10 @@ const DEMO_FOUND: AccountCandidate[] = [
 ]
 
 const DEMO_MODELS: ModelOption[] = [
-  { value: 'default', label: 'Default (recommended)', description: 'Sonnet 5.5 · Efficient for routine tasks' },
-  { value: 'opus', label: 'Opus 5.5', description: 'For complex work and everyday tasks', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'default', label: 'Default (recommended)', description: 'Sonnet 5.6 · Efficient for routine tasks' },
+  claudeModelOption({ value: 'opus', displayName: 'Opus', resolvedModel: 'claude-opus-5-6', description: 'Opus 5.6 · For complex work and everyday tasks', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }),
   { value: 'fable', label: 'Fable 5.2', description: 'For your toughest challenges', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { value: 'sonnet', label: 'Sonnet 5.5', description: 'Most efficient for simpler tasks', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  claudeModelOption({ value: 'sonnet', displayName: 'Sonnet', resolvedModel: 'claude-sonnet-5-6', description: 'Sonnet 5.6 · Most efficient for simpler tasks', supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }),
   { value: 'haiku', label: 'Haiku 5.5', description: 'Fastest for quick answers', efforts: ['low', 'medium', 'high'] },
 ]
 
@@ -141,6 +149,9 @@ export class AccountManager {
   private file: string
   private usageFile: string
   private probing = new Map<string, Promise<void>>()
+  private modelChecks = new Map<string, Promise<boolean>>()
+  private unwatchClaude?: () => void
+  private disposed = false
   private googleJob?: { account: Account; action: 'login' | 'check' | 'logout'; model?: string | null; abort: AbortController; done: Promise<void>; prev?: AccountStatus }
   /** A Google sign-in asked for while a sign-out was still running. It starts when that ends. */
   private googleQueued?: { account: Account; done: Promise<void> }
@@ -416,8 +427,17 @@ export class AccountManager {
   }
 
   private setStatus(s: AccountStatus): void {
+    const previous = this.statuses.get(s.accountId)
     this.statuses.set(s.accountId, s)
     this.host.emit({ type: 'account-status', status: s })
+    // A long-lived process can still resolve "opus" to the previous version. Don't interrupt a turn.
+    if (this.get(s.accountId)?.provider === 'claude' && s.models?.length && s.models !== previous?.models &&
+      previous?.models?.some(m => {
+        const next = s.models?.find(n => n.value === m.value)
+        return !next || (m.resolvedModel || m.label) !== (next.resolvedModel || next.label)
+      })) {
+      this.host.modelsChanged?.(s.accountId)
+    }
   }
 
   setUsage(id: string, partial: Omit<AccountUsage, 'accountId' | 'updatedAt'>): void {
@@ -461,6 +481,74 @@ export class AccountManager {
   async refresh(id?: string): Promise<void> {
     const targets = id ? this.accounts.filter((a) => a.id === id) : this.accounts
     await Promise.all(targets.map((a) => this.refreshOne(a)))
+  }
+
+  /** Claude's native updater replaces the executable (or its symlink). Watch the file,
+   * not a process or a version feed. No downloads or update-channel changes. */
+  watchClaude(): void {
+    this.unwatchClaude?.()
+    if (this.host.demo || this.disposed) return
+    const exe = findClaude(this.host.claudePath())
+    const local = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude')
+    const files = new Set(exe && this.host.claudePath() ? [exe] : exe ? [exe, local] : [local])
+    const replaced = (now: fs.Stats): void => {
+      if (now.size && !this.disposed) {
+        this.watchClaude()
+        void this.refreshClaudeModels()
+      }
+    }
+    for (const file of files) fs.watchFile(file, { persistent: false, interval: 3000 }, replaced)
+    this.unwatchClaude = () => { for (const file of files) fs.unwatchFile(file, replaced) }
+  }
+
+  async refreshClaudeModels(): Promise<void> {
+    // A check launched before the update could be running the previous executable.
+    for (const a of this.accounts) {
+      if (a.provider !== 'claude' || !a.enabled || this.disposed) continue
+      await Promise.all([this.probing.get(a.id), this.modelChecks.get(a.id)])
+      await this.refreshModels(a.id)
+    }
+  }
+
+  /** Opening a picker must not launch a login, run a prompt or wait for usage. Leave the
+   * previous list and the person's selection alone on a failed, empty or superseded read. */
+  refreshModels(id: string): Promise<boolean> {
+    const running = this.modelChecks.get(id)
+    if (running) return running
+    const a = this.accounts.find(x => x.id === id)
+    const prev = this.statuses.get(id)
+    if (this.disposed || !a?.enabled || a.provider === 'operator' || prev?.state !== 'ready') return Promise.resolve(false)
+    const model = a.model
+    const check = this.readModels(a, prev).then(models => {
+      if (!models?.length || this.disposed || this.get(id) !== a || !a.enabled || a.model !== model ||
+        this.statuses.get(id) !== prev || (a.provider === 'gemini' && this.googleJob)) return false
+      if (JSON.stringify(models) !== JSON.stringify(prev.models)) this.setStatus({ ...prev, models })
+      return true
+    }).catch(() => false).finally(() => this.modelChecks.delete(id))
+    this.modelChecks.set(id, check)
+    return check
+  }
+
+  private async readModels(a: Account, prev: AccountStatus): Promise<ModelOption[] | null> {
+    if (this.host.demo) return prev.models || null
+    if (a.provider === 'claude') {
+      const exe = findClaude(this.host.claudePath())
+      if (!exe) return null
+      const probe = await probeClaude(a.configDir, this.host.dataDir, exe, true)
+      if (prev.email && probe.email && prev.email !== probe.email) return null
+      return probe.models
+    }
+    if (a.provider === 'chatgpt') {
+      const exe = findCodex()
+      if (!exe) return null
+      const probe = await probeCodex(exe, a.configDir, 'models')
+      return codexChoices(probe.models, a.configDir)
+    }
+    if (a.provider === 'gemini' && !this.googleJob) {
+      const exe = this.google.find(this.host.dataDir)
+      if (exe) return this.google.probe(exe, geminiCheckDir(this.host.dataDir), AbortSignal.timeout(35000), undefined, a.model)
+    }
+    return null
   }
 
   private refreshOne(a: Account): Promise<void> {
@@ -542,7 +630,7 @@ export class AccountManager {
           email: probe.email || auth.email || undefined,
           plan: planLabel(probe.plan) || planLabel(auth.subscriptionType),
           organization: probe.organization || auth.orgName || undefined,
-          models: probe.models,
+          models: probe.models.length ? probe.models : prev?.email === (probe.email || auth.email) ? prev?.models : undefined,
           commands: probe.commands,
           checkedAt: Date.now(),
         })
@@ -569,15 +657,13 @@ export class AccountManager {
         })
         try {
           const probe = await probeCodex(exe, a.configDir)
-          // The account's own settings file wins over the provider's default, as it does when the agent runs.
-          const own = codexOwnModel(a.configDir)
-          if (own && probe.models.some((m) => m.value === own)) for (const m of probe.models) m.isDefault = m.value === own
+          const choices = codexChoices(probe.models, a.configDir)
           this.setStatus({
             accountId: a.id,
             state: 'ready',
             email: probe.email || prev?.email,
             plan: probe.plan ? `ChatGPT ${probe.plan}` : prev?.plan || 'ChatGPT',
-            models: probe.models.length ? [{ value: '', label: 'Default', description: probe.models.find((m) => m.isDefault)?.label }, ...probe.models] : CHATGPT_MODELS,
+            models: choices.length ? choices : prev?.models?.length && (!probe.email || prev.email === probe.email) ? prev.models : CHATGPT_MODELS,
             checkedAt: Date.now(),
           })
           if (probe.usage) this.setUsage(a.id, probe.usage)
@@ -839,6 +925,8 @@ export class AccountManager {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.unwatchClaude?.()
     this.googleJob?.abort.abort()
     this.googleJob = undefined
     this.googleQueued = undefined

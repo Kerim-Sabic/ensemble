@@ -6,6 +6,7 @@ import { modelForTier, newestAstra } from '@shared/budget'
 import { agentKey, useStore } from '@/store'
 import { EFFORT_HINT, PERSISTENT, api, effortChoices, effortLabel, prettyModel } from '@/lib/util'
 import { Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../../ui'
+import { ModelRefresh } from '../../ModelRefresh'
 
 /** A hint that wraps at the menu's width instead of widening it. */
 const Hint = ({ children }: { children: string }) => <span className="block max-w-[248px] whitespace-normal">{children}</span>
@@ -114,9 +115,10 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
                 {m.label}
               </MenuItem>
             ))}
-          <MenuSeparator />
         </>
       )}
+      {status?.state === 'ready' && account.enabled && account.provider !== 'operator' && <ModelRefresh id={account.id} />}
+      <MenuSeparator />
       {/* The usual efforts one level down, so the menu fits above the box on a short window; Persistent stays one click away. */}
       {(plain.length > 0 || missing) && <DropdownMenu.Sub>
         <DropdownMenu.SubTrigger

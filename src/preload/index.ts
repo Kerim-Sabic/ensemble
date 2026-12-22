@@ -19,6 +19,7 @@ const METHODS = [
   'updateAccount',
   'removeAccount',
   'refreshAccounts',
+  'refreshModels',
   'login',
   'submitLoginCode',
   'cancelLogin',

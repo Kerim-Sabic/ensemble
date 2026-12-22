@@ -7,6 +7,7 @@ import { ACCENT, EFFORT_HINT, PERSISTENT, accentVars, api, cn, effortChoices, ef
 import { Button, IconButton, Menu, MenuItem, Modal, Row, Spinner, Toggle, inputClass } from './ui'
 import { Orb, UsageBar } from './Orb'
 import { AccountResets } from './Resets'
+import { ModelRefresh } from './ModelRefresh'
 
 const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKey }> = {
   // Not added here: the Operator is turned on in Settings › Operator.
@@ -83,12 +84,14 @@ export function GeminiManual({ onRecheck, checking }: { onRecheck(): void; check
 export function Picker<T extends string>({
   value,
   options,
+  footer,
   onChange,
   placeholder,
   width,
 }: {
   value: T | null
   options: { value: T; label: string; hint?: ReactNode }[]
+  footer?: ReactNode
   onChange(v: T): void
   placeholder?: string
   width?: number
@@ -110,6 +113,7 @@ export function Picker<T extends string>({
           {o.label}
         </MenuItem>
       ))}
+      {footer}
     </Menu>
   )
 }
@@ -469,6 +473,14 @@ export function AccountSheet() {
   const isLead = useStore((s) => leadOf(s)?.id === id)
   const home = useStore((s) => s.env.home)
   const smart = useStore((s) => s.settings.smartModels)
+  const autoUpdateClaude = useStore(s => s.settings.autoUpdateClaude === true)
+  const [canUpdate, setCanUpdate] = useState(false)
+  useEffect(() => {
+    if (account?.provider !== 'claude') return
+    let active = true
+    void api.setupStatus().then(info => { if (active) setCanUpdate(!!info.claudeCanUpdate) }).catch(() => {})
+    return () => { active = false }
+  }, [account?.provider, id])
   const setModal = useStore((s) => s.setModal)
   const run = useStore((s) => s.run)
   const [refreshing, setRefreshing] = useState(false)
@@ -632,9 +644,15 @@ export function AccountSheet() {
 
             <Section title="How it works">
               <div className="divide-y divide-line rounded-[12px] px-3.5 shadow-[inset_0_0_0_1px_var(--line)]">
-                {models.length > 1 && (
+                {(models.length > 1 || (status?.state === 'ready' && account.enabled)) && (
                   <Row label="Model">
-                    <Picker value={account.model || ''} options={models} width={280} onChange={(v) => void run(api.updateAccount(account.id, { model: v || null }))} />
+                    <Picker value={account.model || ''} options={models} width={280} onChange={(v) => void run(api.updateAccount(account.id, { model: v || null }))}
+                      footer={account.enabled && status?.state === 'ready' && <ModelRefresh id={account.id} />} />
+                  </Row>
+                )}
+                {account.provider === 'claude' && (canUpdate || autoUpdateClaude) && (
+                  <Row label="Keep Claude Code updated" hint="Checks every 30 minutes while Ensemble is open. Installs updates for all Claude accounts on this computer.">
+                    <Toggle checked={autoUpdateClaude} onChange={v => void run(api.updateSettings({ autoUpdateClaude: v }))} label="Keep Claude Code updated" />
                   </Row>
                 )}
                 {(account.provider !== 'gemini' || efforts.length > 0 || !!account.effort) && (

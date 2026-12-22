@@ -401,7 +401,7 @@ export class DemoRuntime implements AgentRuntime {
     this.editedPaths.clear()
     let last = ''
     let edited = false
-    const MODELS: Record<string, string> = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' }
+    const MODELS: Record<string, string> = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'claude-haiku-5-5' }
     this.emit({ type: 'session', sessionId: `demo-${this.o.account.id}`, model: this.o.account.provider === 'claude' ? MODELS[this.o.model || ''] || 'claude-fable-5-2' : this.o.model || this.o.defaultModel || (this.o.account.provider === 'gemini' ? 'gemini-pro-demo' : 'gpt-6.1-sol') })
     // An account with nothing left fails the turn a moment in, as a real one does (with the "simulate a limit" lead below, this is what drives the handover paths).
     if (this.o.outUntil?.()) {

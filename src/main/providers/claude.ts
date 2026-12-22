@@ -6,6 +6,7 @@ import {
   createSdkMcpServer,
   tool,
   type McpServerConfig,
+  type ModelInfo,
   type Options,
   type PermissionMode,
   type Query,
@@ -721,6 +722,27 @@ export interface ClaudeProbe {
   usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> | null
 }
 
+/** Keep the CLI's selectable alias, but show its actual target in every picker and briefing.
+ * Older clients sometimes put the version only in the first part of the description. */
+export function claudeModelOption(m: ModelInfo): ModelOption {
+  const { value, resolvedModel, supportedEffortLevels: efforts } = m
+  let label = m.displayName || value
+  let description = m.description || ''
+  const id = /^claude-([a-z]+)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$/i.exec(resolvedModel || value)
+  const prefix = /^(?:Claude )?([a-z]+) (\d+(?:\.\d+)?)(?:\s*·\s*|$)/i.exec(description)
+  const name = /^(?:Claude )?([a-z]+)(?: \d+(?:\.\d+)?)?(.*)$/i.exec(label)
+  if (value !== 'default' && name) {
+    const family = name[1].toLowerCase()
+    const version = id?.[1].toLowerCase() === family ? id[2] + (id[3] ? '.' + id[3] : '')
+      : prefix?.[1].toLowerCase() === family && !resolvedModel ? prefix[2] : null
+    if (version) {
+      label = name[1] + ' ' + version + name[2]
+      if (prefix?.[1].toLowerCase() === family) description = description.slice(prefix[0].length)
+    }
+  }
+  return { value, resolvedModel, label, description, efforts }
+}
+
 const pct = (w: { utilization: number | null; resets_at: string | null } | null | undefined): UsageWindow | undefined =>
   w && typeof w.utilization === 'number'
     ? { utilization: Math.min(1, Math.max(0, w.utilization / 100)), resetsAt: w.resets_at ? Date.parse(w.resets_at) : null }
@@ -730,7 +752,7 @@ const pct = (w: { utilization: number | null; resets_at: string | null } | null 
  * Starts a session without sending anything, reads the account, its models and
  * its plan usage, then closes. Costs no usage.
  */
-export async function probeClaude(configDir: string | null, cwd: string, executable?: string | null): Promise<ClaudeProbe> {
+export async function probeClaude(configDir: string | null, cwd: string, executable?: string | null, modelsOnly = false): Promise<ClaudeProbe> {
   const input = new AsyncQueue<SDKUserMessage>()
   const q = query({
     prompt: input,
@@ -740,6 +762,7 @@ export async function probeClaude(configDir: string | null, cwd: string, executa
       persistSession: false,
       settingSources: [],
       mcpServers: {},
+      ...(modelsOnly ? { strictMcpConfig: true, tools: [] } : {}),
       stderr: () => {},
       ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
     },
@@ -752,9 +775,16 @@ export async function probeClaude(configDir: string | null, cwd: string, executa
     }
   })()
   try {
-    const timeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
-      Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('Timed out talking to Claude Code')), ms))])
+    const timeout = <T>(p: Promise<T>, ms: number): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout>
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out talking to Claude Code')), ms)
+      })
+      return Promise.race([p, deadline]).finally(() => clearTimeout(timer))
+    }
     const init = await timeout(q.initializationResult(), 25000)
+    const models = (init.models || []).map(claudeModelOption)
+    if (modelsOnly) return { models, email: init.account?.email, commands: [], usage: null }
     let usage: ClaudeProbe['usage'] = null
     try {
       const u = await timeout(q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), 20000)
@@ -774,12 +804,7 @@ export async function probeClaude(configDir: string | null, cwd: string, executa
       email: init.account?.email,
       plan: init.account?.subscriptionType,
       organization: init.account?.organization,
-      models: (init.models || []).map((m) => ({
-        value: m.value,
-        label: m.displayName,
-        description: m.description,
-        efforts: m.supportedEffortLevels,
-      })),
+      models,
       commands: (init.commands || [])
         .filter((c) => c.name && !c.name.startsWith('_') && !HIDDEN_COMMANDS.has(c.name))
         .slice(0, 80)
