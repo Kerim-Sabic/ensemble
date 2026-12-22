@@ -2,6 +2,16 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.6.0 (2026-12-22)
+
+- **Restarting into an update takes seconds, not minutes.** Ensemble unpacks and checks the new version while you work, so **Restart now** only has to put it in place. The card shows the size and the time left. This is for Windows, starts with the update after this one and needs about 2 GB of free space.
+- **An update keeps the version you have until the new one is whole.** If the new one can't be unpacked, for example because the drive is full, nothing is installed and Ensemble tells you why. If it can't start on your computer, the one you had comes back by itself. If the power goes while the two change places, Windows puts your version back when you next sign in.
+- **What's new, in the app.** After an update, Ensemble tells you what changed since the version you had. Open it any time from the logo's menu.
+- **Use Google Colab.** Your agents can write and run code in a Colab notebook, for training a model or rendering on Google's computers. Set it up under **Connectors → Google Colab**. Ensemble asks before the first use in each chat, and again before a chat may use another chat's notebook. Only you can say yes. It uses your own Google sign-in and Colab plan.
+- **Effort is easy to find.** The effort level is now always in view under the model list. Set it with one click, for one account or for all your accounts of the same kind.
+- **See how much Gemini you have left.** Open your Gemini account to see what Google says is left, and what you used in Ensemble. If Google gives no clear number, Ensemble shows its words instead of guessing.
+- **Time travel tells missing from deleted.** When a whole folder is missing, its notes are listed as not found, no longer as deleted. Deletions an earlier version already recorded stay in the timeline.
+
 ## 8.5.0 (2026-12-22)
 
 - **See what happened while you were away.** Come back after a longer break and Ensemble offers one page: what finished, what needs you, what went wrong and how to go on, with the pictures and files the agents made. Answer and review right there. It uses only what Ensemble recorded, so it costs no allowance. Open it again any time from Mission control.
