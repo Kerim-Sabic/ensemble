@@ -17,9 +17,10 @@ import {
   type ModelOption,
   type Provider,
   type Supply,
+  type UsageWindow,
 } from '@shared/types'
 import { supplyNow, supplyOf } from '@shared/failover'
-import { readGeminiUsage } from '@shared/gemini-usage'
+import { readGeminiUsage, type GeminiWindows } from '@shared/gemini-usage'
 import { claudeResets } from '@shared/resets'
 import { exists, readJson, slugify, writeJson } from './util'
 import { claudeEnv, claudeModelOption, probeClaude } from './providers/claude'
@@ -748,12 +749,15 @@ export class AccountManager {
       if (!exe || !this.google.usage) return { state: exe ? 'not-offered' : 'signed-out', at: Date.now() }
       said = await this.google.usage(exe, geminiCheckDir(this.host.dataDir), AbortSignal.timeout(30_000))
     }
-    if (said.state !== 'answered') return { state: said.state, at: Date.now() }
+    if (said.state !== 'answered') {
+      if (said.state === 'not-offered') this.setGoogleUsage(accountId, {})
+      return { state: said.state, at: Date.now() }
+    }
     const read = readGeminiUsage(said.text)
     const known = !!(read.session || read.weekly)
     // Signed out, or another account, while Google was answering.
-    if (known && this.statuses.get(accountId)?.state === 'ready') this.setUsage(accountId, read)
-    return { state: known ? 'read' : said.text ? 'words' : 'not-offered', text: said.text.slice(0, 6000) || undefined, at: Date.now() }
+    if (this.statuses.get(accountId)?.state === 'ready') this.setGoogleUsage(accountId, read)
+    return { state: known ? 'read' : said.text ? 'words' : 'not-offered', ...read, text: said.text.slice(0, 6000) || undefined, at: Date.now() }
   }
 
   private progress(p: LoginProgress): void {
@@ -770,9 +774,25 @@ export class AccountManager {
     this.host.googleDisconnected?.(accountId)
   }
 
+  /**
+   * Each answer replaces the one before: a limit Google no longer names is not known any more. For the rest of the app only
+   * a limit with its refill time counts, because nothing else would ever say that the number is old.
+   */
+  private setGoogleUsage(accountId: string, read: GeminiWindows): void {
+    const lasting = (w: UsageWindow | undefined): UsageWindow | undefined => (w?.resetsAt ? w : undefined)
+    const now = { session: lasting(read.session), weekly: lasting(read.weekly) }
+    if (!now.session && !now.weekly) return this.dropUsage(accountId)
+    this.usage.delete(accountId)
+    this.setUsage(accountId, now)
+  }
+
   /** The next sign-in can be somebody else's: what Google said about this one goes with it. */
   private forgetGoogleUsage(accountId: string): void {
     this.googleSaid = undefined
+    this.dropUsage(accountId)
+  }
+
+  private dropUsage(accountId: string): void {
     if (!this.usage.delete(accountId)) return
     this.host.emit({ type: 'account-usage', usage: { accountId, updatedAt: Date.now() } })
     writeJson(this.usageFile, [...this.usage.values()])

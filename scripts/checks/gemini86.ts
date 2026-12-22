@@ -1,6 +1,8 @@
 // The Gemini allowance: how Google's answer to "/usage" is read, that the command is sent only when its CLI lists it and
 // never becomes a message to the model, and that a turn without token figures is still counted. Everything runs against a
 // stand-in for the CLI in memory: no Google account, no request, no allowance.
+import fs from 'node:fs'
+import path from 'node:path'
 import { AgentApp, ClientApp, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk'
 import { askGeminiUsage } from '../../src/main/providers/gemini-acp'
 import { AccountManager } from '../../src/main/accounts'
@@ -71,6 +73,10 @@ const checks: Checks = async (c) => {
   c.same('Around New Year the next one is meant', new Date(resetTime('Jan 2, 8:00 AM', new Date(2026, 11, 30).getTime()) as number).getFullYear(), 2027)
   c.same('Nonsense gives nothing', [short(''), short('%%% week 5h'), readGeminiUsage('Gemini weekly 400% left', now)], [[null, null], [null, null], {}])
 
+  c.same('The end of a longer number, a range or a minus is not a share', ['1000% left', '1,000% left', '1 000% left', '-5% left', '5-71% left', '400% used'].map((x) => short(`Gemini\nWeekly limit ${x}`)), Array(6).fill([null, null]))
+  c.same('Two shares in one line: which is which is not guessed', ['35% used, 65% remaining', '65% remaining (35% used)', '71% left, five-hour 88% left'].map((x) => short(`Gemini\nWeekly limit ${x}`)), Array(3).fill([null, null]))
+  c.same('Nothing left, and all of it left, are read', short('Gemini\nWeekly 0% left, resets in 2 days\n5h limit 100% left'), [[0, null], [1, 48]])
+
   const ask = (g: ReturnType<typeof cli>, wait = 300, limit = 4000) => askGeminiUsage('stand-in', c.work, AbortSignal.timeout(limit), g.connect, wait)
   const good = cli({ says: LIST })
   c.same('Asked once, with the command alone, in an empty session without tools', [await ask(good), good.log.prompts, good.log.servers, good.log.closed], [{ state: 'answered', text: LIST }, ['/usage'], [0], 1])
@@ -91,9 +97,10 @@ const checks: Checks = async (c) => {
   const events: HubEvent[] = []
   let asked = 0
   let text = LIST
+  let broken = false
   const m = new AccountManager({ demo: false, dataDir, claudePath: () => null, emit: (e: HubEvent) => events.push(e) } as unknown as ConstructorParameters<typeof AccountManager>[0], {
     find: () => 'stand-in', probe: async () => [{ value: 'gemini-pro-example', label: 'Gemini Pro', isDefault: true }], account: async () => true,
-    download: async () => 'stand-in', usage: async () => { asked++; return { state: 'answered' as const, text } },
+    download: async () => 'stand-in', usage: async () => { asked++; if (broken) throw new Error('no answer'); return { state: 'answered' as const, text } },
   })
   try {
     const a = m.accounts.find((x) => x.provider === 'gemini') || m.add({ name: 'Gemini', provider: 'gemini' })
@@ -110,6 +117,29 @@ const checks: Checks = async (c) => {
     text = 'Signed in as somebody. No account quota summary is available.'
     const words = await m.geminiAllowance(a.id, true)
     c.same('Words without numbers are passed on as words', [words.state, words.text, m.usage.get(a.id)?.weekly], ['words', text, undefined])
+    // Each answer replaces the last one. Asked again at once here: the rest between two questions is checked above.
+    const next = async (said: string | null) => {
+      ;(m as unknown as { googleSaid?: unknown }).googleSaid = undefined
+      if (said === null) broken = true
+      else [text, broken] = [said, false]
+      const r = await m.geminiAllowance(a.id, true)
+      const left = (w?: { utilization: number }) => (w ? w.utilization : null)
+      return [r.state, left(r.session), left(r.weekly), left(m.usage.get(a.id)?.session), left(m.usage.get(a.id)?.weekly)]
+    }
+    c.same('Both limits, then only one, then none: nothing of an older answer is left', [
+      await next(LIST),
+      await next('Gemini models\n  Five-hour limit   50% remaining   Resets in 4h'),
+      await next('Signed in as somebody. No account quota summary is available.'),
+    ], [['read', 0.12, 0.29, 0.12, 0.29], ['read', 0.5, null, 0.5, null], ['words', null, null, null, null]])
+    c.same('A limit without its refill time is shown with its answer and kept nowhere', [
+      await next('Gemini models\n  Weekly limit   80% remaining'),
+      await next('No account quota summary is available.'),
+      await next('Gemini models\n  Five-hour limit   50% remaining   Resets in 4h'),
+    ], [['read', null, 0.2, null, null], ['words', null, null, null, null], ['read', 0.5, null, 0.5, null]])
+    const before = m.usage.get(a.id)?.updatedAt
+    c.same('No answer leaves the last one, with its own time', [await next(null), m.usage.get(a.id)?.updatedAt === before], [['failed', null, null, 0.5, null], true])
+    const disk = JSON.parse(fs.readFileSync(path.join(dataDir, 'usage.json'), 'utf8')) as { accountId: string; weekly?: unknown }[]
+    c.same('On disk too', disk.filter((u) => u.accountId === a.id).map((u) => u.weekly ?? null), [null])
   } finally {
     hub.dispose()
   }

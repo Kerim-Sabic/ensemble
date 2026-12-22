@@ -129,6 +129,9 @@ export interface GeminiAllowance {
    * 'not-offered': this version of its CLI does not tell apps. */
   state: 'read' | 'words' | 'not-offered' | 'signed-out' | 'failed'
   text?: string
+  /** Its numbers, for 'read'. A limit it did not name is not there, whatever an earlier answer said. */
+  session?: UsageWindow
+  weekly?: UsageWindow
   at: number
 }
 

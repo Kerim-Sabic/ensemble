@@ -50,6 +50,9 @@ export function resetTime(text: string, now: number): number | null {
   return today > now ? today : time(new Date(now + 24 * HOUR))
 }
 
+/** A share of 100, whole: not the end of a longer number ("1000%", "1,000%"), of a range or of something below zero. */
+const SHARE = /(?<![\d.,\-–−])(100|\d{1,2})(?:[.,](\d{1,2}))?\s*%/
+
 /** The Gemini limits in Google's answer. A group of other models (Claude, GPT) in the same list is not this account's. */
 export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
   const lines = String(text || '').slice(0, 20_000).split(/\r?\n/).map(plain).filter(Boolean)
@@ -63,13 +66,15 @@ export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
   for (const line of lines) {
     if (/\bgemini\b/i.test(line)) group = 'gemini'
     else if (/\b(?:claude|gpt|gpt-oss|anthropic|openai)\b/i.test(line)) group = 'other'
-    const pct = /(\d{1,3}(?:[.,]\d+)?)\s*%/.exec(line)
+    const pct = SHARE.exec(line)
     if (!pct || group !== 'gemini') continue
     const cut = line.search(/\b(?:resets?|refresh(?:es)?|refills?|renews?)\b/i)
     const what = cut > pct.index ? line.slice(0, cut) : line
     const kind = /\bweek(?:ly)?\b|\b7[- ]?days?\b/i.test(what) ? 'weekly' : /\b(?:5|five)[- ]?(?:h|hrs?|hours?)\b/i.test(what) ? 'session' : null
-    const way = left.test(what) ? 'left' : used.test(what) ? 'used' : overall
-    const value = Number(pct[1].replace(',', '.')) / 100
+    // "35% used, 65% remaining", or two limits in one line: which number is which is not for us to say.
+    if (SHARE.test(what.slice(pct.index + pct[0].length))) continue
+    const way = left.test(what) && used.test(what) ? null : left.test(what) ? 'left' : used.test(what) ? 'used' : overall
+    const value = Number(`${pct[1]}.${pct[2] || 0}`) / 100
     if (!kind || !way || !(value >= 0 && value <= 1) || out[kind]) continue
     const when = resetTime(cut > pct.index ? line.slice(cut) : line.slice(pct.index + pct[0].length), now)
     const longest = (kind === 'weekly' ? 8 * 24 : 6) * HOUR
