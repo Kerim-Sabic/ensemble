@@ -414,6 +414,24 @@ export async function forget(repo: string, at: string): Promise<boolean> {
   return (await git(repo, ['worktree', 'remove', '--force', at])).code === 0
 }
 
+/** What git writes as the reason of its own lock on a folder, for as long as it is making it. */
+const MAKING = 'initializing'
+
+/** Whether git has a folder on its list, there or not, and the reason of a lock on it. Null: it is not on it, or git did not say. */
+async function onList(repo: string, at: string): Promise<{ locked?: string } | null> {
+  const placeOf = async (x: string): Promise<string> => {
+    const up = path.dirname(path.resolve(x))
+    return finish(path.join(await fs.promises.realpath(up).catch(() => up), path.basename(x)))
+  }
+  const mine = await placeOf(at)
+  for (const block of (await git(repo, ['worktree', 'list', '--porcelain', '-z'])).out.split('\0\0')) {
+    const said = block.split('\0')
+    const its = said.find((l) => l.startsWith('worktree '))?.slice(9)
+    if (its && (await placeOf(its)) === mine) return { locked: said.find((l) => /^locked(?: |$)/.test(l))?.slice(7) }
+  }
+  return null
+}
+
 /** Moves a copy out of the way, checks that it is still what was looked at, and lets go of what git has. `last`: asked right before that, and may take its time. `still`: asked in the very step that moves it. */
 export async function setAside(c: Copy, hooks: MoveHooks, still: () => string | null, last?: () => Promise<string | null>): Promise<Removal> {
   await hooks.between?.('checked', c.path)
@@ -534,6 +552,12 @@ export type Back =
 
 export interface ToBring { path: string; repo: string; branch: string; sha: string; key?: string; held?: HeldFiles }
 
+/** On the disk, not only on its way there. */
+async function flush(at: string): Promise<void> {
+  const h = await fs.promises.open(at, 'r+')
+  await h.sync().finally(() => h.close())
+}
+
 const pointer = async (at: string): Promise<string | null> => {
   const dot = path.join(at, '.git')
   const st = await fs.promises.lstat(dot).catch(() => null)
@@ -564,10 +588,7 @@ export const WRITING = '.ensemble-bringing-back'
 async function place(at: string, f: string): Promise<void> {
   const from = path.join(at, WRITING, f)
   const to = path.join(at, f)
-  if (!(await fs.promises.lstat(from)).isSymbolicLink()) {
-    const h = await fs.promises.open(from, 'r+')
-    await h.sync().finally(() => h.close())
-  }
+  if (!(await fs.promises.lstat(from)).isSymbolicLink()) await flush(from)
   await patiently(async () => {
     if (!(await fs.promises.lstat(to).catch(() => null))) await fs.promises.rename(from, to)
   })
@@ -593,22 +614,24 @@ async function unlock(admin: string): Promise<void> {
   }
 }
 
-/** Begins that list, or goes on with the one that is there. False: the copy is whole already. */
+/**
+ * Makes that list. False: the copy is whole already. One that is there from before is made again, in one step: after a
+ * power cut it can be rubbish, and nothing is in it that is not known from elsewhere.
+ */
 async function listing(at: string, admin: string, repo: string, key: string, about: About | null): Promise<boolean> {
   const mine = path.join(admin, LIST)
   await unlock(admin)
-  if (await there(mine)) return true
-  if (await there(path.join(admin, 'index'))) return false
+  if (!(await there(mine)) && (await there(path.join(admin, 'index')))) return false
   await ask(at, ['read-tree', about?.index || (await stagedIn(repo, key)) || 'HEAD'], { GIT_INDEX_FILE: mine })
   return true
 }
 
-/** Writes the files git has into a folder that has the others. A file that is there is never written over. */
-async function fill(at: string, repo: string, key: string, about: About | null, between?: MoveHooks['between']): Promise<void> {
+/** Writes the files git has into a folder that has the others. A file that is there is never written over. `begun`: the list was made just now. */
+async function fill(at: string, repo: string, key: string, about: About | null, begun = false, between?: MoveHooks['between']): Promise<void> {
   const admin = await pointer(at)
   if (!admin) throw new Error('git does not know the folder')
   const env = { GIT_INDEX_FILE: path.join(admin, LIST) }
-  if (!(await listing(at, admin, repo, key, about))) return
+  if (!begun && !(await listing(at, admin, repo, key, about))) return
   const tracked = await listedByGit(at, env)
   const gone = new Set(about?.missing || [])
   const need: string[] = []
@@ -648,18 +671,31 @@ async function fill(at: string, repo: string, key: string, about: About | null, 
   // Only what git is told of them: the files themselves are back already.
   if (told.length) await feed(at, ['--literal-pathspecs', 'add', '-f', '-N', '--pathspec-from-file=-', '--pathspec-file-nul'], told.join('\0') + '\0', env).catch(() => undefined)
   await git(at, ['update-index', '-q', '--refresh'], env)
+  await patiently(() => flush(env.GIT_INDEX_FILE))
   await patiently(() => fs.promises.rename(env.GIT_INDEX_FILE, path.join(admin, 'index')))
 }
 
-/** Takes back what bringing back had begun, while the set-aside folder is still in its place, or when there is none. */
-async function undoReturn(j: Journal): Promise<void> {
+/**
+ * Takes back what bringing back had begun, while the set-aside folder is still in its place, or when there is none.
+ * `over`: the git that made the folder has ended.
+ */
+async function undoReturn(j: Journal, over = false): Promise<void> {
+  // Git was ended while it made the folder, and its own lock is left on it. The place was free when this began, so a lock
+  // with that reason is from then; one with any other is somebody's. A git that outlived the app is through in a moment.
+  const cut = async (): Promise<boolean> => (await onList(j.repo, j.path))?.locked === MAKING
+  let left = await cut()
+  for (let k = 0; left && !over && k < 6; k++) {
+    await new Promise((r) => setTimeout(r, 500))
+    left = await cut()
+  }
   if (j.held) await fs.promises.unlink(path.join(j.held, '.git')).catch(() => undefined)
   const inside = await contents(j.path)
   if (inside && (!inside.length || (inside.length === 1 && inside[0] === '.git'))) {
     await fs.promises.unlink(path.join(j.path, '.git')).catch(() => undefined)
     await fs.promises.rmdir(j.path).catch(() => undefined)
   }
-  await forget(j.repo, j.path)
+  if (left && !fs.existsSync(j.path)) await git(j.repo, ['worktree', 'remove', '--force', '--force', j.path])
+  else await forget(j.repo, j.path)
   if (j.made) await git(j.repo, ['update-ref', '-d', `refs/heads/${j.branch}`, j.sha])
 }
 
@@ -679,9 +715,10 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   // Still on git's list without a folder (a clean-up that was cut off): the branch counts as checked out there until it is off.
   if (!fs.existsSync(r.path)) await forget(r.repo, r.path)
   let at = r.path
-  for (let n = 2; fs.existsSync(at); n++) at = `${r.path}-${n}`
+  // Not in the place of a folder that is only away for now either: git still has that one on its list.
+  for (let n = 2; fs.existsSync(at) || (await onList(r.repo, at)); n++) at = `${r.path}-${n}`
   const has = (await git(r.repo, ['cat-file', '-e', `${r.sha}^{commit}`])).code === 0
-  if (!has) return { ok: false, at: held ?? undefined, error: `Its last commit, ${r.sha.slice(0, 10)}, is not in the project any more.${held ? ` Its other files are at ${held}.` : ''}` }
+  if (!has) return { ok: false, at: held ?? undefined, error: `Its last commit, ${r.sha.slice(0, 10)}, is not in the project any more.${held ? ` Its other files are at ${held}, and are not deleted while it is missing.` : ''}` }
   let tip: string | null
   let branch = r.branch
   try {
@@ -695,7 +732,7 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   const j: Journal = { step: 'returning', key: r.key || '', path: at, held: held || '', repo: r.repo, branch, sha: r.sha, made: !old }
   if (hooks.journal && !hooks.journal(j)) return { ok: false, error: 'Nothing can be written to disk.' }
   const none = async (said: { error: string; moved?: boolean }): Promise<Back> => {
-    await undoReturn(j)
+    await undoReturn(j, true)
     hooks.journal?.(null)
     return { ok: false, ...said }
   }
@@ -724,7 +761,7 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
       if (no) return await none({ error: `A program has something open in ${held}, where its files are set aside.` })
       await hooks.between?.('returned', at)
     }
-    await fill(at, r.repo, j.key, about, hooks.between)
+    await fill(at, r.repo, j.key, about, true, hooks.between)
     await hooks.between?.('filled', at)
   } catch (e) {
     if (held && (await there(held))) return none({ error: `It could not be brought back: ${(e as Error).message}` })

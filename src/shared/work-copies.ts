@@ -61,6 +61,8 @@ export interface RemovedCopy {
   aged?: number
   /** The longest stretch in `aged` that rests on the clock alone. */
   trusted?: number
+  /** It could not be brought back when that was last looked at: its project or its drive was away. */
+  apart?: boolean
   /** When what was set aside is deleted, at the earliest. Worked out for the window. */
   due?: number
   /** The 30 days are over: what was set aside, and git's mark on a discarded commit, are gone. */

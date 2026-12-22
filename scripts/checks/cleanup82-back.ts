@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { WorkCopies } from '../../src/main/copies'
 import { WRITING } from '../../src/main/set-aside'
+import { createWorktree } from '../../src/main/worktrees'
 import * as words from '../../src/shared/work-copies'
 import { differences, furnish, listed, picture, project, put, sh, yard, type Made } from './cleanup81-aside'
 import type { Ctx } from './ctx'
@@ -313,10 +314,182 @@ export default async function (c: Ctx): Promise<void> {
       await w.dispose()
     }
 
+    // ───── away for longer than the 30 days, and then back: the project, or the drive with the files ─────
+    const returned = async (): Promise<void> => {
+      type What = { gone: string; other?: boolean; back?: (from: string, to: string) => void }
+      const cases: [string, (home: string, p: string) => What][] = [
+        ['the project folder', (_h, p) => ({ gone: p })],
+        ['the drive its files are set aside on', (h) => ({ gone: path.join(h, 'copies') })],
+        ['the project, with another one in its place meanwhile', (_h, p) => ({ gone: p, other: true })],
+      ]
+      for (const [i, [what, how]] of cases.entries()) {
+        const home = path.join(root, `returned-${i}`)
+        const p = project(home, 'shop')
+        const base = path.join(home, 'copies')
+        fs.mkdirSync(base, { recursive: true })
+        const wt = await createWorktree({ cwd: p, taskId: 't1', title: 'Raise the price', root: base })
+        put(wt.path, '.env', 'KEY=only here')
+        let wall = Date.now()
+        let up = 5 * DAY
+        const begin = (): WorkCopies => {
+          const x: WorkCopies = app(`returned-app-${i}`, p, () => [], { days: () => null })
+          x.now = () => wall
+          x.up = () => up
+          return x
+        }
+        let w = begin()
+        const pass = async (ms: number, times = 1): Promise<void> => {
+          for (let k = 0; k < times; k++) {
+            wall += ms
+            up += ms
+            await w.tick()
+          }
+        }
+        await w.discard(wt, (await w.loss(wt)).stamp)
+        const row = w.view().history[0]
+        const env = path.join(row.held!.dir, '.env')
+        await pass(DAY)
+        const { gone, other } = how(home, p)
+        fs.renameSync(gone, `${gone}-away`)
+        if (other) project(home, 'shop')
+        await pass(DAY, 40)
+        const due = w.view().history[0].due!
+        // The app is started anew while it is away: what it knows of that is on the disk.
+        await w.dispose()
+        w = begin()
+        await pass(DAY)
+        const no = await w.back(row.id)
+        if (other) fs.renameSync(gone, `${gone}-other`)
+        fs.renameSync(`${gone}-away`, gone)
+        await pass(60_000)
+        const now = w.view().history[0]
+        check(`${what} away for 40 days, then back: the next round of the app deletes nothing`, fs.existsSync(env) && !now.endedAt && !now.held?.goneAt, JSON.stringify([no, now]))
+        check(`${what}: the list gives it at least a week from then, and never a day that is over`, due >= wall - 2 * DAY + 6 * DAY && now.due! >= wall + 6.9 * DAY, JSON.stringify([(due - wall) / DAY, (now.due! - wall) / DAY]))
+        await pass(DAY, 6)
+        const b = await w.back(row.id)
+        check(`${what}: Bring back returns all of it, six days later`, !no.ok && b.ok && b.path === wt.path && fs.existsSync(path.join(wt.path, '.env')) && fs.readFileSync(path.join(wt.path, '.env'), 'utf8') === 'KEY=only here', JSON.stringify([no, b]))
+        if (other) check('and the refusal said that its files stay', !no.ok && no.error.includes(row.held!.dir) && /not deleted/.test(no.error) && no.at === row.held!.dir, JSON.stringify(no))
+        if (i === 0 && b.ok) {
+          // Nobody wants it: the time does end.
+          await w.discard(wt, (await w.loss(wt)).stamp)
+          const next = w.view().history[0]
+          await pass(DAY, 29)
+          // Away only between two rounds of the app, which never sees it: whoever was told that the files stay is not wrong.
+          fs.renameSync(p, `${p}-away`)
+          const told = await w.back(next.id)
+          fs.renameSync(`${p}-away`, p)
+          await pass(DAY, 2)
+          const kept = fs.existsSync(next.held!.dir)
+          await pass(DAY, 7)
+          check('told between two rounds that the files stay, so they do; a week later the time is over', !told.ok && kept && !fs.existsSync(next.held!.dir) && !!w.view().history[0].endedAt, JSON.stringify([told, kept, w.view().history[0]]))
+        }
+        await w.dispose()
+      }
+    }
+
+    // ───── git ended while it makes the folder: it leaves a lock of its own on it ─────
+    const begun = async (): Promise<void> => {
+      const p = project(path.join(root, 'begun'), 'shop')
+      let n = 0
+      for (const [left, files] of [['all but the end', []], ['no commit yet', ['HEAD', 'commondir']], ['only its place', ['HEAD', 'commondir', 'gitdir']]] as const) for (const bare of [false, true]) {
+        if (bare && files.length) continue
+        const a = await copy(p)
+        if (!bare) put(a.at, '.env', 'KEY=only here')
+        const was = picture(a.at, listed(a.at), [])
+        const name = `begun-${n++}`
+        const one = app(name, p, () => [note(a)])
+        await one.clean('button')
+        const id = one.view().history[0].id
+        one.between = (s) => {
+          if (s !== 'added') return
+          const admin = adminOf(a.at)
+          fs.writeFileSync(path.join(admin, 'locked'), 'initializing\n')
+          for (const f of files) fs.rmSync(path.join(admin, f))
+          if (files.length) fs.rmSync(path.join(a.at, '.git'))
+          // The app ends here: nothing it would still do is done.
+          fs.copyFileSync(path.join(root, name, 'work-copies.json'), path.join(root, `${name}.json`))
+          throw new Error('the app is closed')
+        }
+        const admin = path.join(p, '.git/worktrees', path.basename(a.at))
+        const held = one.view().history[0].held?.dir
+        await one.back(id).catch(() => undefined)
+        await one.dispose()
+        // What the app did after it "ended" is taken back.
+        const cut = path.join(root, `${name}-cut`)
+        fs.mkdirSync(cut, { recursive: true })
+        fs.copyFileSync(path.join(root, `${name}.json`), path.join(cut, 'work-copies.json'))
+        if (!fs.existsSync(admin)) {
+          sh(p, 'worktree', 'add', '-q', '-f', '--no-checkout', a.at, a.branch)
+          fs.writeFileSync(path.join(admin, 'locked'), 'initializing\n')
+          for (const f of files) fs.rmSync(path.join(admin, f))
+          if (files.length) fs.rmSync(path.join(a.at, '.git'))
+        }
+        const two = app(`${name}-cut`, p, () => [note(a)])
+        await two.recover()
+        const b = two.view().history[0].backAt ? { ok: true as const, path: two.view().history[0].backPath! } : await two.back(id)
+        same(`git ended while it made the folder, leaving ${left}${bare ? ', and nothing was set aside' : ''}: Bring back returns it where it was`, b.ok ? [b.path, differences(was, picture(a.at, listed(a.at), [])), sh(a.at, 'status', '--porcelain'), fs.existsSync(path.join(adminOf(a.at), 'locked')), !!held && fs.existsSync(held)] : b, [a.at, [], '', false, false])
+        await two.dispose()
+      }
+
+      // A lock somebody made, whatever it says, is not the app's to take away.
+      for (const why of ['on a stick in my drawer', '']) {
+        const a = await copy(p)
+        put(a.at, '.env', 'KEY=only here')
+        const w = app(`theirs-${why.length}`, p, () => [note(a)])
+        await w.clean('button')
+        const id = w.view().history[0].id
+        sh(p, 'worktree', 'add', '-q', '-b', `mine-${why.length}`, a.at)
+        sh(p, 'worktree', 'lock', ...(why ? ['--reason', why] : []), a.at)
+        fs.renameSync(a.at, `${a.at}-stick`)
+        const b = await w.back(id)
+        const list = sh(p, 'worktree', 'list', '--porcelain')
+        check(`a folder of somebody's that is away and locked${why ? ` "${why}"` : ' without a reason'} keeps its place and its lock; the copy comes back beside it`, b.ok && b.path === `${a.at}-2` && fs.readFileSync(path.join(b.path, '.env'), 'utf8') === 'KEY=only here' && list.includes(`branch refs/heads/mine-${why.length}\nlocked`), JSON.stringify([b, list]))
+        await w.dispose()
+      }
+    }
+
+    // ───── the computer lost its power: the app's own list of the files is there, and is rubbish ─────
+    const rubbish = async (): Promise<void> => {
+      const p = project(path.join(root, 'rubbish'), 'shop')
+      const ways: [string, (b: Buffer) => Buffer][] = [
+        ['empty', () => Buffer.alloc(0)],
+        ['zeros', (b) => Buffer.alloc(b.length)],
+        ['zeros from the middle on', (b) => Buffer.concat([b.subarray(0, b.length >> 1), Buffer.alloc(b.length - (b.length >> 1))])],
+        ['short of one file, and otherwise sound', () => Buffer.alloc(0)],
+      ]
+      for (const [n, [what, make]] of ways.entries()) for (const bare of [false, true]) {
+        if (bare && n % 2 === 0) continue
+        const a = await copy(p)
+        if (!bare) put(a.at, '.env', 'KEY=only here')
+        put(a.at, 'src/new.js', 'a new module\n')
+        sh(a.at, 'add', 'src/new.js')
+        const was = picture(a.at, listed(a.at), [])
+        const git = state(a.at)
+        const name = `rubbish-${n}-${bare}`
+        const one = app(name, p, () => [note(a)])
+        await one.discard(a.wt, (await one.loss(a.wt)).stamp)
+        const id = one.view().history[0].id
+        one.between = (s) => {
+          if (s !== 'written') return
+          const list = path.join(adminOf(a.at), 'ensemble-index')
+          if (n === 3) execFileSync('git', ['rm', '-q', '--cached', 'notes.md'], { cwd: a.at, windowsHide: true, env: { ...process.env, GIT_INDEX_FILE: list } })
+          else fs.writeFileSync(list, make(fs.readFileSync(list)))
+          throw new Error('the app is closed')
+        }
+        await one.back(id)
+        await one.dispose()
+        const two = app(name, p, () => [note(a)])
+        await two.recover()
+        const row = two.view().history[0]
+        same(`the list of files is ${what}${bare ? ', with nothing set aside' : ''}: the next start finishes it, staged work and all`, row.backAt ? [two.view().trouble, differences(was, picture(a.at, listed(a.at), [])), state(a.at), locks(adminOf(a.at))] : [two.view().trouble, row], [undefined, [], git, []])
+        await two.dispose()
+      }
+    }
+
     // The one that slows every answer of the disk is alone; the others share nothing.
     said()
     await twice()
-    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed()])
+    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed(), returned(), begun(), rubbish()])
     for (const d of done) if (d.status === 'rejected') throw d.reason
   } finally {
     clear()

@@ -6,7 +6,7 @@ import {
   cleanDays, CLEAN_DAYS_DEFAULT, HELD_DAYS, sizeWords, type CopiesOffer, type CopiesResult, type CopiesView, type DropResult, type HeldFiles, type RemovedCopy, type WorkCopy,
 } from '@shared/work-copies'
 import type { TaskWorktree } from '@shared/types'
-import { finish, keyOf } from './copy-base'
+import { finish, git, keyOf, there } from './copy-base'
 import { clearPlace, dropHeld, holdingOf, recoverStep, strays, unpin } from './set-aside'
 import { readJson, uid, writeJson } from './util'
 import {
@@ -27,6 +27,8 @@ const FIRST_MS = 8 * MINUTE
 /** With little room on the drive the next look comes after this long instead of a day. The rules stay the same. */
 const LOW_DISK_MS = 60 * MINUTE
 const HISTORY_KEPT = 1000
+/** What could not be brought back for a while, because its project or its drive was away, stays at least this long once it can be. */
+const AGAIN_MS = 7 * DAY
 /** Only this much of the time the computer was off is counted at once: the clock is the only witness of it. */
 const OFF_MS = DAY
 
@@ -177,7 +179,7 @@ export class WorkCopies {
   }
 
   private isBack(r: RemovedCopy, b: { path: string; branch: string }): void {
-    Object.assign(r, { backAt: this.now(), backPath: b.path, backBranch: b.branch === r.branch ? undefined : b.branch, held: r.held?.goneAt ? r.held : undefined })
+    Object.assign(r, { apart: undefined, backAt: this.now(), backPath: b.path, backBranch: b.branch === r.branch ? undefined : b.branch, held: r.held?.goneAt ? r.held : undefined })
   }
 
   // ───────────── the 30 days ─────────────
@@ -212,10 +214,33 @@ export class WorkCopies {
     for (const r of this.saved.history.filter(running)) {
       if (!free()) return
       if (r.held && !r.held.goneAt && !r.held.mark) await this.alone(() => this.note(r).then(() => void this.save(), () => undefined))
+      if (await this.apart(r)) continue
+      if (r.apart) {
+        r.apart = undefined
+        r.aged = Math.min(r.aged || 0, HELD_DAYS * DAY + (r.trusted || 0) - AGAIN_MS)
+        this.save()
+      }
       if (needs30(r) > 0) continue
       const why = await this.alone(() => this.end(r, 'time', () => (free() ? null : 'Somebody started working.')))
       if (why === null) this.changed(true)
     }
+  }
+
+  /**
+   * Why it could not be brought back now, whatever anybody did: its project is away, the drive with its files, or its
+   * commit. Nothing is deleted while that is so, and it is written down, so that there is time once it is over. The
+   * commit is asked for only when it matters: that takes a git of its own.
+   */
+  private async apart(r: RemovedCopy, all = !!r.apart || needs30(r) <= 0): Promise<string | null> {
+    const base = r.held && !r.held.goneAt ? path.dirname(path.dirname(path.dirname(r.held.dir))) : null
+    const why = !(await there(r.repo)) ? `The project folder ${r.repo} is not there now.`
+      : base && !(await there(base)) ? `The drive or folder ${base} is not there now.`
+        : all && (await git(r.repo, ['cat-file', '-e', `${r.sha}^{commit}`])).code !== 0 ? `Its last commit, ${r.sha.slice(0, 10)}, is not in the project now.` : null
+    if (why && !r.apart) {
+      r.apart = true
+      this.save()
+    }
+    return why
   }
 
   private async note(r: RemovedCopy): Promise<boolean> {
@@ -231,8 +256,8 @@ export class WorkCopies {
     const said = hold()
     if (said) return said
     if (this.saved.journals.some((j) => j.key === r.key)) return 'It is still being put right.'
-    // Its project may only have another name for a while. Without it nothing could be brought back, so no time runs out.
-    if (by === 'time' && !(await fsp.access(r.repo).then(() => true, () => false))) return `The project folder ${r.repo} is not there now.`
+    const away = by === 'time' ? await this.apart(r) : null
+    if (away) return away
     const h = r.held
     if (h && !h.goneAt && !r.backAt) {
       const base = path.dirname(path.dirname(path.dirname(h.dir)))
@@ -347,7 +372,7 @@ export class WorkCopies {
 
   /** When what was set aside goes, at the earliest. */
   dueOf(r: RemovedCopy): number {
-    return this.now() + Math.max(0, needs30(r))
+    return this.now() + Math.max(r.apart ? AGAIN_MS : 0, needs30(r))
   }
 
   view(): CopiesView {
@@ -613,7 +638,11 @@ export class WorkCopies {
         if (this.saved.journals.some((j) => j.key === r.key)) return { ok: false, error: this.stuck.get(r.key!) || 'It is still being put right. Try again in a few minutes.' }
       }
       const made = await bringBack(r, anew, { journal: this.book({} as RemovedCopy), between: this.between })
-      if (!made.ok) return made
+      if (!made.ok) {
+        // Told that its files stay: from now on that is so, even if no round of the app comes by meanwhile.
+        await this.apart(r, true)
+        return made
+      }
       // The way back is over in the same write that says so.
       this.saved.journals = this.saved.journals.filter((j) => !j.key || j.key !== r.key)
       const from = r.held?.dir
