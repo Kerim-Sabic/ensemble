@@ -40,12 +40,12 @@ import { appendStream, takeStream } from './lib/streams'
 
 /**
  * 'flow' is the Team view (who is talking to whom); 'team' is everyone's chat side by side;
- * 'now' is mission control: every chat that is being worked on, at once.
+ * 'now' is mission control: every chat that is being worked on, at once. 'away' is what happened while the person was gone.
  */
-export type View = 'chat' | 'flow' | 'team' | 'live' | 'memory' | 'library' | 'now' | 'inbox'
+export type View = 'chat' | 'flow' | 'team' | 'live' | 'memory' | 'library' | 'now' | 'inbox' | 'away'
 
 /** Views that are not about one chat, and so stay up whichever chat is open. */
-export const isGlobalView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox'
+export const isGlobalView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox' || v === 'away'
 
 /** One thing an agent was seen doing, for the trail of its recent steps. */
 export interface Step {
@@ -72,6 +72,8 @@ export type Modal =
   | { kind: 'diff'; chatId: string; path: string }
   | { kind: 'review'; chatId: string; taskId: string }
   | { kind: 'shortcuts' }
+  /** A message sent to the wrong chat: where it should go instead. */
+  | { kind: 'move'; chatId: string; accountId: string; itemId: string }
   | { kind: 'import' }
   | { kind: 'folder'; id: string }
   | { kind: 'connectors' }
@@ -305,7 +307,7 @@ const loading = new Map<string, Promise<void>>()
 const held = new Map<string, HubEvent[]>()
 
 /** A message taken back before it started: it is no longer part of the conversation. */
-const withdrawn = (i: Item): boolean => i.kind === 'user' && !!i.withdrawn
+const withdrawn = (i: Item): boolean => i.kind === 'user' && !!i.withdrawn && !i.moved
 
 export const useStore = create<State>((set, get) => {
   /**
@@ -473,7 +475,7 @@ export const useStore = create<State>((set, get) => {
     while (i >= 0 && list[i].id !== ev.id) i--
     if (i < 0) return null
     // A message taken back before it started leaves the transcript.
-    if ('withdrawn' in ev.patch && ev.patch.withdrawn) return { items: { ...s.items, [k]: list.filter((x) => x.id !== ev.id) } }
+    if ('withdrawn' in ev.patch && ev.patch.withdrawn && !('moved' in ev.patch)) return { items: { ...s.items, [k]: list.filter((x) => x.id !== ev.id) } }
     const was = list[i]
     const next = list.slice()
     next[i] = { ...was, ...(more && 'text' in was && !('text' in ev.patch) ? { text: was.text + more } : null), ...ev.patch } as Item

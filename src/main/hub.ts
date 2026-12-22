@@ -43,7 +43,8 @@ import {
   type VaultInfo,
   type SetupStatus,
   type VaultNote,
-  type WorktreeReview, type ResumedClips, baseOf } from '@shared/types'
+  type WorktreeReview, type ResumedClips, type MovedMessage, baseOf } from '@shared/types'
+import { goalOf, loopsOf, movedNote, movedWork, plainFiles, stillOnIt } from '@shared/move'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
 import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
@@ -118,6 +119,7 @@ import { recoveryPlan } from './recovery-plan'
 import { projectRequest, type ReadProject } from './project-context'
 import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
 import { Hands } from './hands/hands'
+import { Away } from './away'
 import type { HandsDrivers } from './hands/types'
 import { ConflictError, Vault, detectVaults, workerFile } from './vault'
 import { findClaude, findCodex } from './locate'
@@ -523,6 +525,8 @@ export class Hub implements SessionHost {
   /** Watches each account's usage and moves work on before it runs out, or as soon as it has. */
   readonly failover: Failover
   readonly hands: Hands
+  /** When the person was last here, and what happened since (src/main/away.ts). */
+  readonly away: Away
   private vault: Vault | null = null
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
@@ -676,6 +680,21 @@ export class Hub implements SessionHost {
       who: (id) => this.accounts.get(id),
       items: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items || [],
       tasks: (chatId) => this.tasks.get(chatId) || [],
+    })
+    this.away = new Away({
+      dataDir: this.dataDir,
+      chats: () => this.chatList(),
+      tasks: (chatId) => this.tasksOf(chatId),
+      lead: (chat) => this.lead(chat)?.id,
+      atWork: (chatId) => {
+        const on = [...this.sessions.values()].filter((s) => s.chat.id === chatId && s.busy)
+        return { busy: on.map((s) => s.account.id), waiting: on.filter((s) => s.state.phase === 'waiting').map((s) => s.account.id) }
+      },
+      read: (chatId, from, budget) => this.tracer.recent(chatId, from, budget),
+      writtenAt: (chatId) => this.tracer.writtenAt(chatId),
+      who: (id) => this.accounts.get(id),
+      base: (id) => this.accounts.get(id)?.spawned?.base || id,
+      offer: (offer) => this.emit({ type: 'away', offer }),
     })
     this.fullAccess = new FullAccess({
       dataDir: this.dataDir,
@@ -862,6 +881,7 @@ export class Hub implements SessionHost {
     this.watches.start()
     this.operator.start()
     this.copies.start()
+    void this.away.start().catch((e) => console.error('[away]', (e as Error).message))
     // Measures what agents really cost, once a minute while any is at work (none run in the demo).
     if (!this.host.demo) this.resources.start(() => [...this.sessions.values()].some((x) => x.busy))
     if (this.host.trial && this.host.demo) await this.setUpTrial()
@@ -3037,6 +3057,65 @@ export class Hub implements SessionHost {
     return true
   }
 
+  /**
+   * A message the person sent to the wrong chat. The work it set off here is stopped (the reply, and the parts that
+   * reply handed out), and the row is marked so nothing ever runs it here again. Work already done stays as it is.
+   * The words and files go back to the window, which puts them in the other chat's message box: nothing is sent.
+   */
+  async moveMessage(chatId: string, accountId: string, itemId: string, to: string | null): Promise<MovedMessage> {
+    const chat = this.need(chatId)
+    const target = to ? this.need(to) : null
+    if (target?.id === chat.id) throw new Error('That message is already in this chat.')
+    const account = this.accounts.get(accountId)
+    const session = this.sessionsOf(chatId).find((s) => s.account.id === accountId)
+    const find = (): Extract<Item, { kind: 'user' }> | undefined => session?.items.find((i): i is Extract<Item, { kind: 'user' }> => i.id === itemId && i.kind === 'user')
+    const row = find()
+    if (!account || !session || !row || row.withdrawn) throw new Error('That message was already moved or taken back.')
+    const place = { chatId: target?.id ?? null, title: target?.title || 'a new chat', at: Date.now() }
+    let how: MovedMessage['how'] = 'over'
+    let tasks = 0
+    let ran = false
+    if (this.dequeue(chatId, accountId, itemId)) how = 'unread'
+    else if (row.steered) how = 'joined'
+    else {
+      // Marked before anything is stopped: a stop puts unread messages back in line, and this one must not be.
+      ran = !row.unsent
+      session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: '', ran } })
+      // A teammate that took over since, because this one ran out of allowance, has the message now.
+      const readers = [accountId, ...(chat.cover?.from === accountId && chat.cover.at >= row.ts ? [chat.cover.to] : [])]
+      const open = movedWork(this.tasksOf(chatId), readers, row.ts)
+      const busy = readers.filter((id) => (id === accountId ? stillOnIt(row, session.items, session.busy, this.tasksOf(chatId), id, chat) : this.sessions.get(`${chatId}:${id}`)?.busy))
+      // A goal or a loop the message itself set up ends with it.
+      const goal = goalOf(chat, row.ts)
+      const loops = loopsOf(chat, row.ts)
+      if (busy.length || open.length || goal || loops.length) how = 'stopped'
+      tasks = open.length
+      for (const id of busy) await this.stop(chatId, id)
+      for (const id of open) await this.cancelTask(chatId, id, false)
+      if (goal && chat.goal?.id === goal.id && chat.goal.status !== 'met') await this.setGoal(chatId, null)
+      for (const l of loops) this.removeLoop(chatId, l.id)
+    }
+    const files = row.attachments || []
+    const missing = files.filter((a) => !exists(a.path)).map((a) => a.name)
+    session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: movedNote(how, tasks, missing), ...(ran ? { ran } : {}) } })
+    if (ran) this.tracer.moved(chatId, accountId, row.ts)
+    // Taken out of the line it left the window's list; it comes back there as the note.
+    const noted = find()
+    if (how === 'unread' && noted) this.emit({ type: 'item', chatId, accountId, item: noted })
+    // Whoever read it is told with their next turn, so they do not go on with it from memory. It wakes nobody.
+    if (how !== 'unread')
+      this.hold(chat, account, { text: `<note>The person moved this message of theirs to another chat, because they had sent it here by mistake: "${row.text.replace(/\s+/g, ' ').trim().slice(0, 240)}" Do not work on it here. Leave what you already changed as it is unless they ask.</note>`, itemIds: [] }, false)
+    session.flush()
+    return {
+      how,
+      tasks,
+      text: row.text,
+      // Only where the file is and what it is called: an approval holds for the one message it was given with.
+      files: plainFiles(files.filter((a) => exists(a.path))),
+      missing,
+    }
+  }
+
   /** Reports and notes that were lined up when the agent was stopped: they stay unread for its next turn. */
   /** An unattended run the user stopped: its agents are handed nothing more until the user speaks. */
   halted(session: AgentSession): boolean {
@@ -3110,6 +3189,7 @@ ${task.brief}`.slice(0, 3000)
     const items = this.sessions.get(`${chatId}:${agentId}`)?.items || []
     const out: string[] = []
     for (const i of items.slice(-12)) {
+      if (i.kind === 'user' && i.withdrawn) continue
       if (i.kind === 'user' || i.kind === 'assistant') out.push(`${i.kind === 'user' ? 'Asked' : 'Said'}: ${i.text}`)
       else if (i.kind === 'peer') out.push(`From a teammate: ${i.text}`)
       else if (i.kind === 'tool') out.push(`Used ${i.name}${i.input ? ` ${JSON.stringify(i.input).slice(0, 160)}` : ''}`)
@@ -5945,7 +6025,7 @@ ${task.brief}`.slice(0, 3000)
       } else if (it.kind === 'peer' && it.tag === 'result') {
         flush()
         lines.push(`Report from ${name(it.from)} on "${it.title || 'a task'}": ${truncate(it.text.trim(), 500)}`)
-      } else if (it.kind === 'user' && it.text.trim()) {
+      } else if (it.kind === 'user' && !it.withdrawn && it.text.trim()) {
         flush()
         lines.push(`The user said: ${truncate(it.text.trim(), 600)}`)
       } else if (it.kind === 'assistant' && it.text.trim()) {
@@ -6522,7 +6602,7 @@ ${task.brief}`.slice(0, 3000)
           words += it.text.length
           team.add(s.account.name)
           if (s.account.id === lead?.id && it.text.trim()) outcome = it.text.trim()
-        } else if (it.kind === 'user' && s.account.id === lead?.id && it.text.trim()) asked.push(truncate(it.text.trim().replace(/\s+/g, ' '), 300))
+        } else if (it.kind === 'user' && !it.withdrawn && s.account.id === lead?.id && it.text.trim()) asked.push(truncate(it.text.trim().replace(/\s+/g, ' '), 300))
         else if (it.kind === 'tool' && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(it.name)) {
           const p = (it.input as Record<string, unknown> | undefined)?.file_path
           if (typeof p === 'string') files.add(p)
@@ -6859,7 +6939,7 @@ ${task.brief}`.slice(0, 3000)
     const lines: string[] = []
     let reply = ''
     for (const it of old.items) {
-      if (it.kind === 'user' && it.text.trim()) lines.push(`User: ${truncate(it.text.trim(), 1500)}`)
+      if (it.kind === 'user' && !it.withdrawn && it.text.trim()) lines.push(`User: ${truncate(it.text.trim(), 1500)}`)
       else if (it.kind === 'assistant' && it.text.trim()) reply = it.text.trim()
       else if (it.kind === 'delegate') lines.push(`${from.name} gave ${name(it.to)} the task "${it.title}".`)
       else if (it.kind === 'peer' && it.tag === 'result') lines.push(`${name(it.from)} reported on "${it.title || 'a task'}" (${it.status || 'done'}): ${truncate(it.text.trim(), 700)}`)
@@ -8159,7 +8239,7 @@ ${task.brief}`.slice(0, 3000)
       if (!items?.length) continue
       if (order.length > 1) out.push(`## ${name(id)}${id === lead?.id ? ' (lead)' : ''}`, '')
       for (const it of items) {
-        if (it.kind === 'user' && it.text.trim()) out.push(`**You:** ${it.text.trim()}`, '')
+        if (it.kind === 'user' && it.text.trim()) out.push(`**You:** ${it.text.trim()}`, '', ...(it.moved ? [`> Moved to ${it.moved.title}`, ''] : []))
         else if (it.kind === 'assistant' && it.text.trim()) out.push(it.text.trim(), '')
         else if (it.kind === 'delegate') out.push(`> Handed to ${name(it.to)}: **${it.title}**`, '')
         else if (it.kind === 'auto') out.push(`> ${it.title}${it.text ? `: ${it.text.replace(/\s+/g, ' ')}` : ''}`, '')
@@ -8207,7 +8287,7 @@ ${task.brief}`.slice(0, 3000)
   private aboutOf(chat: Chat): string {
     const lead = this.lead(chat)
     const items = lead ? this.sessions.get(`${chat.id}:${lead.id}`)?.items || [] : []
-    const said = items.filter((i) => i.kind === 'user').slice(-3).map((i) => (i as { text: string }).text)
+    const said = items.filter((i) => i.kind === 'user' && !i.withdrawn).slice(-3).map((i) => (i as { text: string }).text)
     return [chat.title, ...said].join('\n').slice(0, 4000)
   }
 
@@ -8412,6 +8492,7 @@ ${task.brief}`.slice(0, 3000)
   private async closeHub(): Promise<void> {
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
+    this.away.dispose()
     this.spare.drop()
     for (const s of this.sessions.values()) s.closeForApp()
     // Save pending messages before waiting for the database to stop.

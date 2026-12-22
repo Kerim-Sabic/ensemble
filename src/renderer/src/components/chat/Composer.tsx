@@ -32,6 +32,7 @@ import { usePrepare } from './composer/usePrepare'
 import { NATIVE_VIDEO_BYTES, distinctNames, readiness, readinessLines, sizeLabel } from '@shared/clip-readiness'
 import { olderWords, resumeWords } from '@shared/review-progress'
 import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, type Draft } from './drafts'
+import { ArrivedLine } from './MoveMessage'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
 
@@ -671,7 +672,7 @@ export function Composer() {
     let last: Extract<(typeof list)[number], { kind: 'user' }> | undefined
     for (let i = list.length - 1; i >= 0 && !last; i--) {
       const it = list[i]
-      if (it.kind === 'user') last = it
+      if (it.kind === 'user' && !it.withdrawn) last = it
     }
     if (!last) return false
     const taken = last.queued ? await useStore.getState().dequeue(chatId, focusId, last.id, true) : null
@@ -939,13 +940,14 @@ export function Composer() {
           )}
         </div>
       )}
+      <ArrivedLine slot={slot} empty={!hasBox({ text, attachments, extras })} aside={aside.some((a) => a.why === 'moved')} />
       {aside.length > 0 && (
         <div data-aside className="mb-2 animate-rise rounded-[14px] bg-surface py-1.5 pr-1.5 pl-3.5 text-[12.5px] shadow-card">
           {aside.map((a, i) => (
             <div key={`${a.at}-${i}`} className="flex min-w-0 items-center gap-2.5 py-0.5">
               {a.why === 'failed' ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warn" strokeWidth={2} /> : <FileText aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />}
               <span className="min-w-0 flex-1 truncate text-ink-2">
-                <span className="font-medium text-ink">{a.why === 'failed' ? 'Did not send:' : 'Kept aside:'}</span> {draftLine({ ...a, aside: undefined }, 70)}
+                <span className="font-medium text-ink">{a.why === 'failed' ? 'Did not send:' : a.why === 'moved' ? 'Moved here, not sent:' : 'Kept aside:'}</span> {draftLine({ ...a, aside: undefined }, 70)}
                 {a.attachments.length > 0 && <span className="text-ink-3"> · {a.attachments.length} {a.attachments.length === 1 ? 'file' : 'files'}</span>}
               </span>
               <button type="button" onClick={() => putBack(i)} className="h-7 shrink-0 rounded-[8px] px-2.5 font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink">
@@ -995,7 +997,7 @@ export function Composer() {
         data-busy={busy ? 'true' : undefined}
         data-auto={extras.kind || undefined}
         data-ultra={highEffort || undefined}
-        className={cn('composer relative rounded-[22px] bg-surface shadow-float transition-shadow duration-200', highEffort && 'cu-card', dragging && 'shadow-[0_0_0_2px_var(--a2)]')}
+        className={cn('composer relative flow-root rounded-[22px] bg-surface shadow-float transition-shadow duration-200', highEffort && 'cu-card', dragging && 'shadow-[0_0_0_2px_var(--a2)]')}
       >
         {highEffort && (
           <span aria-hidden className="cu-ring">

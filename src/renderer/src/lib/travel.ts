@@ -135,7 +135,7 @@ export function nextWant(list: Want[], here: { chatId: string | null; view: View
 }
 
 /** A view that is not the chat itself: "already here" only holds when the chat is what is on screen. */
-const isOtherView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox'
+const isOtherView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox' || v === 'away'
 
 export function wantWords(w: Want): string {
   if (w.kind === 'inbox') return 'The Inbox has something for you.'

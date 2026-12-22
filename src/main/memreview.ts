@@ -172,7 +172,7 @@ export class MemoryReview {
   /** The rows not looked at yet: the lead's own transcript, the person's and the lead's words only. */
   private fresh(chat: Chat, lead: Account): ShownRow[] {
     const mark = this.state.chats[chat.id]
-    const all = this.host.items(chat, lead.id).filter((it): it is Item & { text: string } => (it.kind === 'user' || it.kind === 'assistant') && !!(it as { text?: string }).text?.trim())
+    const all = this.host.items(chat, lead.id).filter((it): it is Item & { text: string } => ((it.kind === 'user' && !it.withdrawn) || it.kind === 'assistant') && !!(it as { text?: string }).text?.trim())
     let from = 0
     if (mark) {
       const at = all.findIndex((it) => it.id === mark.item)

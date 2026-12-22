@@ -8,6 +8,8 @@ import type { TurnUsage } from './usage'
 
 /** One line of a chat's trace file. `ts` is when it happened; `agent` is who did it. */
 export type TraceRecord =
+  /** The person moved a message to another chat: what this agent did on it from `from` until now was meant for elsewhere (hub.moveMessage). */
+  | { t: 'moved'; ts: number; agent: string; from: number }
   | {
       t: 'turn-start'
       ts: number

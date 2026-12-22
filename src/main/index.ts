@@ -11,6 +11,7 @@ import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch,
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
 import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
+import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
@@ -824,6 +825,10 @@ function registerIpc(): void {
     removeWatch: (id: string) => hub.watches.remove(String(id)),
     runWatch: (id: string) => hub.watches.runNow(String(id)),
     inbox: () => hub.watches.inbox(),
+    moveMessage: (chatId, accountId, itemId, to) => hub.moveMessage(chatId, accountId, itemId, to),
+    awayOffer: () => hub.away.current(),
+    awayDigest: (scope) => hub.away.digest(scope === 'day' ? 'day' : 'last'),
+    awayAnswered: (id) => hub.away.answered(String(id)),
     markInbox: (id: string, patch: { read?: boolean; done?: boolean }) => hub.watches.mark(String(id), { read: patch?.read, done: patch?.done }),
     githubItem: (q: { repo: string; kind: 'issue' | 'pull' | 'run'; number: number }) => github.item({ repo: String(q?.repo || ''), kind: q?.kind === 'pull' || q?.kind === 'run' ? q.kind : 'issue', number: Number(q?.number) }),
     respondPermission: (id: string, decision: Parameters<typeof hub.respondPermission>[1], note?: string) => hub.respondPermission(id, decision, note),
@@ -1150,6 +1155,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       send({ type: 'theme', dark: nativeTheme.shouldUseDarkColors })
     })
     win?.on('focus', () => win?.flashFrame(false))
+    // A scripted or hidden run has nobody at the keyboard to come back.
+    if (win && !TESTING) watchPresence(win, (l) => void hub.away.see(l).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
   })
 
   app.on('window-all-closed', () => {

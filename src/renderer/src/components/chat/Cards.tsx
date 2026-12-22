@@ -14,6 +14,7 @@ import { accentVars, api, baseName, cn, duration, effortLabel, runLabel } from '
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
 import { CopyButton, EditButton } from './MessageActions'
+import { MoveButton, MoveHint, MovedRow, useCanMove } from './MoveMessage'
 import { reuseFiles, seedComposer, seedReview } from './Composer'
 import { nativeClip } from '@shared/astra'
 import { describe } from '../ultra/groups'
@@ -102,6 +103,9 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
   }
   const scope = requestScope(item.scope)
   const waiting = item.queued || item.unsent
+  const movable = useCanMove(item, chatId, accountId)
+  const setModal = useStore((s) => s.setModal)
+  if (item.moved) return <MovedRow item={item} />
   return (
     <div className="flex animate-rise flex-col items-end py-2">
       {scope && <div className="mb-1 max-w-[82%] text-right text-[12px] text-ink-3" data-chosen={scope.kind}>{scopeLabel(scope)}</div>}
@@ -127,7 +131,9 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
             <CopyButton text={item.text} />
             {/* A queued message is changed with "Edit" under it, which also takes it out of the queue. */}
             {!item.queued && !item.unsent && <EditButton text={item.text} />}
+            {movable && !waiting && <MoveButton item={item} chatId={chatId!} accountId={accountId!} />}
           </div>
+          {movable && !waiting && <MoveHint item={item} chatId={chatId!} accountId={accountId!} />}
           <div className="selectable rounded-[18px] rounded-br-[6px] bg-surface-2 px-4 py-2.5 text-[14.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] shadow-[inset_0_0_0_1px_var(--line)]">
             {item.text}
           </div>
@@ -160,6 +166,14 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
               <button disabled={taking} onClick={() => void takeBack(false)} className="font-medium text-ink-2 hover:text-ink disabled:opacity-40">
                 {item.unsent ? 'Remove' : 'Take back'}
               </button>
+              {movable && (
+                <>
+                  <span className="text-ink-4">·</span>
+                  <button disabled={taking} data-move onClick={() => setModal({ kind: 'move', chatId, accountId, itemId: item.id })} className="font-medium text-ink-2 hover:text-ink disabled:opacity-40">
+                    Move to another chat
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>
@@ -973,7 +987,8 @@ function useRetry(item: { id: string }, chatId: string, accountId?: string): Of<
     for (let i = list.length - 1; i > at; i--) if (list[i].kind === 'user') return undefined
     for (let i = at - 1; i >= 0; i--) {
       const it = list[i]
-      if (it.kind === 'user') return it.text.trim() || it.attachments?.length ? it : undefined
+      // One moved to another chat is not sent here again.
+      if (it.kind === 'user') return !it.withdrawn && (it.text.trim() || it.attachments?.length) ? it : undefined
     }
     return undefined
   })

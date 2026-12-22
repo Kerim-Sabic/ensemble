@@ -1249,7 +1249,7 @@ export class AgentSession implements RuntimeHost {
   lastUserText(): string {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i]
-      if (it.kind === 'user' && it.text.trim()) return it.text
+      if (it.kind === 'user' && !it.withdrawn && it.text.trim()) return it.text
     }
     return ''
   }

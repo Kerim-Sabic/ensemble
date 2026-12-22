@@ -1,0 +1,36 @@
+/* "While you were away": the sky over the hours the person was gone, and the trails of work across it. */
+.away-sky { position: relative; isolation: isolate; overflow: hidden; color: #fff; background: #101736 }
+.away-sky::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09) }
+.away-high, .away-low, .away-stars { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1 }
+/* Fewer stars where the words stand. */
+.away-stars { -webkit-mask-image: linear-gradient(100deg, rgba(0, 0, 0, .12) 0 34%, #000 66%); mask-image: linear-gradient(100deg, rgba(0, 0, 0, .12) 0 34%, #000 66%) }
+.away-low { -webkit-mask-image: linear-gradient(to top, #000 0, transparent 78%); mask-image: linear-gradient(to top, #000 0, transparent 78%) }
+
+.away-row { position: relative; display: block; width: 100%; text-align: left; border-radius: 8px; outline: none }
+.away-row::before { content: ''; position: absolute; inset: -3px -10px; border-radius: 9px; transition: background-color .15s }
+.away-row:hover::before { background: rgba(255, 255, 255, .07) }
+.away-row:focus-visible::before { box-shadow: 0 0 0 2px #fff }
+.away-label { position: relative; display: flex; height: 16px; min-width: 0; white-space: nowrap }
+.away-track { position: relative; display: block; height: 4px; margin-top: 3px }
+.away-trail { position: absolute; top: 0; height: 100%; min-width: 5px; border-radius: 99px; background: linear-gradient(90deg, color-mix(in oklab, var(--a1) 92%, white), color-mix(in oklab, var(--a1) 66%, white)); box-shadow: 0 0 12px color-mix(in oklab, var(--a1) 60%, transparent) }
+.away-end { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 99px; background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, .2), 0 0 14px rgba(255, 255, 255, .7) }
+/* Half a light: finished, but not all of it. */
+.away-end[data-end='part'] { background: linear-gradient(90deg, #fff 50%, #26305f 50%); box-shadow: 0 0 0 1.5px #fff, 0 0 12px rgba(255, 255, 255, .45) }
+.away-end[data-end='waiting'] { background: #ffc861; box-shadow: 0 0 0 3px rgba(255, 200, 97, .28), 0 0 14px rgba(255, 200, 97, .7) }
+.away-end[data-end='broke'] { background: #ff8f84; box-shadow: 0 0 0 3px rgba(255, 143, 132, .28), 0 0 14px rgba(255, 143, 132, .6) }
+.away-end[data-end='running'] { background: transparent; box-shadow: 0 0 0 1.5px #fff }
+.away-end[data-end='running']::after { content: ''; position: absolute; inset: 2.5px; border-radius: inherit; background: #fff }
+
+/* One sweep, the first time a night is shown: the hours pass from left to right. */
+.away-lines[data-sweep='true'] { animation: away-sweep 1.15s cubic-bezier(.22, .7, .2, 1) both }
+.away-lines[data-sweep='true'] .away-end { animation: away-land .35s .95s ease-out both }
+.away-lines[data-sweep='true'] .away-label { animation: away-fade .5s .2s ease-out both }
+@keyframes away-sweep { from { clip-path: inset(-20px 100% -20px -20px) } to { clip-path: inset(-20px -20px -20px -20px) } }
+@keyframes away-land { from { opacity: 0; transform: scale(.2) } to { opacity: 1; transform: none } }
+@keyframes away-fade { from { opacity: 0 } to { opacity: 1 } }
+.away-offer { animation: away-arrive .42s cubic-bezier(.2, .8, .2, 1) both }
+@keyframes away-arrive { from { opacity: 0; transform: translateY(-10px) scale(.985) } to { opacity: 1; transform: none } }
+
+@media (prefers-reduced-motion: reduce) {
+  .away-lines[data-sweep='true'], .away-lines[data-sweep='true'] .away-end, .away-lines[data-sweep='true'] .away-label, .away-offer { animation: none }
+}

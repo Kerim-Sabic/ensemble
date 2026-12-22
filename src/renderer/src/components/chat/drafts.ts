@@ -14,8 +14,8 @@
 import type { Attachment } from '@shared/types'
 import { NO_EXTRAS, type Extras } from './composer/extras'
 
-/** A message kept beside the box: it did not send ('failed'), or a folder pick moved another message onto it ('earlier'). */
-export type Aside = { text: string; attachments: Attachment[]; extras: Extras; at: number; why: 'failed' | 'earlier' }
+/** A message kept beside the box: it did not send ('failed'), a folder pick moved another message onto it ('earlier'), or it was sent to another chat by mistake and brought here ('moved'). */
+export type Aside = { text: string; attachments: Attachment[]; extras: Extras; at: number; why: 'failed' | 'earlier' | 'moved' }
 
 export type Draft = {
   text: string
@@ -92,7 +92,7 @@ const asideOf = (raw: unknown): Aside[] | undefined => {
       attachments: Array.isArray(a.attachments) ? a.attachments : [],
       extras: { ...NO_EXTRAS, ...a.extras },
       at: typeof a.at === 'number' ? a.at : 0,
-      why: a.why === 'earlier' ? ('earlier' as const) : ('failed' as const),
+      why: a.why === 'earlier' || a.why === 'moved' ? a.why : ('failed' as const),
     }))
     .filter((a) => hasBox(a))
   return out.length ? out : undefined
@@ -236,7 +236,9 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
     setAside(slot, a, cwd) {
       if (!hasBox(a)) return
       const was = map.get(slot)
-      const aside = [...(was?.aside || []), { ...a, at: a.at ?? now() }].slice(-ASIDE_KEPT)
+      const all = [...(was?.aside || []), { ...a, at: a.at ?? now() }]
+      // A message the person carries here themselves pushes nothing out that already waits here.
+      const aside = a.why === 'moved' ? all : all.slice(-ASIDE_KEPT)
       put(slot, { ...(was || EMPTY_BOX), ...(cwd && !was?.cwd ? { cwd } : {}), aside, at: was?.at ?? now() })
       asideRev++
       save()
@@ -290,7 +292,7 @@ export function draftLine(d: Pick<Draft, 'text' | 'attachments' | 'aside'>, max 
   if (line) return line.length > max ? `${line.slice(0, max - 1)}…` : line
   if (d.attachments.length) return `${d.attachments.length} ${d.attachments.length === 1 ? 'file' : 'files'}`
   const kept = d.aside?.[d.aside.length - 1]
-  if (kept) return (kept.why === 'failed' ? 'Did not send: ' : 'Kept aside: ') + draftLine({ ...kept, aside: undefined }, max - 14)
+  if (kept) return (kept.why === 'failed' ? 'Did not send: ' : kept.why === 'moved' ? 'Moved here: ' : 'Kept aside: ') + draftLine({ ...kept, aside: undefined }, max - 14)
   return 'Options set, no words yet'
 }
 
@@ -303,6 +305,15 @@ export function draftLine(d: Pick<Draft, 'text' | 'attachments' | 'aside'>, max 
 export function onSlotChange(from: string, to: string, pick: { seq: number; from: string | null; to: string | null } | null, handled: number, windows: boolean): 'carry' | 'load' {
   if (!pick || pick.seq === handled || !isNewSlot(from) || !isNewSlot(to)) return 'load'
   return newSlot(pick.from, windows) === from && newSlot(pick.to, windows) === to ? 'carry' : 'load'
+}
+
+/** Puts a message moved from another chat in a slot's box, unsent. A draft already there keeps the box; the message waits just above it. */
+export function placeMoved(d: Drafts, slot: string, text: string, attachments: Attachment[], cwd?: string | null): 'box' | 'beside' {
+  const beside = hasBox(d.get(slot))
+  if (beside) d.setAside(slot, { text, attachments, extras: NO_EXTRAS, why: 'moved' }, cwd)
+  else d.set(slot, { text, attachments, extras: NO_EXTRAS, undo: null, ...(cwd ? { cwd } : {}) })
+  d.save(true)
+  return beside ? 'beside' : 'box'
 }
 
 /** Where a failed message goes back to: the chat that was made for it, if any, or the slot it was written in. */
