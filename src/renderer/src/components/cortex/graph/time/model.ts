@@ -300,7 +300,7 @@ export function dayWords(d: DayCount): string {
  * How many notes there were at the end of a day, with "at least" where deleted ones may be missing from the count.
  * Those known to be deleted since count too.
  */
-export const thereBy = (m: TimeModel, d: number): string => `${d < m.days && d <= m.unsureTo ? 'at least ' : ''}${many(m.notesBy[d] + (d < m.days ? m.goneBy[d] : 0), 'note')}`
+export const thereBy = (m: TimeModel, d: number): string => `${(d < m.days ? d <= m.unsureTo : m.time.away) ? 'at least ' : ''}${many(m.notesBy[d] + (d < m.days ? m.goneBy[d] : 0), 'note')}`
 export const spokenDay = (m: TimeModel, d: number): string => `${longDate(dateOf(m, d))}. ${dayWords(m.per[d]) || 'Nothing recorded'}. ${capital(thereBy(m, d))} by then.`
 export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 

@@ -66,7 +66,7 @@ export function DayPanel({ model: m, day, playing, selected, handle, onOpen, onD
       <div className="cp-head">
         <h2>
           {isNow ? 'Today' : longDate(dateOf(m, day))}
-          <span className="cp-sub tabular">{isNow ? `${m.notesBy[day].toLocaleString('en-US')} notes and ${m.linksBy[day].toLocaleString('en-US')} links` : `${capital(thereBy(m, day))} by then${m.goneBy[day] ? `, ${m.goneBy[day].toLocaleString('en-US')} ${m.time.away ? 'not here now' : 'deleted since'}` : ''}`}</span>
+          <span className="cp-sub tabular">{isNow && m.time.away ? `${m.notesBy[day].toLocaleString('en-US')} here, ${m.time.away.toLocaleString('en-US')} not found` : isNow ? `${m.notesBy[day].toLocaleString('en-US')} notes and ${m.linksBy[day].toLocaleString('en-US')} links` : `${capital(thereBy(m, day))} by then${m.goneBy[day] ? `, ${m.goneBy[day].toLocaleString('en-US')} ${m.time.away ? 'not here now' : 'deleted since'}` : ''}`}</span>
         </h2>
         <button className="cp-icon" disabled={before === undefined || playing} onClick={() => onDay(stepActive(m, day, -1))} aria-label="The day before on which something happened" title="Earlier"><ChevronLeft /></button>
         <button className="cp-icon" disabled={after === undefined || playing} onClick={() => onDay(stepActive(m, day, 1))} aria-label="The next day on which something happened" title="Later"><ChevronRight /></button>

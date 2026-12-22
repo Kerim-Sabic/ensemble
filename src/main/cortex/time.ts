@@ -41,6 +41,11 @@ interface Book {
   events: Entry[]
   /** Since when most of the library has been missing. It may be a drive that is not there. */
   missing?: number
+  /**
+   * Notes that cannot be found without being known as deleted: their folder is not there, or cannot be read. Since when,
+   * and the day of a note that came at the same look and may be this one. They stay in `notes` until it is known.
+   */
+  away?: Record<string, [since: number, other?: string]>
   /** When it was found damaged: part or all of what it knew before is lost. */
   hurt?: number
   /** It is full: changes up to this moment were dropped. */
@@ -51,7 +56,7 @@ export const BOOK_MAX = 20_000
 const SOON = 1200
 /** Two facts this close together are the same act. */
 const SAME = 120_000
-/** Most of a library gone at once is believed only after it stayed that way. */
+/** Most of a library gone at once, or a whole folder of it, is believed only after it stayed that way. */
 const GONE_AFTER = 10 * 60_000
 
 const MARKS = new Set<unknown>(['e', 'a', 'o', 'g', 'm', 'l', 'u'])
@@ -91,7 +96,12 @@ export function readBook(file: string, now: number): { book: Book | null; hurt?:
     if (Array.isArray(n) && num(n[0]) && typeof n[1] === 'string' && Array.isArray(n[2]) && n[2].every((i) => typeof names[i] === 'string') && (n[3] == null || moment(n[3])) && (n[4] === undefined || isDay(n[4]))) notes[p] = n
     else lost = true
   }
-  const whole: Book = { v: 1, since: b.since, at: moment(b.at) ? b.at : now, notes, names, events, ...(moment(b.missing) ? { missing: b.missing } : {}), ...(moment(b.hurt) ? { hurt: b.hurt } : {}), ...(moment(b.cut) ? { cut: b.cut } : {}) }
+  const away: Book['away'] = {}
+  for (const [p, a] of Object.entries(b.away && typeof b.away === 'object' ? b.away : {})) {
+    if (notes[p] && Array.isArray(a) && moment(a[0]) && (a[1] == null || isDay(a[1]))) away[p] = a[1] ? [a[0], a[1]] : [a[0]]
+    else lost = true
+  }
+  const whole: Book = { v: 1, since: b.since, at: moment(b.at) ? b.at : now, notes, names, events, ...(moment(b.missing) ? { missing: b.missing } : {}), ...(Object.keys(away).length ? { away } : {}), ...(moment(b.hurt) ? { hurt: b.hurt } : {}), ...(moment(b.cut) ? { cut: b.cut } : {}) }
   return { book: lost ? { ...whole, hurt: now } : whole, hurt: lost || undefined }
 }
 /** The first day a note of the record is known from. */
@@ -145,8 +155,9 @@ export class TimeBook {
       this.blank = !!read.hurt && !!read.book && !Object.keys(read.book.notes).length
     }
     const had = this.kept
-    // Most of it missing is looked at again once the wait is over, also when nothing else changes.
-    if (!this.dirty && had && !(had.missing && (this.now() < had.missing || this.now() - had.missing >= GONE_AFTER))) return had
+    // What is missing is looked at again once the wait is over, also when nothing else changes.
+    const due = (since: number | undefined): boolean => since !== undefined && (this.now() < since || this.now() - since >= GONE_AFTER)
+    if (!this.dirty && had && !due(had.missing) && !Object.values(had.away ?? {}).some(([since]) => due(since))) return had
     try {
       if (!fs.existsSync(this.lib.root)) return had
       const next = this.compare(had)
@@ -158,6 +169,41 @@ export class TimeBook {
     } catch {
       return had // a full or read-only disk: the timeline still shows what the notes say
     }
+  }
+
+  /**
+   * What became of a note that is not found. 'there': it, or a folder on its way, still exists and cannot be read (a drive
+   * behind a link, a locked file). 'left': a folder on its way is gone with everything in it. '': only the note is gone.
+   */
+  private whereabouts(): (p: string) => '' | 'there' | 'left' {
+    const abs = (p: string): string => path.join(this.lib.root, p)
+    const exists = (p: string): boolean => {
+      try {
+        return !!fs.lstatSync(abs(p))
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code !== 'ENOENT' && (e as NodeJS.ErrnoException).code !== 'ENOTDIR'
+      }
+    }
+    const known = new Map<string, '' | 'there' | 'left'>()
+    const folder = (dir: string): '' | 'there' | 'left' => {
+      if (!dir || dir === '.') return ''
+      let is = known.get(dir)
+      if (is === undefined) {
+        is = folder(path.posix.dirname(dir))
+        if (!is) {
+          try {
+            fs.readdirSync(abs(dir))
+          } catch {
+            is = exists(dir) ? 'there' : 'left'
+          }
+        }
+        known.set(dir, is)
+      }
+      return is
+    }
+    // On Windows a name written in other capitals is the same file.
+    const live = new Set([...this.lib.dated()].map((n) => n.rel.toLowerCase()))
+    return (p) => folder(path.posix.dirname(p)) || (!live.has(p.toLowerCase()) && exists(p) ? 'there' : '')
   }
 
   private compare(had: Book | null): Book {
@@ -178,7 +224,7 @@ export class TimeBook {
       if (own.day && (own.from === 'note' || own.from === 'name')) notes[n.rel][4] = own.day
     }
     if (!had) return { v: 1, since: now, at: now, notes, names, events: [], ...(this.lost ? { hurt: now } : {}) }
-    if (this.blank) return { ...had, at: now, notes, names }
+    if (this.blank) return { ...had, at: now, notes, names, away: undefined }
 
     const gone = Object.keys(had.notes).filter((p) => !notes[p])
     if (gone.length >= 20 && gone.length * 2 >= Object.keys(had.notes).length && !(had.missing && now - had.missing >= GONE_AFTER)) return had.missing && had.missing <= now ? had : { ...had, missing: now }
@@ -222,7 +268,20 @@ export class TimeBook {
     const take = (d: string): string => (spare.get(d) === 1 ? spare.delete(d) : spare.set(d, spare.get(d)! - 1), d)
     for (const w of went) if (spare.has(w.day)) w.other = take(w.day)
     for (const w of went) if (!w.other && spare.size) w.other = take(spare.keys().next().value!)
-    for (const w of went) events.push(w.other ? [now, 'g', w.p, w.day, w.other] : [now, 'g', w.p, w.day])
+    // A note that went with its whole folder, or that is there and cannot be read, is not deleted: it is not found.
+    const away: Book['away'] = {}
+    const where = went.length ? this.whereabouts() : () => '' as const
+    for (const w of went) {
+      const [since, other] = had.away?.[w.p] ?? [had.missing ?? now, undefined]
+      const at = Math.min(since, now)
+      const is = where(w.p)
+      const one = other ?? w.other
+      if (is === 'there' || (is === 'left' && now - at < GONE_AFTER)) {
+        const [mtime, hash, links, ...rest] = had.notes[w.p]
+        notes[w.p] = [mtime, hash, links.map((i) => of(movedTo.get(had.names[i]) ?? had.names[i])), ...rest]
+        away[w.p] = is === 'there' ? [now] : one ? [at, one] : [at]
+      } else events.push(one ? [at, 'g', w.p, w.day, one] : [at, 'g', w.p, w.day])
+    }
     const wasNamed = new Map([...movedTo].map(([was, to]) => [to, was]))
     for (const n of live) {
       const old = had.notes[n.rel] ?? had.notes[wasNamed.get(n.rel) ?? '']
@@ -233,7 +292,7 @@ export class TimeBook {
       add(at, 'e', n.rel)
       const before = new Set(old[2].map((i) => movedTo.get(had.names[i]) ?? had.names[i]))
       for (const t of n.resolved) if (!before.has(t)) add(at, 'l', n.rel, t)
-      for (const t of before) if (!n.resolved.has(t) && notes[t]) add(at, 'u', n.rel, t)
+      for (const t of before) if (!n.resolved.has(t) && notes[t] && !away[t]) add(at, 'u', n.rel, t)
     }
     let all = [...had.events, ...events]
     let cut = had.cut
@@ -245,7 +304,7 @@ export class TimeBook {
       for (const e of all.slice(0, -BOOK_MAX)) drop(e)
       all = all.slice(-BOOK_MAX)
     }
-    return { v: 1, since: had.since, at: now, notes, names, events: all, ...(had.hurt ? { hurt: had.hurt } : {}), ...(cut ? { cut } : {}) }
+    return { v: 1, since: had.since, at: now, notes, names, events: all, ...(Object.keys(away).length ? { away } : {}), ...(had.hurt ? { hurt: had.hurt } : {}), ...(cut ? { cut } : {}) }
   }
 }
 
@@ -565,7 +624,10 @@ export function timeOf(lib: Library, k: Known): CortexTime {
     if (here.has(p)) continue
     away++
     const day = firstDay(n)
-    if (day >= EARLIEST && day < dayOf(now)) past.push({ from: day, to: dayOf(now) })
+    // One that may be a note that came meanwhile, in another folder, is counted once.
+    const other = book?.away?.[p]?.[1]
+    const to = other && other < dayOf(now) ? other : dayOf(now)
+    if (day >= EARLIEST && day < to) past.push({ from: day, to })
   }
   // Changes to notes that are gone, once a day each.
   const told = new Set<string>()

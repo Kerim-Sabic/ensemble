@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,7 +9,7 @@ import { Library } from '../../src/main/cortex/library'
 import { aroundNote, ChatSaves, readBook, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
 import { cortexApi } from '../../src/main/cortex/ipc'
 import { BrainRenderer } from '../../src/renderer/src/components/cortex/graph/brain/BrainRenderer'
-import { dateOf, spokenDay, thereBy, timeModel } from '../../src/renderer/src/components/cortex/graph/time/model'
+import { dateOf, dayIndex, spokenDay, thereBy, timeModel } from '../../src/renderer/src/components/cortex/graph/time/model'
 import type { LiveStudy } from '../../src/shared/live-study'
 import { bulkWords, dateInName, dayAt, dayNumber, dayOf, originWords, readDate, storyOf, nameless, updatedOn, writtenOn, type CortexTime } from '../../src/shared/cortex-time'
 
@@ -380,7 +381,57 @@ export default async function checks(c: Ctx): Promise<void> {
       whole.push(count(13))
       fs.renameSync(path.join(base, 'Unplugged'), path.join(far, 'Drive'))
       whole.push(count(14))
-      same('time: with a folder away the days before keep their count, and that it is away is said', whole, [['24 notes', '24 notes', 0, 0], ['at least 24 notes', '4 notes', 20, 0], ['24 notes', '24 notes', 0, 0]])
+      same('time: with a folder away the days before keep their count, and that it is away is said', whole, [['24 notes', '24 notes', 0, 0], ['at least 24 notes', 'at least 4 notes', 20, 0], ['24 notes', '24 notes', 0, 0]])
+      // A small folder of it, too: too few notes to look like a drive, and all the same not known as deleted.
+      const some = path.join(far, 'Drive', 'Small')
+      day = at(12, 14, 11)
+      for (let i = 0; i < 3; i++) put(`Drive/Small/S${i}.md`, text('2026-12-09', `Small ${i}`), day, far)
+      const small = [count(15)]
+      fs.renameSync(some, path.join(base, 'Unplugged small'))
+      small.push(count(16))
+      fs.renameSync(path.join(base, 'Unplugged small'), some)
+      small.push(count(17))
+      same('time: a small folder that is away is not told as deleted either', small, [['27 notes', '27 notes', 0, 0], ['at least 27 notes', 'at least 24 notes', 3, 0], ['27 notes', '27 notes', 0, 0]])
+      // One that stays away is deleted, on the day it went. A single note is deleted at once.
+      fs.rmSync(some, { recursive: true })
+      small.length = 0
+      small.push(count(18))
+      day = at(12, 18, 10) + 11 * 60_000
+      const late = timeOf(al, { book: ab.look(), saves: null, now: day, chats: 'read' })
+      fs.rmSync(path.join(far, 'Here', 'N23.md'))
+      small.push(count(19))
+      same('time: a folder that stays away is deleted, and a single note at once', [small[0], late.away ?? 0, late.events.filter((e) => e.kind === 'gone').map((e) => e.day), small[1]], [['at least 27 notes', 'at least 24 notes', 3, 0], 0, ['2026-12-18', '2026-12-18', '2026-12-18'], ['24 notes', '23 notes', 0, 4]])
+      // A folder that is there and cannot be read, however long: nobody deleted anything.
+      const shut = path.join(far, 'Drive')
+      const lock = (on: boolean): void => {
+        if (process.platform !== 'win32') return fs.chmodSync(shut, on ? 0 : 0o755)
+        const who = `${process.env.USERDOMAIN ? process.env.USERDOMAIN + '\\' : ''}${os.userInfo().username}`
+        execFileSync('icacls', [shut, ...(on ? ['/deny', `${who}:(RD)`] : ['/remove:d', who])], { stdio: 'ignore', windowsHide: true })
+      }
+      lock(true)
+      try {
+        same('time: notes in a folder that cannot be read are never told as deleted', [count(20), count(25)], [['at least 23 notes', 'at least 3 notes', 20, 4], ['at least 23 notes', 'at least 3 notes', 20, 4]])
+      } finally {
+        lock(false)
+      }
+      same('time: and they are all there when it can be read again', count(26), ['23 notes', '23 notes', 0, 4])
+      // A folder renamed while one of its notes was edited: until it is known, the two are one note.
+      const ways = path.join(base, 'Ways')
+      day = at(12, 10, 10)
+      put('Old/Heron.md', text('2026-12-08', 'Herons'), day, ways)
+      const wl = new Library(ways, { now: () => day })
+      const wb = new TimeBook(wl, path.join(base, 'state9'), () => day)
+      const by = (d: number, m = 0): unknown[] => {
+        day = at(12, d, 10, m)
+        wl.refresh(true)
+        const t = timeOf(wl, { book: wb.look(), saves: null, now: day, chats: 'read' })
+        const w = timeModel(t, [])
+        return [thereBy(w, dayIndex(w, '2026-12-11')), t.away ?? 0]
+      }
+      by(10)
+      fs.renameSync(path.join(ways, 'Old'), path.join(ways, 'New'))
+      put('New/Heron.md', text('2026-12-08', 'Herons, second version'), at(12, 12, 9), ways)
+      same('time: a note in a renamed folder, edited meanwhile, is counted once at every look', [by(12), by(12, 5), by(12, 20), by(13)], [['at least 1 note', 1], ['at least 1 note', 1], ['at least 1 note', 0], ['at least 1 note', 0]])
     }
     day = at(12, 14, 12)
     // A damaged record: nothing breaks, what can be read is kept, and it is said.
