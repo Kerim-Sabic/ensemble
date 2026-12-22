@@ -123,6 +123,8 @@ export interface AwayTask {
   at: number
   /** done, failed, or stopped before the end. Never 'done' for anything else. */
   state: 'done' | 'failed' | 'stopped'
+  /** The app stopped it: past its limit, or going round in circles. Its report says what was there and how to go on. */
+  by?: 'limit' | 'loop'
   words?: string
   /** Its changes wait in a worktree of their own for the person's review. */
   review?: boolean
@@ -165,6 +167,10 @@ export interface AwayStory {
   why?: string
   /** The row that shows where it stands. */
   place?: { agent: string; item: string }
+  /** The part that says why it stands there, when no reply of the chat's own has followed it. */
+  part?: string
+  /** Nobody is on it because no account had allowance left: it goes on by itself at this time. */
+  resumesAt?: number
   goal?: { text: string; status: string }
   tasks: AwayTask[]
   made: AwayMade[]
@@ -289,7 +295,20 @@ export function covered(spans: { from: number; to: number }[]): number {
   return sum
 }
 
-const stateOf: Record<string, AwayTask['state'] | undefined> = { done: 'done', failed: 'failed', cancelled: 'stopped', interrupted: 'stopped' }
+const ENDED: Record<string, AwayTask['state'] | undefined> = { done: 'done', failed: 'failed', cancelled: 'stopped', interrupted: 'stopped' }
+/** One the app stopped is on file as failed, but it did not fail at its work. */
+const stateOf = (t: Pick<Task, 'status' | 'stopped'>): AwayTask['state'] | undefined => (t.status === 'failed' && t.stopped ? 'stopped' : ENDED[t.status])
+
+/** How one part ended, beside its name. Nothing for one that is done. */
+export const partWords = (t: Pick<AwayTask, 'state' | 'by'>): string =>
+  t.state === 'done' ? '' : t.by === 'limit' ? 'stopped at its limit' : t.by === 'loop' ? 'stopped, going in circles' : t.state === 'failed' ? 'did not finish' : 'stopped'
+
+/** Why a chat stands still on a part of it, in a sentence. */
+const partWhy = (t: Pick<Task, 'title' | 'status' | 'stopped'>): string =>
+  t.stopped === 'limit' ? `“${t.title}” was stopped at its limit. Its report says what is there and how to go on.`
+  : t.stopped === 'loop' ? `“${t.title}” was stopped because it was going round in circles. Its report says how to go on.`
+  : t.status === 'failed' ? `“${t.title}” could not be finished.`
+  : `“${t.title}” was stopped before it finished.`
 
 /** What the checks of this stretch show, or nothing at all when none ran. */
 export function checksOf(runs: CheckRun[] | undefined): AwayChecks | undefined {
@@ -308,8 +327,10 @@ export function storyOf(i: AwayInput): AwayStory | null {
   const recs = i.recs.filter((r) => r.ts >= i.from && r.ts <= i.now)
   const runs = runsOf(recs, i)
   const ends = recs.filter((r): r is Extract<TraceRecord, { t: 'turn-end' }> => r.t === 'turn-end')
-  const tasks = i.tasks.filter((t) => stateOf[t.status] && within(t.finishedAt))
-  const running = i.busy.size > 0
+  const tasks = i.tasks.filter((t) => stateOf(t) && within(t.finishedAt))
+  // Handed out and not begun: nobody is on it this moment, and it is not finished either.
+  const open = i.tasks.filter((t) => t.status === 'queued' || t.status === 'running')
+  const running = i.busy.size > 0 || (open.length > 0 && !i.chat.recovery)
   const goal = i.chat.goal
   const goalOver = goal && goal.status !== 'active' && within(goal.endedAt) ? goal : undefined
   const cut = i.chat.recovery && within(i.chat.recovery.at) ? i.chat.recovery : undefined
@@ -322,6 +343,9 @@ export function storyOf(i: AwayInput): AwayStory | null {
   const last = led.at(-1)
   const said = [...led].reverse().find((r) => r.status === 'done' && r.said && within(r.ts)) || [...led].reverse().find((r) => r.status === 'done' && r.said)
   const newestTask = [...tasks].sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))[0]
+  // A part that ended badly after the last reply: that reply spoke before it and cannot stand for the whole.
+  const undone = last && [...tasks].filter((t) => stateOf(t) !== 'done' && (t.finishedAt || 0) > last.ts).sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))[0]
+  let part: Task | undefined
 
   let state: AwayState
   let why: string | undefined
@@ -332,13 +356,20 @@ export function storyOf(i: AwayInput): AwayStory | null {
   } else if (goal && (goal.status === 'blocked' || goal.status === 'stopped') && goalOver) {
     state = 'stopped'
     why = goal.note || (goal.status === 'blocked' ? 'The goal needs a decision from you.' : 'The goal stopped before it was met.')
+  } else if (undone && last?.status === 'done') {
+    state = stateOf(undone) === 'failed' ? 'failed' : 'stopped'
+    why = partWhy(undone)
+    part = undone
   } else if (last) {
     state = last.status === 'done' ? 'done' : last.status === 'error' ? 'failed' : 'stopped'
     if (state === 'failed') why = last.error || 'It ended with an error.'
     else if (state === 'stopped') why = 'It was stopped before it finished.'
   } else if (newestTask) {
-    state = stateOf[newestTask.status] === 'done' ? 'done' : stateOf[newestTask.status] === 'failed' ? 'failed' : 'stopped'
-    if (state !== 'done') why = state === 'failed' ? 'A part of it could not be finished.' : 'It was stopped before it finished.'
+    state = stateOf(newestTask) as AwayTask['state']
+    if (state !== 'done') {
+      why = partWhy(newestTask)
+      part = newestTask
+    }
   } else if (runs.some((r) => r.end === 'cut')) {
     state = 'stopped'
     why = 'The record ends in the middle of the work.'
@@ -359,7 +390,8 @@ export function storyOf(i: AwayInput): AwayStory | null {
     : newestTask?.status === 'done' && newestTask.result
       ? { text: newestTask.result.slice(0, 1600), agent: newestTask.to, at: newestTask.finishedAt || 0 }
       : undefined
-  const at = running ? Math.max(...runs.map((r) => r.to), i.from) : (last?.ts ?? newestTask?.finishedAt ?? goalOver?.endedAt ?? cut?.at ?? runs.at(-1)?.to ?? i.to)
+  const parked = running && !i.busy.size ? Math.min(...open.map((t) => t.parkedUntil || Infinity)) : Infinity
+  const at = running ? Math.max(...runs.map((r) => r.to), i.from) : part ? part.finishedAt || i.to : (last?.ts ?? newestTask?.finishedAt ?? goalOver?.endedAt ?? cut?.at ?? runs.at(-1)?.to ?? i.to)
   const files = evidence.changed.map((c) => c.path).filter((p) => !seen.has(p.replace(/\\/g, '/').toLowerCase()))
   return {
     chatId: i.chat.id,
@@ -371,6 +403,8 @@ export function storyOf(i: AwayInput): AwayStory | null {
     ...(words ? { words } : {}),
     ...(why ? { why } : {}),
     ...(last ? { place: { agent: last.agent, item: last.item } } : {}),
+    ...(part ? { part: part.id } : {}),
+    ...(Number.isFinite(parked) ? { resumesAt: parked } : {}),
     ...(goalOver ? { goal: { text: goalOver.text, status: goalOver.status } } : {}),
     tasks: tasks
       .sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0))
@@ -379,7 +413,8 @@ export function storyOf(i: AwayInput): AwayStory | null {
         title: t.title,
         agent: t.to,
         at: t.finishedAt || 0,
-        state: stateOf[t.status] as AwayTask['state'],
+        state: stateOf(t) as AwayTask['state'],
+        ...(t.status === 'failed' && t.stopped ? { by: t.stopped } : {}),
         ...(t.result ? { words: t.result.slice(0, 600) } : {}),
         ...(t.status === 'done' && t.worktree?.state === 'active' ? { review: true } : {}),
       })),

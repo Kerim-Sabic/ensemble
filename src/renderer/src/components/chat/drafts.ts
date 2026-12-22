@@ -236,7 +236,9 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
     setAside(slot, a, cwd) {
       if (!hasBox(a)) return
       const was = map.get(slot)
-      const aside = [...(was?.aside || []), { ...a, at: a.at ?? now() }].slice(-ASIDE_KEPT)
+      const all = [...(was?.aside || []), { ...a, at: a.at ?? now() }]
+      // A message the person carries here themselves pushes nothing out that already waits here.
+      const aside = a.why === 'moved' ? all : all.slice(-ASIDE_KEPT)
       put(slot, { ...(was || EMPTY_BOX), ...(cwd && !was?.cwd ? { cwd } : {}), aside, at: was?.at ?? now() })
       asideRev++
       save()

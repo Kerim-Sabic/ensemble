@@ -987,7 +987,8 @@ function useRetry(item: { id: string }, chatId: string, accountId?: string): Of<
     for (let i = list.length - 1; i > at; i--) if (list[i].kind === 'user') return undefined
     for (let i = at - 1; i >= 0; i--) {
       const it = list[i]
-      if (it.kind === 'user') return it.text.trim() || it.attachments?.length ? it : undefined
+      // One moved to another chat is not sent here again.
+      if (it.kind === 'user') return !it.withdrawn && (it.text.trim() || it.attachments?.length) ? it : undefined
     }
     return undefined
   })

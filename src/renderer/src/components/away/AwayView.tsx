@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, FileText, GitPullRequestArrow, ImageOff, Inbox, LayoutGrid, Play, RotateCcw, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
 import { mediaKind } from '@shared/tools'
-import { awayFor, countsOf, headline, opening, type AwayDigest, type AwayMade, type AwayStory } from '@shared/away'
-import { agentKey, useStore, type Modal } from '@/store'
+import { awayFor, countsOf, headline, opening, partWords, type AwayDigest, type AwayMade, type AwayStory } from '@shared/away'
+import { agentKey, leadOf, useStore, type Modal } from '@/store'
 import { useWants } from '@/lib/goto'
 import type { Want } from '@/lib/travel'
 import { accentVars, api, baseName, cn, folderLabel, relative } from '@/lib/util'
 import { friendlyError } from '@/lib/friendlyError'
 import { plain } from '../auto/plain'
 import { PermissionCard, QuestionCard } from '../chat/Cards'
+import { CutAskList } from '../chat/CutAsk'
 import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
@@ -249,8 +250,10 @@ function Need({ want, story }: { want: Want; story?: AwayStory }) {
   const run = useStore((s) => s.run)
   const [busy, setBusy] = useState(false)
   const inline = want.kind === 'chat' && want.why === 'ok'
+  // The offer to continue as it stands in the chat: it says what was cut short, and what the person was being asked.
+  const offer = useStore((s) => (want.kind === 'chat' && want.why === 'resume' ? s.items[agentKey(want.chatId, leadOf(s, want.chatId)?.id || '')]?.findLast((i): i is Of<'notice'> => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done) : undefined))
   useEffect(() => {
-    if (inline && !loaded) void useStore.getState().ensureLoaded(want.chatId).catch(() => undefined)
+    if ((inline || (want.kind === 'chat' && want.why === 'resume')) && !loaded) void useStore.getState().ensureLoaded(want.chatId).catch(() => undefined)
   }, [inline, loaded, want])
   // Everyone in this chat who waits, each with the row they wait on.
   const waiting = useStore((s) => (inline ? Object.values(s.agents).filter((a) => a.chatId === want.chatId && a.phase === 'waiting' && a.pendingItemId).map((a) => `${a.accountId}\u0001${a.pendingItemId}`).sort().join('\u0002') : ''))
@@ -273,7 +276,7 @@ function Need({ want, story }: { want: Want; story?: AwayStory }) {
   }
   if (want.why === 'resume') {
     return (
-      <Ask icon={RotateCcw} chatId={chat.id} title={chat.title} meta={[project, want.at ? `cut short at ${clock(want.at)}` : ''].filter(Boolean).join(' · ')} text="Ensemble was closed while the team was on this. What was finished until then is kept.">
+      <Ask icon={RotateCcw} chatId={chat.id} title={chat.title} meta={[project, want.at ? `cut short at ${clock(want.at)}` : ''].filter(Boolean).join(' · ')} text={offer?.text || 'Ensemble was closed while the team was on this. What was finished until then is kept.'} more={offer?.action?.kind === 'resume' && offer.action.asks ? <CutAskList asks={offer.action.asks} chatId={chat.id} /> : null}>
         <Button
           variant="primary"
           size="sm"
@@ -321,7 +324,7 @@ function Pending({ want, accountId, itemId }: { want: Extract<Want, { kind: 'cha
   )
 }
 
-function Ask({ icon: Icon, chatId, title, meta, text, children }: { icon: typeof Inbox; chatId?: string; title: string; meta: ReactNode; text: string; children: ReactNode }) {
+function Ask({ icon: Icon, chatId, title, meta, text, more, children }: { icon: typeof Inbox; chatId?: string; title: string; meta: ReactNode; text: string; more?: ReactNode; children: ReactNode }) {
   return (
     <div data-story={chatId} className="scroll-mt-4">
       {chatId ? <Title size="small" chatId={chatId} title={title} meta={meta} /> : (
@@ -334,6 +337,7 @@ function Ask({ icon: Icon, chatId, title, meta, text, children }: { icon: typeof
         <Icon className="mt-px size-[17px] shrink-0 text-warn" strokeWidth={1.9} />
         <div className="min-w-0 flex-1">
           <p className="selectable leading-snug text-ink">{text}</p>
+          {more}
           <div className="mt-3 flex flex-wrap gap-2">{children}</div>
         </div>
       </div>
@@ -363,15 +367,15 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
   // The person's own last message there, when nothing has followed the error: plain words can be sent again from here.
   // One with files or approved media is opened instead, so nothing goes along that they do not see.
   const again = useStore((s): string | undefined => {
-    if (!failed || !agent) return undefined
+    if (!failed || !agent || story.part) return undefined
     const list = s.items[agentKey(story.chatId, agent)]
     const phase = s.agents[agentKey(story.chatId, agent)]?.phase
     if (!list || (phase && phase !== 'idle' && phase !== 'error')) return undefined
     const last = [...list].reverse().find((i): i is Of<'user'> => i.kind === 'user')
     const turn = list.findIndex((i) => i.id === story.place?.item)
-    return last && turn >= 0 && list.indexOf(last) < turn && last.text.trim() && !last.attachments?.length ? last.text : undefined
+    return last && !last.withdrawn && turn >= 0 && list.indexOf(last) < turn && last.text.trim() && !last.attachments?.length ? last.text : undefined
   })
-  const said = failed ? friendlyError(story.why) : { text: story.why || 'It was stopped before it finished.' }
+  const said = failed && !story.part ? friendlyError(story.why) : { text: story.why || 'It was stopped before it finished.' }
   return (
     <article data-story={story.chatId} className="scroll-mt-4 py-6 first:pt-0 last:pb-0">
       <Title size="mid" chatId={story.chatId} title={story.title} agent={agent} item={story.place?.item} meta={`${project} · ${failed ? 'failed' : 'stopped'} at ${clock(story.at)} after ${awayFor(story.worked)} of work`} />
@@ -393,7 +397,8 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
                 <RotateCcw className="size-3" /> Try again
               </Button>
             )}
-            <Button variant={again ? 'ghost' : 'primary'} size="sm" onClick={() => openAt(story.chatId, agent, story.place?.item)}>{failed ? 'Open where it failed' : 'Open where it stopped'}</Button>
+            {story.part && <Button variant="primary" size="sm" onClick={() => openModal(story.chatId, { kind: 'task', taskId: story.part! })}>Read its report</Button>}
+            <Button variant={again || story.part ? 'ghost' : 'primary'} size="sm" onClick={() => openAt(story.chatId, agent, story.part ? undefined : story.place?.item)}>{story.part ? 'Open the chat' : failed ? 'Open where it failed' : 'Open where it stopped'}</Button>
             {again && <span className="text-[12px] text-ink-2">Sends your last message there again.</span>}
           </div>
         </div>
@@ -572,7 +577,7 @@ function Parts({ story, names }: { story: AwayStory; names: Names }) {
             <li key={t.id}>
               <button type="button" onClick={() => openModal(story.chatId, { kind: 'task', taskId: t.id })} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left text-[13px] outline-none hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--link)]">
                 {t.state === 'done' ? <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.4} /> : t.state === 'failed' ? <X className="size-3.5 shrink-0 text-bad" strokeWidth={2.4} /> : <CircleDashed className="size-3.5 shrink-0 text-ink-3" />}
-                <span className="min-w-0 flex-1 truncate">{t.title}{t.state !== 'done' && <span className="text-ink-3"> · {t.state}</span>}</span>
+                <span className="min-w-0 flex-1 truncate">{t.title}{t.state !== 'done' && <span className="text-ink-3"> · {partWords(t)}</span>}</span>
                 <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-ink-3">
                   <Orb account={who(names, t.agent)} size={13} /> {who(names, t.agent).name}
                 </span>
@@ -603,7 +608,7 @@ function Running({ story }: { story: AwayStory }) {
         <Orb account={agent} size={18} live className="mt-0.5 shrink-0" />
         <span className="min-w-0">
           <span className="block truncate text-[13px] font-medium">{story.title}</span>
-          <span className="block truncate text-[12px] text-ink-3">{activity || 'At work'}{Number(n) > 1 ? ` · ${n} agents` : ''}</span>
+          <span className="block truncate text-[12px] text-ink-3">{activity || (id ? 'At work' : story.resumesAt ? `Out of allowance. Goes on by itself at ${clock(story.resumesAt)}` : 'Waiting to start')}{Number(n) > 1 ? ` · ${n} agents` : ''}</span>
           {since.length > 0 && <span className="tabular block text-[12px] text-ink-3">since {clock(Math.min(...since))} · {relative(Math.min(...since))}</span>}
         </span>
       </button>

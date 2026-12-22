@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CornerUpRight, FileText, Search, SquarePen } from 'lucide-react'
 import type { Item } from '@shared/types'
-import { canMove, movePlaces, moveWill, movedWork, plainFiles, MOVE_SHOWN_MS } from '@shared/move'
+import { canMove, movePlaces, moveWill, movedWork, plainFiles, stillOnIt, MOVE_SHOWN_MS } from '@shared/move'
 import { agentKey, isBusy, useStore } from '@/store'
 import { api, cn, errorText, folderLabel, relative } from '@/lib/util'
 import { Button, IconButton, Modal } from '../ui'
@@ -13,12 +13,18 @@ import { drafts, hasBox, newSlot } from './drafts'
 type UserItem = Extract<Item, { kind: 'user' }>
 const NO_TASKS: never[] = []
 
+/** Whether its reader is at work on this message, or on what it set off. */
+const onIt = (s: ReturnType<typeof useStore.getState>, item: UserItem, chatId: string, accountId: string): boolean => {
+  const k = agentKey(chatId, accountId)
+  return stillOnIt(item, s.items[k] || NO_TASKS, isBusy(s.agents[k]), s.tasks[chatId] || NO_TASKS, accountId, s.chats.find((c) => c.id === chatId) || {})
+}
+
 /** Whether this message can still be moved, kept current while its work goes on. */
 export function useCanMove(item: UserItem, chatId?: string, accountId?: string): boolean {
   return useStore((s) => {
     if (!chatId || !accountId || s.chats.length === 0) return false
     const k = agentKey(chatId, accountId)
-    const busy = isBusy(s.agents[k]) || movedWork(s.tasks[chatId] || NO_TASKS, [accountId], item.ts).length > 0
+    const busy = onIt(s, item, chatId, accountId) || movedWork(s.tasks[chatId] || NO_TASKS, [accountId], item.ts).length > 0
     return canMove(item, s.items[k] || NO_TASKS, busy, Date.now())
   })
 }
@@ -117,7 +123,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
   const chats = useStore((s) => s.chats)
   const chat = chats.find((c) => c.id === chatId)
   const name = useStore((s) => s.members[accountId]?.name) || 'The agent'
-  const busy = useStore((s) => isBusy(s.agents[k]))
+  const busy = useStore((s) => !!item && onIt(s, item, chatId, accountId))
   const tasks = useStore((s) => movedWork(s.tasks[chatId] || NO_TASKS, [accountId], item?.ts ?? Infinity).length)
   const { home, platform } = useStore((s) => s.env)
   const setModal = useStore((s) => s.setModal)

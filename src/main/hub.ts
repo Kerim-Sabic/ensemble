@@ -44,7 +44,7 @@ import {
   type SetupStatus,
   type VaultNote,
   type WorktreeReview, type ResumedClips, type MovedMessage, baseOf } from '@shared/types'
-import { movedNote, movedWork, plainFiles } from '@shared/move'
+import { goalOf, loopsOf, movedNote, movedWork, plainFiles, stillOnIt } from '@shared/move'
 import { clipEarlier, coveredThrough, olderReceipt, openReview, resumesReview, reviewProgress, standing, type NativeClip, type ReviewRecord } from '@shared/review-progress'
 import { clipIdentity } from './providers/video-timeline'
 import { channelTool } from './channel-study'
@@ -3074,10 +3074,10 @@ export class Hub implements SessionHost {
       // A teammate that took over since, because this one ran out of allowance, has the message now.
       const readers = [accountId, ...(chat.cover?.from === accountId && chat.cover.at >= row.ts ? [chat.cover.to] : [])]
       const open = movedWork(this.tasksOf(chatId), readers, row.ts)
-      const busy = readers.filter((id) => this.sessions.get(`${chatId}:${id}`)?.busy)
+      const busy = readers.filter((id) => (id === accountId ? stillOnIt(row, session.items, session.busy, this.tasksOf(chatId), id, chat) : this.sessions.get(`${chatId}:${id}`)?.busy))
       // A goal or a loop the message itself set up ends with it.
-      const goal = chat.goal && chat.goal.status === 'active' && chat.goal.createdAt >= row.ts - 1000 ? chat.goal : null
-      const loops = (chat.loops || []).filter((l) => l.status === 'active' && l.createdAt >= row.ts - 1000)
+      const goal = goalOf(chat, row.ts)
+      const loops = loopsOf(chat, row.ts)
       if (busy.length || open.length || goal || loops.length) how = 'stopped'
       tasks = open.length
       for (const id of busy) await this.stop(chatId, id)
@@ -3178,6 +3178,7 @@ ${task.brief}`.slice(0, 3000)
     const items = this.sessions.get(`${chatId}:${agentId}`)?.items || []
     const out: string[] = []
     for (const i of items.slice(-12)) {
+      if (i.kind === 'user' && i.withdrawn) continue
       if (i.kind === 'user' || i.kind === 'assistant') out.push(`${i.kind === 'user' ? 'Asked' : 'Said'}: ${i.text}`)
       else if (i.kind === 'peer') out.push(`From a teammate: ${i.text}`)
       else if (i.kind === 'tool') out.push(`Used ${i.name}${i.input ? ` ${JSON.stringify(i.input).slice(0, 160)}` : ''}`)
@@ -6003,7 +6004,7 @@ ${task.brief}`.slice(0, 3000)
       } else if (it.kind === 'peer' && it.tag === 'result') {
         flush()
         lines.push(`Report from ${name(it.from)} on "${it.title || 'a task'}": ${truncate(it.text.trim(), 500)}`)
-      } else if (it.kind === 'user' && it.text.trim()) {
+      } else if (it.kind === 'user' && !it.withdrawn && it.text.trim()) {
         flush()
         lines.push(`The user said: ${truncate(it.text.trim(), 600)}`)
       } else if (it.kind === 'assistant' && it.text.trim()) {
@@ -6580,7 +6581,7 @@ ${task.brief}`.slice(0, 3000)
           words += it.text.length
           team.add(s.account.name)
           if (s.account.id === lead?.id && it.text.trim()) outcome = it.text.trim()
-        } else if (it.kind === 'user' && s.account.id === lead?.id && it.text.trim()) asked.push(truncate(it.text.trim().replace(/\s+/g, ' '), 300))
+        } else if (it.kind === 'user' && !it.withdrawn && s.account.id === lead?.id && it.text.trim()) asked.push(truncate(it.text.trim().replace(/\s+/g, ' '), 300))
         else if (it.kind === 'tool' && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(it.name)) {
           const p = (it.input as Record<string, unknown> | undefined)?.file_path
           if (typeof p === 'string') files.add(p)
@@ -6917,7 +6918,7 @@ ${task.brief}`.slice(0, 3000)
     const lines: string[] = []
     let reply = ''
     for (const it of old.items) {
-      if (it.kind === 'user' && it.text.trim()) lines.push(`User: ${truncate(it.text.trim(), 1500)}`)
+      if (it.kind === 'user' && !it.withdrawn && it.text.trim()) lines.push(`User: ${truncate(it.text.trim(), 1500)}`)
       else if (it.kind === 'assistant' && it.text.trim()) reply = it.text.trim()
       else if (it.kind === 'delegate') lines.push(`${from.name} gave ${name(it.to)} the task "${it.title}".`)
       else if (it.kind === 'peer' && it.tag === 'result') lines.push(`${name(it.from)} reported on "${it.title || 'a task'}" (${it.status || 'done'}): ${truncate(it.text.trim(), 700)}`)
@@ -8212,7 +8213,7 @@ ${task.brief}`.slice(0, 3000)
       if (!items?.length) continue
       if (order.length > 1) out.push(`## ${name(id)}${id === lead?.id ? ' (lead)' : ''}`, '')
       for (const it of items) {
-        if (it.kind === 'user' && it.text.trim()) out.push(`**You:** ${it.text.trim()}`, '')
+        if (it.kind === 'user' && it.text.trim()) out.push(`**You:** ${it.text.trim()}`, '', ...(it.moved ? [`> Moved to ${it.moved.title}`, ''] : []))
         else if (it.kind === 'assistant' && it.text.trim()) out.push(it.text.trim(), '')
         else if (it.kind === 'delegate') out.push(`> Handed to ${name(it.to)}: **${it.title}**`, '')
         else if (it.kind === 'auto') out.push(`> ${it.title}${it.text ? `: ${it.text.replace(/\s+/g, ' ')}` : ''}`, '')
@@ -8260,7 +8261,7 @@ ${task.brief}`.slice(0, 3000)
   private aboutOf(chat: Chat): string {
     const lead = this.lead(chat)
     const items = lead ? this.sessions.get(`${chat.id}:${lead.id}`)?.items || [] : []
-    const said = items.filter((i) => i.kind === 'user').slice(-3).map((i) => (i as { text: string }).text)
+    const said = items.filter((i) => i.kind === 'user' && !i.withdrawn).slice(-3).map((i) => (i as { text: string }).text)
     return [chat.title, ...said].join('\n').slice(0, 4000)
   }
 

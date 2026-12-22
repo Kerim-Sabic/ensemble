@@ -671,7 +671,7 @@ export function Composer() {
     let last: Extract<(typeof list)[number], { kind: 'user' }> | undefined
     for (let i = list.length - 1; i >= 0 && !last; i--) {
       const it = list[i]
-      if (it.kind === 'user') last = it
+      if (it.kind === 'user' && !it.withdrawn) last = it
     }
     if (!last) return false
     const taken = last.queued ? await useStore.getState().dequeue(chatId, focusId, last.id, true) : null

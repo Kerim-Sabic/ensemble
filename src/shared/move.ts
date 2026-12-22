@@ -4,8 +4,10 @@ import type { Attachment, Chat, Item, MovedMessage, Task } from './types'
 
 type UserItem = Extract<Item, { kind: 'user' }>
 
-/** Still open parts that came out of a message: handed out by whoever read it since then, and what those handed on. */
-export function movedWork(tasks: Pick<Task, 'id' | 'from' | 'to' | 'status' | 'createdAt' | 'startedAt'>[], readers: string[], ts: number): string[] {
+type Part = Pick<Task, 'id' | 'from' | 'to' | 'status' | 'createdAt' | 'startedAt'>
+
+/** Parts that came out of a message: handed out by whoever read it since then, and what those handed on. */
+function setOff<T extends Part>(tasks: T[], readers: string[], ts: number): T[] {
   const since = tasks.filter((t) => t.createdAt >= ts)
   const mine = since.filter((t) => readers.includes(t.from))
   for (let grew = true; grew; ) {
@@ -17,7 +19,28 @@ export function movedWork(tasks: Pick<Task, 'id' | 'from' | 'to' | 'status' | 'c
       grew = true
     }
   }
-  return mine.filter((t) => t.status === 'queued' || t.status === 'running').map((t) => t.id)
+  return mine
+}
+
+/** Those of them that are still open. */
+export const movedWork = (tasks: Part[], readers: string[], ts: number): string[] =>
+  setOff(tasks, readers, ts).filter((t) => t.status === 'queued' || t.status === 'running').map((t) => t.id)
+
+/** What a goal or a loop is known by here: one the message itself set up was made in the same moment. */
+type Standing = Pick<Chat, 'goal' | 'loops'>
+export const goalOf = (chat: Standing, ts: number): NonNullable<Chat['goal']> | null => (chat.goal && chat.goal.status === 'active' && chat.goal.createdAt >= ts - 1000 ? chat.goal : null)
+export const loopsOf = (chat: Standing, ts: number): NonNullable<Chat['loops']> => (chat.loops || []).filter((l) => l.status === 'active' && l.createdAt >= ts - 1000)
+
+/**
+ * Whether what its reader is doing now is this message's doing. Until a reply to it has ended, it is. After that only
+ * when the message left something going: parts handed out, a goal, a loop. Otherwise the agent is on something else by
+ * now (a teammate's question, an older loop), and moving the message must not stop that.
+ */
+export function stillOnIt(item: Pick<Item, 'id' | 'ts'>, list: Item[], busy: boolean, tasks: Part[], reader: string, chat: Standing): boolean {
+  if (!busy) return false
+  const at = list.findIndex((i) => i.id === item.id)
+  if (!list.slice(at + 1).some((i) => i.kind === 'turn' && i.status === 'done')) return true
+  return setOff(tasks, [reader], item.ts).length > 0 || !!goalOf(chat, item.ts) || loopsOf(chat, item.ts).length > 0
 }
 
 /** How long after sending the offer stands beside the message without being looked for. */
