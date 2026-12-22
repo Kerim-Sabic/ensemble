@@ -555,6 +555,17 @@ export class DemoRuntime implements AgentRuntime {
     return text
   }
 
+  /** Everything is ready, and the last step reaches outside: asks for an OK and waits. */
+  private async deploy(): Promise<string> {
+    await this.think('The build is ready. Deploying changes the live site, so that needs a yes first.', 500)
+    await this.tool('Bash', { command: 'npm run build', description: 'Build the site' }, 'dist/ built in 2.1s', 500)
+    const input = { command: 'npm run deploy -- --prod', description: 'Deploy to production' }
+    const { decision } = await this.o.host.askPermission({ toolName: 'Bash', title: '', input, canRemember: false, signal: new AbortController().signal })
+    if (decision === 'deny') return this.said('Not deployed. The build is in `dist/` and can go out whenever you say so.')
+    await this.tool('Bash', input, 'Deployed to production in 14s', 700)
+    return this.said('Deployed. The new pricing page is live.')
+  }
+
   /** Needs a page the user has to be signed in to: asks them, and waits. */
   private async signIn(): Promise<string> {
     await this.think('The dashboard is behind a sign-in, so the user has to do that part.', 500)
@@ -1141,6 +1152,7 @@ export class DemoRuntime implements AgentRuntime {
       if (done !== null) return done
     }
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
+    if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
     if (input.origin.kind === 'human' && /sign in/i.test(input.text) && this.o.tools.some((t) => t.name === 'browser')) return this.signIn()
     if (input.origin.kind === 'peer') {
       const status = await this.call('task_status', {})

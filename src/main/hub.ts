@@ -139,6 +139,8 @@ import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
+import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
+import { hasAsks } from './ask-journal'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
@@ -684,7 +686,7 @@ export class Hub implements SessionHost {
       addItem: (chatId, agentId, item) => {
         const chat = this.chats.get(chatId)
         const a = this.accounts.get(agentId)
-        if (chat && a) this.session(chat, a).add(item)
+        if (chat && a) isAsk(item) ? this.session(chat, a).addStanding(item) : this.session(chat, a).add(item)
       },
       patchItem: (chatId, agentId, itemId, patch) => this.sessions.get(`${chatId}:${agentId}`)?.patch(itemId, patch),
       wake: (chatId, agentId, text) => {
@@ -1425,7 +1427,7 @@ export class Hub implements SessionHost {
     const states: AgentState[] = []
     // Agents that were sent home are included: what they did stays readable.
     for (const a of [...this.accounts.accounts, ...(chat.agents || [])]) {
-      const has = this.sessions.has(`${id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', id, `${a.id}.json`))
+      const has = this.sessions.has(`${id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', id, `${a.id}.json`)) || hasAsks(this.dataDir, id, a.id)
       if (!has) continue
       const s = this.session(chat, a)
       items[a.id] = s.items
@@ -3001,6 +3003,23 @@ ${task.brief}`.slice(0, 3000)
     }
   }
 
+  /** Before a request is shown: the chat, its agents and who is at work, so a start after a crash finds it. */
+  beforeAsk(session: AgentSession): void {
+    const set = this.running.get(session.chat.id) || new Set<string>()
+    if (!set.has(session.account.id)) {
+      set.add(session.account.id)
+      this.running.set(session.chat.id, set)
+      this.saveRunning()
+    }
+    // Neither writes anything when nothing changed since its last save.
+    this.saveRunning.flush()
+    this.saveChats.flush()
+  }
+
+  askStands(requestId: string): boolean {
+    return this.guard.stands(requestId)
+  }
+
   registerAsk(requestId: string, ask: OpenAsk): void {
     this.asks.set(requestId, ask)
   }
@@ -3468,7 +3487,8 @@ ${task.brief}`.slice(0, 3000)
     if (cut && toLead && !cut.told) {
       cut.told = true
       this.saveChats()
-      body = `${this.recoveryNote(chat, false)}\n\n${body}`
+      const asked = askNote(this.session(chat, account).unfinished?.asks || [])
+      body = `${this.recoveryNote(chat, false, asked ? [asked] : [])}\n\n${body}`
     }
     // A chat brought in from Claude Code as a summary: the lead is told what was said, once.
     const imp = chat.imported
@@ -3985,10 +4005,21 @@ ${task.brief}`.slice(0, 3000)
       const lead = this.lead(chat)
       if (lead) {
         const owner = this.session(chat, lead)
+        // What the person was being asked when it closed. It can be read, never answered: nobody waits on it now.
+        const asks = sessions.flatMap((x) => (x.unfinished?.asks || []).map((i) => askLeft(i, x.account.id)))
         // The offer may already have reached disk just before an earlier exit.
-        if (owner.items.some(i => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done)) continue
+        const standing = owner.items.find(i => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done)
+        if (standing) {
+          if (standing.kind === 'notice' && standing.action?.kind === 'resume' && asks.length !== (standing.action.asks?.length || 0)) {
+            owner.patch(standing.id, { action: { ...standing.action, asks } })
+            owner.flush()
+          }
+          continue
+        }
         const n = chat.recovery.tasks.length
-        const mid = sessions.filter((x) => x.unfinished?.worked).map((x) => x.account.name)
+        const asked = askSummary(asks, (id) => this.accounts.get(id)?.name || 'An agent')
+        const waited = new Set(asks.filter((a) => a.when === 'waiting').map((a) => a.who))
+        const mid = sessions.filter((x) => x.unfinished?.worked && !waited.has(x.account.id)).map((x) => x.account.name)
         const what = [n ? `${n} ${n === 1 ? 'task was' : 'tasks were'} cut short` : '', mid.length ? `${mid.join(' and ')} ${mid.length === 1 ? 'was' : 'were'} in the middle of working` : ''].filter(Boolean).join(', and ')
         owner.add({
           id: uid('n'),
@@ -3997,8 +4028,10 @@ ${task.brief}`.slice(0, 3000)
           level: 'warn',
           text: this.tasksOf(id).some(t => t.handoff && tasks.includes(t.id))
             ? 'Protected assignments paused. Check files and any external jobs before you choose Continue. A stopped process may have already made changes.'
-            : `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
-          action: { kind: 'resume' },
+            : asked
+              ? `${asked}.${what ? ` ${what[0].toUpperCase()}${what.slice(1)}.` : ''} Continue, and the work goes on from the saved conversation. You are asked again if it is still needed.`
+              : `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
+          action: { kind: 'resume', ...(asks.length ? { asks } : {}) },
         })
         owner.flush()
       }
@@ -4351,7 +4384,10 @@ ${task.brief}`.slice(0, 3000)
       t.waitingOn = waits.length ? waits : undefined
       this.wordWaits(t)
       if (t.waitingOn) this.commitTask(t)
-      else this.begin(t, 'this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.')
+      else {
+        const asked = askNote(was.get(t.to)?.asks || [])
+        this.begin(t, `this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.${asked ? `\n\n${asked}` : ''}`)
+      }
     }
 
     // Whatever reached an agent and was never read is put in front of it again.
@@ -4381,12 +4417,15 @@ ${task.brief}`.slice(0, 3000)
         } else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
         else if (it.kind === 'peer' && it.tag === 'message') parts.push(`<team-message from="${esc(name(it.from))}">\n${it.text}\n</team-message>`)
       }
-      // A teammate that was only on a task is picked up through that task.
-      if (!isLead && !parts.length && !unanswered.length) continue
+      // A teammate that was only on a task is picked up through that task, and told there what it had asked.
+      const onTask = restarted.some((t) => t.to === x.account.id && !t.waitingOn)
+      const asked = onTask ? '' : askNote(u?.asks || [])
+      if (!isLead && !parts.length && !unanswered.length && !asked) continue
       const extra: string[] = []
       if (u?.worked) extra.push('You were in the middle of your work when it closed. Look at what is already done before redoing anything, then carry on from where you stopped.')
       if (isLead && restarted.length) extra.push(`The tasks that were out have been started again with the same teammates and will report as usual: ${restarted.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}.`)
       if (isLead && blockers) extra.push(blockers)
+      if (asked) extra.push(asked)
       if (parts.length) extra.push('What follows reached you just before it closed and you had not read it yet.')
       const said = isLead ? opts.said : undefined
       if (said) x.add(said.item)
@@ -7941,7 +7980,7 @@ ${task.brief}`.slice(0, 3000)
   private async closeHub(): Promise<void> {
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
-    for (const s of this.sessions.values()) s.abandonPreparation()
+    for (const s of this.sessions.values()) s.closeForApp()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.operator.dispose()

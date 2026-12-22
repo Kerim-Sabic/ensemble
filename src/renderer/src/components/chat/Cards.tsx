@@ -24,6 +24,7 @@ import { friendlyError } from '@/lib/friendlyError'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { OperatorAsk } from '../operator/OperatorParts'
 import { SocialReviewCard } from './SocialReviewCard'
+import { CutAskList } from './CutAsk'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
 import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
 
@@ -1104,6 +1105,7 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
           <div className="min-w-0 flex-1">
             <div className={cn('font-semibold', !open && 'text-ink-2')}>{open ? 'Pick up where the team left off' : 'Picked up after the app closed'}</div>
             <div className="selectable mt-0.5 leading-snug text-ink-2">{item.text}</div>
+            {open && item.action.asks && <CutAskList asks={item.action.asks} chatId={chatId} here={accountId} />}
           </div>
         </div>
         {open && (

@@ -12,6 +12,8 @@ import { reviewProgress } from '@shared/review-progress'
 import { videoToolInput, videoToolKind, videoToolOutput } from '@shared/astra'
 import type { SoundApproval } from '@shared/media'
 import { reviewError, reviewFailure, type PreparedReview } from './gemini-review'
+import { isAsk, isCut, saidYes, type AskItem } from '@shared/asks'
+import { AskJournal } from './ask-journal'
 import { readJson, Saver, uid } from './util'
 import { cannotRestore, RestoreGuard } from './restore'
 import { readProject, type ReadProject } from './project-context'
@@ -152,6 +154,10 @@ export interface SessionHost {
    */
   retryNote(session: AgentSession, pending: Pending, ev: TurnEnd): string | null
   onAttention(session: AgentSession, what: string): void
+  /** A request is about to be shown: what a restart needs to find this chat and agent again goes to disk first. */
+  beforeAsk?(session: AgentSession): void
+  /** An unattended run's request that can still be answered after a restart (src/main/guard.ts): nobody waits on it. */
+  askStands?(requestId: string): boolean
   registerAsk(requestId: string, ask: OpenAsk): void
   dropAsk(requestId: string): void
   /** Reports and notes that were waiting when the agent was stopped: kept unread for its next turn, not lost. */
@@ -270,7 +276,11 @@ export class AgentSession implements RuntimeHost {
    * Set when the app last closed in the middle of this agent's work: whether it had started,
    * and what had been said to it that it never answered.
    */
-  unfinished: { worked: boolean; inputs: Item[] } | null = null
+  unfinished: { worked: boolean; inputs: Item[]; asks: AskItem[] } | null = null
+  /** Open requests to the person, on disk before they are on screen. */
+  private askLog: AskJournal
+  /** The app is closing: a request that ends now was not answered or stopped by anyone. */
+  private appClosing = false
   private deltas = new Map<string, string>()
   private deltaTimer: NodeJS.Timeout | null = null
   private started = new Map<string, number>()
@@ -322,6 +332,17 @@ export class AgentSession implements RuntimeHost {
   ) {
     this.file = path.join(host.dataDir, 'chats', chat.id, `${account.id}.json`)
     this.items = readJson<Item[]>(this.file, [])
+    this.askLog = new AskJournal(host.dataDir, chat.id, account.id)
+    const kept = this.askLog.left()
+    for (const ask of kept) {
+      // What the transcript did not get to: the request itself, or the answer given to it. A row the
+      // transcript already holds settled is the later word.
+      const at = this.items.findIndex((i) => i.id === ask.id)
+      if (at < 0) this.items.push(ask)
+      else if (isAsk(this.items[at]) && (this.items[at] as AskItem).status === 'pending') this.items[at] = ask
+    }
+    const wasOpen = new Set<string>()
+    const lost = new Set<string>()
     // Anything that was mid-flight when the app last closed is over now.
     for (const it of this.items) {
       if ('streaming' in it && it.streaming) it.streaming = false
@@ -343,9 +364,13 @@ export class AgentSession implements RuntimeHost {
       }
       if (it.kind === 'tool' && it.status === 'running') {
         it.status = 'error'
+        lost.add(it.id)
         it.output = [it.output, 'Ensemble closed before the result arrived. The outcome is unknown. Check before retrying.'].filter(Boolean).join('\n')
       }
-      if ((it.kind === 'permission' || it.kind === 'question' || it.kind === 'signin') && it.status === 'pending') it.status = 'expired'
+      if (isAsk(it) && it.status === 'pending' && !(it.kind === 'permission' && it.unattended && host.askStands?.(it.requestId))) {
+        it.status = 'expired'
+        wasOpen.add(it.id)
+      }
       // A crash between approval and receipt leaves no trustworthy delivery
       // result. A restored chat cannot be waiting on the old transport.
       if (it.kind === 'permission' && it.status === 'allowed' && it.social && !it.social.result)
@@ -366,13 +391,26 @@ export class AgentSession implements RuntimeHost {
       }
     }
     const tail = this.items.slice(last + 1)
-    const worked = tail.some((i) => i.kind === 'assistant' || i.kind === 'thinking' || i.kind === 'tool' || i.kind === 'screen' || i.kind === 'delegate' || i.kind === 'ask' || i.kind === 'outgoing')
+    // Requests the app closed on. One that was open was never answered; a yes with nothing after it is
+    // one nobody saw the result of. The guard's own requests outlive the turn and are not part of it.
+    tail.forEach((it, n) => {
+      if (!isAsk(it) || it.cut || (it.kind === 'permission' && it.unattended)) return
+      if (wasOpen.has(it.id)) it.cut = { when: 'waiting' }
+      else if (saidYes(it) && !(it.kind === 'permission' && it.social) &&
+        !tail.slice(n + 1).some((x) => x.kind === 'assistant' || x.kind === 'thinking' || x.kind === 'tool' || isAsk(x)) &&
+        // The step it was for may stand above it, already finished.
+        !(it.kind === 'permission' && tail.slice(0, n).some((x) => x.kind === 'tool' && x.name === it.toolName && !lost.has(x.id) && JSON.stringify(x.input) === JSON.stringify(it.input)))) it.cut = { when: 'answered' }
+    })
+    const asks = tail.filter(isCut)
+    const worked = asks.length > 0 || tail.some((i) => i.kind === 'assistant' || i.kind === 'thinking' || i.kind === 'tool' || i.kind === 'screen' || i.kind === 'delegate' || i.kind === 'ask' || i.kind === 'outgoing')
     const inputs = this.items.filter((i, index) => i.kind === 'user'
       ? !i.withdrawn && !i.delivery && (index > last || i.awaitingReply)
       : index > last && i.kind === 'peer')
-    if (worked || inputs.length) this.unfinished = { worked, inputs }
+    if (worked || inputs.length) this.unfinished = { worked, inputs, asks }
     this.state = { chatId: chat.id, accountId: account.id, phase: 'idle', queued: 0 }
     this.saver = new Saver(this.file, () => this.snapshot(), SAVE_GAP_MS)
+    // Their own files go once the transcript holds them as they stand now.
+    for (const ask of kept) this.afterSaved(ask.id, () => this.askLog.drop(ask.requestId))
   }
 
   /** Add a recovery row to this disk snapshot only. The next save replaces it. The
@@ -405,6 +443,7 @@ export class AgentSession implements RuntimeHost {
   closeTail(): void {
     if (!this.unfinished) return
     for (const i of this.unfinished.inputs) if (i.kind === 'user') delete i.awaitingReply
+    for (const i of this.unfinished.asks) this.patch(i.id, { cut: { ...i.cut, done: true } })
     this.unfinished = null
     this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: 'interrupted', durationMs: 0 })
   }
@@ -1142,6 +1181,12 @@ export class AgentSession implements RuntimeHost {
     this.preparing = null
   }
 
+  /** The app is closing. What is on screen now was not answered: it is kept as such for the next start. */
+  closeForApp(): void {
+    this.appClosing = true
+    this.abandonPreparation()
+  }
+
   dispose(): void {
     this.stoppingDone?.()
     clearTimeout(this.signalTimer)
@@ -1540,6 +1585,36 @@ export class AgentSession implements RuntimeHost {
     }
   }
 
+  /** Puts a request in front of the person: on disk first, then on screen, so no closing can lose one they saw. */
+  private showAsk(item: AskItem, activity: string, attention: string): void {
+    this.host.beforeAsk?.(this)
+    this.askLog.put(item)
+    this.add(item)
+    this.openAsks.set(item.requestId, { itemId: item.id, activity })
+    this.setState({})
+    this.host.onAttention(this, attention)
+  }
+
+  /** A request nobody waits on (an unattended run's, src/main/guard.ts): on disk first as well. */
+  addStanding(item: AskItem): void {
+    this.host.beforeAsk?.(this)
+    this.askLog.put(item)
+    this.add(item)
+    this.afterSaved(item.id, () => this.askLog.drop(item.requestId))
+  }
+
+  /** How a request ended: on disk before the agent hears it. Its own file goes once the transcript has it. */
+  private settleAsk(itemId: string, how: { status: string; answers?: Record<string, string> }): void {
+    const item = this.byId.get(itemId)
+    if (!item || !isAsk(item)) return
+    // Ended by closing the app, not by the person or a stop: the next start says so.
+    const patch = this.appClosing && how.status === 'expired' ? { ...how, cut: { when: 'waiting' } } : how
+    this.askLog.put({ ...item, ...patch } as AskItem)
+    this.patch(itemId, patch)
+    this.afterSaved(itemId, () => this.askLog.drop(item.requestId))
+    this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
+  }
+
   /** Never goes through Full access, remembered decisions, phone buttons or model tools. */
   reviewSocial(request: SocialReview, signal: AbortSignal): ReturnType<SocialHost['review']> {
     if (signal.aborted || !this.current || this.refusesWork) return Promise.resolve({ approved: false, mark() {} })
@@ -1548,14 +1623,11 @@ export class AgentSession implements RuntimeHost {
     const expiresAt = Date.now() + SOCIAL_DEADLINE
     const target = SOCIAL_NAMES[request.service]
     const action = socialAction(request.service, request.tool, JSON.parse(request.payload))
-    this.add({
+    this.showAsk({
       kind: 'permission', id: itemId, ts: Date.now(), requestId, expiresAt,
       title: action + ' · ' + target, toolName: 'mcp__team__social_call', social: { ...request },
       canRemember: false, status: 'pending',
-    })
-    this.openAsks.set(requestId, { itemId, activity: 'Waiting for your review of ' + target })
-    this.setState({})
-    this.host.onAttention(this, 'Review ' + target + ' in the desktop app')
+    }, 'Waiting for your review of ' + target, 'Review ' + target + ' in the desktop app')
     return new Promise(resolve => {
       const cancel = () => this.host.dropAsk(requestId)
       const timer = setTimeout(cancel, SOCIAL_DEADLINE)
@@ -1564,8 +1636,7 @@ export class AgentSession implements RuntimeHost {
         clearTimeout(timer)
         signal.removeEventListener('abort', cancel)
         if (signal.aborted || Date.now() >= expiresAt) status = 'expired'
-        this.patch(itemId, { status })
-        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
+        this.settleAsk(itemId, { status })
         resolve({
           approved: status === 'allowed',
           mark: result => this.patch(itemId, { social: { ...request, result } }),
@@ -1585,7 +1656,7 @@ export class AgentSession implements RuntimeHost {
     if (auto) return auto
     const requestId = uid('p')
     const itemId = uid('q')
-    this.add({
+    this.showAsk({
       id: itemId,
       kind: 'permission',
       ts: Date.now(),
@@ -1596,15 +1667,11 @@ export class AgentSession implements RuntimeHost {
       input: trimInput(ask.input),
       canRemember: ask.canRemember,
       status: 'pending',
-    })
-    this.openAsks.set(requestId, { itemId, activity: 'Waiting for your OK' })
-    this.setState({})
-    this.host.onAttention(this, `${this.account.name} needs your OK`)
+    }, 'Waiting for your OK', `${this.account.name} needs your OK`)
     return new Promise((resolve) => {
       const done = (r: { decision: PermissionDecision; note?: string }, status: string): void => {
         if (!this.openAsks.delete(requestId)) return
-        this.patch(itemId, { status })
-        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
+        this.settleAsk(itemId, { status })
         resolve(r)
       }
       this.host.registerAsk(requestId, {
@@ -1626,15 +1693,12 @@ export class AgentSession implements RuntimeHost {
     if (this.refusesWork) return Promise.resolve(false)
     const requestId = uid('p')
     const itemId = uid('q')
-    this.add({ id: itemId, kind: 'signin', ts: Date.now(), requestId, site, url, why: why || undefined, status: 'pending' })
-    this.openAsks.set(requestId, { itemId, activity: `Waiting for you to sign in to ${site}` })
-    this.setState({})
-    this.host.onAttention(this, `${this.account.name} needs you to sign in to ${site}`)
+    this.showAsk({ id: itemId, kind: 'signin', ts: Date.now(), requestId, site, url, why: why || undefined, status: 'pending' },
+      `Waiting for you to sign in to ${site}`, `${this.account.name} needs you to sign in to ${site}`)
     return new Promise((resolve) => {
       const done = (ok: boolean, status: 'done' | 'skipped' | 'expired'): void => {
         if (!this.openAsks.delete(requestId)) return
-        this.patch(itemId, { status })
-        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
+        this.settleAsk(itemId, { status })
         resolve(ok)
       }
       this.host.registerAsk(requestId, {
@@ -1654,13 +1718,10 @@ export class AgentSession implements RuntimeHost {
     const requestId = uid('p')
     const itemId = uid('q')
     const question = 'Review parallel work in Ensemble on your computer'
-    this.add({
+    this.showAsk({
       id: itemId, kind: 'question', ts: Date.now(), requestId, parallel, status: 'pending',
       questions: [{ question, options: [] }],
-    })
-    this.openAsks.set(requestId, { itemId, activity: 'Waiting for you to review parallel work' })
-    this.setState({})
-    this.host.onAttention(this, 'Check which teammates may start')
+    }, 'Waiting for you to review parallel work', 'Check which teammates may start')
     return new Promise((resolve) => {
       const cancel = () => this.host.dropAsk(requestId)
       const timeout = setTimeout(cancel, Math.max(0, parallel.expiresAt - Date.now()))
@@ -1670,9 +1731,8 @@ export class AgentSession implements RuntimeHost {
         signal.removeEventListener('abort', cancel)
         if (signal.aborted || !this.canPlanParallel || Date.now() >= parallel.expiresAt ||
           !Number.isInteger(count) || count! < 0 || count! > parallel.first.length) count = undefined
-        this.patch(itemId, count === undefined ? { status: 'expired' } :
+        this.settleAsk(itemId, count === undefined ? { status: 'expired' } :
           { status: 'answered', answers: { [question]: count ? 'Approved ' + count : 'Kept together' } })
-        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
         resolve(count || 0)
       }
       this.host.registerAsk(requestId, {
@@ -1687,15 +1747,11 @@ export class AgentSession implements RuntimeHost {
     if (this.refusesWork) return Promise.resolve(null)
     const requestId = uid('p')
     const itemId = uid('q')
-    this.add({ id: itemId, kind: 'question', ts: Date.now(), requestId, questions, status: 'pending' })
-    this.openAsks.set(requestId, { itemId, activity: 'Waiting for your answer' })
-    this.setState({})
-    this.host.onAttention(this, `${this.account.name} has a question`)
+    this.showAsk({ id: itemId, kind: 'question', ts: Date.now(), requestId, questions, status: 'pending' }, 'Waiting for your answer', `${this.account.name} has a question`)
     return new Promise((resolve) => {
       const done = (answers: Record<string, string> | null, status: string): void => {
         if (!this.openAsks.delete(requestId)) return
-        this.patch(itemId, answers ? { status, answers } : { status })
-        this.setState(this.current && !this.openAsks.size ? { resumedAt: Date.now() } : {})
+        this.settleAsk(itemId, answers ? { status, answers } : { status })
         resolve(answers)
       }
       this.host.registerAsk(requestId, {
