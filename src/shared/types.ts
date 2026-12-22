@@ -1510,6 +1510,8 @@ export interface EnsembleApi extends OperatorBridge {
   cortexReview(): Promise<ReviewItem[]>
   cortexDecide(id: string, state: ReviewItem['state'], snoozeDays?: number): Promise<void>
   cortexGraph(opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData>
+  /** Time travel: when each note was written, what changed and was linked, and where it came from. `chats` looks through the chats first. */
+  cortexTime(opts?: { chats?: boolean; note?: string }): Promise<import('./cortex-time').CortexTime | null>
   cortexActivity(): Promise<CortexActivity[]>
   /** Tags and property names of every note, read from the library's cached index (no note is read here). Used by the Tags pane. */
   cortexPropertyIndex(): Promise<import('./cortex-types').CortexPropertyIndexRow[]>

@@ -1,0 +1,195 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type { Ctx } from './ctx'
+import { Library } from '../../src/main/cortex/library'
+import { ChatSaves, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
+import { cortexApi } from '../../src/main/cortex/ipc'
+import type { LiveStudy } from '../../src/shared/live-study'
+import { bulkWords, dateInName, dayAt, dayNumber, dayOf, originWords, readDate, storyOf, updatedOn, writtenOn, type CortexTime } from '../../src/shared/cortex-time'
+
+// Time travel in Cortex: which day a note belongs to, what is only known roughly, what a day's list says about where a
+// note came from, and what it must never say. Invented notes in temp folders; no account, no model, no page.
+const DAY = 86_400_000
+
+export default async function checks(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ens-time84-'))
+  const now = new Date(2026, 10, 20, 15, 0, 0).getTime() // 20 November 2026, the person's afternoon
+  const at = (month: number, day: number, h = 12, m = 0): number => new Date(2026, month - 1, day, h, m).getTime()
+
+  // ───────────── reading a date ─────────────
+  same('time: a bare day stays that day, whatever the time zone', readDate('2026-11-02')?.day, '2026-11-02')
+  const offset = -new Date(2026, 10, 2, 12).getTimezoneOffset()
+  const late = `2026-11-02T23:30:00${offset < 0 ? '+' : '-'}11:00` // a place far from here
+  same('time: a moment written in another time zone is put on the person’s own day', readDate(late), { day: dayOf(Date.parse(late)), at: Date.parse(late) })
+  same('time: a moment in UTC too', readDate('2026-11-02T00:30:00Z')?.at, Date.UTC(2026, 10, 2, 0, 30))
+  same('time: a time without a zone is the person’s own time', readDate('2026-11-02 23:59')?.day, '2026-11-02')
+  same('time: dates as people write them', ['2. 11. 2026', '[[2026-11-02]]', '"2026/11/02"', 'November 2, 2026', '2 Nov 2026', '25/12/2025', '05/05/2026'].map((x) => readDate(x)?.day), ['2026-11-02', '2026-11-02', '2026-11-02', '2026-11-02', '2026-11-02', '2025-12-25', '2026-05-05'])
+  same('time: what is no date, or could be two, is none', ['03/04/2026', '2026-02-30', '2026-13-01', 'last week', '', '26', '2026'].map(readDate), [null, null, null, null, null, null, null])
+  same('time: a day in a file name counts, a stretch of days does not', [dateInName('2026-11-02 Pricing'), dateInName('Standup 2026-11-02'), dateInName('20261102 Notes'), dateInName('Budget 2026-01-01 to 2026-03-31'), dateInName('Order 120261102')], ['2026-11-02', '2026-11-02', '2026-11-02', null, null])
+  same('time: days count without drift over a clock change', [dayNumber('2026-10-26') - dayNumber('2026-10-24'), dayAt(dayNumber('2028-02-29'))], [2, '2028-02-29'])
+
+  // ───────────── when a note was written ─────────────
+  const on = (props: Record<string, string>, more: { title?: string; mtime?: number; birth?: number; seen?: number; there?: number } = {}) => writtenOn({ title: 'Note', props, mtime: at(11, 10), birth: at(11, 12), ...more }, now)
+  same('time: the note’s own date comes first', [on({ created: '2026-03-01' }).day, on({ created: '2026-03-01' }).from], ['2026-03-01', 'note'])
+  same('time: with no date, the file’s earliest time is only "by this day"', [on({}).day, on({}).from], ['2026-11-10', 'by'])
+  same('time: a last update is not a day of writing', [on({ updated: '2026-06-01' }).day, on({ updated: '2026-06-01' }).from], ['2026-06-01', 'by'])
+  const ahead = on({ created: '2027-05-01' })
+  check('time: a date that has not come is not used, and that is said', ahead.day === '2026-11-10' && ahead.from === 'by' && /has not come yet/.test(ahead.doubt || ''), JSON.stringify(ahead))
+  same('time: one day ahead is somebody whose day had begun', on({ created: '2026-11-21' }).day, '2026-11-20')
+  check('time: a date about history is not when it was written', on({ date: '1815-06-18' }).from === 'by' && /too early/.test(on({ date: '1815-06-18' }).doubt || ''))
+  check('time: a date with two readings is not guessed', on({ created: '03/04/2026' }).from === 'by' && /more than one way/.test(on({ created: '03/04/2026' }).doubt || ''))
+  const nothing = on({}, { mtime: now + 40 * DAY, birth: 0 })
+  check('time: a file dated in the future, or at a computer’s zero hour, gives no day', nothing.day === null && nothing.from === 'none' && !!nothing.doubt, JSON.stringify(nothing))
+  check('time: a note cannot be written after Ensemble saw it', on({ created: '2026-11-15' }, { seen: at(11, 3) }).day === '2026-11-03' && /already here/.test(on({ created: '2026-11-15' }, { seen: at(11, 3) }).doubt || ''))
+  same('time: an update in the future is no change', updatedOn({ updated: '2027-01-01', modified: '2026-05-05' }, now)?.day, '2026-05-05')
+
+  // ───────────── a library: equal dates, imports, chats, studies ─────────────
+  const root = path.join(base, 'Harbor Audio')
+  const state = path.join(base, 'state')
+  const put = (rel: string, text: string, when?: number, dir = root): string => {
+    const abs = path.join(dir, rel)
+    fs.mkdirSync(path.dirname(abs), { recursive: true })
+    fs.writeFileSync(abs, text)
+    if (when) fs.utimesSync(abs, when / 1000, when / 1000)
+    return abs
+  }
+  for (let i = 0; i < 40; i++) put(`Old notes/Paper ${i}.md`, `# Paper ${i}\n\nText ${i}`, at(8, 5, 10, 0) + i * 900)
+  for (let i = 0; i < 35; i++) put(`Wiki/Page ${i}.md`, `---\ncreated: 2026-07-01\n---\nPage ${i}`, at(7, 1 + (i % 28), 9 + (i % 9)))
+  put('Knowledge/Pricing.md', '---\ncreated: 2026-09-01\n---\n[[Interviews]]', at(9, 14))
+  put('Knowledge/Interviews.md', '---\ncreated: 2026-09-01\nauthor: Ada\n---\nWhat shops said.', at(9, 1))
+  put('Knowledge/Chat note.md', '---\ncreated: 2026-10-05\n---\nFrom a chat.', at(10, 5, 14, 0))
+  put('Knowledge/Team note.md', '---\ncreated: 2026-10-06\n---\nFrom a chat with others.', at(10, 6, 14, 0))
+  put('Knowledge/Loose note.md', 'No date at all.', at(10, 7, 14, 0))
+  put('Studies/Study - Test speakers.md', '---\ntype: study\nensemble_skill: test-speakers\n---\n# Test speakers\n\nSaved on 2026-10-09 · 4 sources', at(10, 9))
+  put('Studies/Study - Mixing.md', '---\ntype: study\nensemble_skill: mixing\n---\n# Mixing\n\nSaved on 2026-10-10 · 2 sources', at(10, 10))
+
+  const chatsDir = path.join(base, 'chats')
+  const line = (ts: number, name: string, input: string, more: object = {}): string => JSON.stringify({ t: 'tool', ts, agent: 'a1', id: 'x', name, input, ok: true, ms: 3, ...more })
+  const trace = (chat: string, lines: string[]): void => {
+    fs.mkdirSync(path.join(chatsDir, chat), { recursive: true })
+    fs.writeFileSync(path.join(chatsDir, chat, 'trace.jsonl'), lines.join('\n') + '\n{"t":"tool","ts":1,"name":"mcp__team__vault_sa')
+  }
+  trace('mine', [
+    line(at(10, 5, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Chat note.md'),
+    line(at(10, 8), 'mcp__team__vault_save', 'Knowledge/Pricing'),
+    line(at(10, 7, 14, 0), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Loose note.md')] }),
+    line(at(10, 8), 'mcp__team__vault_save', 'Knowledge/Refused.md', { ok: false }),
+    line(at(10, 8), 'Write', '', { paths: [path.join(base, 'elsewhere', 'Secret plan.md')] }),
+  ])
+  trace('shared', [line(at(10, 6, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Team note.md')])
+  trace('deleted', [line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md')])
+  const study = (id: string, chatId: string, topic: string, notePath: string): LiveStudy =>
+    ({ id, chatId, topic, notes: [{ skill: 'x', path: notePath, title: 'x', library: root, hash: 'h', made: true }], links: [{ id: 'l1', why: 'saved', ref: notePath }], events: [{ seq: 1, at: at(10, 9), kind: 'saved', ref: 'l1' }] }) as unknown as LiveStudy
+  const host: TimeHost = {
+    chat: (id) => (id === 'mine' ? { title: 'Pricing for shops', shared: false } : id === 'shared' ? { title: 'Private title Kestrel', shared: true } : null),
+    who: (id) => (id === 'a1' ? 'Hello' : undefined),
+    studies: () => [study('s1', 'mine', 'how to test speakers', 'Studies/Study - Test speakers.md'), study('s2', 'shared', 'Secret topic Osprey', 'Studies/Study - Mixing.md')],
+  }
+  const lib = new Library(root, { stateDir: state, now: () => now })
+  lib.refresh(true)
+  const saves = await new ChatSaves(root, state).read(chatsDir)
+  const t = timeOf(lib, { book: null, saves, host, now, chats: 'read' })
+  const note = (rel: string, from: CortexTime = t) => from.notes.find((n) => n.path === rel)!
+  const events = (rel: string, from: CortexTime = t) => from.events.filter((e) => e.path === rel).map((e) => `${e.day} ${e.kind}`)
+
+  same('time: files that came within moments are one copy, notes with one date one import', t.bulk.map((b) => [b.day, b.notes, b.why]).sort(), [['2026-07-01', 35, 'stated'], ['2026-08-05', 40, 'copied']])
+  check('time: both are explained, and neither is called a day of writing', t.bulk.every((b) => /import/.test(bulkWords(b))) && t.notes.filter((n) => n.bulk !== undefined).length === 75)
+  check('time: two notes on the same day are simply two notes', note('Knowledge/Pricing.md').bulk === undefined && note('Knowledge/Pricing.md').day === '2026-09-01' && note('Knowledge/Interviews.md').day === '2026-09-01')
+  check('time: a copy’s file times are not told as changes', !t.events.some((e) => e.path.startsWith('Old notes/')))
+  check('time: a note edited after its date was changed that day', events('Knowledge/Pricing.md').includes('2026-09-14 changed'), events('Knowledge/Pricing.md').join())
+  const chat = note('Knowledge/Chat note.md')
+  same('time: a note says which chat it came from and who saved it', [chat.day, chat.origin && originWords(chat.origin), chat.origin?.chatId], ['2026-10-05', 'Chat: Pricing for shops · Hello', 'mine'])
+  same('time: an agent’s later save is a change, with its chat', t.events.filter((e) => e.path === 'Knowledge/Pricing.md' && e.day === '2026-10-08').map((e) => [e.kind, e.origin?.label]), [['changed', 'Pricing for shops']])
+  const loose = note('Knowledge/Loose note.md')
+  check('time: a save that may only have added to a note does not claim to have made it', loose.from === 'by' && loose.origin?.chatId === 'mine' && storyOf(t, loose.path)[0].text === 'Saved from a chat', JSON.stringify(loose))
+  same('time: an author the note names', originWords(note('Knowledge/Interviews.md').origin), 'By Ada')
+  same('time: a studied note says what was studied', [note('Studies/Study - Test speakers.md').day, originWords(note('Studies/Study - Test speakers.md').origin)], ['2026-10-09', 'Learned: how to test speakers'])
+
+  // ───────────── what must not leak ─────────────
+  const all = JSON.stringify(t)
+  check('time: a shared chat’s title, people and id stay out', note('Knowledge/Team note.md').origin?.shared === true && originWords(note('Knowledge/Team note.md').origin) === 'From a shared chat' && !/Kestrel|Osprey|"shared"[^:]|"chatId":"shared"/.test(all), all.match(/.{60}(Kestrel|Osprey|"chatId":"shared").{20}/)?.[0])
+  same('time: a study from a shared chat too', originWords(note('Studies/Study - Mixing.md').origin), 'Learned in a shared chat')
+  check('time: a deleted chat has no say, and files outside the library are not named', !all.includes('"chatId":"deleted"') && !all.includes('Secret plan') && !all.includes('Refused'))
+  const cache = fs.readFileSync(path.join(state, 'time-chats.json'), 'utf8')
+  check('time: what is kept about chats is paths and moments only', !cache.includes('Secret plan') && !cache.includes('Pricing for shops') && !cache.includes(base.replace(/\\/g, '\\\\')), cache.slice(0, 300))
+  fs.rmSync(path.join(chatsDir, 'mine'), { recursive: true })
+  check('time: a chat deleted since is dropped from it', !('mine' in (await new ChatSaves(root, state).read(chatsDir)).chats))
+
+  // ───────────── the record from now on: made, changed, linked, renamed, deleted ─────────────
+  const live = path.join(base, 'Northwind')
+  let clock = Date.now() - 1000
+  const tick = async (): Promise<void> => {
+    await c.pause(30)
+    clock = Date.now()
+  }
+  put('A.md', '---\ncreated: 2026-02-03\n---\nFirst [[B]]', undefined, live)
+  put('B.md', 'Second', undefined, live)
+  put('Empty 1.md', '', undefined, live)
+  const own = new Library(live, { stateDir: path.join(base, 'state2'), now: () => clock })
+  const book = new TimeBook(own, path.join(base, 'state2'), () => clock)
+  own.refresh(true)
+  const first = book.look()!
+  same('time: the first look is only where the record begins', first.events, [])
+  await tick()
+  put('C.md', 'Third, about [[A]]', undefined, live)
+  put('A.md', '---\ncreated: 2026-02-03\n---\nFirst [[B]] and [[C]]', undefined, live)
+  put('Kept dates.md', 'Copied in', at(3, 1), live)
+  own.refresh(true)
+  const second = book.look()!
+  same('time: a new note, one brought in with an older date, a change and a link', second.events.map((e) => [e[1], e[2], e[3] ?? '']).sort(), [['a', 'C.md', ''], ['e', 'A.md', ''], ['l', 'A.md', 'C.md'], ['o', 'Kept dates.md', '']])
+  await tick()
+  fs.mkdirSync(path.join(live, 'Topics'))
+  fs.renameSync(path.join(live, 'C.md'), path.join(live, 'Topics', 'Crates.md'))
+  fs.rmSync(path.join(live, 'B.md'))
+  fs.rmSync(path.join(live, 'Empty 1.md'))
+  put('Empty 2.md', '', undefined, live)
+  own.refresh(true)
+  book.look()
+  await tick()
+  own.save('A.md', '---\ncreated: 2026-02-03\n---\nFirst, on its own', null)
+  const last = book.look()!
+  const story = timeOf(own, { book: last, saves: null, now: clock, chats: 'read' })
+  const rows = story.events.map((e) => `${e.kind} ${e.path}${e.was ? ` was ${e.was}` : ''}`)
+  check('time: a renamed note is one note that moved, with its beginning kept', rows.includes('moved Topics/Crates.md was C.md') && note('Topics/Crates.md', story).from === 'seen' && !rows.some((r) => r === 'gone C.md'), rows.join(' | '))
+  check('time: a deleted note is told once and is not in the brain', rows.filter((r) => r === 'gone B.md').length === 1 && !story.notes.some((n) => n.path === 'B.md'), rows.join(' | '))
+  check('time: two empty notes are not taken for a rename', rows.includes('gone Empty 1.md') && !rows.some((r) => r.includes('Empty 2.md was')), rows.join(' | '))
+  check('time: what the person saved in Cortex is theirs', story.events.some((e) => e.kind === 'changed' && e.path === 'A.md' && e.origin?.kind === 'you'), JSON.stringify(story.events))
+  check('time: the record holds no words of a note', !/Third, about|on its own/.test(fs.readFileSync(path.join(base, 'state2', 'time.json'), 'utf8')))
+  check('time: nothing was written into the library', !fs.existsSync(path.join(live, '.cortex')) && fs.readdirSync(live).sort().join() === 'A.md,Empty 2.md,Kept dates.md,Topics')
+  // Most of a library gone at once is a drive that is not there, until it stays gone.
+  const big = path.join(base, 'Big')
+  for (let i = 0; i < 40; i++) put(`N${i}.md`, `Note ${i}`, undefined, big)
+  const bl = new Library(big, { now: () => clock })
+  const bb = new TimeBook(bl, path.join(base, 'state3'), () => clock)
+  bl.refresh(true)
+  bb.look()
+  for (let i = 0; i < 35; i++) fs.rmSync(path.join(big, `N${i}.md`))
+  clock += 5000
+  bl.refresh(true)
+  same('time: a library that is mostly missing is not told as deleted', bb.look()!.events, [])
+
+  // ───────────── one note's story, an empty library, the window's door ─────────────
+  const steps = storyOf(t, 'Knowledge/Pricing.md', [{ path: 'Knowledge/Interviews.md', title: 'Interviews' }])
+  same('time: a note’s story runs from its beginning to its links', steps.map((s) => [s.day, s.kind]), [['2026-09-01', 'written'], ['2026-09-14', 'changed'], ['2026-10-08', 'changed'], ['2026-10-08', 'links']])
+  check('time: where it came from is said to be unknown when it is, and links say what is not known', /not recorded/.test(steps[0].how || '') && /sometime between 1 September 2026 and 8 October 2026/.test(steps[3].how || ''), JSON.stringify(steps))
+  const none = path.join(base, 'Empty')
+  fs.mkdirSync(none)
+  const nl = new Library(none, { now: () => now })
+  nl.refresh(true)
+  const e = timeOf(nl, { book: null, saves: null, now, chats: 'read' })
+  same('time: an empty library is empty', [e.notes, e.events, e.first === e.today], [[], [], true])
+  same('time: no library, no answer', await timeApi({}, () => null).cortexTime(), null)
+  const api = cortexApi({ vaultPath: () => root, stateDir: path.join(base, 'state4'), send: () => {}, chatsDir, time: host })
+  const quick = await api.cortexTime()
+  const full = await api.cortexTime({ chats: true })
+  check('time: the window gets the days at once and the chats after', quick?.chats === 'not yet' && full?.chats === 'read' && quick.notes.length === t.notes.length && note('Knowledge/Team note.md', full).origin?.shared === true)
+  const small = await api.cortexTime({ note: 'Knowledge/Pricing.md' })
+  check('time: asked about one note, it answers about that one', !!small && small.notes.length === 1 && small.events.every((x) => x.path === 'Knowledge/Pricing.md'))
+  const before = JSON.stringify(fs.readdirSync(root, { recursive: true }).map(String).sort())
+  check('time: looking changes nothing in the library', before === JSON.stringify(fs.readdirSync(root, { recursive: true }).map(String).sort()) && !fs.existsSync(path.join(root, '.cortex')))
+  void keepTime
+  await c.pause(1400) // the record's own timer
+  fs.rmSync(base, { recursive: true, force: true })
+}

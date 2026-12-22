@@ -123,6 +123,7 @@ const METHODS = [
   'cortexReview',
   'cortexDecide',
   'cortexGraph',
+  'cortexTime',
   'cortexActivity',
   'cortexNoteSettings',
   'cortexPropertyIndex',

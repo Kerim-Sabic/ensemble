@@ -570,6 +570,15 @@ function registerIpc(): void {
       // Rewire: the vectors the index already has, and the lobes' phrases as vectors of the same model.
       engine: () => hub.vaultEngine(),
       embed: (texts) => hub.vaultEmbed(texts),
+      // Time travel: which chat, study and teammate a note came from. A chat others are in, or were, is only called shared.
+      time: {
+        chat: (id) => {
+          const c = hub.chats.get(id)
+          return c ? { title: c.title, shared: !!c.shared || hub.rooms.list().some((r) => r.chatId === id) } : null
+        },
+        who: (id) => hub.accounts.get(id)?.name,
+        studies: () => hub.studies.list().flatMap((s) => hub.studies.get(s.id) ?? []),
+      },
     }),
     liveStudy: (id: string) => hub.studies.get(String(id)),
     liveStudySave: (id: string, makeLibrary?: boolean) => hub.studies.saveNote(id, makeLibrary === true),

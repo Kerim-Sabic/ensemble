@@ -1,0 +1,467 @@
+// Time travel (see src/shared/cortex-time.ts for the rules): gathers what is stored about when each note was written,
+// changed and linked, and where it came from. It reads the notes, the chats' own traces and the studies' records, asks
+// no model, opens no page and never writes into the library.
+//
+// Nothing stored says when a link was added, or that a note was renamed or deleted. So from the first look on, a small
+// record beside the app's index (time.json: names, hashes, link targets and moments, never a word of a note) notices
+// those. Days before it began are told as what they are: known only from the notes and their files.
+import fs from 'node:fs'
+import path from 'node:path'
+import { dayOf, markBulk, readDate, together, updatedOn, within, writtenOn, type CortexTime, type TimeEvent, type TimeNote, type TimeOrigin } from '../../shared/cortex-time'
+import { skillTitle } from '../../shared/study-map'
+import type { LiveStudy } from '../../shared/live-study'
+import type { Library } from './library'
+
+/** What the app knows about chats, people and studies. Everything is asked for when it is shown, so a deleted chat is gone here too. */
+export interface TimeHost {
+  /** A chat of this person's list, and whether other people are in it (or were). Null: there is none. */
+  chat(id: string): { title: string; shared: boolean } | null
+  who(id: string): string | undefined
+  studies(): LiveStudy[]
+}
+
+// ───────────── the record kept from now on ─────────────
+
+/** e: changed, a: appeared, o: appeared but older than that, g: gone, m: moved (x = from), l / u: linked, unlinked (x = target). */
+type Mark = 'e' | 'a' | 'o' | 'g' | 'm' | 'l' | 'u'
+type Entry = [at: number, mark: Mark, path: string, x?: string, by?: 'you']
+interface Book {
+  v: 1
+  since: number
+  /** The last look. */
+  at: number
+  /** path → [mtime, hash, link targets as indices into `names`]. */
+  notes: Record<string, [number, string, number[]]>
+  names: string[]
+  events: Entry[]
+  /** Since when most of the library has been missing. It may be a drive that is not there. */
+  missing?: number
+}
+
+export const BOOK_MAX = 20_000
+const SOON = 1200
+/** Two facts this close together are the same act. */
+const SAME = 120_000
+/** Most of a library gone at once is believed only after it stayed that way. */
+const GONE_AFTER = 10 * 60_000
+
+const readBook = (file: string): Book | null => {
+  try {
+    const b = JSON.parse(fs.readFileSync(file, 'utf8')) as Book
+    return b?.v === 1 && Array.isArray(b.events) && Array.isArray(b.names) && b.notes && typeof b.notes === 'object' ? b : null
+  } catch {
+    return null
+  }
+}
+const writeWhole = (file: string, value: unknown): void => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(value))
+  fs.renameSync(tmp, file)
+}
+
+export class TimeBook {
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private mine = new Set<string>()
+  private dirty = false
+  private file: string
+  constructor(private lib: Library, dir: string, private now: () => number = Date.now) {
+    this.file = path.join(dir, 'time.json')
+    lib.onNotes = (saved) => {
+      if (saved) this.mine.add(saved)
+      this.dirty = true
+      this.timer ??= setTimeout(() => this.look(), SOON)
+      this.timer.unref?.()
+    }
+  }
+
+  /** Compares the library with the last look and writes down what is different. Never throws. */
+  look(): Book | null {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    const had = readBook(this.file)
+    if (!this.dirty && had) return had
+    try {
+      if (!fs.existsSync(this.lib.root)) return had
+      const next = this.compare(had)
+      if (next !== had) writeWhole(this.file, next)
+      this.dirty = false
+      this.mine.clear()
+      return next
+    } catch {
+      return had // a full or read-only disk: the timeline still shows what the notes say
+    }
+  }
+
+  private compare(had: Book | null): Book {
+    const now = this.now()
+    const live = [...this.lib.dated()]
+    const names: string[] = []
+    const index = new Map<string, number>()
+    const of = (p: string): number => {
+      let i = index.get(p)
+      if (i === undefined) index.set(p, (i = names.push(p) - 1))
+      return i
+    }
+    const notes: Book['notes'] = {}
+    for (const n of live) notes[n.rel] = [n.mtime, n.hash.slice(0, 16), [...n.resolved].map(of)]
+    if (!had) return { v: 1, since: now, at: now, notes, names, events: [] }
+
+    const gone = Object.keys(had.notes).filter((p) => !notes[p])
+    if (gone.length >= 20 && gone.length * 2 >= Object.keys(had.notes).length && !(had.missing && now - had.missing >= GONE_AFTER)) return had.missing ? had : { ...had, missing: now }
+
+    const events: Entry[] = []
+    const add = (at: number, mark: Mark, p: string, x?: string): void => {
+      const mine = mark !== 'g' && mark !== 'm' && this.mine.has(p)
+      events.push(mine ? [at, mark, p, x ?? '', 'you'] : x === undefined ? [at, mark, p] : [at, mark, p, x])
+    }
+    /** A file's own time when it lies between the two looks, else the moment it was noticed. */
+    const when = (...times: number[]): number => Math.round(times.find((t) => t > had.at - 2000 && t <= now) ?? now)
+    const fresh = live.filter((n) => !had.notes[n.rel])
+    const byHash = new Map<string, string[]>()
+    for (const p of gone) byHash.set(had.notes[p][1], [...(byHash.get(had.notes[p][1]) || []), p])
+    const movedTo = new Map<string, string>()
+    const left = new Set(gone)
+    const base = (p: string): string => p.slice(p.lastIndexOf('/') + 1).toLowerCase()
+    for (const n of fresh) {
+      const same = (byHash.get(n.hash.slice(0, 16)) || []).filter((p) => left.has(p))
+      // Two empty notes are alike without being the same note: then only the same name in another folder counts.
+      const was = same.find((p) => base(p) === base(n.rel)) ?? (same.length === 1 && n.text.trim() ? same[0] : undefined)
+      if (was !== undefined) {
+        left.delete(was)
+        movedTo.set(was, n.rel)
+        add(now, 'm', n.rel, was)
+      } else if (n.birth > had.at - 2000 && n.mtime > had.at - 2000) add(when(n.birth, n.mtime), 'a', n.rel)
+      else add(now, 'o', n.rel)
+    }
+    for (const p of left) add(now, 'g', p)
+    const wasNamed = new Map([...movedTo].map(([was, to]) => [to, was]))
+    for (const n of live) {
+      const old = had.notes[n.rel] ?? had.notes[wasNamed.get(n.rel) ?? '']
+      if (!old || old[1] === n.hash.slice(0, 16)) continue
+      const at = when(n.mtime)
+      add(at, 'e', n.rel)
+      const before = new Set(old[2].map((i) => movedTo.get(had.names[i]) ?? had.names[i]))
+      for (const t of n.resolved) if (!before.has(t)) add(at, 'l', n.rel, t)
+      for (const t of before) if (!n.resolved.has(t) && notes[t]) add(at, 'u', n.rel, t)
+    }
+    let all = [...had.events, ...events]
+    if (all.length > BOOK_MAX) {
+      // Plain changes go first: what a note is and where it went is worth more than how often it was edited.
+      let spare = all.length - BOOK_MAX
+      all = all.filter((e) => !(e[1] === 'e' && spare-- > 0))
+      all = all.slice(-BOOK_MAX)
+    }
+    return { v: 1, since: had.since, at: now, notes, names, events: all }
+  }
+}
+
+// ───────────── which chat saved which note ─────────────
+
+type Save = [ref: string, at: number, agent: string]
+interface Saves {
+  v: 1
+  chats: Record<string, { stamp: string; saves: Save[] }>
+}
+const TRACE = /^trace(\.\d+)?\.jsonl$/
+const breathe = (): Promise<void> => new Promise((r) => setImmediate(r))
+
+/** Reads the chats' traces for notes an agent wrote, a slice at a time. A chat read before is read again only after it went on. */
+export class ChatSaves {
+  private running: Promise<Saves> | null = null
+  private file: string
+  constructor(private root: string, dir: string) {
+    this.file = path.join(dir, 'time-chats.json')
+  }
+  kept(): Saves | null {
+    try {
+      const s = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Saves
+      return s?.v === 1 && s.chats ? s : null
+    } catch {
+      return null
+    }
+  }
+  read(chatsDir: string): Promise<Saves> {
+    return (this.running ??= this.go(chatsDir).finally(() => (this.running = null)))
+  }
+  private async go(chatsDir: string): Promise<Saves> {
+    const had = this.kept()
+    const out: Saves = { v: 1, chats: {} }
+    const dirs = (await fs.promises.readdir(chatsDir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory())
+    for (const d of dirs) {
+      const dir = path.join(chatsDir, d.name)
+      const files = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((f) => TRACE.test(f)).sort()
+      let stamp = ''
+      for (const f of files) {
+        const st = await fs.promises.stat(path.join(dir, f)).catch(() => null)
+        if (st) stamp += `${f}:${st.size}:${st.mtimeMs};`
+      }
+      if (!stamp) continue
+      if (had?.chats[d.name]?.stamp === stamp) {
+        out.chats[d.name] = had.chats[d.name]
+        continue
+      }
+      const saves: Save[] = []
+      for (const f of files) {
+        const text = await fs.promises.readFile(path.join(dir, f), 'utf8').catch(() => '')
+        let from = 0
+        let began = performance.now()
+        while (from < text.length) {
+          let to = text.indexOf('\n', from)
+          if (to < 0) to = text.length
+          const line = text.slice(from, to)
+          from = to + 1
+          if (line.startsWith('{"t":"tool"') && (line.includes('vault_save"') || (line.includes('"paths":[') && line.includes('.md"')))) saves.push(...this.savesIn(line))
+          if (performance.now() - began > 6) {
+            await breathe()
+            began = performance.now()
+          }
+        }
+      }
+      out.chats[d.name] = { stamp, saves }
+      await breathe()
+    }
+    if (JSON.stringify(had) !== JSON.stringify(out)) {
+      try {
+        writeWhole(this.file, out)
+      } catch {
+        /* only a cache */
+      }
+    }
+    return out
+  }
+  private savesIn(line: string): Save[] {
+    try {
+      const r = JSON.parse(line) as { ts: number; agent?: string; name?: string; input?: string; ok?: boolean; paths?: string[] }
+      if (!r.ok || !Number.isFinite(r.ts)) return []
+      const agent = String(r.agent || '')
+      // The trace keeps this tool's input as the path alone, or as "path: …" beside other words.
+      if (/vault_save$/.test(r.name || '')) {
+        const ref = /(?:^|· )path: ([^·]+)/.exec(r.input || '')?.[1] ?? r.input ?? ''
+        return ref.trim() ? [[asRel(ref.trim()), r.ts, agent]] : []
+      }
+      return (r.paths || []).flatMap((p): Save[] => {
+        const rel = path.relative(this.root, path.resolve(this.root, p))
+        return /\.md$/i.test(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) ? [[asRel(rel), r.ts, agent]] : []
+      })
+    } catch {
+      return [] // a line cut short
+    }
+  }
+}
+const asRel = (p: string): string => {
+  const c = p.replace(/\\/g, '/').replace(/^\.?\/+/, '')
+  return /\.md$/i.test(c) ? c : `${c}.md`
+}
+
+// ───────────── links a Rewire wrote, with their day ─────────────
+
+function batches(root: string): { at: number; source: string; target: string }[] {
+  const dir = path.join(root, '.cortex', 'link-batches')
+  const out: { at: number; source: string; target: string }[] = []
+  let files: string[] = []
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'))
+  } catch {
+    return out
+  }
+  for (const f of files.slice(-2000)) {
+    try {
+      const b = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { at: number; undoneAt?: number; entries: { source: string; targets: string[] }[] }
+      if (!b.undoneAt && Number.isFinite(b.at)) for (const e of b.entries) for (const target of e.targets) out.push({ at: b.at, source: e.source, target })
+    } catch {
+      /* one unreadable batch */
+    }
+  }
+  return out
+}
+
+// ───────────── all of it together ─────────────
+
+interface Known {
+  book: Book | null
+  saves: Saves | null
+  host?: TimeHost
+  now: number
+  chats: CortexTime['chats']
+}
+
+export function timeOf(lib: Library, k: Known): CortexTime {
+  const { now, book, host } = k
+  const notes = [...lib.dated()]
+  const lower = new Map(notes.map((n) => [n.rel.toLowerCase(), n.rel]))
+  const marks = book?.events || []
+  const ends = marks.filter((e) => e[1] === 'm' || e[1] === 'g')
+  /** The name now of the note that had this one at that moment; null when that note is gone. */
+  const nameNow = (p: string, at: number): string | null => {
+    let cur = p
+    for (const e of ends) {
+      if (e[0] < at) continue
+      if (e[1] === 'm' && e[3] === cur) cur = e[2]
+      else if (e[1] === 'g' && e[2] === cur) return null
+    }
+    return lower.get(cur.toLowerCase()) ?? null
+  }
+
+  const chats = new Map<string, ReturnType<TimeHost['chat']>>()
+  const chatOf = (id: string) => {
+    if (!chats.has(id)) chats.set(id, host?.chat(id) ?? null)
+    return chats.get(id)!
+  }
+  // Where a chat has other people in it, only that much is said: not its name, not who, not which one.
+  const fromChat = (id: string, agent?: string): TimeOrigin | undefined => {
+    const c = chatOf(id)
+    if (!c) return undefined
+    return c.shared ? { kind: 'chat', label: '', shared: true } : { kind: 'chat', label: c.title, who: agent ? host?.who(agent) : undefined, chatId: id }
+  }
+
+  // What agents saved, by note. A deleted chat has no say any more.
+  const saved = new Map<string, { at: number; origin: TimeOrigin }[]>()
+  for (const [id, c] of Object.entries(k.saves?.chats || {})) {
+    if (!c.saves.length || !chatOf(id)) continue
+    for (const [ref, at, agent] of c.saves) {
+      const p = nameNow(ref, at) ?? (lower.has(ref.toLowerCase()) && !ends.some((e) => e[2] === ref || e[3] === ref) ? lower.get(ref.toLowerCase())! : null)
+      if (p) saved.set(p, [...(saved.get(p) || []), { at, origin: fromChat(id, agent)! }])
+    }
+  }
+  for (const list of saved.values()) list.sort((a, b) => a.at - b.at)
+
+  const studied = new Map<string, { at?: number; origin: TimeOrigin }>()
+  const root = safeReal(lib.root)
+  for (const s of host?.studies() || []) {
+    for (const n of s.notes) {
+      if (n.undone || !n.made || (safeReal(n.library) !== root)) continue
+      const link = s.links.find((l) => l.why === 'saved' && l.ref === n.path)
+      const at = s.events.find((e) => e.kind === 'saved' && e.ref === link?.id)?.at
+      const p = nameNow(n.path, at ?? 0)
+      const c = chatOf(s.chatId)
+      if (p) studied.set(p, { at, origin: c && !c.shared ? { kind: 'study', label: s.topic, studyId: s.id, chatId: s.chatId } : { kind: 'study', label: '', shared: true } })
+    }
+  }
+
+  const seen = new Map<string, { at: number; you: boolean }>()
+  for (const [at, mark, p, , by] of marks) {
+    if (mark !== 'a') continue
+    const cur = nameNow(p, at)
+    if (cur && !seen.has(cur)) seen.set(cur, { at, you: by === 'you' })
+  }
+  // Many files that appeared within moments were brought in, whoever was watching.
+  const brought = together([...seen.values()].map((s) => s.at))
+  // The same for files changed within moments: a script or a sync, not someone writing.
+  const swept = together(notes.map((n) => n.mtime))
+
+  const edits = new Map<string, { at: number; you: boolean }[]>()
+  for (const [at, mark, p, , by] of marks) {
+    const cur = mark === 'e' ? nameNow(p, at) : null
+    if (cur) (edits.get(cur) ?? edits.set(cur, []).get(cur)!).push({ at, you: by === 'you' })
+  }
+
+  const out: TimeNote[] = []
+  const events: TimeEvent[] = []
+  const title = new Map(notes.map((n) => [n.rel, n.title]))
+  for (const n of notes) {
+    const st = studied.get(n.rel)
+    const sv = saved.get(n.rel) || []
+    const sn = seen.get(n.rel)
+    // An agent's save is where the note comes from when the file began at that moment, unless the note gives an earlier
+    // day: then the agent added to it. Writing a file anew also makes it begin anew, so only the record, or the day the
+    // note gives, proves that the save made it. Without that proof its day is "on or before".
+    const began = Math.min(...[n.birth, n.mtime, sn?.at ?? Infinity].filter((t) => t > 0))
+    const own = writtenOn({ title: n.title, props: n.props, mtime: n.mtime, birth: n.birth }, now)
+    const states = own.from === 'note' || own.from === 'name' ? own.day! : undefined
+    const start = sv[0] && Math.abs(sv[0].at - began) <= SAME && !(states && states < dayOf(sv[0].at)) ? sv[0] : undefined
+    const made = start && (states === dayOf(start.at) || (sn && Math.abs(sn.at - start.at) <= SAME)) ? start.at : undefined
+    const appeared = st?.at ?? made ?? (sn && !within(brought, sn.at) ? sn.at : undefined)
+    const skill = n.props.type === 'study' && n.props.ensemble_skill ? n.props.ensemble_skill : ''
+    // A study's note says its day in its text.
+    const told = skill ? /^Saved on (\d{4}-\d{2}-\d{2}) · /m.exec(n.text)?.[1] : undefined
+    const w = writtenOn({ title: n.title, props: told && !readDate(n.props.created) ? { ...n.props, created: told } : n.props, mtime: n.mtime, birth: n.birth, seen: appeared, there: sv[0]?.at }, now)
+    const origin: TimeOrigin | undefined =
+      st?.origin ?? (skill ? { kind: 'study', label: skillTitle(skill) } : undefined) ?? start?.origin ?? (sn?.you ? { kind: 'you', label: '' } : n.props.author ? { kind: 'outside', label: '', who: n.props.author.replace(/^\[\[|\]\]$/g, '').slice(0, 60) } : undefined)
+    out.push({ path: n.rel, title: n.title, ...w, ...(origin ? { origin } : {}) })
+
+    const changes = new Map<string, TimeEvent>()
+    const changed = (day: string, at: number | undefined, from: TimeEvent['from'], o?: TimeOrigin): void => {
+      if (w.day && day <= w.day && !(day === w.day && from === 'seen' && at !== undefined && w.at !== undefined && at - w.at > SAME)) return
+      const had = changes.get(day)
+      if (!had) changes.set(day, { day, at, kind: 'changed', path: n.rel, title: n.title, from, origin: o })
+      else if (o && !had.origin) had.origin = o
+    }
+    for (const s of sv) if (s !== start) changed(dayOf(s.at), s.at, 'seen', s.origin)
+    for (const e of edits.get(n.rel) || []) changed(dayOf(e.at), e.at, 'seen', e.you ? { kind: 'you', label: '' } : undefined)
+    const said = updatedOn(n.props, now)
+    if (said) changed(said.day, said.at, 'note')
+    if (n.mtime <= now && !within(swept, n.mtime)) changed(dayOf(n.mtime), n.mtime, 'by')
+    events.push(...changes.values())
+  }
+  const bulk = markBulk(out)
+
+  const linked = new Map(notes.map((n) => [n.rel, n.resolved]))
+  const pairs = new Set<string>()
+  const link = (at: number, a: string | null, b: string | null, origin?: TimeOrigin): void => {
+    if (!a || !b || !linked.get(a)?.has(b) || pairs.has(`${a}\n${b}`)) return
+    pairs.add(`${a}\n${b}`)
+    events.push({ day: dayOf(at), at, kind: 'linked', path: a, title: title.get(a)!, to: b, from: 'seen', origin })
+  }
+  // The last time a link was added is the day it is there from: one taken out and put back began again.
+  for (const [at, mark, p, x, by] of [...marks].reverse()) if (mark === 'l' && x) link(at, nameNow(p, at), nameNow(x, at), by === 'you' ? { kind: 'you', label: '' } : undefined)
+  for (const b of batches(lib.root)) if (b.at <= now) link(b.at, nameNow(b.source, b.at), nameNow(b.target, b.at), { kind: 'you', label: '' })
+  const plain = (p: string): string => path.posix.basename(p).replace(/\.md$/i, '')
+  for (const [at, mark, p, x] of marks) {
+    if (mark === 'g') events.push({ day: dayOf(at), at, kind: 'gone', path: p, title: plain(p), from: 'seen' })
+    else if (mark === 'm' && x) {
+      const cur = nameNow(p, at + 1)
+      if (cur) events.push({ day: dayOf(at), at, kind: 'moved', path: cur, title: title.get(cur)!, was: x, from: 'seen' })
+    } else if (mark === 'u' && x) {
+      const a = nameNow(p, at)
+      const b = nameNow(x, at)
+      if (a && b && !linked.get(a)?.has(b)) events.push({ day: dayOf(at), at, kind: 'unlinked', path: a, title: title.get(a)!, to: b, from: 'seen' })
+    }
+  }
+  events.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : (a.at || 0) - (b.at || 0)))
+  const today = dayOf(now)
+  let first = today
+  for (const n of out) if (n.day && n.day < first) first = n.day
+  for (const e of events) if (e.day < first) first = e.day
+  return { library: lib.name, today, first, since: book ? dayOf(book.since) : null, notes: out, events, bulk, chats: k.chats }
+}
+const safeReal = (p: string): string => {
+  try {
+    return fs.realpathSync(p).toLowerCase()
+  } catch {
+    return path.resolve(p).toLowerCase()
+  }
+}
+
+/** Only what one note's story needs. */
+export function aroundNote(t: CortexTime, rel: string): CortexTime {
+  const events = t.events.filter((e) => e.path === rel)
+  const near = new Set([rel, ...events.map((e) => e.to || '')])
+  return { ...t, events, notes: t.notes.filter((n) => near.has(n.path)) }
+}
+
+const books = new WeakMap<Library, { book: TimeBook; saves: ChatSaves }>()
+/** Starts keeping the record for a library, once. */
+export function keepTime(lib: Library, dir: string): void {
+  if (!books.has(lib)) books.set(lib, { book: new TimeBook(lib, dir), saves: new ChatSaves(lib.root, dir) })
+}
+
+export function timeApi(ctx: { chatsDir?: string; time?: TimeHost }, lib: () => Library | null) {
+  return {
+    /**
+     * When everything in the library was written, changed and linked. At once with what is known; `chats: true` looks
+     * through the chats first, which can take a while the first time. `note`: only what that note's story needs.
+     */
+    cortexTime: async (opts?: { chats?: boolean; note?: string }): Promise<CortexTime | null> => {
+      const l = lib()
+      if (!l) return null
+      l.refresh()
+      const own = books.get(l)
+      const saves = opts?.chats && ctx.chatsDir && own ? await own.saves.read(ctx.chatsDir).catch(() => null) : own?.saves.kept() ?? null
+      const t = timeOf(l, { book: own?.book.look() ?? null, saves, host: ctx.time, now: Date.now(), chats: opts?.chats ? 'read' : 'not yet' })
+      if (opts?.note === undefined) return t
+      const rel = l.resolve(String(opts.note))
+      return rel ? aroundNote(t, rel) : null
+    },
+  }
+}
