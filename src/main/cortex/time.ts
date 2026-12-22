@@ -56,7 +56,7 @@ export const BOOK_MAX = 20_000
 const SOON = 1200
 /** Two facts this close together are the same act. */
 const SAME = 120_000
-/** Most of a library gone at once, or a whole folder of it, is believed only after it stayed that way. */
+/** Most of a library gone at once is believed only after it stayed that way. */
 const GONE_AFTER = 10 * 60_000
 
 const MARKS = new Set<unknown>(['e', 'a', 'o', 'g', 'm', 'l', 'u'])
@@ -155,9 +155,9 @@ export class TimeBook {
       this.blank = !!read.hurt && !!read.book && !Object.keys(read.book.notes).length
     }
     const had = this.kept
-    // What is missing is looked at again once the wait is over, also when nothing else changes.
+    // What is missing is looked at again from time to time, also when nothing else changes.
     const due = (since: number | undefined): boolean => since !== undefined && (this.now() < since || this.now() - since >= GONE_AFTER)
-    if (!this.dirty && had && !due(had.missing) && !Object.values(had.away ?? {}).some(([since]) => due(since))) return had
+    if (!this.dirty && had && !due(had.missing) && !(had.away && due(had.at))) return had
     try {
       if (!fs.existsSync(this.lib.root)) return had
       const next = this.compare(had)
@@ -268,7 +268,8 @@ export class TimeBook {
     const take = (d: string): string => (spare.get(d) === 1 ? spare.delete(d) : spare.set(d, spare.get(d)! - 1), d)
     for (const w of went) if (spare.has(w.day)) w.other = take(w.day)
     for (const w of went) if (!w.other && spare.size) w.other = take(spare.keys().next().value!)
-    // A note that went with its whole folder, or that is there and cannot be read, is not deleted: it is not found.
+    // A note that went with its whole folder, or that is there and cannot be read, is not told as deleted, however long it
+    // stays that way: a folder that was moved elsewhere or lies on a drive that is away looks the same. It is not found.
     const away: Book['away'] = {}
     const where = went.length ? this.whereabouts() : () => '' as const
     for (const w of went) {
@@ -276,7 +277,7 @@ export class TimeBook {
       const at = Math.min(since, now)
       const is = where(w.p)
       const one = other ?? w.other
-      if (is === 'there' || (is === 'left' && now - at < GONE_AFTER)) {
+      if (is) {
         const [mtime, hash, links, ...rest] = had.notes[w.p]
         notes[w.p] = [mtime, hash, links.map((i) => of(movedTo.get(had.names[i]) ?? had.names[i])), ...rest]
         away[w.p] = is === 'there' ? [now] : one ? [at, one] : [at]

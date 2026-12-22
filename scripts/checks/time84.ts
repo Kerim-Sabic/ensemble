@@ -392,7 +392,8 @@ export default async function checks(c: Ctx): Promise<void> {
       fs.renameSync(path.join(base, 'Unplugged small'), some)
       small.push(count(17))
       same('time: a small folder that is away is not told as deleted either', small, [['27 notes', '27 notes', 0, 0], ['at least 27 notes', 'at least 24 notes', 3, 0], ['27 notes', '27 notes', 0, 0]])
-      // One that stays away is deleted, on the day it went. A single note is deleted at once.
+      // One that stays away looks the same whether it was moved elsewhere or deleted, so it is never told as deleted. A
+      // single note, in a folder that is there, is.
       fs.rmSync(some, { recursive: true })
       small.length = 0
       small.push(count(18))
@@ -400,7 +401,25 @@ export default async function checks(c: Ctx): Promise<void> {
       const late = timeOf(al, { book: ab.look(), saves: null, now: day, chats: 'read' })
       fs.rmSync(path.join(far, 'Here', 'N23.md'))
       small.push(count(19))
-      same('time: a folder that stays away is deleted, and a single note at once', [small[0], late.away ?? 0, late.events.filter((e) => e.kind === 'gone').map((e) => e.day), small[1]], [['at least 27 notes', 'at least 24 notes', 3, 0], 0, ['2026-12-18', '2026-12-18', '2026-12-18'], ['24 notes', '23 notes', 0, 4]])
+      same('time: a folder that stays away is not told as deleted, and a single note is', [small[0], late.away ?? 0, late.events.filter((e) => e.kind === 'gone').length, small[1]], [['at least 27 notes', 'at least 24 notes', 3, 0], 3, 0, ['at least 27 notes', 'at least 23 notes', 3, 1]])
+      // Weeks later the folder comes back as it was: nothing was ever said to be deleted that was not.
+      const trips = path.join(base, 'Trips')
+      day = at(12, 1, 10)
+      for (const f of ['Root.md', 'Trip/One.md', 'Trip/Two.md', 'Trip/Three.md']) put(f, text('2026-11-28', `About ${f}`), day, trips)
+      const rl = new Library(trips, { now: () => day })
+      const rb = new TimeBook(rl, path.join(base, 'state10'), () => day)
+      const seen = (d: number, min = 0): unknown[] => {
+        day = at(12, d, 10, min)
+        rl.refresh(true)
+        const t = timeOf(rl, { book: rb.look(), saves: null, now: day, chats: 'read' })
+        return [thereBy(timeModel(t, []), timeModel(t, []).days), t.away ?? 0, t.events.filter((e) => e.kind === 'gone').length]
+      }
+      const trip = [seen(1)]
+      fs.renameSync(path.join(trips, 'Trip'), path.join(base, 'Trip elsewhere'))
+      trip.push(seen(2), seen(2, 11), seen(20))
+      fs.renameSync(path.join(base, 'Trip elsewhere'), path.join(trips, 'Trip'))
+      trip.push(seen(21))
+      same('time: a folder moved out for weeks and back leaves no deletion behind', trip, [['4 notes', 0, 0], ['at least 1 note', 3, 0], ['at least 1 note', 3, 0], ['at least 1 note', 3, 0], ['4 notes', 0, 0]])
       // A folder that is there and cannot be read, however long: nobody deleted anything.
       const shut = path.join(far, 'Drive')
       const lock = (on: boolean): void => {
@@ -410,11 +429,11 @@ export default async function checks(c: Ctx): Promise<void> {
       }
       lock(true)
       try {
-        same('time: notes in a folder that cannot be read are never told as deleted', [count(20), count(25)], [['at least 23 notes', 'at least 3 notes', 20, 4], ['at least 23 notes', 'at least 3 notes', 20, 4]])
+        same('time: notes in a folder that cannot be read are never told as deleted', [count(20), count(25)], [['at least 26 notes', 'at least 3 notes', 23, 1], ['at least 26 notes', 'at least 3 notes', 23, 1]])
       } finally {
         lock(false)
       }
-      same('time: and they are all there when it can be read again', count(26), ['23 notes', '23 notes', 0, 4])
+      same('time: and they are all there when it can be read again', count(26), ['at least 26 notes', 'at least 23 notes', 3, 1])
       // A folder renamed while one of its notes was edited: until it is known, the two are one note.
       const ways = path.join(base, 'Ways')
       day = at(12, 10, 10)
@@ -431,7 +450,7 @@ export default async function checks(c: Ctx): Promise<void> {
       by(10)
       fs.renameSync(path.join(ways, 'Old'), path.join(ways, 'New'))
       put('New/Heron.md', text('2026-12-08', 'Herons, second version'), at(12, 12, 9), ways)
-      same('time: a note in a renamed folder, edited meanwhile, is counted once at every look', [by(12), by(12, 5), by(12, 20), by(13)], [['at least 1 note', 1], ['at least 1 note', 1], ['at least 1 note', 0], ['at least 1 note', 0]])
+      same('time: a note in a renamed folder, edited meanwhile, is counted once at every look', [by(12), by(12, 5), by(12, 20), by(13)], [['at least 1 note', 1], ['at least 1 note', 1], ['at least 1 note', 1], ['at least 1 note', 1]])
     }
     day = at(12, 14, 12)
     // A damaged record: nothing breaks, what can be read is kept, and it is said.

@@ -74,7 +74,7 @@ export function DayPanel({ model: m, day, playing, selected, handle, onOpen, onD
       </div>
       <div className="cp-body">
         {!isNow && <p className="ct-drawn">Drawn from the notes and links that are still here.</p>}
-        {m.time.away && <p className="ct-drawn" data-warn>{m.time.away.toLocaleString('en-US')} {m.time.away === 1 ? 'note' : 'notes'} of this library cannot be found right now. A drive or a folder may be away. {m.time.away === 1 ? 'It still counts' : 'They still count'} on the days before.</p>}
+        {m.time.away && <p className="ct-drawn" data-warn>{m.time.away.toLocaleString('en-US')} {m.time.away === 1 ? 'note' : 'notes'} of this library cannot be found right now. A drive or a folder is away, was moved or was deleted: Ensemble can’t tell which. {m.time.away === 1 ? 'It still counts' : 'They still count'} on the days before.</p>}
         {m.time.hurt && day <= dayIndex(m, m.time.hurt) && <p className="ct-drawn" data-warn>Ensemble’s record of this library was damaged, noticed on {midDate(m.time.hurt)}. Changes, renames and deletions from before then may be missing.</p>}
         {selected && story.length > 0 && !playing && (
           <section className="ct-picked">

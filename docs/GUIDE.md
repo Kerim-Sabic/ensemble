@@ -493,7 +493,7 @@ Open **Cortex → Graph**. The timeline runs along the bottom.
 
 Drag the marker to a day, or press play to watch the graph grow. The panel lists what was new, changed, linked, moved and deleted that day, and the chat or study it came from. Select a note to see its own story. **Today** brings you back. With the keyboard, the arrow keys move by a day and Shift with an arrow jumps to the next day something happened.
 
-**How sure are these days?** at the bottom of the panel says where the dates come from. Ensemble notices renames, deletions and new links itself only from this version on. Earlier days are drawn from the notes and links that are still here, so a total may say "at least". Names from shared chats stay hidden.
+**How sure are these days?** at the bottom of the panel says where the dates come from. Ensemble notices renames, deletions and new links itself only from this version on. Earlier days are drawn from the notes and links that are still here, so a total may say "at least". When a whole folder is missing, Ensemble can't tell whether it was moved, deleted or is on a drive that is away: its notes are listed as not found, never as deleted. Names from shared chats stay hidden.
 
 ### Studying a YouTube channel
 
