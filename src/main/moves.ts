@@ -5,8 +5,9 @@
 //   saved     the draft for the other chat is written here
 //   left      the message is withdrawn where it came from (finished at the next start if the app ended before that)
 //   placed    the window has the draft. Its own storage reaches the disk some time later, so the entry stays
-//   over      a later start found the draft in the window, or it was sent, emptied or discarded by the person. One that
-//             was sent is remembered by its id, so a draft of it that the window reads back after a crash is not kept
+//   over      a later start read the draft back from a place the person can open (settleMoved in drafts.ts), or it was
+//             sent, emptied or discarded by the person. One that was sent is remembered by its id, so a draft of it that
+//             the window reads back after a crash is not kept
 import path from 'node:path'
 import type { Attachment, MovedMessage, OpenMove } from '../shared/types'
 import { readJson, writeJson } from './util'
@@ -45,6 +46,7 @@ export class Moves {
   private sent: string[] = []
   /** Placed before this start: a draft found in the window now was read from the disk. */
   private older = new Set<string>()
+  private asked = false
 
   constructor(private file: string) {
     const raw = readJson<{ open?: unknown; sent?: unknown } | null>(file, null)
@@ -87,6 +89,9 @@ export class Moves {
 
   /** What the window has to hold: everything that has left its chat and has not arrived for good. And what it must not hold any more. */
   open(): { open: OpenMove[]; sent: string[] } {
+    // A window that opens again in the same run may read its drafts from memory: that says nothing about the disk.
+    if (this.asked) this.older.clear()
+    this.asked = true
     const open = this.list.filter((e) => e.left && !e.sent).map(({ id, to, cwd, text, files }) => ({ id, to, cwd, text, files: files.map((f: Attachment) => ({ path: f.path, name: f.name, kind: f.kind })) }))
     return { open, sent: [...this.sent] }
   }

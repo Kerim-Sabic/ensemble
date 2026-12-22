@@ -4,10 +4,10 @@ import { api } from '@/lib/util'
 import { drafts, newSlot, settleMoved } from './drafts'
 
 /** Before any chat is shown: drafts of moved messages that the last window did not get to keep are put where they belong. */
-export async function settleMoves(windows: boolean): Promise<void> {
+export async function settleMoves(windows: boolean, chats: string[]): Promise<void> {
   drafts.onGone((ids) => void api.settleMoves(ids, 'gone').catch(() => undefined))
   try {
-    const { kept, placed } = settleMoved(drafts, await api.openMoves(), (cwd) => newSlot(cwd, windows))
+    const { kept, placed } = settleMoved(drafts, await api.openMoves(), (cwd) => newSlot(cwd, windows), chats)
     if (kept.length) await api.settleMoves(kept, 'kept')
     if (placed.length) await api.settleMoves(placed, 'placed')
   } catch {

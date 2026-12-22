@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { Hub } from '../../src/main/hub'
 import type { Attachment, Item } from '../../src/shared/types'
 
-export interface MoveOrder { dataDir: string; work: string; out: string; clip: string; step: string; waiting: boolean; text: string; send?: boolean }
+export interface MoveOrder { dataDir: string; work: string; out: string; clip: string; step: string; waiting: boolean; text: string; send?: boolean; /** After the move: earlier starts found the draft in the window. */ arrived?: boolean; /** Then these are deleted, one after another. */ remove?: ('here' | 'there')[]; /** Then it is sent into a chat made for it just now. */ fresh?: boolean; /** Only starts, on what an earlier one left behind. */ start?: boolean }
 
 const o = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')) as MoveOrder
 const until = async (test: () => boolean): Promise<void> => {
@@ -19,7 +19,22 @@ const die = (): void => {
   process.kill(process.pid, 'SIGKILL')
 }
 void (async () => {
-  const hub = new Hub({ dataDir: o.dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
+  let last = ''
+  const hub: Hub = new Hub({
+    dataDir: o.dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {},
+    // The deletion is on disk, and the window has not heard of it yet.
+    emit: (ev) => {
+      if (o.step !== 'removed' || ev.type !== 'chat-removed' || ev.chatId !== last) return
+      hub.saveChats.flush()
+      die()
+    },
+  })
+  if (o.start) {
+    hub.moveStep = (s) => void (s === o.step && die())
+    await hub.start()
+    fs.writeSync(1, 'finished\n')
+    process.exit(0)
+  }
   await hub.start()
   for (const c of await hub.accounts.discover()) if (c.signedIn) hub.accounts.add({ name: c.suggestedName, provider: c.provider, configDir: c.configDir })
   await hub.accounts.refresh()
@@ -39,6 +54,18 @@ void (async () => {
   hub.moveStep = (s) => void (s === o.step && die())
   const got = await hub.moveMessage(here.id, lead.id, row.id, there.id)
   if (o.step === 'returned') die()
+  if (o.arrived) hub.moves.drop([got.id])
+  const ids = { here: here.id, there: there.id }
+  last = o.remove?.length ? ids[o.remove[o.remove.length - 1]] : ''
+  // As in the app, where the lists are saved well before anyone deletes a chat.
+  if (last || o.fresh) hub.saveChats.flush()
+  for (const which of o.remove || []) await hub.deleteChat(ids[which])
+  if (o.fresh) {
+    const made = hub.createChat({ cwd: o.work, title: 'Made for it' })
+    fs.writeFileSync(o.out, JSON.stringify({ here: here.id, there: made.id, lead: lead.id }))
+    hub.send({ chatId: made.id, to: lead.id, text: got.text, attachments: got.files, moves: [got.id] })
+    die()
+  }
   if (o.send) hub.send({ chatId: there.id, to: lead.id, text: got.text, attachments: got.files, moves: [got.id] })
   // Not killed: the check says so.
   fs.writeSync(1, 'finished\n')

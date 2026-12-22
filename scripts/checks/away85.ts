@@ -5,6 +5,7 @@ import path from 'node:path'
 import type { Ctx } from './ctx'
 import type { Attachment, Chat, Item, OpenMove, Task } from '../../src/shared/types'
 import { Hub } from '../../src/main/hub'
+import { Moves } from '../../src/main/moves'
 import type { MoveOrder } from './away85-child'
 import type { TraceRecord } from '../../src/shared/trace'
 import {
@@ -12,9 +13,9 @@ import {
   type AwayInput, type AwayStory, type Look, type Presence,
 } from '../../src/shared/away'
 import { Away, waitsForPerson, type AwayHost } from '../../src/main/away'
-import { canMove, movePlaces, moveScope, moveWill, movedNote, plainFiles, type MoveWork } from '../../src/shared/move'
+import { canMove, goneNote, movePlaces, moveScope, moveWill, movedNote, plainFiles, type MoveWork } from '../../src/shared/move'
 import { workState } from '../../src/shared/work'
-import { ASIDE_KEPT, createDrafts, newSlot, placeMoved, settleMoved } from '../../src/renderer/src/components/chat/drafts'
+import { ASIDE_KEPT, createDrafts, DRAFTS_KEPT, failedTarget, isNewSlot, newSlot, pathKey, placeMoved, settleMoved, type Draft } from '../../src/renderer/src/components/chat/drafts'
 import { NO_EXTRAS } from '../../src/renderer/src/components/chat/composer/extras'
 
 // "While you were away" (8.5): when someone counts as gone, and what the page may say about it. Everything here is
@@ -354,10 +355,10 @@ function moving(c: Ctx): void {
   e.discardAside('k', 0)
   e.set('k', box(''))
   c.same('away85 move: discarded or emptied, it is told', over, [['b'], ['a']])
-  c.same('away85 move: a window that lost it gets it again, one that has it does not', [settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf), settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf), e.list().map(([slot, x]) => [slot, x.text]).sort()], [{ kept: [], placed: ['c', 'd'] }, { kept: ['c', 'd'], placed: [] }, [['k', 'words of c'], ['new:C:/w/launch', 'words of d']]])
+  c.same('away85 move: a window that lost it gets it again, one that has it does not', [settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf, ['k']), settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf, ['k']), e.list().map(([slot, x]) => [slot, x.text]).sort()], [{ kept: [], placed: ['c', 'd'] }, { kept: ['c', 'd'], placed: [] }, [['k', 'words of c'], ['new:C:/w/launch', 'words of d']]])
   e.chatGone('k', slotOf)
   c.same('away85 move: with its chat deleted it waits where a new chat is written, beside what is there', [e.get('k'), e.get('new:C:/w/launch')?.text, e.get('new:C:/w/launch')?.aside?.map((x) => x.text), e.holds('c')], [undefined, 'words of d', ['words of c'], true])
-  settleMoved(e, { open: [], sent: ['c', 'd'] }, slotOf)
+  settleMoved(e, { open: [], sent: ['c', 'd'] }, slotOf, ['k'])
   c.same('away85 move: a draft of one that has been sent, read back from before a crash, is not kept', e.list(), [])
 
   // The chat it left.
@@ -368,6 +369,8 @@ function moving(c: Ctx): void {
 }
 
 function words(c: Ctx): void {
+  const was = movedNote('stopped', 1, [])
+  c.same('away85 move: the note does not point into a chat that has been deleted since', [was.startsWith('It is a draft there.'), goneNote(was)], [true, 'That chat has been deleted since. If you had not sent it, it is now a draft for a new chat. The work on it here was stopped, and the part handed to teammates called off. What was already done here stays.'])
   const n = (done: number, waiting = 0, broke = 0, running = 0): string => headline({ done, waiting, broke, running })
   c.same('away85: the headline', [n(3, 2, 1, 1), n(1), n(0, 1), n(0, 0, 2), n(2, 0, 1), n(0, 0, 0, 1), n(0), n(14, 1)], [
     'Three chats finished, two need you and one did not finish.', 'One chat finished.', 'One chat needs you.', 'Two chats did not finish.', 'Two chats finished and one did not finish.',
@@ -459,6 +462,115 @@ async function service(c: Ctx): Promise<void> {
   }
 }
 
+/** More moved messages than any limit, through everything that puts a message aside: each is still there, with its file. */
+function uncounted(c: Ctx): void {
+  let at = 1
+  const disk = new Map<string, string>()
+  const storage = { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, v: string) => void disk.set(key, v) }
+  const open = (): ReturnType<typeof createDrafts> => createDrafts(storage, { now: () => at++ })
+  const slotOf = (cwd: string): string => newSlot(cwd, true)
+  const file = (n: number): Attachment[] => [{ path: `C:/x/${n}.txt`, name: `${n}.txt`, kind: 'file' }]
+  const msg = (n: number, to: string | null = 'k'): OpenMove => ({ id: `m${n}`, to, cwd: 'C:/w/launch', text: `moved ${n}`, files: file(n) })
+  const box = (text: string, attachments: Attachment[] = []): Draft => ({ text, attachments, extras: NO_EXTRAS, undo: null })
+  const all = (d: ReturnType<typeof createDrafts>): { text: string; file?: string; moves?: string }[] => d.list().flatMap(([, x]) => [x, ...(x.aside || [])]).filter((p) => p.text || p.attachments.length).map((p) => ({ text: p.text, file: p.attachments[0]?.name, moves: p.moves?.map((m) => m.id).join() }))
+  const moved = (d: ReturnType<typeof createDrafts>): string[] => all(d).filter((p) => /^moved/.test(p.text) && p.file === p.text.replace('moved ', '') + '.txt' && !!p.moves).map((p) => p.text).sort()
+  const N = ASIDE_KEPT + 2
+  const every = [...Array(N).keys()].map((n) => `moved ${n}`)
+  const fill = (): ReturnType<typeof createDrafts> => {
+    disk.clear()
+    const d = open()
+    for (let n = 0; n < N; n++) placeMoved(d, msg(n), slotOf)
+    d.save(true)
+    const back = open()
+    settleMoved(back, { open: every.map((_, n) => msg(n)), sent: [] }, slotOf, ['k'])
+    return back
+  }
+  /** As the message box does it: what is in the box changes places with one above it. */
+  const swap = (d: ReturnType<typeof createDrafts>, index: number): void => {
+    const was = d.get('k')!
+    const one = d.takeAside('k', index)
+    if (!one) return
+    d.setAside('k', { text: was.text, attachments: was.attachments, extras: was.extras, moves: was.moves, why: 'earlier' })
+    d.set('k', { text: one.text, attachments: one.attachments, extras: one.extras, undo: null, moves: one.moves || [] })
+  }
+  const after = (d: ReturnType<typeof createDrafts>): string[][] => (d.save(true), [moved(d), moved(open())])
+  let d = fill()
+  c.same(`away85 limits: ${N} moved messages in one chat survive a restart`, after(d), [every, every])
+  swap(d, N - 2)
+  c.same('away85 limits: swapping the newest with the box loses none', after(d), [every, every])
+  for (let n = 0; n < N * 2; n++) swap(d, n % (N - 1))
+  c.same('away85 limits: nor does swapping them all, twice', after(d), [every, every])
+  for (let n = 0; n < ASIDE_KEPT + 3; n++) d.setAside('k', { ...box(`did not send ${n}`), why: 'failed' })
+  c.same('away85 limits: messages that did not send push none out, and only the latest of those are kept, as before', [...after(d), all(d).filter((p) => /^did/.test(p.text)).map((p) => p.text)], [every, every, [3, 4, 5, 6, 7].map((n) => `did not send ${n}`)])
+  placeMoved(d, msg(N), slotOf)
+  c.same('away85 limits: nor does another move', after(d), [[...every, `moved ${N}`], [...every, `moved ${N}`]])
+  d = fill()
+  const inBox = d.get('k')!
+  d.clearBox('k')
+  c.same('away85 limits: sending the one in the box takes that one alone', after(d), [every.slice(1), every.slice(1)])
+  d.setAside('k', { text: inBox.text, attachments: inBox.attachments, extras: inBox.extras, moves: inBox.moves, why: 'failed' })
+  d.set('k', box('typing something new'))
+  c.same('away85 limits: when it does not send it is back beside the box, and a new draft pushes none out', after(d), [every, every])
+  // A new chat's message is carried into a folder where moved ones wait.
+  disk.clear()
+  d = open()
+  for (let n = 0; n < N; n++) placeMoved(d, msg(n, null), slotOf)
+  d.set(slotOf('C:/w/other'), { ...box('mine'), cwd: 'C:/w/other' })
+  const how = d.carry(slotOf('C:/w/other'), slotOf('C:/w/launch'), 'C:/w/launch')
+  c.same('away85 limits: a message carried into their folder pushes none out', [how, ...after(d)], ['kept-both', every, every])
+  disk.clear()
+  d = open()
+  placeMoved(d, msg(0, null), slotOf)
+  placeMoved(d, { ...msg(0, null), id: 'twin', cwd: 'C:/w/other' }, slotOf)
+  d.carry(slotOf('C:/w/other'), slotOf('C:/w/launch'), 'C:/w/launch')
+  c.same('away85 limits: the same message carried onto itself stands for both', [all(d).length, d.holds('m0'), d.holds('twin')], [1, true, true])
+  // Drafts in more chats than are kept.
+  disk.clear()
+  d = open()
+  placeMoved(d, msg(0, 'old'), slotOf)
+  d.set('box', box('ordinary'))
+  d.setAside('box', { text: 'moved 1', attachments: file(1), extras: NO_EXTRAS, moves: [{ id: 'm1', cwd: 'C:/w/launch' }], why: 'earlier' })
+  for (let n = 0; n < DRAFTS_KEPT + 4; n++) d.set(`chat${n}`, box(`words ${n}`))
+  d.save(true)
+  const back = open()
+  c.same('away85 limits: drafts in ever more chats do not push out a slot that holds a moved one, and the rest keep their limit', [moved(back), back.list().filter(([slot]) => /^chat/.test(slot)).length, back.get('chat3'), back.get('chat4')?.text], [['moved 0', 'moved 1'], DRAFTS_KEPT, undefined, 'words 4'])
+  // Drafts of chats that are gone.
+  disk.clear()
+  d = open()
+  for (let n = 0; n < N; n++) placeMoved(d, msg(n), slotOf)
+  d.setAside('k', { ...box('mine, never moved'), why: 'failed' })
+  d.set('k2', box('typed there'))
+  d.setAside('k2', { text: `moved ${N}`, attachments: file(N), extras: NO_EXTRAS, moves: [{ id: `m${N}`, cwd: 'C:/w/other' }], why: 'moved' })
+  d.save(true)
+  d = open()
+  const r = settleMoved(d, { open: [msg(0, null), msg(N, null)], sent: [] }, slotOf, ['stays'])
+  c.same('away85 limits: of chats deleted unheard, every moved message goes on to its folder, and none counts as arrived yet', [r.kept, r.placed.sort(), ...after(d), d.get(slotOf('C:/w/launch'))?.aside?.length, d.get(slotOf('C:/w/other'))?.aside?.map((x) => x.text)], [[], [...every, `moved ${N}`].map((_, n) => `m${n}`), [...every, `moved ${N}`], [...every, `moved ${N}`], N, [`moved ${N}`]])
+  c.same('away85 limits: words that were never moved stay where they were', [d.get('k')?.aside?.map((x) => x.text), d.get('k2')?.text], [['mine, never moved'], 'typed there'])
+  c.same('away85 limits: read back at a later start they have arrived', settleMoved(open(), { open: [msg(0, null), msg(N, null)], sent: [] }, slotOf, ['stays']), { kept: ['m0', `m${N}`], placed: [] })
+  const gone = { chats: ['stays'], slot: slotOf('C:/w/launch') }
+  c.same('away85 limits: one that did not send goes back to its chat, or to a new chat once that is deleted', [failedTarget('stays', null, gone), failedTarget('k', null, gone), failedTarget('k', 'made', gone), failedTarget(slotOf('C:/w/other'), null, gone)], ['stays', gone.slot, 'made', slotOf('C:/w/other')])
+}
+
+/** A window that opens again in the same run may only be reading its own memory. */
+async function reopened(c: Ctx): Promise<void> {
+  const { hub, dataDir } = await c.freshHub('away85again')
+  try {
+    const entry = { id: 'x', at: 1, from: 'a', to: null, title: 'a new chat', cwd: c.work, text: 'words', files: [], rows: [], tasks: [], left: true }
+    hub.moves.add(entry as never)
+    const first = new Moves(path.join(dataDir, 'moves.json'))
+    first.open()
+    first.open()
+    first.settle(['x'], 'kept')
+    const next = new Moves(path.join(dataDir, 'moves.json'))
+    const waits = next.all().length
+    next.open()
+    next.settle(['x'], 'kept')
+    c.same('away85 move: a window that crashed and opened again does not end it, the next start does', [first.all().length, waits, next.all().length], [1, 1, 0])
+  } finally {
+    await hub.dispose()
+  }
+}
+
 /** Ends the app for real at each step of a move, starts it again, and looks for the message everywhere the person can. */
 async function unlosable(c: Ctx): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-away85-kill-'))
@@ -474,25 +586,53 @@ async function unlosable(c: Ctx): Promise<void> {
     fs.writeFileSync(clip, 'x')
     const text = 'Ask a teammate to read every page without stopping\n  and keep its two spaces'
     const files = [{ path: clip, name: 'notes.txt', kind: 'file' }]
-    interface Case { step: string; waiting?: boolean; send?: boolean; /** The window's storage had reached the disk. */ stored?: boolean; want: 'here' | 'draft' | 'sent' }
+    interface Case {
+      step: string; waiting?: boolean; send?: boolean; arrived?: boolean; remove?: ('here' | 'there')[]; fresh?: boolean
+      /** The window's storage had reached the disk. */
+      stored?: boolean
+      /** Other words of the person's in the target's box, and in the box of a new chat, as the window stored them. */
+      beside?: boolean
+      /** The next start is ended too: at this step, or in the window before its storage reached the disk ('window'; 'told' when the app had already been told). */
+      again?: string
+      name?: string
+      want: 'here' | 'draft' | 'new' | 'sent'
+      /** What the chat it left says it went to, when it is not simply the target. */
+      note?: null
+    }
     const cases: Case[] = [
       { step: 'stopped', want: 'here' }, { step: 'saved', want: 'draft' }, { step: 'withdrawn', want: 'draft' }, { step: 'left', want: 'draft' }, { step: 'returned', want: 'draft' }, { step: 'returned', stored: true, want: 'draft' },
       { step: 'saved', waiting: true, want: 'draft' }, { step: 'withdrawn', waiting: true, want: 'draft' }, { step: 'sending', send: true, want: 'draft' }, { step: 'sent', send: true, stored: true, want: 'sent' },
+      // The target is deleted, and the app ends before the window can carry the draft on.
+      { name: 'target deleted, its draft on disk', step: 'removed', remove: ['there'], stored: true, want: 'new', note: null },
+      { name: 'target deleted, its draft on disk and long arrived', step: 'removed', remove: ['there'], stored: true, arrived: true, want: 'new' },
+      { name: 'target deleted, its draft not yet on disk', step: 'removed', remove: ['there'], want: 'new', note: null },
+      { name: 'target deleted, but not yet on disk', step: 'unlinked', remove: ['there'], stored: true, want: 'draft', note: null },
+      { name: 'target deleted with other drafts there and in a new chat', step: 'removed', remove: ['there'], stored: true, beside: true, want: 'new', note: null },
+      { name: 'target deleted, then the window ended before its drafts were on disk', step: 'removed', remove: ['there'], stored: true, again: 'window', want: 'new', note: null },
+      { name: 'target deleted, then the window ended just after it said the draft is placed', step: 'removed', remove: ['there'], stored: true, again: 'told', want: 'new', note: null },
+      { name: 'the chat it left deleted', step: 'removed', remove: ['here'], stored: true, want: 'draft' },
+      { name: 'both deleted, the last chats of the project', step: 'removed', remove: ['here', 'there'], stored: true, want: 'new' },
+      { name: 'both deleted, the chat it left last', step: 'removed', remove: ['there', 'here'], stored: true, want: 'new' },
+      { name: 'ended before it was withdrawn, and again at the next start before that was finished', step: 'saved', again: 'withdrawn', want: 'draft' },
+      { name: 'ended before it was withdrawn, and again at the next start just after', step: 'saved', again: 'left', want: 'draft' },
+      { name: 'target deleted, then sent into a chat made for it just before', step: '-', remove: ['there'], fresh: true, want: 'sent', note: null },
     ]
+    const other = 'Other words of mine'
     const one = async (k: Case, n: number): Promise<void> => {
-      const name = `away85 move: ended at “${k.step}”${k.waiting ? ', before anyone had read it' : ''}${k.stored ? ', with the draft on disk' : ''}`
+      const name = k.name ? `away85 move: ${k.name}` : `away85 move: ended at “${k.step}”${k.waiting ? ', before anyone had read it' : ''}${k.stored ? ', with the draft on disk' : ''}`
       const dataDir = path.join(root, `data-${n}`)
       const out = path.join(root, `out-${n}.json`)
       const order = path.join(root, `order-${n}.json`)
-      const o: MoveOrder = { dataDir, work: c.work, out, clip, step: k.step, waiting: !!k.waiting, text, send: k.send }
-      fs.writeFileSync(order, JSON.stringify(o))
-      const said = await new Promise<string>((done) => {
+      const o: MoveOrder = { dataDir, work: c.work, out, clip, step: k.step, waiting: !!k.waiting, text, send: k.send, arrived: k.arrived, remove: k.remove, fresh: k.fresh }
+      const run = (): Promise<string> => new Promise<string>((done) => {
         let all = ''
         const p = spawn(process.execPath, [bundle, order], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ENSEMBLE_DEMO: '1', ENSEMBLE_DEMO_SPEED: '20' } })
         const t = setTimeout(() => p.kill(), 30_000)
         p.stdout.on('data', (d) => (all += d))
         p.on('close', () => (clearTimeout(t), done(all.trim())))
       })
+      fs.writeFileSync(order, JSON.stringify(o))
+      const said = await run()
       c.same(`${name}: the app was really killed there`, said, 'killed')
       if (said !== 'killed') return
       const { here, there, lead } = JSON.parse(fs.readFileSync(out, 'utf8')) as { here: string; there: string; lead: string }
@@ -500,34 +640,51 @@ async function unlosable(c: Ctx): Promise<void> {
       const disk = new Map<string, string>()
       const storage = { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, v: string) => void disk.set(key, v) }
       const kept = (JSON.parse(fs.existsSync(path.join(dataDir, 'moves.json')) ? fs.readFileSync(path.join(dataDir, 'moves.json'), 'utf8') : '{}') as { open?: OpenMove[] }).open || []
-      if (k.stored) for (const m of kept) placeMoved(createDrafts(storage), m, slotOf)
-      const where = async (): Promise<unknown> => {
+      if (k.stored) {
+        const d = createDrafts(storage)
+        const words = { text: other, attachments: [], extras: NO_EXTRAS, undo: null }
+        if (k.beside) [there, slotOf(c.work)].forEach((slot) => d.set(slot, { ...words, ...(slot === there ? {} : { cwd: c.work }) }))
+        for (const m of kept.length ? kept : [{ id: 'arrived', cwd: c.work, text, files } as OpenMove]) placeMoved(d, { ...m, to: there }, slotOf)
+        d.save(true)
+      }
+      if (k.again === 'withdrawn' || k.again === 'left') {
+        fs.writeFileSync(order, JSON.stringify({ ...o, start: true, step: k.again }))
+        c.same(`${name}: the start was really killed there`, await run(), 'killed')
+      }
+      const where = async (ends?: string): Promise<unknown> => {
         const hub = new Hub({ dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
         await hub.start()
         try {
+          const was = new Map(disk)
           const d = createDrafts(storage)
           d.onGone((ids) => hub.moves.settle(ids, 'gone'))
-          const r = settleMoved(d, hub.moves.open(), slotOf)
-          hub.moves.settle(r.kept, 'kept')
-          hub.moves.settle(r.placed, 'placed')
+          const r = settleMoved(d, hub.moves.open(), slotOf, [...hub.chats.keys()])
+          if (ends !== 'window') {
+            hub.moves.settle(r.kept, 'kept')
+            hub.moves.settle(r.placed, 'placed')
+          }
           d.save(true)
-          const rows = (chat: string): UserRow[] => (hub.openChat(chat).items[lead] || []).filter((i): i is UserRow => i.kind === 'user' && i.text === text)
+          // What the window wrote never reached the disk.
+          if (ends) for (const [key, v] of was) disk.set(key, v)
+          const rows = (chat: string): UserRow[] => (hub.chats.has(chat) ? hub.openChat(chat).items[lead] || [] : []).filter((i): i is UserRow => i.kind === 'user' && i.text === text)
           const live = rows(here).filter((i) => !i.withdrawn)
           const drafts = d.list().flatMap(([slot, x]) => [x, ...(x.aside || [])].filter((p) => p.text === text).map((p) => ({ slot, files: p.attachments })))
           const sent = rows(there).filter((i) => !i.withdrawn)
-          const found = [...live.map((i) => ['here', i.attachments]), ...drafts.map((x) => [x.slot === there ? 'draft' : `draft in ${x.slot}`, x.files]), ...sent.map((i) => ['sent', i.attachments])]
+          const found = [...live.map((i) => ['here', i.attachments]), ...drafts.map((x) => [isNewSlot(x.slot) ? (pathKey(x.slot) === pathKey(slotOf(c.work)) ? 'new' : x.slot) : !hub.chats.has(x.slot) ? 'draft nobody can open' : x.slot === there ? 'draft' : `draft in ${x.slot}`, x.files]), ...sent.map((i) => ['sent', i.attachments])]
           return [found, rows(here).map((i) => i.moved?.chatId ?? null), hub.moves.all().length]
         } finally {
           await hub.dispose()
         }
       }
-      const note = k.want === 'here' ? null : there
-      c.same(`${name}: after the next start it is in one place, with its file, and the chat it left says which`, (await where() as unknown[]).slice(0, 2), [[[k.want, files]], [note]])
-      c.same(`${name}: and after another one still, with nothing left on the way`, await where(), [[[k.want, files]], [note], 0])
+      if (k.again === 'window' || k.again === 'told') await where(k.again)
+      const left = k.remove?.includes('here') ? [] : [k.want === 'here' || k.note === null ? null : there]
+      c.same(`${name}: after the next start it is in one place, with its file, and the chat it left says which`, (await where() as unknown[]).slice(0, 2), [[[k.want, files]], left])
+      c.same(`${name}: and after another one still, with nothing left on the way`, await where(), [[[k.want, files]], left, 0])
+      if (k.beside) c.same(`${name}: those are as they were`, [there, slotOf(c.work)].map((slot) => createDrafts(storage).get(slot)?.text), [other, other])
     }
-    // Two at a time.
+    // Three at a time.
     const line = cases.entries()
-    await Promise.all([0, 1].map(async () => {
+    await Promise.all([0, 1, 2].map(async () => {
       for (const [n, k] of line) await one(k, n)
     }))
   } finally {
@@ -689,11 +846,13 @@ export default async function checks(c: Ctx): Promise<void> {
   await many(c)
   await before(c)
   moving(c)
+  uncounted(c)
   words(c)
   line(c)
   await service(c)
   await team(c)
   await move(c)
   await narrow(c)
+  await reopened(c)
   await unlosable(c)
 }

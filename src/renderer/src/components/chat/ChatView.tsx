@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ArrowUpRight, Clapperboard, History, PenLine } from 'lucide-react'
 import { recentWork } from './continue'
-import { draftLine, drafts, isNewSlot, newSlot } from './drafts'
+import { draftLine, drafts, holdsMoved, isNewSlot, newSlot } from './drafts'
 import { NeedsYouList } from '../NeedsYou'
 import { openWaiting, useWants } from '@/lib/goto'
 import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
@@ -317,8 +317,9 @@ function ContinueWork() {
     const list = drafts.list()
     return {
       chatDrafts: new Set(list.flatMap(([slot]) => isNewSlot(slot) ? [] : [slot])),
-      // A new chat's unsent words for another project: kept there, not carried into this one.
-      elsewhere: list.filter(([slot, d]) => isNewSlot(slot) && slot !== here && slot !== 'new:' && !!d.cwd).slice(0, 2),
+      // A new chat's unsent words for another project: kept there, not carried into this one. The latest two, and every
+      // one that holds a message moved out of its chat: this list may be the only way to it.
+      elsewhere: list.filter(([slot, d]) => isNewSlot(slot) && slot !== here && slot !== 'new:' && !!d.cwd).filter(([, d], n) => n < 2 || holdsMoved(d)),
     }
   }, [draftSig, cwd, windows])
   const [collapsed, setCollapsed] = useState(readCollapsed)
