@@ -299,12 +299,10 @@ function TaskLimitRows() {
   )
 }
 
-/** Task worktrees: on or off, where they go, and cleaning up the old ones. */
+/** Task worktrees: on or off, and where they go. Cleaning up the old ones is under On this computer. */
 function WorktreeRows() {
   const settings = useStore((s) => s.settings)
   const set = (patch: Partial<Settings>): void => void api.updateSettings(patch)
-  const copies = useCopies()
-  const days = cleanDays(settings.cleanWorkCopies)
   const on = settings.worktrees !== false
   return (
     <>
@@ -333,18 +331,30 @@ function WorktreeRows() {
           </Button>
         </SRow>
       )}
+    </>
+  )
+}
+
+const COPIES_WORDS = 'disk space free space storage full drive clean up cleanup worktree worktrees git stale old remove delete folders automatic bring back restore history'
+
+/** Old work copies: whether they go by themselves, what there is and what went. */
+function WorkCopyRows() {
+  const chosen = useStore((s) => s.settings.cleanWorkCopies)
+  const copies = useCopies()
+  return (
+    <>
       <SRow
         label="Clean up finished work copies"
-        keywords="git worktree worktrees stale old clean up cleanup remove delete disk space drive full automatic folders"
-        hint="Each coding task works in a copy of your project. Once a copy is finished, saved and unused for this long, its folder is removed. The work stays in your project, and you can bring the folder back."
+        keywords={COPIES_WORDS}
+        hint="Each coding task works in its own copy of your project. A copy whose task has ended goes by itself after this many days without use, if everything in it is committed. The commits stay in your project. Installed packages and build output go with the folder and are not brought back."
       >
         <Segmented<string>
-          value={String(days)}
-          onChange={(v) => set({ cleanWorkCopies: v === 'null' ? null : Number(v) })}
-          options={[...CLEAN_DAYS.map((d) => ({ value: String(d), label: `${d} days` })), { value: 'null', label: 'Never' }]}
+          value={String(cleanDays(chosen))}
+          onChange={(v) => void api.updateSettings({ cleanWorkCopies: v === 'null' ? null : Number(v) })}
+          options={[{ value: 'null', label: 'Never' }, ...CLEAN_DAYS.map((d) => ({ value: String(d), label: `${d} days` }))]}
         />
       </SRow>
-      <SRow wide label="Work copies" keywords="git worktree worktrees stale old clean up cleanup remove delete disk space drive full free bring back restore history folders" hint={copiesLine(copies)}>
+      <SRow wide label="Work copies" keywords={COPIES_WORDS} hint={copiesLine(copies)}>
         <CopiesPanel view={copies} />
       </SRow>
     </>
@@ -881,6 +891,7 @@ export function SettingsDialog() {
           <SRow label={loginLabel} keywords="startup start up autostart auto start boot login log in launch at login run at startup" hint="Starts with your computer.">
             <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label={loginLabel} />
           </SRow>
+          <WorkCopyRows />
         </Section>
         </Page>
 

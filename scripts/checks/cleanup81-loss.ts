@@ -1,0 +1,426 @@
+// Every way the first version of the clean-up lost something, or could have, once each. The number is the finding's in
+// the review of 22 December 2026. All of this must fail on 8f22a3a0 and hold ever after, so only what both versions
+// have is used: removeCopy, inspect, WorkCopies, and the hub's own Merge and Discard.
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { WorkCopies, type CopiesHost } from '../../src/main/copies'
+import * as clean from '../../src/main/worktree-clean'
+import type { Known, RemoveHooks, TaskNote } from '../../src/main/worktree-clean'
+import { createWorktree } from '../../src/main/worktrees'
+import type { RemovedCopy } from '../../src/shared/work-copies'
+import type { Task, TaskWorktree } from '../../src/shared/types'
+import type { Ctx } from './ctx'
+
+const DAY = 86_400_000
+const win = process.platform === 'win32'
+const env = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?!CEILING)/.test(k)))
+const run = (cwd: string, args: string[], input?: string): string =>
+  execFileSync('git', ['-c', 'user.name=Check', '-c', 'user.email=check@localhost', '-c', 'core.longpaths=true', ...args], { cwd, input, windowsHide: true, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], env: env() }).trim()
+const sh = (cwd: string, ...args: string[]): string => run(cwd, args)
+const put = (dir: string, rel: string, text: string): void => {
+  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
+  fs.writeFileSync(path.join(dir, rel), text)
+}
+const link = (target: string, at: string): void => {
+  fs.mkdirSync(path.dirname(at), { recursive: true })
+  fs.symlinkSync(target, at, win ? 'junction' : 'dir')
+}
+
+function project(root: string, name: string): string {
+  const dir = path.join(root, name)
+  fs.mkdirSync(dir, { recursive: true })
+  sh(dir, 'init', '-q', '-b', 'main')
+  sh(dir, 'config', 'core.autocrlf', 'false')
+  put(dir, 'package.json', '{"name":"shop"}\n')
+  put(dir, 'src/app.js', 'export const price = 10\n')
+  put(dir, 'seed/prices.csv', 'a,10\nb,20\n')
+  put(dir, 'build/icon.txt', 'icon\n')
+  put(dir, '.gitignore', 'node_modules\nout/\ndist/\n.cache/\n.wrangler/\n.env\nnotes/\n*.local.*\n')
+  sh(dir, 'add', '-A', '-f')
+  sh(dir, 'commit', '-q', '-m', 'start')
+  return dir
+}
+
+/** What an install leaves: packages with their own package.json, and its mark, written last. */
+export function install(at: string, packages: Record<string, Record<string, string>>): void {
+  for (const [name, list] of Object.entries(packages)) {
+    put(at, `node_modules/${name}/package.json`, JSON.stringify({ name }))
+    for (const [f, text] of Object.entries(list)) put(at, `node_modules/${name}/${f}`, text)
+  }
+  put(at, 'node_modules/.package-lock.json', '{}')
+}
+
+function appAt(root: string, name: string, over: Partial<CopiesHost>): WorkCopies {
+  const w = new WorkCopies({ dataDir: path.join(root, name), demo: false, folders: () => [], known: () => ({ tasks: [], uses: [] }), days: () => 7, busy: () => false, changed: () => undefined, toast: () => undefined, onRemoved: () => undefined, onBack: () => undefined, ...over })
+  w.now = () => Date.now() + 20 * DAY
+  return w
+}
+
+/** The longest time the main thread was held while `f` ran, by a timer that should fire every 2 ms. */
+export async function longestBlock(f: () => Promise<unknown>): Promise<number> {
+  let last = performance.now()
+  let worst = 0
+  const beat = (): void => {
+    const now = performance.now()
+    worst = Math.max(worst, now - last - 2)
+    last = now
+  }
+  await new Promise((r) => setTimeout(r, 20))
+  last = performance.now()
+  const timer = setInterval(beat, 2)
+  await f()
+  beat()
+  clearInterval(timer)
+  return worst
+}
+
+/**
+ * Many copies without a thousand git processes: one is made by git, the others are its files again under other names,
+ * with git's own records of them. Returns the folders.
+ */
+export function manyCopies(shop: string, count: number, from = 1): string[] {
+  const root = path.dirname(shop)
+  const name = path.basename(shop)
+  const first = path.join(root, `${name}-wt-t${from}`)
+  sh(shop, 'worktree', 'add', '-q', '-b', `task/t${from}-x`, first)
+  const sha = sh(first, 'rev-parse', 'HEAD')
+  const admins = path.join(shop, '.git', 'worktrees')
+  const out = [first]
+  let refs = ''
+  for (let i = from + 1; i < from + count; i++) {
+    const at = path.join(root, `${name}-wt-t${i}`)
+    const admin = path.join(admins, path.basename(at))
+    fs.cpSync(first, at, { recursive: true })
+    fs.cpSync(path.join(admins, path.basename(first)), admin, { recursive: true })
+    fs.rmSync(path.join(at, '.git'), { force: true })
+    fs.writeFileSync(path.join(at, '.git'), `gitdir: ${admin.replace(/\\/g, '/')}\n`)
+    fs.writeFileSync(path.join(admin, 'gitdir'), `${at.replace(/\\/g, '/')}/.git\n`)
+    fs.writeFileSync(path.join(admin, 'HEAD'), `ref: refs/heads/task/t${i}-x\n`)
+    refs += `create refs/heads/task/t${i}-x ${sha}\n`
+    out.push(at)
+  }
+  run(shop, ['update-ref', '--stdin'], refs)
+  return out
+}
+
+export async function losses(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-loss81-')))
+  const shop = project(root, 'shop')
+  const later = Date.now() + 20 * DAY
+  let n = 0
+  type Made = { at: string; branch: string; wt: TaskWorktree; sha: string }
+  const copy = async (from = shop, id = `t${++n}`): Promise<Made> => {
+    const wt = await createWorktree({ cwd: from, taskId: id, title: 'Raise the price' })
+    put(wt.path, 'src/app.js', `export const price = '${id} ${++n}'\n`)
+    sh(wt.path, 'commit', '-q', '-am', `work ${n}`)
+    return { at: wt.path, branch: wt.branch, wt, sha: sh(wt.path, 'rev-parse', 'HEAD') }
+  }
+  const note = (a: Made, status = 'failed', over: Partial<TaskNote> = {}): TaskNote => ({ chatId: 'c1', taskId: path.basename(a.at), title: 'Raise the price', status, parallel: false, recovering: false, worktree: a.wt, ...over })
+  const knows = (tasks: TaskNote[]): Known => ({ tasks, uses: [], days: 7, now: later })
+  // `record` is the earlier version's name for writing the history line.
+  const hooks = (tasks: () => TaskNote[], over: Partial<RemoveHooks> = {}): RemoveHooks => ({ known: () => knows(tasks()), hold: () => null, journal: () => true, record: () => true, ...over }) as RemoveHooks
+  const remove = (a: Made, tasks: TaskNote[], over: Partial<RemoveHooks> = {}, from = shop) => clean.removeCopy({ path: a.at, repo: from }, hooks(() => tasks, over))
+  const see = async (a: Made, tasks: TaskNote[], from = shop) => {
+    const [repo] = await clean.repositories([from])
+    const k = knows(tasks)
+    const r = await clean.inspect(repo.worktrees.find((w) => w.path.toLowerCase() === a.at.toLowerCase())!, repo, k)
+    return clean.decide(r.facts, k.days, k.now)
+  }
+  const app = (name: string, over: Partial<CopiesHost> = {}): WorkCopies => appAt(root, name, { folders: () => [shop], ...over })
+  const button = 'button' as never
+  const asides = (dir = root): string[] => fs.readdirSync(dir).filter((x) => x.startsWith('.ensemble-rm-'))
+
+  try {
+    // ───── 1: files git ignores ─────
+    {
+      const lanes = await Promise.all([copy(shop, 't11'), copy(shop, 't12'), copy(shop, 't13'), copy(shop, 't14')])
+      const files = [
+        'out/thumbnail-final.png', 'out/voice.mp3', 'dist/notes.md', 'dist/release-notes.txt', 'out/config.json', 'dist/service-account.json', 'out/id_rsa', 'dist/app.zip', 'out/model.glb', 'out/cut.avi',
+        'out/logo.svg', 'out/scene.blend1', 'dist/data.json', 'out/letter.odt', 'out/.npmrc', '.cache/results.jsonl', '.wrangler/state/v3/r2/bucket/blobs/0a1b2c', 'out/app.sqlite-wal', 'src/build/secret.local.json',
+        'build/password.local.txt', 'node_modules/.env', 'node_modules/.prisma/dev.db', 'node_modules/left-pad/mine.js', 'out/backup.git/HEAD',
+      ]
+      const lost: string[] = []
+      const unnamed: string[] = []
+      let next = 0
+      await Promise.all(lanes.map(async (a) => {
+        while (next < files.length) {
+          const f = files[next++]
+          put(a.at, f, 'only here')
+          const r = await remove(a, [note(a)])
+          if (r.ok) {
+            lost.push(f)
+            await clean.bringBack({ path: a.at, repo: shop, branch: a.branch, sha: a.sha })
+          } else if (!r.why.includes(f)) unnamed.push(`${f}: ${r.why}`)
+          fs.rmSync(path.join(a.at, f.split('/')[0] === 'src' || f.split('/')[0] === 'build' ? f : f.split('/')[0]), { recursive: true, force: true })
+          fs.rmSync(path.join(a.at, 'src/build'), { recursive: true, force: true })
+        }
+      }))
+      same(`1. none of ${files.length} kinds of ignored file, in build, cache and package folders, goes with a copy`, lost, [])
+      same('1. and each is named to the person', unnamed, [])
+      const [a] = lanes
+      install(a.at, { 'left-pad': { 'index.js': 'module.exports = 1', 'data.json': '{}' }, '@acme/ui': { 'dist/x.css': 'a{}', 'README.md': '#' } })
+      put(a.at, 'node_modules/left-pad/.env', 'KEY=only here')
+      const env1 = await remove(a, [note(a)])
+      check('1. a settings file somebody put into an installed package keeps the copy, by name', !env1.ok && env1.why.includes('left-pad/.env') && fs.existsSync(path.join(a.at, 'node_modules/left-pad/.env')), JSON.stringify(env1))
+    }
+
+    // ───── 2: the same name and size is not the same file ─────
+    {
+      const a = await copy()
+      put(a.at, 'out/prices.csv', 'a,99\nb,88\n')
+      const r = await remove(a, [note(a)])
+      check('2. a file with the name and size of one git has, but other contents, stays', !r.ok && fs.readFileSync(path.join(a.at, 'out/prices.csv'), 'utf8') === 'a,99\nb,88\n', JSON.stringify(r))
+    }
+
+    // ───── 3: task numbers start again in every chat ─────
+    {
+      const a = await copy(shop, 't1')
+      const old = note(a, 'done', { chatId: 'older', taskId: 't1', worktree: { ...a.wt, state: 'merged' } })
+      const now = note(a, 'done', { chatId: 'newer', taskId: 't1' })
+      const s = await see(a, [old, now])
+      const r = await remove(a, [old, now])
+      check('3. work that waits for review stays, though an older chat’s merged task had the same folder and branch', s.code === 'review' && !r.ok && fs.existsSync(a.at), `${s.code} ${JSON.stringify(r)}`)
+      const ended = { ...now, status: 'failed' }
+      const r2 = await remove(a, [old, ended])
+      check('3. two records for one folder: never by itself, even when both have ended', !r2.ok && fs.existsSync(a.at), JSON.stringify(r2))
+    }
+
+    // ───── 5: the task is asked about again in the same step as the move ─────
+    for (const [step, what] of [['checked', 'before the folder is moved'], ['verified', 'after it was moved aside']] as const) {
+      const a = await copy()
+      const tasks = [note(a)]
+      const r = await clean.removeCopy({ path: a.at, repo: shop }, hooks(() => tasks, { between: (s) => void (s === step && (tasks[0] = note(a, 'running'))) }))
+      check(`5. a task started again ${what} keeps its copy`, !r.ok && fs.existsSync(path.join(a.at, 'src/app.js')) && !asides().length, JSON.stringify(r))
+    }
+
+    // ───── 6 and 7: a copy without a record of this app ─────
+    {
+      const yard = project(path.join(root, 'yard'), 'shop')
+      const theirs = await copy(yard)
+      const mine = path.join(root, 'yard', 'shop-wt-t5')
+      sh(yard, 'worktree', 'add', '-q', '-b', 'task/t5-something', mine)
+      const w = app('second-app', { folders: () => [yard] })
+      const r = await w.tick()
+      same('6. a second Ensemble leaves alone what only the first one has a record of', [fs.existsSync(theirs.at), r?.removed], [true, 0])
+      check('7. a person’s own shop-wt-t5 on task/t5-something is not taken for Ensemble’s', fs.existsSync(mine))
+      const b = await w.clean(button)
+      same('6, 7. nor does the button for finished copies touch them', [b.removed, fs.existsSync(theirs.at), fs.existsSync(mine)], [0, true, true])
+      const listed = w.view().copies.filter((x) => x.path === theirs.at || x.path === mine).map((x) => x.code as string)
+      same('6, 7. they are listed in a group of their own', listed, ['unclaimed', 'unclaimed'])
+      const by = await w.clean(button, [mine])
+      same('6, 7. the person can remove the ones they were shown', [by.removed, fs.existsSync(mine), fs.existsSync(theirs.at), sh(yard, 'branch', '--list', 'task/t5-something') !== ''], [1, false, true, true])
+      await w.dispose()
+    }
+
+    // ───── 8: installed packages others use ─────
+    {
+      const a = await copy()
+      const b = await copy()
+      install(a.at, { 'left-pad': { 'index.js': 'module.exports = 1' } })
+      link(path.join(a.at, 'node_modules'), path.join(b.at, 'node_modules'))
+      const r = await remove(a, [note(a)])
+      check('8. a copy whose node_modules another copy links to stays, and says which', !r.ok && r.why.includes(path.basename(b.at)) && fs.existsSync(path.join(b.at, 'node_modules/left-pad/index.js')), JSON.stringify(r))
+    }
+
+    // ───── 9: closed in the middle, and the drive is away at the next start ─────
+    {
+      const usb = path.join(root, 'usb')
+      const p = project(usb, 'shop')
+      const a = await copy(p)
+      const aside = path.join(usb, '.ensemble-rm-0123456789ab')
+      const data = path.join(root, 'usb-app')
+      const j = { step: 'moving', path: a.at, aside, repo: p, branch: a.branch, sha: a.sha }
+      fs.renameSync(a.at, aside)
+      fs.renameSync(usb, `${usb}-away`)
+      // The journal as either version keeps it.
+      put(data, 'work-copies.json', JSON.stringify({ v: 1, journal: j, journals: [j], history: [] }))
+      const first = app('usb-app', { folders: () => [p] })
+      await first.recover()
+      const said = first.view().trouble || ''
+      await first.dispose()
+      fs.renameSync(`${usb}-away`, usb)
+      const second = app('usb-app', { folders: () => [p] })
+      await second.recover()
+      check('9. a folder set aside on a drive that is away is put back when the drive is, and is spoken of until then', said.includes(usb) && fs.existsSync(path.join(a.at, 'src/app.js')) && !asides(usb).length, `${said} ${asides(usb)}`)
+      await second.dispose()
+      // The app's data was lost, or belonged to another copy of the app: git's own records say where it goes.
+      if (fs.existsSync(a.at)) fs.renameSync(a.at, aside)
+      put(usb, '.ensemble-rm-ffffffffffff/half.txt', 'what was left')
+      const real = Date.now
+      Date.now = () => real() + 3_600_000
+      const third = app('usb-app-new', { folders: () => [p] })
+      try {
+        await third.look()
+      } finally {
+        Date.now = real
+      }
+      check('9. one that no journal knows goes back to its place too', fs.existsSync(path.join(a.at, 'src/app.js')) && !fs.existsSync(aside))
+      check('9. and one that cannot go back is shown', (third.view().trouble || '').includes('.ensemble-rm-ffffffffffff') && fs.existsSync(path.join(usb, '.ensemble-rm-ffffffffffff/half.txt')), third.view().trouble)
+      await third.dispose()
+    }
+
+    // ───── 10: Bring back gives what was removed ─────
+    {
+      const a = await copy()
+      await remove(a, [note(a)])
+      sh(shop, 'branch', '-f', a.branch, 'main')
+      const was = { path: a.at, repo: shop, branch: a.branch, sha: a.sha }
+      const b = await clean.bringBack(was)
+      check('10. when the branch has moved, Bring back says so and makes nothing', !b.ok && /moved/.test(b.error) && !fs.existsSync(a.at), JSON.stringify(b))
+      const anew = b.ok ? b : await clean.bringBack(was, true)
+      check('10. and gives exactly the removed commit on a new branch when asked', anew.ok && sh(anew.path, 'rev-parse', 'HEAD') === a.sha && sh(shop, 'rev-parse', a.branch) === sh(shop, 'rev-parse', 'main'), JSON.stringify(anew))
+    }
+
+    // ───── 12: the disk is full at the worst moment ─────
+    {
+      const p = project(path.join(root, 'full'), 'shop')
+      const a = await copy(p)
+      const told: RemovedCopy[] = []
+      const w = app('full-app', { folders: () => [p], known: () => ({ tasks: [note(a)], uses: [] }), onRemoved: (r) => void told.push(r) })
+      const [open, write] = [fs.openSync, fs.writeSync]
+      const full = (text: unknown): void => {
+        if (/"step":"deleting"/.test(String(text))) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+      }
+      const file = fs.writeFileSync
+      fs.writeSync = ((fd: number, data: never, ...more: never[]) => (full(data), write(fd, data, ...more))) as typeof fs.writeSync
+      fs.writeFileSync = ((at: never, data: never, ...more: never[]) => (full(data), file(at, data, ...more))) as typeof fs.writeFileSync
+      try {
+        await w.clean(button)
+      } finally {
+        Object.assign(fs, { openSync: open, writeSync: write, writeFileSync: file })
+      }
+      same('12. when the last note before deleting cannot be written, the copy is back and nothing says it was removed', [fs.existsSync(path.join(a.at, 'src/app.js')), w.view().history.length, told.length, asides(path.dirname(p)).length], [true, 0, 0, 0])
+      await w.dispose()
+    }
+
+    // ───── 13: a link to a folder above ─────
+    {
+      const a = await copy()
+      link(root, path.join(a.at, 'out', 'up'))
+      const r = await remove(a, [note(a)])
+      check('13. a link to the folder above it is no reason to stop', r.ok && !fs.existsSync(a.at) && fs.existsSync(path.join(shop, 'src/app.js')), JSON.stringify(r))
+    }
+
+    // ───── 14: what no list of files shows ─────
+    {
+      const a = await copy()
+      fs.mkdirSync(path.join(a.at, 'ideas'))
+      const r = await remove(a, [note(a)])
+      check('14. an empty folder somebody made is mentioned', !r.ok && r.why.includes('ideas') && fs.existsSync(path.join(a.at, 'ideas')), JSON.stringify(r))
+      if (win) {
+        const b = await copy()
+        fs.writeFileSync(path.join(b.at, 'src/app.js') + ':note', 'only here')
+        const old = new Date(Date.now() - DAY)
+        fs.utimesSync(path.join(b.at, 'src/app.js'), old, old)
+        const r2 = await remove(b, [note(b)])
+        link(root, path.join(b.at, 'out', 'up'))
+        const from = Date.now()
+        const again = await remove(b, [note(b)])
+        check('14. also beside a link to a folder above, without going round in it', !again.ok && again.why.includes('note') && Date.now() - from < 20_000, `${Date.now() - from} ms`)
+        check('14. so is a note Windows hides beside a file', !r2.ok && r2.why.includes('note') && fs.readFileSync(path.join(b.at, 'src/app.js') + ':note', 'utf8') === 'only here', JSON.stringify(r2))
+      }
+    }
+
+    // ───── 11, and Discard: the person's own buttons ─────
+    {
+      const { hub } = await c.freshHub('loss81')
+      try {
+        const p = project(path.join(root, 'review'), 'shop')
+        const chat = hub.createChat({ cwd: p, title: 'Prices' })
+        const task = async (): Promise<Made & { id: string; task: Task }> => {
+          const a = await copy(p)
+          const id = path.basename(a.at).replace('shop-wt-', '')
+          hub['tasksOf'](chat.id).push({ id, chatId: chat.id, title: 'Raise the price', brief: '', from: c.leadId, to: c.leadId, status: 'done', createdAt: 1, finishedAt: 1, worktree: a.wt } as never)
+          return { ...a, id, task: hub['findTask'](chat.id, id)! }
+        }
+        const a = await task()
+        put(a.at, '.env', 'KEY=only here')
+        put(a.at, 'notes/plan.md', 'only here')
+        const m = await hub.worktreeMerge(chat.id, a.id)
+        check('11. merging a reviewed task keeps its folder when files git does not have are in it, and says which', m.ok && a.task.worktree!.state === 'merged' && fs.existsSync(path.join(a.at, '.env')) && fs.existsSync(path.join(a.at, 'notes/plan.md')) && /\.env/.test((m as { kept?: string }).kept || ''), JSON.stringify(m))
+        const b = await task()
+        sh(p, 'worktree', 'lock', b.at)
+        const late = hub.copies as unknown as { settle?: unknown }
+        const m2 = await hub.worktreeMerge(chat.id, b.id)
+        check('11. a copy the person locked stays after its merge', m2.ok && fs.existsSync(path.join(b.at, 'src/app.js')) && !!late.settle, JSON.stringify(m2))
+        const e = await task()
+        const m3 = await hub.worktreeMerge(chat.id, e.id)
+        check('11. with nothing to lose, folder and branch go', m3.ok && !fs.existsSync(e.at) && !sh(p, 'branch', '--list', e.branch), JSON.stringify(m3))
+
+        const d = await task()
+        put(d.at, '.env', 'KEY=only here')
+        put(d.at, 'idea.txt', 'not committed')
+        const blind = await hub.worktreeDiscard(chat.id, d.id)
+        check('11. Discard does nothing until what it deletes has been shown', !blind.ok && fs.existsSync(path.join(d.at, '.env')) && sh(p, 'branch', '--list', d.branch) !== '', JSON.stringify(blind))
+        const H = hub as unknown as { worktreeLoss?(chat: string, id: string): Promise<{ files: string[]; uncommitted: string[]; commits: number; stamp: string } | null> }
+        const l = (await H.worktreeLoss?.(chat.id, d.id)) ?? null
+        same('11. it names the files that are nowhere else, and counts the commits', l && [l.files, l.uncommitted, l.commits], [['.env'], ['idea.txt'], 1])
+        const discard = hub.worktreeDiscard.bind(hub) as (chat: string, id: string, stamp?: string) => Promise<{ ok: boolean; error?: string }>
+        if (fs.existsSync(d.at)) put(d.at, 'late.txt', 'written while the question was open')
+        const stale = await discard(chat.id, d.id, l?.stamp ?? 'x')
+        check('11. a file written while the question was open stops it', !stale.ok && fs.existsSync(path.join(d.at, 'late.txt')), JSON.stringify(stale))
+        const l2 = (await H.worktreeLoss?.(chat.id, d.id)) ?? null
+        const yes = await discard(chat.id, d.id, l2?.stamp)
+        check('11. confirmed as shown, folder and branch go', yes.ok && !fs.existsSync(d.at) && !sh(p, 'branch', '--list', d.branch) && d.task.worktree!.state === 'discarded', JSON.stringify(yes))
+      } finally {
+        await hub.dispose()
+      }
+    }
+
+    // ───── the first run ─────
+    {
+      const p = project(path.join(root, 'first'), 'shop')
+      const a = await copy(p)
+      let days: unknown
+      const w = app('first-app', { folders: () => [p], known: () => ({ tasks: [note(a)], uses: [] }), days: () => days })
+      await w.tick()
+      check('nothing goes by itself before the person has agreed once', fs.existsSync(a.at))
+      const W = w as unknown as { offer?(): { count: number } | null; answered?(): void }
+      same('the first look offers it instead', W.offer?.()?.count, 1)
+      days = 7
+      const r = await w.tick()
+      same('once agreed, the finished copy goes and nothing is offered again', [r?.removed, fs.existsSync(a.at), W.offer?.() ?? null], [1, false, null])
+      await w.dispose()
+    }
+  } finally {
+    try {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+    } catch {
+      /* a temp folder the run clears */
+    }
+  }
+}
+
+/** 4: the app stays usable while it looks. On its own: nothing else may run beside a measurement. */
+export async function noFreeze(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-many81-')))
+  try {
+    {
+      const blocks: number[] = []
+      // The better of two, each on folders nobody has asked about yet: another program may hold up the whole computer once.
+      for (const lane of ['one', 'two']) {
+        const p = project(path.join(root, `many-${lane}`), 'shop')
+        const at = manyCopies(p, 431)
+        const tasks = at.slice(0, 335).map((x, i): TaskNote => ({ chatId: `c${i % 40}`, taskId: `t${i + 1}`, title: 'x', status: 'running', parallel: false, recovering: false, worktree: { path: x, branch: `task/t${i + 1}-x`, base: 'main', baseSha: '', repo: p, state: 'active', createdAt: 1 } }))
+        // The last ones on git's list are not there: looking at them is quick, and finding out whose they are is the point.
+        for (const x of at.slice(355)) fs.rmSync(x, { recursive: true, force: true })
+        const w = appAt(root, `many-app-${lane}`, { folders: () => [p], known: () => ({ tasks, uses: Array.from({ length: 100 }, () => ({ dir: p, why: 'a chat' })) }) })
+        blocks.push(await longestBlock(() => w.look()))
+        same(`4. every copy was looked at (${lane})`, w.view().copies.length, 431)
+        await w.dispose()
+        if (blocks.at(-1)! < 50) break
+      }
+      check('4. with 431 copies and 335 records the main thread is never held for 50 ms', Math.min(...blocks) < 50, blocks.map((x) => `${Math.round(x)} ms`).join(', '))
+    }
+  } finally {
+    try {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+    } catch {
+      /* a temp folder the run clears */
+    }
+  }
+}

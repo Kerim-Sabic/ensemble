@@ -405,7 +405,9 @@ async function integration(c:Parameters<Checks>[0]) {
     fs.appendFileSync(path.join(root,'.git','info','exclude'),'\nreview.tmp\nholiday.txt\n')
     put(old.path,'review.tmp','preserve me')
     alone.finishedAt=1
-    c.check('Aged interrupted ownership never enters bulk cleanup',!h['staleWorktrees']().includes(alone))
+    await h.copies.look()
+    c.check('Aged interrupted ownership never enters automatic cleanup',h.copies.view().copies.some(x=>x.path===old.path && x.verdict==='keep') && !h.copies.offer()?.count,
+      JSON.stringify(h.copies.view().copies.map(x=>[path.basename(x.path),x.verdict,x.code])))
     const repeated=()=>h.onTurnStart(owner(b),{kind:'team',taskId:two.id,text:'Late queue event'})
     c.check('A late start for the wrong worker cannot reopen a finished review',repeated()===false && two.status==='done')
     // Exercise a dirty and a clean close on two throwaway checkouts.

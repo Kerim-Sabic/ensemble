@@ -275,7 +275,7 @@ export interface Settings {
   worktrees?: boolean
   /** Where task worktrees go. Unset: next to the project folder. */
   worktreeRoot?: string | null
-  /** Clean up finished work copies this many days after their last use: 7 (unset), 14 or 30. Null: never. Their branches always stay. */
+  /** Clean up finished work copies by themselves after 7, 14 or 30 days without use. Null: never. Unset: nobody has agreed to it yet, so never. */
   cleanWorkCopies?: number | null
   /** Phone and remote: a small server on the local network a paired phone can reach. Off until switched on. */
   remote: boolean
@@ -1599,19 +1599,25 @@ export interface EnsembleApi extends OperatorBridge {
   worktreeReview(chatId: string, taskId: string): Promise<WorktreeReview | null>
   worktreeDiff(chatId: string, taskId: string, path: string, stamp?: string): Promise<string>
   /** Merge a task's branch into its base. Nothing changes when it would conflict. */
-  worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }>
+  worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; /** Merged, and its folder stays: why. */ kept?: string }>
   /** Send the task back to its teammate with feedback, in the same worktree. */
   worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }>
-  /** Remove a task's worktree and branch, and the work in them. */
-  worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }>
+  /** What discarding a task's work would delete for good. Null when there is nothing to discard. */
+  worktreeLoss(chatId: string, taskId: string): Promise<import('./work-copies').Loss | null>
+  /** Remove a task's worktree and branch, and the work in them. `stamp`: from worktreeLoss, for exactly what was shown. */
+  worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: import('./work-copies').Loss }>
   /** Worktrees waiting for review, stale ones, and free space, for Settings. */
   worktreeSummary(): Promise<{ waiting: number; freeGb: number | null }>
   /** Old work copies, why each one stays, and what was cleaned up. Answers at once; looking goes on in the background ('copies' events). */
   workCopies(refresh?: boolean): Promise<import('./work-copies').CopiesView>
-  /** Removes the folders of the copies that are safe to go now. Every branch stays. */
-  cleanWorkCopies(): Promise<import('./work-copies').CopiesResult>
-  /** Makes a cleaned-up copy's folder again from its branch. */
-  bringBackCopy(id: string): Promise<{ ok: boolean; path?: string; error?: string }>
+  /** Removes the folders of the copies that are safe to go now. `only`: these ones, which merely look like the app's and the person chose. Every branch stays. */
+  cleanWorkCopies(only?: string[]): Promise<import('./work-copies').CopiesResult>
+  /** Makes a removed copy's folder again with exactly the commit it had. `anew`: on a new branch, when its own has moved on (`moved`). */
+  bringBackCopy(id: string, anew?: boolean): Promise<{ ok: true; path: string; branch: string } | { ok: false; error: string; moved?: boolean }>
+  /** The one-time offer to clean up, or null. */
+  workCopiesOffer(): Promise<import('./work-copies').CopiesOffer | null>
+  /** The offer was answered or put away: it does not come again. */
+  workCopiesAnswered(): Promise<void>
   /** From GitHub (read only): the repository of a folder or a pasted address, with its open issues, open pull requests and failed runs. */
   githubList(q: { cwd?: string | null; address?: string | null }): Promise<import('./github').GhList>
   /** From GitHub (read only): one issue, pull request or failed run in full, to build verified work from. */

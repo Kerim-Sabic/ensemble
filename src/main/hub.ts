@@ -129,9 +129,9 @@ import { findGemini } from './providers/gemini-cli'
 import { ToolServer } from './toolserver'
 import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
-import { createWorktree, diffOf, freeGb, mergeWorktree, removeWorktree, reviewWorktree } from './worktrees'
+import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from './worktrees'
 import { WorkCopies } from './copies'
-import { insideOf } from './worktree-clean'
+import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
 import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } from '@shared/usage'
 import type { LedgerRow } from '@shared/usage-report'
@@ -990,7 +990,10 @@ export class Hub implements SessionHost {
       this.accounts.watchClaude()
       void this.accounts.refreshClaudeModels()
     }
-    if (before.cleanWorkCopies !== this.settings.cleanWorkCopies) this.copies.show(true)
+    if (before.cleanWorkCopies !== this.settings.cleanWorkCopies) {
+      this.copies.answered()
+      this.copies.show(true)
+    }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
@@ -7473,7 +7476,7 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
-  async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[] }> {
+  async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     const wt = task.worktree
@@ -7530,9 +7533,13 @@ ${task.brief}`.slice(0, 3000)
     wt.closedAt = Date.now()
     wt.mergeSha = r.sha
     this.commitTask(task)
-    await removeWorktree(wt, { merged: true })
-    this.worktreeTold(task, `You merged "${task.title}" (${wt.branch}) into ${wt.base}.`)
-    return { ok: true }
+    // The work is in. Its folder goes only when nothing in it would be lost: files git does not have (settings, notes,
+    // renders) and anything written since keep it.
+    const gone = await this.copies.settle(wt)
+    if (gone.ok || !fs.existsSync(wt.path)) await dropMerged(wt)
+    const kept = gone.ok || !fs.existsSync(wt.path) ? undefined : gone.why
+    this.worktreeTold(task, `You merged "${task.title}" (${wt.branch}) into ${wt.base}.${kept ? ` Its folder stays at ${wt.path}: ${kept}` : ''}`)
+    return { ok: true, kept }
   }
 
   async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
@@ -7557,7 +7564,14 @@ ${task.brief}`.slice(0, 3000)
     return { ok: true }
   }
 
-  async worktreeDiscard(chatId: string, taskId: string): Promise<{ ok: boolean; error?: string }> {
+  /** What discarding a task's work would delete for good, to show before the person confirms. */
+  async worktreeLoss(chatId: string, taskId: string): Promise<Loss | null> {
+    const task = this.worktreeTask(chatId, taskId)
+    return task && !task.parallel && task.worktree.state === 'active' ? this.copies.loss(task.worktree) : null
+  }
+
+  /** `stamp`: what the person was shown (worktreeLoss). Anything else, or anything new, and nothing is discarded. */
+  async worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: Loss }> {
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
@@ -7582,10 +7596,11 @@ ${task.brief}`.slice(0, 3000)
       this.worktreeTold(task,'Set aside '+task.id+'. The branch and worktree were left untouched. Check '+task.worktree.path+'.')
       return {ok:true}
     }
-    const r = await removeWorktree(task.worktree)
+    const r = await this.copies.discard(task.worktree, stamp)
     if (!r.ok) return r
     task.worktree.state = 'discarded'
     task.worktree.closedAt = Date.now()
+    task.worktree.cleanedAt = Date.now()
     this.commitTask(task)
     this.worktreeTold(task, `You discarded "${task.title}": its worktree and branch ${task.worktree.branch} are gone.`)
     return { ok: true }
@@ -7850,6 +7865,15 @@ ${task.brief}`.slice(0, 3000)
   private makeCopies = (): WorkCopies => new WorkCopies({
     dataDir: this.host.dataDir,
     demo: this.host.demo,
+    load: async () => {
+      // Each chat's tasks are read from disk the first time: one at a time, so nothing waits behind hundreds of them.
+      let n = 0
+      for (const id of [...this.chats.keys()]) {
+        const first = !this.tasks.has(id)
+        if (this.chats.has(id)) this.tasksOf(id)
+        if (first || ++n % 50 === 0) await breathe()
+      }
+    },
     folders: () => this.copyFolders(),
     known: () => {
       const tasks = [...this.chats.values()].flatMap((chat) => this.tasksOf(chat.id).filter((t) => t.worktree).map((t) => ({
@@ -7863,16 +7887,23 @@ ${task.brief}`.slice(0, 3000)
     changed: () => this.emit({ type: 'copies' }),
     toast: (level, text) => this.emit({ type: 'toast', level, text }),
     onRemoved: (r) => {
-      const t = r.chatId && r.taskId ? this.findTask(r.chatId, r.taskId) : null
-      if (t?.worktree?.state !== 'active') return
-      // Its branch is there, its folder is not: nobody is sent to work in it, and nobody is asked to review an empty folder.
-      Object.assign(t.worktree, { state: 'kept', closedAt: Date.now(), cleanedAt: Date.now() })
-      this.commitTask(t)
+      // Every record of that folder, also an old one of another chat whose task had the same number: the folder is gone,
+      // and its place may be used again.
+      const at = path.resolve(r.path).toLowerCase()
+      for (const list of this.tasks.values()) for (const t of list) {
+        const wt = t.worktree
+        if (!wt || wt.cleanedAt || path.resolve(wt.path).toLowerCase() !== at) continue
+        wt.cleanedAt = Date.now()
+        // Its branch is there, its folder is not: nobody is sent to work in it, or asked to review an empty folder.
+        if (wt.state === 'active') Object.assign(wt, { state: 'kept', closedAt: Date.now() })
+        this.commitTask(t)
+      }
     },
     onBack: (r, at) => {
       const t = r.chatId && r.taskId ? this.findTask(r.chatId, r.taskId) : null
       if (!t?.worktree?.cleanedAt) return
-      Object.assign(t.worktree, { state: 'active', path: at, closedAt: undefined, cleanedAt: undefined })
+      const open = t.worktree.state === 'kept'
+      Object.assign(t.worktree, { path: at, cleanedAt: undefined, ...(r.backBranch ? { branch: r.backBranch } : {}), ...(open ? { state: 'active', closedAt: undefined } : {}) })
       this.commitTask(t)
     },
   })

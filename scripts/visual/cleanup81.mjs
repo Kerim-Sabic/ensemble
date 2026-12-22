@@ -1,4 +1,4 @@
-// Settings, Work copies, in the isolated demo app: light, dark and compact, then the button and Bring back for real.
+// The first notice, Settings and Discard in the isolated demo app: light, dark and compact, then every button for real.
 //   node scripts/visual/cleanup81.mjs
 // The two projects and their old work copies are made here, in this run's own temp folder under .shots, and are the only
 // ones the scripted app may look at (it never sees a real checkout). Nothing is signed in to and no real folder is touched.
@@ -19,6 +19,7 @@ const put = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel))
 const age = (dir, date) => { for (const d of fs.readdirSync(dir, { withFileTypes: true })) { const at = path.join(dir, d.name); if (d.isDirectory()) age(at, date); fs.utimesSync(at, date, date) } fs.utimesSync(dir, date, date) }
 const projects = ['harbor-shop', 'northwind-site'].map((name) => {
   const dir = path.join(temp, 'projects', name)
+  put(dir, 'package.json', '{"name":"shop"}\n')
   put(dir, 'src/app.js', 'export const price = 10\n')
   put(dir, '.gitignore', 'node_modules\n.env\n*.mp4\n')
   git(path.dirname(dir), past, 'init', '-q', '-b', 'main', name)
@@ -32,7 +33,9 @@ const copy = (project, id, slug, date = past, extra = () => {}) => {
   git(project, date, 'worktree', 'add', '-q', '-b', `task/t${id}-${slug}`, at)
   put(at, 'src/app.js', `export const price = ${id}\n`)
   git(at, date, 'commit', '-q', '-am', slug)
+  put(at, 'node_modules/kit/package.json', '{"name":"kit"}')
   put(at, 'node_modules/kit/data.js', 'x'.repeat(3_000_000 + id * 700_000))
+  put(at, 'node_modules/.package-lock.json', '{}')
   extra(at)
   age(at, date)
   fs.utimesSync(path.join(project, '.git', 'worktrees', path.basename(at), 'HEAD'), date, date)
@@ -46,6 +49,22 @@ copy(site, 7, 'intro-film', past, (at) => put(at, 'intro.mp4', 'invented'))
 copy(site, 8, 'newsletter', new Date(Date.now() - 2 * 86_400_000))
 git(site, past, 'worktree', 'add', '-q', '-b', 'redesign', path.join(path.dirname(site), 'northwind-redesign'))
 
+copy(shop, 5, 'gift-wrap', past, (at) => { put(at, '.env', 'KEY=invented\n'); put(at, 'src/wrap.js', 'not committed\n') })
+
+// The scripted app's own records of most of these: tasks that ended, and one that waits for review. The rest have none.
+const data = path.join(temp, 'ensemble-demo-cleanup81')
+const at = past.getTime()
+const task = (chatId, project, id, slug, title, status = 'cancelled') => ({
+  id: `t${id}`, chatId, title, brief: 'Scripted.', from: 'main', to: 'main', status, createdAt: at, startedAt: at, finishedAt: at, result: 'Scripted.',
+  worktree: { path: `${project}-wt-t${id}`, branch: `task/t${id}-${slug}`, base: 'main', baseSha: execFileSync('git', ['rev-parse', 'main'], { cwd: project, encoding: 'utf8', env }).trim(), repo: project, state: 'active', createdAt: at },
+})
+const chats = [
+  ['cvisualshop01', shop, [[1, 'pricing-page', 'Pricing page'], [2, 'checkout-endpoint', 'Checkout endpoint'], [3, 'search-box', 'Search box'], [4, 'order-emails', 'Order emails'], [5, 'gift-wrap', 'Gift wrapping', 'done'], [8, 'gift-cards', 'Gift cards'], [9, 'api-keys', 'Keys for the shipping API']]],
+  ['cvisualsite01', site, [[7, 'intro-film', 'Film for the front page'], [8, 'newsletter', 'Newsletter sign-up']]],
+]
+put(data, 'chats.json', JSON.stringify(chats.map(([id, cwd]) => ({ id, title: path.basename(cwd), titleLocked: true, cwd, createdAt: at, updatedAt: at, permission: 'auto', sessions: {}, folderId: null }))))
+for (const [id, cwd, list] of chats) put(data, `chats/${id}/tasks.json`, JSON.stringify(list.map(([n, slug, title, status]) => task(id, cwd, n, slug, title, status))))
+
 const PRE = `const sl = (ms) => new Promise(r => setTimeout(r, ms)); const S = () => window.__ensemble.getState();
 const dlg = () => document.querySelector('[role=dialog]'); const txt = (el) => (el?.innerText || '').replace(/\\s+/g, ' ').trim();
 const P = () => document.querySelector('[data-work-copies]'); const btn = (re, at = P()) => [...at.querySelectorAll('button')].find(b => re.test(txt(b)));
@@ -53,32 +72,42 @@ const fold = async (re) => { const b = btn(re); if (b && b.getAttribute('aria-ex
 const until = async (f, ms = 40000) => { const e = Date.now() + ms; while (!f()) { if (Date.now() > e) throw Error('timed out: ' + f); await sl(150) } };
 const show = () => { const pane = dlg().querySelector('[data-st-pane]'); const row = P().closest('.srow').previousElementSibling; pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12 };
 const wide = () => { const p = dlg().querySelector('[data-st-pane]'); return p.scrollWidth > p.clientWidth + 1 ? 'SCROLLS SIDEWAYS' : 'fits' };`
+const N = `const note = () => document.querySelector('[data-copies-notice]'); const nb = (re) => [...note().querySelectorAll('button')].find(b => re.test(txt(b)) || re.test(b.getAttribute('aria-label') || ''));`
 const steps = [
   { size: [1280, 900], theme: 'light', wait: 1500 },
-  { js: `${PRE}
+  { js: `${PRE} ${N}
 for (let i = 0; i < 8; i++) { const b = [...document.querySelectorAll('button')].find(b => /^(Continue|Start using Ensemble|Get started|Start with an empty chat)$/i.test(b.textContent.trim())); if (!b) break; b.click(); await sl(700) }
-for (const cwd of ${JSON.stringify(projects)}) await ensemble.createChat({ cwd, title: cwd.split(/[\\\\/]/).pop() });
-S().setModal({ kind: 'settings' }); await sl(700);
-[...dlg().querySelectorAll('[data-st-nav] button')].find(b => txt(b).startsWith('Models')).click(); await sl(500);
-await until(() => P() && btn(/^Free up/) && !btn(/^Free up/).disabled); await sl(800); show(); await sl(300);
-return txt(P().closest('.srow')) + ' || ' + wide()`, wait: 300, shot: 'settings-light.png' },
-  { js: `${PRE} await fold(/^Kept, and why/); await sl(200); show(); await sl(200); return 'KEPT: ' + txt(P().querySelector('ul')) + ' || ' + wide()`, wait: 300, shot: 'settings-kept-light.png' },
+await ensemble.workCopies(true); await until(note); await sl(400);
+return 'NOTICE: ' + txt(note()) + ' | focus stays: ' + !note().contains(document.activeElement) + ' | chosen: ' + JSON.stringify(S().settings.cleanWorkCopies)`, wait: 300, shot: 'notice-light.png' },
+  { theme: 'dark', wait: 600, shot: 'notice-dark.png' },
+  { size: [760, 760], wait: 900, js: `${PRE} ${N} const r = note()?.getBoundingClientRect(); return 'compact notice: ' + (r ? [r.left, r.top, r.right, r.bottom].map(Math.round).join(',') : 'none')`, shot: 'notice-compact-dark.png' },
+  { size: [1280, 900], theme: 'light', wait: 700 },
+  { js: `${PRE} ${N} nb(/^Look first/).click(); await until(() => dlg() && P()); await sl(900); show(); await sl(300); return 'LOOK FIRST: ' + txt(P().closest('.srow').previousElementSibling) + ' || ' + txt(P().closest('.srow')) + ' || ' + wide()`, wait: 300, shot: 'settings-light.png' },
+  { js: `${PRE} await fold(/^Look like/); await fold(/^Kept, and why/); await sl(200); show(); await sl(200); return 'GROUPS: ' + txt(P()) + ' || ' + wide()`, wait: 300, shot: 'settings-kept-light.png' },
   { theme: 'dark', wait: 600, shot: 'settings-kept-dark.png' },
   { size: [760, 760], wait: 900, js: `${PRE} show(); await sl(300); return 'compact: ' + wide()`, shot: 'settings-compact-dark.png' },
   { theme: 'light', wait: 600, shot: 'settings-compact-light.png' },
   { size: [1280, 900], theme: 'light', wait: 700 },
-  { js: `${PRE} const line = txt(btn(/^Free up/)); btn(/^Free up/).focus(); const focused = txt(document.activeElement); btn(/^Free up/).click(); await sl(400); const during = txt(P()).slice(0, 90);
-await until(() => !btn(/Free up|Cleaning/)); await sl(1500); await fold(/^Removed/); show(); await sl(300);
-return line + ' | focused: ' + focused + ' | during: ' + during + ' | after: ' + txt(P()).slice(0, 420) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /freed/.test(x)).join(' ')`, wait: 200, shot: 'settings-removed-light.png' },
+  { js: `${PRE} const box = dlg().querySelector('input[aria-label="Search settings"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; const seen = [];
+for (const q of ['disk space', 'worktree', 'clean up', 'free space', 'storage']) { set.call(box, q); box.dispatchEvent(new Event('input', { bubbles: true })); await sl(350); seen.push(q + ': ' + (/Work copies/.test(txt(dlg().querySelector('[data-st-pane]') || dlg())) ? 'found' : 'NOT FOUND')) }
+return seen.join(', ')`, wait: 200, shot: 'settings-search-light.png' },
+  { js: `${PRE} const box = dlg().querySelector('input[aria-label="Search settings"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })); await sl(400);
+const nav = [...dlg().querySelectorAll('[data-st-nav] button')].find(b => txt(b).startsWith('On this computer')); nav && nav.click(); await until(P); await sl(500);
+const line = txt(btn(/^Free up/)); btn(/^Free up/).focus(); const focused = txt(document.activeElement); btn(/^Free up/).click(); await sl(400); const during = txt(P()).slice(0, 90);
+await until(() => !btn(/Free up|Cleaning/)); await sl(1200); await fold(/^Look like/); btn(/^Remove these/).click(); await until(() => !btn(/^Look like/)); await sl(1200); await fold(/^Removed/); show(); await sl(300);
+return line + ' | focused: ' + focused + ' | during: ' + during + ' | after: ' + txt(P()).slice(0, 700) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /freed/.test(x)).join(' ')`, wait: 200, shot: 'settings-removed-light.png' },
   { js: `${PRE} const b = btn(/^Bring back/); const name = b.getAttribute('aria-label'); b.click(); await until(() => /Brought back/.test(txt(P()))); await sl(300); return name + ' -> ' + txt([...P().querySelectorAll('ul')].at(-1)).slice(0, 200)`, wait: 300, shot: 'settings-back-light.png' },
-  { js: `${PRE} const seg = [...dlg().querySelectorAll('[role=tab]')].find(b => txt(b) === 'Never'); seg.click(); await sl(500); return 'setting now: ' + JSON.stringify(S().settings.cleanWorkCopies) + ', shown: ' + seg.getAttribute('aria-selected')`, wait: 200 },
+  { js: `${PRE} const seg = (t) => [...dlg().querySelectorAll('[role=tab]')].find(b => txt(b) === t); seg('30 days').click(); await sl(400); const on = S().settings.cleanWorkCopies; seg('Never').click(); await sl(500); return 'setting: ' + JSON.stringify([on, S().settings.cleanWorkCopies]) + ', notice after an answer: ' + !!document.querySelector('[data-copies-notice]')`, wait: 200 },
+  { js: `${PRE} S().setModal(null); await sl(400); [...document.querySelectorAll('button,[role=button],a')].find(b => /^harbor-shop/.test(txt(b))).click(); await sl(1500); S().setModal({ kind: 'review', chatId: 'cvisualshop01', taskId: 't5' }); await until(() => dlg() && [...dlg().querySelectorAll('button')].some(b => /^Discard/.test(txt(b)))); const d = [...dlg().querySelectorAll('button')].find(b => /^Discard/.test(txt(b))); d.click(); await until(() => /deletes for good/.test(txt(dlg())), 15000); await sl(300);
+return 'DISCARD: ' + txt([...dlg().querySelectorAll('[role=status]')].find(x => /deletes for good/.test(txt(x))))`, wait: 300, shot: 'discard-light.png' },
+  { theme: 'dark', wait: 600, shot: 'discard-dark.png' },
 ]
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(steps, null, 1))
-const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'cleanup81', '-Script', path.join(out, 'steps.json'), '-Fresh', '-TimeoutSec', '150'],
+const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'cleanup81', '-Script', path.join(out, 'steps.json'), '-TimeoutSec', '150'],
   { cwd: root, encoding: 'utf8', env: { ...process.env, TEMP: temp, TMP: temp } })
 fs.writeFileSync(path.join(out, 'visual-log.txt'), r.stdout + r.stderr)
 console.log(r.stdout, r.stderr)
 const left = projects.map((p) => execFileSync('git', ['worktree', 'list'], { cwd: p, encoding: 'utf8', env }).trim().split('\n').map((l) => l.replace(/\s+/g, ' ').split('/').pop()))
 const branches = projects.map((p) => execFileSync('git', ['branch', '--list', 'task/*'], { cwd: p, encoding: 'utf8', env }).trim().split('\n').length)
 console.log('on disk now:', JSON.stringify(left), 'task branches still there:', JSON.stringify(branches))
-process.exit(/script error|BUILD FAILED|TIMED OUT|SIDEWAYS|blank frame/.test(r.stdout) ? 1 : 0)
+process.exit(/script error|BUILD FAILED|TIMED OUT|SIDEWAYS|blank frame|NOT FOUND/.test(r.stdout) ? 1 : 0)
