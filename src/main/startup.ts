@@ -9,8 +9,6 @@ import { readJson, writeJson } from './util'
 
 /** Files that can run something as the program starts. */
 const RUNS = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json']
-/** Files it reads once, as it starts. */
-const READS = ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md', ...RUNS]
 const UNREADABLE = 'unreadable'
 
 const same = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
@@ -106,12 +104,62 @@ export function startupMark(cwd: string, home = os.homedir()): string {
   }))
 }
 
+/** The instruction files in a rules folder and the folders in it. */
+function rules(dir: string, depth = 0): string[] {
+  let found: fs.Dirent[]
+  try {
+    found = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  return found.sort((a, b) => a.name.localeCompare(b.name)).flatMap((x) => {
+    const at = path.join(dir, x.name)
+    if (x.name.endsWith('.md') && !x.isDirectory()) return [at]
+    return depth < 4 && (x.isDirectory() || x.isSymbolicLink()) ? rules(at, depth + 1) : []
+  })
+}
+
+/**
+ * These instruction files and what they pull in with @path, and so on, as Claude Code reads them at start.
+ * A path that is not there is left out until it is; one inside quoted code is counted too, which only
+ * means a program is thrown away more often than it has to be.
+ */
+function withImports(files: string[], home: string): string[] {
+  const seen = new Set<string>()
+  const add = (file: string, depth: number): void => {
+    if (seen.has(file) || seen.size >= 200) return
+    let text: string
+    try {
+      if (!fs.statSync(file).isFile()) return
+      seen.add(file)
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      return
+    }
+    if (depth >= 5) return
+    for (const m of text.matchAll(/(?<![\p{L}\p{N}.])@([^\s`'"<>()[\]]+)/gu)) {
+      const name = m[1].replace(/[.,;:!?]+$/, '')
+      add(path.resolve(/^~[\\/]/.test(name) ? path.join(home, name.slice(2)) : path.resolve(path.dirname(file), name)), depth + 1)
+    }
+  }
+  for (const file of files) add(file, 0)
+  return [...seen]
+}
+
 /** Changes whenever anything a program read as it started does: the folders' files, and the sign-in folder's own. */
 export function readMark(cwd: string, configDir: string | null | undefined, home = os.homedir()): string {
   const own = configDir || path.join(home, '.claude')
+  const around = folders(cwd)
+  const told = withImports([
+    ...around.flatMap((dir) => ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md'].map((name) => path.join(dir, name))),
+    ...around.flatMap((dir) => rules(path.join(dir, '.claude', 'rules'))),
+    path.join(own, 'CLAUDE.md'),
+    ...rules(path.join(own, 'rules')),
+  ], home)
   return mark([
-    ...folders(cwd).flatMap((dir) => READS.map((name) => entry(path.join(dir, name)))),
-    ...['CLAUDE.md', 'settings.json', 'settings.local.json'].map((name) => entry(path.join(own, name))),
+    ...told.map((file) => entry(file)),
+    ...around.flatMap((dir) => RUNS.map((name) => entry(path.join(dir, name)))),
+    ...['settings.json', 'settings.local.json'].map((name) => entry(path.join(own, name))),
   ])
 }
 

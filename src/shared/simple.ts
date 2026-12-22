@@ -72,8 +72,7 @@ const TIED = new RegExp('(?<![\\p{L}\\p{N}])(?:' + [
 /**
  * Questions with a closed form: what is a or an X, what does X mean, define, the difference between
  * two things. "What is broken", "what was deleted" and "ko je obrisao bazu" have none: a question that
- * could be about the work takes the full route. Each thing asked about must be one word and free of the
- * words above: "what does black stool mean" is a description of someone's trouble, not a term.
+ * could be about the work takes the full route. So does one about anything that is not in TECH below.
  */
 const TERMS: RegExp[] = [
   /^what(?:'s| is) an? (.+)$/u,
@@ -101,23 +100,43 @@ const PHRASES: RegExp[] = [
   /^kako se (?:kaže|kaze) (.+?)(?: na \p{L}+)?$/u,
   /^wie sagt man (.+?)(?: auf \p{L}+)?$/u,
 ]
+/**
+ * The only things a definition is quick for. A list of dangers always misses the next symptom or legal
+ * term, so this lists what is safe instead: programming and computing words with no health, law or money
+ * sense of their own (not "port of entry", "terminal", "injection", "lease", "IP" or "TIA"). Not listed
+ * means the full route, which only costs a little time.
+ */
+const TECH = new Set([
+  'abstraction', 'algorithm', 'annotation', 'api', 'array', 'ascii', 'assembler', 'async', 'asynchronous', 'await', 'bandwidth', 'bash', 'binary', 'binary search', 'binary tree', 'bit', 'boilerplate', 'boolean', 'breakpoint', 'browser', 'buffer', 'bundler', 'byte', 'bytecode',
+  'cache', 'caching', 'callback', 'cdn', 'checksum', 'cli', 'closure', 'compiler', 'concurrency', 'constant', 'cookie', 'coroutine', 'cors', 'cpu', 'cron', 'crud', 'csrf', 'css', 'csv', 'currying', 'daemon', 'deadlock', 'debugger', 'decorator', 'dependency', 'deque', 'design pattern', 'devops', 'dictionary', 'dns', 'docker', 'dom', 'encapsulation', 'encryption', 'endpoint', 'enum',
+  'firewall', 'flexbox', 'framework', 'ftp', 'function', 'functor', 'garbage collection', 'garbage collector', 'gateway', 'generator', 'generics', 'git', 'gpu', 'graphql', 'grpc', 'gui', 'hash', 'hash table', 'hashing', 'hashmap', 'heap', 'heuristic', 'hexadecimal', 'html', 'http', 'https', 'hypervisor', 'ide', 'idempotency', 'idempotent', 'immutability', 'imap', 'integer', 'interface', 'iterator',
+  'java', 'javascript', 'jit', 'json', 'jwt', 'kernel', 'kubernetes', 'lambda', 'latency', 'library', 'linked list', 'linker', 'linter', 'linux', 'load balancer', 'lockfile', 'markdown', 'memoization', 'microservice', 'microservices', 'middleware', 'monad', 'monoid', 'monolith', 'monorepo', 'mutex', 'mvc', 'namespace', 'nginx', 'nosql', 'oauth', 'oop', 'operating system', 'orm',
+  'parser', 'pipeline', 'pixel', 'pointer', 'polyfill', 'polymorphism', 'postgres', 'promise', 'python', 'queue', 'race condition', 'ram', 'raster', 'rebase', 'recursion', 'redis', 'refactoring', 'regex', 'regexp', 'rest', 'router', 'runtime', 'rust', 'sdk', 'semaphore', 'semver', 'serverless', 'shader', 'singleton', 'smtp', 'socket', 'sql', 'sqlite', 'ssd', 'ssh', 'ssl', 'stack', 'state machine', 'struct', 'subnet', 'svg', 'syscall',
+  'tcp', 'tdd', 'template', 'tensor', 'thread', 'throughput', 'tls', 'toml', 'transpiler', 'tree', 'trie', 'tuple', 'typescript', 'udp', 'ui', 'unicode', 'uri', 'url', 'uuid', 'ux', 'variable', 'vector', 'viewport', 'virtual machine', 'vpn', 'wasm', 'webassembly', 'webhook', 'websocket', 'wifi', 'xml', 'xss', 'yaml',
+  // The same things as Bosnian, German, Spanish, French, Italian and Portuguese speakers write them.
+  'algoritam', 'algoritmo', 'algorithme', 'algorithmus', 'kompajler', 'compilador', 'compilateur', 'compilatore', 'varijabla', 'funkcija', 'funktion', 'función', 'fonction', 'funzione', 'função', 'petlja', 'schleife', 'bucle', 'boucle', 'rekurzija', 'rekursion', 'recursión', 'pokazivač', 'zeiger', 'puntero', 'puntatore', 'ponteiro', 'pointeur', 'preglednik', 'datenbank', 'betriebssystem', 'verschlüsselung', 'schnittstelle',
+])
+/** An article ahead of a term, as in "the difference between a stack and a queue". */
+const ARTICLE = /^(?:an?|the|ein(?:e[mnr]?)?|der|die|das|une?|una|uma?|le|la|el|il) /
+
 /** "What is DNS": an abbreviation needs no article. Read from the words as typed, in capitals. */
 const ACRONYM = /^[Ww](?:hat(?:'s| is)|HAT IS) (?!(?:UP|DOWN|LEFT|DUE|NEW|ON|OFF|OUT|OPEN|DONE|PROD)\b)([A-Z]{2,6})\s*\??$/
 
 /**
- * Health, law, money and safety, in the languages the closed forms cover. A question holding one is never
- * light: a wrong quick answer there costs more than a slow right one. A word list cannot name every
- * illness or legal term; GRAVE_ENDING catches more of those asked about.
+ * Health, law, money and safety. A message holding one is never light, and neither is a short word about
+ * a reply that did. It is a second net: it cannot name everything, and definitions do not rely on it (TECH).
  */
 const GRAVE = new RegExp('(?<![\\p{L}])(?:' + [
   // Health
   'dos(?:e|es|age|ing|is)(?![\\p{L}])', 'doz[aeiu]', 'medic', 'medik', 'drugs?(?![\\p{L}])', 'symptom', 'simptom', 'diagnos', 'dijagnoz', 'disease', 'illness', 'treatment', 'therap', 'terap', 'antidot', 'overdos', 'lethal', 'letal', 'toxic', 'poison', 'pregnan', 'trudno', 'schwanger', 'ibuprofen', 'paracetamol', 'aspirin', 'warfarin', 'insulin', 'vaccin', 'vakcin', 'cjepiv', 'impf', 'potassium', 'kalium', 'blood', 'krv', 'blut', 'pain', 'fever', 'cancer', 'stroke', 'udar', 'heart(?![\\p{L}])', 'surgery', 'allerg', 'suicid', 'infection', 'seizure', 'sepsis', 'anaesth', 'anesth', 'health', 'zdravlj', 'gesundheit', 'krankheit', 'bolest', 'lijek', 'liječ', 'lijec', 'doctor', 'doktor', 'arzt', 'mg(?![\\p{L}])',
   // Symptoms, conditions and body, as people name them
+  'ljekar', 'lekar', 'pharmacist', 'apotheker',
   'biops', 'benign', 'malign', 'metasta', 'tumou?r', 'lesion', 'lump', 'rash(?:es)?(?![\\p{L}])', 'stool', 'urin', 'chest(?![\\p{L}])', 'breast', 'breath', 'bleed', 'nause', 'vomit', 'diarr', 'constipat', 'dizz', 'faint', 'headache', 'migraine', 'ache[sd]?(?![\\p{L}])', 'stomach', 'swell', 'swollen', 'numb(?:ness)?(?![\\p{L}])', 'cough', 'itch(?:y|ing)?(?![\\p{L}])', 'cyst(?![\\p{L}])', 'ulcer', 'hernia', 'fractur', 'concussion', 'paraly', 'tremor', 'palpit', 'hypertens', 'hypotens', 'hypoglyc', 'hypotherm', 'diabet', 'asthma', 'covid', 'hiv(?![\\p{L}])', 'mri(?![\\p{L}])', 'ecg(?![\\p{L}])', 'inr(?![\\p{L}])', 'an(?:a)?emi', 'dementia', 'alzheimer', 'parkinson', 'epilep', 'autis', 'adhd', 'depress(?:ion|ive)', 'anxi(?:ety|ous)', 'bipolar', 'schizo', 'abortion', 'miscarr', 'contracep', 'menstru', 'menopaus', 'kidney', 'liver(?![\\p{L}])', 'lungs?(?![\\p{L}])', 'thyroid', 'cholester', 'glucose', 'troponin', 'platelet', 'ha?emoglobin', 'opioid', 'antibiot', 'antidepress', 'steroid', 'amoxicillin', 'pills?(?![\\p{L}])', 'vitamin', 'thromb', 'pneumon', 'mening', 'melena',
   'bol(?:i|e|ovi|ova|ove|u|om)?(?![\\p{L}])', 'grud', 'prs(?:a|im|ima)(?![\\p{L}])', 'stolic', 'mokra', 'krvar', 'mučnin', 'mucnin', 'povraća', 'povraca', 'proljev', 'proliv', 'dijare', 'osip', 'svrb', 'kašalj', 'kasalj', 'kašlj', 'temperatur(?:a|u|om)(?![\\p{L}])', 'groznic', 'vrtoglav', 'nesvjest', 'nesvest', 'otek', 'otok(?![\\p{L}])', 'glavobolj', 'stomak', 'želud', 'zelud', 'jetr', 'bubre', 'pluć', 'pluc', 'mozak', 'mozg', 'srce', 'srca', 'srčan', 'srcan', 'pritisak', 'tlak', 'šećer', 'rak(?![\\p{L}])', 'astm', 'alerg', 'trnj', 'utrnu', 'grč(?:evi)?(?![\\p{L}])', 'upal', 'pr(?:i)?jelom', 'aritm', 'bruf', 'andol',
   'stuhl', 'druck', 'brust', 'schmerz', 'übelkeit', 'erbrechen', 'durchfall', 'ausschlag', 'juck', 'husten', 'fieber', 'schwindel', 'ohnmacht', 'atem', 'atmen', 'atmung', 'herz(?!lich)', 'leber', 'niere', 'lunge', 'gehirn', 'magen', 'bauch', 'krebs', 'geschwür', 'schlaganfall', 'entzünd', 'schwell', 'taubheit', 'krampf', 'lähm', 'zucker',
   'dolor', 'dolore', 'douleur', 'sangr', 'sangue', 'fiebre', 'febbre', 'fièvre', 'febre', 'embaraz', 'enceinte', 'incinta', 'grávid',
   // Law
+  'attorney', 'solicitor', 'accountant',
   'evict', 'custod', 'probate', 'alimony', 'bail(?![\\p{L}])', 'felony', 'misdemean', 'subpoena', 'affidavit', 'indict', 'injunction', 'defam', 'libel', 'slander', 'negligen', 'tort(?![\\p{L}])', 'foreclos', 'bankrupt', 'insolven', 'inheritance', 'divorc', 'deport', 'asylum', 'arraign', 'perjur', 'fraud', 'theft', 'assault', 'parole(?![\\p{L}])', 'probation', 'summons', 'warrant', 'indemni', 'arbitrat', 'trespass', 'easement', 'intestate', 'escrow', 'garnish', 'repossess', 'sue[sd]?(?![\\p{L}])', 'suing', 'severance', 'murder', 'manslaughter', 'homicide',
   'ovrh', 'deložacij', 'iseljenj', 'presud', 'optužnic', 'krivič', 'nasljed', 'naslijed', 'razvod', 'alimentacij', 'skrbni', 'starateljst', 'stečaj', 'stecaj', 'uhićen', 'hapšen', 'pritvor', 'sudsk', 'sud(?:u|a|om)?(?![\\p{L}])', 'odvjetni', 'advokat', 'punomoć', 'otpremnin',
   'klage', 'räumung', 'mahn', 'haftung', 'haftbefehl', 'anwalt', 'gericht', 'urteil', 'bußgeld', 'scheidung', 'erbschaft', 'insolvenz', 'pfändung', 'abmahnung', 'einspruch', 'widerruf', 'vollmacht', 'unterhalt', 'zwangs', 'abfindung',
@@ -128,12 +147,6 @@ const GRAVE = new RegExp('(?<![\\p{L}])(?:' + [
   // Safety
   'safe(?:ty|ly)?(?![\\p{L}])', 'unsafe', 'danger', 'hazard', 'weapon', 'guns?(?![\\p{L}])', 'explos', 'fire(?![\\p{L}])', 'electric', 'voltage', 'chemical', 'siguran', 'sigurn', 'opasn', 'sicher', 'gefahr', 'gefähr',
 ].join('|') + ')|[€$£]', 'u')
-
-/**
- * The endings of medical and legal words: looked for in the word asked about, not in replies, where
- * they are too common.
- */
-const GRAVE_ENDING = /(?:itis|[ae]mia|ämie|oma|osis|algia|algie|ectomy|ektomie|rrhage|rrh?[oe]a|pathy|pathie|penia|uria|plegia|cardia|pnea|klage|recht|schmerz|schmerzen|blutung|krankheit|infarkt|versagen|störung)(?![\p{L}])/u
 
 /** Sums and unit conversions, the numbers written out. */
 const SUMS = /^(?:(?:what(?:'s| is)|how much is) )?-?\d{1,9}(?:\.\d{1,6})? *(?:\+|-|\*|×|÷|\/|% of) *-?\d{1,9}(?:\.\d{1,6})?$|^convert -?\d{1,9}(?:\.\d{1,6})? ?°?\p{L}{1,12} (?:to|into|in) °?\p{L}{1,12}$/u
@@ -155,24 +168,27 @@ export function simpleKind(text: string): SimpleKind | null {
   if (/[\\/`<>{}[\]@#$=|~;:]|\p{L}\.\p{L}|www\./u.test(said)) return null
   if (GRAVE.test(said)) return null
   const short = ACRONYM.exec(raw)
-  if (short) return TIED.test(short[1].toLowerCase()) ? null : 'question'
-  const plain = (t: string): boolean => !TIED.test(t) && !/[,!?]|\d{3,}/.test(t)
+  if (short) return TECH.has(short[1].toLowerCase()) ? 'question' : null
   for (const shape of PHRASES) {
     const m = shape.exec(said)
-    if (m) return m.slice(1).filter(Boolean).every((t) => t.split(' ').length <= 4 && plain(t)) ? 'question' : null
+    if (m) return m.slice(1).filter(Boolean).every((t) => t.split(' ').length <= 4 && !TIED.test(t) && !/[,!?]|\d{3,}/.test(t)) ? 'question' : null
   }
   for (const shape of TERMS) {
     const m = shape.exec(said)
-    if (m) return m.slice(1).filter(Boolean).every((t) => !t.includes(' ') && plain(t) && !GRAVE_ENDING.test(t)) ? 'question' : null
+    if (m) return m.slice(1).filter(Boolean).every((t) => TECH.has(t.replace(ARTICLE, ''))) ? 'question' : null
   }
   return null
 }
 
-/** A reply's own words for "give me a yes and I will act". */
-const ASKS_GO = /(?<![\p{L}])(?:(?:reply|say|type|write|answer)(?: with)? ["'“*`]*(?:ok|okay|yes|go|confirm)(?![\p{L}])|say the word|(?:your|the) (?:ok|okay|go-ahead|approval|confirmation)(?![\p{L}])|(?:shall|should) i(?![\p{L}])|(?:reci|napiši|javi) (?:da|ok)(?![\p{L}])|sag(?: einfach| mir)? (?:ja|ok|bescheid)(?![\p{L}]))/iu
+/** Code in a reply: backticks, a source file's name, or words only programming uses. */
+const CODE = /`|[\p{L}\p{N}_-]\.(?:tsx?|[cm]?jsx?|py|rs|go|java|kt|rb|php|cpp|cs|swift|json|ya?ml|toml|s?css|html|vue|svelte|sql|sh|ps1)(?![\p{L}\p{N}])|(?<![\p{L}])(?:compiler|codebase|repository|typecheck|stack trace|exit code|endpoint|pnpm|npm|pull request|null pointer|typescript|javascript|python)(?![\p{L}])/iu
 
-/** Whether a reply waits for a go-ahead: a question at its end, or words that ask for one. */
-export const asksGo = (reply: string): boolean => /[?？]/.test(reply.slice(-300)) || ASKS_GO.test(reply.slice(-1500))
+/**
+ * Whether a short follow-up may be quick. Advice can be worded endlessly, so this does not look for the
+ * words that would make it unsafe (graveTalk does, as a second net): it asks that the reply is about code,
+ * or that what it answered was itself a quick question. Anything else takes the full route.
+ */
+export const mayFollow = (reply: string, asked: string): boolean => CODE.test(reply.slice(-4000)) || simpleKind(asked) === 'question'
 
 /** Past this many characters, reading a conversation again costs more than a short briefing saves. */
 export const LONG_TALK = 16_000
@@ -182,11 +198,11 @@ export const LONG_TALK = 16_000
  * short and has no program waiting. 'follow': the program that is there (or the long conversation)
  * carries it, only lighter, because starting another would be slower. Null: the full route.
  */
-export function lightTurn(text: string, at: { replied: boolean; ready: boolean; size: number; asked?: boolean; grave?: boolean }): 'brief' | 'follow' | null {
+export function lightTurn(text: string, at: { replied: boolean; ready: boolean; size: number; asked?: boolean; grave?: boolean; follows?: boolean }): 'brief' | 'follow' | null {
   const kind = simpleKind(text)
-  if (!kind || (kind === 'followup' && (!at.replied || at.grave))) return null
-  // "Ok thanks" after "Shall I delete it?" may be the go-ahead.
-  if (kind === 'talk' && at.asked && COULD_APPROVE.test(text.toLowerCase())) return null
+  if (!kind || (kind === 'followup' && (!at.replied || at.grave || !at.follows))) return null
+  // "Ok thanks" after "Shall I delete it?" may be the go-ahead, and after advice it may be more than thanks.
+  if (kind === 'talk' && (at.asked || at.grave) && COULD_APPROVE.test(text.toLowerCase())) return null
   return at.ready || at.size > LONG_TALK ? 'follow' : 'brief'
 }
 
@@ -204,8 +220,20 @@ export function keepsCacheAcrossEffort(model: string | null | undefined): boolea
   return major > 5 || (major === 5 && minor >= (m[1].toLowerCase() === 'fable' ? 1 : 5))
 }
 
-/** Whether a reply was about health, law, money or safety: a follow-up to it takes the full route. */
-export const graveTalk = (reply: string): boolean => GRAVE.test(reply.slice(-4000).toLowerCase())
+/** Whether words are about health, law, money or safety. */
+export const graveSubject = (text: string): boolean => GRAVE.test(text.slice(-4000).toLowerCase())
+
+/** A reply that tells the person to see someone, or warns them off something. */
+const ADVISES = /(?<![\p{L}])(?:(?:see|visit|consult|contact|call|ask|tell|speak (?:to|with)|talk (?:to|with)|check with) (?:a |an |your |the )?(?:[\p{L}-]+ ){0,2}?(?:someone|somebody|gp|physician|nurse|vet|dentist|therapist|specialist|professional|advis[eo]r|expert|electrician|mechanic|helpline|hotline|ambulance|police)(?![\p{L}])|(?:seek|get) (?:urgent |immediate |emergency |professional )?(?:help|advice|care|attention)|call (?:999|911|112|an ambulance)|go to (?:the |an? )?(?:er|a&e|hospital|emergency)|get (?:it|that|this|them) (?:checked|looked at|seen)|(?:would not|wouldn't|should not|shouldn't|do not|don't|never|avoid) (?:tak(?:e|ing)|mix(?:ing)?|combin(?:e|ing)|driv(?:e|ing)|touch(?:ing)?|sign(?:ing)?|wait(?:ing)?)|javi se|obrati se|potraži (?:pomoć|savjet)|zovi (?:hitnu|112|194)|idi (?:odmah )?(?:kod|u bolnicu)|nemoj (?:uzimati|miješati|potpisivati|čekati)|geh(?:e|en sie)? (?:damit )?(?:sofort )?(?:zum|zur|zu einem|zu einer|ins krankenhaus)|wende(?:n sie)? (?:dich|sich) an|such(?:e|en sie)? (?:dir |sich )?(?:hilfe|rat)|lass (?:das|es|dich)(?: \p{L}+){0,4}? (?:untersuchen|prüfen|anschauen|checken)|nicht (?:zusammen )?(?:einnehmen|unterschreiben))(?![\p{L}])/iu
+
+/** A reply that waits for a yes before it acts. */
+const ASKS_GO = /(?<![\p{L}])(?:(?:reply|say|type|write|answer)(?: with)? ["'“*`]*(?:ok|okay|yes|go|confirm)|say the word|(?:your|the) (?:ok|okay|go-ahead|approval|confirmation)|(?:shall|should) i|(?:want|would you like) me to|soll ich|(?:da li|želiš li|hoćeš li|hoćete li) da|(?:reci|napiši|javi) (?:da|ok)|sag(?: einfach| mir)? (?:ja|ok|bescheid))(?![\p{L}])/iu
+
+/** A reply after which nothing short goes light: a grave subject, advice to see someone, or a request for a go-ahead. */
+export const graveTalk = (reply: string): boolean => {
+  const end = reply.slice(-4000)
+  return graveSubject(end) || ADVISES.test(end) || ASKS_GO.test(end)
+}
 
 /** Goes ahead of a message asked again with "Think longer", after its quick reply. */
 export const THINK_NOTE = '(The person asked you to think longer about this. Answer it again, afresh and with care, and correct your quick reply above where it was wrong or thin.)\n\n'

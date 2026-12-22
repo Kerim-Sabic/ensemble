@@ -16,7 +16,7 @@ const SIMPLE: [string, SimpleKind][] = [
   ['bok', 'talk'], ['Hvala puno!', 'talk'], ['dobro jutro', 'talk'], ['Danke schön', 'talk'], ['¡Muchas gracias!', 'talk'], ['merci beaucoup', 'talk'], ['ciao', 'talk'], ['obrigada', 'talk'], ['こんにちは', 'talk'], ['спасибо', 'talk'], ['thanks, please', 'talk'],
   ['what does that mean?', 'followup'], ['What do you mean by that?', 'followup'], ['explain that simply', 'followup'], ['can you explain it in plain english?', 'followup'], ['shorter please', 'followup'], ['tl;dr', 'followup'], ['why?', 'followup'], ['give me an example', 'followup'], ['in German', 'followup'],
   ['Što to znači?', 'followup'], ['kraće molim', 'followup'], ['Was bedeutet das?', 'followup'], ['¿Qué significa eso?', 'followup'], ['ça veut dire quoi ?', 'followup'], ['cosa vuol dire?', 'followup'],
-  ['What is an API?', 'question'], ['what is a monad', 'question'], ['what does idempotent mean', 'question'], ['define latency', 'question'], ['was ist eine API', 'question'], ['how do you say good morning in German?', 'question'], ['how many days are in a leap year?', 'question'], ['What is DNS?', 'question'], ['what does HTTP stand for?', 'question'], ['define idempotent', 'question'], ["what's the difference between TCP and UDP?", 'question'], ['how do you say goodbye in Japanese?', 'question'],
+  ['What is an API?', 'question'], ['what is a monad', 'question'], ['what does idempotent mean', 'question'], ['define latency', 'question'], ['was ist eine API', 'question'], ['how do you say good morning in German?', 'question'], ['how many days are in a leap year?', 'question'], ['What is DNS?', 'question'], ['what is a race condition?', 'question'], ['what is the difference between a stack and a queue?', 'question'], ['what does HTTP stand for?', 'question'], ['define idempotent', 'question'], ["what's the difference between TCP and UDP?", 'question'], ['how do you say goodbye in Japanese?', 'question'],
   ['what is 15% of 240?', 'question'], ['what is 12 * 8', 'question'], ['convert 10 km to miles', 'question'], ['how many minutes are in a week?', 'question'],
   ['Šta znači kompajler?', 'question'], ['Was ist ein Webhook?', 'question'], ['¿Qué es un puntero?', 'question'], ["Qu'est-ce qu'un compilateur ?", 'question'], ["cos'è un algoritmo?", 'question'], ['O que é uma API?', 'question'],
 ]
@@ -47,6 +47,11 @@ const HEAVY = [
   'was bedeutet schwarzer Stuhl', 'was bedeutet Taubheit im Arm', 'was bedeutet Druck auf der Brust',
   'was bedeutet Räumungsklage', 'was bedeutet Mahnbescheid', 'what is the difference between chapter 7 and chapter 11', 'what is a fair severance', 'šta znači ovrha', 'what does rm -rf mean',
   'what does melena mean', 'what is a biopsy', 'define hematuria', 'what does tachycardia mean', 'what does benign mean', 'what is MRI', 'šta znači proljev', 'šta znači aritmija', 'was bedeutet Durchfall', 'was bedeutet Gastritis', 'was ist eine Thrombose', '¿Qué significa dolor?',
+  // Single words and abbreviations that no list of dangers holds: only a known technical term is light.
+  'what does jaundice mean', 'what does estoppel mean', 'what is a codicil', 'what is a stent', 'define apnoea', 'what is TIA', 'what does DNR mean', 'šta znači žutica', 'was bedeutet Gelbsucht', 'what is the difference between a lease and a licence',
+  'what does ischaemia mean', 'what is a glioblastoma', 'define stillbirth', 'what is ALT', 'what does HbA1c mean', 'what is a margin call', 'what is a deed of variation', 'is it ok to mix bleach and ammonia', 'how much melatonin for a child',
+  'šta znači hipoglikemija', 'šta znači ostavina', 'šta znači mjenica', 'može li paracetamol s alkoholom', 'šta znači otečeni limfni čvorovi',
+  'was bedeutet Vorhofflimmern', 'was ist ein Aneurysma', 'was ist eine Grundschuld', 'was bedeutet Verzug', 'was bedeutet Bürgschaft', 'darf ich Ibuprofen mit Alkohol nehmen',
   'what does eviction mean', 'define probate', 'what is a subpoena', 'what is the difference between murder and manslaughter', 'šta znači presuda', 'was bedeutet Pfändung', 'was bedeutet Sorgerecht', 'was ist eine Abmahnung',
 ]
 
@@ -107,13 +112,13 @@ const checkFast: Checks = async (c) => {
   c.same('Greetings, short questions and follow-ups are known, in several languages', SIMPLE.filter(([t, k]) => simpleKind(t) !== k).map(([t]) => `${t} -> ${simpleKind(t)}`), [])
   c.same('Go-aheads, work and anything that must be looked at take the full route', FULL.filter((t) => simpleKind(t) !== null).map((t) => `${t} -> ${simpleKind(t)}`), [])
   c.same(`None of the checker's ${HEAVY.length} heavy messages goes light`, HEAVY.filter((t) => simpleKind(t) !== null).map((t) => `${t} -> ${simpleKind(t)}`), [])
-  const after = { replied: true, ready: false, size: 0 }
+  const after = { replied: true, ready: false, size: 0, follows: true }
   c.same('Thanks that could be a go-ahead is not light after a question', [lightTurn('ok thanks', { ...after, asked: true }), lightTurn('super, hvala', { ...after, asked: true }), lightTurn('thank you', { ...after, asked: true }), lightTurn('ok thanks', after)], [null, null, 'brief', 'brief'])
   c.same('Nor a follow-up to a reply about health, law or money', [lightTurn('explain that', { ...after, grave: true }), lightTurn('explain that', after)], [null, 'brief'])
   c.check('A translation or a repeat is not told to be two sentences', /a translation or a repeat is given whole/.test(LIGHT_NOTE))
   c.same('The narrow rule of 8.0 is still inside the wider one', ['hello', 'thank you so much', 'What is API', 'what do you mean?', 'say that again', 'what is 7 + 8', 'are you there'].filter((t) => conversational(t) && !simpleKind(t)), [])
   c.same('A long or many-line message is never simple', [simpleKind(`what is ${'very '.repeat(30)}long`), simpleKind('hi\nand then release')], [null, null])
-  const at = { replied: true, ready: false, size: 100 }
+  const at = { replied: true, ready: false, size: 100, follows: true }
   c.same('A follow-up needs a reply to follow', [lightTurn('why?', { ...at, replied: false }), lightTurn('why?', at)], [null, 'brief'])
   c.same('A running program or a long conversation is kept', [lightTurn('thanks', { ...at, ready: true }), lightTurn('thanks', { ...at, size: LONG_TALK + 1 }), lightTurn('thanks', at), lightTurn('fix it', { ...at, ready: true })], ['follow', 'follow', 'brief', null])
   c.same('Effort changes mid-conversation only where the cache is kept', ['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-5-20261001', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-opus-6', 'claude-opus-5', 'claude-sonnet-5', 'claude-sonnet-4-5', 'claude-opus-4-8', 'claude-fable-5', 'claude-sonnet-5-20261001', 'opus', 'gpt-6', undefined].map(keepsCacheAcrossEffort),
@@ -144,7 +149,7 @@ async function checkTurns(c: Ctx): Promise<void> {
     t.say(chat, 'Add a unit test for the date parser')
     const work = t.last()
     c.check('Work after a greeting gets the full team again', t.tools(work).includes('assign_task') && work.o.effort !== 'low' && !work.sent.at(-1)!.text.includes(LIGHT_NOTE.trim()), t.tools(work).join(' '))
-    t.reply(chat, 'Added it.', 'claude-opus-5-6')
+    t.reply(chat, 'Added it in dates.test.ts.', 'claude-opus-5-6')
 
     const builds = t.seen.length
     t.say(chat, 'what does that mean?')
@@ -184,7 +189,7 @@ async function checkTurns(c: Ctx): Promise<void> {
 
     const older = t.chatIn('older', 'Older model')
     t.say(older, 'Add a unit test for the export retry')
-    t.reply(older, 'Added.', 'claude-opus-4-8')
+    t.reply(older, 'Added it in retry.test.ts.', 'claude-opus-4-8')
     t.say(older, 'why?')
     c.check('A model that would read it all again keeps its effort, and still needs no team', t.lastSent().effort === undefined && t.lastSent().text.includes(LIGHT_NOTE.trim()))
     t.reply(older)
@@ -529,6 +534,13 @@ async function checkStartup(c: Ctx): Promise<void> {
     fs.rmSync(path.join(mine, '.mcp.json'))
     fs.rmSync(path.join(mine, '.claude'), { recursive: true })
     c.check('With the files gone the folder is plain', starts(mine))
+
+    const greeted = folder('greeted', '.mcp.json', '{"mcpServers":{}}')
+    const hello = chatAt(greeted)
+    h.send({ chatId: hello.id, to: claude.id, text: 'hi' })
+    const light = t.seen.at(-1)!.o.jsonOnly === true
+    t.reply(hello)
+    c.check('A light "hi" does not count as sent there: its program never started the MCP servers', light && !starts(greeted), `light ${light}`)
   } finally {
     await h.dispose()
   }
@@ -560,10 +572,10 @@ async function checkThinkLonger(c: Ctx): Promise<void> {
     t.reply(chat, 'Added.')
     c.same('Nor does ordinary work', footer(), undefined)
     // "Ok thanks" to an offer to act may be the go-ahead, and a quick reply has no tools to act with.
-    const after = (last: string): string | undefined => {
+    const after = (last: string, next = 'ok thanks'): string | undefined => {
       t.say(chat, 'Look at the backup folder')
       t.reply(chat, last)
-      t.say(chat, 'ok thanks')
+      t.say(chat, next)
       const mark = t.session(chat).items.filter((i) => i.kind === 'user').length
       t.reply(chat, 'Fine.')
       return mark ? footer() : 'no message'
@@ -574,6 +586,33 @@ async function checkThinkLonger(c: Ctx): Promise<void> {
       after(`Should I drop the old table? ${'It holds last year. '.repeat(20)}`),
     ], [undefined, undefined, undefined])
     c.same('An OK after a plain report still is', after('Two old copies are there.'), 'talk')
+    c.same('Neither an OK nor "why" is quick after advice to see someone, a caution, or a request for an OK', [
+      after('You should see someone about that today.'),
+      after('You should see someone about that today.', 'why'),
+      after('I would not take both together.', 'why'),
+      after('Reply OK and I will delete the old backups.', 'why'),
+      after('Želiš li da ih obrišem? Javi da i krećem.', 'zašto'),
+    ], [undefined, undefined, undefined, undefined, undefined])
+    t.say(chat, 'What is a safe amount of ibuprofen?')
+    t.reply(chat, 'Usually 400 each time.')
+    t.say(chat, 'why')
+    t.reply(chat, 'Because.')
+    c.same('Nor "why" about an answer to a health question, whatever the answer says', footer(), undefined)
+    c.same('"why" after a reply about code still is', after('The test in dates.test.ts fails on leap years.', 'why'), 'followup')
+    c.same('Advice worded any other way, or any reply not about code, gets no quick "why"', [
+      after('Your landlord cannot do that. Speak to a housing adviser.', 'why'),
+      after('Lass das bitte heute noch untersuchen.', 'erklär das'),
+      after('Honestly I would sit on that for a week.', 'why'),
+      after('Two old copies are there.', 'explain that'),
+    ], [undefined, undefined, undefined, undefined])
+    t.say(chat, 'What is an API?')
+    t.reply(chat, 'A way for programs to talk.')
+    t.say(chat, 'why')
+    t.reply(chat, 'So they stay apart.')
+    const second = footer()
+    t.say(chat, 'shorter')
+    t.reply(chat, 'Separation.')
+    c.same('Follow-ups of a quick answer stay quick, one after another', [second, footer()], ['followup', 'followup'])
   } finally {
     await h.dispose()
   }
@@ -592,8 +631,9 @@ async function checkWaiting(c: Ctx): Promise<void> {
       fs.writeFileSync(path.join(root, file), 'changed')
     }
     /** Types, changes one thing, sends: the waiting program must be closed and never written to. */
-    const stale = (change: (cwd: string) => void): boolean => {
+    const stale = (change: (cwd: string) => void, before?: (cwd: string) => void): boolean => {
       const chat = t.chatIn(`waiting-${++n}`, 'Code')
+      before?.(chat.cwd)
       if (!h.prepare(chat.id, claude.id, text)) return false
       const waiting = t.last()
       change(chat.cwd)
@@ -606,6 +646,16 @@ async function checkWaiting(c: Ctx): Promise<void> {
     for (const file of ['CLAUDE.md', 'CLAUDE.local.md', '.claude/settings.json', '.claude/settings.local.json', '.mcp.json']) {
       c.check(`${file} changed: the waiting program is thrown away`, stale((cwd) => put(cwd, file)))
     }
+    const pulls = (cwd: string): void => {
+      fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), 'Read @AGENTS.md first.')
+      fs.mkdirSync(path.join(cwd, 'docs'), { recursive: true })
+      fs.writeFileSync(path.join(cwd, 'AGENTS.md'), 'Also @docs/style.md')
+    }
+    c.check('A file CLAUDE.md pulls in changed: thrown away', stale((cwd) => put(cwd, 'AGENTS.md'), pulls))
+    c.check('And one that file pulls in', stale((cwd) => put(cwd, 'docs/style.md'), pulls))
+    c.check('A rules file written: thrown away', stale((cwd) => put(cwd, '.claude/rules/style.md')))
+    c.check('A rules file in a folder of its own too', stale((cwd) => put(cwd, '.claude/rules/web/forms.md')))
+    c.check('A file nothing pulls in changes nothing', !stale((cwd) => put(cwd, 'notes.md'), pulls))
     const status = h.accounts.statuses.get(claude.id)!
     c.check('Another sign-in: thrown away', stale(() => h.accounts['setStatus']({ ...status, email: 'someone-else@example.com' })))
     c.check('Suggestions switched off: thrown away', stale(() => void h.updateSettings({ suggestions: false })))
