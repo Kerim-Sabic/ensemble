@@ -4,6 +4,7 @@ import { clipSizes } from './clip-sizes'
 import { ReviewEstimator } from './review-estimator'
 import { Readable } from 'node:stream'
 import fs from 'node:fs'
+import originalFs from 'original-fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -35,12 +36,14 @@ import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
-import { roomShort, startUpdateChecks } from './updates'
+import { roomShort, startUpdateChecks, type UpdateRoom } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
 import { operatorComputer, operatorEngine, operatorRunning, stopOperator } from './operator/runtime'
 import { operatorHandlers } from './operator/ipc'
 import { packagedSelfTest, selfTestTarget } from './selftest'
+import { pageShows, startCheck, startCheckTarget } from './start-check'
+import { HeldBack, makeReady, opened, tidy } from './update-ready'
 
 // `__dirname` is supplied by the bundler for the ESM build.
 
@@ -61,6 +64,11 @@ const MICA = process.platform === 'win32' && build >= 22621 && process.env.ENSEM
 
 // A test or demo run is its own world, kept apart from the installed app in every way that matters.
 const TESTING = !!process.env.ENSEMBLE_DATA || DEMO
+/** Tried by its predecessor before it is installed (start-check.ts). Never with the person's own data. */
+const START_CHECK = startCheckTarget(process.argv)
+if (START_CHECK && !(DEMO && process.env.ENSEMBLE_DATA && process.env.ENSEMBLE_HIDDEN === '1')) process.exit(2)
+/** The folder of the installed app on Windows, whose updates are made ready beside it (update-ready.ts). */
+const INSTALLED = process.platform === 'win32' && app.isPackaged && !TESTING ? path.dirname(process.execPath) : null
 
 app.setName('Ensemble')
 // Windows re-points Start Menu and taskbar shortcuts at whichever program last ran under an
@@ -164,7 +172,7 @@ function reveal(): void {
 
 /** Tray icon, summon shortcut and start-up entry follow the settings. */
 function applyDesktop(s: Settings): void {
-  if (process.env.ENSEMBLE_SCRIPT) return
+  if (process.env.ENSEMBLE_SCRIPT || START_CHECK) return
   if (s.keepRunning && !tray) {
     try {
       tray = new Tray(process.platform === 'win32' ? ICON : nativeImage.createFromPath(ICON).resize({ width: 16, height: 16, quality: 'best' }))
@@ -427,6 +435,16 @@ function createWindow(): void {
     initialWindow.show()
   }
   initialWindow.once('ready-to-show', present)
+  // A new version has opened: its installer, which watches for this, may finish. The version before it is kept a minute
+  // longer, and then goes.
+  if (INSTALLED && !settled) {
+    settled = true
+    void pageShows(initialWindow, 120_000).then(async ({ shows }) => {
+      if (!shows) return
+      await opened(INSTALLED)
+      setTimeout(() => void tidy(INSTALLED, app.getVersion(), 'old', originalFs).catch((error) => note('update', error)), 60_000).unref()
+    }).catch((error) => note('update', error))
+  }
   // If Chromium misses the first paint during a restart, still show the loaded window.
   if (afterUpdate) initialWindow.webContents.once('did-finish-load', present)
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -956,6 +974,8 @@ function mimeOfMedia(p: string): string {
  */
 let updates: ReturnType<typeof startUpdateChecks> | undefined
 let updateStatus: UpdateStatus | undefined
+/** Whether this start has told the installer that it opened. */
+let settled = false
 
 function startUpdates(): void {
   const policy = updatePolicy(process.platform, UPDATE_PUBLIC_KEY, MAC_SELF_UPDATE)
@@ -967,6 +987,24 @@ function startUpdates(): void {
     return
   }
   note('update', policy.log)
+  const held = INSTALLED ? new HeldBack(path.join(dataDir, 'update-held.json'), app.getVersion(), process.argv) : undefined
+  if (held?.get()?.why === 'undone' && process.argv.some((a) => a.startsWith('--update-undone='))) {
+    note('update', `${held.get()!.version} did not open and was taken back`)
+    updateStatus = { state: 'failed', reason: 'undone', version: held.get()!.version }
+    send({ type: 'update', ...updateStatus })
+  }
+  // What an earlier update left beside the app, before the next one is put there.
+  const tidied = INSTALLED ? tidy(INSTALLED, app.getVersion(), 'next', originalFs).catch((error) => note('update', error)) : undefined
+  // Windows: the installer unpacks in %TEMP% and beside Ensemble.exe; both drives need room (updates.ts).
+  const room = async (file: string | undefined): Promise<UpdateRoom | null> => {
+    // An installer that cannot be found is judged at about 7.0.0's size (380 MB), not as nothing.
+    const size = (file ? await fs.promises.stat(file).then(s => s.size, () => 0) : 0) || 400e6
+    const drives = await Promise.all([path.dirname(process.execPath), os.tmpdir()].map(async place => {
+      const s = await fs.promises.statfs(place)
+      return { drive: path.parse(place).root, free: s.bavail * s.bsize }
+    }))
+    return roomShort(size, drives)
+  }
   updates = startUpdateChecks(electronUpdater.autoUpdater, {
     createToken: () => new electronUpdater.CancellationToken(),
     prepareInstall: async () => {
@@ -975,16 +1013,15 @@ function startUpdates(): void {
       hub.flushBeforeUpdate()
     },
     verify: policy.verify ? info => checkDownloaded(UPDATE_PUBLIC_KEY, info) : undefined,
-    // Windows: the installer unpacks in %TEMP% and copies next to Ensemble.exe; both drives need room (updates.ts).
-    room: process.platform === 'win32' ? async file => {
-      // An installer that cannot be found is judged at about 7.0.0's size (380 MB), not as nothing.
-      const size = (file ? await fs.promises.stat(file).then(s => s.size, () => 0) : 0) || 400e6
-      const drives = await Promise.all([path.dirname(process.execPath), os.tmpdir()].map(async place => {
-        const s = await fs.promises.statfs(place)
-        return { drive: path.parse(place).root, free: s.bavail * s.bsize }
-      }))
-      return roomShort(size, drives)
+    ready: INSTALLED ? async info => {
+      await tidied
+      return makeReady({
+        installer: info.downloadedFile, version: info.version, dir: INSTALLED,
+        room: async () => !(await room(info.downloadedFile)), log: what => note('update', what),
+      })
     } : undefined,
+    held,
+    room: process.platform === 'win32' ? room : undefined,
     log: error => note('update', error),
     current: () => send({ type: 'toast', level: 'info', text: 'Ensemble ' + app.getVersion() + ' is up to date.' }),
     show: status => {
@@ -1144,6 +1181,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     applyTheme(hub.settings.theme)
     registerIpc()
     createWindow()
+    if (START_CHECK) return app.exit(await startCheck(win!, hub.start(), START_CHECK, app.getVersion()))
     applyDesktop(hub.settings)
     hub.connectors.opener = (url) => void shell.openExternal(url)
     startUpdates()

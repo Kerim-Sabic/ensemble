@@ -27,6 +27,7 @@ import { MoveDialog } from './components/chat/MoveMessage'
 import { AwayOffer } from './components/away/AwayOffer'
 import { AwayView } from './components/away/AwayView'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
+import { WhatsNewDialog } from './components/WhatsNew'
 import { HistoryDialog } from './components/chat/HistoryDialog'
 import { DeliverablesDialog } from './components/DeliverablesDialog'
 import { StudioDialog } from './components/studio/StudioDialog'
@@ -168,6 +169,7 @@ export function App() {
       <AccountSheet />
       <SettingsDialog />
       <ShortcutsDialog />
+      <WhatsNewDialog />
       <ImportDialog />
       <CortexSearch />
       <CortexImportPage />

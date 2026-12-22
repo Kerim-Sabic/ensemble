@@ -1,6 +1,7 @@
 import type { UpdateStatus } from '../shared/types'
 import type { CancellationToken } from 'electron-updater'
 import type { Verdict } from './updatesig'
+import type { Held, Readiness } from './update-ready'
 
 type Download = { version: string; downloadedFile: string }
 interface Updater {
@@ -10,7 +11,7 @@ interface Updater {
   downloadUpdate(token: CancellationToken): Promise<unknown>
   quitAndInstall(silent: boolean, reopen: boolean): void
   on(event: 'update-available', fn: (info: { version: string; sha512?: string; files?: { sha512?: string }[] }) => void): void
-  on(event: 'download-progress', fn: (info: { percent: number; transferred?: number }) => void): void
+  on(event: 'download-progress', fn: (info: { percent: number; transferred?: number; total?: number; bytesPerSecond?: number }) => void): void
   on(event: 'update-downloaded', fn: (info: Download) => void): void
   on(event: 'update-not-available', fn: () => void): void
   on(event: 'error', fn: (error: Error) => void): void
@@ -49,6 +50,10 @@ interface Options {
   /** Before a restart to install: a drive without room for it, or null. Given the downloaded installer's path. */
   room?(downloadedFile: string | undefined): Promise<UpdateRoom | null>
   verify?(info: Download): Promise<Verdict>
+  /** Windows: unpacks and tries the verified version beside this one, so that the restart only changes places (update-ready.ts). */
+  ready?(info: Download): Promise<Readiness>
+  /** A version that did not start on this computer: not installed again unless the person asks. */
+  held?: { get(): Held | undefined; set(h: Held | undefined): void }
   schedule?(fn: () => void, ms: number): () => void
 }
 
@@ -70,6 +75,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
   let generation = 0
   let stopped = false
   let readyKey: string | undefined
+  let quick = false
   let rejectedKey: string | undefined
   let transfer: CancellationToken | undefined
   let bytes = 0
@@ -91,6 +97,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
   updater.autoDownload = false
   updater.autoInstallOnAppQuit = false
 
+  const ready = (version: string): UpdateStatus => ({ state: 'ready', version, ...(quick ? { quick } : {}) })
   function show(next: UpdateStatus): void {
     status = next
     options.show(next)
@@ -168,11 +175,19 @@ export function startUpdateChecks(updater: Updater, options: Options) {
     if (key === readyKey) {
       retries = 0
       updater.autoInstallOnAppQuit = true
-      show({ state: 'ready', version: info.version })
+      show(ready(info.version))
       poll(interval)
       return
     }
     readyKey = undefined
+    quick = false
+    const held = options.held?.get()
+    if (held?.version === info.version && !manual) {
+      updater.autoInstallOnAppQuit = false
+      show({ state: 'failed', reason: held.why, version: info.version })
+      poll(interval)
+      return
+    }
     updater.autoInstallOnAppQuit = false
     if (key === rejectedKey && !manual) {
       show({ state: 'failed', reason: 'verification' })
@@ -193,7 +208,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
       rejected(error)
     }
   })
-  updater.on('download-progress', ({ percent, transferred }) => {
+  updater.on('download-progress', ({ percent, transferred, total, bytesPerSecond }) => {
     if (stopped || status?.state !== 'downloading') return
     if (transferred !== undefined && Number.isFinite(transferred)) {
       if (transferred > bytes) watchDownload()
@@ -202,7 +217,14 @@ export function startUpdateChecks(updater: Updater, options: Options) {
     if (!Number.isFinite(percent)) return
     fraction = percent
     const value = Math.max(0, Math.min(100, Math.floor(percent)))
-    if (value !== status.percent) show({ ...status, percent: value })
+    if (value === status.percent) return
+    const next = { ...status, percent: value }
+    if (transferred !== undefined && total && Number.isFinite(total) && total >= transferred) {
+      next.done = transferred
+      next.total = total
+      if (bytesPerSecond && Number.isFinite(bytesPerSecond)) next.left = Math.ceil((total - transferred) / bytesPerSecond)
+    }
+    show(next)
   })
   updater.on('update-downloaded', info => {
     if (stopped || status?.state !== 'downloading' || status.version !== info.version) return
@@ -220,6 +242,22 @@ export function startUpdateChecks(updater: Updater, options: Options) {
           return fail(result.why)
         }
       }
+      quick = false
+      if (options.ready) {
+        show({ state: 'preparing', version: info.version })
+        // Whatever goes wrong with making it ready, the installer can still do all of it at the restart, as before 8.6.
+        const made = await options.ready(info).catch((error): Readiness => { options.log(error); return { ok: true, quick: false } })
+        if (mine !== generation || status?.state !== 'preparing') return
+        if (!made.ok) {
+          options.log(made.why)
+          options.held?.set({ version: info.version, why: 'start' })
+          show({ state: 'failed', reason: 'start', version: info.version })
+          poll(interval)
+          return
+        }
+        quick = made.quick
+        if (options.held?.get()?.version === info.version) options.held.set(undefined)
+      }
       readyKey = downloadKey
       rejectedKey = undefined
       updater.autoInstallOnAppQuit = true
@@ -227,7 +265,7 @@ export function startUpdateChecks(updater: Updater, options: Options) {
       // signature check finishes later, so arm its idempotent handler at that point.
       ;(updater as Updater & { addQuitHandler?(): void }).addQuitHandler?.()
       retries = 0
-      show({ state: 'ready', version: info.version })
+      show(ready(info.version))
       poll(interval)
     }
     void finish().catch(error => { if (mine === generation) fail(error) })
@@ -248,11 +286,12 @@ export function startUpdateChecks(updater: Updater, options: Options) {
       const mine = ++generation
       cancel?.()
       updater.autoInstallOnAppQuit = false
-      show({ state: 'installing', version: status.version })
+      show({ state: 'installing', version: status.version, ...(quick ? { quick } : {}) })
       try {
         // Without room the installer cannot finish, and a half-copied app cannot start: stay open and say how much
         // to free. Space that cannot be read does not block: the installer checks again (build/setup-room.nsh).
-        if (options.room) {
+        // One that is ready beside this version needs no more room.
+        if (options.room && !quick) {
           const short = await options.room(downloaded).catch(() => null)
           if (mine !== generation) return
           if (short) {

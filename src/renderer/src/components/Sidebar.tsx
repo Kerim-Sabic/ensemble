@@ -22,6 +22,7 @@ import { openReleases, useUpdate } from './updateControls'
 import { BrowserInvite } from './BrowserSetup'
 import { CopiesNotice } from './settings/CopiesNotice'
 import { UpdateCard, UpdateMark, markLabel } from './UpdateUI'
+import { UpdatedNotice } from './WhatsNew'
 
 export function Logo({ size = 20 }: { size?: number }) {
   if (size <= 16) {
@@ -516,6 +517,7 @@ function VersionMenu() {
   const env = useStore(s => s.env)
   const { working } = useWorkSummary()
   const { view, run, labelOf } = useUpdate()
+  const setModal = useStore((s) => s.setModal)
   return (
     <Menu trigger={
       <button className="no-drag rounded-lg hover:bg-hover" aria-label={markLabel(view, env?.version)} title={view.mark === 'none' ? 'Version and updates' : view.title + (typeof view.percent === 'number' ? ` · ${view.percent}%` : '')}>
@@ -534,7 +536,8 @@ function VersionMenu() {
         <MenuItem key={a} onSelect={() => run(a)}>{a === 'restart' ? 'Restart to update' : a === 'later' ? 'Install when I quit' : labelOf(a)}</MenuItem>
       ))}
       {view.tone === 'ready' && <MenuItem onSelect={() => run('check')}>Check for updates</MenuItem>}
-      <MenuItem onSelect={openReleases}>Release notes and downloads</MenuItem>
+      <MenuItem onSelect={() => setModal({ kind: 'whats-new' })}>What’s new in this version</MenuItem>
+      <MenuItem onSelect={openReleases}>All versions and downloads</MenuItem>
     </Menu>
   )
 }
@@ -778,6 +781,7 @@ export function Sidebar() {
           <NowButton />
           <InboxButton />
           <UpdateCard />
+          <UpdatedNotice />
           <CopiesNotice />
           <BrowserInvite />
         </div>

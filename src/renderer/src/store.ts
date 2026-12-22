@@ -74,6 +74,7 @@ export type Modal =
   | { kind: 'diff'; chatId: string; path: string }
   | { kind: 'review'; chatId: string; taskId: string }
   | { kind: 'shortcuts' }
+  | { kind: 'whats-new' }
   /** A message sent to the wrong chat: where it should go instead. */
   | { kind: 'move'; chatId: string; accountId: string; itemId: string }
   | { kind: 'import' }

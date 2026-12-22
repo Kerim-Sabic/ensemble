@@ -539,6 +539,8 @@ export class Hub implements SessionHost {
   readonly operator: OperatorService
 
   private upgraded = false
+  /** The version before this one, on the first start after an update. */
+  private upgradedFrom?: string
 
   constructor(private host: HubHost) {
     this.dataDir = host.dataDir
@@ -922,6 +924,7 @@ export class Hub implements SessionHost {
     const before = this.settings.version
     const updated = before !== this.host.version
     this.upgraded = !!before && updated && !this.host.demo
+    if (this.upgraded) this.upgradedFrom = before
     this.accounts.watchClaude()
     this.checkClaudeUpdate()
     void this.accounts.refresh().then(
@@ -1035,6 +1038,7 @@ export class Hub implements SessionHost {
         home: os.homedir(),
         version: this.host.version,
         upgraded: this.upgraded,
+        upgradedFrom: this.upgradedFrom,
         demo: this.host.demo,
         trial: !!this.host.trial,
         canBrowse: this.hands.canBrowse,
