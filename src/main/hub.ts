@@ -82,7 +82,7 @@ import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from 
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
-import { StartupSeen } from './startup'
+import { readMark, signedInAs, StartupSeen } from './startup'
 import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
@@ -1013,6 +1013,8 @@ export class Hub implements SessionHost {
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
     if (patch.autoUpdateClaude && !before.autoUpdateClaude) this.checkClaudeUpdate(true)
+    // A program waiting for Send was built with the old ones.
+    if (this.settings.claudePath !== before.claudePath || this.settings.suggestions !== before.suggestions) this.coolWaiting()
     if (this.settings.claudePath !== before.claudePath) {
       this.accounts.watchClaude()
       void this.accounts.refreshClaudeModels()
@@ -3321,6 +3323,18 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Everything a new chat's program was built from, to tell at Send whether any of it moved. */
+  /** Everything outside the chat that a program takes in as it starts: one of these changes and a waiting one is not used. */
+  warmStamp(session: AgentSession): string {
+    const { chat, account } = session
+    const status = this.accounts.statuses.get(account.id)
+    const real = account.provider === 'claude' && !this.host.demo
+    let program = this.settings.claudePath || ''
+    // The same path can hold another version after an update.
+    const exe = real ? findClaude(this.settings.claudePath) : null
+    try { if (exe) program = `${exe}:${fs.statSync(exe).mtimeMs}` } catch { /* gone: Send says what is wrong */ }
+    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program, this.savedPreferences(chat)])
+  }
+
   private spareStamp(session: AgentSession): string {
     const { chat, account } = session
     const base = this.accounts.get(this.accounts.baseId(account.id)) || account
@@ -3330,6 +3344,7 @@ ${task.brief}`.slice(0, 3000)
       [account.configDir, account.model, account.effort, account.enabled, this.accounts.isReady(account.id)],
       this.host.demo ? null : this.connectors.forClaude(base, ownConnectors(base)),
       this.brief(chat, account, true),
+      this.warmStamp(session),
     ])).digest('hex')
   }
 

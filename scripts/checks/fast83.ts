@@ -115,6 +115,7 @@ const checkFast: Checks = async (c) => {
   await checkPrepared(c)
   await checkNewChat(c)
   await checkPreferences(c)
+  await checkWaiting(c)
   await checkStartup(c)
   await checkSignOut(c)
   await checkRuntime(c)
@@ -503,6 +504,51 @@ async function checkStartup(c: Ctx): Promise<void> {
     fs.rmSync(path.join(mine, '.mcp.json'))
     fs.rmSync(path.join(mine, '.claude'), { recursive: true })
     c.check('With the files gone the folder is plain', starts(mine))
+  } finally {
+    await h.dispose()
+  }
+}
+
+/** A waiting program is thrown away when anything it took in as it started has changed. */
+async function checkWaiting(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83-waiting')
+  const { h, claude } = t
+  try {
+    h.updateSettings({ leadId: claude.id, suggestions: true })
+    const text = 'Add a unit test for the date parser'
+    let n = 0
+    const put = (root: string, file: string): void => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.writeFileSync(path.join(root, file), 'changed')
+    }
+    /** Types, changes one thing, sends: the waiting program must be closed and never written to. */
+    const stale = (change: (cwd: string) => void): boolean => {
+      const chat = t.chatIn(`waiting-${++n}`, 'Code')
+      if (!h.prepare(chat.id, claude.id, text)) return false
+      const waiting = t.last()
+      change(chat.cwd)
+      t.say(chat, text)
+      const used = !waiting.disposed || waiting.sent.length > 0
+      t.reply(chat)
+      return !used
+    }
+    c.check('Nothing changed: the waiting program is used', !stale(() => {}))
+    for (const file of ['CLAUDE.md', 'CLAUDE.local.md', '.claude/settings.json', '.claude/settings.local.json', '.mcp.json']) {
+      c.check(`${file} changed: the waiting program is thrown away`, stale((cwd) => put(cwd, file)))
+    }
+    const status = h.accounts.statuses.get(claude.id)!
+    c.check('Another sign-in: thrown away', stale(() => h.accounts['setStatus']({ ...status, email: 'someone-else@example.com' })))
+    c.check('Suggestions switched off: thrown away', stale(() => void h.updateSettings({ suggestions: false })))
+    c.check('Another Claude program: thrown away', stale(() => void h.updateSettings({ claudePath: path.join(c.work, 'another-claude') })))
+    h.updateSettings({ claudePath: null })
+    const chat = t.chatIn('waiting-new', 'Code')
+    const cwd = chat.cwd
+    h.prepareNew({ cwd }, claude.id, text)
+    const spare = t.last()
+    put(cwd, 'CLAUDE.md')
+    const made = h.createChat({ cwd }, { adopt: true })
+    h.send({ chatId: made.id, to: claude.id, text })
+    c.check('A new chat too: instructions written while typing are read', spare.disposed && !spare.sent.length && t.seen.filter((s) => s.sent.length).at(-1) !== spare)
   } finally {
     await h.dispose()
   }

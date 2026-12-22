@@ -167,6 +167,8 @@ export interface SessionHost {
   meter?(session: AgentSession, ev: TurnEnd): TurnUsage | undefined
   /** What to add to a turn about what changed since its conversation was last told, or nothing. */
   turnContext?(session: AgentSession): string | undefined
+  /** What a program started ahead of time was built from outside the chat: the files it read as it started, the sign-in, settings. */
+  warmStamp?(session: AgentSession): string
   /**
    * A string when this turn should start a fresh conversation (the old one is let go): the handover
    * to put ahead of the turn's own words, possibly empty. Null or undefined: carry on as before.
@@ -781,7 +783,7 @@ export class AgentSession implements RuntimeHost {
   /** What a program started ahead of time was built from. A change to any of it and it is not used. */
   private warmKey(): string {
     const { chat, account } = this
-    return JSON.stringify([chat.cwd, chat.permission, chat.leadId, chat.ultra, chat.worktrees, account.model, account.effort, account.configDir, chat.sessions[account.id]?.providerSessionId])
+    return JSON.stringify([chat.cwd, chat.permission, chat.leadId, chat.ultra, chat.worktrees, account.model, account.effort, account.configDir, chat.sessions[account.id]?.providerSessionId, this.host.warmStamp?.(this)])
   }
 
   /** A program with the full briefing is here to carry the next message: left by a turn, or started while typing. */

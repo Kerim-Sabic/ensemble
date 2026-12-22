@@ -68,6 +68,16 @@ export function readMark(cwd: string, configDir: string | null | undefined, home
   ])
 }
 
+/** Who Claude Code is signed in as in this sign-in folder, by its own file: a sign-in made in a terminal shows there first. */
+export function signedInAs(configDir: string | null | undefined, home = os.homedir()): string {
+  try {
+    const account = (JSON.parse(fs.readFileSync(path.join(configDir || home, '.claude.json'), 'utf8')) as { oauthAccount?: { accountUuid?: string; organizationUuid?: string } }).oauthAccount
+    return account ? `${account.accountUuid}:${account.organizationUuid}` : ''
+  } catch {
+    return ''
+  }
+}
+
 /** The start-up files the person has already sent a message with, by account and folder. */
 export class StartupSeen {
   private readonly seen: Record<string, string>
