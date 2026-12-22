@@ -3332,7 +3332,7 @@ ${task.brief}`.slice(0, 3000)
     // The same path can hold another version after an update.
     const exe = real ? findClaude(this.settings.claudePath) : null
     try { if (exe) program = `${exe}:${fs.statSync(exe).mtimeMs}` } catch { /* gone: Send says what is wrong */ }
-    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program, this.savedPreferences(chat)])
+    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program])
   }
 
   private spareStamp(session: AgentSession): string {

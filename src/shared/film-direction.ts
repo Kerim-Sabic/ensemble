@@ -295,6 +295,9 @@ const OF_A_FAULT = new RegExp(String.raw`\b(?:record|capture|screen[- ]?record|m
 /** The same for something shown working or failing: "record a video showing it works". */
 const AS_PROOF = new RegExp(String.raw`\b(?:record|capture|screen[- ]?record)\s+${RECORDING}(?:(?:that\s+)?show(?:ing|s)?|of)\s+[^.!?;\n]{0,60}?\b(?:works?|working|fails?|failing|fixed|broken|crash(?:es|ing)|freez(?:es|ing))\b`, 'gi')
 
+/** Narrower than UI_PLACE: "on screen" or "to the background" can as well be said of a film. */
+const IN_SOFTWARE = /^\s*(?:to|on|in|into)\s+(?:the|our|my|this)\s+(?:[\w-]+\s+){0,2}?(?:apps?|web ?apps?|sites?|websites?|dashboard|homepage|landing page|settings|repo|codebase)\b(?!\s+(?:video|clip|reel|trailer|demo|film|ad)\b)/i
+
 /** Whether what is asked opens by building software, whatever that software does with video. */
 function buildsSoftware(bare: string): boolean {
   if (NEED_BUILT.test(bare)) return true
@@ -320,7 +323,7 @@ function softwareWork(bare: string): boolean {
     if (BUILDING.test(m[2]) && ENDS_BUILT.test(o)) return true
     if (HAS_FILM.test(o) && !ENDS_SOFT.test(o)) continue
     // "Add dark mode to the app" changes software, whatever is added.
-    if ((kind === 'add' || kind === 'fix') && UI_PLACE.test(after)) return true
+    if ((kind === 'add' || kind === 'fix') && IN_SOFTWARE.test(after)) return true
     const role = kind === 'soft' ? 'software' : objectRole(kind, m[2], o, after, false)
     if (role === 'software' && (ENDS_SOFT.test(o) || HAS_SOFT.test(o))) return true
     if (kind === 'fix' && role !== 'film' && (FAILS.test(text) || /\b(?:bugs?|crash(?:es)?|errors?|broken)\b/i.test(text))) return true

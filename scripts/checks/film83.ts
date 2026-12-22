@@ -64,6 +64,11 @@ export const PLAIN_FILM: Row[] = [
   ['Make a video that shows how our app works', false],
   ['make a short film about a developer fixing a bug at 3am', false],
   ['I want a short movie about our clinic, around two minutes', false],
+  ['add captions to this video', true],
+  ['add big text on screen in this reel', true],
+  ['add our logo to the background of this clip', true],
+  ['add a title card to the end of this video', true],
+  ['add music to the reel for our app', true],
 ]
 
 export default async function checkFilm83(c: Checks): Promise<void> {
@@ -78,6 +83,8 @@ export default async function checkFilm83(c: Checks): Promise<void> {
   c.check('and their check is still the tests', !tests, tests)
   const said = BESIDE.every(([t, v]) => /software work too/.test(filmDirection(t, v)))
   c.check('the film help says it is for the film part only', said)
-  const films = wrong(PLAIN_FILM, (t, v) => !!filmTask(t, v) && brief(filmDirection(t, v)) && !/software work too/.test(filmDirection(t, v)))
+  const alone = wrong(PLAIN_FILM, (t, v) => !/software work too/.test(filmDirection(t, v)))
+  c.check('a plain film request is not told it holds software work', !alone, alone)
+  const films = wrong(PLAIN_FILM, (t, v) => !!filmTask(t, v) && brief(filmDirection(t, v)))
   c.check(`${PLAIN_FILM.length} plain film requests stay films`, !films, films)
 }

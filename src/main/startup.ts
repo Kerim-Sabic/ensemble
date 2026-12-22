@@ -70,13 +70,21 @@ export function readMark(cwd: string, configDir: string | null | undefined, home
 
 /** Who Claude Code is signed in as in this sign-in folder, by its own file: a sign-in made in a terminal shows there first. */
 export function signedInAs(configDir: string | null | undefined, home = os.homedir()): string {
+  const file = path.join(configDir || home, '.claude.json')
   try {
-    const account = (JSON.parse(fs.readFileSync(path.join(configDir || home, '.claude.json'), 'utf8')) as { oauthAccount?: { accountUuid?: string; organizationUuid?: string } }).oauthAccount
-    return account ? `${account.accountUuid}:${account.organizationUuid}` : ''
+    // It can run to megabytes: read again only when it has changed.
+    const { mtimeMs, size } = fs.statSync(file)
+    const last = signIns.get(file)
+    if (last && last.mtimeMs === mtimeMs && last.size === size) return last.who
+    const account = (JSON.parse(fs.readFileSync(file, 'utf8')) as { oauthAccount?: { accountUuid?: string; organizationUuid?: string } }).oauthAccount
+    const who = account ? `${account.accountUuid}:${account.organizationUuid}` : ''
+    signIns.set(file, { mtimeMs, size, who })
+    return who
   } catch {
     return ''
   }
 }
+const signIns = new Map<string, { mtimeMs: number; size: number; who: string }>()
 
 /** The start-up files the person has already sent a message with, by account and folder. */
 export class StartupSeen {
