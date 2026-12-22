@@ -63,6 +63,9 @@ export const MOVE_SHOWN_MS = 60_000
 /** And how long it can still be found there, once nothing is running for it any more. */
 export const MOVE_KEPT_MS = 30 * 60_000
 
+/** Moving a message is not offered yet: a crash while the last chat is being deleted can still push out another project's draft. The rest of it stays and is checked. */
+export const MOVE_OFFERED: boolean = false
+
 /** Whether a message can be moved: the person's own latest one here, while it waits, while it is worked on, or shortly after. */
 export function canMove(item: Item, list: Item[], busy: boolean, now: number): item is UserItem {
   if (item.kind !== 'user' || item.withdrawn || item.moved || item.inputOnly || item.control || item.work) return false

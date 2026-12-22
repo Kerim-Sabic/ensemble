@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { ArrowRight, CornerUpRight, FileText, Search, SquarePen, X } from 'lucide-react'
 import type { Item } from '@shared/types'
-import { canMove, goneNote, goneOf, movePlaces, moveScope, moveWill, rootOf, stopsAny, MOVE_SHOWN_MS, type MoveScope } from '@shared/move'
+import { canMove, goneNote, goneOf, movePlaces, moveScope, moveWill, rootOf, stopsAny, MOVE_OFFERED, MOVE_SHOWN_MS, type MoveScope } from '@shared/move'
 import { agentKey, isBusy, useStore } from '@/store'
 import { api, cn, errorText, folderLabel, relative } from '@/lib/util'
 import { Button, IconButton, Modal } from '../ui'
@@ -25,7 +25,7 @@ const scopeOf = (s: ReturnType<typeof useStore.getState>, item: UserItem, chatId
 /** Whether this message can still be moved, kept current while its work goes on. */
 export function useCanMove(item: UserItem, chatId?: string, accountId?: string): boolean {
   return useStore((s) => {
-    if (!chatId || !accountId || s.chats.length === 0) return false
+    if (!MOVE_OFFERED || !chatId || !accountId || s.chats.length === 0) return false
     const k = agentKey(chatId, accountId)
     const on = scopeOf(s, item, chatId, accountId)
     return canMove(item, s.items[k] || NONE, stopsAny(on) || on.shared, Date.now())

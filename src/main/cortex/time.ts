@@ -189,7 +189,7 @@ export class TimeBook {
       events.push(mine ? [at, mark, p, x ?? '', 'you'] : x === undefined ? [at, mark, p] : [at, mark, p, x])
     }
     /** A file's own time when it lies between the two looks, else the moment it was noticed. */
-    const when = (...times: number[]): number => Math.round(times.find((t) => t > had.at - 2000 && t <= now) ?? now)
+    const when = (...times: number[]): number => Math.floor(times.find((t) => t > had.at - 2000 && t <= now) ?? now)
     const fresh = live.filter((n) => !had.notes[n.rel])
     const byHash = new Map<string, string[]>()
     for (const p of gone) byHash.set(had.notes[p][1], [...(byHash.get(had.notes[p][1]) || []), p])

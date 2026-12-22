@@ -136,6 +136,25 @@ export default async function checks(c: Ctx): Promise<void> {
   fs.rmSync(path.join(chatsDir, 'mine'), { recursive: true })
   check('time: a chat deleted since is dropped from it', !('mine' in (await new ChatSaves(root, state).read(chatsDir)).chats))
 
+  // A file's times have parts of a millisecond: rounded up, a note would seem to have been there before it came, and lose its exact beginning.
+  const many = path.join(base, 'Forty')
+  let later = Date.now()
+  put('Start.md', 'The first', undefined, many)
+  const lots = new Library(many, { stateDir: path.join(base, 'state-many'), now: () => later })
+  const lotsBook = new TimeBook(lots, path.join(base, 'state-many'), () => later)
+  later = Date.now() + 5
+  lots.refresh(true)
+  lotsBook.look()
+  for (let i = 0; i < 40; i++) {
+    put(`N${i}.md`, `Note number ${i}`, undefined, many)
+    await c.pause(1)
+  }
+  later = Date.now() + 5
+  lots.refresh(true)
+  const kept = lotsBook.look()!
+  const met = kept.events.filter((e) => e[1] === 'a')
+  same('time: a new note is never seen later than its file was there, so its beginning is exact', [met.length, met.filter((e) => e[0] > kept.notes[e[2]][3]!).map((e) => e[2])], [40, []])
+
   // ───────────── the record from now on: made, changed, linked, renamed, deleted ─────────────
   const live = path.join(base, 'Northwind')
   let clock = Date.now() - 1000

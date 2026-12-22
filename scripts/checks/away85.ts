@@ -13,7 +13,7 @@ import {
   type AwayInput, type AwayStory, type Look, type Presence,
 } from '../../src/shared/away'
 import { Away, waitsForPerson, type AwayHost } from '../../src/main/away'
-import { canMove, goneNote, movePlaces, moveScope, moveWill, movedNote, plainFiles, type MoveWork } from '../../src/shared/move'
+import { canMove, goneNote, MOVE_OFFERED, movePlaces, moveScope, moveWill, movedNote, plainFiles, type MoveWork } from '../../src/shared/move'
 import { workState } from '../../src/shared/work'
 import { ASIDE_KEPT, createDrafts, DRAFTS_KEPT, failedTarget, isNewSlot, newSlot, pathKey, placeMoved, settleMoved, type Draft } from '../../src/renderer/src/components/chat/drafts'
 import { NO_EXTRAS } from '../../src/renderer/src/components/chat/composer/extras'
@@ -299,6 +299,9 @@ const said = (id: string, ts: number, text: string): Item => ({ id, kind: 'assis
 /** Moving a message: when it is offered, what it stops, and what is said about it. */
 function moving(c: Ctx): void {
   const u = asked('u1', T0)
+  // Both ways in ask useCanMove, and nothing else opens the dialog: hidden is hidden.
+  const src = (f: string): string => fs.readFileSync(path.resolve('src/renderer/src/components/chat', f), 'utf8')
+  c.check('away85 move: it is not offered in this version, on a sent message or on a waiting one', !MOVE_OFFERED && /if \(!MOVE_OFFERED \|\|/.test(src('MoveMessage.tsx')) && /const movable = useCanMove\(/.test(src('Cards.tsx')) && src('Cards.tsx').split("kind: 'move'").length === 2 && /\{movable && \(\s*<>[\s\S]{0,300}kind: 'move'/.test(src('Cards.tsx')))
   const can = (item: Item, list: Item[] = [item], busy = false, now = T0 + MIN): boolean => canMove(item, list, busy, now)
   c.same('away85 move: offered on the person’s latest message, on one that waits, and for half an hour after', [
     can(u), can(u, [u], false, T0 + 31 * MIN), can(u, [u], true, T0 + 90 * MIN), can(u, [u, asked('u2', T0 + 1)]), can(u, [u, asked('u2', T0 + 1, { queued: true })]), can(asked('q', T0, { queued: true }), [asked('q', T0, { queued: true })], false, T0 + 5 * H),
