@@ -716,11 +716,29 @@ async function undoReturn(j: Journal, over = false): Promise<void> {
   if (j.made) await git(j.repo, ['update-ref', '-d', `refs/heads/${j.branch}`, j.sha])
 }
 
+const branches = async (repo: string): Promise<string[]> => (await ask(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads/'])).split('\n').map((l) => l.trim().slice(11)).filter(Boolean)
+
+/** Git keeps branches as files in folders: a name that is one of them can be no folder for others, whatever its case on some disks. */
+function inTheWay(has: string, wanted: string): boolean {
+  const [a, b] = [has.toLowerCase(), wanted.toLowerCase()]
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+
+/** A name for a branch that git will have: its own, one like it beside it, or one outside the folder it was in when that is taken. */
+function freeName(own: string, taken: string[], refused: string[]): string {
+  const outside = refused.length > 1 || taken.some((x) => own.toLowerCase().startsWith(`${x.toLowerCase()}/`))
+  const like = outside ? `restored-${own.replace(/\//g, '-')}` : `${own}-restored`
+  let name = own
+  for (let n = 1; refused.includes(name) || taken.some((x) => inTheWay(x, name)); n++) name = `${like}${n > 1 ? `-${n}` : ''}`
+  return name
+}
+
 /**
  * Makes the folder again with exactly the commit it had, and with the files that were set aside where they were. `anew`:
- * on a new branch, when its own has moved on or is in use. The place of another folder is never taken.
+ * on a new branch, when its own has moved on, is in use or cannot be made again. The place of another folder is never
+ * taken. `refused`: names git would not have.
  */
-export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<MoveHooks, 'journal' | 'between'>> = {}): Promise<Back> {
+export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<MoveHooks, 'journal' | 'between'>> = {}, refused: string[] = []): Promise<Back> {
   if (!(await there(r.repo))) {
     const at = r.held && !r.held.goneAt && (await there(r.held.dir)) ? r.held.dir : undefined
     return { ok: false, at, error: `The project folder ${r.repo} is not there. If it has another name or place now, put it back for a moment and try again.${at ? ` The files that were set aside are at ${at}, and stay there until then.` : ''}` }
@@ -745,7 +763,7 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   let branch = r.branch
   try {
     tip = await tipOf(r.repo, r.branch)
-    if (anew) for (let n = 1; (await tipOf(r.repo, branch)) !== null; n++) branch = `${r.branch}-restored${n > 1 ? `-${n}` : ''}`
+    if (anew) branch = freeName(r.branch, await branches(r.repo), refused)
   } catch (e) {
     return { ok: false, error: `Its branch could not be read, so nothing was made: ${(e as Error).message}` }
   }
@@ -765,6 +783,14 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
     // A branch that was not made by this must not be taken away by it.
     j.made = false
     if (/already (?:used|checked out)/.test(why)) return none({ moved: true, error: `The branch ${r.branch} is open in another folder now.` })
+    if (!old && /cannot lock ref|cannot create 'refs|a branch named|unable to create .*refs/i.test(made.err)) {
+      if (anew && refused.length < 4) {
+        await none({ error: why })
+        return bringBack(r, anew, hooks, [...refused, branch])
+      }
+      const other = (await branches(r.repo).catch(() => [])).find((x) => inTheWay(x, branch))
+      return none({ moved: true, error: other ? `The branch ${other} was made since, and git cannot have ${branch} beside it.` : `Git could not make the branch ${branch} again: ${/^fatal: (.+)$/m.exec(made.err)?.[1] || why}` })
+    }
     return none({ error: why || 'Git could not make the folder.' })
   }
   try {

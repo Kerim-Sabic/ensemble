@@ -502,6 +502,92 @@ export default async function (c: Ctx): Promise<void> {
       await w.dispose()
     }
 
+    // ───── git will not have the old name of the branch again ─────
+    const names = async (): Promise<void> => {
+      const p = project(path.join(root, 'names'), 'shop')
+      const more = project(path.join(root, 'names-task'), 'shop')
+      const cases: [string, string, (branch: string) => string[], RegExp][] = [
+        ['a branch below it', p, (b) => [`${b}/more`], /^task\/t\d+-raise-the-price-restored$/],
+        ['a branch below it, and below the next name', p, (b) => [`${b}/more`, `${b}-restored/more`], /^task\/t\d+-raise-the-price-restored-2$/],
+        ['a branch named like the folder it is in', more, () => ['task'], /^restored-task-t\d+-raise-the-price$/],
+        ['that one, and the first name outside it', more, (b) => ['task', `restored-${b.replace(/\//g, '-')}`], /^restored-task-t\d+-raise-the-price-2$/],
+      ]
+      for (const [n, [what, at, make, called]] of cases.entries()) {
+        const a = await copy(at)
+        put(a.at, '.env', 'KEY=only here')
+        put(a.at, 'src/new.js', 'a new module\n')
+        sh(a.at, 'add', 'src/new.js')
+        const was = picture(a.at, listed(a.at), [])
+        const git = state(a.at)
+        const w = app(`names-app-${n}`, at, () => [])
+        await w.discard(a.wt, (await w.loss(a.wt)).stamp)
+        const id = w.view().history[0].id
+        const made = make(a.branch)
+        for (const b of made) sh(at, 'branch', b, 'main')
+        const first = await w.back(id)
+        const b = await w.back(id, true)
+        check(`${what}: Bring back names what is in the way, and offers a new branch`, !first.ok && !!first.moved && first.error.includes(made[0]) && !/refs\/heads|fatal/.test(first.error), JSON.stringify(first))
+        same(`${what}: and on a new branch all of it comes back`, b.ok ? [called.test(b.branch) || b.branch, b.path, differences(was, picture(a.at, listed(a.at), [])), state(a.at), made.map((x) => sh(at, 'rev-parse', x)).every((x) => x === sh(at, 'rev-parse', 'main'))] : b, [true, a.at, [], git, true])
+        for (const x of made) sh(at, 'branch', '-D', x)
+        await w.dispose()
+      }
+
+      // Refused for a reason nobody can see from the names: a lock that a git of long ago left on it.
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      const w = app('names-lock', p, () => [])
+      await w.discard(a.wt, (await w.loss(a.wt)).stamp)
+      const lock = put(p, `.git/refs/heads/${a.branch}.lock`, '')
+      const first = await w.back(w.view().history[0].id)
+      const b = await w.back(w.view().history[0].id, true)
+      check('a name git refuses for another reason: a new branch is offered, gets another name, and the lock is left alone', !first.ok && !!first.moved && b.ok && b.branch === `${a.branch}-restored` && fs.existsSync(path.join(b.path, '.env')) && fs.existsSync(lock), JSON.stringify([first, b]))
+      fs.rmSync(lock)
+      await w.dispose()
+    }
+
+    // ───── whatever stopped it: who tried to bring it back has 30 days from then ─────
+    const tried = async (): Promise<void> => {
+      const p = project(path.join(root, 'tried'), 'shop')
+      const w = app('tried-app', p, () => [], { days: () => null })
+      let wall = Date.now()
+      let up = 5 * DAY
+      w.now = () => wall
+      w.up = () => up
+      const pass = async (n: number): Promise<void> => {
+        for (let i = 0; i < n; i++) {
+          wall += DAY
+          up += DAY
+          await w.tick()
+        }
+      }
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      await w.discard(a.wt, (await w.loss(a.wt)).stamp)
+      const row = w.view().history[0]
+      await pass(29)
+      w.between = (s) => {
+        if (s === 'added') throw new Error('a reason nobody thought of')
+      }
+      const no = await w.back(row.id)
+      w.between = undefined
+      const due = w.view().history[0].due
+      await pass(29)
+      const kept = fs.existsSync(path.join(row.held!.dir, '.env'))
+      await pass(2)
+      check('a Bring back that failed for whatever reason starts the 30 days again, and they do end', !no.ok && !no.moved && due === wall - 31 * DAY + 30 * DAY && kept && !fs.existsSync(row.held!.dir) && !!w.view().history[0].endedAt, JSON.stringify([no, due, kept, w.view().history[0]]))
+
+      // Delete now, pressed for several while one of them is on its way back.
+      const two = [await copy(p), await copy(p)]
+      for (const x of two) {
+        put(x.at, '.env', 'KEY=only here')
+        await w.discard(x.wt, (await w.loss(x.wt)).stamp)
+      }
+      const [second, one] = w.view().history
+      const [b, gone] = await Promise.all([w.back(one.id), w.drop([one.id, second.id]).catch((e: Error) => e.message)])
+      check('Delete now while one of them is coming back: that one is back, whole, and the other is deleted', b.ok && fs.existsSync(path.join(two[0].at, '.env')) && typeof gone !== 'string' && gone.deleted === 1 && gone.bytes === second.held!.bytes && gone.left.length === 1 && /back already/.test(gone.left[0].why) && !fs.existsSync(second.held!.dir), JSON.stringify([b, gone]))
+      await w.dispose()
+    }
+
     // ───── the computer lost its power: the app's own list of the files is there, and is rubbish ─────
     const rubbish = async (): Promise<void> => {
       const p = project(path.join(root, 'rubbish'), 'shop')
@@ -543,7 +629,7 @@ export default async function (c: Ctx): Promise<void> {
     // The one that slows every answer of the disk is alone; the others share nothing.
     said()
     await twice()
-    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed(), returned(), begun(), theirs(), rubbish()])
+    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed(), returned(), begun(), theirs(), names(), tried(), rubbish()])
     for (const d of done) if (d.status === 'rejected') throw d.reason
   } finally {
     clear()
