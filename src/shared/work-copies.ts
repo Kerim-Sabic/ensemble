@@ -178,7 +178,7 @@ export function kindOf(name: string): string {
 export function heldWords(h: HeldFiles, max = 3): string {
   const said = h.items.slice(0, max).map((x) => `${x.name}${kindOf(x.name) ? ` (${kindOf(x.name)}, ${sizeWords(x.bytes)})` : ` (${sizeWords(x.bytes)})`}`)
   const more = h.more + Math.max(0, h.items.length - max)
-  return said.length ? said.join(', ') + (more ? ` and ${more} more` : '') : 'the folder itself, with a note on it'
+  return said.length ? said.join(', ') + (more ? ` and ${more} more` : '') : 'a folder with a hidden note or mark on it'
 }
 
 /** Where the rest of a copy is, right after it went. Nothing when there was no rest. */

@@ -198,10 +198,13 @@ const SMALL = 256 * 1024
  * The files of a copy that git gives back byte for byte. Asked of git itself, with the line endings and the encoding a
  * checkout would write; a file that comes out differently in any way, or that has something git does not keep (a hidden
  * note, a hidden or read-only mark, a second name, a filter's outside storage), is not in the answer and is set aside.
+ * `marked`: is given the folders git makes again, but not as they are here.
  */
-export async function provenInGit(root: string, admin: string, tracked: Tracked, tree: Tree): Promise<string[]> {
+export async function provenInGit(root: string, admin: string, tracked: Tracked, tree: Tree, marked: string[] = []): Promise<string[]> {
   const env = { GIT_DIR: admin, GIT_WORK_TREE: root }
-  const plainOnes = await ordinary(root, ['', ...(await realFolders(root, foldersOf(tracked.keys())))])
+  const dirs = await realFolders(root, foldersOf(tracked.keys()))
+  const plainOnes = await ordinary(root, ['', ...dirs])
+  if (win) marked.push(...dirs.filter((d) => !plainOnes.has(d)))
   const mask = win ? 0 : process.umask()
   const usual = (mode: string, st: number): boolean => (win ? !!(st & 0o200) : (st & 0o7777) === ((mode === '100755' ? 0o777 : 0o666) & ~mask))
   let list: string[] = []
@@ -429,7 +432,8 @@ export async function setAside(c: Copy, hooks: MoveHooks, still: () => string | 
     const head = (await ask(c.repo, ['rev-parse', '--verify', 'HEAD^{commit}'], env)).trim()
     const branch = (await ask(c.repo, ['rev-parse', '--verify', `refs/heads/${c.branch}^{commit}`])).trim()
     if (changed.some((x) => !c.changed?.includes(x)) || again.mark !== c.tree.mark || head !== c.sha || branch !== c.sha || fs.existsSync(path.join(c.admin, 'locked'))) return await putBack('It changed just now, so it was left as it is.')
-    proven = await provenInGit(held, c.admin, c.tracked, again)
+    const marked: string[] = []
+    proven = await provenInGit(held, c.admin, c.tracked, again, marked)
     const linked = new Set(again.links.map((l) => l.at))
     about.missing = [...c.tracked].filter(([f, e]) => !e.skip && e.mode !== '160000' && !again.seen.has(f) && !linked.has(f)).map(([f]) => f)
     if (!about.missing.length) delete about.missing
@@ -439,7 +443,7 @@ export async function setAside(c: Copy, hooks: MoveHooks, still: () => string | 
     await feed(c.repo, ['update-ref', '--stdin'], marks.map(([ref, sha]) => `create ${ref} ${sha}\n`).join(''))
     await writeAbout(held, { ...about, done: true })
     gone = { key, sha: c.sha, branch: c.branch, bytes: freed(again, proven), held: heldFrom(held, again, proven) }
-    if (!gone.held && !(await unmarked(held))) gone.held = { dir: held, bytes: 0, files: 0, items: [], more: 0 }
+    if (!gone.held && (marked.length || !(await unmarked(held)))) gone.held = { dir: held, bytes: 0, files: 0, items: [], more: 0 }
     await hooks.between?.('verified', held)
     // Once more, now that nothing can change in the folder: a task may have been started in it meanwhile.
     const now = hooks.hold() ?? still()

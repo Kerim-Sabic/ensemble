@@ -211,15 +211,27 @@ export async function aside(c: Ctx): Promise<void> {
       await w.dispose()
     }
 
-    if (win) {
+    // The only thing git does not have is on a folder: in no list of files.
+    if (win) for (const [what, make, read] of [
+      ['a hidden note on the copy’s own folder', (at) => fs.writeFileSync(`${at}:todo`, 'only here'), (at) => fs.readFileSync(`${at}:todo`, 'utf8')],
+      ['a hidden note on a folder git has', (at) => fs.writeFileSync(`${path.join(at, 'src')}:todo`, 'only here'), (at) => fs.readFileSync(`${path.join(at, 'src')}:todo`, 'utf8')],
+      ['a hidden note on a folder inside another', (at) => fs.writeFileSync(`${path.join(at, 'src/deep/er')}:todo`, 'only here'), (at) => fs.readFileSync(`${path.join(at, 'src/deep/er')}:todo`, 'utf8')],
+      ['a folder somebody hid', (at) => void attrib('+h', path.join(at, 'art')), (at) => (/^\s*H/.test(attrib(path.join(at, 'art'))) ? 'only here' : 'not hidden')],
+    ] as [string, (at: string) => void, (at: string) => string][]) {
       const a = await copy(shop)
-      fs.writeFileSync(`${a.at}:todo`, 'only here')
-      const w = app('top-note', shop, () => [note(a)])
+      make(a.at)
+      const w = app(`note-${path.basename(a.at)}`, shop, () => [note(a)])
       const said = await w.clean('button')
       const r = w.view().history[0]
       const held = r?.held?.dir || 'none'
       const b = r ? await w.back(r.id) : { ok: false as const, error: 'not removed' }
-      check('F. a hidden note on the copy’s own folder is set aside with that folder, even when nothing else is, and comes back', !!r?.held && !fs.existsSync(held) && b.ok && fs.readFileSync(`${a.at}:todo`, 'utf8') === 'only here', JSON.stringify([said, r, b]))
+      let now = ''
+      try {
+        now = read(a.at)
+      } catch (e) {
+        now = (e as Error).message
+      }
+      check(`F. ${what} is set aside, even when nothing else is, and comes back`, !!r?.held && !fs.existsSync(held) && b.ok && now === 'only here' && sh(a.at, 'status', '--porcelain') === '', JSON.stringify([said, r, b, now]))
       await w.dispose()
     }
 
