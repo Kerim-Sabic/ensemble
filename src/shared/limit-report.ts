@@ -26,7 +26,8 @@ function recordsOf(agent: string, items: Item[]): TraceRecord[] {
     const command = commandOf(i.name, i.input)
     const paths = pathsOf(i.name, i.input)
     const what = command ? runOf(command) : null
-    const summary = i.output ? runSummary(i.output) : undefined
+    // Hidden before the line is cut: a key cut through loses the start it is known by.
+    const summary = i.output ? runSummary(redact(i.output)) : undefined
     return [{
       t: 'tool', ts: i.ts + (i.durationMs || 0), agent, id: i.id, name: i.name, input: inputLine(i.name, i.input), ok, ms: i.durationMs,
       ...(command ? { command } : {}),

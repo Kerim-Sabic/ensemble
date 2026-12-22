@@ -472,6 +472,9 @@ async function limits(c: Ctx): Promise<void> {
   check('the last few other commands are listed, newest last, older ones counted, a refused one not at all', /earlier ones are not listed/.test(did) && !/step-5\.js/.test(did) && did.indexOf('step-11.js') > 0 && did.indexOf('step-11.js') < did.indexOf('step-12.js') && !/push --force/.test(did), did)
   check('a command cut off by the stop is not called failed or done', /- `npm run migrate`: had not finished when the task was stopped/.test(did), did)
   check('no key from a command line or test output reaches the report', !did.includes('ZZtopSecretValue'), did)
+  // A long output line is cut to its telling part: cut after a key was hidden, never through one.
+  const cutKey = stoppedReport({ name: 'Bo', agent: 'bo', taskId: 't6', why: 'it took 20 tool steps', limit: true, cwd: 'C:/shop', items: [tool(1, 'Bash', { command: 'npm test' }, `x ${key} -- expected the header, got 1 failed`, 'error')] })
+  check('nor the end of one, where the output line was cut through it', !/mnop|6789abc/.test(cutKey) && /npm test`: failed/.test(cutKey), cutKey)
 }
 
 // ───────────── 3. a dollar figure says what kind of figure it is ─────────────
