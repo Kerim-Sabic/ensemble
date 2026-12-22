@@ -22,7 +22,7 @@ const steps = [
     window.find = s => document.querySelector(s)
     window.until = async (fn, msg) => {
       for(let i=0; i<75; i++) { if (fn()) return; await sl(100) }
-      throw Error(msg+' · '+(find('[data-cortex-studies]')?.innerText || 'no study view').slice(0,300))
+      throw Error(msg+' · '+(find('[data-cortex-studies]')?.innerText || 'no study view').slice(0,300).split(String.fromCharCode(10)).join(' ') + ' · ' + [...document.querySelectorAll('[data-neuron]')].map(e=>e.dataset.neuron).join(' '))
     }
     if (!st().env.demo) throw Error('Demo only')
     for (let i = 0; i < 8; i++) {
@@ -33,6 +33,8 @@ const steps = [
     const library = await ensemble.cortexLibrary()
     if (!library?.path?.includes('ensemble-demo-Studies8-')) throw Error('Missing isolated demo library')
     window.demoVault = library.path
+    // The copy is made by hand here. The one that lands by itself is looked at in livestudy81.mjs.
+    await ensemble.updateSettings({vaultNotes:'ask'})
     const created = await ensemble.cortexSave('Projects/Payment testing.md','# Payment testing\\n\\n[Guide](https://example.com/guide)\\n',null)
     if (!created.ok) throw Error('No fixture note')
     window.ch = await ensemble.createChat({title:'Checkout tests',cwd:'scripts/visual/northwind57'})
@@ -57,7 +59,7 @@ const steps = [
     await until(()=>find('[data-open-study=test-checkout-flows]'),'Missing route from chat')
     await sl(700)
     const direct = find('[data-open-study=test-checkout-flows]')
-    if(!direct.innerText.includes('In use') || !direct.innerText.includes('3 sources')) throw Error('Wrong study state')
+    if(!direct.innerText.includes('In use') || !direct.innerText.includes('8 sources')) throw Error('Wrong study state')
     if (document.querySelectorAll('[data-open-study=test-checkout-flows]').length !== 1) throw Error('Duplicate link')
     direct.focus()
     await sl(100)
@@ -76,10 +78,10 @@ const steps = [
   { js:`
     await learn('/learn how to inspect payment forms','inspect-payment-forms')
     c().study('test-checkout-flows')
-    await until(()=>find('.study-content h2')?.innerText==='Test checkout flows' && find('[data-neuron=n1]') && find('[data-neuron=s1]'),'Missing related study')
+    await until(()=>find('.study-content h2')?.innerText==='Test checkout flows' && document.querySelectorAll('[data-neuron^=n]').length===2 && find('[data-neuron=s0]'),'Missing related study')
     window.click = s => { const el=find(s); if(!el) throw Error('Missing '+s); el.click() }
-    click('[data-neuron=s1]')
-    await until(()=>find('[data-evidence=s1]')?.innerText.includes('Payment testing'),'No link to payment test')
+    click('[data-neuron=s0]')
+    await until(()=>find('[data-evidence=s0]')?.innerText.includes('Payment testing'),'No link to payment test')
     window.bounds = () => {
       const host = find('[data-cortex-studies]')
       const p = find('.study-page')

@@ -7,6 +7,7 @@ import { openWaiting, useWants } from '@/lib/goto'
 import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
 import { RunStatus } from './RunStatus'
 import { WorkBar } from './WorkBar'
+import { StudyLine } from './StudyLine'
 import { agentKey, focusOf, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
 import { accentVars, api, cn, folderLabel, relative, tildify } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../ui'
@@ -454,6 +455,7 @@ export function ChatView() {
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
           {chatId && <RunStatus chatId={chatId} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
+          {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
           <Box />
           {!chatId && <Shortcuts />}
         </div>
