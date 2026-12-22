@@ -340,13 +340,14 @@ export function checksOf(runs: CheckRun[] | undefined): AwayChecks | undefined {
 function withoutMoved(recs: TraceRecord[], tasks: Task[]): { recs: TraceRecord[]; tasks: Task[] } {
   const ids = new Set<string>()
   const parts = new Set<string>()
-  for (const r of recs) if (r.t === 'moved') (r.of.forEach((x) => ids.add(x)), r.tasks.forEach((x) => parts.add(x)))
+  for (const r of recs) if (r.t === 'moved') (r.of.forEach((x) => ids.add(x)), r.parts.forEach((x) => parts.add(x)))
   if (!ids.size) return { recs, tasks }
   const skipping = new Set<string>()
   return {
     recs: recs.filter((r) => {
       if (r.t === 'moved') return false
       if (r.t === 'task') return !parts.has(r.id)
+      if (r.t === 'auto') return !r.ref || !parts.has(r.ref)
       if (!('agent' in r) || !r.agent) return true
       if (r.t === 'turn-start') {
         if ((r.task && parts.has(r.task)) || (r.cause?.length && r.cause.every((x) => ids.has(x)))) skipping.add(r.agent)

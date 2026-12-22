@@ -1,17 +1,20 @@
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import type { Attachment, Chat, Item, Task } from '../../src/shared/types'
+import type { Attachment, Chat, Item, OpenMove, Task } from '../../src/shared/types'
+import { Hub } from '../../src/main/hub'
+import type { MoveOrder } from './away85-child'
 import type { TraceRecord } from '../../src/shared/trace'
 import {
   AWAY, awayFor, checksOf, countsOf, covered, endOf, darkness, freshPresence, headline, hourMarks, look, opening, orderStories, readPresence, runsOf, skyStops, storyOf, trailsOf, workersOf, partWords, worthOffering,
   type AwayInput, type AwayStory, type Look, type Presence,
 } from '../../src/shared/away'
 import { Away, waitsForPerson, type AwayHost } from '../../src/main/away'
-import { canMove, movePlaces, moveWill, movedNote, movedWork, plainFiles, stillOnIt } from '../../src/shared/move'
+import { canMove, movePlaces, moveScope, moveWill, movedNote, plainFiles, type MoveWork } from '../../src/shared/move'
 import { workState } from '../../src/shared/work'
-import { ASIDE_KEPT, createDrafts, placeMoved } from '../../src/renderer/src/components/chat/drafts'
+import { ASIDE_KEPT, createDrafts, newSlot, placeMoved, settleMoved } from '../../src/renderer/src/components/chat/drafts'
 import { NO_EXTRAS } from '../../src/renderer/src/components/chat/composer/extras'
 
 // "While you were away" (8.5): when someone counts as gone, and what the page may say about it. Everything here is
@@ -164,7 +167,7 @@ function limits(c: Ctx): void {
   const parked = storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined, parkedUntil: at(9) }), task('t2', 'done', at(1))] })) as AwayStory
   c.same('away85: work that waits for allowance is not finished: it is still going, and says when it goes on', [parked.state, parked.resumesAt], ['running', at(9)])
   c.same('away85: after a crash the cut work is stopped, whatever its parts say', (storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined })], chat: { id: 'k', title: 't', cwd: 'C:/w', recovery: { at: at(1), tasks: ['t1'], agents: ['mate'] } } as unknown as Chat })) as AwayStory).state, 'stopped')
-  const moved = (more: TraceRecord[] = [], tasks: Task[] = [], cause = ['u1']): AwayStory | null => storyOf(input([{ ...start('lead', at(1)), cause } as TraceRecord, { ...start('mate', at(1) + MIN), task: 't1' } as TraceRecord, end('mate', at(1) + 3 * MIN, 'interrupted'), end('lead', at(1) + 3 * MIN, 'interrupted'), { t: 'moved', ts: at(1) + 3 * MIN + 50, agent: 'lead', of: ['u1'], tasks: ['t1'] }, ...more], { tasks }))
+  const moved = (more: TraceRecord[] = [], tasks: Task[] = [], cause = ['u1']): AwayStory | null => storyOf(input([{ ...start('lead', at(1)), cause } as TraceRecord, { ...start('mate', at(1) + MIN), task: 't1' } as TraceRecord, end('mate', at(1) + 3 * MIN, 'interrupted'), end('lead', at(1) + 3 * MIN, 'interrupted'), { t: 'moved', ts: at(1) + 3 * MIN + 50, agent: 'lead', of: ['u1'], parts: ['t1'] }, ...more], { tasks }))
   c.same('away85: a message moved to another chat leaves no unfinished work on the page', moved([], [task('t1', 'cancelled', at(1) + 3 * MIN, { createdAt: at(1) + MIN })]), null)
   c.same('away85: and what the chat did besides is still told', [moved([start('lead', at(3)), end('lead', at(3) + MIN, 'done', split)])?.state, moved([], [task('t0', 'done', at(2), { createdAt: T0 - H })])?.tasks.map((t) => t.id)], ['done', ['t0']])
   c.same('away85: a part called off in the same minute for its own reasons, and a reply that was also for another message, stay on the page', [moved([], [task('t8', 'cancelled', at(1) + 3 * MIN)])?.tasks.map((t) => t.id), moved([], [], ['u1', 'u2'])?.state], [['t8'], 'stopped'])
@@ -246,36 +249,61 @@ function moving(c: Ctx): void {
   ], [true, false, true, false, true, true])
   c.same('away85 move: never on one that was moved, taken back, answered with a button, or is empty', [asked('a', T0, { withdrawn: true }), asked('b', T0, { control: true }), asked('c', T0, { inputOnly: true }), asked('d', T0, { work: true }), asked('e', T0, { text: ' ' }), said('f', T0, 'x')].map((i) => can(i)), [false, false, false, false, false, false])
 
-  const parts = [task('old', 'running', 0, { createdAt: T0 - H }), task('mine', 'running', 0, { createdAt: T0 + MIN, startedAt: T0 + MIN }), task('sub', 'queued', 0, { from: 'mate', to: 'scout1', createdAt: T0 + 2 * MIN }), task('over', 'done', T0 + 2 * MIN, { createdAt: T0 + MIN }), task('else', 'running', 0, { from: 'other', to: 'x', createdAt: T0 + 3 * MIN })]
-  c.same('away85 move: it takes back what the message set off, two levels down, and nothing older or anyone else’s', movedWork(parts, ['lead'], T0), ['mine', 'sub'])
-  const on = (list: Item[], tasks: Task[] = [], chat: Partial<Chat> = {}, busy = true): boolean => stillOnIt(u, list, busy, tasks, 'lead', chat)
-  c.same('away85 move: the agent is stopped while it is on this message', [on([u]), on([u, turnRow('t', T0 + 1, 'error')]), on([u], [], {}, false)], [true, true, false])
-  c.same('away85 move: and left alone when it is on something else by now', [on([u, turnRow('t', T0 + 1)]), on([u, turnRow('t', T0 + 1)], [task('old', 'running', 0, { createdAt: T0 - H })]), on([u, turnRow('t', T0 + 1)], [], { goal: { status: 'active', createdAt: T0 - H } as Chat['goal'] })], [false, false, false])
-  c.same('away85 move: unless what it is on came out of the message', [on([u, turnRow('t', T0 + 1)], [task('mine', 'done', 1, { createdAt: T0 + MIN })]), on([u, turnRow('t', T0 + 1)], [], { goal: { status: 'active', createdAt: T0 } as Chat['goal'] })], [true, true])
+  // What stops with it goes by what each piece of work says it is for.
+  const work = (o: Partial<MoveWork>): ReturnType<typeof moveScope> => moveScope('u1', { agents: [], tasks: [], gone: new Set(), ...o })
+  const part = (id: string, cause: string[] | undefined, status = 'running', waitingOn?: string[]): Task => task(id, status, 0, { cause, waitingOn })
+  c.same('away85 move: the parts that are there for the message stop, however deep; older, later, finished and unmarked ones do not', work({ tasks: [part('mine', ['u1']), part('sub', ['u1'], 'queued'), part('older', ['u0']), part('later', ['u2']), part('over', ['u1'], 'done'), part('unknown', undefined)] }).tasks, ['mine', 'sub'])
+  c.same('away85 move: what is also there for another message goes on, unless that one was taken back too', [work({ tasks: [part('both', ['u1', 'u2'])], agents: [{ id: 'lead', cause: ['u2', 'u1'] }] }), work({ tasks: [part('both', ['u1', 'u2'])], gone: new Set(['u2']) }).tasks], [{ agents: [], tasks: [], goal: null, loops: [], shared: true }, ['both']])
+  c.same('away85 move: a part that something else is lined up behind is not taken from under it', [work({ tasks: [part('mine', ['u1']), part('next', ['u2'], 'queued', ['mine'])] }).tasks, work({ tasks: [part('mine', ['u1']), part('next', ['u1'], 'queued', ['mine'])] }).tasks], [[], ['mine', 'next']])
+  c.same('away85 move: of two agents at work only the one that is on the message is stopped', work({ agents: [{ id: 'lead', cause: ['u1'] }, { id: 'mate', cause: ['L7'] }] }).agents, ['lead'])
+  const standing = work({ goal: { id: 'G1', status: 'active' }, loops: [{ id: 'L1', status: 'active' }, { id: 'L2', status: 'active', cause: ['u1'] }] })
+  c.same('away85 move: a goal and a loop with no word of the message stay, one it set up goes', [standing.goal, standing.loops, work({ goal: { id: 'G1', status: 'active', cause: ['u1'] } }).goal], [null, ['L2'], 'G1'])
 
   const files = [{ path: 'C:/a.mp4', name: 'a.mp4', kind: 'file', nativeVideoFor: 'acc', nativeAudioFor: 'acc' }] as unknown as Attachment[]
   c.same('away85 move: an approval to send video or sound never goes along', plainFiles(files), [{ path: 'C:/a.mp4', name: 'a.mp4', kind: 'file' }])
   const chats = [{ id: 'here', title: 'Cover pictures', cwd: 'C:/w/launch', updatedAt: 9 }, { id: 'a', title: 'Refunds', cwd: 'C:/w/api', updatedAt: 8 }, { id: 'b', title: 'Pricing page', cwd: 'C:/w/shop', updatedAt: 1 }]
   c.same('away85 move: the chat the words name comes first, then the latest; never the one it is in', [movePlaces(chats, 'here', u.text).map((p) => [p.chat.id, p.named]), movePlaces(chats, 'here', '', 'refu').map((p) => p.chat.id)], [[['b', ['pricing']], ['a', []]], ['a']])
-  const will = (o: object): string => moveWill({ name: 'Main', waiting: false, joined: false, busy: false, tasks: 0, changed: 0, ...o })
-  c.same('away85 move: what it will do is said first, and that work already done stays', [will({ waiting: true }), will({ busy: true }), will({ busy: true, tasks: 2, changed: 1 }), will({}), will({ joined: true, busy: true })], [
+  const will = (o: object): string => moveWill({ name: 'Main', waiting: false, shared: false, busy: false, tasks: 0, changed: 0, ...o })
+  c.same('away85 move: what it will do is said first, and that work already done stays', [will({ waiting: true }), will({ busy: true }), will({ busy: true, tasks: 2, changed: 1 }), will({}), will({ shared: true }), will({ shared: true, busy: true })], [
     'Main has not read it yet, so nothing was done with it here.',
     'Main stops working on it here. Work already done here stays.',
     'Main stops working on it here, and the 2 parts handed to teammates are called off. One file already changed here since you sent it stays as it is.',
     'Main has already answered it. Work already done here stays.',
-    'Main read it during a reply that was already under way. That reply goes on; stop it yourself if you want to. Work already done here stays.',
+    'The work under way here is also for something else, so it goes on. Stop it yourself if you want to. Work already done here stays.',
+    'Main stops working on it here. What is also for something else goes on. Work already done here stays.',
   ])
   c.same('away85 move: the note left behind', [movedNote('unread', 0, []), movedNote('stopped', 1, ['a.png'])], ['It is a draft there. Nothing was done with it here.', 'It is a draft there. The work on it here was stopped, and the part handed to teammates called off. What was already done here stays. a.png is no longer on this computer and did not go along.'])
 
   // The box it lands in.
   const now = (() => { let t = 1000; return () => t++ })()
   const d = createDrafts(null, { now, schedule: (fn) => fn(), cancel: () => undefined })
-  c.same('away85 move: an empty box takes it, word for word, with its files', [placeMoved(d, 'k', '  Two\n\nlines ', plainFiles(files)), d.get('k')?.text, d.get('k')?.attachments.length], ['box', '  Two\n\nlines ', 1])
-  c.same('away85 move: a draft already there keeps the box, untouched, and the message waits beside it', [placeMoved(d, 'k', 'Second', []), d.get('k')?.text, d.get('k')?.aside?.map((a) => [a.text, a.why])], ['beside', '  Two\n\nlines ', [['Second', 'moved']]])
-  for (let n = 0; n < ASIDE_KEPT + 2; n++) placeMoved(d, 'k', `More ${n}`, [])
+  let made = 0
+  const put = (slot: string, text: string, files: Attachment[] = []): string => placeMoved(d, { id: `m${++made}`, to: slot, cwd: 'C:/w/launch', text, files }, (cwd) => `new:${cwd}`).how
+  c.same('away85 move: an empty box takes it, word for word, with its files', [put('k', '  Two\n\nlines ', plainFiles(files)), d.get('k')?.text, d.get('k')?.attachments.length], ['box', '  Two\n\nlines ', 1])
+  c.same('away85 move: a draft already there keeps the box, untouched, and the message waits beside it', [put('k', 'Second'), d.get('k')?.text, d.get('k')?.aside?.map((a) => [a.text, a.why])], ['beside', '  Two\n\nlines ', [['Second', 'moved']]])
+  for (let n = 0; n < ASIDE_KEPT + 2; n++) put('k', `More ${n}`)
   c.same('away85 move: however many wait there, none is pushed out', d.get('k')?.aside?.length, ASIDE_KEPT + 3)
   d.set('files', { text: '', attachments: plainFiles(files), extras: NO_EXTRAS, undo: null })
-  c.same('away85 move: a draft of files alone counts as one', [placeMoved(d, 'files', 'x', []), d.get('files')?.text], ['beside', ''])
+  c.same('away85 move: a draft of files alone counts as one', [put('files', 'x'), d.get('files')?.text], ['beside', ''])
+  // Which message a draft was is kept through everything that happens to it, and told once it is gone.
+  const over: string[][] = []
+  const e = createDrafts(null, { now, schedule: (fn) => fn(), cancel: () => undefined })
+  e.onGone((ids) => over.push(ids))
+  const box = (text: string): { text: string; attachments: Attachment[]; extras: typeof NO_EXTRAS; undo: null } => ({ text, attachments: [], extras: NO_EXTRAS, undo: null })
+  const m = (id: string, to: string | null = 'k'): OpenMove => ({ id, to, cwd: 'C:/w/launch', text: `words of ${id}`, files: [] })
+  const slotOf = (cwd: string): string => `new:${cwd}`
+  placeMoved(e, m('a'), slotOf)
+  e.set('k', box('words of a, and more'))
+  placeMoved(e, m('b'), slotOf)
+  c.same('away85 move: written on, or beside another draft, it is still known which message it was', [e.holds('a'), e.holds('b'), over], [true, true, []])
+  e.discardAside('k', 0)
+  e.set('k', box(''))
+  c.same('away85 move: discarded or emptied, it is told', over, [['b'], ['a']])
+  c.same('away85 move: a window that lost it gets it again, one that has it does not', [settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf), settleMoved(e, { open: [m('c'), m('d', null)], sent: [] }, slotOf), e.list().map(([slot, x]) => [slot, x.text]).sort()], [{ kept: [], placed: ['c', 'd'] }, { kept: ['c', 'd'], placed: [] }, [['k', 'words of c'], ['new:C:/w/launch', 'words of d']]])
+  e.chatGone('k', slotOf)
+  c.same('away85 move: with its chat deleted it waits where a new chat is written, beside what is there', [e.get('k'), e.get('new:C:/w/launch')?.text, e.get('new:C:/w/launch')?.aside?.map((x) => x.text), e.holds('c')], [undefined, 'words of d', ['words of c'], true])
+  settleMoved(e, { open: [], sent: ['c', 'd'] }, slotOf)
+  c.same('away85 move: a draft of one that has been sent, read back from before a crash, is not kept', e.list(), [])
 
   // The chat it left.
   const rows: Item[] = [asked('u0', T0, { text: 'Build the covers' }), turnRow('t0', T0 + 1), asked('u1', T0 + 2, { withdrawn: true, moved: { chatId: 'b', title: 'Pricing page', at: T0 + 9, note: '', ran: true } }), said('a1', T0 + 3, 'I will look.'), turnRow('t1', T0 + 4, 'interrupted')]
@@ -373,6 +401,137 @@ async function service(c: Ctx): Promise<void> {
     ], [false, true, true, false, true, true, false])
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** Ends the app for real at each step of a move, starts it again, and looks for the message everywhere the person can. */
+async function unlosable(c: Ctx): Promise<void> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-away85-kill-'))
+  const windows = process.platform === 'win32'
+  const slotOf = (cwd: string): string => newSlot(cwd, windows)
+  try {
+    const bundle = path.join(root, 'child.mjs')
+    const outside = ((JSON.parse(fs.readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> }).scripts['auto-test'].match(/--external \S+/g) || []).flatMap((x) => x.split(' '))
+    execFileSync(process.execPath, [path.join(process.cwd(), 'node_modules/rolldown/bin/cli.mjs'), path.join(process.cwd(), 'scripts/checks/away85-child.ts'), '--platform', 'node', '--format', 'esm', ...outside, '--file', bundle], { cwd: process.cwd(), windowsHide: true, stdio: 'pipe' })
+    // What the program does not carry in itself is found from here.
+    fs.symlinkSync(path.join(process.cwd(), 'node_modules'), path.join(root, 'node_modules'), 'junction')
+    const clip = path.join(root, 'notes.txt')
+    fs.writeFileSync(clip, 'x')
+    const text = 'Ask a teammate to read every page without stopping\n  and keep its two spaces'
+    const files = [{ path: clip, name: 'notes.txt', kind: 'file' }]
+    interface Case { step: string; waiting?: boolean; send?: boolean; /** The window's storage had reached the disk. */ stored?: boolean; want: 'here' | 'draft' | 'sent' }
+    const cases: Case[] = [
+      { step: 'stopped', want: 'here' }, { step: 'saved', want: 'draft' }, { step: 'withdrawn', want: 'draft' }, { step: 'left', want: 'draft' }, { step: 'returned', want: 'draft' }, { step: 'returned', stored: true, want: 'draft' },
+      { step: 'saved', waiting: true, want: 'draft' }, { step: 'withdrawn', waiting: true, want: 'draft' }, { step: 'sending', send: true, want: 'draft' }, { step: 'sent', send: true, stored: true, want: 'sent' },
+    ]
+    const one = async (k: Case, n: number): Promise<void> => {
+      const name = `away85 move: ended at “${k.step}”${k.waiting ? ', before anyone had read it' : ''}${k.stored ? ', with the draft on disk' : ''}`
+      const dataDir = path.join(root, `data-${n}`)
+      const out = path.join(root, `out-${n}.json`)
+      const order = path.join(root, `order-${n}.json`)
+      const o: MoveOrder = { dataDir, work: c.work, out, clip, step: k.step, waiting: !!k.waiting, text, send: k.send }
+      fs.writeFileSync(order, JSON.stringify(o))
+      const said = await new Promise<string>((done) => {
+        let all = ''
+        const p = spawn(process.execPath, [bundle, order], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ENSEMBLE_DEMO: '1', ENSEMBLE_DEMO_SPEED: '20' } })
+        const t = setTimeout(() => p.kill(), 30_000)
+        p.stdout.on('data', (d) => (all += d))
+        p.on('close', () => (clearTimeout(t), done(all.trim())))
+      })
+      c.same(`${name}: the app was really killed there`, said, 'killed')
+      if (said !== 'killed') return
+      const { here, there, lead } = JSON.parse(fs.readFileSync(out, 'utf8')) as { here: string; there: string; lead: string }
+      // The window's storage, as the crash left it: with the draft in it, or without.
+      const disk = new Map<string, string>()
+      const storage = { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, v: string) => void disk.set(key, v) }
+      const kept = (JSON.parse(fs.existsSync(path.join(dataDir, 'moves.json')) ? fs.readFileSync(path.join(dataDir, 'moves.json'), 'utf8') : '{}') as { open?: OpenMove[] }).open || []
+      if (k.stored) for (const m of kept) placeMoved(createDrafts(storage), m, slotOf)
+      const where = async (): Promise<unknown> => {
+        const hub = new Hub({ dataDir, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
+        await hub.start()
+        try {
+          const d = createDrafts(storage)
+          d.onGone((ids) => hub.moves.settle(ids, 'gone'))
+          const r = settleMoved(d, hub.moves.open(), slotOf)
+          hub.moves.settle(r.kept, 'kept')
+          hub.moves.settle(r.placed, 'placed')
+          d.save(true)
+          const rows = (chat: string): UserRow[] => (hub.openChat(chat).items[lead] || []).filter((i): i is UserRow => i.kind === 'user' && i.text === text)
+          const live = rows(here).filter((i) => !i.withdrawn)
+          const drafts = d.list().flatMap(([slot, x]) => [x, ...(x.aside || [])].filter((p) => p.text === text).map((p) => ({ slot, files: p.attachments })))
+          const sent = rows(there).filter((i) => !i.withdrawn)
+          const found = [...live.map((i) => ['here', i.attachments]), ...drafts.map((x) => [x.slot === there ? 'draft' : `draft in ${x.slot}`, x.files]), ...sent.map((i) => ['sent', i.attachments])]
+          return [found, rows(here).map((i) => i.moved?.chatId ?? null), hub.moves.all().length]
+        } finally {
+          await hub.dispose()
+        }
+      }
+      const note = k.want === 'here' ? null : there
+      c.same(`${name}: after the next start it is in one place, with its file, and the chat it left says which`, (await where() as unknown[]).slice(0, 2), [[[k.want, files]], [note]])
+      c.same(`${name}: and after another one still, with nothing left on the way`, await where(), [[[k.want, files]], [note], 0])
+    }
+    // Two at a time.
+    const line = cases.entries()
+    await Promise.all([0, 1].map(async () => {
+      for (const [n, k] of line) await one(k, n)
+    }))
+  } finally {
+    fs.rmSync(path.join(root, 'node_modules'), { force: true })
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+
+/** Only what the message itself set off is stopped, and a chat deleted on the way takes nothing with it. */
+async function narrow(c: Ctx): Promise<void> {
+  const { hub, dataDir } = await c.freshHub('away85narrow')
+  try {
+    const lead = hub.lead()!
+    const here = hub.createChat({ cwd: c.work, title: 'Cover pictures' })
+    const row = (text: string): UserRow | undefined => hub.openChat(here.id).items[lead.id]?.find((i): i is UserRow => i.kind === 'user' && i.text === text)
+    const text = 'Ask a teammate to read every page without stopping'
+    const go = async (): Promise<string> => {
+      hub.send({ chatId: here.id, to: lead.id, text })
+      await c.until('a part to be under way', () => hub.tasksOf(here.id).some((t) => t.status === 'running'))
+      return hub.openChat(here.id).items[lead.id].findLast((i) => i.kind === 'user')!.id
+    }
+    const chat = here as Chat
+    const there = hub.createChat({ cwd: c.work, title: 'Pricing page' })
+    const id = await go()
+    // Everything the person set going by themselves in the same chat, all of it after the message.
+    hub.addLoop(here.id, { prompt: 'Look at the deploy', every: 60 * MIN, startNow: false } as Parameters<typeof hub.addLoop>[1])
+    const loop = chat.loops!.at(-1)!.id
+    const mine = hub.auto.addLoop(chat, { prompt: 'Read the pages again', every: 60 * MIN }, false, true, [id]).id
+    const other = task('t90', 'queued', 0, { chatId: here.id, from: lead.id, to: 'nobody', createdAt: Date.now(), finishedAt: undefined, cause: ['another-message'], waitingOn: ['t99'] })
+    hub.tasksOf(here.id).push(other)
+    const { goal } = hub.auto.setGoal(chat, { text: 'The covers are all in' })
+    const got = await hub.moveMessage(here.id, lead.id, id, there.id)
+    c.same('away85 move: a loop, a goal and a part that have nothing to do with the message go on', [got.how, chat.loops!.map((l) => [l.id, l.status]), chat.goal?.id === goal.id && chat.goal?.status, other.status], ['stopped', [[loop, 'active']], 'active', 'queued'])
+    c.check('away85 move: a loop the message itself had set up went with it', !chat.loops!.some((l) => l.id === mine))
+    c.same('away85 move: its own part was called off, by what it was for', hub.tasksOf(here.id).filter((t) => t !== other).map((t) => [t.cause, t.status]), [[[id], 'cancelled']])
+    hub.tasksOf(here.id).splice(hub.tasksOf(here.id).indexOf(other), 1)
+    await hub.auto.goalAction(chat, 'clear')
+    await hub.stop(here.id)
+    await c.until('everybody to stop', () => ![...hub.sessions.values()].some((x) => x.busy))
+
+    // Written on disk with the row, and gone again once the window has said that it was emptied.
+    c.same('away85 move: the draft is on disk until it has arrived', [hub.moves.open().open.map((m) => [m.id, m.to, m.text]), fs.readFileSync(path.join(dataDir, 'moves.json'), 'utf8').includes(text)], [[[got.id, there.id, text]], true])
+    await hub.deleteChat(there.id)
+    const left = hub.openChat(here.id).items[lead.id].find((i): i is UserRow => i.id === id)
+    c.same('away85 move: the chat it went to is deleted before it was sent: it becomes a draft for a new chat, and the note says so', [hub.moves.open().open.map((m) => [m.to, m.cwd]), left?.moved?.chatId, left?.moved?.title], [[[null, c.work]], null, 'a new chat'])
+    hub.moves.settle([got.id], 'gone')
+    c.same('away85 move: emptied by the person, it is not kept any longer', hub.moves.open().open, [])
+
+    // The other chat goes while the work here is being stopped.
+    const second = hub.createChat({ cwd: c.work, title: 'Harbour site' })
+    const next = await go()
+    hub.moveStep = async (s) => { if (s === 'stopped') await hub.deleteChat(second.id) }
+    const why = await hub.moveMessage(here.id, lead.id, next, second.id).then(() => 'went through', (e: Error) => e.message)
+    hub.moveStep = undefined
+    const stays = hub.openChat(here.id).items[lead.id].find((i): i is UserRow => i.id === next)
+    c.same('away85 move: the other chat deleted meanwhile: the message stays where it was, and that is said', [why, !!stays?.withdrawn, stays?.moved, stays?.text === text, hub.moves.all().length], ['“Harbour site” has been deleted, so your message stays where it was. The work on it here was stopped.', false, undefined, true, 0])
+    void row
+  } finally {
+    await hub.dispose()
   }
 }
 
@@ -475,4 +634,6 @@ export default async function checks(c: Ctx): Promise<void> {
   await service(c)
   await team(c)
   await move(c)
+  await narrow(c)
+  await unlosable(c)
 }

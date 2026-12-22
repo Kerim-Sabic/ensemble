@@ -9,7 +9,7 @@ import type { TurnUsage } from './usage'
 /** One line of a chat's trace file. `ts` is when it happened; `agent` is who did it. */
 export type TraceRecord =
   /** The person moved a message to another chat (hub.moveMessage): the turns that ran for it (`cause`) and these parts were meant for elsewhere. */
-  | { t: 'moved'; ts: number; agent: string; /** The message's row, and its copies with later leads. */ of: string[]; tasks: string[] }
+  | { t: 'moved'; ts: number; agent: string; of: string[]; /** Tasks, and the goal and loops it had set up. */ parts: string[] }
   | {
       t: 'turn-start'
       ts: number
@@ -95,7 +95,7 @@ export type TraceRecord =
       /** A failed one the app itself stopped: past its limit, or going round in circles. */
       stopped?: 'limit' | 'loop'
     }
-  | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop'; event: string; title: string; text?: string; round?: number; max?: number }
+  | { t: 'auto'; ts: number; agent: string; of: 'goal' | 'loop'; /** Which goal or loop. */ ref?: string; event: string; title: string; text?: string; round?: number; max?: number }
   | { t: 'made'; ts: number; agent: string; path: string; media?: string }
   | { t: 'ask'; ts: number; agent: string; what: 'permission' | 'question'; title: string; answer?: string }
   | {

@@ -4,19 +4,22 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { ArrowRight, CornerUpRight, FileText, Search, SquarePen, X } from 'lucide-react'
 import type { Item } from '@shared/types'
-import { canMove, movePlaces, moveWill, movedWork, plainFiles, stillOnIt, MOVE_SHOWN_MS } from '@shared/move'
+import { canMove, goneOf, movePlaces, moveScope, moveWill, rootOf, stopsAny, MOVE_SHOWN_MS, type MoveScope } from '@shared/move'
 import { agentKey, isBusy, useStore } from '@/store'
 import { api, cn, errorText, folderLabel, relative } from '@/lib/util'
 import { Button, IconButton, Modal } from '../ui'
 import { drafts, hasBox, newSlot, placeMoved } from './drafts'
 
 type UserItem = Extract<Item, { kind: 'user' }>
-const NO_TASKS: never[] = []
+const NONE: never[] = []
 
-/** Whether its reader is at work on this message, or on what it set off. */
-const onIt = (s: ReturnType<typeof useStore.getState>, item: UserItem, chatId: string, accountId: string): boolean => {
-  const k = agentKey(chatId, accountId)
-  return stillOnIt(item, s.items[k] || NO_TASKS, isBusy(s.agents[k]), s.tasks[chatId] || NO_TASKS, accountId, s.chats.find((c) => c.id === chatId) || {})
+/** What is going on here for this message, and would stop with it: the same rule the main process goes by. */
+const scopeOf = (s: ReturnType<typeof useStore.getState>, item: UserItem, chatId: string, accountId: string): MoveScope => {
+  const chat = s.chats.find((c) => c.id === chatId)
+  return moveScope(rootOf(item), {
+    agents: Object.values(s.agents).filter((a) => a.chatId === chatId && isBusy(a)).map((a) => ({ id: a.accountId, cause: a.cause, taskId: a.taskId })),
+    tasks: s.tasks[chatId] || NONE, goal: chat?.goal, loops: chat?.loops, gone: goneOf(s.items[agentKey(chatId, accountId)] || NONE),
+  })
 }
 
 /** Whether this message can still be moved, kept current while its work goes on. */
@@ -24,8 +27,8 @@ export function useCanMove(item: UserItem, chatId?: string, accountId?: string):
   return useStore((s) => {
     if (!chatId || !accountId || s.chats.length === 0) return false
     const k = agentKey(chatId, accountId)
-    const busy = onIt(s, item, chatId, accountId) || movedWork(s.tasks[chatId] || NO_TASKS, [accountId], item.ts).length > 0
-    return canMove(item, s.items[k] || NO_TASKS, busy, Date.now())
+    const on = scopeOf(s, item, chatId, accountId)
+    return canMove(item, s.items[k] || NONE, stopsAny(on) || on.shared, Date.now())
   })
 }
 
@@ -151,8 +154,12 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
   const chats = useStore((s) => s.chats)
   const chat = chats.find((c) => c.id === chatId)
   const name = useStore((s) => s.members[accountId]?.name) || 'The agent'
-  const busy = useStore((s) => !!item && onIt(s, item, chatId, accountId))
-  const tasks = useStore((s) => movedWork(s.tasks[chatId] || NO_TASKS, [accountId], item?.ts ?? Infinity).length)
+  // As text, so it only changes when what it says does.
+  const on = useStore((s) => {
+    const x = item && scopeOf(s, item, chatId, accountId)
+    return x ? `${stopsAny(x) ? 1 : 0},${x.tasks.length},${x.shared ? 1 : 0}` : '0,0,0'
+  })
+  const [busy, tasks, shared] = on.split(',').map(Number)
   const { home, platform } = useStore((s) => s.env)
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
@@ -195,7 +202,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
 
   if (!item || !chat) return null
   const waiting = !!(item.queued || item.unsent)
-  const stops = !waiting && !item.steered && (busy || tasks > 0)
+  const stops = !waiting && (busy > 0 || tasks > 0)
   const target = chosen === NEW ? null : chats.find((c) => c.id === chosen)
   const label = target ? `“${target.title.length > 30 ? `${target.title.slice(0, 29).trimEnd()}…` : target.title}”` : 'a new chat'
   const approvals = item.attachments?.some((a) => a.nativeVideoFor || a.nativeAudioFor)
@@ -205,8 +212,10 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
     setGoing(true)
     try {
       const got = await api.moveMessage(chatId, accountId, itemId, target?.id ?? null)
-      const slot = target ? target.id : newSlot(chat.cwd, platform === 'win32')
-      const put = placeMoved(drafts, slot, got.text, plainFiles(got.files), target ? null : chat.cwd)
+      // Deleted in the very moment it went there: it becomes a draft for a new chat.
+      const there = got.to && useStore.getState().chats.some((c) => c.id === got.to) ? got.to : null
+      const { slot, how: put } = placeMoved(drafts, { ...got, to: there }, (cwd) => newSlot(cwd, platform === 'win32'))
+      void api.settleMoves([got.id], 'placed').catch(() => undefined)
       arrived(slot, {
         from: chat.title,
         how: put,
@@ -217,10 +226,10 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
       })
       const s = useStore.getState()
       s.setModal(null)
-      if (target) await s.openChat(target.id)
+      if (there) await s.openChat(there)
       else s.openDraft(chat.cwd)
       const now = useStore.getState()
-      if (target && now.view !== 'chat') now.setView('chat')
+      if (there && now.view !== 'chat') now.setView('chat')
     } catch (e) {
       toast(errorText(e), 'error')
       setGoing(false)
@@ -295,7 +304,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
           </div>
         </div>
         </div>
-        <p className="mt-3 text-[12.5px] leading-snug text-ink-2" data-move-will>{moveWill({ name, waiting, joined: !!item.steered, busy, tasks, changed })}</p>
+        <p className="mt-3 text-[12.5px] leading-snug text-ink-2" data-move-will>{moveWill({ name, waiting, shared: shared > 0, busy: busy > 0, tasks, changed })}</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" disabled={going} onClick={() => setModal(null)}>Cancel</Button>
           <Button variant="primary" disabled={going} onClick={() => void go()}>

@@ -261,9 +261,9 @@ export class Tracer {
   }
 
   /** A message moved to another chat, with the parts that were handed out for it. */
-  moved(chatId: string, agent: string, of: string[], tasks: string[]): void {
+  moved(chatId: string, agent: string, of: string[], parts: string[]): void {
     try {
-      this.write(chatId, { t: 'moved', ts: Date.now(), agent, of, tasks })
+      this.write(chatId, { t: 'moved', ts: Date.now(), agent, of, parts })
     } catch {
       this.failures++
     }
@@ -406,7 +406,7 @@ export class Tracer {
         return
       }
       case 'auto':
-        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max })
+        this.write(chatId, { t: 'auto', ts: it.ts, agent, of: it.of, ref: it.ref, event: it.event, title: clip(it.title, 200), text: it.text ? clip(redact(it.text), 600) : undefined, round: it.round, max: it.max })
         return
       case 'image':
         this.write(chatId, { t: 'made', ts: it.ts, agent, path: it.path, media: it.media })

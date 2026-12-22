@@ -266,6 +266,11 @@ export class LiveStudies {
     for (const s of this.all.values()) if (s.chatId === chatId && running(s)) setTimeout(() => this.settle(s, { status: 'interrupted' }), 0)
   }
 
+  /** One message has gone to another chat: only the study it asked for ends with it. */
+  stoppedFor(chatId: string, itemId: string): void {
+    for (const s of this.all.values()) if (s.chatId === chatId && s.itemId === itemId && running(s)) setTimeout(() => this.settle(s, { status: 'interrupted' }), 0)
+  }
+
   /** A task handed out by someone at work on a study belongs to it. */
   taskMade(key: string, taskId: string): void {
     const s = this.on(key)?.study
