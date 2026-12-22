@@ -83,7 +83,7 @@ import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/wo
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
-import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind, THINK_NOTE } from '@shared/simple'
+import { graveSubject, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, mayFollow, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -3360,16 +3360,25 @@ ${task.brief}`.slice(0, 3000)
   private warmed: AgentSession | null = null
 
   /** What a simple message is judged against (src/shared/simple.ts lightTurn). */
-  private said(session: AgentSession, ready: boolean): { replied: boolean; ready: boolean; size: number; asked: boolean; grave: boolean } {
-    let last = ''
-    for (let n = session.items.length - 1; n >= 0 && !last; n--) {
+  private said(session: AgentSession, ready: boolean): { replied: boolean; ready: boolean; size: number; asked: boolean; grave: boolean; follows: boolean } {
+    // Back to the question the talk is about: past "why" and "shorter", which only lean on it. Every reply
+    // and message on the way counts, and each reply is read whole, however many parts it came in.
+    const replies: string[] = []
+    const messages: string[] = []
+    for (let n = session.items.length - 1; n >= 0; n--) {
       const i = session.items[n]
-      if (i.kind === 'assistant') last = i.text || ''
+      if (i.kind === 'assistant') replies.unshift(i.text || '')
+      else if (i.kind === 'user' && replies.length) {
+        messages.unshift(i.text)
+        if (simpleKind(i.text) !== 'followup') break
+      }
     }
+    const talk = replies.join('\n').trim()
     return {
-      replied: !!last,
-      asked: /[?？]/.test(last.slice(-300)),
-      grave: graveTalk(last),
+      replied: !!talk,
+      asked: /[?？]/.test(talk.slice(-300)),
+      grave: graveTalk(talk) || messages.some(graveSubject),
+      follows: mayFollow(talk, messages[0] || ''),
       ready,
       size: session.items.reduce((n, i) => n + ('text' in i ? i.text?.length || 0 : 0) + ('output' in i ? i.output?.length || 0 : 0), 0),
     }
@@ -3654,8 +3663,6 @@ ${task.brief}`.slice(0, 3000)
     if (goalLead && goalLead.id !== account.id && this.accounts.statuses.get(goalLead.id)?.state !== 'signed-out') return this.send({ ...req, to: goalLead.id, text, mode, goal: goalIn })
 
     const session = this.session(chat, account)
-    // From here the folder's start-up files run for a message of the person's.
-    if (account.provider === 'claude' && !goalIn && !loopIn && !chat.watchId) this.startup.sent(account.id, chat.cwd)
     // A program started before this chat existed was built for its lead in Auto. Anything else: not used.
     if (this.adopted === chat.id) {
       this.adopted = null
@@ -3836,6 +3843,9 @@ ${task.brief}`.slice(0, 3000)
       model: choice?.value ?? account.model, effort: (automatic && account.effort) || replyEffort(choice, account.effort), quick, briefReply: brief,
       why: automatic ? 'Quick replies is on for simple messages' : 'Quick for this message',
     } : undefined
+    // From here the folder's start-up files run for a message of the person's. Not for a quick reply or a
+    // bare one: its program starts no MCP server, so the person has not seen what the folder's would do.
+    if (account.provider === 'claude' && !goalIn && !loopIn && !chat.watchId && !light?.briefReply && !jsonOnly) this.startup.sent(account.id, chat.cwd)
     // A follow-up stays in the running conversation. Its effort goes down only where the model keeps
     // what it has read across the change: elsewhere the whole conversation would be read again.
     const lighter = followUp && !leadIn && !account.effort && account.provider === 'claude' &&
