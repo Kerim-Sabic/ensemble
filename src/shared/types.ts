@@ -1725,7 +1725,7 @@ export interface EnsembleApi extends OperatorBridge {
    */
   moveMessage(chatId: string, accountId: string, itemId: string, to: string | null): Promise<MovedMessage>
   /** Moved messages whose draft may not have been kept by the window: asked for when it opens. */
-  openMoves(): Promise<{ open: OpenMove[]; /** Those whose message has been sent: a draft of one is left over from before a crash. */ sent: string[] }>
+  openMoves(): Promise<{ open: OpenMove[]; /** Those whose message has been sent: a draft of one is left over from before a crash. */ sent: string[]; /** Every chat there is, or null when their list could not be read. */ chats: string[] | null }>
   /** 'placed': their draft is in the window. 'kept': it was still there when the window opened. 'gone': the person emptied or discarded it. */
   settleMoves(ids: string[], how: 'placed' | 'kept' | 'gone'): Promise<void>
   /** The offer to show what happened while the person was away, when one is open. Changes arrive as `away` events. */

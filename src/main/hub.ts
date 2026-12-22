@@ -153,7 +153,7 @@ import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaw
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
-import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
+import { debounce, demoTime, exists, integrityLog, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
   /** Bundled stdio adapter for a Gemini CLI without HTTP support. */
@@ -524,6 +524,8 @@ export class Hub implements SessionHost {
   private vault: Vault | null = null
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
+  /** The list of chats was read whole at the start, as last saved: only then does a chat that is not in it count as deleted. */
+  private chatsRead = false
   private timer: NodeJS.Timeout | null = null
   private claudeUpdates = new ClaudeUpdates()
   private renewTimer: ReturnType<typeof setInterval> | null = null
@@ -761,7 +763,11 @@ export class Hub implements SessionHost {
     // Phone and remote: its keys are sealed like the connectors' (Windows credential encryption), and
     // notifications wait while the window is in front (the person is at the computer).
     this.remote.useHost({ sealer: host.sealer, focused: () => host.isFocused() })
-    for (const c of readJson<Chat[]>(this.file('chats.json'), [])) {
+    const troubled = integrityLog.at(-1)
+    const list = readJson<Chat[] | null>(this.file('chats.json'), null)
+    const trouble = integrityLog.at(-1)
+    this.chatsRead = !!list && (trouble === troubled || !trouble?.from?.endsWith('.bak'))
+    for (const c of list || []) {
       this.chats.set(c.id, c)
       // Agents that were started inside a chat are kept with it; make them findable by id.
       for (const a of c.agents || []) this.accounts.register(a)
@@ -3056,6 +3062,16 @@ export class Hub implements SessionHost {
     return true
   }
 
+  /** The person takes a waiting message back. One that was moved here has not been sent then: a draft of it counts again. */
+  takeBack(chatId: string, accountId: string, itemId: string): boolean {
+    const row = this.sessions.get(`${chatId}:${accountId}`)?.items.find((i) => i.id === itemId)
+    const ids = ((row?.kind === 'user' && row.movedIn) || []).filter((id) => this.moves.wasSent(id))
+    this.moves.notSent(ids)
+    if (this.dequeue(chatId, accountId, itemId)) return true
+    this.moves.arrived(ids)
+    return false
+  }
+
   /**
    * What a turn is there for: the person's messages behind it. Handed on with the work, so that taking one message away
    * takes only what is there for it (moveMessage). What nobody's message is behind has an id of its own.
@@ -3227,14 +3243,23 @@ export class Hub implements SessionHost {
     for (const e of [...this.moves.all()]) {
       try {
         if (!e.left) this.leave(e)
-        if (e.sent) {
-          if (this.arrived(e.sent, e.id)) this.moves.drop([e.id], true)
-          else this.moves.mark(e.id, { sent: undefined })
-        }
       } catch (err) {
         console.error('[moves]', (err as Error).message)
       }
     }
+    for (const [id, chat] of this.moves.onTheWay()) {
+      try {
+        if (this.arrived(chat, id)) this.moves.arrived([id])
+        else this.moves.sending([id], null)
+      } catch (err) {
+        console.error('[moves]', (err as Error).message)
+      }
+    }
+  }
+
+  /** What the window is told when it opens. `chats`: those that exist, or null when their list could not be read. */
+  openMoves(): ReturnType<Moves['open']> & { chats: string[] | null } {
+    return { ...this.moves.open(), chats: this.chatsRead ? [...this.chats.keys()] : null }
   }
 
   private arrived(chatId: string, move: string): boolean {
@@ -3245,17 +3270,21 @@ export class Hub implements SessionHost {
 
   /** Sends a message that was a moved draft. The draft counts until the message is saved in this chat, and not a moment longer. */
   private arriving<T>(req: SendRequest, run: () => T): T {
-    const all = Array.isArray(req.moves) ? req.moves : []
-    if (!all.length) return run()
-    const ids = all.filter((id) => this.moves.all().some((e) => e.id === id))
-    for (const id of ids) this.moves.mark(id, { sent: req.chatId })
+    const ids = Array.isArray(req.moves) ? req.moves : []
+    if (!ids.length) return run()
+    if (ids.every((id) => this.moves.wasSent(id))) throw new Error('This message was already sent. To send it again, copy its words into a new message.')
+    this.moves.sending(ids, req.chatId)
     this.moveStep?.('sending')
-    let out: T
+    let out = undefined as T
     try {
       out = run()
     } catch (e) {
-      for (const id of ids) this.moves.mark(id, { sent: undefined })
-      throw e
+      if (!ids.every((id) => this.arrived(req.chatId, id))) {
+        this.moves.sending(ids, null)
+        throw e
+      }
+      // It stands in the chat all the same, so it was sent: given back as a draft it would go twice.
+      this.emit({ type: 'toast', level: 'error', text: (e as Error).message })
     }
     // The draft is on its way out of the window's storage: the message, and a chat made for it just now, go to disk first.
     for (const s of this.sessionsOf(req.chatId)) s.flush()
@@ -3263,7 +3292,7 @@ export class Hub implements SessionHost {
     // A command or a loop leaves no row of its own. Anything else that has not come to stand here yet is looked for at the next start.
     const command = !!req.loop || req.text.trim().startsWith('/')
     this.moveStep?.('sent')
-    this.moves.drop(ids.filter((id) => command || this.arrived(req.chatId, id)), true)
+    this.moves.arrived(ids.filter((id) => command || this.arrived(req.chatId, id)))
     return out
   }
 

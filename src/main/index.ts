@@ -687,7 +687,7 @@ function registerIpc(): void {
     usageSpendHistory: async (action: 'read' | 'cancel') => hub.spend.history(action === 'cancel' ? 'cancel' : 'read'),
 
     setChatLead: (id: string, accountId: string, retry?: boolean) => hub.setChatLead(id, accountId, !!retry),
-    dequeue: async (chatId: string, accountId: string, itemId: string) => hub.dequeue(String(chatId), String(accountId), String(itemId)),
+    dequeue: async (chatId: string, accountId: string, itemId: string) => hub.takeBack(String(chatId), String(accountId), String(itemId)),
     sendNow: async (chatId: string, accountId: string, itemId: string, allowStop?: boolean) => hub.sendNow(String(chatId), String(accountId), String(itemId), allowStop === true),
     remoteInfo: async () => hub.remote.info(),
     remotePair: async () => hub.remote.pair(),
@@ -826,7 +826,7 @@ function registerIpc(): void {
     runWatch: (id: string) => hub.watches.runNow(String(id)),
     inbox: () => hub.watches.inbox(),
     moveMessage: (chatId, accountId, itemId, to) => hub.moveMessage(chatId, accountId, itemId, to),
-    openMoves: () => hub.moves.open(),
+    openMoves: () => hub.openMoves(),
     settleMoves: (ids: string[], how: 'placed' | 'kept' | 'gone') => {
       hub.moves.settle(Array.isArray(ids) ? ids.map(String) : [], how === 'placed' || how === 'kept' ? how : 'gone')
       // The window's own storage is written out some seconds later by itself. Asked for now, there is less to put right after a crash.

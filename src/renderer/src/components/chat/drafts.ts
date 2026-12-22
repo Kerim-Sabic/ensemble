@@ -100,10 +100,10 @@ export interface Drafts {
   /** The chat of this slot is deleted: moved messages in it go on as drafts for a new chat in the folder they came from. The rest goes with the chat. */
   chatGone(slot: string, slotOf: (cwd: string) => string): void
   /**
-   * The same for drafts of chats that were deleted without this window getting to hear of it: the app ended in
-   * between. Nobody can open those slots any more. Returns which moved messages went on from there.
+   * The same for every slot that holds a moved message and whose chat is not among these any more: the app ended
+   * before this window got to hear that it was deleted. Returns which moved messages went on from there.
    */
-  rehome(reachable: (slot: string) => boolean, slotOf: (cwd: string) => string): string[]
+  rehome(chats: string[], slotOf: (cwd: string) => string): string[]
   /** Told which moved messages the person emptied or discarded. */
   onGone(fn: (moves: string[]) => void): void
   /** Every draft worth keeping, newest first. */
@@ -334,12 +334,15 @@ export function createDrafts(storage: Storage | null, opts: { now?: () => number
       save(true)
       changed()
     },
-    rehome(reachable, slotOf) {
+    rehome(chats, slotOf) {
       const went: string[] = []
       for (const [slot, was] of [...map]) {
-        if (reachable(slot) || !holdsMoved(was)) continue
+        if (isNewSlot(slot) || chats.includes(slot) || !holdsMoved(was)) continue
+        // What was never moved goes with its chat: kept where nobody can open it, it would push out a draft of a chat
+        // that exists. With no chats at all it can push out none, and the list may have been lost: then it stays.
+        map.delete(slot)
         const aside = was.aside?.filter((a) => !isMoved(a))
-        put(slot, { ...was, ...(isMoved(was) ? EMPTY_BOX : {}), aside: aside?.length ? aside : undefined })
+        if (!chats.length) put(slot, { ...was, ...(isMoved(was) ? EMPTY_BOX : {}), aside: aside?.length ? aside : undefined })
         went.push(...goOn(was, slotOf))
       }
       if (went.length) {
@@ -417,15 +420,15 @@ export function placeMoved(d: Drafts, m: OpenMove, slotOf: (cwd: string) => stri
  * arrived ('kept') when it was read back from a slot the person can open: a chat that exists, or a new chat. One in
  * the slot of a deleted chat goes on to a new chat first, whether or not the main process still keeps it, and one that
  * is nowhere (the app ended before the window's storage was written) is put where it was going. Both of those are only
- * 'placed': the main process keeps them until a later start has read them back.
+ * 'placed': the main process keeps them until a later start has read them back. When the list of chats could not be
+ * read (null) no chat counts as deleted and no draft as arrived: everything stays as it is until it can be.
  */
-export function settleMoved(d: Drafts, { open, sent }: { open: OpenMove[]; sent: string[] }, slotOf: (cwd: string) => string, chats: string[]): { kept: string[]; placed: string[] } {
+export function settleMoved(d: Drafts, { open, sent }: { open: OpenMove[]; sent: string[] }, slotOf: (cwd: string) => string, chats: string[] | null): { kept: string[]; placed: string[] } {
   if (sent.length) d.dropSent(sent)
-  const there = new Set(chats)
-  const went = d.rehome((slot) => isNewSlot(slot) || there.has(slot), slotOf)
-  const kept = open.filter((m) => d.holds(m.id) && !went.includes(m.id)).map((m) => m.id)
+  const went = chats ? d.rehome(chats, slotOf) : []
+  const kept = chats ? open.filter((m) => d.holds(m.id) && !went.includes(m.id)).map((m) => m.id) : []
   const lost = open.filter((m) => !d.holds(m.id))
-  for (const m of lost) placeMoved(d, { ...m, to: m.to && there.has(m.to) ? m.to : null }, slotOf)
+  for (const m of lost) placeMoved(d, { ...m, to: m.to && chats?.includes(m.to) ? m.to : null }, slotOf)
   return { kept, placed: [...went, ...lost.map((m) => m.id)] }
 }
 

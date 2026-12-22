@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { Hub } from '../../src/main/hub'
 import type { Attachment, Item } from '../../src/shared/types'
 
-export interface MoveOrder { dataDir: string; work: string; out: string; clip: string; step: string; waiting: boolean; text: string; send?: boolean; /** After the move: earlier starts found the draft in the window. */ arrived?: boolean; /** Then these are deleted, one after another. */ remove?: ('here' | 'there')[]; /** Then it is sent into a chat made for it just now. */ fresh?: boolean; /** Only starts, on what an earlier one left behind. */ start?: boolean }
+export interface MoveOrder { dataDir: string; work: string; out: string; clip: string; step: string; waiting: boolean; text: string; send?: boolean; /** Another moved message joined with it in the draft that is sent, by id. */ twin?: string; /** Sent behind other work, and taken back again before it was read. */ back?: boolean; /** After the move: earlier starts found the draft in the window. */ arrived?: boolean; /** Then these are deleted, one after another. */ remove?: ('here' | 'there')[]; /** Then it is sent into a chat made for it just now. */ fresh?: boolean; /** Only starts, on what an earlier one left behind. */ start?: boolean }
 
 const o = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')) as MoveOrder
 const until = async (test: () => boolean): Promise<void> => {
@@ -54,6 +54,7 @@ void (async () => {
   hub.moveStep = (s) => void (s === o.step && die())
   const got = await hub.moveMessage(here.id, lead.id, row.id, there.id)
   if (o.step === 'returned') die()
+  fs.writeFileSync(o.out, JSON.stringify({ here: here.id, there: there.id, lead: lead.id, move: got.id }))
   if (o.arrived) hub.moves.drop([got.id])
   const ids = { here: here.id, there: there.id }
   last = o.remove?.length ? ids[o.remove[o.remove.length - 1]] : ''
@@ -66,7 +67,13 @@ void (async () => {
     hub.send({ chatId: made.id, to: lead.id, text: got.text, attachments: got.files, moves: [got.id] })
     die()
   }
-  if (o.send) hub.send({ chatId: there.id, to: lead.id, text: got.text, attachments: got.files, moves: [got.id] })
+  if (o.back) {
+    hub.send({ chatId: there.id, to: lead.id, text: 'Say hello in one short line' })
+    await until(() => !!hub.sessions.get(`${there.id}:${lead.id}`)?.busy)
+  }
+  if (o.send) hub.send({ chatId: there.id, to: lead.id, text: got.text, attachments: got.files, moves: [got.id, ...(o.twin ? [o.twin] : [])] })
+  if (o.back) hub.takeBack(there.id, lead.id, hub.openChat(there.id).items[lead.id].find((i) => i.kind === 'user' && i.text === o.text)!.id)
+  if (o.step === 'handed') die()
   // Not killed: the check says so.
   fs.writeSync(1, 'finished\n')
   process.exit(0)

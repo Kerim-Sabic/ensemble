@@ -6,8 +6,11 @@
 //   left      the message is withdrawn where it came from (finished at the next start if the app ended before that)
 //   placed    the window has the draft. Its own storage reaches the disk some time later, so the entry stays
 //   over      a later start read the draft back from a place the person can open (settleMoved in drafts.ts), or it was
-//             sent, emptied or discarded by the person. One that was sent is remembered by its id, so a draft of it that
-//             the window reads back after a crash is not kept
+//             sent, emptied or discarded by the person
+//
+// Sending goes by the id alone, whether or not its entry is over: it is written down before the message is saved in
+// its chat, looked for there at the next start if the app ended in between, and remembered once it stands there. A
+// draft of it that the window reads back after a crash is then not kept, and it is never sent a second time.
 import path from 'node:path'
 import type { Attachment, MovedMessage, OpenMove } from '../shared/types'
 import { readJson, writeJson } from './util'
@@ -29,8 +32,6 @@ export interface MoveEntry extends OpenMove {
   loops?: string[]
   /** Withdrawn where it came from. Until then it stands there, and only there. */
   left?: boolean
-  /** Being sent in this chat right now. */
-  sent?: string
 }
 
 const sound = (e: unknown): e is MoveEntry => {
@@ -44,14 +45,17 @@ const SENT_KEPT = 200
 export class Moves {
   private list: MoveEntry[] = []
   private sent: string[] = []
+  /** Being sent right now, and in which chat: by id, as those that were sent are. */
+  private going = new Map<string, string>()
   /** Placed before this start: a draft found in the window now was read from the disk. */
   private older = new Set<string>()
   private asked = false
 
   constructor(private file: string) {
-    const raw = readJson<{ open?: unknown; sent?: unknown } | null>(file, null)
+    const raw = readJson<{ open?: unknown; sent?: unknown; going?: unknown } | null>(file, null)
     this.list = Array.isArray(raw?.open) ? raw.open.filter(sound) : []
     this.sent = Array.isArray(raw?.sent) ? raw.sent.filter((x): x is string => typeof x === 'string') : []
+    this.going = new Map((Array.isArray(raw?.going) ? raw.going : []).filter((x): x is [string, string] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'string'))
     this.older = new Set(this.list.map((e) => e.id))
   }
 
@@ -64,7 +68,7 @@ export class Moves {
   }
 
   private save(next: MoveEntry[]): boolean {
-    if (!writeJson(this.file, { open: next, sent: this.sent })) return false
+    if (!writeJson(this.file, { open: next, sent: this.sent, going: [...this.going] })) return false
     this.list = next
     return true
   }
@@ -80,11 +84,42 @@ export class Moves {
     if (!this.save(next)) this.list = next
   }
 
-  drop(ids: string[], sent = false): void {
+  drop(ids: string[]): void {
     const next = this.list.filter((e) => !ids.includes(e.id))
     if (next.length === this.list.length) return
-    if (sent) this.sent = [...this.sent.filter((id) => !ids.includes(id)), ...ids].slice(-SENT_KEPT)
     if (!this.save(next)) this.list = next
+  }
+
+  /** These are being sent in this chat, or (null) that came to nothing and they are drafts as before. */
+  sending(ids: string[], chatId: string | null): void {
+    for (const id of ids) if (chatId) this.going.set(id, chatId)
+    else this.going.delete(id)
+    this.save(this.list)
+  }
+
+  /** Which are on their way, and where to. */
+  onTheWay(): [string, string][] {
+    return [...this.going]
+  }
+
+  /** These stand in their chat as sent messages: whatever else is known of them is over. */
+  arrived(ids: string[]): void {
+    if (!ids.length) return
+    for (const id of ids) this.going.delete(id)
+    this.sent = [...this.sent.filter((id) => !ids.includes(id)), ...ids].slice(-SENT_KEPT)
+    const next = this.list.filter((e) => !ids.includes(e.id))
+    if (!this.save(next)) this.list = next
+  }
+
+  /** These were taken back before anyone read them. */
+  notSent(ids: string[]): void {
+    if (!ids.length) return
+    this.sent = this.sent.filter((id) => !ids.includes(id))
+    this.save(this.list)
+  }
+
+  wasSent(id: string): boolean {
+    return this.sent.includes(id)
   }
 
   /** What the window has to hold: everything that has left its chat and has not arrived for good. And what it must not hold any more. */
@@ -92,7 +127,7 @@ export class Moves {
     // A window that opens again in the same run may read its drafts from memory: that says nothing about the disk.
     if (this.asked) this.older.clear()
     this.asked = true
-    const open = this.list.filter((e) => e.left && !e.sent).map(({ id, to, cwd, text, files }) => ({ id, to, cwd, text, files: files.map((f: Attachment) => ({ path: f.path, name: f.name, kind: f.kind })) }))
+    const open = this.list.filter((e) => e.left && !this.going.has(e.id)).map(({ id, to, cwd, text, files }) => ({ id, to, cwd, text, files: files.map((f: Attachment) => ({ path: f.path, name: f.name, kind: f.kind })) }))
     return { open, sent: [...this.sent] }
   }
 
