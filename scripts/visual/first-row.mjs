@@ -67,6 +67,10 @@ shot('reply-tall')
 step(`window.B = await fresh('Opened from history'); put(B, pair(B, REPLY)); await st().openChat(B); await sl(900); return rows1('opened from history, tall window', B)`)
 // 3. Away and back.
 step(`await st().openChat(A); await sl(700); return rows1('switched back', A)`)
+// Side by side, where the chat is drawn in a narrow column of its own.
+step(`st().setView('team'); await sl(1200); const out = rows1('side by side', A); return out + ' | columns ' + document.querySelectorAll('[data-end]').length`)
+shot('side-by-side')
+step(`st().setView('chat'); await sl(700); return rows1('back to the chat', A)`)
 // 4. Short and narrow windows.
 step(`window.C = await fresh('Short window'); await st().openChat(C); await sl(400); put(C, pair(C, REPLY)); await sl(900); return rows1('reply arrives, short window', C)`, { size: [1280, 1060] })
 shot('reply-short')
