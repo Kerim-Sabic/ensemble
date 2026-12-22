@@ -125,7 +125,7 @@ export class Away {
     if (this.closed || this.presence.absence?.id !== a.id || this.presence.answered === a.id) return
     const waiting = new Set(stories.filter((s) => this.waits(s.chatId)).map((s) => s.chatId))
     if (!worthOffering(countsOf(stories, waiting))) return
-    this.pending = { ...a, chats: stories.map((s) => ({ chatId: s.chatId, title: s.title, state: s.state, ...(s.tasks.some((t) => t.review) ? { review: true } : {}) })) }
+    this.pending = { ...a, chats: stories.map((s) => ({ chatId: s.chatId, title: s.title, state: s.state, ...(s.short ? { short: true } : {}), ...(s.tasks.some((t) => t.review) ? { review: true } : {}) })) }
     this.host.offer(this.pending)
   }
 

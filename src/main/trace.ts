@@ -258,6 +258,15 @@ export class Tracer {
     }
   }
 
+  /** A message moved to another chat, with when it was sent here. */
+  moved(chatId: string, agent: string, from: number): void {
+    try {
+      this.write(chatId, { t: 'moved', ts: Date.now(), agent, from })
+    } catch {
+      this.failures++
+    }
+  }
+
   /** Whether a chat's trace is still what was written: every record is linked to the one before it. */
   async verify(chatId: string): Promise<ChainReport> {
     await this.flush(chatId)

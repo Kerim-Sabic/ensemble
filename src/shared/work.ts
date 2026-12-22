@@ -165,13 +165,21 @@ function substantial(items: Item[], from: number, to: number, tasks: Task[], goa
 }
 
 /** The latest job in one transcript: where its request is, where it ends, and whether something else was asked after. */
-function findJob(items: Item[], tasks: Task[], goal: Goal | null | undefined): { at: number; end: number; later: boolean } | null {
+function findJob(items: Item[], tasks: Task[], goal: Goal | null | undefined): { at: number; end: number; later: boolean; until?: number } | null {
   let end = items.length
   let later = false
+  let until: number | undefined
   for (let i = items.length - 1, seen = 0; i >= 0 && seen < 25; i--) {
+    // Moved to another chat: what came after it here was its work, and nothing of it is offered again in this one.
+    const it = items[i]
+    if (it.kind === 'user' && it.moved?.ran) {
+      end = i
+      until = it.ts
+      continue
+    }
     if (!requestLike(items[i])) continue
     seen++
-    if (substantial(items, i, end, tasks, goal)) return { at: i, end, later }
+    if (substantial(items, i, end, tasks, goal)) return { at: i, end, later, until }
     // A later request that was not a job: a thanks ends nothing; anything else is another question.
     if (!ACK_WORDS.test((items[i] as UserItem).text)) later = true
     end = i
@@ -235,7 +243,7 @@ export function workState(w: WorkInput): WorkState {
     else if (CHANGES_WANTED.test(t)) readOnly = false
   }
 
-  const tasks = w.tasks.filter((t) => t.createdAt >= from)
+  const tasks = w.tasks.filter((t) => t.createdAt >= from && !(job.until && t.createdAt >= job.until))
   const ev = w.evidence
   const checks = (ev?.runs || []).filter((r) => r.state !== 'not-run')
   const reviews = (ev?.reviewed || []).filter((r) => !r.earlier)

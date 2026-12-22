@@ -48,8 +48,8 @@ export const Sky = memo(function Sky({ from, to }: { from: number; to: number })
   )
 })
 
-export type RowEnd = 'done' | 'waiting' | 'broke' | 'running'
-const END_WORD: Record<RowEnd, string> = { done: 'finished', waiting: 'waits for you', broke: 'did not finish', running: 'still running' }
+export type RowEnd = 'done' | 'part' | 'waiting' | 'broke' | 'running'
+const END_WORD: Record<RowEnd, string> = { done: 'finished', part: 'finished in part', waiting: 'waits for you', broke: 'did not finish', running: 'still running' }
 
 /**
  * The night as a line. Each chat is one row across the hours, each account that worked on it a trail in its colour,

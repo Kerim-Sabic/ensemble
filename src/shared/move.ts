@@ -95,5 +95,5 @@ export function movedNote(how: MovedMessage['how'], tasks: number, missing: stri
   const files = missing.length ? ` ${missing.length === 1 ? `${missing[0]} is` : `${missing.length} files are`} no longer on this computer and did not go along.` : ''
   if (how === 'unread') return `It is a draft there. Nothing was done with it here.${files}`
   if (how === 'joined') return `It is a draft there. The reply under way here goes on.${files}`
-  return `It is a draft there.${how === 'stopped' ? ` The work on it here was stopped${tasks ? `, with ${tasks} ${tasks === 1 ? 'part' : 'parts'} of it` : ''}.` : ''} What was already done here stays.${files}`
+  return `It is a draft there.${how === 'stopped' ? ` The work on it here was stopped${tasks ? `, and ${tasks === 1 ? 'the part' : `the ${tasks} parts`} handed to teammates called off` : ''}.` : ''} What was already done here stays.${files}`
 }

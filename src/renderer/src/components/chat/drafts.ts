@@ -307,6 +307,15 @@ export function onSlotChange(from: string, to: string, pick: { seq: number; from
   return newSlot(pick.from, windows) === from && newSlot(pick.to, windows) === to ? 'carry' : 'load'
 }
 
+/** Puts a message moved from another chat in a slot's box, unsent. A draft already there keeps the box; the message waits just above it. */
+export function placeMoved(d: Drafts, slot: string, text: string, attachments: Attachment[], cwd?: string | null): 'box' | 'beside' {
+  const beside = hasBox(d.get(slot))
+  if (beside) d.setAside(slot, { text, attachments, extras: NO_EXTRAS, why: 'moved' }, cwd)
+  else d.set(slot, { text, attachments, extras: NO_EXTRAS, undo: null, ...(cwd ? { cwd } : {}) })
+  d.save(true)
+  return beside ? 'beside' : 'box'
+}
+
 /** Where a failed message goes back to: the chat that was made for it, if any, or the slot it was written in. */
 export function failedTarget(sentFrom: string, created: string | null): string {
   return created || sentFrom

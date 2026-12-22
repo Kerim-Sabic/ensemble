@@ -1,14 +1,14 @@
 // "Move to another chat": the way out when a message went to the wrong one. The offer beside a message just sent,
 // the picker, and the small note that stays where the message was. The rules and the words are in src/shared/move.ts.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, CornerUpRight, FileText, Search, SquarePen } from 'lucide-react'
+import { create } from 'zustand'
+import { ArrowRight, CornerUpRight, FileText, Search, SquarePen, X } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { canMove, movePlaces, moveWill, movedWork, plainFiles, stillOnIt, MOVE_SHOWN_MS } from '@shared/move'
 import { agentKey, isBusy, useStore } from '@/store'
 import { api, cn, errorText, folderLabel, relative } from '@/lib/util'
 import { Button, IconButton, Modal } from '../ui'
-import { NO_EXTRAS } from './composer/extras'
-import { drafts, hasBox, newSlot } from './drafts'
+import { drafts, hasBox, newSlot, placeMoved } from './drafts'
 
 type UserItem = Extract<Item, { kind: 'user' }>
 const NO_TASKS: never[] = []
@@ -83,7 +83,12 @@ export function MovedRow({ item }: { item: UserItem }) {
           )}
         </div>
       )}
-      <p className="mt-1.5 max-w-[82%] text-right text-[12.5px] leading-snug text-ink-2">
+      {!!item.attachments?.length && (
+        <p className="mt-1.5 flex max-w-[82%] items-center gap-1.5 text-[12px] text-ink-3">
+          <FileText aria-hidden className="size-3.5 shrink-0" /> <span className="truncate">{item.attachments.map((a) => a.name).join(', ')}</span>
+        </p>
+      )}
+      <p className="mt-1.5 max-w-[min(82%,58ch)] text-right text-[12.5px] leading-snug text-balance text-ink-2">
         <CornerUpRight aria-hidden className="mr-1.5 inline size-3.5 align-[-2px] text-ink-3" />
         Moved to{' '}
         {there ? (
@@ -99,15 +104,37 @@ export function MovedRow({ item }: { item: UserItem }) {
   )
 }
 
-/** Puts a moved message in a chat's box, unsent. A draft already there keeps the box; the message waits just above it. */
-export function placeDraft(slot: string, text: string, files: UserItem['attachments'], cwd?: string | null): 'box' | 'beside' {
-  const attachments = plainFiles(files)
-  const had = drafts.get(slot)
-  const beside = hasBox(had)
-  if (beside) drafts.setAside(slot, { text, attachments, extras: NO_EXTRAS, why: 'moved' }, cwd)
-  else drafts.set(slot, { text, attachments, extras: NO_EXTRAS, undo: null, ...(cwd ? { cwd } : {}) })
-  drafts.save(true)
-  return beside ? 'beside' : 'box'
+/** What arrived in a chat's box just now, by slot. Only said while it is news: a restart leaves an ordinary draft. */
+const useArrived = create<{ at: Record<string, { from: string; how: 'box' | 'beside'; more: string } | undefined> }>(() => ({ at: {} }))
+const arrived = (slot: string, v?: { from: string; how: 'box' | 'beside'; more: string }): void => useArrived.setState((s) => ({ at: { ...s.at, [slot]: v } }))
+
+/** Above the box: where the words in it came from, and that they are not sent. It goes with the draft it speaks of. */
+export function ArrivedLine({ slot, empty, aside }: { slot: string; empty: boolean; aside: boolean }) {
+  const a = useArrived((s) => s.at[slot])
+  // The box takes the draft over a moment after the chat opens: only words that were there and have gone end the line.
+  const had = useRef(false)
+  const there = a?.how === 'box' ? !empty : aside
+  useEffect(() => {
+    had.current = false
+  }, [slot, a])
+  useEffect(() => {
+    if (there) had.current = true
+    else if (a && had.current) arrived(slot)
+  }, [there, a, slot])
+  if (!a) return null
+  return (
+    <div role="status" data-arrived className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface py-1.5 pr-1.5 pl-3.5 text-[12.5px] shadow-card">
+      <CornerUpRight aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />
+      <span className="min-w-0 flex-1 leading-snug text-ink-2">
+        <span className="font-medium text-ink">{a.how === 'box' ? `Moved here from “${a.from}”, not sent.` : 'Your draft here keeps the box.'}</span>{' '}
+        {a.how === 'box' ? 'Send it when it reads right.' : `The message from “${a.from}” waits below, not sent.`}
+        {a.more && <span className="text-warn"> {a.more}</span>}
+      </span>
+      <button type="button" aria-label="Hide this line" onClick={() => arrived(slot)} className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-4 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--link)]">
+        <X className="size-3.5" />
+      </button>
+    </div>
+  )
 }
 
 const NEW = 'new'
@@ -159,7 +186,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
   const waiting = !!(item.queued || item.unsent)
   const stops = !waiting && !item.steered && (busy || tasks > 0)
   const target = chosen === NEW ? null : chats.find((c) => c.id === chosen)
-  const label = target ? `“${target.title.length > 34 ? `${target.title.slice(0, 33)}…` : target.title}”` : 'a new chat'
+  const label = target ? `“${target.title.length > 30 ? `${target.title.slice(0, 29).trimEnd()}…` : target.title}”` : 'a new chat'
   const approvals = item.attachments?.some((a) => a.nativeVideoFor || a.nativeAudioFor)
 
   const go = async (): Promise<void> => {
@@ -167,21 +194,22 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
     setGoing(true)
     try {
       const got = await api.moveMessage(chatId, accountId, itemId, target?.id ?? null)
-      const put = placeDraft(target ? target.id : newSlot(chat.cwd, platform === 'win32'), got.text, got.files, target ? null : chat.cwd)
+      const slot = target ? target.id : newSlot(chat.cwd, platform === 'win32')
+      const put = placeMoved(drafts, slot, got.text, plainFiles(got.files), target ? null : chat.cwd)
+      arrived(slot, {
+        from: chat.title,
+        how: put,
+        more: [
+          approvals ? 'Approvals for its video or sound stayed behind: give them again here.' : '',
+          got.missing.length ? `${got.missing.length === 1 ? `${got.missing[0]} is` : `${got.missing.length} files are`} no longer on this computer.` : '',
+        ].filter(Boolean).join(' '),
+      })
       const s = useStore.getState()
       s.setModal(null)
       if (target) await s.openChat(target.id)
       else s.openDraft(chat.cwd)
       const now = useStore.getState()
       if (target && now.view !== 'chat') now.setView('chat')
-      toast(
-        [
-          put === 'box' ? 'It is in the message box here, unsent.' : 'You already had a draft here, so it is untouched. The moved message waits just above the box, unsent.',
-          approvals ? 'Approvals for its video or sound stay behind: give them again here.' : '',
-          got.missing.length ? `${got.missing.length === 1 ? `${got.missing[0]} is` : `${got.missing.length} files are`} no longer on this computer.` : '',
-        ].filter(Boolean).join(' '),
-        approvals || got.missing.length ? 'warn' : 'info',
-      )
     } catch (e) {
       toast(errorText(e), 'error')
       setGoing(false)
@@ -230,7 +258,8 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
             className="selectable h-9 w-full rounded-[10px] bg-surface pr-3 pl-9 text-[13px] shadow-[inset_0_0_0_1px_var(--line-2)] outline-none placeholder:text-ink-4 focus:shadow-[inset_0_0_0_1.5px_var(--link)]"
           />
         </label>
-        <ul ref={list} id="move-places" role="listbox" aria-label="Chats" className="-mx-2 mt-2 max-h-[min(300px,38vh)] min-h-0 overflow-y-auto">
+        <div id="move-places" role="listbox" aria-label="Chats" className="-mx-2 mt-2 min-h-0">
+        <ul ref={list} role="presentation" className="max-h-[min(300px,33vh)] overflow-y-auto">
           {places.map(({ chat: c, named }) => (
             <li key={c.id} id={`move-${c.id}`} role="option" aria-selected={chosen === c.id} data-place onClick={() => setPick(c.id)} onDoubleClick={() => void go()} className={cn(row, 'cursor-default', chosen === c.id ? 'bg-active' : 'hover:bg-hover')}>
               <span className="min-w-0 flex-1">
@@ -243,19 +272,23 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
               <span className="tabular shrink-0 text-[12px] text-ink-3">{hasBox(drafts.get(c.id)) ? 'has a draft' : relative(c.updatedAt)}</span>
             </li>
           ))}
-          <li id={`move-${NEW}`} role="option" aria-selected={chosen === NEW} data-place onClick={() => setPick(NEW)} onDoubleClick={() => void go()} className={cn(row, 'cursor-default', chosen === NEW ? 'bg-active' : 'hover:bg-hover')}>
+          {query.trim() && !places.length && <li role="presentation" className="px-3 py-2 text-[12.5px] text-ink-3">No chat with that name.</li>}
+        </ul>
+        <div className="mt-1 border-t border-line pt-1">
+          <div id={`move-${NEW}`} role="option" aria-selected={chosen === NEW} data-place onClick={() => setPick(NEW)} onDoubleClick={() => void go()} className={cn(row, 'cursor-default', chosen === NEW ? 'bg-active' : 'hover:bg-hover')}>
             <SquarePen aria-hidden className="size-4 shrink-0 text-ink-3" />
             <span className="min-w-0 flex-1">
               <span className="block text-[13.5px] font-medium">A new chat</span>
               <span className="block truncate text-[12px] text-ink-3">in {folderLabel(chat.cwd, home)}, until you pick another folder there</span>
             </span>
-          </li>
-        </ul>
+          </div>
+        </div>
+        </div>
         <p className="mt-3 text-[12.5px] leading-snug text-ink-2" data-move-will>{moveWill({ name, waiting, joined: !!item.steered, busy, tasks, changed })}</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" disabled={going} onClick={() => setModal(null)}>Cancel</Button>
           <Button variant="primary" disabled={going} onClick={() => void go()}>
-            <span className="max-w-[320px] truncate">{going ? 'Moving…' : stops ? `Stop here and move to ${label}` : `Move to ${label}`}</span> <ArrowRight className="size-3.5" />
+            <span className="max-w-[400px] truncate">{going ? 'Moving…' : stops ? `Stop here and move to ${label}` : `Move to ${label}`}</span> <ArrowRight className="size-3.5" />
           </Button>
         </div>
       </div>

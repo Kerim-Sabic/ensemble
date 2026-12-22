@@ -162,6 +162,8 @@ export interface AwayStory {
   at: number
   /** Went on after the person came back. */
   later?: boolean
+  /** Its reply finished, but these parts of it did not, and nobody has finished them since: task ids. */
+  short?: string[]
   words?: AwayWords
   /** Why it stopped or failed, in the app's or the provider's own words. */
   why?: string
@@ -219,7 +221,10 @@ export interface AwayDigest {
 }
 
 export interface AwayCounts {
+  /** Finished, all of it. */
   done: number
+  /** Answered, with a part that did not finish. */
+  part?: number
   running: number
   /** Stopped or failed. */
   broke: number
@@ -228,7 +233,7 @@ export interface AwayCounts {
 
 /** What the card that offers the page is told: enough to count and name, no words from any chat. */
 export interface AwayOffer extends Absence {
-  chats: { chatId: string; title: string; state: AwayState; /** Finished changes there wait for a review. */ review?: boolean }[]
+  chats: { chatId: string; title: string; state: AwayState; /** Finished, but not all of it. */ short?: boolean; /** Finished changes there wait for a review. */ review?: boolean }[]
 }
 
 export interface AwayInput {
@@ -299,6 +304,8 @@ const ENDED: Record<string, AwayTask['state'] | undefined> = { done: 'done', fai
 /** One the app stopped is on file as failed, but it did not fail at its work. */
 const stateOf = (t: Pick<Task, 'status' | 'stopped'>): AwayTask['state'] | undefined => (t.status === 'failed' && t.stopped ? 'stopped' : ENDED[t.status])
 
+const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
+
 /** How one part ended, beside its name. Nothing for one that is done. */
 export const partWords = (t: Pick<AwayTask, 'state' | 'by'>): string =>
   t.state === 'done' ? '' : t.by === 'limit' ? 'stopped at its limit' : t.by === 'loop' ? 'stopped, going in circles' : t.state === 'failed' ? 'did not finish' : 'stopped'
@@ -321,13 +328,29 @@ export function checksOf(runs: CheckRun[] | undefined): AwayChecks | undefined {
   return { state, what: [...new Set(of.map((r) => r.what))], ...(of.length === 1 && of[0].summary ? { line: of[0].summary } : {}) }
 }
 
+/**
+ * Without the work on messages that belonged elsewhere: the person moved those on, so what came of them here is no news
+ * of this chat. That is all their reader did on them, the parts it handed out for them, and the turns that ended with the move.
+ */
+function withoutMoved(recs: TraceRecord[], tasks: Task[]): { recs: TraceRecord[]; tasks: Task[] } {
+  const gone = recs.filter((r): r is Extract<TraceRecord, { t: 'moved' }> => r.t === 'moved')
+  if (!gone.length) return { recs, tasks }
+  // A stop is written down a moment before or after the move itself.
+  const withIt = (ts: number | undefined): boolean => ts !== undefined && gone.some((g) => ts >= g.ts - 15_000 && ts <= g.ts + 5_000)
+  return {
+    recs: recs.filter((r) => r.t !== 'moved' && !gone.some((g) => 'agent' in r && r.agent === g.agent && r.ts >= g.from && r.ts <= g.ts + 5_000) && !(r.t === 'turn-end' && r.status === 'interrupted' && withIt(r.ts))),
+    tasks: tasks.filter((t) => !gone.some((g) => t.from === g.agent && t.createdAt >= g.from && t.createdAt <= g.ts) && !(t.status === 'cancelled' && withIt(t.finishedAt))),
+  }
+}
+
 /** One chat's part of the page, or null when nothing happened in it in that time. */
 export function storyOf(i: AwayInput): AwayStory | null {
   const within = (ts: number | undefined): boolean => ts !== undefined && ts >= i.from && ts <= i.to
-  const recs = i.recs.filter((r) => r.ts >= i.from && r.ts <= i.now)
+  const own = withoutMoved(i.recs, i.tasks)
+  const recs = own.recs.filter((r) => r.ts >= i.from && r.ts <= i.now)
   const runs = runsOf(recs, i)
   const ends = recs.filter((r): r is Extract<TraceRecord, { t: 'turn-end' }> => r.t === 'turn-end')
-  const tasks = i.tasks.filter((t) => stateOf(t) && within(t.finishedAt))
+  const tasks = own.tasks.filter((t) => stateOf(t) && within(t.finishedAt))
   // Handed out and not begun: nobody is on it this moment, and it is not finished either.
   const open = i.tasks.filter((t) => t.status === 'queued' || t.status === 'running')
   const running = i.busy.size > 0 || (open.length > 0 && !i.chat.recovery)
@@ -338,8 +361,8 @@ export function storyOf(i: AwayInput): AwayStory | null {
   if (!happened) return null
 
   // The lead speaks for the chat. In a chat whose lead has changed, whoever led it then does.
-  const own = ends.filter((r) => r.agent === i.lead)
-  const led = own.length ? own : ends.filter((r) => i.base(r.agent) === r.agent)
+  const byLead = ends.filter((r) => r.agent === i.lead)
+  const led = byLead.length ? byLead : ends.filter((r) => i.base(r.agent) === r.agent)
   const last = led.at(-1)
   const said = [...led].reverse().find((r) => r.status === 'done' && r.said && within(r.ts)) || [...led].reverse().find((r) => r.status === 'done' && r.said)
   const newestTask = [...tasks].sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))[0]
@@ -375,6 +398,10 @@ export function storyOf(i: AwayInput): AwayStory | null {
     why = 'The record ends in the middle of the work.'
   } else state = 'stopped'
 
+  // The last reply came after them and may know better; the page still says that they are open. One the lead or the
+  // person called off is not: it was not wanted any more.
+  const short = state !== 'done' ? [] : tasks.filter((t) => t.status === 'failed' && !tasks.some((o) => o.status === 'done' && (o.finishedAt || 0) > (t.finishedAt || 0) && same(o.title, t.title))).map((t) => t.id)
+
   const evidence = evidenceOf(recs, i.from, i.now, (id) => i.name(id))
   const seen = new Set<string>()
   const made: AwayMade[] = []
@@ -404,6 +431,7 @@ export function storyOf(i: AwayInput): AwayStory | null {
     ...(why ? { why } : {}),
     ...(last ? { place: { agent: last.agent, item: last.item } } : {}),
     ...(part ? { part: part.id } : {}),
+    ...(short.length ? { short } : {}),
     ...(Number.isFinite(parked) ? { resumesAt: parked } : {}),
     ...(goalOver ? { goal: { text: goalOver.text, status: goalOver.status } } : {}),
     tasks: tasks
@@ -447,10 +475,12 @@ export function orderStories(list: AwayStory[]): AwayStory[] {
  * The numbers for the headline. A chat that waits for the person is counted there and not again as stopped or
  * still running, so the parts add up to what is on the page. `loose`: questions that belong to no chat.
  */
-export function countsOf(stories: { chatId: string; state: AwayState }[], waiting: Set<string>, loose = 0): AwayCounts {
+export function countsOf(stories: { chatId: string; state: AwayState; short?: string[] | boolean }[], waiting: Set<string>, loose = 0): AwayCounts {
   const n = (f: (s: AwayState) => boolean): number => stories.filter((x) => f(x.state) && !waiting.has(x.chatId)).length
+  const part = stories.filter((x) => x.state === 'done' && x.short).length
   return {
-    done: stories.filter((x) => x.state === 'done').length,
+    done: stories.filter((x) => x.state === 'done').length - part,
+    ...(part ? { part } : {}),
     running: n((s) => s === 'running'),
     broke: n((s) => s === 'stopped' || s === 'failed'),
     waiting: waiting.size + loose,
@@ -481,7 +511,7 @@ export function workersOf(stories: AwayStory[], name: (id: string) => string): A
 }
 
 /** Whether there is anything to come back to. Work that is merely still going is not a reason to speak up. */
-export const worthOffering = (c: AwayCounts): boolean => c.done + c.broke + c.waiting > 0
+export const worthOffering = (c: AwayCounts): boolean => c.done + (c.part || 0) + c.broke + c.waiting > 0
 
 // ───────────── in words ─────────────
 
@@ -505,6 +535,7 @@ export function headline(c: AwayCounts): string {
     if (n) parts.push(`${count(n, !parts.length)} ${n === 1 ? one : many}`)
   }
   say(c.done, 'chat finished', 'chats finished')
+  say(c.part || 0, parts.length ? 'finished in part' : 'chat finished in part', parts.length ? 'finished in part' : 'chats finished in part')
   say(c.waiting, parts.length ? 'needs you' : 'chat needs you', parts.length ? 'need you' : 'chats need you')
   say(c.broke, parts.length ? 'did not finish' : 'chat did not finish', parts.length ? 'did not finish' : 'chats did not finish')
   if (!parts.length) return c.running ? `${count(c.running, true)} ${c.running === 1 ? 'chat is' : 'chats are'} still being worked on.` : 'Nothing happened while you were away.'

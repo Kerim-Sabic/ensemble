@@ -3066,11 +3066,13 @@ export class Hub implements SessionHost {
     const place = { chatId: target?.id ?? null, title: target?.title || 'a new chat', at: Date.now() }
     let how: MovedMessage['how'] = 'over'
     let tasks = 0
+    let ran = false
     if (this.dequeue(chatId, accountId, itemId)) how = 'unread'
     else if (row.steered) how = 'joined'
     else {
       // Marked before anything is stopped: a stop puts unread messages back in line, and this one must not be.
-      session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: '' } })
+      ran = !row.unsent
+      session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: '', ran } })
       // A teammate that took over since, because this one ran out of allowance, has the message now.
       const readers = [accountId, ...(chat.cover?.from === accountId && chat.cover.at >= row.ts ? [chat.cover.to] : [])]
       const open = movedWork(this.tasksOf(chatId), readers, row.ts)
@@ -3087,7 +3089,8 @@ export class Hub implements SessionHost {
     }
     const files = row.attachments || []
     const missing = files.filter((a) => !exists(a.path)).map((a) => a.name)
-    session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: movedNote(how, tasks, missing) } })
+    session.patch(itemId, { queued: false, unsent: false, withdrawn: true, moved: { ...place, note: movedNote(how, tasks, missing), ...(ran ? { ran } : {}) } })
+    if (ran) this.tracer.moved(chatId, accountId, row.ts)
     // Taken out of the line it left the window's list; it comes back there as the note.
     const noted = find()
     if (how === 'unread' && noted) this.emit({ type: 'item', chatId, accountId, item: noted })

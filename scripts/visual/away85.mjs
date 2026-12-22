@@ -105,10 +105,11 @@ class Night {
         c.updatedAt = Math.max(c.updatedAt, to)
         return api
       },
-      task(tid, title, who, from, to, { status = 'done', result = 'Done.', worktree } = {}) {
-        made.tasks.push({ id: tid, chatId: id, title, brief: title, from: M, to: who, status, createdAt: from, startedAt: from, finishedAt: to, result, ...(worktree ? { worktree } : {}) })
+      task(tid, title, who, from, to, { status = 'done', result = 'Done.', worktree, stopped } = {}) {
+        made.tasks.push({ id: tid, chatId: id, title, brief: title, from: M, to: who, status, createdAt: from, startedAt: from, finishedAt: to, result, ...(worktree ? { worktree } : {}), ...(stopped ? { stopped } : {}) })
         return api
       },
+      ask(who, r) { row(who, r); return api },
       notice(who, r) { row(who, { kind: 'notice', level: 'warn', ...r }); return api },
     }
     night.chats.push(made)
@@ -181,6 +182,13 @@ function busy(n, { broke = true, needs = true } = {}) {
       wrote: ['src/refunds/retry.ts', 'tests/refunds.test.ts'], run: ['Tests', 'pnpm test refunds', true, '12 passed'],
       said: 'Found it. The retry sent the refund again when the bank answered late, because nothing remembered that the first one was on its way. Every refund now carries a key of its own, so a second try changes nothing. Twelve tests cover it, among them the late answer that caused this.',
     })
+  n.chat('links', 'Broken links in the help pages', 'help-centre', 'Go through every help page and fix the links that lead nowhere.')
+    .turn(M, n.at(0, 30), n.at(0, 34), { said: 'Handed out in two parts.' })
+    .turn(C, n.at(0, 35), n.at(1, 50), { wrote: ['pages/billing.md', 'pages/account.md'], said: 'Outcome: done\n\nThe first 120 pages.' })
+    .turn(HE, n.at(0, 35), n.at(2, 35), { status: 'interrupted', wrote: ['pages/team.md'] })
+    .turn(M, n.at(2, 36), n.at(2, 44), { said: 'The first 120 pages are clean: 31 links repaired, 4 removed because the page is gone for good. The other 94 are not checked to the end. Hello was stopped at the two hour limit with 58 of them done, so 36 are left. Say the word and I hand those out again.' })
+    .task('t1', 'Pages 1 to 120', C, n.at(0, 35), n.at(1, 50))
+    .task('t2', 'Pages 121 to 214', HE, n.at(0, 35), n.at(2, 35), { status: 'failed', stopped: 'limit', result: 'The app stopped this task because it ran for 120 minutes. It is not finished.' })
   if (needs) {
     n.chat('login', 'Sign-in with a passkey', 'northwind', 'Add passkeys next to the password sign-in.')
       .turn(M, n.at(1, 40), n.at(1, 52), { said: 'Handed to Claude 3.' })
@@ -190,12 +198,19 @@ function busy(n, { broke = true, needs = true } = {}) {
     n.chat('import', 'Import the old customer list', 'northwind-api', 'Bring the 2019 customer list into the new database.', { recovery: { at: n.at(5, 30), tasks: ['Match the old ids'], agents: [HE], told: false } })
       .turn(M, n.at(4, 40), n.at(4, 52), { said: 'Hello is matching the old ids now.' })
       .turn(HE, n.at(4, 53), n.at(5, 30), { status: 'interrupted' })
-      .notice(M, { id: 'n-resume', ts: n.at(5, 30), text: 'Ensemble closed while Hello was working here.', action: { kind: 'resume' } })
+      .ask(HE, { id: 'q-import', ts: n.at(5, 29), kind: 'question', status: 'expired', cut: { when: 'waiting' }, questions: [{ question: 'Two customers share the id 2217. Which one keeps it?', options: [{ label: 'The older one' }, { label: 'The one with orders' }] }] })
+      .notice(M, { id: 'n-resume', ts: n.at(5, 30), text: 'Hello was waiting for you when Ensemble closed. That request is closed and nothing was approved. Continue, and the work goes on from the saved conversation. You are asked again if it is still needed.',
+        action: { kind: 'resume', asks: [{ who: HE, itemId: 'q-import', ask: 'question', when: 'waiting', title: 'Two customers share the id 2217. Which one keeps it?', detail: 'The older one, The one with orders' }] } })
   }
   if (broke) {
     n.chat('search', 'Faster search on the help pages', 'help-centre', 'Make the search on the help pages answer while people type.')
       .turn(M, n.at(2, 30), n.at(3, 2), { wrote: ['src/search/index.ts'], said: 'The index is built when the site is, and holds all 214 pages in 90 KB. Next is the box itself.' })
       .turn(M, n.at(3, 3), n.at(3, 26), { status: 'error', error: 'The connection to Claude was lost and did not come back after five tries.' })
+    if (!needs)
+      n.chat('names', 'Shorter names for the export files', 'northwind-api', 'Give the export files names people can read.')
+        .turn(M, n.at(5, 2), n.at(5, 6), { said: 'Handed to ChatGPT.' })
+        .turn(G, n.at(5, 7), n.at(5, 41), { status: 'interrupted', wrote: ['src/export/names.ts'] })
+        .task('t1', 'Rename the export files', G, n.at(5, 7), n.at(5, 41), { status: 'failed', stopped: 'loop', result: 'The app stopped this task because it ran the same command eleven times with the same result. It is not finished.' })
   }
 }
 
@@ -203,7 +218,7 @@ function busy(n, { broke = true, needs = true } = {}) {
 
 const open = (o = '') => `await until(() => st().chats.length > 0, 'the chats'); st().setView('now'); await until(() => find('[data-open-away]'), 'the way in'); find('[data-open-away]').click(); await until(() => page() && find('.away-sky'), 'the page'); await sl(1500); ${o}`
 const top = `page().scrollTo(0, 0); await sl(120);`
-const sizes = { wide: [1440, 900], full: [1920, 1080], small: [980, 700] }
+const sizes = { wide: [1440, 900], full: [1920, 1080], small: [960, 660] }
 
 const scenes = {
   busy: {
@@ -211,7 +226,8 @@ const scenes = {
     steps: [
       { size: sizes.wide, theme: 'light', wait: 1200 }, { js: setup },
       // One chat goes on right now, so "still running" is real, and one question waits.
-      { js: `const c = await ensemble.createChat({ title: 'Voice for the demo film', cwd: st().chats[0].cwd }); await ensemble.send({ chatId: c.id, to: st().settings.leadId, text: 'Make three voice samples' }); await sl(4200)` },
+      { js: `const c = await ensemble.createChat({ title: 'Voice for the demo film', cwd: st().chats[0].cwd }); await ensemble.send({ chatId: c.id, to: st().settings.leadId, text: 'Make three voice samples' })
+        const r = await ensemble.createChat({ title: 'Every page read once more', cwd: st().chats[0].cwd }); await ensemble.send({ chatId: r.id, to: st().settings.leadId, text: 'Ask a teammate to read every page without stopping' }); await sl(4200)` },
       { js: `${open()} return fits()`, shot: 'busy-light-1440.png' },
       { js: `page().scrollTo(0, 560); await sl(700)`, shot: 'busy-light-1440-b.png' },
       { js: `page().scrollTo(0, 1250); await sl(700)`, shot: 'busy-light-1440-c.png' },
@@ -235,7 +251,10 @@ const scenes = {
     ],
   },
   quiet: {
-    seed: () => undefined,
+    seed: (n) => {
+      n.chat('old', 'Pricing page with yearly billing', 'northwind', 'What does the yearly plan cost?').turn(M, n.from - 26 * H, n.from - 26 * H + 3 * MIN, { said: '18 a month, paid by the year.' })
+      n.chat('older', 'Cover pictures for the 8.0 launch', 'launch-kit', 'Which size do the covers need?').turn(M, n.from - 27 * H, n.from - 27 * H + 2 * MIN, { said: '1280 by 640.' })
+    },
     steps: [
       { size: sizes.wide, theme: 'light', wait: 1200 }, { js: setup },
       { js: `st().setView('now'); await until(() => find('[data-open-away]'), 'the way in'); find('[data-open-away]').click(); await until(() => page() && find('.away-sky'), 'the page'); await sl(900); return fits()`, shot: 'quiet-light-1440.png' },
@@ -252,6 +271,32 @@ const scenes = {
       { size: sizes.small, wait: 500, shot: 'offer-dark-small.png' },
       { size: sizes.wide, wait: 300 },
       { js: `button(/See what happened/).click(); await until(() => page() && find('.away-sky h1'), 'the page'); await sl(1500); st().setView('chat'); await sl(1500); return 'after opening: offer ' + (find('[data-away-offer]') ? 'STILL THERE' : 'gone') + ', main says ' + JSON.stringify(await ensemble.awayOffer())` },
+    ],
+  },
+  move: {
+    seed: (n) => busy(n, { broke: false }),
+    steps: [
+      { size: sizes.wide, theme: 'light', wait: 1200 }, { js: setup },
+      { js: `await until(() => st().chats.length > 0, 'the chats')
+        window.say = 'The yearly toggle on the pricing page shows the monthly price after a reload. Fix it, and run the checkout tests again.'
+        await st().openChat('cover'); await sl(500)
+        const pic = { path: st().chats.find(c => c.id === 'cover').cwd + '/covers/hero-still.png' }
+        await ensemble.send({ chatId: 'cover', to: st().settings.leadId, text: say, attachments: [{ path: pic.path, name: 'toggle.png', kind: 'image' }] })
+        await until(() => find('[data-move-hint]'), 'the hint'); await sl(1500)`, shot: 'move-hint-light-1440.png' },
+      { js: `find('[data-move-hint]').click(); await until(() => find('[data-move-dialog]'), 'the dialog'); await sl(700); return 'focus: ' + document.activeElement.getAttribute('aria-label') + ' · first: ' + find('[data-place][aria-selected=true]').innerText.replace(/\\n+/g, ' | ') + ' · ' + find('[data-move-will]').innerText`, shot: 'move-pick-light-1440.png' },
+      { theme: 'dark', wait: 400, shot: 'move-pick-dark-1440.png' },
+      { size: sizes.small, wait: 500, shot: 'move-pick-dark-small.png' },
+      { size: sizes.wide, wait: 400 },
+      { js: `button(/^Stop here and move|^Move to /, find('[data-move-dialog]')).click(); await until(() => st().chatId === 'pricing', 'the other chat'); await sl(1600); const box = find('textarea'); return 'in the box: ' + JSON.stringify(box.value === say) + ' · focus: ' + document.activeElement.tagName + ' · sent there: ' + Object.entries(st().items).filter(([k]) => k.startsWith('pricing:')).flatMap(([, v]) => v).filter(i => i.kind === 'user' && i.text === say).length`, shot: 'move-there-dark-1440.png' },
+      { theme: 'light', wait: 400, shot: 'move-there-light-1440.png' },
+      { js: `await st().openChat('cover'); await until(() => find('[data-moved]'), 'the note'); await sl(700); return find('[data-moved]').innerText.replace(/\\n+/g, ' | ')`, shot: 'move-note-light-1440.png' },
+      { theme: 'dark', wait: 400, shot: 'move-note-dark-1440.png' },
+      // A second one, to a chat whose box already holds words: those keep the box.
+      { js: `window.say2 = 'Which of the three plans do most people pick?'
+        await ensemble.send({ chatId: 'cover', to: st().settings.leadId, text: say2 }); await until(() => find('[data-move-hint]'), 'the hint'); await sl(500); find('[data-move-hint]').click()
+        await until(() => find('[data-move-dialog]'), 'the dialog'); await sl(300); [...document.querySelectorAll('[data-place]')].find(e => /Pricing page/.test(e.textContent)).click(); await sl(150); button(/^Stop here and move|^Move to /, find('[data-move-dialog]')).click(); await until(() => st().chatId === 'pricing', 'the other chat'); await sl(1200)
+        return 'box kept: ' + (find('textarea').value === say)`, shot: 'move-beside-dark-1440.png' },
+      { theme: 'light', size: sizes.small, wait: 600, shot: 'move-beside-light-small.png' },
     ],
   },
 }

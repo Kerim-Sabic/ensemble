@@ -96,7 +96,7 @@ export function AwayView() {
 
   const { stories, names, absence } = digest
   const counts = countsOf(stories, needs.chats, needs.loose)
-  const ends = new Map<string, RowEnd>(stories.map((s) => [s.chatId, needs.chats.has(s.chatId) && s.state !== 'done' ? 'waiting' : s.state === 'done' ? 'done' : s.state === 'running' ? 'running' : 'broke']))
+  const ends = new Map<string, RowEnd>(stories.map((s) => [s.chatId, needs.chats.has(s.chatId) && s.state !== 'done' ? 'waiting' : s.state === 'done' ? (s.short ? 'part' : 'done') : s.state === 'running' ? 'running' : 'broke']))
   const broke = stories.filter((s) => (s.state === 'failed' || s.state === 'stopped') && !needs.chats.has(s.chatId))
   const done = stories.filter((s) => s.state === 'done')
   const running = stories.filter((s) => s.state === 'running' && !needs.chats.has(s.chatId))
@@ -420,8 +420,9 @@ function Story({ story, names, lead }: { story: AwayStory; names: Names; lead: b
         title={story.title}
         agent={story.words?.agent || story.place?.agent}
         item={story.words?.item || story.place?.item}
-        meta={`${project} · finished ${story.later ? 'since you came back' : `at ${clock(story.at)}`} · ${awayFor(story.worked)} of work`}
+        meta={`${project} · ${story.short ? 'finished in part' : 'finished'} ${story.later ? 'since you came back' : `at ${clock(story.at)}`} · ${awayFor(story.worked)} of work`}
       />
+      {story.short && <Short story={story} ids={story.short} names={names} />}
       {story.goal?.status === 'met' && (
         <p className="mt-3 flex items-start gap-2 text-[13px] text-ink-2">
           <Target className="mt-0.5 size-3.5 shrink-0 text-ok" strokeWidth={2.2} /> <span className="min-w-0"><span className="font-medium text-ok">Goal met.</span> {plain(story.goal.text)}</span>
@@ -440,7 +441,7 @@ function Body({ story, names, lead, before }: { story: AwayStory; names: Names; 
     <>
       {text && (
         <div className={cn('max-w-[66ch]', before ? 'mt-5' : 'mt-3.5')}>
-          {before && <p className="mb-1 text-[12.5px] font-medium text-ink-2">The last thing it finished</p>}
+          {before && <p className="mb-1 text-[12.5px] font-medium text-ink-2">{story.part ? 'The last reply, before that' : 'The last thing it finished'}</p>}
           <p className={cn('selectable leading-[1.62] text-ink-2', lead ? 'text-[15.5px]' : 'text-[14px]')}>{text}</p>
           <p className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-ink-3">
             <Orb account={author} size={15} />
@@ -468,7 +469,9 @@ function Made({ story, lead }: { story: AwayStory; lead?: boolean }) {
   const others = story.made.filter((m) => !m.gone && ['audio', 'video'].includes(mediaKind(m.path) || '')).slice(0, 3)
   if (!story.made.length) return null
   // Whole pictures at one height, never cropped to a grid: what was made is what is shown.
-  const shown = there.slice(0, lead ? 6 : 4)
+  // One that would be left over is shown too: "1 more" takes as much room as the picture.
+  const room = lead ? 6 : 4
+  const shown = there.slice(0, there.length === room + 1 && story.madeCount === story.made.length ? room + 1 : room)
   const rest = there.length - shown.length + (story.madeCount - story.made.length)
   const one = shown.length === 1 && !rest
   return (
@@ -555,6 +558,23 @@ function Evidence({ story }: { story: AwayStory }) {
         </button>
       )}
     </div>
+  )
+}
+
+/** Parts that stayed open under a finished reply. In plain sight, so a chat never reads as all done when it is not. */
+function Short({ story, ids, names }: { story: AwayStory; ids: string[]; names: Names }) {
+  return (
+    <ul className="mt-3 space-y-1.5" data-short>
+      {story.tasks.filter((t) => ids.includes(t.id)).map((t) => (
+        <li key={t.id} className="flex items-start gap-2 text-[13px] leading-snug text-ink-2">
+          <CircleDashed className="mt-px size-4 shrink-0 text-warn" strokeWidth={2} />
+          <span className="min-w-0">
+            <span className="font-medium text-ink">{t.title}</span> {partWords(t)}, with {who(names, t.agent).name}.{' '}
+            <button type="button" onClick={() => openModal(story.chatId, { kind: 'task', taskId: t.id })} className="rounded-[5px] font-medium text-link outline-none hover:underline focus-visible:shadow-[0_0_0_2px_var(--link)]">Read its report</button>
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
 

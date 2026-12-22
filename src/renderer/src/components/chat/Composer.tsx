@@ -32,6 +32,7 @@ import { usePrepare } from './composer/usePrepare'
 import { NATIVE_VIDEO_BYTES, distinctNames, readiness, readinessLines, sizeLabel } from '@shared/clip-readiness'
 import { olderWords, resumeWords } from '@shared/review-progress'
 import { draftLine, drafts, failedTarget, hasBox, isNewSlot, newSlot, onSlotChange, restoreMode, type Draft } from './drafts'
+import { ArrivedLine } from './MoveMessage'
 import { joinDictation, type Heard } from './composer/voice-commands'
 import { began, Done, rendered, useRenderTime } from '@/lib/perf'
 
@@ -939,6 +940,7 @@ export function Composer() {
           )}
         </div>
       )}
+      <ArrivedLine slot={slot} empty={!hasBox({ text, attachments, extras })} aside={aside.some((a) => a.why === 'moved')} />
       {aside.length > 0 && (
         <div data-aside className="mb-2 animate-rise rounded-[14px] bg-surface py-1.5 pr-1.5 pl-3.5 text-[12.5px] shadow-card">
           {aside.map((a, i) => (
