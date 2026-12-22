@@ -23,6 +23,8 @@ import { WatchEditor } from './components/watches/WatchEditor'
 import { DiffDialog, TaskDialog } from './components/Inspector'
 import { ReviewDialog } from './components/ReviewDialog'
 import { AccountSheet, AddAccountDialog } from './components/Accounts'
+import { AwayOffer } from './components/away/AwayOffer'
+import { AwayView } from './components/away/AwayView'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
 import { HistoryDialog } from './components/chat/HistoryDialog'
 import { DeliverablesDialog } from './components/DeliverablesDialog'
@@ -155,6 +157,7 @@ export function App() {
               {effectiveView === 'library' && <LibraryView />}
               {effectiveView === 'now' && <NowView />}
               {effectiveView === 'inbox' && <InboxView />}
+              {effectiveView === 'away' && <AwayView />}
             </div>
           </main>
         </div>
@@ -181,6 +184,7 @@ export function App() {
       <FilmPlanner />
       <Palette />
       <Viewer />
+      <AwayOffer />
       <Toasts />
       <LaunchScene />
     </Tooltip.Provider>

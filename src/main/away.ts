@@ -19,7 +19,7 @@ import {
   type Presence,
 } from '../shared/away'
 import type { TraceRecord } from '../shared/trace'
-import type { Chat, Task } from '../shared/types'
+import type { Account, Chat, Task } from '../shared/types'
 import { readJson, writeJson } from './util'
 
 const HOUR = 3_600_000
@@ -45,7 +45,7 @@ export interface AwayHost {
   read(chatId: string, from: number, budget: number): Promise<{ recs: TraceRecord[]; partial: boolean }>
   /** When a chat's record was last written to. */
   writtenAt(chatId: string): Promise<number>
-  who(id: string): { name: string; accent?: string } | undefined
+  who(id: string): { name: string; accent?: Account['accent'] } | undefined
   base(id: string): string
   offer(offer: AwayOffer | null): void
 }
@@ -125,7 +125,7 @@ export class Away {
     if (this.closed || this.presence.absence?.id !== a.id || this.presence.answered === a.id) return
     const waiting = new Set(stories.filter((s) => this.waits(s.chatId)).map((s) => s.chatId))
     if (!worthOffering(countsOf(stories, waiting))) return
-    this.pending = { ...a, chats: stories.map((s) => ({ chatId: s.chatId, title: s.title, state: s.state })) }
+    this.pending = { ...a, chats: stories.map((s) => ({ chatId: s.chatId, title: s.title, state: s.state, ...(s.tasks.some((t) => t.review) ? { review: true } : {}) })) }
     this.host.offer(this.pending)
   }
 

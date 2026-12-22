@@ -1,7 +1,7 @@
 // "While you were away": when the person was gone, and what the record says happened meanwhile.
 // Pure: no clock, disk or window of its own, so every rule here can be checked. Everything told comes from
 // stored events (the trace, the tasks, the chat's own state). Nothing is summed up by a model.
-import type { Chat, Task } from './types'
+import type { Account, Chat, Task } from './types'
 import { evidenceOf, type CheckRun, type TraceRecord } from './trace'
 
 const MIN = 60_000
@@ -209,7 +209,7 @@ export interface AwayDigest {
   stories: AwayStory[]
   workers: AwayWorker[]
   /** Names of everyone in it, so agents that have since gone home are still named. */
-  names: Record<string, { name: string; base: string; accent?: string }>
+  names: Record<string, { name: string; base: string; accent?: Account['accent'] }>
 }
 
 export interface AwayCounts {
@@ -222,7 +222,7 @@ export interface AwayCounts {
 
 /** What the card that offers the page is told: enough to count and name, no words from any chat. */
 export interface AwayOffer extends Absence {
-  chats: { chatId: string; title: string; state: AwayState }[]
+  chats: { chatId: string; title: string; state: AwayState; /** Finished changes there wait for a review. */ review?: boolean }[]
 }
 
 export interface AwayInput {

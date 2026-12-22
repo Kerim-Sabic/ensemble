@@ -40,12 +40,12 @@ import { appendStream, takeStream } from './lib/streams'
 
 /**
  * 'flow' is the Team view (who is talking to whom); 'team' is everyone's chat side by side;
- * 'now' is mission control: every chat that is being worked on, at once.
+ * 'now' is mission control: every chat that is being worked on, at once. 'away' is what happened while the person was gone.
  */
-export type View = 'chat' | 'flow' | 'team' | 'live' | 'memory' | 'library' | 'now' | 'inbox'
+export type View = 'chat' | 'flow' | 'team' | 'live' | 'memory' | 'library' | 'now' | 'inbox' | 'away'
 
 /** Views that are not about one chat, and so stay up whichever chat is open. */
-export const isGlobalView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox'
+export const isGlobalView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox' || v === 'away'
 
 /** One thing an agent was seen doing, for the trail of its recent steps. */
 export interface Step {

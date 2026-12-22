@@ -1,7 +1,7 @@
 import { PROVIDER_NAMES } from '@shared/types'
 import { ActivityLabel } from './ActivityLabel'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, ListChecks, Maximize2, MessageSquareText, Pause, Play, Repeat, RotateCcw, Search, ShieldQuestion, Sparkles, Square, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
+import { Activity, MoonStar, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, ListChecks, Maximize2, MessageSquareText, Pause, Play, Repeat, RotateCcw, Search, ShieldQuestion, Sparkles, Square, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
 import type { Account, AgentState, Chat, Item, Task } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, modelForTier, type WindowBudget } from '@shared/budget'
@@ -21,6 +21,7 @@ import { groupAgents, type AgentGroup } from './ultra/groups'
 import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
 import { NeedsYouList } from './NeedsYou'
+import { openAway } from './away/state'
 import { goWant, onWaitingAsk, takeWaitingAsk, useWants } from '@/lib/goto'
 import { blocking, wantDetail, type Want } from '@/lib/travel'
 import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
@@ -669,6 +670,9 @@ export function NowView() {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Button variant="ghost" onClick={openAway} data-open-away>
+              <MoonStar className="size-3.5" /> While you were away
+            </Button>
             <Segmented<'now' | 'usage'> value={tab} onChange={setTab} options={[{ value: 'now', label: 'Now' }, { value: 'usage', label: 'Usage' }]} />
             <Button variant="primary" onClick={() => newChat()}>
               <SquarePen className="size-3.5" /> New chat

@@ -1,0 +1,641 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, FileText, GitPullRequestArrow, ImageOff, Inbox, LayoutGrid, Play, RotateCcw, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
+import type { Account, Item } from '@shared/types'
+import { mediaKind } from '@shared/tools'
+import { awayFor, countsOf, headline, opening, type AwayDigest, type AwayMade, type AwayStory } from '@shared/away'
+import { agentKey, useStore, type Modal } from '@/store'
+import { useWants } from '@/lib/goto'
+import type { Want } from '@/lib/travel'
+import { accentVars, api, baseName, cn, folderLabel, relative } from '@/lib/util'
+import { friendlyError } from '@/lib/friendlyError'
+import { plain } from '../auto/plain'
+import { PermissionCard, QuestionCard } from '../chat/Cards'
+import { deliverables, relativeTo } from '../deliverables'
+import { AudioPlayer, VideoPlayer } from '../Media'
+import { NeedsYouRow, wantKey } from '../NeedsYou'
+import { Orb } from '../Orb'
+import { Button } from '../ui'
+import { viewFrom } from '../Viewer'
+import { startWatches, useWatches } from '../watches/state'
+import { clock, Night, stretch, type RowEnd } from './Night'
+import { openAt, useAway, type AwayScope } from './state'
+
+type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
+type Names = AwayDigest['names']
+type Who = Pick<Account, 'accent'> & { name: string }
+
+const who = (names: Names, id: string | undefined): Who => ({ name: (id && names[id]?.name) || 'A teammate', accent: (id && names[id]?.accent) || 'slate' })
+/** A window over the page about one chat, once that chat's own rows and tasks are at hand. */
+const openModal = (chatId: string, modal: Modal): void => {
+  const s = useStore.getState()
+  void s.ensureLoaded(chatId).then(() => s.setModal(modal), () => s.toast('That chat could not be opened.', 'error'))
+}
+const several = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/** What waits for the person now: what is new since they left first, and how many older ones there are besides. */
+function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string>; loose: number; older: number } {
+  useEffect(() => startWatches(), [])
+  const all = useWants()
+  const inbox = useWatches((w) => w.inbox)
+  return useMemo(() => {
+    const from = digest?.from ?? Infinity
+    const known = new Set(digest?.stories.map((s) => s.chatId))
+    const open = all.filter((w) => w.kind === 'inbox' || (w.why !== 'reply' && w.why !== 'failed'))
+    const loose = (inbox || []).filter((x) => !x.done && x.kind === 'needs-you' && !(x.approval?.chatId || x.chatId) && x.at >= from).length
+    const fresh = open.filter((w) => (w.kind === 'inbox' ? loose > 0 : w.why === 'ok' || known.has(w.chatId) || (w.at ?? 0) >= from))
+    const chats = new Set(fresh.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])))
+    // Changes that wait for a review hold their chat too, though nobody is held up by them.
+    for (const s of digest?.stories || []) if (s.tasks.some((t) => t.review)) chats.add(s.chatId)
+    return { fresh, chats, loose, older: open.length - fresh.length }
+  }, [all, inbox, digest])
+}
+
+export function AwayView() {
+  const digest = useAway((s) => s.digest)
+  const scope = useAway((s) => s.scope)
+  const problem = useAway((s) => s.problem)
+  const load = useAway((s) => s.load)
+  const setView = useStore((s) => s.setView)
+  useEffect(() => void load(), [load])
+  // Kept current while it is open: when an agent starts or stops, or a chat moves on. Never while words stream in.
+  const pulse = useStore((s) => `${Object.values(s.agents).filter((a) => a.phase !== 'idle').map((a) => `${a.chatId}:${a.accountId}:${a.phase === 'waiting' || a.phase === 'error' ? a.phase : 'on'}`).sort().join()}|${Math.max(0, ...s.chats.map((c) => c.updatedAt))}`)
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    const t = setTimeout(() => void load(), 1200)
+    return () => clearTimeout(t)
+  }, [pulse, load])
+
+  const needs = useNeeds(digest)
+  const swept = useRef('')
+  const night = digest ? `${digest.from}-${digest.absence ? digest.to : 'day'}` : ''
+  const sweep = useMemo(() => {
+    const isNew = !!night && swept.current !== night
+    if (night) swept.current = night
+    return isNew
+  }, [night])
+
+  if (!digest) {
+    return (
+      <div className="flex h-full items-center justify-center bg-surface px-6 text-center text-[13px] text-ink-3">
+        {problem ? (
+          <div>
+            <p className="text-ink-2">The record of what happened could not be read.</p>
+            <Button className="mt-3" onClick={() => void load()}>Try again</Button>
+          </div>
+        ) : (
+          <span className="animate-fade-in [animation-delay:.4s]" role="status">Reading what happened…</span>
+        )}
+      </div>
+    )
+  }
+
+  const { stories, names, absence } = digest
+  const counts = countsOf(stories, needs.chats, needs.loose)
+  const ends = new Map<string, RowEnd>(stories.map((s) => [s.chatId, needs.chats.has(s.chatId) && s.state !== 'done' ? 'waiting' : s.state === 'done' ? 'done' : s.state === 'running' ? 'running' : 'broke']))
+  const broke = stories.filter((s) => (s.state === 'failed' || s.state === 'stopped') && !needs.chats.has(s.chatId))
+  const done = stories.filter((s) => s.state === 'done')
+  const running = stories.filter((s) => s.state === 'running' && !needs.chats.has(s.chatId))
+  const reviews = stories.flatMap((s) => s.tasks.filter((t) => t.review).map((t) => ({ s, t })))
+  const waits = needs.fresh.length + reviews.length > 0
+  const nothing = !waits && !broke.length && !done.length
+  const title = absence || !nothing || running.length ? headline(counts) : 'A quiet day. No work finished in the last 24 hours.'
+  const gone = awayFor(digest.to - digest.from)
+  const note = absence ? `${stretch(digest.from, digest.to)} · ${absence.kind === 'gone' ? `away ${gone}` : `${gone} in other windows`}` : `The last 24 hours, since ${stretch(digest.from, digest.to).split(' to ')[0]}`
+  const go = (s: AwayStory): void => {
+    const el = document.querySelector<HTMLElement>(`[data-story="${CSS.escape(s.chatId)}"]`)
+    if (!el) return openAt(s.chatId, s.place?.agent, s.place?.item)
+    el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+  }
+
+  return (
+    <div className="h-full overflow-y-auto bg-surface" data-away-page data-view-scope>
+      <div className="@container mx-auto w-full max-w-[1120px] px-4 pt-3 pb-16 sm:px-6">
+        <Night digest={digest} title={title} note={note} ends={ends} sweep={sweep} onRow={go} corner={<ScopePick scope={scope} onPick={(v) => void load(v)} />} />
+
+        {nothing && !running.length ? (
+          <Quiet absence={!!absence} />
+        ) : (
+          <div className="mt-9 grid grid-cols-1 gap-x-14 gap-y-10 @[900px]:grid-cols-[minmax(0,1fr)_264px]">
+            <div className="min-w-0 space-y-12">
+              {waits && (
+                <Section title="Needs you now">
+                  <div className="space-y-8">
+                    {needs.fresh.map((w) => (
+                      <Need key={wantKey(w)} want={w} story={w.kind === 'chat' ? stories.find((s) => s.chatId === w.chatId) : undefined} />
+                    ))}
+                    {reviews.map(({ s, t }) => (
+                      <Review key={`${s.chatId}:${t.id}`} story={s} taskId={t.id} title={t.title} by={who(names, t.agent)} />
+                    ))}
+                  </div>
+                </Section>
+              )}
+              {broke.length > 0 && (
+                <Section title="Did not finish">
+                  <div className="divide-y divide-line">
+                    {broke.map((s) => (
+                      <Broke key={s.chatId} story={s} names={names} />
+                    ))}
+                  </div>
+                </Section>
+              )}
+              {done.length > 0 && (
+                <Section title="Finished">
+                  <div className="divide-y divide-line">
+                    {done.map((s, k) => (
+                      <Story key={s.chatId} story={s} names={names} lead={k === 0} />
+                    ))}
+                  </div>
+                </Section>
+              )}
+              {!waits && !broke.length && !done.length && <p className="text-[14px] text-ink-2">Nothing has finished yet, and nothing waits for you.</p>}
+            </div>
+            <aside className="min-w-0 space-y-10 @[900px]:sticky @[900px]:top-6 @[900px]:self-start">
+              {running.length > 0 && (
+                <Section title="Still running" small>
+                  <ul className="-mx-2 space-y-0.5">
+                    {running.map((s) => (
+                      <Running key={s.chatId} story={s} />
+                    ))}
+                  </ul>
+                </Section>
+              )}
+              {digest.workers.length > 0 && <Workers digest={digest} />}
+              {needs.older > 0 && (
+                <button type="button" onClick={() => setView('now')} className="block w-full rounded-[10px] bg-surface-2 px-3 py-2.5 text-left text-[12.5px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
+                  {several(needs.older, 'chat was', 'chats were')} already waiting for you before you left. <span className="font-medium text-ink">See {needs.older === 1 ? 'it' : 'them'} in Mission control</span>
+                </button>
+              )}
+            </aside>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ScopePick({ scope, onPick }: { scope: AwayScope; onPick(v: AwayScope): void }) {
+  return (
+    <div className="flex shrink-0 gap-0.5 rounded-[10px] bg-white/10 p-0.5" role="group" aria-label="Which time to show">
+      {([['last', 'While away'], ['day', 'Last 24 hours']] as const).map(([v, label]) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={scope === v}
+          onClick={() => scope !== v && onPick(v)}
+          className={cn('h-7 rounded-[8px] px-2.5 text-[12.5px] font-medium outline-none transition-colors focus-visible:shadow-[0_0_0_2px_#fff]', scope === v ? 'bg-white/20 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white')}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function Section({ title, small, children }: { title: string; small?: boolean; children: ReactNode }) {
+  return (
+    <section>
+      <h2 className={cn('text-[13px] font-semibold text-ink-2', small ? 'mb-3' : 'mb-5 border-b border-line pb-2')}>{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function Quiet({ absence }: { absence: boolean }) {
+  const setView = useStore((s) => s.setView)
+  const newChat = useStore((s) => s.newChat)
+  return (
+    <div className="mt-12 text-center">
+      <p className="mx-auto max-w-[44ch] text-[15px] leading-relaxed text-ink-2">
+        {absence ? 'No agent was at work, and nothing is waiting for you.' : 'Work that finishes, stops or waits for you shows up here, whichever chat it is in.'}
+      </p>
+      <div className="mt-5 flex justify-center gap-2">
+        <Button variant="primary" onClick={() => newChat()}><SquarePen className="size-3.5" /> New chat</Button>
+        <Button onClick={() => setView('now')}><LayoutGrid className="size-3.5" /> Mission control</Button>
+      </div>
+    </div>
+  )
+}
+
+/** A chat's name as the way into it, with where it lives beside it. */
+function Title({ chatId, title, agent, item, size, meta }: { chatId: string; title: string; agent?: string; item?: string; size: 'big' | 'mid' | 'small'; meta: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <h3 className={cn('font-semibold text-balance', size === 'big' ? 'text-[24px] leading-[1.18] tracking-[-0.025em]' : size === 'mid' ? 'text-[19px] leading-snug tracking-[-0.02em]' : 'text-[14.5px] leading-snug tracking-[-0.01em]')}>
+        <button type="button" onClick={() => openAt(chatId, agent, item)} className="rounded-[5px] text-left decoration-1 underline-offset-4 outline-none [overflow-wrap:anywhere] hover:underline focus-visible:shadow-[0_0_0_2px_var(--surface),0_0_0_4px_var(--link)]">
+          {title}
+        </button>
+      </h3>
+      <p className="tabular mt-1 text-[12.5px] text-ink-3">{meta}</p>
+    </div>
+  )
+}
+
+function useProject(cwd: string): string {
+  return folderLabel(cwd, useStore((s) => s.env.home))
+}
+
+// ───────────── what needs the person ─────────────
+
+/** The question itself with its buttons, not a link to it. Anything that cannot be answered here opens at its row. */
+function Need({ want, story }: { want: Want; story?: AwayStory }) {
+  const chat = useStore((s) => (want.kind === 'chat' ? s.chats.find((c) => c.id === want.chatId) : undefined))
+  const loaded = useStore((s) => (want.kind === 'chat' ? !!s.loaded[want.chatId] : true))
+  const project = useProject(chat?.cwd || '')
+  const run = useStore((s) => s.run)
+  const [busy, setBusy] = useState(false)
+  const inline = want.kind === 'chat' && want.why === 'ok'
+  useEffect(() => {
+    if (inline && !loaded) void useStore.getState().ensureLoaded(want.chatId).catch(() => undefined)
+  }, [inline, loaded, want])
+  // Everyone in this chat who waits, each with the row they wait on.
+  const waiting = useStore((s) => (inline ? Object.values(s.agents).filter((a) => a.chatId === want.chatId && a.phase === 'waiting' && a.pendingItemId).map((a) => `${a.accountId}\u0001${a.pendingItemId}`).sort().join('\u0002') : ''))
+  if (want.kind === 'inbox') {
+    return (
+      <Ask icon={Inbox} title="Inbox" meta="Across your watches" text={`${several(want.count || 1, 'question waits', 'questions wait')} for an answer.`}>
+        <Button variant="primary" size="sm" onClick={() => useStore.getState().setView('inbox')}>Open Inbox</Button>
+      </Ask>
+    )
+  }
+  if (!chat) return null
+  if (want.why === 'ok') {
+    const rows = waiting ? waiting.split('\u0002').map((x) => x.split('\u0001') as [string, string]) : []
+    return (
+      <div data-story={chat.id} className="scroll-mt-4">
+        <Title size="small" chatId={chat.id} title={chat.title} agent={want.accountId} item={want.itemId} meta={project} />
+        {loaded && rows.length ? rows.map(([a, id]) => <Pending key={id} want={want} accountId={a} itemId={id} />) : <div className="mt-2"><NeedsYouRow want={want} dense /></div>}
+      </div>
+    )
+  }
+  if (want.why === 'resume') {
+    return (
+      <Ask icon={RotateCcw} chatId={chat.id} title={chat.title} meta={[project, want.at ? `cut short at ${clock(want.at)}` : ''].filter(Boolean).join(' · ')} text="Ensemble was closed while the team was on this. What was finished until then is kept.">
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void run(api.resumeChat(chat.id)).then(() => setBusy(false))
+          }}
+        >
+          <Play className="size-3" fill="currentColor" /> Continue where they left off
+        </Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(api.dismissRecovery(chat.id))}>Leave it</Button>
+        <Button variant="ghost" size="sm" onClick={() => openAt(chat.id)}>Open the chat</Button>
+      </Ask>
+    )
+  }
+  if (want.why === 'goal') {
+    return (
+      <Ask icon={Target} chatId={chat.id} title={chat.title} meta={[project, story ? `stopped at ${clock(story.at)}` : ''].filter(Boolean).join(' · ')} text={want.text ? plain(want.text) : 'The goal stopped and needs a decision from you.'}>
+        <Button variant="primary" size="sm" onClick={() => openAt(chat.id, want.accountId)}>Decide in the chat</Button>
+      </Ask>
+    )
+  }
+  return (
+    <Ask icon={Inbox} chatId={chat.id} title={chat.title} meta={project} text={want.text ? plain(want.text) : 'There is a question for you in the Inbox.'}>
+      <Button variant="primary" size="sm" onClick={() => useStore.getState().setView('inbox')}>Open Inbox</Button>
+    </Ask>
+  )
+}
+
+function Pending({ want, accountId, itemId }: { want: Extract<Want, { kind: 'chat' }>; accountId: string; itemId: string }) {
+  const item = useStore((s) => s.items[agentKey(want.chatId, accountId)]?.find((i) => i.id === itemId))
+  const asker = useStore((s) => s.members[accountId])
+  if (item?.kind !== 'permission' && item?.kind !== 'question') return <div className="mt-2"><NeedsYouRow want={{ ...want, accountId, itemId, more: undefined }} dense /></div>
+  return (
+    <div>
+      {/* A question says itself who asks. */}
+      {item.kind === 'permission' && (
+        <p className="mt-3 -mb-1.5 flex items-center gap-1.5 text-[12.5px] text-ink-2">
+          <Orb account={asker} size={15} /> {asker?.name || 'A teammate'} asks
+        </p>
+      )}
+      {item.kind === 'permission' ? <PermissionCard item={item as Of<'permission'>} /> : <QuestionCard item={item as Of<'question'>} accountId={accountId} />}
+    </div>
+  )
+}
+
+function Ask({ icon: Icon, chatId, title, meta, text, children }: { icon: typeof Inbox; chatId?: string; title: string; meta: ReactNode; text: string; children: ReactNode }) {
+  return (
+    <div data-story={chatId} className="scroll-mt-4">
+      {chatId ? <Title size="small" chatId={chatId} title={title} meta={meta} /> : (
+        <div>
+          <h3 className="text-[14.5px] font-semibold tracking-[-0.01em]">{title}</h3>
+          <p className="mt-1 text-[12.5px] text-ink-3">{meta}</p>
+        </div>
+      )}
+      <div className="mt-3 flex gap-2.5 rounded-[14px] bg-warn-soft p-4 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_30%,transparent)]">
+        <Icon className="mt-px size-[17px] shrink-0 text-warn" strokeWidth={1.9} />
+        <div className="min-w-0 flex-1">
+          <p className="selectable leading-snug text-ink">{text}</p>
+          <div className="mt-3 flex flex-wrap gap-2">{children}</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Review({ story, taskId, title, by }: { story: AwayStory; taskId: string; title: string; by: { name: string } }) {
+  return (
+    <Ask icon={GitPullRequestArrow} chatId={story.chatId} title={story.title} meta={useProject(story.cwd)} text={`${by.name} finished “${title}”. The changes are kept apart until you have looked at them.`}>
+      <Button variant="primary" size="sm" onClick={() => openModal(story.chatId, { kind: 'review', chatId: story.chatId, taskId })}>Review the changes</Button>
+    </Ask>
+  )
+}
+
+// ───────────── what did not finish ─────────────
+
+function Broke({ story, names }: { story: AwayStory; names: Names }) {
+  const project = useProject(story.cwd)
+  const loaded = useStore((s) => !!s.loaded[story.chatId])
+  const agent = story.place?.agent
+  const [sent, setSent] = useState(false)
+  const failed = story.state === 'failed'
+  useEffect(() => {
+    if (failed && !loaded) void useStore.getState().ensureLoaded(story.chatId).catch(() => undefined)
+  }, [failed, loaded, story.chatId])
+  // The person's own last message there, when nothing has followed the error: plain words can be sent again from here.
+  // One with files or approved media is opened instead, so nothing goes along that they do not see.
+  const again = useStore((s): string | undefined => {
+    if (!failed || !agent) return undefined
+    const list = s.items[agentKey(story.chatId, agent)]
+    const phase = s.agents[agentKey(story.chatId, agent)]?.phase
+    if (!list || (phase && phase !== 'idle' && phase !== 'error')) return undefined
+    const last = [...list].reverse().find((i): i is Of<'user'> => i.kind === 'user')
+    const turn = list.findIndex((i) => i.id === story.place?.item)
+    return last && turn >= 0 && list.indexOf(last) < turn && last.text.trim() && !last.attachments?.length ? last.text : undefined
+  })
+  const said = failed ? friendlyError(story.why) : { text: story.why || 'It was stopped before it finished.' }
+  return (
+    <article data-story={story.chatId} className="scroll-mt-4 py-6 first:pt-0 last:pb-0">
+      <Title size="mid" chatId={story.chatId} title={story.title} agent={agent} item={story.place?.item} meta={`${project} · ${failed ? 'failed' : 'stopped'} at ${clock(story.at)} after ${awayFor(story.worked)} of work`} />
+      <div className={cn('mt-3 flex gap-2.5 rounded-[14px] p-4 text-[13px]', failed ? 'bg-bad-soft shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]' : 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
+        {failed ? <CircleAlert className="mt-px size-[17px] shrink-0 text-bad" /> : <CircleDashed className="mt-px size-[17px] shrink-0 text-ink-3" />}
+        <div className="min-w-0 flex-1">
+          <p className="selectable leading-snug text-ink">{said.text}</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {again && (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={sent}
+                onClick={() => {
+                  setSent(true)
+                  void useStore.getState().run(api.send({ chatId: story.chatId, to: agent as string, text: again })).then(() => setSent(false))
+                }}
+              >
+                <RotateCcw className="size-3" /> Try again
+              </Button>
+            )}
+            <Button variant={again ? 'ghost' : 'primary'} size="sm" onClick={() => openAt(story.chatId, agent, story.place?.item)}>{failed ? 'Open where it failed' : 'Open where it stopped'}</Button>
+            {again && <span className="text-[12px] text-ink-2">Sends your last message there again.</span>}
+          </div>
+        </div>
+      </div>
+      <Body story={story} names={names} before />
+    </article>
+  )
+}
+
+// ───────────── what got done ─────────────
+
+function Story({ story, names, lead }: { story: AwayStory; names: Names; lead: boolean }) {
+  const project = useProject(story.cwd)
+  return (
+    <article data-story={story.chatId} className="scroll-mt-4 py-8 first:pt-0 last:pb-0">
+      <Title
+        size={lead ? 'big' : 'mid'}
+        chatId={story.chatId}
+        title={story.title}
+        agent={story.words?.agent || story.place?.agent}
+        item={story.words?.item || story.place?.item}
+        meta={`${project} · finished ${story.later ? 'since you came back' : `at ${clock(story.at)}`} · ${awayFor(story.worked)} of work`}
+      />
+      {story.goal?.status === 'met' && (
+        <p className="mt-3 flex items-start gap-2 text-[13px] text-ink-2">
+          <Target className="mt-0.5 size-3.5 shrink-0 text-ok" strokeWidth={2.2} /> <span className="min-w-0"><span className="font-medium text-ok">Goal met.</span> {plain(story.goal.text)}</span>
+        </p>
+      )}
+      <Body story={story} names={names} lead={lead} />
+    </article>
+  )
+}
+
+function Body({ story, names, lead, before }: { story: AwayStory; names: Names; lead?: boolean; before?: boolean }) {
+  const said = story.words ? opening(story.words.text, lead ? 420 : 280) : null
+  const author = who(names, story.words?.agent)
+  const text = said ? plain(said.text) : ''
+  return (
+    <>
+      {text && (
+        <div className={cn('max-w-[66ch]', before ? 'mt-5' : 'mt-3.5')}>
+          {before && <p className="mb-1 text-[12.5px] font-medium text-ink-2">The last thing it finished</p>}
+          <p className={cn('selectable leading-[1.62] text-ink-2', lead ? 'text-[15.5px]' : 'text-[14px]')}>{text}</p>
+          <p className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-ink-3">
+            <Orb account={author} size={15} />
+            <span className="tabular">{author.name}, {clock(story.words!.at)}</span>
+            {said?.cut && (
+              <button type="button" onClick={() => openAt(story.chatId, story.words?.agent, story.words?.item)} className="ml-1 rounded-[5px] font-medium text-link outline-none hover:underline focus-visible:shadow-[0_0_0_2px_var(--link)]">
+                Read it all
+              </button>
+            )}
+          </p>
+        </div>
+      )}
+      <Made story={story} lead={lead} />
+      <Evidence story={story} />
+      <Parts story={story} names={names} />
+    </>
+  )
+}
+
+/** The pictures, sound and video they made: pictures as pictures, side by side, with a plain word for one that is gone. */
+function Made({ story, lead }: { story: AwayStory; lead?: boolean }) {
+  const pictures = story.made.filter((m) => mediaKind(m.path) === 'image')
+  const there = pictures.filter((m) => !m.gone)
+  const gone = pictures.length - there.length
+  const others = story.made.filter((m) => !m.gone && ['audio', 'video'].includes(mediaKind(m.path) || '')).slice(0, 3)
+  if (!story.made.length) return null
+  // Whole pictures at one height, never cropped to a grid: what was made is what is shown.
+  const shown = there.slice(0, lead ? 6 : 4)
+  const rest = there.length - shown.length + (story.madeCount - story.made.length)
+  const one = shown.length === 1 && !rest
+  return (
+    <div className="mt-4 space-y-2.5">
+      {shown.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {shown.map((m) => (
+            <Shot key={m.path} made={m} height={one ? 300 : lead ? 172 : 136} />
+          ))}
+          {rest > 0 && (
+            <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="tabular flex min-w-20 items-center justify-center rounded-[10px] bg-surface-2 px-3 text-[12.5px] font-medium text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[inset_0_0_0_2px_var(--link)]" style={{ height: lead ? 172 : 136 }}>
+              {rest} more
+            </button>
+          )}
+        </div>
+      )}
+      {others.map((m) => (mediaKind(m.path) === 'audio' ? <AudioPlayer key={m.path} path={m.path} /> : <VideoPlayer key={m.path} path={m.path} compact />))}
+      {gone > 0 && (
+        <p className="flex items-center gap-1.5 text-[12.5px] text-ink-3">
+          <ImageOff className="size-3.5" /> {several(gone, 'picture is', 'pictures are')} no longer on this computer
+        </p>
+      )}
+    </div>
+  )
+}
+
+function Shot({ made, height }: { made: AwayMade; height: number }) {
+  const [failed, setFailed] = useState(false)
+  const [ready, setReady] = useState(false)
+  const name = baseName(made.path)
+  if (failed) {
+    return (
+      <span className="flex w-44 flex-col items-center justify-center gap-1.5 rounded-[10px] bg-surface-2 px-3 text-center text-[11.5px] text-ink-3 shadow-[inset_0_0_0_1px_var(--line)]" style={{ height: Math.min(height, 172) }}>
+        <ImageOff className="size-4" /> No longer on this computer
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`View ${name}`}
+      onClick={(e) => viewFrom(e.currentTarget, made.path)}
+      data-view-path={made.path}
+      className="relative block max-w-full shrink-0 cursor-zoom-in overflow-hidden rounded-[10px] bg-surface-2 outline-none focus-visible:shadow-[0_0_0_2px_var(--surface),0_0_0_4px_var(--link)]"
+      style={{ height, minWidth: ready ? 72 : height * 1.4 }}
+    >
+      <img src={api.fileUrl(made.path)} alt={name} loading="lazy" decoding="async" onLoad={() => setReady(true)} onError={() => setFailed(true)} className="h-full w-auto max-w-full object-cover" />
+      <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[10px] shadow-[inset_0_0_0_1px_var(--line-2)]" />
+    </button>
+  )
+}
+
+/** What the checks showed, only when some ran, and the files that changed. */
+function Evidence({ story }: { story: AwayStory }) {
+  const c = story.checks
+  const files = useMemo(() => deliverables({ base: story.cwd, touched: story.files.map((path, k) => ({ path, ts: story.at - k })) } as never).filter((d) => d.group !== 'config'), [story.cwd, story.files, story.at])
+  // What a person opens first: pages and documents before code.
+  const top = [...files].sort((a, b) => Number(b.lead) - Number(a.lead) || Number(a.group === 'code') - Number(b.group === 'code')).slice(0, 3)
+  if (!c && !story.fileCount) return null
+  const what = c ? c.what.join(' and ') : ''
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12.5px]">
+      {c && (
+        <span className={cn('inline-flex items-center gap-1.5 font-medium', c.state === 'passed' ? 'text-ok' : c.state === 'failed' ? 'text-bad' : 'text-warn')} data-checks={c.state}>
+          {c.state === 'passed' ? <CircleCheck className="size-[15px]" /> : c.state === 'failed' ? <CircleAlert className="size-[15px]" /> : <TriangleAlert className="size-[15px]" />}
+          {c.state === 'passed' ? `${what} passed` : c.state === 'failed' ? `${what} failed` : `${what} passed, then code changed`}
+          {c.line && c.state !== 'stale' && <span className="tabular max-w-[26ch] truncate font-normal text-ink-3" title={c.line}>{c.line}</span>}
+        </span>
+      )}
+      {top.map((d) => (
+        <button
+          key={d.path}
+          type="button"
+          title={relativeTo(story.cwd, d.full)}
+          onClick={() => openModal(story.chatId, d.open === 'diff' ? { kind: 'diff', chatId: story.chatId, path: d.path } : { kind: 'preview', chatId: story.chatId, path: d.path })}
+          className="inline-flex max-w-[30ch] items-center gap-1.5 rounded-[6px] text-ink-2 outline-none hover:text-ink hover:underline focus-visible:shadow-[0_0_0_2px_var(--link)]"
+        >
+          <FileText className="size-3.5 shrink-0 text-ink-3" /> <span className="truncate">{d.name}</span>
+        </button>
+      ))}
+      {story.fileCount > top.length && (
+        <button type="button" onClick={() => openModal(story.chatId, { kind: 'deliverables', chatId: story.chatId })} className="tabular rounded-[6px] text-ink-3 outline-none hover:text-ink hover:underline focus-visible:shadow-[0_0_0_2px_var(--link)]">
+          {top.length ? `${several(story.fileCount - top.length, 'more file', 'more files')}` : several(story.fileCount, 'file changed', 'files changed')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** The parts teammates did, each with how it ended. Folded: the page is for the ten second answer. */
+function Parts({ story, names }: { story: AwayStory; names: Names }) {
+  const [open, setOpen] = useState(false)
+  if (!story.tasks.length) return null
+  const done = story.tasks.filter((t) => t.state === 'done').length
+  const rest = story.tasks.length - done
+  return (
+    <div className="mt-3">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="-ml-1.5 inline-flex h-7 items-center gap-1 rounded-[7px] px-1.5 text-[12.5px] font-medium text-ink-2 outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--link)]">
+        <ChevronDown className={cn('size-3.5 transition-transform', !open && '-rotate-90')} />
+        {done ? several(done, 'part finished', 'parts finished') : ''}
+        {rest > 0 && <span className="text-bad">{done ? ', ' : ''}{several(rest, 'part did not', 'parts did not')}{done ? '' : ' finish'}</span>}
+      </button>
+      {open && (
+        <ul className="mt-1 animate-fade-in">
+          {story.tasks.map((t) => (
+            <li key={t.id}>
+              <button type="button" onClick={() => openModal(story.chatId, { kind: 'task', taskId: t.id })} className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left text-[13px] outline-none hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--link)]">
+                {t.state === 'done' ? <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.4} /> : t.state === 'failed' ? <X className="size-3.5 shrink-0 text-bad" strokeWidth={2.4} /> : <CircleDashed className="size-3.5 shrink-0 text-ink-3" />}
+                <span className="min-w-0 flex-1 truncate">{t.title}{t.state !== 'done' && <span className="text-ink-3"> · {t.state}</span>}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-ink-3">
+                  <Orb account={who(names, t.agent)} size={13} /> {who(names, t.agent).name}
+                </span>
+                <span className="tabular w-11 shrink-0 text-right text-[12px] text-ink-3">{clock(t.at)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+// ───────────── at the side ─────────────
+
+function Running({ story }: { story: AwayStory }) {
+  // What somebody is doing now, from the live state, one line per chat.
+  const line = useStore((s) => {
+    const on = Object.values(s.agents).filter((a) => a.chatId === story.chatId && a.phase !== 'idle' && a.phase !== 'error')
+    return on.length ? `${on[0].accountId}\u0001${on[0].activity || ''}\u0001${on.length}` : ''
+  })
+  const [id, activity, n] = line.split('\u0001')
+  const agent = useStore((s) => s.members[id])
+  const since = story.runs.filter((r) => r.end === 'running').map((r) => r.from)
+  return (
+    <li data-story={story.chatId} className="scroll-mt-4">
+      <button type="button" onClick={() => openAt(story.chatId, id || undefined)} className="flex w-full gap-2.5 rounded-[10px] px-2 py-2 text-left outline-none hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--link)]">
+        <Orb account={agent} size={18} live className="mt-0.5 shrink-0" />
+        <span className="min-w-0">
+          <span className="block truncate text-[13px] font-medium">{story.title}</span>
+          <span className="block truncate text-[12px] text-ink-3">{activity || 'At work'}{Number(n) > 1 ? ` · ${n} agents` : ''}</span>
+          {since.length > 0 && <span className="tabular block text-[12px] text-ink-3">since {clock(Math.min(...since))} · {relative(Math.min(...since))}</span>}
+        </span>
+      </button>
+    </li>
+  )
+}
+
+function Workers({ digest }: { digest: AwayDigest }) {
+  const most = Math.max(1, ...digest.workers.map((w) => w.worked))
+  return (
+    <Section title="Who did the work" small>
+      <ul className="space-y-4">
+        {digest.workers.map((w) => {
+          const a = who(digest.names, w.id)
+          const facts = [w.tasks ? several(w.tasks, 'part', 'parts') : '', several(w.chats, 'chat', 'chats'), w.helpers ? several(w.helpers, 'helper', 'helpers') : ''].filter(Boolean)
+          return (
+            <li key={w.id} className="flex gap-2.5">
+              <Orb account={a} size={18} className="mt-px shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                  <span className="truncate font-medium">{w.name}</span>
+                  <span className="tabular shrink-0 text-[12px] text-ink-2">{awayFor(w.worked)}</span>
+                </div>
+                <div className="mt-1.5 h-[3px] rounded-full bg-hover" aria-hidden>
+                  <div className="h-full min-w-1 rounded-full bg-[var(--a2)]" style={{ ...accentVars(a.accent), width: `${(w.worked / most) * 100}%` }} />
+                </div>
+                <p className="tabular mt-1.5 text-[12px] text-ink-3">{facts.join(' · ')}</p>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </Section>
+  )
+}

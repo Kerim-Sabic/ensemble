@@ -70,8 +70,8 @@ export function TitleBar() {
       )}
 
       <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5">
-        {view === 'memory' || view === 'library' || view === 'now' || view === 'inbox' ? (
-          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : view === 'inbox' ? 'Inbox' : 'Mission control'}</span>
+        {view === 'memory' || view === 'library' || view === 'now' || view === 'inbox' || view === 'away' ? (
+          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : view === 'inbox' ? 'Inbox' : view === 'away' ? 'While you were away' : 'Mission control'}</span>
         ) : chat ? (
           <>
             {renaming ? (
