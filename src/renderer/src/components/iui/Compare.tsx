@@ -1,15 +1,37 @@
 // Options side by side, row by row, so each can be held against the others. When the agent says what it
 // judged them by, the reader can say how much each of those matters to them, and the order follows.
-import { useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { CompareBlock } from '@shared/iui'
 import { blockCsv, prioritiesText, standing, toTsv, WEIGHT_WORDS } from '@shared/iui-live'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
+import { Button } from '../ui'
 import { useWidth } from './Chart'
 import { copyText, Do, Foot, Notes, offer, Sheet, Take, useKept, useKeepKey, Writing } from './kit'
 import { pictureOf } from './picture'
 
 const LABEL = 150
+
+/**
+ * Comparisons that were on screen while they were still being written: they keep the order they were read in, also
+ * when the reply around them is drawn again, until the reader asks for the best first.
+ */
+const heldOrder = new Map<string, 'written' | 'best'>()
+
+/** Whether any of it can be seen in the pane it scrolls in. */
+function onScreen(el: HTMLElement | null): boolean {
+  if (!el) return false
+  const r = el.getBoundingClientRect()
+  let top = 0
+  let bottom = window.innerHeight
+  for (let p = el.parentElement; p; p = p.parentElement)
+    if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowY)) {
+      const q = p.getBoundingClientRect()
+      top = Math.max(top, q.top)
+      bottom = Math.min(bottom, q.bottom)
+    }
+  return r.height > 0 && r.top < bottom && r.bottom > top
+}
 
 /** How much one criterion matters: three marks. Click one, or use the arrow keys. */
 function Weight({ name, value, onChange }: { name: string; value: number; onChange(v: number): void }) {
@@ -76,13 +98,36 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
   const weights = mine && mine.length === crit.length ? mine : start
   const touched = weights.some((w, i) => w !== start[i])
   const rank = useMemo(() => standing(block, weights), [block, weights])
-  // The best comes first, by the agent's own scores until the reader says what matters. While it is still being written nothing changes place.
-  const order = arriving ? block.options.map((_, i) => i) : rank.order
+  // The best comes first, by the agent's own scores until the reader says what matters. Whatever was on screen while
+  // it was being written stays where it was read: then the best is marked, and comes first only when asked to.
+  const holdKey = useKeepKey('order', '')
+  const [, redraw] = useState(0)
+  const wasArriving = useRef(false)
+  const see = useCallback(() => void (!heldOrder.has(holdKey) && onScreen(ref.current) && heldOrder.set(holdKey, 'written')), [holdKey, ref])
+  if (!arriving && wasArriving.current) see()
+  useLayoutEffect(() => {
+    wasArriving.current = !!arriving
+    if (arriving) see()
+  })
+  useEffect(() => {
+    if (!arriving) return
+    // Scrolled to between two words of the reply.
+    window.addEventListener('scroll', see, { capture: true, passive: true })
+    return () => window.removeEventListener('scroll', see, { capture: true })
+  }, [arriving, see])
+  const written = block.options.map((_, i) => i)
+  const held = !!arriving || heldOrder.get(holdKey) === 'written'
+  const order = held ? written : rank.order
+  const canSort = !arriving && held && rank.order.join() !== written.join()
+  const bestFirst = (): void => {
+    heldOrder.set(holdKey, 'best')
+    redraw((n) => n + 1)
+  }
   const isBest = (i: number): boolean => !arriving && rank.best.includes(i)
   const n = block.options.length
   const scale = block.scale || 10
   const columns = width >= (crit.length ? LABEL + n * 146 : n * 176)
-  const lead = order[0]
+  const lead = arriving ? 0 : rank.order[0]
   const judged = crit.length > 0
 
   // An option that changes place slides there.
@@ -117,7 +162,8 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
       <>
         <div data-name className="text-[15px] leading-snug font-semibold tracking-[-0.012em] text-pretty [overflow-wrap:anywhere] text-ink">{o.name}</div>
         <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2.5">
-          {!arriving && total(i)}
+          {/* The room its total will take, so nothing moves when it comes. */}
+          {arriving ? (judged || o.score != null) && <span className="invisible text-[13px]" aria-hidden>0</span> : total(i)}
           {o.pick && <span className="text-[12.5px] font-medium text-link">Recommended</span>}
         </div>
         {o.summary && <div className="mt-1 text-[13px] leading-snug [overflow-wrap:anywhere] text-ink-2">{o.summary}</div>}
@@ -125,7 +171,9 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
     )
   }
   const choose = (i: number): ReactNode =>
-    !arriving && (
+    arriving ? (
+      <span className="invisible block py-1 text-[12.5px]" aria-hidden>Go</span>
+    ) : (
       <span data-nopic>
         <Do onClick={() => void offer(`${block.title ? `${block.title}: ` : ''}let’s go with ${block.options[i].name}.`)} title="Puts this in the message box. You send it.">
           Go with {block.options[i].name.length > 22 ? 'this one' : block.options[i].name}
@@ -152,7 +200,12 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
       label="Options compared"
       aside={
         !arriving && (
-          <span data-nopic>
+          <span data-nopic className="flex items-center gap-1.5">
+            {canSort && (
+              <Button size="sm" variant="secondary" onClick={bestFirst}>
+                Best first
+              </Button>
+            )}
             <Take what={block.title || 'this comparison'} items={[{ label: 'Copy as a picture', run: picture }, { label: 'Copy as a table', run: () => void copyText(toTsv(blockCsv(block) || ''), 'Copied. Paste into a sheet or a message.') }]} />
           </span>
         )
@@ -194,12 +247,15 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
             </div>
           ) : (
             <div>
-              {judged && !arriving && (
+              {judged && (
                 <div className="flex flex-wrap gap-x-6 gap-y-1.5 border-t border-line py-2.5">
                   {crit.map((c, j) => (
                     <div key={c.name}>
                       <div className="text-[12.5px] text-ink">{c.name}</div>
-                      <Weight name={c.name} value={weights[j]} onChange={(v) => setWeight(j, v)} />
+                      {/* As wide as it will be, so the names around it do not move either. */}
+                      <div className={cn(arriving && 'invisible')} inert={arriving}>
+                        <Weight name={c.name} value={weights[j]} onChange={(v) => setWeight(j, v)} />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -253,7 +309,7 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
           >
             <span aria-live="polite">
               {!touched ? (
-                <span data-nopic>{rank.best.length ? 'Highest first. ' : ''}Set how much each {columns ? 'row' : 'point'} matters to you, and the order follows.</span>
+                <span data-nopic>{canSort ? 'In the order it was written. ' : rank.best.length ? 'Highest first. ' : ''}{judged && `Set how much each ${columns ? 'row' : 'point'} matters to you, and the ${canSort ? 'highest is marked' : 'order follows'}.`}</span>
               ) : rank.totals[lead] == null ? (
                 'Nothing counts at the moment, so the order is the one it was written in.'
               ) : rank.best.length > 1 ? (
@@ -262,7 +318,7 @@ export function Compare({ block, source, notes, arriving }: { block: CompareBloc
                 </>
               ) : (
                 <>
-                  For you <span className="font-semibold text-ink">{block.options[lead].name}</span> comes first
+                  For you <span className="font-semibold text-ink">{block.options[lead].name}</span> {canSort ? 'is highest' : 'comes first'}
                   {rank.missing[lead] ? ', though a figure for it is missing' : ''}.
                 </>
               )}

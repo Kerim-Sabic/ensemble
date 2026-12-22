@@ -1,7 +1,7 @@
 // What live answers can do beyond being drawn: be read while they are still being written, be put in
 // another order by what matters to the reader, be asked about, and be taken along as data. Pure
 // functions only, checked by scripts/checks/iui85.ts. Text from an agent stays text throughout.
-import { BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, niceTicks, openWords, parseBlock, text, twoWays, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
+import { BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, text, twoWays, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
 
 // ───────────── a block that is still being written ─────────────
 
@@ -277,11 +277,12 @@ export const asWritten = (b: ChartBlock, j: number, i: number): string | undefin
 /** One figure of one series, or the words that stand in its place. */
 export const shownAt = (b: ChartBlock, j: number, i: number, digits = chartDigits(b)): string => {
   const w = asWritten(b, j, i)
-  return b.series[j].data[i] == null && w ? `“${w}”` : chartValue(b, b.series[j].data[i], digits)
+  return b.series[j].data[i] == null && w ? (b.mixed ? w : `“${w}”`) : chartValue(b, b.series[j].data[i], digits)
 }
 
 /** Whether a drawing would say something true: not with fewer than two certain values, nor as shares of a whole that is not known. */
 export function canDraw(b: ChartBlock): boolean {
+  if (b.mixed) return false
   if (b.kind === 'scatter' || !b.series.some((s) => s.as?.some(Boolean))) return true
   if (b.kind === 'pie' || b.kind === 'donut') return false
   return b.series.reduce((t, s) => t + s.data.filter((v) => v != null).length, 0) >= 2
@@ -291,6 +292,7 @@ const listed = (l: string[], max = 4): string => (l.length > max ? `${l.slice(0,
 
 /** Which values were left out of a drawing, as they were written, and why. */
 export function leftWords(b: ChartBlock): string | undefined {
+  if (b.mixed) return `The values are ${mixedWords(b.mixed)}, so they are shown as written, not drawn, added up or compared`
   const all = b.series.flatMap((s) => (s.as || []).map((w, i) => ({ w, at: `“${w}” for ${b.x[i]}${b.series.length > 1 ? ` (${s.name})` : ''}` })).filter((q) => q.w))
   const open = all.filter((q) => twoWays(q.w!))
   const words = all.filter((q) => !twoWays(q.w!))
@@ -382,6 +384,7 @@ export function askAboutPoint(b: ChartBlock, i: number): string {
   const where = b.title ? `In "${b.title}", ` : 'In the chart, '
   const wrote = b.series.length === 1 ? asWritten(b, 0, i) : undefined
   if (wrote && twoWays(wrote)) return `${where}${p.name} is written as “${wrote}”, which can be ${twoWays(wrote)}. Which is it?`
+  if (b.mixed) return `${where}the values are ${mixedWords(b.mixed)}. Can you give them all in one, and say which rate you used?`
   if (wrote) return `${where}${p.name} is written as “${wrote}”. Do you have a figure for it?`
   const summedUp = b.series.length > 1 && b.stacked && b.series.every((s) => s.data[i] != null)
   const parts = summedUp ? ` (${b.series.map((s) => `${s.name} ${chartValue(b, s.data[i])}`).join(', ')})` : ''
@@ -416,7 +419,7 @@ export function blockCsv(b: Block): string | null {
   return null
 }
 
-export const tableCsv = (b: TableBlock, rows: TableBlock['rows']): string => [line(b.columns.map((c) => (c.unit ? `${c.label} (${c.unit})` : c.label))), ...rows.map((r) => line(b.columns.map((c) => r[c.key])))].join('\r\n')
+export const tableCsv = (b: TableBlock, rows: TableBlock['rows']): string => [line(b.columns.map((c) => (c.unit && !b.rows.some((r) => typeof r[c.key] === 'string' && num(r[c.key]) != null) ? `${c.label} (${c.unit})` : c.label))), ...rows.map((r) => line(b.columns.map((c) => r[c.key])))].join('\r\n')
 
 /** A name for a saved file, from a title an agent wrote: letters, digits and dashes only. */
 export const fileName = (title: string | undefined, ext: string): string => `${(title || 'live-answer').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).toLowerCase() || 'live-answer'}.${ext}`

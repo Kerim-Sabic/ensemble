@@ -33,6 +33,8 @@ export interface ChartBlock {
   /** Scatter: what the two axes measure. */
   xLabel?: string
   yLabel?: string
+  /** The currencies its values are in, when there is more than one: then nothing is drawn, added up or ranked. */
+  mixed?: string[]
   /** Set by the app, never read from a block: the labels are evenly spaced numbers (a calculator's sweep). */
   xNum?: { values: number[]; unit?: string }
 }
@@ -45,6 +47,12 @@ export interface TableColumn {
   unit?: string
   /** It holds figures that can be read two ways: shown as written, never sorted or compared. */
   unsure?: boolean
+  /** Its cells are in different currencies (or money beside percentages): shown as written, never sorted or compared. */
+  mixed?: string[]
+  /** Its figures do not all say what they are counted in, so each stays as it was written. They still sort. */
+  asWritten?: boolean
+  /** How many decimals every figure in it takes. */
+  digits?: number
 }
 export type Cell = string | number | boolean | null
 export interface TableBlock {
@@ -351,6 +359,16 @@ const EITHER: Record<string, { big: string; unit: string; units: RegExp; with: s
   t: { big: 'trillion', unit: 't', units: /^(t|tons?|tonnes?)$/i, with: ['b', 'B', 'bn', 'Bn', 'M'] },
   T: { big: 'trillion', unit: 'T', units: /^(t|tons?|tonnes?)$/i, with: ['b', 'B', 'bn', 'Bn', 'M'] },
 }
+// Currencies as people write them: signs, codes in capitals, and KM (Convertible Marks; km is a distance).
+const SIGNS = '(?:US|AU|CA|NZ|HK|SG|NT|MX|[ACRS])?\\$|[€£¥₹₺₽₩₪₴₫₦฿]'
+const CODES = 'AED|AUD|BGN|BRL|CAD|CHF|CNY|CZK|DKK|HKD|HRK|HUF|ILS|INR|JPY|KRW|MXN|NOK|NZD|PLN|RON|RSD|RUB|SAR|SEK|SGD|THB|TRY|UAH|ZAR|zł|Kč|kr'
+const MONEY_FRONT = new RegExp(`^(?:${SIGNS}|KM|(?:${CODES}|[Uu][Ss][Dd]|[Ee][Uu][Rr]|[Gg][Bb][Pp]|[Bb][Aa][Mm])(?![A-Za-z]))`)
+const MONEY_BACK = new RegExp(`(?<=\\d(?:bn|Bn|[kKmMbBtT])?)(?:${SIGNS}|KM|${CODES}|[Uu][Ss][Dd]|[Ee][Uu][Rr]|[Gg][Bb][Pp]|[Bb][Aa][Mm])$`)
+const SAME: Record<string, string> = { $: 'USD', US$: 'USD', '€': 'EUR', '£': 'GBP', KM: 'BAM', '₹': 'INR', '₺': 'TRY', '₽': 'RUB', '₩': 'KRW', '₪': 'ILS', '₴': 'UAH', '฿': 'THB', zł: 'PLN', Kč: 'CZK', A$: 'AUD', AU$: 'AUD', C$: 'CAD', CA$: 'CAD', NZ$: 'NZD', HK$: 'HKD', S$: 'SGD', SG$: 'SGD', R$: 'BRL', MX$: 'MXN' }
+/** One name for one currency, however it is written: $ and USD are the same money. */
+const currencyOf = (s: string): string => SAME[s] || SAME[s.toUpperCase()] || s.toUpperCase()
+/** Whether a unit is money. */
+export const isCurrency = (s: string | undefined): boolean => !!s && (MONEY_FRONT.exec(s.trim())?.[0] === s.trim())
 /** What stands for "nothing here" rather than for a value. */
 const NOTHING = /^(|[-–—]|n\.?\/?a\.?|none|null|nil|\?)$/i
 
@@ -375,16 +393,18 @@ function takeApart(v: string): Written | null {
     neg = !neg
     s = s.slice(1)
   }
-  // KM is money (Convertible Marks); km is a distance.
-  const front = /^(?:[$€£¥₹]|KM|(?:USD|EUR|GBP|BAM)(?![a-z]))/i.exec(s)
-  let cur = front && !/^km$/i.test(front[0]) ? front[0] : front?.[0] === 'KM' ? 'KM' : ''
+  let cur = MONEY_FRONT.exec(s)?.[0] || ''
   s = s.slice(cur.length)
-  const back = /(?:[$€£¥₹]|USD|EUR|GBP|BAM|KM|%)$/i.exec(s)
-  let pct = false
-  if (back && (!/^km$/i.test(back[0]) || back[0] === 'KM')) {
-    pct = back[0] === '%'
-    if (!pct) cur ||= back[0]
-    s = s.slice(0, -back[0].length)
+  // "$-5" and "€ -5": the sign after the currency.
+  if (cur && s.startsWith('-')) {
+    neg = !neg
+    s = s.slice(1)
+  }
+  const pct = s.endsWith('%')
+  const back = pct ? '%' : MONEY_BACK.exec(s)?.[0]
+  if (back) {
+    if (!pct) cur ||= back
+    s = s.slice(0, -back.length)
   }
   const m = /^(\d[\d.,]*|\.\d+)([^\d.,]{0,14})$/.exec(s)
   if (!m || /[.,]$/.test(m[1])) return null
@@ -416,6 +436,10 @@ export interface Reading {
   unit?: string
   percent?: boolean
   money?: string
+  /** The currencies (and %) the values are in, when there is more than one. No value is then a number: €100 and $100 cannot be added, ranked or drawn on one scale. */
+  mixed?: string[]
+  /** Some values say their currency (or %) and others say nothing, or say it in another way ($ and USD). */
+  partly?: boolean
 }
 
 /**
@@ -428,6 +452,8 @@ export function readNumbers(vals: readonly unknown[], o: { unit?: string; money?
   const seen = parts.map((p) => p && digitsOf(p.digits))
   const own = parts.filter((p, i): p is Written => !!p && !!seen[i])
   const styles = new Set(seen.map((s) => s?.style).filter(Boolean))
+  // A bare fraction beside "3.141" says these are fractions, and its point a decimal one.
+  if (!styles.size && vals.some((v) => typeof v === 'number' && Number.isFinite(v) && !Number.isInteger(v))) styles.add('point')
   const money = !!o.money || own.some((p) => p.cur)
   const suffixes = new Set(own.map((p) => p.suffix))
   const bare = vals.some((v) => typeof v === 'number')
@@ -477,16 +503,28 @@ export function readNumbers(vals: readonly unknown[], o: { unit?: string; money?
     unsure.push(open)
     as.push(out == null && typeof v === 'string' && !NOTHING.test(v.trim()) ? v.trim().slice(0, 60) : null)
   })
-  const curs = new Set(own.map((p) => p.cur))
+  const curs = new Set(own.map((p) => p.cur).filter(Boolean))
+  const kinds = new Map<string, string>()
+  for (const s of [isCurrency(given) || given === '%' ? given! : '', ...own.map((p) => (p.pct ? '%' : p.cur))]) if (s && !kinds.has(currencyOf(s))) kinds.set(currencyOf(s), s)
+  if (kinds.size > 1) {
+    // A figure without a currency of its own is in the one the whole is said to be in.
+    const say = (v: unknown, i: number): string | null => (typeof v === 'number' && Number.isFinite(v) ? (given ? formatValue(v, given === '%' ? 'percent' : 'money', given, decimalsOf(v)) : String(v)) : as[i] ?? (n[i] != null && typeof v === 'string' ? v.trim().slice(0, 60) : null))
+    return { n: vals.map(() => null), as: vals.map(say), unsure: vals.map(() => false), mixed: [...kinds.values()] }
+  }
+  const marked = own.filter((p) => p.cur || p.pct).length
   return {
     n,
     as,
     unsure,
     unit,
     percent: own.length > 0 && !bare && own.every((p) => p.pct),
-    money: own.length > 0 && !bare && curs.size === 1 ? own[0].cur || undefined : undefined,
+    money: curs.size ? [...curs][0] : undefined,
+    partly: marked > 0 && (bare || marked < own.length || curs.size > 1),
   }
 }
+
+/** "in different currencies (€, $ and £)", or units when percentages are among them. */
+export const mixedWords = (m: readonly string[]): string => `in different ${m.includes('%') ? 'units' : 'currencies'} (${m.length > 1 ? `${m.slice(0, -1).join(', ')} and ${m[m.length - 1]}` : m[0]})`
 
 /** The two things a value left open can mean, in words: 1.2 or 1,200. Empty when it is not such a value. */
 export function twoWays(v: string): string {
@@ -561,7 +599,7 @@ function nf(opts: Intl.NumberFormatOptions): Intl.NumberFormat {
   return f
 }
 
-const CURRENCY_SIGN = /^[$€£¥₹]$/
+const CURRENCY_SIGN = new RegExp(`^(?:${SIGNS})$`)
 
 /** How many decimals a value deserves: fewer as it grows. */
 export function digitsFor(n: number): number {
@@ -575,13 +613,14 @@ export function digitsFor(n: number): number {
 /**
  * A value as a reader expects it. `unit` is a currency sign or code for money ("$", "EUR"),
  * and is otherwise put after the number ("12 kg"). Not a number: "n/a".
+ * `even`: exactly that many decimals, so a column of figures lines up.
  */
-export function formatValue(n: number | null | undefined, fmt: Format = 'number', unit?: string, digits?: number): string {
+export function formatValue(n: number | null | undefined, fmt: Format = 'number', unit?: string, digits?: number, even = false): string {
   if (n == null || !Number.isFinite(n)) return 'n/a'
   const u = unit?.trim()
   if (fmt === 'percent') {
     const d = digits ?? (Math.abs(n) >= 10 ? 0 : 1)
-    return `${nf({ maximumFractionDigits: d, minimumFractionDigits: 0 }).format(n)}%`
+    return `${nf({ maximumFractionDigits: d, minimumFractionDigits: even ? d : 0 }).format(n)}%`
   }
   if (fmt === 'money') {
     const d = digits ?? (Math.abs(n) >= 1000 ? 0 : 2)
@@ -591,7 +630,7 @@ export function formatValue(n: number | null | undefined, fmt: Format = 'number'
     return `${sign}${body} ${u}`
   }
   const d = fmt === 'integer' ? 0 : digits ?? digitsFor(n)
-  const body = nf({ maximumFractionDigits: d }).format(n)
+  const body = nf({ maximumFractionDigits: d, minimumFractionDigits: even ? d : 0 }).format(n)
   return u ? (u === '%' ? `${body}%` : CURRENCY_SIGN.test(u) ? (n < 0 ? `-${u}${body.slice(1)}` : `${u}${body}`) : `${body} ${u}`) : body
 }
 
@@ -653,6 +692,35 @@ export function decimalsOf(n: number, max = 8): number {
     if (Math.abs(s - Math.round(s)) <= 1e-6 * Math.max(1, s * 1e-6)) return d
   }
   return max
+}
+
+/**
+ * One number of decimals for a whole column: as many as its figures are written with, so nothing is rounded away
+ * and all of them line up. Money is whole or has at least cents. A worked-out value (0.333333) does not set it.
+ */
+export function columnDigits(cells: readonly unknown[], n: readonly (number | null)[], fmt: Format): number {
+  let most = 0
+  n.forEach((v, i) => {
+    if (v == null) return
+    const c = cells[i]
+    const p = typeof c === 'string' ? takeApart(c) : null
+    // "950.00" was written with cents, though its value has none.
+    const written = p && !SUFFIX[p.suffix] ? /[.,](\d{1,2})$/.exec(p.digits)?.[1].length || 0 : 0
+    const own = decimalsOf(v)
+    most = Math.max(most, written, own > 4 ? Math.max(2, Math.min(8, 1 - Math.floor(Math.log10(Math.abs(v))))) : own)
+  })
+  return fmt === 'integer' ? 0 : fmt === 'money' && most ? Math.max(2, most) : most
+}
+
+/** A table's cell as it is shown. A figure keeps its own currency, and never gets one nobody wrote. */
+export function showCell(v: Cell, c: TableColumn): string {
+  if (v == null || v === '') return ''
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No'
+  if (c.format === 'text' || c.mixed || (c.asWritten && typeof v === 'string')) return String(v)
+  const n = typeof v === 'number' ? v : num(v)
+  // A number column with a cell that is not a number keeps the words it was given.
+  if (n == null) return String(v)
+  return formatValue(n, c.asWritten || (c.format === 'money' && !c.unit) ? 'number' : c.format, c.asWritten ? undefined : c.unit, c.digits, c.digits != null)
 }
 
 /** The labels of a scale: as many decimals as its step needs, so no two marks read the same. Shortened (12.5K) only where that is exact. */
@@ -928,6 +996,34 @@ export function runCalc(b: CalcBlock, values: Record<string, number>): number[] 
   })
 }
 
+/** Why an answer of a calculator cannot be worked out, in words for the reader. Undefined when it can. */
+export function whyNoAnswer(b: CalcBlock, values: Record<string, number>, at: number): string | undefined {
+  const results = runCalc(b, values)
+  if (Number.isFinite(results[at])) return undefined
+  const env: Record<string, number> = {}
+  for (const i of b.inputs) env[i.name] = Number.isFinite(values[i.name]) ? values[i.name] : NaN
+  b.outputs.forEach((o, i) => i < at && o.name && (env[o.name] = results[i]))
+  const label = (name: string): string => b.inputs.find((i) => i.name === name)?.label || b.outputs.find((o) => o.name === name)?.label || name
+  const blank = b.inputs.find((i) => Number.isNaN(env[i.name]) && namesIn(b.outputs[at].expr).has(i.name))
+  if (blank) return `Fill in ${blank.label}`
+  // The first place it goes wrong, inside out, and only on the side of a condition that counts.
+  const look = (e: Expr): string | undefined => {
+    if (e.t === 'num') return undefined
+    if (e.t === 'var') {
+      const from = b.outputs.findIndex((o, i) => i < at && o.name === e.name)
+      return from >= 0 && Number.isNaN(env[e.name]) ? `It needs ${label(e.name)}, which cannot be worked out` : undefined
+    }
+    if (e.t === 'un') return look(e.a)
+    if (e.t === 'if') return look(e.c) || look(evaluate(e.c, env) ? e.a : e.b)
+    if (e.t === 'call') return e.args.map(look).find(Boolean) || (Number.isNaN(evaluate(e, env)) ? (e.fn === 'sqrt' ? 'The square root of a number below zero does not exist' : undefined) : undefined)
+    const inner = look(e.a) || look(e.b)
+    if (inner) return inner
+    if ((e.op === '/' || e.op === '%') && evaluate(e.b, env) === 0) return e.b.t === 'var' ? `${label(e.b.name)} is 0, and nothing can be divided by zero` : 'With these numbers it would divide by zero'
+    return undefined
+  }
+  return look(b.outputs[at].expr) || 'It cannot be worked out with these numbers'
+}
+
 // ───────────── reading one block ─────────────
 
 class Unreadable extends Error {}
@@ -986,6 +1082,7 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
         const b = ys.n[j]
         if (a != null && b != null) pts.push([a, b])
       })
+      for (const m of [xs.mixed, ys.mixed]) if (m) throw new Unreadable(`The points are ${mixedWords(m)}, so they cannot share a scale`)
       const open = pairs.flatMap((_, j) => [xs.unsure[j] ? xs.as[j]! : '', ys.unsure[j] ? ys.as[j]! : '']).filter(Boolean)
       if (open.length) notes.push(`Points left out: ${openWords(open)}`)
       out.push({ name: text(s.name ?? s.label) || `Series ${i + 1}`, data: [], points: pts.slice(0, LIMITS.points) })
@@ -1005,6 +1102,7 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
   let fmt = format(o.format)
   if (!fmt && unit && CURRENCY_SIGN.test(unit)) fmt = 'money'
   if (!fmt && unit === '%') fmt = 'percent'
+  let mixed: string[] | undefined
   if (kind !== 'scatter') {
     // One scale, so all its values are read together.
     const r = readNumbers(raws.flat(), { unit, money: fmt === 'money' || /^(KM|USD|EUR|GBP|BAM)$/.test(unit || ''), percent: fmt === 'percent', units: true })
@@ -1015,9 +1113,10 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
       if (r.as.slice(at, to).some(Boolean)) s.as = r.as.slice(at, to)
       at = to
     })
+    if (r.mixed) mixed = r.mixed
     if (r.unit) unit = r.unit
     else if (!fmt && !unit && r.percent) fmt = 'percent'
-    else if (!fmt && !unit && r.money) [fmt, unit] = ['money', r.money]
+    else if (!unit && r.money && (!fmt || fmt === 'money')) [fmt, unit] = ['money', r.money]
   }
   let x = x0.map((v) => text(v, 80))
   if (kind !== 'scatter') {
@@ -1041,7 +1140,7 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
     })
     if (over.length) notes.push(`There are more values than the ${labelled} label${labelled === 1 ? '' : 's'}. Left out: ${over.join('; ')}`)
     need(
-      out.some((s) => s.data.some((v) => v != null) || s.as?.some((v) => v && twoWays(v))),
+      out.some((s) => s.data.some((v) => v != null) || s.as?.some((v) => v && (mixed || twoWays(v)))),
       'The chart has no values that are numbers',
     )
   } else {
@@ -1063,6 +1162,7 @@ function readChart(o: Obj, notes: string[]): ChartBlock {
     note: opt(o.note ?? o.caption ?? o.source, 400),
     xLabel: opt(o.xLabel ?? o.xlabel ?? o.xTitle, 60),
     yLabel: opt(o.yLabel ?? o.ylabel ?? o.yTitle, 60),
+    ...(mixed ? { mixed, unit: undefined, format: undefined } : null),
   }
   if (kind === 'pie' || kind === 'donut') {
     if (out.length > 1) notes.push('A pie shows one series: the first')
@@ -1111,6 +1211,13 @@ function readTable(o: Obj, notes: string[]): TableBlock {
     if (!c._auto && c.format === 'text') continue
     const cells = rows.map((r) => r[c.key])
     const r = readNumbers(cells, { unit: c.unit, money: c.format === 'money', percent: c.format === 'percent' })
+    // A column of words that happens to hold two sums is a column of words.
+    if (r.mixed && (!c._auto || cells.filter((v) => num(v) != null).length * 2 >= r.as.filter(Boolean).length)) {
+      rows.forEach((row, i) => r.as[i] && (row[c.key] = r.as[i]))
+      Object.assign(c, { format: 'text', align: c.align === 'center' ? 'center' : 'right', mixed: r.mixed, unit: undefined, _auto: false })
+      notes.push(`${c.label} is ${mixedWords(r.mixed)}, so it is not sorted, added up or compared`)
+      continue
+    }
     const open = cells.filter((_, i) => r.unsure[i]).map(String)
     if (r.as.some((v, i) => v && !r.unsure[i]) && c._auto) continue
     if (open.length) {
@@ -1120,8 +1227,11 @@ function readTable(o: Obj, notes: string[]): TableBlock {
     }
     // Read with the others' help, or carrying a unit they all share: the number itself from here on.
     if (r.unit) c.unit = r.unit
+    if (r.partly && !c.unit) c.asWritten = true
+    else if (r.money && !c.unit && (c._auto || c.format === 'money')) c.unit = r.money
+    if (r.money && c._auto) Object.assign(c, { format: 'money', align: 'right', _auto: false })
     rows.forEach((row, i) => {
-      if (typeof cells[i] === 'string' && r.n[i] != null && (r.unit || num(cells[i]) !== r.n[i])) row[c.key] = r.n[i]
+      if (typeof cells[i] === 'string' && r.n[i] != null && !c.asWritten && (r.unit || num(cells[i]) !== r.n[i])) row[c.key] = r.n[i]
     })
   }
   // A column whose cells are all numbers is a number column, set to the right.
@@ -1129,7 +1239,7 @@ function readTable(o: Obj, notes: string[]): TableBlock {
     if (c._auto) {
       const vals = rows.map((r) => r[c.key]).filter((v) => v != null && v !== '')
       if (vals.length && vals.every((v) => num(v) != null)) {
-        c.format = vals.some((v) => typeof v === 'string' && /^[-(]?[$€£]/.test(v.trim())) ? 'money' : vals.some((v) => typeof v === 'string' && /%$/.test(v.trim())) ? 'percent' : 'number'
+        c.format = vals.some((v) => typeof v === 'string' && /%$/.test(v.trim())) ? 'percent' : 'number'
         c.align = 'right'
       }
     } else if (c.format !== 'text' && c.align === 'left') c.align = 'right'
@@ -1138,6 +1248,10 @@ function readTable(o: Obj, notes: string[]): TableBlock {
     if ((c.format === 'number' || c.format === 'integer') && !c.unit) {
       const vals = rows.map((r) => r[c.key]).filter((v) => v != null && v !== '')
       if (vals.length && vals.every((v) => /^(19|20)\d\d$/.test(String(v).trim()))) c.format = 'text'
+    }
+    if (c.format !== 'text') {
+      const cells = rows.map((r) => r[c.key])
+      c.digits = columnDigits(cells, cells.map((v) => (typeof v === 'boolean' ? null : num(v))), c.format)
     }
   }
   return { type: 'table', title: opt(o.title, 160), columns, rows, sortable: o.sortable === undefined ? rows.length > 3 : bool(o.sortable), filter: bool(o.filter) || (o.filter === undefined && rows.length > 12) }
@@ -1206,6 +1320,7 @@ function readCompare(o: Obj, notes: string[]): CompareBlock {
   if (!judged) for (const op of options) delete op.scores
   const open = columns.flatMap((c) => c.as.filter((v, i): v is string => !!v && c.unsure[i]))
   if (open.length) notes.push(`Not counted: ${openWords(open)}`)
+  columns.forEach((c, j) => c.mixed && notes.push(`${criteria[j].name} is not counted, because it is ${mixedWords(c.mixed)}`))
   const scores = (judged ? options.flatMap((x) => x.scores || []) : options.map((x) => x.score)).filter((x): x is number => x != null)
   const top = scores.length ? Math.max(...scores) : undefined
   // Out of what: as said, else 10 (what the briefing asks for). Single scores from before criteria keep their old guess.
@@ -1404,6 +1519,9 @@ function readCalc(o: Obj, notes: string[]): CalcBlock {
     outputs.push({ name, label, formula, expr, format: fmt || 'number', unit: fmt === 'percent' && unit === '%' ? undefined : unit, digits: num(f.digits ?? f.decimals) ?? undefined, main: bool(f.main ?? f.primary) || undefined })
   }
   need(outputs.length, 'A calculator needs outputs with formulas')
+  // Money worked out from euros is in euros, also when the agent did not say so again.
+  const paid = new Set(inputs.map((x) => x.unit).filter(isCurrency))
+  if (paid.size === 1) for (const x of outputs) if (x.format === 'money' && !x.unit) x.unit = [...paid][0]
   if (!outputs.some((x) => x.main)) outputs[0].main = true
   let chart: CalcBlock['chart']
   if (isObj(o.chart)) {

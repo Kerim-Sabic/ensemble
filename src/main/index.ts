@@ -32,7 +32,7 @@ import { createDemoBrave } from './hands/brave/demo'
 import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { Github } from './github'
-import { firstFolders, folderProbe, makeAppFolder } from './firstrun'
+import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
 import { roomShort, startUpdateChecks } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
@@ -698,8 +698,8 @@ function registerIpc(): void {
     reuseClips: async (chatId: string, accountId: string, itemId: string) => hub.reuseClips(String(chatId), String(accountId), String(itemId)),
     folderChanges: (id: string) => hub.folderChanges(id),
     folderProbe: (dir: string | null) => folderProbe(dir),
-    // Demo and test runs never write into the person's real Documents.
-    firstFolders: () => firstFolders(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
+    // Demo and test runs never write into the person's real Documents, nor list the projects of the real home.
+    firstFolders: () => firstFolders(homeToList(TESTING, dataDir, os.homedir()), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
     previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),

@@ -1,12 +1,12 @@
 // The pieces every Live answers block shares: its card, remembered state, the way it answers
 // the agent, lazy drawing and the guard that keeps one bad block from taking the chat down.
-import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
-import { Copy, Download, Ellipsis } from 'lucide-react'
+import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Check, Copy, Download, Ellipsis } from 'lucide-react'
 import { outline } from '@shared/iui-live'
-import { useStore } from '@/store'
+import { focusOf, useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { Menu, MenuItem } from '../ui'
-import { blockKey, createKeep } from './keep'
+import { blockKey, canAnswer, createKeep, messageOf } from './keep'
 
 export { hash } from './keep'
 
@@ -46,19 +46,36 @@ export function useKeepKey(kind: string, source: string): string {
   return blockKey({ chat, msg, place, kind, source })
 }
 
+/** The name a message's answers are kept under, the same wherever a teammate's report is shown (keep.ts, messageOf). `by`: who wrote it. */
+export function useMessage(m: { id: string; taskId?: string; text: string; ts: number; streaming?: boolean }, by: string | undefined): string {
+  const asks = useMemo(() => !m.taskId && !m.streaming && canAnswer(m.text), [m.taskId, m.streaming, m.text])
+  return useStore((s) => (asks ? messageOf(m, by, s.chatId ? s.tasks[s.chatId] : undefined) : m.taskId || m.id))
+}
+
 export function useKept<T>(key: string, init: T | (() => T)): [T, (v: T | ((p: T) => T)) => void] {
   const read = (): { key: string; v: T } => ({ key, v: kept.has(key) ? (kept.get(key) as T) : typeof init === 'function' ? (init as () => T)() : init })
   const [held, setHeld] = useState(read)
   // Another block in the same spot (another tab, another chat) has its own answers, never those of the one before.
   const now = held.key === key ? held : read()
   if (now !== held) setHeld(now)
+  const last = useRef(now)
+  last.current = now
+  // The same question can be on screen twice (a report in the chat and in its task window): both show one answer.
+  useEffect(() => {
+    const look = (): void => {
+      last.current = { key, v: kept.get(key) as T }
+      setHeld(last.current)
+    }
+    if (kept.has(key) && kept.get(key) !== last.current.v) look()
+    return kept.watch(key, look)
+  }, [key])
   const set = useCallback(
-    (next: T | ((p: T) => T)) =>
-      setHeld((p) => {
-        const n = typeof next === 'function' ? (next as (p: T) => T)(p.v) : next
-        kept.set(key, n)
-        return { key, v: n }
-      }),
+    (next: T | ((p: T) => T)) => {
+      const v = typeof next === 'function' ? (next as (p: T) => T)(kept.has(key) ? (kept.get(key) as T) : last.current.v) : next
+      last.current = { key, v }
+      setHeld(last.current)
+      kept.set(key, v)
+    },
     [key],
   )
   return [now.v, set]
@@ -78,6 +95,34 @@ export function useAnswer(): { send(text: string): Promise<boolean>; to: string 
     [replyTo],
   )
   return { send, to: replyTo, name }
+}
+
+/**
+ * Where an answer went. The reader stays where they were: when that is not the conversation the answer is now in,
+ * it says so, with a way there.
+ */
+export function SentTo({ to, name }: { to?: string; name?: string }): ReactNode {
+  const away = useStore((s) => !!to && !!s.members[to] && focusOf(s) !== to)
+  const open = (): void => {
+    const s = useStore.getState()
+    s.setModal(null)
+    s.setView('chat')
+    s.setFocus(to!)
+  }
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-ink-2" role="status">
+      <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.6} aria-hidden />
+      <span>
+        Sent{name ? ` to ${name}` : ''}
+        {away && ', in their own conversation'}
+      </span>
+      {away && (
+        <span className="ml-1.5 shrink-0">
+          <Do onClick={open}>Open it</Do>
+        </span>
+      )}
+    </span>
+  )
 }
 
 /**

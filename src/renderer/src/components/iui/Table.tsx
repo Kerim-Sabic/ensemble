@@ -1,19 +1,13 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown, Search } from 'lucide-react'
-import { formatValue, num, type Cell, type TableBlock, type TableColumn } from '@shared/iui'
+import { num, showCell, type Cell, type TableBlock, type TableColumn } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { tableCsv, fileName, toTsv } from '@shared/iui-live'
 import { copyText, Foot, Notes, saveFile, Sheet, Take, Writing } from './kit'
 
-function show(v: Cell, c: TableColumn): string {
-  if (v == null || v === '') return ''
-  if (typeof v === 'boolean') return v ? 'Yes' : 'No'
-  if (c.format === 'text') return String(v)
-  const n = typeof v === 'number' ? v : num(v)
-  // A number column with a cell that is not a number keeps the words it was given.
-  if (n == null) return String(v)
-  return formatValue(n, c.format, c.unit)
-}
+const show = showCell
+/** A column whose cells cannot be put in order: they can be read two ways, or are in different currencies. */
+const noOrder = (c: TableColumn): boolean => !!c.unsure || !!c.mixed
 
 function compare(a: Cell, b: Cell, c: TableColumn): number {
   const empty = (v: Cell): boolean => v == null || v === ''
@@ -40,7 +34,6 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
     return out
   }, [block, sort, query])
 
-  // A column that can be read two ways (c.unsure) has no order to offer.
   const cycle = (key: string): void =>
     setSort((s) => (!s || s.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null))
 
@@ -76,8 +69,8 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
                 const on = sort?.key === c.key
                 const Icon = on ? (sort!.dir === 1 ? ArrowUp : ArrowDown) : ChevronsUpDown
                 return (
-                  <th key={c.key} style={{ textAlign: c.align }} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : block.sortable && !c.unsure ? 'none' : undefined}>
-                    {block.sortable && !arriving && !c.unsure ? (
+                  <th key={c.key} style={{ textAlign: c.align }} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : block.sortable && !noOrder(c) ? 'none' : undefined}>
+                    {block.sortable && !arriving && !noOrder(c) ? (
                       <button
                         onClick={() => cycle(c.key)}
                         className={cn('group/s -mx-1 inline-flex items-center gap-1 rounded-[5px] px-1 hover:text-ink', on && 'text-ink', c.align === 'right' && 'flex-row-reverse')}
@@ -97,7 +90,7 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
             {rows.map((r, i) => (
               <tr key={i}>
                 {block.columns.map((c, j) => (
-                  <td key={c.key} className={cn((c.format !== 'text' || c.unsure) && 'tabular', j === 0 ? 'font-medium text-ink' : 'text-ink-2', 'max-w-[360px]')} style={{ textAlign: c.align }}>
+                  <td key={c.key} className={cn((c.format !== 'text' || noOrder(c)) && 'tabular', j === 0 ? 'font-medium text-ink' : 'text-ink-2', 'max-w-[360px]')} style={{ textAlign: c.align }}>
                     {show(r[c.key], c) || (!arriving && <span className="text-[12px] font-normal text-ink-3">not given</span>)}
                   </td>
                 ))}

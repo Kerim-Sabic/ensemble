@@ -2,7 +2,7 @@
 // again as you type or drag, and an optional chart of one answer across one input's range.
 import { useId, useMemo, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { formatValue, runCalc, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
+import { formatValue, runCalc, whyNoAnswer, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
 import { ChartPlot, cropped, useWidth } from './Chart'
@@ -131,6 +131,7 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
   }, [block, values])
 
   const main = block.outputs.findIndex((o) => o.main)
+  const why = block.outputs.map((_, i) => whyNoAnswer(block, values, i))
   return (
     <Sheet
       title={block.title}
@@ -156,6 +157,7 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
               <div className="mb-2">
                 <div className="text-[12px] text-ink-3">{block.outputs[main].label}</div>
                 <div className="tabular mt-0.5 text-[34px] leading-tight font-semibold tracking-[-0.032em] text-ink">{formatValue(results[main], block.outputs[main].format, block.outputs[main].unit, block.outputs[main].digits)}</div>
+                {why[main] && <div className="text-[12.5px] leading-snug text-ink-2">{why[main]}.</div>}
               </div>
             )}
             <div className="space-y-0">
@@ -163,7 +165,7 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
                 i === main ? null : (
                   <div key={i} className="flex items-baseline gap-3 border-t border-line py-1.5 first:border-t-0">
                     <span className="min-w-0 flex-1 text-[12.5px] text-ink-2">{o.label}</span>
-                    <span className={cn('tabular text-[13.5px] font-medium', Number.isFinite(results[i]) ? 'text-ink' : 'text-ink-3')}>{formatValue(results[i], o.format, o.unit, o.digits)}</span>
+                    <span className={cn('tabular text-[13.5px] font-medium', Number.isFinite(results[i]) ? 'text-ink' : 'text-ink-3')}>{why[i] && <span className="mr-2 font-normal text-ink-3">{why[i]}</span>}{formatValue(results[i], o.format, o.unit, o.digits)}</span>
                   </div>
                 ),
               )}

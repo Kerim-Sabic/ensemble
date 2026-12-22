@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -290,11 +290,27 @@ export const Markdown = memo(function Markdown({
       ),
     }
   }, [onNote])
+  // The last word arriving draws the text anew, once and whole. Its box keeps its height meanwhile: empty for a
+  // moment, it would pull the page up under whoever is reading further down.
+  const box = useRef<HTMLDivElement>(null)
+  const wasWriting = useRef(false)
+  if (wasWriting.current && !streaming && box.current && !box.current.style.minHeight) box.current.style.minHeight = `${box.current.offsetHeight}px`
+  useEffect(() => {
+    wasWriting.current = !!streaming
+    const el = box.current
+    if (streaming || !el?.style.minHeight) return
+    const free = (): void => void (el.style.minHeight = '')
+    const f = requestAnimationFrame(free)
+    return () => {
+      cancelAnimationFrame(f)
+      free()
+    }
+  }, [streaming])
   let out: ReactNode
   if (streaming) {
     const cut = settledAt(text)
     out = (
-      <div className={cn('md streaming', compact && 'compact', className)}>
+      <div ref={box} className={cn('md streaming', compact && 'compact', className)}>
         {cut > 0 && (
           <WholeText.Provider value={{ text, from: 0 }}>
             <Part key="settled" text={text.slice(0, cut)} parts={parts} />
@@ -307,7 +323,7 @@ export const Markdown = memo(function Markdown({
     )
   } else {
     out = (
-      <div className={cn('md', compact && 'compact', className)}>
+      <div ref={box} className={cn('md', compact && 'compact', className)}>
         {onNote ? (
           <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={parts} urlTransform={keepLinks}>
             {text}
@@ -319,7 +335,7 @@ export const Markdown = memo(function Markdown({
     )
   }
   const said = useMemo(() => ({ replyTo, msg }), [replyTo, msg])
-  out = <TaskScope.Provider value={streaming ? '' : scopeOf(text)}>{streaming ? out : <WholeText.Provider value={{ text, from: 0 }}>{out}</WholeText.Provider>}</TaskScope.Provider>
+  out = <TaskScope.Provider value={streaming ? '' : scopeOf(text)}><WholeText.Provider value={{ text, from: 0 }}>{out}</WholeText.Provider></TaskScope.Provider>
   // A tab inside a live answer keeps the message it is in.
   return replyTo || msg ? <IuiContext.Provider value={said}>{out}</IuiContext.Provider> : out
 })

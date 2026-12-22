@@ -9,14 +9,7 @@ import { cn } from '@/lib/util'
 import { Button, Spinner, inputClass } from '../ui'
 import { useWidth } from './Chart'
 import { tooLong } from './keep'
-import { Do, Foot, Sheet, useAnswer, useKeepKey, useKept, Writing } from './kit'
-
-const SentNote = ({ name }: { name?: string }): ReactNode => (
-  <span className="inline-flex items-center gap-1.5 text-ink-2" role="status">
-    <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.6} aria-hidden />
-    Sent{name ? ` to ${name}` : ''}
-  </span>
-)
+import { Do, Foot, SentTo, Sheet, useAnswer, useKeepKey, useKept, Writing } from './kit'
 
 const StillWriting = ({ kind }: { kind: string }): ReactNode => (
   <Foot>
@@ -32,7 +25,7 @@ const StillWriting = ({ kind }: { kind: string }): ReactNode => (
 type Chosen = { sent: string[] | null; again?: boolean; picked?: string[] }
 
 export function Choices({ block, source, arriving }: { block: ChoicesBlock; source: string; arriving?: boolean }) {
-  const { send, name } = useAnswer()
+  const { send, to, name } = useAnswer()
   const [kept, setKept] = useKept<Chosen>(useKeepKey('choices', source), { sent: null })
   const sent = kept.sent
   const locked = !!sent && !kept.again
@@ -108,7 +101,7 @@ export function Choices({ block, source, arriving }: { block: ChoicesBlock; sour
         <StillWriting kind="choices" />
       ) : locked ? (
         <Foot action={!busy && <Do onClick={() => setKept({ sent, again: true, picked: sent! })}>Change</Do>}>
-          <SentNote name={name} />
+          <SentTo to={to} name={name} />
         </Foot>
       ) : (
         <Foot
@@ -146,7 +139,7 @@ type FormState = { typed?: FormValues; sent?: FormValues; editing?: boolean; too
 let cursor: { key: string; field: string; at: number } | null = null
 
 export function Form({ block, source, arriving }: { block: FormBlock; source: string; arriving?: boolean }) {
-  const { send, name } = useAnswer()
+  const { send, to, name } = useAnswer()
   const id = useId()
   const key = useKeepKey('form', source)
   const [ref, width] = useWidth<HTMLDivElement>()
@@ -330,7 +323,7 @@ export function Form({ block, source, arriving }: { block: FormBlock; source: st
           <StillWriting kind="form" />
         ) : locked ? (
           <Foot action={!busy && <Do onClick={() => setState({ sent, typed: sent, editing: true, tooLong: state.tooLong })}>Change answers</Do>}>
-            <SentNote name={name} />
+            <SentTo to={to} name={name} />
           </Foot>
         ) : (
           <Foot

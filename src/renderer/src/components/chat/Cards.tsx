@@ -18,6 +18,7 @@ import { nativeClip } from '@shared/astra'
 import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
 import { Markdown } from '../Markdown'
+import { useMessage } from '../iui/kit'
 import { began, Done, rendered } from '@/lib/perf'
 import { lapseLine } from '../watches/words'
 import { friendlyError } from '@/lib/friendlyError'
@@ -264,6 +265,8 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
   // A returned report is available in full on demand. Keep questions, failures
   // and other messages visible, since those can require an immediate decision.
   const [expanded, setExpanded] = useState(false)
+  // A report is one asking wherever it is shown; anything else is a message of its own.
+  const msg = useMessage(item.tag === 'result' ? item : { ...item, taskId: undefined }, item.tag === 'result' ? item.from : undefined)
   if (item.tag === 'result' && item.status === 'done' && item.title) {
     return (
       <div className="my-1 text-[12.5px]" style={accentVars(from?.accent)}>
@@ -281,7 +284,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             <span className="truncate">{name}</span>
           </button>
         </div>
-        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={item.id} /></div>}
+        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={msg} /></div>}
       </div>
     )
   }
@@ -320,7 +323,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             </Tip>
           )}
         </div>
-        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} msg={item.id} />
+        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} msg={msg} />
       </div>
     </div>
   )

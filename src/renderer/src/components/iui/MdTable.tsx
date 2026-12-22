@@ -4,7 +4,7 @@
 // Markdown until touched, so it works for any model, whether or not it writes Live answer blocks.
 import { Children, createContext, isValidElement, useContext, useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BarChart3, Check, Table2 } from 'lucide-react'
-import { openWords, readNumbers, type ChartBlock, type Format } from '@shared/iui'
+import { mixedWords, openWords, readNumbers, type ChartBlock, type Format } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { ChartPlot } from './Chart'
 import { hash, useKeepKey, useKept } from './kit'
@@ -36,11 +36,12 @@ function columnOf(label: string, cells: string[], first: boolean): Col {
   const nums = read.n.filter((n) => n != null)
   const open = read.as.filter((v, i): v is string => !!v && read.unsure[i])
   const unsure = open.length > 0 && open.length + nums.length === vals.length ? `Cannot be sorted: ${openWords(open)}` : undefined
+  // Euros beside dollars have no order and no common scale.
+  if (read.mixed && cells.filter((c) => readNumbers([c.trim()]).n[0] != null).length * 2 >= vals.length) return { label, numeric: false, format: 'text', top: 0, n: read.n, unsure: `Cannot be sorted: the values are ${mixedWords(read.mixed)}` }
   // A first column of years is the row labels, not figures.
   const numeric = vals.length > 0 && nums.length === vals.length && !(first && vals.every((v) => YEAR.test(v)))
-  const cur = vals.map((v) => /[$€£¥₹]/.exec(v)?.[0]).find(Boolean)
-  const format: Format = !numeric ? 'text' : cur ? 'money' : vals.every((v) => /%\s*$/.test(v)) ? 'percent' : 'number'
-  return { label, numeric, format, unit: cur || read.unit, top: numeric ? Math.max(...nums.map((n) => Math.abs(n))) : 0, n: read.n, unsure }
+  const format: Format = !numeric ? 'text' : read.money ? 'money' : vals.every((v) => /%\s*$/.test(v)) ? 'percent' : 'number'
+  return { label, numeric, format, unit: read.money || read.unit, top: numeric ? Math.max(...nums.map((n) => Math.abs(n))) : 0, n: read.n, unsure }
 }
 
 export function MdTable({ children }: { children?: ReactNode }) {

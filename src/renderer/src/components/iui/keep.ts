@@ -19,6 +19,8 @@ export interface Keep {
   /** Forgets what belongs to chats that are gone. Keys start with their chat's id. */
   prune(chats: ReadonlySet<string>): void
   save(): void
+  /** Told whenever these answers change, so the same question on screen twice shows the same answer. Returns how to stop. */
+  watch(key: string, fn: () => void): () => void
 }
 
 /** The chat a key belongs to. */
@@ -42,6 +44,26 @@ export const placeOf = (text: string, offset: number): string => String((text.sl
  * agent may ask the same thing twice; each asking has its own answer.
  */
 export const blockKey = (b: { chat: string | null | undefined; msg?: string; place: string; kind: string; source: string }): string => keepKey(b.chat, `${b.kind}:${b.msg || ''}:${b.place}:${hash(b.source)}`)
+
+/**
+ * Which message a text is, for the answers in it. A teammate's report is shown in several places (their own
+ * conversation, the card in the lead's, the task window, the activity list): it is one asking, known by its task.
+ */
+export function messageOf(m: { id: string; taskId?: string; text: string; ts: number }, by: string | undefined, tasks: readonly { id: string; to: string; result?: string; createdAt: number; startedAt?: number; finishedAt?: number }[] | undefined): string {
+  if (m.taskId) return m.taskId
+  const said = m.text.trim()
+  if (!said || !tasks) return m.id
+  let best: { id: string; off: number } | undefined
+  for (const t of tasks) {
+    // A failed task's result has the reason in front of what was said.
+    if (t.to !== by || !t.result?.trimEnd().endsWith(said) || (t.startedAt ?? t.createdAt) > m.ts + 1000) continue
+    const off = Math.abs((t.finishedAt ?? m.ts) - m.ts)
+    if (!best || off < best.off) best = { id: t.id, off }
+  }
+  return best?.id ?? m.id
+}
+/** Whether a text can hold an answer at all: a live answer or a tickable list. */
+export const canAnswer = (text: string): boolean => /(?:`{3}|~{3})[ \t]*(?:ui|app)\b|\[[ xX]\]/i.test(text)
 
 type Fields = Record<string, unknown>
 const isFields = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -75,6 +97,7 @@ export function createKeep(storage: (Pick<Storage, 'getItem' | 'setItem'> & Part
   } catch {
     // Unreadable: start empty, and keep answers for as long as the window is open.
   }
+  const eyes = new Map<string, Set<() => void>>()
   let waiting = false
   const write = (): void => {
     waiting = false
@@ -107,6 +130,7 @@ export function createKeep(storage: (Pick<Storage, 'getItem' | 'setItem'> & Part
       map.delete(k)
       map.set(k, v)
       later()
+      eyes.get(k)?.forEach((fn) => fn())
     },
     delete(k) {
       if (map.delete(k)) later()
@@ -117,5 +141,13 @@ export function createKeep(storage: (Pick<Storage, 'getItem' | 'setItem'> & Part
       if (gone) later()
     },
     save: write,
+    watch(k, fn) {
+      const all = eyes.get(k) || new Set()
+      eyes.set(k, all.add(fn))
+      return () => {
+        all.delete(fn)
+        if (!all.size && eyes.get(k) === all) eyes.delete(k)
+      }
+    },
   }
 }
