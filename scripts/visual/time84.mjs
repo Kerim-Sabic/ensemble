@@ -70,7 +70,7 @@ const setup = `
 `
 /** Chats that saved some of the notes. Their traces are written from here, as the app would have. */
 const chats = `
-  const titles = ['Pricing for small shops', 'Checkout on phones', 'What florists told us', 'Private planning']
+  const titles = ['Pricing for small shops', 'Checkout on phones', 'What florists told us']
   const ids = []
   for (const title of titles) ids.push((await ensemble.createChat({ title })).id)
   for (let i = 0; ; i++) {
@@ -149,7 +149,7 @@ if (mode === 'big') {
     const early = `const r = find('.ct-track').getBoundingClientRect(); await pull(0.99, 0.22, 700); await until(() => find('.ct-panel'), 'No list after a drag'); await sl(1300)`
     shot(`${early}; return bar() + ' ' + panel() + ' ' + fit()`, '4-early-dark')
     shot(`const m = await ensemble.cortexTime({ chats: true }); const n = m.notes.find(x => x.origin?.kind === 'chat' && x.origin.label.startsWith('Pricing')); window.told = n; c().travel(n.day); await sl(1500); if (!document.querySelector('.ct-panel button.ct-from')) throw Error('No way to the chat: ' + panel()); return panel() + ' ' + fit()`, '5-from-a-chat-dark')
-    shot(`const m = await ensemble.cortexTime({ chats: true }); if (JSON.stringify(m).includes('Private planning')) throw Error('A shared chat leaked'); const b = m.bulk[0]; c().travel(b.day); await sl(1600); return panel() + ' ' + fit()`, '6-import-light', { theme: 'light' })
+    shot(`const m = await ensemble.cortexTime({ chats: true }); const b = m.bulk[0]; c().travel(b.day); await sl(1600); return panel() + ' ' + fit()`, '6-import-light', { theme: 'light' })
     shot(`click('.ct-import .cp-more'); find('.ct-sure').open = true; await sl(300); find('.ct-panel .cp-body').scrollTop = 1e6; return panel()`, '7-how-sure-light')
     shot(`find('.ct-panel .cp-body').scrollTop = 0; await sl(1400); const cv = find('.ct-bars'); if (![...cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data].some(v => v)) throw Error('No bars in the small window'); return fit() + ' ' + bar()`, '8-small-dark', { size: [960, 660], theme: 'dark' })
     shot(`await sl(900); return fit()`, '9-small-light', { theme: 'light' })
@@ -164,6 +164,27 @@ if (mode === 'big') {
     act(`click('.ct-panel button.ct-from, .ct-why button.ct-from'); await until(() => st().chatId === told.origin.chatId, 'The chat did not open'); return 'opened the chat'`)
     if (mode === 'reduced') act(`st().setView('memory'); c().setTab('graph'); await until(() => find('.ct-play'), 'none'); await sl(1500); click('.ct-play'); const seen = new Set(); for (let i = 0; i < 40; i++) { seen.add(find('.ct-now b').innerText); await sl(100) } click('.ct-play'); return 'reduced ' + matchMedia('(prefers-reduced-motion: reduce)').matches + ': in 4 s it stood on ' + [...seen].join(', ')`)
     else shot(`st().setView('memory'); c().setTab('graph'); await until(() => find('.ct-play'), 'none'); await sl(6000); click('.ct-play'); await sl(5200); return fit() + ' ' + bar() + ' ' + panel()`, '14-playing-dark', { wait: 0 })
+    if (mode === 'look') {
+      // The window made small while the camera still swings round: the whole brain ends up beside the list.
+      act(`if (find('.ct-play')?.ariaLabel === 'Pause') click('.ct-play'); c().setTab('notes'); await sl(400); ${graph.replace('await sl(5600)', '0')}; c().travel('${DAY}'); await until(() => find('.ct-panel'), 'No list')`, { wait: 1000 })
+      shot(`return innerWidth + ' × ' + innerHeight + ' ' + fit()`, '15-made-small-dark', { size: [960, 660] })
+      shot(`await sl(2500); return fit()`, '15b-made-small-later-dark')
+      // A chat shared while its day is open: its name is gone from the next answer and from the open list, and stays gone.
+      act(`const name = 'Checkout on phones', m = await ensemble.cortexTime({ chats: true }), n = m.notes.find(x => x.origin?.label?.startsWith(name)), id = n.origin.chatId
+        const leaks = x => { const t = JSON.stringify(x); return t.includes(name) || t.includes(id) }
+        c().travel(n.day); await until(() => panel().includes(name), 'The chat was not named before')
+        const seen = [], t0 = performance.now(); let shared = 0, last = 0, on = true
+        const watch = () => { if (find('.ct-panel')?.innerText.includes(name)) last = performance.now(); if (on) requestAnimationFrame(watch) }; watch()
+        await ensemble.roomShare(id, 'Ada', 'Harbor Audio'); shared = performance.now()
+        if (leaks(await ensemble.cortexTime({ chats: true }))) throw Error('The next answer still named a shared chat')
+        await sl(1500); if (leaks(panel())) throw Error('The open list still names a shared chat: ' + panel())
+        const gone = Math.round(last - shared)
+        await ensemble.roomStop(id)
+        if (leaks(await ensemble.cortexTime({ chats: true })) || leaks(await ensemble.cortexTime({ note: n.path }))) throw Error('Named again once sharing stopped')
+        await sl(1500); on = false; if (leaks(panel())) throw Error('The open list names it again')
+        return 'shared: the name was last on screen ' + gone + ' ms after sharing was done · ' + panel()`)
+      shot(`return fit()`, '16-shared-light', { size: wide, theme: 'light' })
+    }
   }
 }
 fs.writeFileSync(file, JSON.stringify(steps))
@@ -178,7 +199,7 @@ if (process.argv.includes('--no-build')) {
   args.push('-NoBuild')
 }
 if (mode === 'reduced') args.push('-ReducedMotion')
-const child = spawn('powershell.exe', args, { env: { ...process.env, CUDA_VISIBLE_DEVICES: '' } })
+const child = spawn('powershell.exe', args, { env: { ...process.env, CUDA_VISIBLE_DEVICES: '', ENSEMBLE_REMOTE_BIND: '127.0.0.1' } })
 let out = ''
 child.stdout.on('data', (d) => (out += d))
 child.stderr.on('data', (d) => (out += d))
@@ -193,14 +214,14 @@ const wait = setInterval(() => {
     if (fs.statSync(path.join(data, 'chats.json')).mtimeMs < started) return
     const all = JSON.parse(fs.readFileSync(path.join(data, 'chats.json'), 'utf8'))
     const chats = Array.isArray(all) ? all : all.chats
-    ids = ['Pricing for small shops', 'Checkout on phones', 'What florists told us', 'Private planning'].map((t) => chats.find((c) => c.title === t).id)
+    ids = ['Pricing for small shops', 'Checkout on phones', 'What florists told us'].map((t) => chats.find((c) => c.title === t).id)
     who = [...fs.readFileSync(path.join(data, 'accounts.json'), 'utf8').matchAll(/"id":\s*"([^"]+)"/g)].map((x) => x[1])
     // Only once the library's own record has begun: what happens next is then noticed as it would be.
     if (!fs.readdirSync(path.join(data, 'cortex')).some((x) => fs.existsSync(path.join(data, 'cortex', x, 'time.json')) && fs.statSync(path.join(data, 'cortex', x, 'time.json')).mtimeMs >= started)) return
   } catch {
     return
   }
-  const [a, b, d, priv] = ids
+  const [a, b, d] = ids
   const line = (n, agent) => JSON.stringify({ t: 'tool', ts: n.at + 900, agent, id: 't', name: 'mcp__team__vault_save', input: n.path, library, ok: true, ms: 12 })
   const of = (folder) => lib.own.filter((n) => n.path.startsWith(folder + '/'))
   const give = (chat, notes, agent) => {
@@ -211,7 +232,6 @@ const wait = setInterval(() => {
   give(a, of('Pricing').slice(3, 40), who[0])
   give(b, of('Checkout').slice(5, 45), who[1] || who[0])
   give(d, of('Customers').slice(0, 30), who[2] || who[0])
-  give(priv, [], who[0])
   fs.renameSync(path.join(library, 'Routines', 'Copy review.md'), path.join(library, 'Routines', 'Copy and tone review.md'))
   fs.rmSync(path.join(library, 'Design', 'Loose sketch.md'), { force: true })
   clearInterval(wait)
