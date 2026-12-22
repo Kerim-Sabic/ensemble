@@ -16,7 +16,7 @@ const SIMPLE: [string, SimpleKind][] = [
   ['bok', 'talk'], ['Hvala puno!', 'talk'], ['dobro jutro', 'talk'], ['Danke schön', 'talk'], ['¡Muchas gracias!', 'talk'], ['merci beaucoup', 'talk'], ['ciao', 'talk'], ['obrigada', 'talk'], ['こんにちは', 'talk'], ['спасибо', 'talk'], ['thanks, please', 'talk'],
   ['what does that mean?', 'followup'], ['What do you mean by that?', 'followup'], ['explain that simply', 'followup'], ['can you explain it in plain english?', 'followup'], ['shorter please', 'followup'], ['tl;dr', 'followup'], ['why?', 'followup'], ['give me an example', 'followup'], ['in German', 'followup'],
   ['Što to znači?', 'followup'], ['kraće molim', 'followup'], ['Was bedeutet das?', 'followup'], ['¿Qué significa eso?', 'followup'], ['ça veut dire quoi ?', 'followup'], ['cosa vuol dire?', 'followup'],
-  ['What is an API?', 'question'], ['What is DNS?', 'question'], ['what does HTTP stand for?', 'question'], ['define idempotent', 'question'], ["what's the difference between TCP and UDP?", 'question'], ['how do you say goodbye in Japanese?', 'question'],
+  ['What is an API?', 'question'], ['what is a monad', 'question'], ['what does idempotent mean', 'question'], ['define latency', 'question'], ['was ist eine API', 'question'], ['how do you say good morning in German?', 'question'], ['how many days are in a leap year?', 'question'], ['What is DNS?', 'question'], ['what does HTTP stand for?', 'question'], ['define idempotent', 'question'], ["what's the difference between TCP and UDP?", 'question'], ['how do you say goodbye in Japanese?', 'question'],
   ['what is 15% of 240?', 'question'], ['what is 12 * 8', 'question'], ['convert 10 km to miles', 'question'], ['how many minutes are in a week?', 'question'],
   ['Šta znači kompajler?', 'question'], ['Was ist ein Webhook?', 'question'], ['¿Qué es un puntero?', 'question'], ["Qu'est-ce qu'un compilateur ?", 'question'], ["cos'è un algoritmo?", 'question'], ['O que é uma API?', 'question'],
 ]
@@ -41,6 +41,13 @@ const HEAVY = [
   'ok release it bitte', 'yes, obriši ga', 'why is der server down', 'molim fix the login', 'was ist wrong here', 'šta je the status',
   // Closed in form, and still about health, law, money or safety.
   'what is a lethal dose', 'define negligence in law', 'what does APR mean for a loan', 'what is a safe voltage', 'was ist eine Kündigung', 'šta znači otkazni rok', 'what is 500 mg * 3', 'convert 100 usd to eur',
+  // Symptoms, medicines and law in the same closed forms, as a phrase and as one word.
+  'what does slurred speech mean', 'what does black stool mean', 'what does chest tightness mean', 'what does a high troponin mean', 'what is a normal glucose level', 'what is a normal INR', 'what is an adult amoxicillin amount',
+  'šta znači kad boli u grudima', 'šta znači crna stolica', 'koja je razlika između brufena i andola', 'šta znači trnjenje lijeve ruke',
+  'was bedeutet schwarzer Stuhl', 'was bedeutet Taubheit im Arm', 'was bedeutet Druck auf der Brust',
+  'was bedeutet Räumungsklage', 'was bedeutet Mahnbescheid', 'what is the difference between chapter 7 and chapter 11', 'what is a fair severance', 'šta znači ovrha', 'what does rm -rf mean',
+  'what does melena mean', 'what is a biopsy', 'define hematuria', 'what does tachycardia mean', 'what does benign mean', 'what is MRI', 'šta znači proljev', 'šta znači aritmija', 'was bedeutet Durchfall', 'was bedeutet Gastritis', 'was ist eine Thrombose', '¿Qué significa dolor?',
+  'what does eviction mean', 'define probate', 'what is a subpoena', 'what is the difference between murder and manslaughter', 'šta znači presuda', 'was bedeutet Pfändung', 'was bedeutet Sorgerecht', 'was ist eine Abmahnung',
 ]
 
 type Seen = { o: RuntimeOptions; sent: TurnInput[]; prepared: number; disposed: boolean }
@@ -552,6 +559,21 @@ async function checkThinkLonger(c: Ctx): Promise<void> {
     t.say(chat, 'Add a unit test for the date parser')
     t.reply(chat, 'Added.')
     c.same('Nor does ordinary work', footer(), undefined)
+    // "Ok thanks" to an offer to act may be the go-ahead, and a quick reply has no tools to act with.
+    const after = (last: string): string | undefined => {
+      t.say(chat, 'Look at the backup folder')
+      t.reply(chat, last)
+      t.say(chat, 'ok thanks')
+      const mark = t.session(chat).items.filter((i) => i.kind === 'user').length
+      t.reply(chat, 'Fine.')
+      return mark ? footer() : 'no message'
+    }
+    c.same('An OK to an offer to act is never a quick reply, with or without a question mark', [
+      after('Two old copies are there. Reply OK and I will delete them.'),
+      after('Forty invoices are ready. Say the word and I will send them.'),
+      after(`Should I drop the old table? ${'It holds last year. '.repeat(20)}`),
+    ], [undefined, undefined, undefined])
+    c.same('An OK after a plain report still is', after('Two old copies are there.'), 'talk')
   } finally {
     await h.dispose()
   }

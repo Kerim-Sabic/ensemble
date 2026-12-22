@@ -71,24 +71,20 @@ const TIED = new RegExp('(?<![\\p{L}\\p{N}])(?:' + [
 
 /**
  * Questions with a closed form: what is a or an X, what does X mean, define, the difference between
- * two things, how do you say. "What is broken", "what was deleted" and "ko je obrisao bazu" have none:
- * a question that could be about the work takes the full route. Each captured term must be short and
- * free of the words above.
+ * two things. "What is broken", "what was deleted" and "ko je obrisao bazu" have none: a question that
+ * could be about the work takes the full route. Each thing asked about must be one word and free of the
+ * words above: "what does black stool mean" is a description of someone's trouble, not a term.
  */
-const QUESTIONS: RegExp[] = [
+const TERMS: RegExp[] = [
   /^what(?:'s| is) an? (.+)$/u,
   /^what does (.+?) (?:mean|stand for)$/u,
   /^define (?:an? )?(?!the )(.+)$/u,
   /^what(?:'s| is) the difference between (.+?) and (.+)$/u,
-  /^how (?:do (?:you|i)|would you) (?:say|spell) (.+?)(?: in \p{L}+)?$/u,
-  /^how many (seconds|minutes|hours|days|weeks|months|bytes|meters|metres|feet|inches|grams|ounces) (?:are (?:there )?)?in (?:an? |one )?((?:leap )?(?:minute|hour|day|week|month|year|decade|century|kilobyte|megabyte|gigabyte|meter|metre|kilometer|mile|foot|yard|kilogram|pound))$/u,
   /^(?:što|šta|sto|sta) (?:znači|znaci) (.+)$/u,
   /^koja je razlika između (.+?) i (.+)$/u,
-  /^kako se (?:kaže|kaze) (.+?)(?: na \p{L}+)?$/u,
   /^was ist eine? (.+)$/u,
   /^was (?:bedeutet|heißt|heisst) (?:ein(?:e)? |der |die |das )?(.+)$/u,
   /^was ist der unterschied zwischen (.+?) und (.+)$/u,
-  /^wie sagt man (.+?)(?: auf \p{L}+)?$/u,
   /^(?:qué|que) es un[a]? (.+)$/u,
   /^(?:qué|que) significa (?:un[a]? |el |la )?(.+)$/u,
   /^(?:qu'est-ce qu'une? |c'est quoi une? )(.+)$/u,
@@ -98,23 +94,46 @@ const QUESTIONS: RegExp[] = [
   /^o que é uma? (.+)$/u,
   /^o que significa (?:uma? |o |a )?(.+)$/u,
 ]
+/** How to say or spell something, and how many of one unit are in another: up to four words. */
+const PHRASES: RegExp[] = [
+  /^how (?:do (?:you|i)|would you) (?:say|spell) (.+?)(?: in \p{L}+)?$/u,
+  /^how many (seconds|minutes|hours|days|weeks|months|bytes|meters|metres|feet|inches|grams|ounces) (?:are (?:there )?)?in (?:an? |one )?((?:leap )?(?:minute|hour|day|week|month|year|decade|century|kilobyte|megabyte|gigabyte|meter|metre|kilometer|mile|foot|yard|kilogram|pound))$/u,
+  /^kako se (?:kaže|kaze) (.+?)(?: na \p{L}+)?$/u,
+  /^wie sagt man (.+?)(?: auf \p{L}+)?$/u,
+]
 /** "What is DNS": an abbreviation needs no article. Read from the words as typed, in capitals. */
 const ACRONYM = /^[Ww](?:hat(?:'s| is)|HAT IS) (?!(?:UP|DOWN|LEFT|DUE|NEW|ON|OFF|OUT|OPEN|DONE|PROD)\b)([A-Z]{2,6})\s*\??$/
 
 /**
  * Health, law, money and safety, in the languages the closed forms cover. A question holding one is never
- * light: a wrong quick answer there costs more than a slow right one.
+ * light: a wrong quick answer there costs more than a slow right one. A word list cannot name every
+ * illness or legal term; GRAVE_ENDING catches more of those asked about.
  */
 const GRAVE = new RegExp('(?<![\\p{L}])(?:' + [
   // Health
   'dos(?:e|es|age|ing|is)(?![\\p{L}])', 'doz[aeiu]', 'medic', 'medik', 'drugs?(?![\\p{L}])', 'symptom', 'simptom', 'diagnos', 'dijagnoz', 'disease', 'illness', 'treatment', 'therap', 'terap', 'antidot', 'overdos', 'lethal', 'letal', 'toxic', 'poison', 'pregnan', 'trudno', 'schwanger', 'ibuprofen', 'paracetamol', 'aspirin', 'warfarin', 'insulin', 'vaccin', 'vakcin', 'cjepiv', 'impf', 'potassium', 'kalium', 'blood', 'krv', 'blut', 'pain', 'fever', 'cancer', 'stroke', 'udar', 'heart(?![\\p{L}])', 'surgery', 'allerg', 'suicid', 'infection', 'seizure', 'sepsis', 'anaesth', 'anesth', 'health', 'zdravlj', 'gesundheit', 'krankheit', 'bolest', 'lijek', 'liječ', 'lijec', 'doctor', 'doktor', 'arzt', 'mg(?![\\p{L}])',
+  // Symptoms, conditions and body, as people name them
+  'biops', 'benign', 'malign', 'metasta', 'tumou?r', 'lesion', 'lump', 'rash(?:es)?(?![\\p{L}])', 'stool', 'urin', 'chest(?![\\p{L}])', 'breast', 'breath', 'bleed', 'nause', 'vomit', 'diarr', 'constipat', 'dizz', 'faint', 'headache', 'migraine', 'ache[sd]?(?![\\p{L}])', 'stomach', 'swell', 'swollen', 'numb(?:ness)?(?![\\p{L}])', 'cough', 'itch(?:y|ing)?(?![\\p{L}])', 'cyst(?![\\p{L}])', 'ulcer', 'hernia', 'fractur', 'concussion', 'paraly', 'tremor', 'palpit', 'hypertens', 'hypotens', 'hypoglyc', 'hypotherm', 'diabet', 'asthma', 'covid', 'hiv(?![\\p{L}])', 'mri(?![\\p{L}])', 'ecg(?![\\p{L}])', 'inr(?![\\p{L}])', 'an(?:a)?emi', 'dementia', 'alzheimer', 'parkinson', 'epilep', 'autis', 'adhd', 'depress(?:ion|ive)', 'anxi(?:ety|ous)', 'bipolar', 'schizo', 'abortion', 'miscarr', 'contracep', 'menstru', 'menopaus', 'kidney', 'liver(?![\\p{L}])', 'lungs?(?![\\p{L}])', 'thyroid', 'cholester', 'glucose', 'troponin', 'platelet', 'ha?emoglobin', 'opioid', 'antibiot', 'antidepress', 'steroid', 'amoxicillin', 'pills?(?![\\p{L}])', 'vitamin', 'thromb', 'pneumon', 'mening', 'melena',
+  'bol(?:i|e|ovi|ova|ove|u|om)?(?![\\p{L}])', 'grud', 'prs(?:a|im|ima)(?![\\p{L}])', 'stolic', 'mokra', 'krvar', 'mučnin', 'mucnin', 'povraća', 'povraca', 'proljev', 'proliv', 'dijare', 'osip', 'svrb', 'kašalj', 'kasalj', 'kašlj', 'temperatur(?:a|u|om)(?![\\p{L}])', 'groznic', 'vrtoglav', 'nesvjest', 'nesvest', 'otek', 'otok(?![\\p{L}])', 'glavobolj', 'stomak', 'želud', 'zelud', 'jetr', 'bubre', 'pluć', 'pluc', 'mozak', 'mozg', 'srce', 'srca', 'srčan', 'srcan', 'pritisak', 'tlak', 'šećer', 'rak(?![\\p{L}])', 'astm', 'alerg', 'trnj', 'utrnu', 'grč(?:evi)?(?![\\p{L}])', 'upal', 'pr(?:i)?jelom', 'aritm', 'bruf', 'andol',
+  'stuhl', 'druck', 'brust', 'schmerz', 'übelkeit', 'erbrechen', 'durchfall', 'ausschlag', 'juck', 'husten', 'fieber', 'schwindel', 'ohnmacht', 'atem', 'atmen', 'atmung', 'herz(?!lich)', 'leber', 'niere', 'lunge', 'gehirn', 'magen', 'bauch', 'krebs', 'geschwür', 'schlaganfall', 'entzünd', 'schwell', 'taubheit', 'krampf', 'lähm', 'zucker',
+  'dolor', 'dolore', 'douleur', 'sangr', 'sangue', 'fiebre', 'febbre', 'fièvre', 'febre', 'embaraz', 'enceinte', 'incinta', 'grávid',
   // Law
+  'evict', 'custod', 'probate', 'alimony', 'bail(?![\\p{L}])', 'felony', 'misdemean', 'subpoena', 'affidavit', 'indict', 'injunction', 'defam', 'libel', 'slander', 'negligen', 'tort(?![\\p{L}])', 'foreclos', 'bankrupt', 'insolven', 'inheritance', 'divorc', 'deport', 'asylum', 'arraign', 'perjur', 'fraud', 'theft', 'assault', 'parole(?![\\p{L}])', 'probation', 'summons', 'warrant', 'indemni', 'arbitrat', 'trespass', 'easement', 'intestate', 'escrow', 'garnish', 'repossess', 'sue[sd]?(?![\\p{L}])', 'suing', 'severance', 'murder', 'manslaughter', 'homicide',
+  'ovrh', 'deložacij', 'iseljenj', 'presud', 'optužnic', 'krivič', 'nasljed', 'naslijed', 'razvod', 'alimentacij', 'skrbni', 'starateljst', 'stečaj', 'stecaj', 'uhićen', 'hapšen', 'pritvor', 'sudsk', 'sud(?:u|a|om)?(?![\\p{L}])', 'odvjetni', 'advokat', 'punomoć', 'otpremnin',
+  'klage', 'räumung', 'mahn', 'haftung', 'haftbefehl', 'anwalt', 'gericht', 'urteil', 'bußgeld', 'scheidung', 'erbschaft', 'insolvenz', 'pfändung', 'abmahnung', 'einspruch', 'widerruf', 'vollmacht', 'unterhalt', 'zwangs', 'abfindung',
+  'desahucio', 'desalojo', 'sfratto', 'despejo', 'avocat', 'abogad', 'avvocat', 'advogad',
   'law', 'legal', 'illegal', 'statute', 'contract', 'notice', 'penalt', 'fines?(?![\\p{L}])', 'tax', 'vat(?![\\p{L}])', 'lien(?![\\p{L}])', 'liabil', 'copyright', 'gdpr', 'court', 'lawsuit', 'visa', 'permit', 'regulat', 'complian', 'zakon', 'ugovor', 'kazn', 'porez', 'pdv', 'otkaz', 'tužb', 'tuzb', 'kündig', 'frist', 'steuer', 'gesetz', 'vertrag', 'strafe', 'recht', 'délai', 'impôt', 'impuesto', 'imposta', 'imposto',
   // Money
   'money', 'loan', 'mortgage', 'interest', 'invest', 'insur', 'refund', 'salar', 'wage', 'bank', 'pay(?:s|ment|ments|roll|able)?(?![\\p{L}])', 'fees?(?![\\p{L}])', 'deposit', 'credit', 'debit', 'debt', 'pric', 'cost', 'budget', 'stocks?(?![\\p{L}])', 'crypto', 'bitcoin', 'pension', 'kredit', 'kamat', 'plać', 'novac', 'novca', 'cijen', 'geld', 'zins', 'gehalt', 'miete', 'usd', 'eur(?:o|os)?(?![\\p{L}])', 'gbp', 'chf', 'bam(?![\\p{L}])', 'dollar',
   // Safety
   'safe(?:ty|ly)?(?![\\p{L}])', 'unsafe', 'danger', 'hazard', 'weapon', 'guns?(?![\\p{L}])', 'explos', 'fire(?![\\p{L}])', 'electric', 'voltage', 'chemical', 'siguran', 'sigurn', 'opasn', 'sicher', 'gefahr', 'gefähr',
 ].join('|') + ')|[€$£]', 'u')
+
+/**
+ * The endings of medical and legal words: looked for in the word asked about, not in replies, where
+ * they are too common.
+ */
+const GRAVE_ENDING = /(?:itis|[ae]mia|ämie|oma|osis|algia|algie|ectomy|ektomie|rrhage|rrh?[oe]a|pathy|pathie|penia|uria|plegia|cardia|pnea|klage|recht|schmerz|schmerzen|blutung|krankheit|infarkt|versagen|störung)(?![\p{L}])/u
 
 /** Sums and unit conversions, the numbers written out. */
 const SUMS = /^(?:(?:what(?:'s| is)|how much is) )?-?\d{1,9}(?:\.\d{1,6})? *(?:\+|-|\*|×|÷|\/|% of) *-?\d{1,9}(?:\.\d{1,6})?$|^convert -?\d{1,9}(?:\.\d{1,6})? ?°?\p{L}{1,12} (?:to|into|in) °?\p{L}{1,12}$/u
@@ -137,15 +156,23 @@ export function simpleKind(text: string): SimpleKind | null {
   if (GRAVE.test(said)) return null
   const short = ACRONYM.exec(raw)
   if (short) return TIED.test(short[1].toLowerCase()) ? null : 'question'
-  for (const shape of QUESTIONS) {
+  const plain = (t: string): boolean => !TIED.test(t) && !/[,!?]|\d{3,}/.test(t)
+  for (const shape of PHRASES) {
     const m = shape.exec(said)
-    if (!m) continue
-    const terms = m.slice(1).filter(Boolean)
-    if (terms.every((t) => t.split(' ').length <= 4 && !TIED.test(t) && !/[,!?]|\d{3,}/.test(t))) return 'question'
-    return null
+    if (m) return m.slice(1).filter(Boolean).every((t) => t.split(' ').length <= 4 && plain(t)) ? 'question' : null
+  }
+  for (const shape of TERMS) {
+    const m = shape.exec(said)
+    if (m) return m.slice(1).filter(Boolean).every((t) => !t.includes(' ') && plain(t) && !GRAVE_ENDING.test(t)) ? 'question' : null
   }
   return null
 }
+
+/** A reply's own words for "give me a yes and I will act". */
+const ASKS_GO = /(?<![\p{L}])(?:(?:reply|say|type|write|answer)(?: with)? ["'“*`]*(?:ok|okay|yes|go|confirm)(?![\p{L}])|say the word|(?:your|the) (?:ok|okay|go-ahead|approval|confirmation)(?![\p{L}])|(?:shall|should) i(?![\p{L}])|(?:reci|napiši|javi) (?:da|ok)(?![\p{L}])|sag(?: einfach| mir)? (?:ja|ok|bescheid)(?![\p{L}]))/iu
+
+/** Whether a reply waits for a go-ahead: a question at its end, or words that ask for one. */
+export const asksGo = (reply: string): boolean => /[?？]/.test(reply.slice(-300)) || ASKS_GO.test(reply.slice(-1500))
 
 /** Past this many characters, reading a conversation again costs more than a short briefing saves. */
 export const LONG_TALK = 16_000

@@ -83,7 +83,7 @@ import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/wo
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
 import { SpareSlot } from './spare'
 import { readMark, signedInAs, StartupSeen } from './startup'
-import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind, THINK_NOTE } from '@shared/simple'
+import { asksGo, graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -3256,7 +3256,7 @@ ${task.brief}`.slice(0, 3000)
     }
     return {
       replied: !!last,
-      asked: /[?？]/.test(last.slice(-300)),
+      asked: asksGo(last),
       grave: graveTalk(last),
       ready,
       size: session.items.reduce((n, i) => n + ('text' in i ? i.text?.length || 0 : 0) + ('output' in i ? i.output?.length || 0 : 0), 0),
