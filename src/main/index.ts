@@ -792,6 +792,7 @@ function registerIpc(): void {
     workCopies: async (refresh?: boolean) => hub.copies.show(refresh === true),
     cleanWorkCopies: (only?: string[]) => hub.copies.clean('button', Array.isArray(only) ? only.map(String) : undefined),
     bringBackCopy: (id: string, anew?: boolean) => hub.copies.back(String(id), anew === true),
+    deleteSetAside: (ids: string[]) => hub.copies.drop(Array.isArray(ids) ? ids.map(String) : []),
     workCopiesOffer: async () => hub.copies.offer(),
     workCopiesAnswered: async () => hub.copies.answered(),
     githubList: (q: { cwd?: string | null; address?: string | null }) => github.list({ cwd: q?.cwd ? String(q.cwd) : null, address: q?.address ? String(q.address) : null }),

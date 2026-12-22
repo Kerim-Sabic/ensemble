@@ -5,7 +5,7 @@ export type CopyVerdict = 'safe' | 'keep' | 'ask'
 /** Why a copy is kept or left to the person. The words shown are `why`; the code is for tests and grouping. */
 export type CopyCode =
   | 'ready' | 'main' | 'not-ours' | 'missing' | 'locked' | 'in-use' | 'busy-task' | 'review' | 'set-aside' | 'recent'
-  | 'uncommitted' | 'operation' | 'detached' | 'no-branch' | 'other-branch' | 'submodule' | 'ignored-files' | 'hidden-edits'
+  | 'uncommitted' | 'operation' | 'detached' | 'no-branch' | 'other-branch' | 'submodule' | 'other-copy' | 'hidden-edits'
   | 'lost-commits' | 'own-settings' | 'nested' | 'odd-link' | 'broken' | 'unreadable' | 'needed' | 'unclaimed' | 'two-records'
 
 export interface WorkCopy {
@@ -24,7 +24,25 @@ export interface WorkCopy {
   title?: string
   /** What it takes on the drive, links not followed and files shared with other folders not counted. Null: not measured yet. */
   bytes: number | null
+  /** The part of it that is not in git: set aside for 30 days when the copy goes. Null: not known yet. */
+  later: number | null
   lastActive: number | null
+}
+
+/** What a removed copy held that git does not have, untouched in a folder of its own on the same drive. */
+export interface HeldFiles {
+  /** The folder it is all in, as it was in the copy. */
+  dir: string
+  bytes: number
+  files: number
+  /** The largest pieces, and how many more there are. */
+  items: { name: string; bytes: number }[]
+  more: number
+  /** Changes when anything in it does. */
+  mark?: string
+  /** Deleted for good, and by whom. */
+  goneAt?: number
+  goneBy?: 'time' | 'person'
 }
 
 export interface RemovedCopy {
@@ -34,7 +52,21 @@ export interface RemovedCopy {
   repo: string
   branch: string
   sha: string
+  /** Freed at once: files git has. */
   bytes: number
+  /** Names this removal: its place among the files set aside, and git's mark on its commit. */
+  key?: string
+  held?: HeldFiles
+  /** Time that has surely passed since, in milliseconds. Never ahead of the real time, whatever the clock says. */
+  aged?: number
+  /** The longest stretch in `aged` that rests on the clock alone. */
+  trusted?: number
+  /** When what was set aside is deleted, at the earliest. Worked out for the window. */
+  due?: number
+  /** The 30 days are over: what was set aside, and git's mark on a discarded commit, are gone. */
+  endedAt?: number
+  /** The person discarded the work: its branch went too. */
+  discarded?: boolean
   /** Cleaned up by itself, not by the person. */
   auto: boolean
   /** Removed right after the person merged its task. */
@@ -54,6 +86,8 @@ export interface CopiesOffer {
   /** Copies that would go by themselves, and what they take. */
   count: number
   bytes: number
+  /** The part of `bytes` that is not in git, and goes 30 days later. */
+  later: number
   /** Copies that only look like Ensemble's: the person removes those, or nobody. */
   loose: number
   looseBytes: number
@@ -73,12 +107,12 @@ export interface CopiesView {
   automatic: boolean
 }
 
-/** What discarding a task's work would delete for good. */
+/** What is only in a task's copy, to show before it is discarded. */
 export interface Loss {
   /** Folder still there. */
   exists: boolean
   uncommitted: string[]
-  /** Not in git, and nothing makes it again. */
+  /** Not in git: the topmost folders and files, the largest first. */
   files: string[]
   /** Commits on no other branch, tag or remote. */
   commits: number
@@ -90,22 +124,34 @@ export interface Loss {
 
 export interface CopiesResult {
   removed: number
+  /** Freed now. */
   bytes: number
+  /** Set aside for 30 days. */
+  later: number
   /** Copies that were safe a moment ago and are not any more, or are held open. Left as they were. */
   skipped: { path: string; why: string }[]
   /** An unexpected problem that ended the run. */
   error?: string
 }
 
+/** What "Delete now" did. */
+export interface DropResult {
+  deleted: number
+  bytes: number
+  /** Still there, and why. */
+  left: { path: string; why: string }[]
+}
+
 export const CLEAN_DAYS = [7, 14, 30] as const
 /** What is offered, and what the list in Settings goes by until something is chosen. */
 export const CLEAN_DAYS_DEFAULT = 7
 
-/** Days without use after which copies are cleaned up by themselves. Null: never, which it is until the person has agreed once. */
+/** How long files that are not in git stay after their copy went. */
+export const HELD_DAYS = 30
+
+/** Days without use after which copies are cleaned up by themselves. Null: never, which it is until the person has agreed once, and for anything in the file that is not one of the three choices. */
 export function cleanDays(v: unknown): number | null {
-  if (v === null || v === undefined) return null
-  // Anything unexpected in the file means the longest wait.
-  return (CLEAN_DAYS as readonly unknown[]).includes(v) ? (v as number) : 30
+  return (CLEAN_DAYS as readonly unknown[]).includes(v) ? (v as number) : null
 }
 
 export function sizeWords(bytes: number): string {
@@ -116,13 +162,37 @@ export function sizeWords(bytes: number): string {
 
 const few = (files: string[], max = 4): string => files.slice(0, max).join(', ') + (files.length > max ? ` and ${files.length - max} more` : '')
 
-/** What Discard deletes, by name, for the person to read before confirming. */
+/** 21 Jan, or 21 Jan 2028 when it is not this year's. */
+export function dayWords(at: number, now = Date.now()): string {
+  const d = new Date(at)
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) })
+}
+
+/** What a piece usually is, for the display of sizes only. Nothing is ever decided by it. */
+export function kindOf(name: string): string {
+  const last = name.split('/').pop() || name
+  return last === 'node_modules' ? 'installed packages' : /^(?:out|dist|build|\.next|\.nuxt|\.svelte-kit|\.turbo|\.vite|\.parcel-cache|\.cache|__pycache__)$/.test(last) ? 'build output' : ''
+}
+
+/** The largest pieces of what was set aside, by name. */
+export function heldWords(h: HeldFiles, max = 3): string {
+  const said = h.items.slice(0, max).map((x) => `${x.name}${kindOf(x.name) ? ` (${kindOf(x.name)}, ${sizeWords(x.bytes)})` : ` (${sizeWords(x.bytes)})`}`)
+  const more = h.more + Math.max(0, h.items.length - max)
+  return said.length ? said.join(', ') + (more ? ` and ${more} more` : '') : 'the folder itself, with a note on it'
+}
+
+/** Where the rest of a copy is, right after it went. Nothing when there was no rest. */
+export function asideWords(h: HeldFiles | undefined, due: number | undefined): string | undefined {
+  return h ? `Its files that are not in git are kept until at least ${dayWords(due ?? Date.now() + HELD_DAYS * 86_400_000)}, in Settings, Work copies.` : undefined
+}
+
+/** What Discard does, and what of it is only there, for the person to read before confirming. */
 export function lossWords(l: Loss): string {
   if (l.blocked) return `${l.blocked} It cannot be discarded now.`
-  const gone = [
-    l.commits ? `${l.commits === 1 ? '1 commit that is' : `${l.commits} commits that are`} on no other branch` : '',
+  const only = [
+    l.commits ? `${l.commits === 1 ? '1 commit' : `${l.commits} commits`} on no other branch` : '',
     l.uncommitted.length ? `changes that are not committed: ${few(l.uncommitted)}` : '',
     l.files.length ? `files that are not in git: ${few(l.files)}` : '',
   ].filter(Boolean)
-  return gone.length ? `This deletes for good ${gone.join('; ')}. The folder and its branch go too.` : 'Nothing in it is only there. The folder and its branch go.'
+  return `${l.exists ? 'The folder and its branch go.' : 'The branch goes; its folder is not there.'} ${only.length ? `Only here: ${only.join('; ')}. All of it is kept for ${HELD_DAYS} days` : `It can be brought back for ${HELD_DAYS} days`}, in Settings, Work copies.`
 }

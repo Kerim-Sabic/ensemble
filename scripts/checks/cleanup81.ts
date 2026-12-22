@@ -5,14 +5,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { WorkCopies, type CopiesHost } from '../../src/main/copies'
-import { createWorktree } from '../../src/main/worktrees'
-import { bringBack, decide, deleteTree, inspect, look, parseList, recoverRemoval, removeCopy, repositories, type Facts, type Journal, type Known, type RemoveHooks, type TaskNote } from '../../src/main/worktree-clean'
+import { createWorktree, mergeWorktree } from '../../src/main/worktrees'
+import { recoverStep } from '../../src/main/set-aside'
+import { bringBack as putBack, decide, deleteTree, inspect, look, parseList, removeCopy, repositories, type Facts, type Journal, type Known, type RemoveHooks, type TaskNote } from '../../src/main/worktree-clean'
 import { cleanDays, lossWords, sizeWords, type RemovedCopy } from '../../src/shared/work-copies'
 import type { TaskWorktree } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 import { install } from './cleanup81-loss'
 
 const DAY = 86_400_000
+const HOLD = '.ensemble-set-aside'
 const env = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?!CEILING)/.test(k)))
 const sh = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-c', 'user.name=Check', '-c', 'user.email=check@localhost', '-c', 'core.longpaths=true', ...args], { cwd, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: env() }).trim()
@@ -55,6 +57,13 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
     made.push(note(wt, 'failed'))
     return { at: wt.path, branch: wt.branch, wt, sha: sh(wt.path, 'rev-parse', 'HEAD') }
   }
+  /** As the app does: the record of a copy that came back says when (hub.ts, onBack). */
+  const madeAnew = (at: string): void => made.filter((m) => m.worktree.path === at).forEach((m) => Object.assign(m.worktree, { createdAt: Date.now() }))
+  const bringBack: typeof putBack = async (...a) => {
+    const r = await putBack(...a)
+    if (r.ok) madeAnew(r.path)
+    return r
+  }
   let tasks: TaskNote[] = []
   let uses: Known['uses'] = []
   const records = (): TaskNote[] => [...made.filter((m) => !tasks.some((t) => t.worktree.path === m.worktree.path)), ...tasks]
@@ -74,8 +83,8 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
   }
   const remove = (at: string, over: Partial<RemoveHooks> = {}, from = shop) => removeCopy({ path: at, repo: from }, hooks(over))
   const files = (dir: string): string[] => fs.readdirSync(dir).sort()
-  /** Nothing this file sets aside is ever left lying around. */
-  const leftovers = (): string[] => fs.readdirSync(root).filter((x) => x.startsWith('.ensemble-rm-'))
+  /** Copies that are half way: moved, and neither back nor counted as removed. */
+  const leftovers = (dir = root): string[] => (fs.existsSync(path.join(dir, HOLD)) ? fs.readdirSync(path.join(dir, HOLD)).filter((x) => /^[0-9a-f]{10}/.test(x) && !/"done": true/.test(fs.existsSync(path.join(dir, HOLD, x, 'about.json')) ? fs.readFileSync(path.join(dir, HOLD, x, 'about.json'), 'utf8') : '')) : [])
 
   try {
     if (part === 'stays') {
@@ -89,7 +98,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         check('PROOF: what the earlier clean-up ran deletes uncommitted files and leaves an unmerged commit on no branch', !fs.existsSync(old.at) && sh(shop, 'branch', '--all', '--contains', old.sha) === '')
         const main = path.join(process.cwd(), 'src/main')
         const forced = fs.readdirSync(main).filter((f) => f.endsWith('.ts') && /'worktree',\s*'remove',\s*'--force'|'branch',\s*'-D'|rmSync\([^)]*wt\.path/.test(fs.readFileSync(path.join(main, f), 'utf8')))
-        same('nothing in the app does that any more: a forced removal is only ever asked for once the folder is gone', forced, ['worktree-clean.ts'])
+        same('nothing in the app does that any more: a forced removal is only ever asked for once the folder is gone', forced, ['set-aside.ts'])
       }
 
       // ───── a finished copy: the folder goes, all of the work stays ─────
@@ -103,7 +112,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         check('its folder is gone and nothing is left beside it', r.ok && !fs.existsSync(a.at) && !leftovers().length, JSON.stringify(r))
         check('its branch still holds the unmerged commit', sh(shop, 'rev-parse', a.branch) === a.sha && sh(shop, 'branch', '--no-merged', 'main').includes(a.branch))
         check('git does not list it any more', !sh(shop, 'worktree', 'list').includes(path.basename(a.at)))
-        same('what it does is on disk before each step, and cleared at the end', h.journals.map((j) => j?.step ?? null), ['moving', 'deleting', null])
+        same('what it does is on disk before each step, and cleared at the end', h.journals.map((j) => j?.step ?? null), ['moving', 'emptying', null])
         const b = await bringBack({ path: a.at, repo: shop, branch: a.branch, sha: a.sha })
         check('Bring back gives the same folder with the same commit and files', b.ok && b.path === a.at && sh(a.at, 'rev-parse', 'HEAD') === a.sha && fs.readFileSync(path.join(a.at, 'src/app.js'), 'utf8').trim() === before && sh(a.at, 'status', '--porcelain') === '')
         await remove(a.at)
@@ -161,29 +170,13 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         sh(a.at, 'update-index', '--skip-worktree', 'src/app.js')
         put(a.at, 'src/app.js', 'local secret tweak\n')
       })
-      const kept = await copy()
       for (const [what, rel] of [['a .env file', '.env'], ['a render', 'film.mp4'], ['a database', 'data/shop.db'], ['a folder of notes git ignores', 'notes/plan.md'], ['a render inside a build folder', 'out/film.mp4'], ['a key file inside a build folder', 'dist/live.key'], ['an .env file inside a build folder', 'dist/.env']] as const) {
-        const a = kept
+        const a = await copy()
         put(a.at, rel, 'only here')
         const s = await see(a.at)
         const r = await remove(a.at)
-        check(`${what}: left to the person, by name`, s.verdict === 'ask' && s.code === 'ignored-files' && s.why.includes(rel.split('/')[0]) && !r.ok && fs.readFileSync(path.join(a.at, rel), 'utf8') === 'only here', `${s.code} ${s.why}`)
-        fs.rmSync(path.join(a.at, rel.split('/')[0]), { recursive: true })
-      }
-      {
-        const a = await copy()
-        install(a.at, { 'left-pad': { 'index.js': 'module.exports = 1', 'data.json': '{}' }, '@acme/ui': { 'dist/x.css': 'a{}' } })
-        put(a.at, 'out/main/index.js', 'compiled')
-        put(a.at, 'out/main/index.js.map', '{}')
-        put(a.at, 'out/README.md', '# Shop\n')
-        put(a.at, 'out/tools/__pycache__/x.cpython-312.pyc', 'x')
-        const s = await see(a.at)
-        check('installed packages, compiled output and exact copies of files git has are no reason to keep it', s.verdict === 'safe', `${s.code} ${s.why}`)
-        put(a.at, 'node_modules/left-pad/patched.js', 'an afternoon of debugging')
-        const at = path.join(a.at, 'node_modules/left-pad/patched.js')
-        fs.utimesSync(at, new Date(Date.now() + 3_600_000), new Date(Date.now() + 3_600_000))
-        const s2 = await see(a.at)
-        check('a file written into a package after the install is', s2.code === 'ignored-files' && s2.why.includes('patched.js'), `${s2.code} ${s2.why}`)
+        check(`${what}: does not keep the copy, and is set aside`, s.verdict === 'safe' && r.ok && !!r.held && fs.readFileSync(path.join(r.held.dir, rel), 'utf8') === 'only here', `${s.code} ${s.why} ${JSON.stringify(r)}`)
+        if (r.ok) fs.rmSync(path.dirname(r.held!.dir), { recursive: true })
       }
       await stays('a merge half done', 'operation', (a) => {
         sh(shop, 'branch', '-f', 'clash', 'main')
@@ -362,43 +355,43 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         fs.chmodSync(path.join(b.at, 'dist/ro.js'), 0o444)
         fs.chmodSync(path.join(b.at, 'README.md'), 0o444)
         const r2 = await remove(b.at)
-        check('read-only files and paths far beyond 260 characters go too', path.join(b.at, deep).length > 500 && r2.ok && !fs.existsSync(b.at), JSON.stringify(r2))
+        check('a copy with read-only files and paths far beyond 260 characters goes, and they are set aside', path.join(b.at, deep).length > 500 && r2.ok && !fs.existsSync(b.at) && !!r2.held && ['dist/ro.js', 'README.md', path.join(deep, 'index.js')].every((f) => fs.existsSync(path.join(r2.held!.dir, f))), JSON.stringify(r2))
+        if (r2.ok) await deleteTree(path.dirname(r2.held!.dir))
+        check('and can be deleted', r2.ok && !fs.existsSync(path.dirname(r2.held!.dir)))
       }
 
       // ───── the app closes in the middle ─────
       {
-        const half = async (step: 'moving' | 'deleting'): Promise<{ a: Awaited<ReturnType<typeof copy>>; j: Journal }> => {
+        const half = async (step: 'moving' | 'emptying'): Promise<{ a: Awaited<ReturnType<typeof copy>>; j: Journal }> => {
           const a = await copy()
+          put(a.at, '.env', 'only here')
           let j: Journal | null = null
-          await removeCopy({ path: a.at, repo: shop }, hooks({
-            journal: (x) => ((j = x ?? j), true),
-            between: async (s, at) => {
-              if (s !== (step === 'moving' ? 'moved' : 'verified')) return
-              fs.renameSync(at, at + '.hold')
-              throw new Error('closed')
-            },
-          })).catch(() => undefined)
-          fs.renameSync(j!.aside + '.hold', j!.aside)
-          return { a, j: { ...j!, step } }
+          // Held for ever at this step, as a computer that lost its power would leave it.
+          await Promise.race([
+            removeCopy({ path: a.at, repo: shop }, hooks({ journal: (x) => ((j = x ?? j), true), between: (s) => (s === (step === 'moving' ? 'moved' : 'noted') ? new Promise<void>(() => undefined) : undefined) })),
+            c.until('that step', () => j?.step === step && fs.existsSync(j.held), 20_000).then(() => c.pause(150)),
+          ])
+          return { a, j: j! }
         }
         const one = await half('moving')
-        let cleared = 0
-        await recoverRemoval(one.j, () => void cleared++)
-        check('closed after the move: the folder is back in its place, untouched', cleared === 1 && fs.existsSync(path.join(one.a.at, 'src/app.js')) && sh(one.a.at, 'status', '--porcelain') === '' && !leftovers().length)
-        const two = await half('deleting')
-        fs.rmSync(path.join(two.j.aside, 'README.md'))
-        await recoverRemoval(two.j, () => void cleared++)
-        check('closed during the deletion: it is finished, and the branch can bring it all back', cleared === 2 && !fs.existsSync(two.j.aside) && sh(shop, 'rev-parse', two.a.branch) === two.a.sha && (await bringBack({ path: two.a.at, repo: shop, branch: two.a.branch, sha: two.a.sha })).ok && fs.existsSync(path.join(two.a.at, 'README.md')))
+        same('closed after the move: nothing is left to say', await recoverStep(one.j), {})
+        check('and the folder is back in its place, untouched', fs.existsSync(path.join(one.a.at, 'src/app.js')) && sh(one.a.at, 'status', '--porcelain') === '' && !leftovers().length)
+        const two = await half('emptying')
+        fs.rmSync(path.join(two.j.held, 'README.md'))
+        const done = await recoverStep(two.j)
+        check('closed while space was being freed: that is finished, the rest stays set aside', !!done.gone?.held && files(two.j.held).join() === '.env' && !fs.existsSync(two.a.at), JSON.stringify(done))
+        const back = await bringBack({ path: two.a.at, repo: shop, branch: two.a.branch, sha: two.a.sha, key: two.j.key, held: done.gone!.held })
+        check('and all of it comes back', back.ok && fs.existsSync(path.join(two.a.at, 'README.md')) && fs.existsSync(path.join(two.a.at, '.env')) && sh(two.a.at, 'status', '--porcelain') === '' && !leftovers().length, JSON.stringify(back))
         const victim = path.join(root, 'victim')
         put(victim, 'x.txt', 'x')
-        for (const aside of [victim, path.join(victim, '.ensemble-rm-0123456789ab'), shop]) await recoverRemoval({ ...two.j, aside, step: 'deleting' }, () => undefined)
+        for (const held of [victim, path.join(victim, HOLD, 'x', 'y'), shop, path.join(victim, HOLD)]) for (const step of ['emptying', 'dropping', 'moving', 'returning'] as const) await recoverStep({ ...two.j, held, step })
         check('a journal that names any other folder is not believed', fs.existsSync(path.join(victim, 'x.txt')) && fs.existsSync(path.join(shop, 'README.md')))
         const three = await half('moving')
         put(three.a.at, 'new.txt', 'made meanwhile')
-        const said = await recoverRemoval(three.j, () => void cleared++)
-        check('another folder in its place is never replaced: both stay, and it is said where', !!said?.includes(three.j.aside) && fs.existsSync(path.join(three.a.at, 'new.txt')) && fs.existsSync(path.join(three.j.aside, 'src/app.js')) && cleared === 2)
+        const said = await recoverStep(three.j)
+        check('another folder in its place is never replaced: both stay, and it is said where', !!said.open?.includes(three.j.held) && fs.existsSync(path.join(three.a.at, 'new.txt')) && fs.existsSync(path.join(three.j.held, 'src/app.js')))
         fs.rmSync(three.a.at, { recursive: true })
-        await recoverRemoval(three.j, () => void cleared++)
+        await recoverStep(three.j)
       }
 
       // ───── a drive that is not plugged in ─────
@@ -427,25 +420,26 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
 
       // ───── the decision on its own ─────
       {
-        const base: Facts = { main: false, claim: 'one', tasks: [], neededBy: null, exists: true, sound: true, locked: false, branch: 'task/t1-x', branchSha: 'a', head: 'a', usedBy: null, operation: null, uncommitted: [], hidden: [], submodules: [], unexplained: [], onlyHere: 0, ownRefs: false, nested: [], odd: null, lastActive: 0 }
+        const base: Facts = { main: false, claim: 'one', tasks: [], neededBy: null, exists: true, sound: true, locked: false, branch: 'task/t1-x', branchSha: 'a', head: 'a', usedBy: null, operation: null, uncommitted: [], hidden: [], submodules: [], onlyHere: 0, ownRefs: false, nested: [], odd: null, lastActive: 0 }
         same('nothing against it', decide(base, 7, 8 * DAY).verdict, 'safe')
         const against: Partial<Facts>[] = [{ main: true }, { claim: 'none' }, { claim: 'unclear' }, { claim: 'looks-like' }, { neededBy: 'x' }, { tasks: [{ status: 'something new', state: 'active', parallel: false, recovering: false }] }, { exists: false }, { sound: false }, { locked: true }, { branch: null }, { branchSha: null }, { branchSha: 'b' }, { taskBranch: 'task/t1-y' }, { usedBy: 'x' }, { operation: 'merge' },
-          { uncommitted: ['x'] }, { hidden: ['x'] }, { submodules: ['x'] }, { unexplained: ['x'] }, { onlyHere: 1 }, { ownRefs: true }, { nested: ['x'] }, { odd: 'x' }, { lastActive: 2 * DAY }, { lastActive: Infinity }, { lastActive: NaN }, { error: 'git said no' }]
+          { uncommitted: ['x'] }, { hidden: ['x'] }, { submodules: ['x'] }, { notThisOne: 'later' }, { notThisOne: 'more' }, { onlyHere: 1 }, { ownRefs: true }, { nested: ['x'] }, { odd: 'x' }, { lastActive: 2 * DAY }, { lastActive: Infinity }, { lastActive: NaN }, { error: 'git said no' }]
         same('any single thing against it is enough', against.filter((x) => decide({ ...base, ...x }, 7, 8 * DAY).verdict === 'safe'), [])
-        same('settings: never until chosen, never when null, and the longest wait for anything odd', [undefined, 7, 14, 30, null, 0, 1, '7'].map((x) => cleanDays(x)), [null, 7, 14, 30, null, 30, 30, 30])
+        same('settings: never until chosen, never when null, and never for anything odd', [undefined, 7, 14, 30, null, 0, 1, '7'].map((x) => cleanDays(x)), [null, 7, 14, 30, null, null, null, null])
         same('git’s list is read as git writes it, odd names included', parseList('worktree /a b\0HEAD 1\0branch refs/heads/main\0\0worktree /c\nd\0HEAD 2\0detached\0locked because\0\0').map((w) => [w.branch, w.main, w.locked]), [['main', true, false], [null, false, true]])
       }
 
       // ───── the words the person decides by ─────
       {
         const l = { exists: true, uncommitted: ['idea.txt'], files: ['.env', 'a', 'b', 'c', 'd'], commits: 2, stamp: '' }
-        same('Discard says what is deleted for good', lossWords(l), 'This deletes for good 2 commits that are on no other branch; changes that are not committed: idea.txt; files that are not in git: .env, a, b, c and 1 more. The folder and its branch go too.')
-        check('says when nothing is, and when it cannot be done', /^Nothing in it is only there/.test(lossWords({ ...l, uncommitted: [], files: [], commits: 0 })) && /^Someone locked it\. It cannot/.test(lossWords({ ...l, blocked: 'Someone locked it.' })))
+        same('Discard says what is only there, and that it is kept', lossWords(l), 'The folder and its branch go. Only here: 2 commits on no other branch; changes that are not committed: idea.txt; files that are not in git: .env, a, b, c and 1 more. All of it is kept for 30 days, in Settings, Work copies.')
+        check('says when nothing is, and when it cannot be done', /^The folder and its branch go\. It can be brought back for 30 days, in Settings/.test(lossWords({ ...l, uncommitted: [], files: [], commits: 0 })) && /^Someone locked it\. It cannot/.test(lossWords({ ...l, blocked: 'Someone locked it.' })))
         same('sizes', [0, 5, 3 * 1024 ** 2, 1.5 * 1024 ** 3, 14 * 1024 ** 3].map(sizeWords), ['0 MB', 'under 1 MB', '3 MB', '1.5 GB', '14 GB'])
         const settings = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/Dialogs.tsx'), 'utf8')
         const words = /const COPIES_WORDS = '([^']+)'/.exec(settings)?.[1] || ''
         same('Settings finds it by the words people use', ['disk space', 'worktree', 'clean up', 'free space', 'storage'].filter((x) => !words.includes(x)), [])
-        check('and says that packages and build output are not brought back', /Installed packages and build output go with the folder and are not brought back/.test(settings))
+        const notice = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/settings/CopiesNotice.tsx'), 'utf8')
+        check('and it says what happens to the rest, there and in the notice', [settings, notice].every((x) => /Work saved in your project stays there\. Everything else in (?:the|a) copy is kept for 30 days\./.test(x)))
       }
 
       // ───── all together: two projects, the setting, the timer, the history ─────
@@ -462,7 +456,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         let busy = false
         const toasts: string[] = []
         const told: RemovedCopy[] = []
-        const host: CopiesHost = { dataDir, demo: false, folders: () => [one, path.join(two, 'src'), b.at, one, path.join(root, 'nothing-here'), '\\\\no-such-server\\share'], known: () => ({ tasks: records(), uses: [] }), days: () => days, busy: () => busy, changed: () => undefined, toast: (_l, t) => void toasts.push(t), onRemoved: (r) => void told.push(r), onBack: () => undefined }
+        const host: CopiesHost = { dataDir, demo: false, folders: () => [one, path.join(two, 'src'), b.at, one, path.join(root, 'nothing-here'), '\\\\no-such-server\\share'], known: () => ({ tasks: records(), uses: [] }), days: () => days, busy: () => busy, changed: () => undefined, toast: (_l, t) => void toasts.push(t), onRemoved: (r) => void told.push(r), onBack: (_r, at) => madeAnew(at) }
         const fresh = (): WorkCopies => { const x = new WorkCopies(host); x.now = () => later; return x }
         let w = fresh()
         busy = true
@@ -475,7 +469,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         days = 7
         const run = await w.tick()
         same('one run cleans the finished copies of both projects, and only those', [run?.removed, fs.existsSync(a.at), fs.existsSync(b.at), fs.existsSync(dirty.at), run?.error], [2, false, false, true, undefined])
-        check('a short line says so, without asking anything', toasts.length === 1 && /^Cleaned up 2 finished work copies and freed .+\. The committed work is kept/.test(toasts[0]), toasts.join('|'))
+        check('a short line says so, without asking anything', toasts.length === 1 && /^Cleaned up 2 finished work copies and freed .+\. You can bring them back in Settings/.test(toasts[0]), toasts.join('|'))
         check('not again the same day', !w.due() || (w.view().freeGb ?? 99) < 10)
         const v = w.view()
         same('Settings knows what stays and why', v.copies.filter((x) => x.ours).map((x) => [path.basename(x.path), x.code]), [[path.basename(dirty.at), 'uncommitted']])
@@ -493,7 +487,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         busy = false
         const x1 = await copy(one)
         const x2 = await copy(one)
-        w.between = (s, at) => { if (s === 'moved') put(path.dirname(at), path.basename(at) === '' ? '' : `${path.basename(x1.at)}/sneaky.txt`, 'someone wrote here again') }
+        w.between = (s, at) => { if (s === 'moved') put(path.join(yard, path.basename(at)), 'sneaky.txt', 'someone wrote here again') }
         const stopped = await w.clean('button')
         check('the first surprise ends the run: the next copy is not even tried', stopped.removed === 0 && !!stopped.error && fs.existsSync(x2.at) && fs.existsSync(path.join(x1.at, 'sneaky.txt')), JSON.stringify(stopped))
         w.between = undefined
@@ -501,13 +495,14 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         await w.dispose()
         const w3 = fresh()
         await w3.recover()
-        check('and the next start puts the first one back', fs.existsSync(path.join(x1.at, 'src/app.js')) && !fs.readdirSync(yard).some((x) => x.startsWith('.ensemble-rm-')))
+        check('and the next start puts the first one back', fs.existsSync(path.join(x1.at, 'src/app.js')) && !leftovers(yard).length)
         await w3.dispose()
         {
           const p = project(path.join(root, 'queue'), 'shop')
           const list = [await copy(p), await copy(p), await copy(p)]
           const merged = await copy(p)
-          tasks = [note({ ...merged.wt, state: 'merged' }, 'done')]
+          const by = await mergeWorktree(merged.wt, 'Merge')
+          tasks = [note({ ...merged.wt, state: 'merged', mergeSha: (by as { sha?: string }).sha }, 'done')]
           const q = new WorkCopies({ ...host, dataDir: path.join(root, 'queue-data'), folders: () => [p] })
           q.now = () => later
           // Not yet old enough to go by itself, so only the merge removes it.

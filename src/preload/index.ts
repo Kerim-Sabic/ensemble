@@ -173,6 +173,7 @@ const METHODS = [
   'workCopies',
   'cleanWorkCopies',
   'bringBackCopy',
+  'deleteSetAside',
   'workCopiesOffer',
   'workCopiesAnswered',
   'githubList',

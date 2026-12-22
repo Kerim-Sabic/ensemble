@@ -88,7 +88,7 @@ export function ReviewDialog() {
   const added = review?.files.reduce((n, f) => n + (f.added || 0), 0) || 0
   const removed = review?.files.reduce((n, f) => n + (f.removed || 0), 0) || 0
 
-  /** Discard starts with what it would delete, read now. */
+  /** Discard starts with what is only there, read now. */
   const askDiscard = (): void => {
     setDiscarding(true)
     setLoss(null)
@@ -99,7 +99,7 @@ export function ReviewDialog() {
     setBusy(kind)
     setProblem(null)
     try {
-      const r: { ok: boolean; error?: string; conflicts?: string[]; kept?: string; loss?: Loss } =
+      const r: { ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string; loss?: Loss } =
         kind === 'merge'
           ? await api.worktreeMerge(target.chatId, target.taskId, review?.parallel?.stamp)
           : kind === 'changes'
@@ -111,7 +111,7 @@ export function ReviewDialog() {
         load()
         return
       }
-      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Merged into ${wt.base}.${r.kept ? ` Its folder stays: ${r.kept}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : 'Discarded.')
+      toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Merged into ${wt.base}.${r.kept ? ` Its folder stays: ${r.kept}` : r.aside ? ` ${r.aside}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : `Discarded. ${r.aside || 'It can be brought back for 30 days, in Settings, Work copies.'}`)
       close()
     } catch (e) {
       setProblem({ text: errorText(e) })
@@ -192,7 +192,7 @@ export function ReviewDialog() {
 
       {wt.state === 'kept' && (
         <div className="max-h-24 select-text overflow-y-auto border-b border-line px-5 py-2 text-[12px] break-all">
-          <span className="font-medium">{wt.state === 'kept' && wt.cleanedAt ? 'Folder cleaned up · its work is kept on its branch. Bring the folder back in Settings, Work copies.' : 'Set aside · branch and files kept for manual review'}</span>
+          <span className="font-medium">{wt.state === 'kept' && wt.cleanedAt ? 'Folder cleaned up · its commits are on its branch. Bring the folder back in Settings, Work copies.' : 'Set aside · branch and files kept for manual review'}</span>
           <div className="font-mono text-ink-2">{wt.path}</div>
         </div>
       )}
@@ -242,7 +242,7 @@ export function ReviewDialog() {
             </div>
           ) : !review.files.length ? (
             <div className="flex flex-1 items-center justify-center px-8 text-center text-[13px] text-ink-3">
-              {wt.state === 'kept' && wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This worktree was discarded.'}
+              {wt.state === 'kept' && wt.cleanedAt ? 'Bring the folder back in Settings, Work copies, to see its changes.' : open || wt.state === 'kept' ? `Nothing has changed on ${wt.branch} yet.` : wt.state === 'merged' ? `Merged into ${wt.base} ${relative(wt.closedAt || Date.now())}.` : 'This work was discarded. For 30 days it can be brought back in Settings, Work copies.'}
             </div>
           ) : (
             <>
@@ -333,9 +333,9 @@ export function ReviewDialog() {
             <div className="flex items-center gap-2">
               {discarding ? (
                 <>
-                  <span role="status" className="min-w-0 flex-1 text-[12.5px] leading-snug text-ink-2 [overflow-wrap:anywhere]">{task.parallel ? 'Close this review and keep the branch and files on disk?' : loss ? lossWords(loss) : 'Looking at what would be lost…'}</span>
+                  <span role="status" className="min-w-0 flex-1 text-[12.5px] leading-snug text-ink-2 [overflow-wrap:anywhere]">{task.parallel ? 'Close this review and keep the branch and files on disk?' : loss ? lossWords(loss) : 'Looking at what is only here…'}</span>
                   <Button variant={task.parallel ? 'secondary' : 'danger'} disabled={!!busy || (!task.parallel && (!loss || !!loss.blocked))} onClick={() => void act('discard')}>
-                    {busy === 'discard' ? <Spinner className="size-3.5" /> : null} {task.parallel ? 'Close review' : 'Discard for good'}
+                    {busy === 'discard' ? <Spinner className="size-3.5" /> : null} {task.parallel ? 'Close review' : 'Discard'}
                   </Button>
                   <Button variant="ghost" onClick={() => setDiscarding(false)}>
                     {task.parallel ? 'Back' : 'Keep it'}

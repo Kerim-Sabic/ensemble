@@ -116,6 +116,7 @@ import ready180 from './ready180'
 import estimate from './review-estimate8'
 import stress189 from './stress189'
 import { going, staying } from './cleanup81'
+import { aside, days30, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
 import browser652 from './browser652'
 import modelRefresh from './model-refresh'
@@ -243,4 +244,8 @@ export const CHECKS: [string, Checks][] = [
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],
   ['Cleaning up old work copies, nothing lost: each way the first version lost something, once', losses],
   ['Cleaning up old work copies, no freeze: 431 copies and 335 tasks never hold the app for 50 ms', noFreeze],
+  ['Cleaning up old work copies, there and back: every file, link and hidden note, byte for byte', roundTrips],
+  ['Cleaning up old work copies, set aside: where, whose, and who else needs it', aside],
+  ['Cleaning up old work copies, 30 days: never early, whatever the clock says, and Delete now', days30],
+  ['Cleaning up old work copies, killed: ended by the system at every step, nothing lost', killed],
 ]

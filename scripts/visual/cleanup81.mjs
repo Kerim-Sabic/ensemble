@@ -54,16 +54,16 @@ copy(shop, 5, 'gift-wrap', past, (at) => { put(at, '.env', 'KEY=invented\n'); pu
 // The scripted app's own records of most of these: tasks that ended, and one that waits for review. The rest have none.
 const data = path.join(temp, 'ensemble-demo-cleanup81')
 const at = past.getTime()
-const task = (chatId, project, id, slug, title, status = 'cancelled') => ({
+const task = (chatId, project, id, slug, title, status = 'cancelled', made = at) => ({
   id: `t${id}`, chatId, title, brief: 'Scripted.', from: 'main', to: 'main', status, createdAt: at, startedAt: at, finishedAt: at, result: 'Scripted.',
-  worktree: { path: `${project}-wt-t${id}`, branch: `task/t${id}-${slug}`, base: 'main', baseSha: execFileSync('git', ['rev-parse', 'main'], { cwd: project, encoding: 'utf8', env }).trim(), repo: project, state: 'active', createdAt: at },
+  worktree: { path: `${project}-wt-t${id}`, branch: `task/t${id}-${slug}`, base: 'main', baseSha: execFileSync('git', ['rev-parse', 'main'], { cwd: project, encoding: 'utf8', env }).trim(), repo: project, state: 'active', createdAt: made },
 })
 const chats = [
   ['cvisualshop01', shop, [[1, 'pricing-page', 'Pricing page'], [2, 'checkout-endpoint', 'Checkout endpoint'], [3, 'search-box', 'Search box'], [4, 'order-emails', 'Order emails'], [5, 'gift-wrap', 'Gift wrapping', 'done'], [8, 'gift-cards', 'Gift cards'], [9, 'api-keys', 'Keys for the shipping API']]],
-  ['cvisualsite01', site, [[7, 'intro-film', 'Film for the front page'], [8, 'newsletter', 'Newsletter sign-up']]],
+  ['cvisualsite01', site, [[7, 'intro-film', 'Film for the front page'], [8, 'newsletter', 'Newsletter sign-up', undefined, Date.now()]]],
 ]
 put(data, 'chats.json', JSON.stringify(chats.map(([id, cwd]) => ({ id, title: path.basename(cwd), titleLocked: true, cwd, createdAt: at, updatedAt: at, permission: 'auto', sessions: {}, folderId: null }))))
-for (const [id, cwd, list] of chats) put(data, `chats/${id}/tasks.json`, JSON.stringify(list.map(([n, slug, title, status]) => task(id, cwd, n, slug, title, status))))
+for (const [id, cwd, list] of chats) put(data, `chats/${id}/tasks.json`, JSON.stringify(list.map(([n, slug, title, status, made]) => task(id, cwd, n, slug, title, status, made))))
 
 const PRE = `const sl = (ms) => new Promise(r => setTimeout(r, ms)); const S = () => window.__ensemble.getState();
 const dlg = () => document.querySelector('[role=dialog]'); const txt = (el) => (el?.innerText || '').replace(/\\s+/g, ' ').trim();
@@ -71,6 +71,7 @@ const P = () => document.querySelector('[data-work-copies]'); const btn = (re, a
 const fold = async (re) => { const b = btn(re); if (b && b.getAttribute('aria-expanded') !== 'true') { b.click(); await sl(250) } return !!b };
 const until = async (f, ms = 40000) => { const e = Date.now() + ms; while (!f()) { if (Date.now() > e) throw Error('timed out: ' + f); await sl(150) } };
 const show = () => { const pane = dlg().querySelector('[data-st-pane]'); const row = P().closest('.srow').previousElementSibling; pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12 };
+const low = () => { const pane = dlg().querySelector('[data-st-pane]'); pane.scrollTop += btn(/^Set aside/).getBoundingClientRect().top - pane.getBoundingClientRect().top - 12 };
 const wide = () => { const p = dlg().querySelector('[data-st-pane]'); return p.scrollWidth > p.clientWidth + 1 ? 'SCROLLS SIDEWAYS' : 'fits' };`
 const N = `const note = () => document.querySelector('[data-copies-notice]'); const nb = (re) => [...note().querySelectorAll('button')].find(b => re.test(txt(b)) || re.test(b.getAttribute('aria-label') || ''));`
 const steps = [
@@ -93,18 +94,22 @@ for (const q of ['disk space', 'worktree', 'clean up', 'free space', 'storage'])
 return seen.join(', ')`, wait: 200, shot: 'settings-search-light.png' },
   { js: `${PRE} const box = dlg().querySelector('input[aria-label="Search settings"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })); await sl(400);
 const nav = [...dlg().querySelectorAll('[data-st-nav] button')].find(b => txt(b).startsWith('On this computer')); nav && nav.click(); await until(P); await sl(500);
-const line = txt(btn(/^Free up/)); btn(/^Free up/).focus(); const focused = txt(document.activeElement); btn(/^Free up/).click(); await sl(400); const during = txt(P()).slice(0, 90);
-await until(() => !btn(/Free up|Cleaning/)); await sl(1200); await fold(/^Look like/); btn(/^Remove these/).click(); await until(() => !btn(/^Look like/)); await sl(1200); await fold(/^Removed/); show(); await sl(300);
-return line + ' | focused: ' + focused + ' | during: ' + during + ' | after: ' + txt(P()).slice(0, 700) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /freed/.test(x)).join(' ')`, wait: 200, shot: 'settings-removed-light.png' },
-  { js: `${PRE} const b = btn(/^Bring back/); const name = b.getAttribute('aria-label'); b.click(); await until(() => /Brought back/.test(txt(P()))); await sl(300); return name + ' -> ' + txt([...P().querySelectorAll('ul')].at(-1)).slice(0, 200)`, wait: 300, shot: 'settings-back-light.png' },
-  { js: `${PRE} const seg = (t) => [...dlg().querySelectorAll('[role=tab]')].find(b => txt(b) === t); seg('30 days').click(); await sl(400); const on = S().settings.cleanWorkCopies; seg('Never').click(); await sl(500); return 'setting: ' + JSON.stringify([on, S().settings.cleanWorkCopies]) + ', notice after an answer: ' + !!document.querySelector('[data-copies-notice]')`, wait: 200 },
-  { js: `${PRE} S().setModal(null); await sl(400); [...document.querySelectorAll('button,[role=button],a')].find(b => /^harbor-shop/.test(txt(b))).click(); await sl(1500); S().setModal({ kind: 'review', chatId: 'cvisualshop01', taskId: 't5' }); await until(() => dlg() && [...dlg().querySelectorAll('button')].some(b => /^Discard/.test(txt(b)))); const d = [...dlg().querySelectorAll('button')].find(b => /^Discard/.test(txt(b))); d.click(); await until(() => /deletes for good/.test(txt(dlg())), 15000); await sl(300);
-return 'DISCARD: ' + txt([...dlg().querySelectorAll('[role=status]')].find(x => /deletes for good/.test(txt(x))))`, wait: 300, shot: 'discard-light.png' },
+const line = txt(btn(/^Clean up/).parentElement); btn(/^Clean up/).focus(); const focused = txt(document.activeElement); btn(/^Clean up/).click(); await sl(400); const during = txt(P()).slice(0, 90);
+await until(() => !btn(/^Clean/), 90000); await sl(1200); await fold(/^Look like/); btn(/^Remove these/).click(); await until(() => !btn(/^Look like/), 60000); await sl(1200); await fold(/^Set aside/); low(); await sl(300);
+return line + ' | focused: ' + focused + ' | during: ' + during + ' | after: ' + txt(P()).slice(0, 1100) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /freed .* now|and freed/.test(x)).join(' ')`, wait: 200, shot: 'settings-aside-light.png' },
+  { js: `${PRE} btn(/^Delete all now/).click(); btn(/^Delete now/).click(); await sl(400); low(); return 'DELETE NOW: ' + [...P().querySelectorAll('[role=group] [role=status]')].map(txt).join(' || ') + ' || ' + wide()`, wait: 300, shot: 'settings-delete-light.png' },
+  { theme: 'dark', wait: 600, shot: 'settings-delete-dark.png' },
+  { size: [760, 760], wait: 900, js: `${PRE} low(); await sl(300); return 'compact: ' + wide()`, shot: 'settings-delete-compact-dark.png' },
+  { size: [1280, 900], theme: 'light', wait: 700, js: `${PRE} const g = [...P().querySelectorAll('li [role=group]')][0]; btn(/^Delete for good/, g).click(); await until(() => btn(/^Removed/)); await sl(500); btn(/^Keep/).click(); await sl(300); await fold(/^Removed/); return 'after Delete now: ' + txt([...P().querySelectorAll('ul')].at(-1)).slice(0, 300)`, shot: 'settings-deleted-light.png' },
+  { js: `${PRE} const b = btn(/^Bring back/); const name = b.getAttribute('aria-label'); b.click(); await until(() => /Brought back/.test(txt(P()))); await sl(300); return name + ' -> ' + [...P().querySelectorAll('li')].map(txt).find(x => /Brought back/.test(x)) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /It is back/.test(x)).join(' ')`, wait: 300, shot: 'settings-back-light.png' },
+  { js: `${PRE} const seg = (t) => [...dlg().querySelectorAll('[role=tab]')].find(b => txt(b) === t); seg('30 days').click(); await sl(400); const on = S().settings.cleanWorkCopies; seg('Never').click(); await until(() => S().settings.cleanWorkCopies === null, 8000); return 'setting: ' + JSON.stringify([on, S().settings.cleanWorkCopies]) + ', notice after an answer: ' + !!document.querySelector('[data-copies-notice]')`, wait: 200 },
+  { js: `${PRE} S().setModal(null); await sl(400); [...document.querySelectorAll('button,[role=button],a')].find(b => /^harbor-shop/.test(txt(b))).click(); await sl(1500); S().setModal({ kind: 'review', chatId: 'cvisualshop01', taskId: 't5' }); await until(() => dlg() && [...dlg().querySelectorAll('button')].some(b => /^Discard/.test(txt(b)))); const d = [...dlg().querySelectorAll('button')].find(b => /^Discard/.test(txt(b))); d.click(); await until(() => /Only here/.test(txt(dlg())), 15000); await sl(300);
+return 'DISCARD: ' + txt([...dlg().querySelectorAll('[role=status]')].find(x => /Only here/.test(txt(x))))`, wait: 300, shot: 'discard-light.png' },
   { theme: 'dark', wait: 600, shot: 'discard-dark.png' },
 ]
 fs.writeFileSync(path.join(out, 'steps.json'), JSON.stringify(steps, null, 1))
 const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'scripts', 'shoot-own.ps1'), '-Name', 'cleanup81', '-Script', path.join(out, 'steps.json'), '-TimeoutSec', '150'],
-  { cwd: root, encoding: 'utf8', env: { ...process.env, TEMP: temp, TMP: temp } })
+  { cwd: root, encoding: 'utf8', env: { ...process.env, TEMP: temp, TMP: temp, GIT_CEILING_DIRECTORIES: temp } })
 fs.writeFileSync(path.join(out, 'visual-log.txt'), r.stdout + r.stderr)
 console.log(r.stdout, r.stderr)
 const left = projects.map((p) => execFileSync('git', ['worktree', 'list'], { cwd: p, encoding: 'utf8', env }).trim().split('\n').map((l) => l.replace(/\s+/g, ' ').split('/').pop()))

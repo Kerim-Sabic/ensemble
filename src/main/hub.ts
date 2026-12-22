@@ -133,6 +133,7 @@ import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from '.
 import { WorkCopies } from './copies'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
+import { asideWords } from '@shared/work-copies'
 import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } from '@shared/usage'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
@@ -7476,7 +7477,7 @@ ${task.brief}`.slice(0, 3000)
     if (chat && from) this.session(chat, from).add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text })
   }
 
-  async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string }> {
+  async worktreeMerge(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; conflicts?: string[]; kept?: string; aside?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (!task) return { ok: false, error: 'That task has no worktree.' }
     const wt = task.worktree
@@ -7533,13 +7534,12 @@ ${task.brief}`.slice(0, 3000)
     wt.closedAt = Date.now()
     wt.mergeSha = r.sha
     this.commitTask(task)
-    // The work is in. Its folder goes only when nothing in it would be lost: files git does not have (settings, notes,
-    // renders) and anything written since keep it.
+    // The work is in. Its folder goes when nothing in it is unsaved; files git does not have are set aside for 30 days.
     const gone = await this.copies.settle(wt)
     if (gone.ok || !fs.existsSync(wt.path)) await dropMerged(wt)
     const kept = gone.ok || !fs.existsSync(wt.path) ? undefined : gone.why
     this.worktreeTold(task, `You merged "${task.title}" (${wt.branch}) into ${wt.base}.${kept ? ` Its folder stays at ${wt.path}: ${kept}` : ''}`)
-    return { ok: true, kept }
+    return { ok: true, kept, aside: gone.ok ? asideWords(gone.held, gone.due) : undefined }
   }
 
   async worktreeChanges(chatId: string, taskId: string, feedback: string): Promise<{ ok: boolean; error?: string }> {
@@ -7564,14 +7564,14 @@ ${task.brief}`.slice(0, 3000)
     return { ok: true }
   }
 
-  /** What discarding a task's work would delete for good, to show before the person confirms. */
+  /** What is only in a task's copy, to show before the person discards it. */
   async worktreeLoss(chatId: string, taskId: string): Promise<Loss | null> {
     const task = this.worktreeTask(chatId, taskId)
     return task && !task.parallel && task.worktree.state === 'active' ? this.copies.loss(task.worktree) : null
   }
 
   /** `stamp`: what the person was shown (worktreeLoss). Anything else, or anything new, and nothing is discarded. */
-  async worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: Loss }> {
+  async worktreeDiscard(chatId: string, taskId: string, stamp?: string): Promise<{ ok: boolean; error?: string; loss?: Loss; aside?: string }> {
     const task = this.worktreeTask(chatId, taskId)
     if (task?.parallel && this.parallelReviews.has(task.parallel.repo)) return {ok:false,error:'Wait for the current review to finish.'}
     if (!task) return { ok: false, error: 'That task has no worktree.' }
@@ -7596,14 +7596,14 @@ ${task.brief}`.slice(0, 3000)
       this.worktreeTold(task,'Set aside '+task.id+'. The branch and worktree were left untouched. Check '+task.worktree.path+'.')
       return {ok:true}
     }
-    const r = await this.copies.discard(task.worktree, stamp)
+    const r = await this.copies.discard(task.worktree, stamp, { chatId, taskId, title: task.title })
     if (!r.ok) return r
     task.worktree.state = 'discarded'
     task.worktree.closedAt = Date.now()
     task.worktree.cleanedAt = Date.now()
     this.commitTask(task)
-    this.worktreeTold(task, `You discarded "${task.title}": its worktree and branch ${task.worktree.branch} are gone.`)
-    return { ok: true }
+    this.worktreeTold(task, `You discarded "${task.title}": its worktree and branch ${task.worktree.branch} are gone. For 30 days the person can bring them back in Settings, Work copies.`)
+    return { ok: true, aside: asideWords(r.held, r.due) }
   }
 
   async worktreeSummary(): Promise<{ waiting: number; freeGb: number | null }> {
@@ -7895,15 +7895,16 @@ ${task.brief}`.slice(0, 3000)
         if (!wt || wt.cleanedAt || path.resolve(wt.path).toLowerCase() !== at) continue
         wt.cleanedAt = Date.now()
         // Its branch is there, its folder is not: nobody is sent to work in it, or asked to review an empty folder.
-        if (wt.state === 'active') Object.assign(wt, { state: 'kept', closedAt: Date.now() })
+        if (wt.state === 'active') Object.assign(wt, { state: r.discarded ? 'discarded' : 'kept', closedAt: Date.now() })
         this.commitTask(t)
       }
     },
     onBack: (r, at) => {
       const t = r.chatId && r.taskId ? this.findTask(r.chatId, r.taskId) : null
       if (!t?.worktree?.cleanedAt) return
-      const open = t.worktree.state === 'kept'
-      Object.assign(t.worktree, { path: at, cleanedAt: undefined, ...(r.backBranch ? { branch: r.backBranch } : {}), ...(open ? { state: 'active', closedAt: undefined } : {}) })
+      const open = t.worktree.state === 'kept' || t.worktree.state === 'discarded'
+      // A folder made just now: its record says so, or it would look like somebody else's (worktree-clean.ts, strange).
+      Object.assign(t.worktree, { path: at, createdAt: Date.now(), cleanedAt: undefined, ...(r.backBranch ? { branch: r.backBranch } : {}), ...(open ? { state: 'active', closedAt: undefined } : {}) })
       this.commitTask(t)
     },
   })
