@@ -65,6 +65,12 @@ const chats = [
 put(data, 'chats.json', JSON.stringify(chats.map(([id, cwd]) => ({ id, title: path.basename(cwd), titleLocked: true, cwd, createdAt: at, updatedAt: at, permission: 'auto', sessions: {}, folderId: null }))))
 for (const [id, cwd, list] of chats) put(data, `chats/${id}/tasks.json`, JSON.stringify(list.map(([n, slug, title, status, made]) => task(id, cwd, n, slug, title, status, made))))
 
+// One that went before, of a project whose folder has another name by now.
+const old = path.join(temp, 'projects', 'spring-catalogue')
+const oldHeld = path.join(temp, 'projects', '.ensemble-set-aside', '0a1b2c3d4e', 'spring-catalogue-wt-t1')
+put(oldHeld, 'prices.xlsx', 'invented '.repeat(300_000))
+put(data, 'work-copies.json', JSON.stringify({ v: 2, journals: [], history: [{ id: 'wcvisual01', at: Date.now() - 6 * 86_400_000, path: `${old}-wt-t1`, repo: old, branch: 'task/t1-price-list', sha: 'c'.repeat(40), bytes: 2_600_000, auto: false, key: '0a1b2c3d4e', title: 'Price list for spring', aged: 6 * 86_400_000, held: { dir: oldHeld, bytes: 2_700_000, files: 1, items: [{ name: 'prices.xlsx', bytes: 2_700_000 }], more: 0 } }] }))
+
 const PRE = `const sl = (ms) => new Promise(r => setTimeout(r, ms)); const S = () => window.__ensemble.getState();
 const dlg = () => document.querySelector('[role=dialog]'); const txt = (el) => (el?.innerText || '').replace(/\\s+/g, ' ').trim();
 const P = () => document.querySelector('[data-work-copies]'); const btn = (re, at = P()) => [...at.querySelectorAll('button')].find(b => re.test(txt(b)));
@@ -98,14 +104,18 @@ const line = txt(btn(/^Clean up/).parentElement); btn(/^Clean up/).focus(); cons
 await until(() => !btn(/^Clean/), 90000); await sl(1200); await fold(/^Look like/); btn(/^Remove these/).click(); await until(() => !btn(/^Look like/), 60000); await sl(1200); await fold(/^Set aside/); low(); await sl(300);
 return line + ' | focused: ' + focused + ' | during: ' + during + ' | after: ' + txt(P()).slice(0, 1100) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /freed .* now|and freed/.test(x)).join(' ')`, wait: 200, shot: 'settings-aside-light.png' },
   { theme: 'dark', wait: 600, shot: 'settings-aside-dark.png' },
-  { theme: 'light', wait: 600 },
+  { js: `${PRE} const li = [...P().querySelectorAll('li')].find(x => /Price list for spring/.test(txt(x))); btn(/^Bring back/, li).click(); await until(() => btn(/^Open the folder/, li)); document.querySelectorAll('[aria-label="Dismiss"]').forEach(b => b.click()); await sl(300); low(); return 'PROJECT AWAY: ' + txt(li) + ' || ' + wide()`, wait: 300, shot: 'settings-away-dark.png' },
+  { theme: 'light', wait: 600, shot: 'settings-away-light.png' },
   { js: `${PRE} btn(/^Delete all now/).click(); btn(/^Delete now/).click(); await sl(400); low(); return 'DELETE NOW: ' + [...P().querySelectorAll('[role=group] [role=status]')].map(txt).join(' || ') + ' || ' + wide()`, wait: 300, shot: 'settings-delete-light.png' },
   { theme: 'dark', wait: 600, shot: 'settings-delete-dark.png' },
   { size: [760, 760], wait: 900, js: `${PRE} low(); await sl(300); return 'compact: ' + wide()`, shot: 'settings-delete-compact-dark.png' },
   { size: [1280, 900], theme: 'light', wait: 700, js: `${PRE} const g = [...P().querySelectorAll('li [role=group]')][0]; btn(/^Delete for good/, g).click(); await until(() => btn(/^Removed/)); await sl(500); btn(/^Keep/).click(); await sl(300); await fold(/^Removed/); return 'after Delete now: ' + txt([...P().querySelectorAll('ul')].at(-1)).slice(0, 300)`, shot: 'settings-deleted-light.png' },
   { js: `${PRE} const b = btn(/^Bring back/); const name = b.getAttribute('aria-label'); b.click(); await until(() => /Brought back/.test(txt(P()))); await sl(300); return name + ' -> ' + [...P().querySelectorAll('li')].map(txt).find(x => /Brought back/.test(x)) + ' | said: ' + [...document.querySelectorAll('[role=status],[role=alert]')].map(txt).filter(x => /It is back/.test(x)).join(' ')`, wait: 300, shot: 'settings-back-light.png' },
   { js: `${PRE} const seg = (t) => [...dlg().querySelectorAll('[role=tab]')].find(b => txt(b) === t); seg('30 days').click(); await sl(400); const on = S().settings.cleanWorkCopies; seg('Never').click(); await until(() => S().settings.cleanWorkCopies === null, 8000); return 'setting: ' + JSON.stringify([on, S().settings.cleanWorkCopies]) + ', notice after an answer: ' + !!document.querySelector('[data-copies-notice]')`, wait: 200 },
-  { js: `${PRE} S().setModal(null); await sl(400); [...document.querySelectorAll('button,[role=button],a')].find(b => /^harbor-shop/.test(txt(b))).click(); await sl(1500); S().setModal({ kind: 'review', chatId: 'cvisualshop01', taskId: 't5' }); await until(() => dlg() && [...dlg().querySelectorAll('button')].some(b => /^Discard/.test(txt(b)))); const d = [...dlg().querySelectorAll('button')].find(b => /^Discard/.test(txt(b))); d.click(); await until(() => /Only here/.test(txt(dlg())), 15000); await sl(300);
+  { js: `${PRE} S().setModal(null); await sl(400); [...document.querySelectorAll('button,[role=button],a')].find(b => /^harbor-shop/.test(txt(b))).click(); await sl(1500); S().setModal({ kind: 'review', chatId: 'cvisualshop01', taskId: 't5' }); await until(() => dlg() && [...dlg().querySelectorAll('button')].some(b => /^Discard/.test(txt(b)))); await until(() => [...dlg().querySelectorAll('p')].some(p => /^Merging also/.test(txt(p)))); await sl(300); return 'MERGE: ' + [...dlg().querySelectorAll('p')].map(txt).find(x => /^Merging also/.test(x))`, wait: 300, shot: 'merge-light.png' },
+  { theme: 'dark', wait: 600, shot: 'merge-dark.png' },
+  { theme: 'light', wait: 600 },
+  { js: `${PRE} const d = [...dlg().querySelectorAll('button')].find(b => /^Discard/.test(txt(b))); d.click(); await until(() => /Only here/.test(txt(dlg())), 15000); await sl(300);
 return 'DISCARD: ' + txt([...dlg().querySelectorAll('[role=status]')].find(x => /Only here/.test(txt(x))))`, wait: 300, shot: 'discard-light.png' },
   { theme: 'dark', wait: 600, shot: 'discard-dark.png' },
 ]
