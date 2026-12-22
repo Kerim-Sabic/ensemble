@@ -219,6 +219,19 @@ export interface AwayDigest {
   workers: AwayWorker[]
   /** Names of everyone in it, so agents that have since gone home are still named. */
   names: Record<string, { name: string; base: string; accent?: Account['accent'] }>
+  /** What was finished last before a time in which nothing happened, newest first. */
+  before?: AwayBefore[]
+}
+
+/** One chat that was finished before the time the page is about. */
+export interface AwayBefore {
+  chatId: string
+  title: string
+  cwd: string
+  at: number
+  /** Finished, but not all of it. */
+  short?: true
+  words?: AwayWords
 }
 
 export interface AwayCounts {
@@ -566,6 +579,14 @@ export function countsOf(stories: { chatId: string; state: AwayState; short?: st
 export type AwayEnd = 'done' | 'part' | 'waiting' | 'broke' | 'running'
 export const endOf = (s: { chatId: string; state: AwayState; short?: string[] | boolean }, waiting: Set<string>): AwayEnd =>
   waiting.has(s.chatId) ? 'waiting' : s.state === 'done' ? (s.short ? 'part' : 'done') : s.state === 'running' ? 'running' : 'broke'
+
+/** The last few chats that were finished, newest first: a page about a quiet time still leads somewhere. */
+export const lastFinished = (stories: AwayStory[], waiting: Set<string>, most = 3): AwayBefore[] =>
+  stories
+    .filter((s) => ['done', 'part'].includes(endOf(s, waiting)))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, most)
+    .map((s) => ({ chatId: s.chatId, title: s.title, cwd: s.cwd, at: s.at, ...(s.short ? { short: true as const } : {}), ...(s.words ? { words: s.words } : {}) }))
 
 /** Which accounts did the work, the one that worked longest first. An agent's work counts for the account it ran on. */
 export function workersOf(stories: AwayStory[], name: (id: string) => string): AwayWorker[] {

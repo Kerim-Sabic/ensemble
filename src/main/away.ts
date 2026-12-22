@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   freshPresence,
+  lastFinished,
   look,
   orderStories,
   readPresence,
@@ -27,6 +28,8 @@ const HOUR = 3_600_000
 const SAVE_MS = 60_000
 /** How much of one chat's record is read, newest first. */
 const READ_BYTES = 6 * 1024 * 1024
+/** On a quiet night: how far back the last finished chats are looked for, in how many chats, and how much of each is read. */
+const BEFORE = { span: 30 * 24 * HOUR, chats: 8, bytes: 512 * 1024 }
 /** An offer nobody answered is still worth making after a restart for this long. */
 const OFFER_FOR = 12 * HOUR
 
@@ -148,10 +151,19 @@ export class Away {
         }),
       ),
     )
-    return { from, to, absence, stories, workers: workersOf(stories, (id) => names[id]?.name || this.host.who(id)?.name || 'An account that has been removed'), names }
+    const before = stories.length ? [] : await this.before(from, names)
+    return { from, to, absence, stories, ...(before.length ? { before } : {}), workers: workersOf(stories, (id) => names[id]?.name || this.host.who(id)?.name || 'An account that has been removed'), names }
   }
 
-  private async gather(from: number, to: number): Promise<{ stories: AwayStory[]; names: AwayDigest['names'] }> {
+  /** What was finished last before a quiet stretch, as it stood when that began. */
+  private async before(to: number, names: AwayDigest['names']): Promise<AwayDigest['before'] & object> {
+    const got = await this.gather(to - BEFORE.span, to, BEFORE)
+    const last = lastFinished(got.stories, new Set(got.stories.filter((s) => this.waits(s.chatId)).map((s) => s.chatId)))
+    for (const b of last) if (b.words) names[b.words.agent] ||= got.names[b.words.agent]
+    return last
+  }
+
+  private async gather(from: number, to: number, only?: { chats: number; bytes: number }): Promise<{ stories: AwayStory[]; names: AwayDigest['names'] }> {
     const names: AwayDigest['names'] = {}
     const stories: AwayStory[] = []
     const chats = this.host.chats()
@@ -160,9 +172,10 @@ export class Away {
       .map((chat, k) => ({ chat, at: Math.max(wrote[k], chat.recovery?.at || 0) }))
       .filter(({ chat, at }) => at >= from || this.host.atWork(chat.id).busy.length > 0 || this.host.tasks(chat.id).some((t) => (t.finishedAt || 0) >= from))
       .sort((a, b) => b.at - a.at)
+      .slice(0, only?.chats)
     for (const { chat } of touched) {
       // One chat at a time, so a long night does not hold up the rest of the app while it is read.
-      const { recs, partial } = await this.host.read(chat.id, from, READ_BYTES)
+      const { recs, partial } = await this.host.read(chat.id, from, only?.bytes ?? READ_BYTES)
       const called = new Map<string, string>()
       for (const r of recs) if (r.t === 'turn-start') called.set(r.agent, r.name)
       const name = (id: string): string => this.host.who(id)?.name || called.get(id) || 'A teammate'

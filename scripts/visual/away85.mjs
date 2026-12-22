@@ -43,7 +43,8 @@ const setup = `
     const p = page(); const out = []
     if (p.scrollWidth > p.clientWidth + 1) out.push('sideways ' + p.scrollWidth + '>' + p.clientWidth)
     for (const el of p.querySelectorAll('h1,h2,h3,p')) { const r = el.getBoundingClientRect(); if (r.width && r.right > p.getBoundingClientRect().right) out.push('over the edge: ' + el.textContent.slice(0, 40)) }
-    return out.length ? 'LAYOUT ' + out.join('; ') : 'layout ok, ' + p.scrollHeight + ' high'
+    const h = [...p.querySelectorAll('h2')].find(e => e.textContent === 'Needs you now')
+    return (out.length ? 'LAYOUT ' + out.join('; ') : 'layout ok, ' + p.scrollHeight + ' high') + (h ? ', needs you at ' + Math.round(h.getBoundingClientRect().top + p.scrollTop) : '') + ', chips: ' + p.querySelectorAll('[data-away-chip]').length + ', rows with a title: ' + [...p.querySelectorAll('[data-away-row]')].filter(e => e.title).length + '/' + p.querySelectorAll('[data-away-row]').length + ', wide figures on words: ' + [...p.querySelectorAll('.tabular')].filter(e => /[a-z]-|-[a-z]/i.test(e.textContent)).length + ', key: ' + (p.querySelector('[data-away-key]')?.innerText.replace(/\\s*\\n\\s*/g, ', ') || 'none')
   }
 `
 
@@ -229,6 +230,8 @@ const scenes = {
       { js: `const c = await ensemble.createChat({ title: 'Voice for the demo film', cwd: st().chats[0].cwd }); await ensemble.send({ chatId: c.id, to: st().settings.leadId, text: 'Make three voice samples' })
         const r = await ensemble.createChat({ title: 'Every page read once more', cwd: st().chats[0].cwd }); await ensemble.send({ chatId: r.id, to: st().settings.leadId, text: 'Ask a teammate to read every page without stopping' }); await sl(4200)` },
       { js: `${open()} return fits()`, shot: 'busy-light-1440.png' },
+      // Each name under the headline leads to its place below.
+      { js: `const to = []; for (const chip of page().querySelectorAll('[data-away-chip]')) { const name = chip.textContent.trim(); chip.click(); await sl(900); const on = document.activeElement; const r = on.getBoundingClientRect(); to.push(name + ' -> ' + (on.textContent.trim() === name && r.top >= 0 && r.bottom < innerHeight ? 'there' : 'NOT THERE: ' + on.textContent.slice(0, 40))) } page().scrollTo(0, 0); await sl(700); return to.join(' | ')` },
       { js: `page().scrollTo(0, 560); await sl(700)`, shot: 'busy-light-1440-b.png' },
       { js: `page().scrollTo(0, 1250); await sl(700)`, shot: 'busy-light-1440-c.png' },
       { js: `page().scrollTo(0, 99999); await sl(700); button(/parts? finished/)?.click(); await sl(300)`, shot: 'busy-light-1440-d.png' },
@@ -256,6 +259,7 @@ const scenes = {
   quiet: {
     seed: (n) => {
       n.chat('old', 'Pricing page with yearly billing', 'northwind', 'What does the yearly plan cost?').turn(M, n.from - 26 * H, n.from - 26 * H + 3 * MIN, { said: '18 a month, paid by the year.' })
+      n.chat('rates', 'Check exchange rates every morning', 'northwind-api', 'Fetch the rates once a day and keep them.').turn(M, n.from - 5 * H, n.from - 4 * H, { said: 'The rates are fetched at 06:00 and kept for a year. If the bank does not answer, yesterday\u2019s rates stay in use and the page says so.' })
       n.chat('older', 'Cover pictures for the 8.0 launch', 'launch-kit', 'Which size do the covers need?').turn(M, n.from - 27 * H, n.from - 27 * H + 2 * MIN, { said: '1280 by 640.' })
     },
     steps: [

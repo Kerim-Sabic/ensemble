@@ -235,6 +235,39 @@ async function many(c: Ctx): Promise<void> {
   }
 }
 
+/** A night in which nothing happened still leads somewhere: to what was finished last before it. */
+async function before(c: Ctx): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-away85-before-'))
+  try {
+    const recs: Record<string, TraceRecord[]> = {
+      new: [start('lead', T0 - 2 * H), end('lead', T0 - H, 'done', { said: 'The newest.' })],
+      broken: [start('lead', T0 - 3 * H), end('lead', T0 - 2 * H, 'error')],
+      asks: [start('lead', T0 - 3 * H), end('lead', T0 - 2 * H, 'done', { said: 'Shall I?' })],
+      second: [start('lead', T0 - 6 * H), end('lead', T0 - 5 * H, 'done', { said: 'The second.' }), start('lead', T0 + 9 * H), end('lead', T0 + 10 * H, 'done', { said: 'Said in the morning.' })],
+      third: [start('lead', T0 - 50 * H), end('lead', T0 - 49 * H, 'done', { said: 'The third.' })],
+      fourth: [start('lead', T0 - 70 * H), end('lead', T0 - 69 * H, 'done', { said: 'The fourth.' })],
+    }
+    const chats = Object.keys(recs).map((id) => ({ id, title: `Chat ${id}`, cwd: dir, ...(id === 'asks' ? { goal: { id: 'g', text: 'x', status: 'blocked', createdAt: T0 - 9 * H } } : {}) }) as Chat)
+    let now = T0
+    const a = new Away({
+      dataDir: dir, now: () => now, chats: () => chats, tasks: () => [], lead: () => 'lead', atWork: () => ({ busy: [], waiting: [] }),
+      read: async (id, from) => ({ recs: recs[id].filter((r) => r.ts >= from), partial: false }),
+      writtenAt: async (id) => recs[id].at(-1)!.ts, who: (id) => ({ name: id === 'lead' ? 'Main' : id, accent: 'blue' }), base: (id) => id, offer: () => undefined,
+    })
+    await a.see({ now: T0, idle: 0, focusedAt: T0 })
+    now = T0 + 8 * H
+    await a.see({ now, idle: 0, focusedAt: now - 1000 })
+    now = T0 + 11 * H
+    const d = await a.digest()
+    c.same('away85: on a quiet night the page names the last three finished chats, none that failed or waits, as they stood then', [d.stories.length, d.before?.map((b) => [b.chatId, b.at, b.words?.text])], [0, [['new', T0 - H, 'The newest.'], ['second', T0 - 5 * H, 'The second.'], ['third', T0 - 49 * H, 'The third.']]])
+    c.same('away85: with the name of who answered there', d.names.lead?.name, 'Main')
+    c.same('away85: and leaves them out once there is something to tell', (await a.digest('day')).before, undefined)
+    a.dispose()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 type UserRow = Extract<Item, { kind: 'user' }>
 const asked = (id: string, ts: number, o: Partial<UserRow> = {}): UserRow => ({ id, kind: 'user', ts, text: 'Fix the yearly toggle on the pricing page', from: null, ...o }) as UserRow
 const turnRow = (id: string, ts: number, status = 'done', steps = 4): Item => ({ id, kind: 'turn', ts, status, durationMs: 1, steps }) as Item
@@ -628,6 +661,7 @@ export default async function checks(c: Ctx): Promise<void> {
   limits(c)
   truth(c)
   await many(c)
+  await before(c)
   moving(c)
   words(c)
   line(c)
