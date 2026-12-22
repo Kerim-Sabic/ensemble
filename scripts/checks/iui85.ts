@@ -406,6 +406,11 @@ const checks: Checks = async (c) => {
     const s = [keeping.messageOf({ id: 'a1', text: ask, ts: 890 }, 'claude', [done]), keeping.messageOf({ id: 'a2', text: ask, ts: 5890 }, 'hello', [done, again]), keeping.messageOf({ id: 'a1', text: ask, ts: 890 }, 'hello', [done, again]), keeping.messageOf({ id: 'a3', text: ask, ts: -5000 }, 'hello', [done])]
     return s.join() === 'a1,t9,t7,a3' ? true : s
   })
+  holds('the words of a report sent again after its task are a new question, not one already answered', () => {
+    const id = (ts: number, t: object = {}): string => keeping.messageOf({ id: 'later', text: ask, ts }, 'hello', [{ ...done, ...t }])
+    const s = [id(890), id(900 + 60_000), id(900 + 2 * 3600_000), id(890, { finishedAt: undefined })]
+    return s.join() === 't7,later,later,later' ? true : s
+  })
   holds('two views of one question hear of each other’s answer', () => {
     const k = createKeep(null, () => {})
     const seen: unknown[] = []
@@ -468,6 +473,14 @@ const checks: Checks = async (c) => {
     const w = [0, 1, 2].map((i) => iui.whyNoAnswer(b, { price: 0, cost: 40 }, i))
     return /^Price is 0/.test(w[0] || '') && /needs Margin/.test(w[1] || '') && w[2] === undefined && iui.whyNoAnswer(b, { price: NaN, cost: 40 }, 0) === 'Fill in Price' && b.outputs[2].unit === '€' ? true : [w, b.outputs[2].unit]
   })
+  holds('a calculator’s numbers go into words as typed and as shown, each with its unit', () => {
+    const b = read({ type: 'calc', title: 'Van hire', inputs: [{ name: 'd', label: 'Distance', default: 1250, unit: 'km' }, { name: 'r', label: 'Rate', default: 0.3155, unit: '€' }, { name: 'y', label: 'Year', default: 2026 }, { name: 's', label: 'Size', type: 'select', default: 2, options: [{ label: 'Small', value: 1 }, { label: 'Large', value: 2 }] }], outputs: [{ label: 'Cost', formula: 'd * r * s', format: 'money' }, { label: 'Per km', formula: 'r / (s - 1)', format: 'money' }] }) as iui.CalcBlock
+    const full = live.calcText(b, { d: 1250, r: 0.3155, y: 2026, s: 2 })
+    const none = live.calcText(b, { d: 125000, r: 0.3155, y: NaN, s: 1 })
+    return full === 'My numbers for “Van hire”:\n- Distance: 1250 km\n- Rate: €0.3155\n- Year: 2026\n- Size: Large\n\nWhat they come to:\n- Cost: €788.75\n- Per km: €0.32' && /Distance: 125,000 km\n/.test(none) && /Year: not filled in/.test(none) && /Per km: no answer \(With these numbers it would divide by zero\)/.test(none) ? true : [full, none]
+  })
+  c.check('they are offered, never sent, and added after a draft already there', /onClick=\{\(\) => void offer\(calcText\(block, values\)\)\}/.test(ui('Calc.tsx')) && !/useAnswer|\.send\(/.test(ui('Calc.tsx')) && /setText\(prev => prev \? prev \+ '\\n\\n' \+ data\.text : data\.text\)/.test(fs.readFileSync('src/renderer/src/components/chat/Composer.tsx', 'utf8')))
+  c.check('a table’s sticky heading stays above its own rows only, not above the message box', /\.md \.iui table \{[^}]*isolation: isolate;/.test(fs.readFileSync('src/renderer/src/components/iui/iui.css', 'utf8')))
   const real = fs.mkdtempSync(path.join(os.tmpdir(), 'iui85-home-'))
   fs.mkdirSync(path.join(real, 'secret-client', '.git'), { recursive: true })
   fs.writeFileSync(path.join(real, '.claude.json'), JSON.stringify({ projects: { [path.join(real, 'secret-client')]: {} } }))

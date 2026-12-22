@@ -2,11 +2,12 @@
 // again as you type or drag, and an optional chart of one answer across one input's range.
 import { useId, useMemo, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
+import { calcText } from '@shared/iui-live'
 import { formatValue, runCalc, whyNoAnswer, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
 import { ChartPlot, cropped, useWidth } from './Chart'
-import { Notes, Sheet } from './kit'
+import { Do, Foot, Notes, offer, Sheet } from './kit'
 
 const SWEEP = 40
 
@@ -181,6 +182,13 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
           )}
         </div>
       </div>
+      <Foot
+        action={
+          <Do onClick={() => void offer(calcText(block, values))} disabled={!results.some(Number.isFinite)} title="Puts the inputs and results in the message box. You send it.">
+            Use these numbers
+          </Do>
+        }
+      />
       <Notes facts={[chart && cropped(chart), ...(notes || [])].map((x) => x || undefined)} />
     </Sheet>
   )

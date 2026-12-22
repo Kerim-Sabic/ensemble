@@ -1,7 +1,7 @@
 // What live answers can do beyond being drawn: be read while they are still being written, be put in
 // another order by what matters to the reader, be asked about, and be taken along as data. Pure
 // functions only, checked by scripts/checks/iui85.ts. Text from an agent stays text throughout.
-import { BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, text, twoWays, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
+import { asTyped, BLOCK_TYPES, decimalsOf, digitsFor, formatValue, looseJson, mixedWords, niceTicks, num, openWords, parseBlock, runCalc, text, twoWays, whyNoAnswer, TYPE_ALIASES, KIND_ALIASES, type Block, type BlockType, type CalcBlock, type Cell, type ChartBlock, type CompareBlock, type FormField, type TableBlock } from './iui'
 
 // ───────────── a block that is still being written ─────────────
 
@@ -224,6 +224,23 @@ export function standing(b: CompareBlock, weights: readonly number[]): Standing 
   const best = r.missing[order[0]] ? [] : b.options.map((_, i) => i).filter((i) => !r.missing[i] && r.totals[i] != null && Math.abs(r.totals[i]! - top!) < 1e-9)
   // All the same is no best.
   return { ...r, order, best: best.length === b.options.length ? [] : best }
+}
+
+/**
+ * A calculator as it stands, for the message box: what was put in, as typed, and what came out, as shown, each
+ * with its unit. An answer that cannot be worked out says why instead of giving a number.
+ */
+export function calcText(b: CalcBlock, values: Record<string, number>): string {
+  const results = runCalc(b, values)
+  const inputs = b.inputs.map((i) => {
+    const v = values[i.name]
+    return `- ${i.label}: ${i.options?.find((o) => o.value === v)?.label ?? (Number.isFinite(v) ? asTyped(v, i.unit) : 'not filled in')}`
+  })
+  const outputs = b.outputs.map((o, k) => {
+    const why = whyNoAnswer(b, values, k)
+    return `- ${o.label}: ${why ? `no answer (${why})` : formatValue(results[k], o.format, o.unit, o.digits)}`
+  })
+  return [`My numbers${b.title ? ` for “${b.title}”` : ''}:`, ...inputs, '', 'What they come to:', ...outputs].join('\n')
 }
 
 /** The message offered after someone set their own priorities. */

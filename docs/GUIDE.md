@@ -150,7 +150,7 @@ When a chat runs Go crazy with a goal, the chat shows it as a brain. The lead si
 
 ## Live answers
 
-Agents can include charts, tables, comparisons and controls in their replies. Use a calculator to change an assumption, or choose between proposed next steps without retyping the answer.
+Agents can include charts, tables, comparisons and controls in their replies. Use a calculator to change an assumption, or choose between proposed next steps without retyping the answer. **Use these numbers** under a calculator puts your inputs and its results in the message box, after anything you have already written, for you to send.
 
 - **Ask about a figure.** Click a bar or a point (or use the arrow keys and Enter), then **Ask about** it. The question lands in the message box for you to finish.
 - **Set what matters.** A scored comparison puts the highest first. When it is scored row by row, say how much each row matters to you and the options change places. **Undo** goes back to the agent's own scores.

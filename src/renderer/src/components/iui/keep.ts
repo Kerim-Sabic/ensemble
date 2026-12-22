@@ -45,9 +45,13 @@ export const placeOf = (text: string, offset: number): string => String((text.sl
  */
 export const blockKey = (b: { chat: string | null | undefined; msg?: string; place: string; kind: string; source: string }): string => keepKey(b.chat, `${b.kind}:${b.msg || ''}:${b.place}:${hash(b.source)}`)
 
+/** A report's card is stamped as its task finishes: this much later still belongs to it. */
+const FINISHING = 2000
+
 /**
  * Which message a text is, for the answers in it. A teammate's report is shown in several places (their own
- * conversation, the card in the lead's, the task window, the activity list): it is one asking, known by its task.
+ * conversation, the card in the lead's, the task window, the activity list): it is one asking, known by its task. What they write
+ * once that task has finished is a new asking, even in the very same words.
  */
 export function messageOf(m: { id: string; taskId?: string; text: string; ts: number }, by: string | undefined, tasks: readonly { id: string; to: string; result?: string; createdAt: number; startedAt?: number; finishedAt?: number }[] | undefined): string {
   if (m.taskId) return m.taskId
@@ -57,7 +61,9 @@ export function messageOf(m: { id: string; taskId?: string; text: string; ts: nu
   for (const t of tasks) {
     // A failed task's result has the reason in front of what was said.
     if (t.to !== by || !t.result?.trimEnd().endsWith(said) || (t.startedAt ?? t.createdAt) > m.ts + 1000) continue
-    const off = Math.abs((t.finishedAt ?? m.ts) - m.ts)
+    // Written after the task was over (or it is not known when that was): not its report.
+    if (t.finishedAt === undefined || m.ts > t.finishedAt + FINISHING) continue
+    const off = Math.abs(t.finishedAt - m.ts)
     if (!best || off < best.off) best = { id: t.id, off }
   }
   return best?.id ?? m.id

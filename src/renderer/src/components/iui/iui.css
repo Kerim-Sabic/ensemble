@@ -64,6 +64,8 @@
   font-size: 12.5px;
   overflow: visible;
   width: 100%;
+  /* Its sticky heading is above its own rows only, never above the message box the reply scrolls under. */
+  isolation: isolate;
 }
 .md .iui th,
 .md .iui td {

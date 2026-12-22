@@ -634,6 +634,12 @@ export function formatValue(n: number | null | undefined, fmt: Format = 'number'
   return u ? (u === '%' ? `${body}%` : CURRENCY_SIGN.test(u) ? (n < 0 ? `-${u}${body.slice(1)}` : `${u}${body}`) : `${body} ${u}`) : body
 }
 
+/** A number someone typed, with its unit: every decimal kept, and thousands parted only from 10,000 so a year stays a year. */
+export function asTyped(n: number, unit?: string): string {
+  const shown = formatValue(n, 'number', unit, Math.min(20, Math.max(0, -Math.floor(Math.log10(Math.abs(n) || 1)) + 15)))
+  return Math.abs(n) < 10_000 ? shown.replace(/(\d),(?=\d{3})/, '$1') : shown
+}
+
 /**
  * A short form for axes and tight spaces: 950, 12.5K, 4.2M. `big`: other values on the same
  * axis reach 10,000, so thousands are shortened too and the axis reads in one style.
