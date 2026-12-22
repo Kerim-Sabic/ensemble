@@ -107,7 +107,18 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
  * turned into the person's own day; one without is taken as their local time. Two readings ("03/04/2026") are none.
  */
 export function readDate(raw: string | undefined): { day: string; at?: number } | null {
-  const s = (raw || '').trim().replace(/^\[\[|\]\]$/g, '').replace(/^["']|["']$/g, '').trim()
+  if (!raw) return null
+  // The same few hundred days come up again and again in a library.
+  let d = read.get(raw)
+  if (d === undefined) {
+    if (read.size > 4000) read.clear()
+    read.set(raw, (d = parseDate(raw)))
+  }
+  return d
+}
+const read = new Map<string, { day: string; at?: number } | null>()
+function parseDate(raw: string): { day: string; at?: number } | null {
+  const s = raw.trim().replace(/^\[\[|\]\]$/g, '').replace(/^["']|["']$/g, '').trim()
   if (!s) return null
   let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(s)
   if (m) {
@@ -160,7 +171,7 @@ export interface DateFacts {
   there?: number
 }
 
-const sound = (at: number | undefined, now: number): at is number => typeof at === 'number' && Number.isFinite(at) && at <= now + 60_000 && dayOf(at) >= EARLIEST && !(at < Date.UTC(1995, 0, 1))
+const sound = (at: number | undefined, now: number): at is number => typeof at === 'number' && at <= now + 60_000 && at >= new Date(1995, 0, 1).getTime()
 const say = (day: string): string => new Date(`${day}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
 
 /** When a note was written, from what is stored about it, and which of those facts it rests on. */
@@ -325,6 +336,7 @@ export function storyOf(time: CortexTime, path: string, links: { path: string; t
   steps.push({ day: n.day, at: n.at, kind: 'written', text: n.from !== 'by' && n.from !== 'none' ? made : n.origin?.kind === 'chat' ? 'Saved from a chat' : n.origin?.kind === 'study' ? made : 'First known', how: [how, n.doubt, n.origin ? '' : WHERE_UNKNOWN].filter(Boolean).join(' '), origin: n.origin })
   const dated = new Set<string>()
   for (const e of time.events) {
+    if (e.kind === 'linked' && e.to === path) steps.push({ day: e.day, at: e.at, kind: 'linked', text: 'Linked from', path: e.path, origin: e.origin })
     if (e.path !== path) continue
     if (e.kind === 'changed') steps.push({ day: e.day, at: e.at, kind: 'changed', text: 'Changed', how: e.from === 'by' ? 'From the file’s own time.' : '', origin: e.origin })
     else if (e.kind === 'moved') steps.push({ day: e.day, at: e.at, kind: 'moved', text: `Moved here from ${e.was}`, origin: e.origin })

@@ -4,7 +4,7 @@
 // is BrainRenderer and BrainMesh. When the brain asset cannot be loaded, a procedural brain is used.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from 'react'
 import type { AgentEvent, ColorBy, GraphData, GraphNode, Suggestion, SuggestionProvider } from '../types'
 import { TextSimilarityProvider } from '../suggest'
 import { linkTextFor } from '../accept'
@@ -16,6 +16,8 @@ import { labeller, rgbCss } from '../regions'
 import { dominantTopics, surfaceWash } from './topicTint'
 import { WhereLine } from '../WhereLine'
 import { ViewMenu } from '../toolbar/ViewMenu'
+import { birthsFor, wakeFor, type TimeModel } from '../time/model'
+import type { TimeHandle } from '../time/useTime'
 import { onDark } from '../resort/model'
 import { BrainRenderer, type BrainGraph } from './BrainRenderer'
 import { loadBrain, shellSolidFor, type LoadedBrain } from './BrainMesh'
@@ -98,6 +100,15 @@ export interface BrainViewProps {
   panelWidth?: number
   /** Escape, when the brain has nothing left to step back from, closes the panel. */
   onClosePanel?: () => void
+  /** Time travel: the library's days, the door its timeline moves the brain through, and the day it stands on (null: now). */
+  travel?: { model: TimeModel | null; handle: RefObject<TimeHandle | null>; day: number | null; playing: boolean }
+  /** The timeline's place in the View menu. */
+  growth?: { playing: boolean; play(): void; shown: boolean; show(v: boolean): void }
+  /** Along the bottom, under the brain (the timeline). */
+  dock?: ReactNode
+  onSelect?: (path: string | null) => void
+  /** More about the selected note, at the end of its card. */
+  cardExtra?: (n: GraphNode) => ReactNode
 }
 
 interface Ui {
@@ -124,8 +135,6 @@ interface Ui {
   view: '2d' | '3d'
   suggestions: boolean
   demo: boolean
-  growth: boolean
-  growValue: number
   selected: string | null
   status: string
 }
@@ -195,6 +204,13 @@ export function BrainView(props: BrainViewProps) {
   const colourOfCat = useRef<Map<string, RGB>>(new Map())
   const regionParcels = useRef<Map<string, number[]>>(new Map())
   const suggRef = useRef<Suggestion[]>([])
+  /** Time travel: the day each node was written (BrainRenderer.setTime), the day being looked at, and the notes changed on it. */
+  const daysRef = useRef<Float32Array | null>(null)
+  /** How far each part of the surface has its colour: worked out by `of` for the moment `at`, eased from `now` to `want`. */
+  const wakeRef = useRef<{ brain: LoadedBrain; of: ReturnType<typeof wakeFor>; at: number; want: Float32Array; now: Float32Array; moving: boolean } | null>(null)
+  const dayRef = useRef<number | null>(null)
+  const dayHeat = useRef<Map<string, number>>(new Map())
+  const applyDaysRef = useRef<() => void>(() => {})
   const agentHeat = useRef<Map<string, number>>(new Map())
   const zoomBucket = useRef(0)
   const prominentRef = useRef<Set<number>>(new Set())
@@ -237,8 +253,6 @@ export function BrainView(props: BrainViewProps) {
     view: props.initialView ?? '3d',
     suggestions: true,
     demo: !!props.demo && !reducedMotion,
-    growth: false,
-    growValue: 1,
     selected: props.focus ?? null,
     status: '',
   }))
@@ -260,7 +274,12 @@ export function BrainView(props: BrainViewProps) {
   const [legendHover, setLegendHover] = useState<string | null>(null)
   const [legendTick, setLegendTick] = useState(0)
   const [viewOpen, setViewOpen] = useState(false)
+  /** Too narrow for the legend beside a day's list. */
+  const [narrow, setNarrow] = useState(false)
+  /** Too narrow for both groups of controls at their full width. */
+  const [slim, setSlim] = useState(false)
 
+  const day = props.travel?.day ?? null
   const dataIdx = useMemo(() => indexGraph(data), [data])
   const regionNames = useMemo(() => {
     const c = new Map<string, number>()
@@ -287,6 +306,15 @@ export function BrainView(props: BrainViewProps) {
     r.setFlat(uiRef.current.view === '2d')
     const onResize = () => r.resize()
     window.addEventListener('resize', onResize)
+    // The stage also changes size by itself: the timeline comes and goes, the app's side columns fold.
+    let first = true
+    const sized = new ResizeObserver(() => {
+      if (!first) r.resize()
+      first = false
+      setNarrow((rootRef.current?.clientWidth ?? 1440) < 980)
+      setSlim((rootRef.current?.clientWidth ?? 1440) < 800)
+    })
+    sized.observe(stageRef.current!)
     // Automatic quality: step down when frames stay slow.
     let slow = 0
     const t = setInterval(() => {
@@ -338,6 +366,7 @@ export function BrainView(props: BrainViewProps) {
     canvas.addEventListener('pointerup', onUp)
     return () => {
       window.removeEventListener('resize', onResize)
+      sized.disconnect()
       clearInterval(t)
       canvas.removeEventListener('pointermove', onMove)
       canvas.removeEventListener('pointerleave', onLeave)
@@ -421,23 +450,11 @@ export function BrainView(props: BrainViewProps) {
 
     const size = new Float32Array(n)
     const kind = new Float32Array(n)
-    const birth = new Float32Array(n)
-    let minC = Infinity
-    let maxC = -Infinity
-    for (const nd of data.nodes) {
-      const c = nd.created ?? nd.updated
-      if (c !== undefined) {
-        if (c < minC) minC = c
-        if (c > maxC) maxC = c
-      }
-    }
     const mesh = brainRef.current
     data.nodes.forEach((nd, i) => {
       const deg = dataIdx.degree.get(nd.id) ?? 0
       size[i] = nd.ghost ? 1.4 : mesh ? Math.min(5.6, 1.9 + 0.3 * Math.sqrt(deg)) : Math.min(9, 2.4 + 0.7 * Math.sqrt(deg))
       kind[i] = nd.ghost ? 0.5 : isOrphan(dataIdx, nd) ? 0.25 : 1
-      const c = nd.created ?? nd.updated
-      birth[i] = c === undefined || !Number.isFinite(minC) || maxC === minC ? 0 : (c - minC) / (maxC - minC)
     })
     const graph: BrainGraph = {
       n,
@@ -446,9 +463,9 @@ export function BrainView(props: BrainViewProps) {
       colors: drawn.colors,
       kind,
       size,
-      birth,
     }
     r.setGraph(graph)
+    applyDaysRef.current()
     // Hubs: the best-connected 7% of the user's own notes (not the imported library). At rest they are the
     // bright somas; every other note is a faint point until the view moves in or focuses.
     const own = [...data.nodes.keys()].filter((i) => !data.nodes[i].ghost && !isQuiet(data.nodes[i]))
@@ -625,7 +642,7 @@ export function BrainView(props: BrainViewProps) {
       else if (scope && near && nd.id !== u.center && !near.has(nd.id)) v = 0.5
       else if (!u.showImported && !match && !path && !neighbours && !focused && !scope && isQuiet(nd)) v = 0.78
       dim[i] = v
-      heat[i] = agentHeat.current.get(nd.id) ?? 0
+      heat[i] = Math.max(agentHeat.current.get(nd.id) ?? 0, dayHeat.current.get(nd.id) ?? 0)
       if (neighbours && neighbours.has(nd.id)) heat[i] = Math.max(heat[i], 0.6)
       // What the search found lights up.
       if (match && match.has(nd.id)) heat[i] = Math.max(heat[i], i === bestRef.current ? 0.9 : 0.45)
@@ -715,8 +732,16 @@ export function BrainView(props: BrainViewProps) {
       for (const id of hits.slice(0, MAX_LABELS)) add(drawn.index.get(id) ?? -1, short(idx.byId.get(id)?.title ?? ''))
     } else {
       if (selectedRef.current >= 0 && dim[selectedRef.current] < 0.9) add(selectedRef.current, short(d.nodes[selectedRef.current].title))
+      // On a day in the past: what was new on it by name, then the hubs there were by then.
+      const today = dayRef.current
+      const born = daysRef.current
+      const there = (i: number) => today === null || !born || Math.abs(born[i]) < today + 1
+      if (today !== null && born) {
+        const fresh = [...d.nodes.keys()].filter((i) => born[i] >= today && born[i] < today + 1 && dim[i] < 0.9 && !d.nodes[i].ghost && onScreen(i)).sort(byDegree)
+        for (const i of fresh.slice(0, MAX_LABELS - 1)) add(i, short(d.nodes[i].title))
+      }
       const pool = focused || zoom > 1.4 ? [...d.nodes.keys()] : [...prominent]
-      const hubs = pool.filter((i) => dim[i] < 0.5 && !d.nodes[i].ghost && !isQuiet(d.nodes[i]) && !!d.nodes[i].region && (focused || !d.nodes[i].regionInferred) && d.nodes[i].title.length > 3 && onScreen(i) && r.nearness(i) > 0.45).sort(byDegree)
+      const hubs = pool.filter((i) => there(i) && dim[i] < 0.5 && !d.nodes[i].ghost && !isQuiet(d.nodes[i]) && !!d.nodes[i].region && (focused || !d.nodes[i].regionInferred) && d.nodes[i].title.length > 3 && onScreen(i) && r.nearness(i) > 0.45).sort(byDegree)
       for (const i of hubs.slice(0, MAX_LABELS)) add(i, short(d.nodes[i].title))
     }
     for (const [i, text] of want) {
@@ -813,11 +838,17 @@ export function BrainView(props: BrainViewProps) {
     const ring = ui.depth === 1 ? [ui.center, ...(idx.adj.get(ui.center) ?? [])] : [...localSubgraph(idx, ui.center, 2)]
     const members = ring.map((id) => drawn.index.get(id) ?? -1).filter((i) => i >= 0 && !dataRef.current.nodes[i].ghost)
     r.flyToNodes(members, { fill: 0.7, maxZoom: 2.1, minZoom: 1.05 })
-    const centre = idx.byId.get(ui.center)
-    const count = [...localSubgraph(idx, ui.center, ui.depth)].filter((id) => id !== ui.center && !idx.byId.get(id)?.ghost).length
-    patch({ status: `${AROUND}${centre?.title ?? ''}": ${count.toLocaleString()} notes within ${ui.depth} ${ui.depth === 1 ? 'link' : 'links'}.` })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ui.mode, ui.center, ui.depth, layoutState])
+  // How many there are is said of today only: on an earlier day some of them are still to come.
+  const earlier = day !== null
+  useEffect(() => {
+    const idx = idxRef.current
+    if (!idx || layoutState !== 'done' || ui.mode !== 'local' || !ui.center) return
+    const count = [...localSubgraph(idx, ui.center, ui.depth)].filter((id) => id !== ui.center && !idx.byId.get(id)?.ghost).length
+    patch({ status: `${AROUND}${idx.byId.get(ui.center)?.title ?? ''}"${earlier ? ', as it was then' : `: ${count.toLocaleString()} notes within ${ui.depth} ${ui.depth === 1 ? 'link' : 'links'}`}.` })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ui.mode, ui.center, ui.depth, layoutState, earlier])
 
   // The list beside the brain: what the search found, the notes around a note (by distance), or the notes of
   // the lobe or region in focus. One place to read and pick from, whatever the view is doing.
@@ -866,14 +897,15 @@ export function BrainView(props: BrainViewProps) {
 
   // The brain is centred in the space between the legend and the side panel.
   const sideOpen = !!(props.panel || ui.selected || list)
-  const sideW = props.panel ? props.panelWidth ?? 392 : SIDE_W
+  const tight = narrow && !!props.panel && day !== null
+  const sideW = tight ? 300 : props.panel ? props.panelWidth ?? 392 : SIDE_W
   sideWRef.current = sideW
-  const hadPanel = useRef(false)
+  const hadPanel = useRef('false false')
   useEffect(() => {
     const r = rendererRef.current
-    r?.setInsets(LEGEND_W, sideOpen ? sideW : 0)
+    r?.setInsets(tight ? 0 : LEGEND_W, sideOpen ? sideW : 0)
     // A panel opening or closing re-fits the whole brain to the space left, unless the view is zoomed in on something.
-    const has = !!props.panel
+    const has = `${!!props.panel} ${tight}`
     if (has === hadPanel.current) return
     hadPanel.current = has
     const u = uiRef.current
@@ -881,7 +913,7 @@ export function BrainView(props: BrainViewProps) {
       const z = r.zoomRatio()
       if (z > 0.4 && z < 2.1) r.frameAll(false)
     }
-  }, [sideOpen, sideW, layoutState, props.panel])
+  }, [sideOpen, sideW, layoutState, props.panel, tight])
 
   // Potential synapses, kept calm: a note shows its few best possible links only when it is selected or hovered. The whole brain draws
   // none, so a Rewire never leaves a scatter of dashes behind.
@@ -944,24 +976,103 @@ export function BrainView(props: BrainViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.focusRequest?.n, props.focusRequest?.path, layoutState])
 
-  // Growth replay.
+  // ── time travel ──────────────────────────────────────────────────────────────────────────────
+  // The days go to the graphics card once; from then on a day is one number, moved by the timeline without React.
+  const model = props.travel?.model ?? null
+  const modelRef = useRef(model)
+  modelRef.current = model
+  const applyDays = useCallback(() => {
+    const drawn = drawnRef.current
+    const m = modelRef.current
+    const days = m && drawn ? birthsFor(m, dataRef.current.nodes, drawn.pairs) : null
+    daysRef.current = days?.node ?? null
+    const brain = brainRef.current
+    const had = wakeRef.current
+    wakeRef.current = null
+    if (!brain) return void rendererRef.current?.setTime(days)
+    // The days can be read again while an earlier one is shown: the colours go on from where they are.
+    const now = had?.brain === brain ? had.now : new Float32Array(brain.ids.length).fill(1)
+    if (days && drawn) wakeRef.current = { brain, of: wakeFor(days.node, drawn.parcelOf, brain.ids.map((id) => surfaceFamily(id) ?? '')), at: NaN, want: new Float32Array(now.length).fill(1), now, moving: true }
+    else brain.ids.forEach((_, i) => brain.setLife(i, 1))
+    rendererRef.current?.setTime(days)
+  }, [])
+  applyDaysRef.current = applyDays
+  // Each part of the brain gains its colour as its notes arrive, so growth shows from across the room.
   useEffect(() => {
-    rendererRef.current?.setGrow(ui.growValue)
-  }, [ui.growValue])
-  useEffect(() => {
-    if (!ui.growth) return
     let raf = 0
-    const t0 = performance.now()
-    const step = () => {
-      const t = Math.min(1, (performance.now() - t0) / 14000)
-      patch({ growValue: t })
-      if (t < 1) raf = requestAnimationFrame(step)
-      else patch({ growth: false })
+    let last = performance.now()
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const t = performance.now()
+      const k = 1 - Math.exp(-Math.min(500, t - last) / 140)
+      last = t
+      const w = wakeRef.current
+      const r = rendererRef.current
+      if (!w || !r) return
+      const at = r.shownAt()
+      if (at !== w.at) {
+        w.at = at
+        w.of(at, w.want)
+        w.moving = true
+      }
+      if (!w.moving) return
+      w.moving = false
+      for (let i = 0; i < w.now.length; i++) {
+        const gap = w.want[i] - w.now[i]
+        if (!gap) continue
+        if (Math.abs(gap) < 0.004) w.now[i] = w.want[i]
+        else {
+          w.now[i] += gap * k
+          w.moving = true
+        }
+        w.brain.setLife(i, w.now[i])
+      }
     }
-    raf = requestAnimationFrame(step)
+    raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ui.growth])
+  }, [])
+  useEffect(() => {
+    applyDays()
+    if (dayRef.current !== null) rendererRef.current?.travel(dayRef.current + 1, { instant: true })
+  }, [model, layoutState, applyDays])
+  const handle = props.travel?.handle
+  useEffect(() => {
+    if (!handle) return
+    handle.current = {
+      travel: (at, o) => {
+        const r = rendererRef.current
+        if (!r) return
+        // The camera holds still while days pass: only what grew moves the eye.
+        if (at !== null) r.stopAutoRotate()
+        r.travel(at, o)
+        // What changed on the day left behind stops glowing at once; the next day's follows when the hand rests.
+        if (dayHeat.current.size && at !== (dayRef.current ?? -1) + 1) {
+          dayHeat.current = new Map()
+          applyVisibilityRef.current()
+        }
+      },
+      point: (path) => {
+        focusNodeRef.current = path === null ? selectedRef.current : drawnRef.current?.index.get(path) ?? -1
+      },
+    }
+    return () => {
+      handle.current = null
+    }
+  }, [handle])
+  const passing = !!props.travel?.playing
+  useEffect(() => {
+    dayRef.current = day
+    const heat = new Map<string, number>()
+    if (day !== null && !passing && model) {
+      for (const e of model.eventsOn.get(day) ?? []) if (e.kind === 'changed' || e.kind === 'moved') heat.set(e.path, 0.75)
+    }
+    dayHeat.current = heat
+    applyVisibilityRef.current()
+  }, [day, passing, model])
+
+  const onSelectRef = useRef(props.onSelect)
+  onSelectRef.current = props.onSelect
+  useEffect(() => onSelectRef.current?.(ui.selected), [ui.selected])
 
   // ── firing ───────────────────────────────────────────────────────────────────────────────────
   const fireNode = useCallback((i: number, hops: number) => {
@@ -1077,7 +1188,7 @@ export function BrainView(props: BrainViewProps) {
           chosen = spots[0]
           placed.push({ x0: chosen[0], y0: chosen[1], x1: chosen[0] + w, y1: chosen[1] + h })
         }
-        el.style.visibility = chosen ? '' : 'hidden'
+        el.style.visibility = chosen ? 'visible' : 'hidden'
         if (chosen) el.style.transform = `translate(${chosen[0]}px, ${chosen[1]}px)`
       }
       const card = cardRef.current
@@ -1129,7 +1240,7 @@ export function BrainView(props: BrainViewProps) {
     const far: { id: string; x: number; y: number }[] = []
     for (const id of idx.adj.get(d.nodes[cur].id) ?? []) {
       const i = drawn.index.get(id) ?? -1
-      if (i < 0 || s[3 * i + 2] <= 0 || d.nodes[i].ghost || (dim[i] ?? 0) >= 0.9) continue
+      if (i < 0 || s[3 * i + 2] <= 0 || d.nodes[i].ghost || (dim[i] ?? 0) >= 0.9 || !r.isBorn(i)) continue
       ;(r.nearness(i) >= 0.4 ? cands : far).push({ id: String(i), x: s[3 * i], y: s[3 * i + 1] })
     }
     const origin = { x: s[3 * cur], y: s[3 * cur + 1] }
@@ -1238,7 +1349,7 @@ export function BrainView(props: BrainViewProps) {
       const s = r.screenPositions()
       const dim = dimRef.current
       const drawn = drawnRef.current
-      const shown = (i: number) => i >= 0 && s[3 * i + 2] > 0 && !d.nodes[i].ghost && (dim[i] ?? 0) < 0.9
+      const shown = (i: number) => i >= 0 && r.isBorn(i) && s[3 * i + 2] > 0 && !d.nodes[i].ghost && (dim[i] ?? 0) < 0.9
       let next = -1
       if (cur < 0 || !shown(cur)) {
         // Nothing to start from: the best-connected note in view.
@@ -1318,12 +1429,15 @@ export function BrainView(props: BrainViewProps) {
   const labelOf = useMemo(() => labeller(data.nodes), [data.nodes])
   const counts = useMemo(() => {
     const per = new Map<string, number>()
+    // On a day in the past the numbers are those of that day; what is not there yet counts 0 and keeps its row.
+    const born = day === null ? null : model?.births
     for (const nd of data.nodes) {
       const k = colorKey(nd, ui.colorBy)
-      per.set(k, (per.get(k) ?? 0) + 1)
+      const there = !born || nd.ghost || Math.abs(born.get(nd.id) ?? Infinity) < day! + 1
+      per.set(k, (per.get(k) ?? 0) + (there ? 1 : 0))
     }
     return { per, notes: data.nodes.filter((n) => !n.ghost).length, links: data.edges.filter((e) => e.kind === 'link').length }
-  }, [data, ui.colorBy])
+  }, [data, ui.colorBy, day, model])
   // Legend rows, grouped by lobe family when colouring by region.
   const legend = useMemo(() => {
     void legendTick
@@ -1386,6 +1500,11 @@ export function BrainView(props: BrainViewProps) {
     <div
       ref={rootRef}
       className={`cg-root cb-root ${props.className ?? ''}`}
+      data-foot={props.dock ? '' : undefined}
+      data-side={sideOpen ? '' : undefined}
+      data-tight={tight ? '' : undefined}
+      data-narrow={slim ? '' : undefined}
+      style={{ ['--side' as string]: `${sideW}px` }}
       tabIndex={0}
       role="application"
       aria-label="Brain view of your notes. A click selects a note and a double click opens it. Arrow keys move along a note's links, Enter opens it, slash searches, P starts a path, F resets the view, Escape steps back."
@@ -1458,8 +1577,7 @@ export function BrainView(props: BrainViewProps) {
           onFlat={(flat) => patch({ view: flat ? '2d' : '3d' })}
           pathOn={ui.pathPicking || !!ui.path}
           onPath={() => patch({ pathPicking: !ui.pathPicking, pathFrom: null, path: null, status: ui.pathPicking ? '' : 'Pick the start note.' })}
-          growth={ui.growth}
-          onGrowth={() => patch({ growth: !ui.growth, growValue: ui.growth ? 1 : 0 })}
+          growth={props.growth}
           firing={props.firing !== false ? { on: ui.demo, toggle: () => patch({ demo: !ui.demo }) } : undefined}
         />
       </div>
@@ -1473,18 +1591,12 @@ export function BrainView(props: BrainViewProps) {
         </div>
       )}
 
-      {(ui.growth || ui.growValue < 1) && (
-        <div className="cb-growth">
-          <span className="cg-muted tabular">Growth</span>
-          <input type="range" min={0} max={1} step={0.001} value={ui.growValue} aria-label="Growth" onChange={(e) => patch({ growth: false, growValue: Number(e.target.value) })} />
-        </div>
-      )}
-
       <div className="cb-hud tabular">
-        {counts.notes.toLocaleString()} notes · {counts.links.toLocaleString()} links{layoutState === 'running' || brainState === 'loading' ? ' · preparing…' : ''}
+        {/* The timeline has the numbers of the day it stands on. */}
+        {props.dock ? '' : `${counts.notes.toLocaleString()} notes · ${counts.links.toLocaleString()} links`}{layoutState === 'running' || brainState === 'loading' ? `${props.dock ? 'P' : ' · p'}reparing…` : ''}
         {brainState === 'ready' && (
           <span className="cb-credit" title={BRAIN_CREDIT}>
-            {' '}· Brain model credits
+            {props.dock ? '' : ' · '}Brain model credits
           </span>
         )}
       </div>
@@ -1569,6 +1681,7 @@ export function BrainView(props: BrainViewProps) {
                   </div>
                 )
               })}
+              {!selected.ghost && props.cardExtra?.(selected)}
             </aside>
           )}
           {list && (
@@ -1710,6 +1823,8 @@ export function BrainView(props: BrainViewProps) {
           </div>
         )}
       </div>
+      {/* The brain's own keys (arrows, Enter) are not meant while the hand is on the timeline. */}
+      {props.dock && <div onKeyDown={(e) => e.key !== 'Escape' && e.stopPropagation()}>{props.dock}</div>}
       <div className="cg-sr" aria-live="polite">{ui.status}</div>
     </div>
   )

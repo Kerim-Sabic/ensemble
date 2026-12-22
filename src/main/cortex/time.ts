@@ -64,6 +64,8 @@ export class TimeBook {
   private timer: ReturnType<typeof setTimeout> | null = null
   private mine = new Set<string>()
   private dirty = false
+  /** The record as it is on disk: the same object until something is added to it. */
+  private kept: Book | null | undefined
   private file: string
   constructor(private lib: Library, dir: string, private now: () => number = Date.now) {
     this.file = path.join(dir, 'time.json')
@@ -79,12 +81,12 @@ export class TimeBook {
   look(): Book | null {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    const had = readBook(this.file)
+    const had = (this.kept ??= readBook(this.file))
     if (!this.dirty && had) return had
     try {
       if (!fs.existsSync(this.lib.root)) return had
       const next = this.compare(had)
-      if (next !== had) writeWhole(this.file, next)
+      if (next !== had) writeWhole(this.file, (this.kept = next))
       this.dirty = false
       this.mine.clear()
       return next
@@ -169,16 +171,19 @@ const breathe = (): Promise<void> => new Promise((r) => setImmediate(r))
 /** Reads the chats' traces for notes an agent wrote, a slice at a time. A chat read before is read again only after it went on. */
 export class ChatSaves {
   private running: Promise<Saves> | null = null
+  private mem: Saves | null | undefined
   private file: string
   constructor(private root: string, dir: string) {
     this.file = path.join(dir, 'time-chats.json')
   }
+  /** What was found last time: the same object until a chat went on. */
   kept(): Saves | null {
+    if (this.mem !== undefined) return this.mem
     try {
       const s = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Saves
-      return s?.v === 1 && s.chats ? s : null
+      return (this.mem = s?.v === 1 && s.chats ? s : null)
     } catch {
-      return null
+      return (this.mem = null)
     }
   }
   read(chatsDir: string): Promise<Saves> {
@@ -221,12 +226,12 @@ export class ChatSaves {
       out.chats[d.name] = { stamp, saves }
       await breathe()
     }
-    if (JSON.stringify(had) !== JSON.stringify(out)) {
-      try {
-        writeWhole(this.file, out)
-      } catch {
-        /* only a cache */
-      }
+    if (had && JSON.stringify(had) === JSON.stringify(out)) return had
+    this.mem = out
+    try {
+      writeWhole(this.file, out)
+    } catch {
+      /* only a cache */
     }
     return out
   }
@@ -367,8 +372,8 @@ export function timeOf(lib: Library, k: Known): CortexTime {
     // day: then the agent added to it. Writing a file anew also makes it begin anew, so only the record, or the day the
     // note gives, proves that the save made it. Without that proof its day is "on or before".
     const began = Math.min(...[n.birth, n.mtime, sn?.at ?? Infinity].filter((t) => t > 0))
-    const own = writtenOn({ title: n.title, props: n.props, mtime: n.mtime, birth: n.birth }, now)
-    const states = own.from === 'note' || own.from === 'name' ? own.day! : undefined
+    const own = sv[0] && writtenOn({ title: n.title, props: n.props, mtime: n.mtime, birth: n.birth }, now)
+    const states = own && (own.from === 'note' || own.from === 'name') ? own.day! : undefined
     const start = sv[0] && Math.abs(sv[0].at - began) <= SAME && !(states && states < dayOf(sv[0].at)) ? sv[0] : undefined
     const made = start && (states === dayOf(start.at) || (sn && Math.abs(sn.at - start.at) <= SAME)) ? start.at : undefined
     const appeared = st?.at ?? made ?? (sn && !within(brought, sn.at) ? sn.at : undefined)
@@ -435,8 +440,8 @@ const safeReal = (p: string): string => {
 
 /** Only what one note's story needs. */
 export function aroundNote(t: CortexTime, rel: string): CortexTime {
-  const events = t.events.filter((e) => e.path === rel)
-  const near = new Set([rel, ...events.map((e) => e.to || '')])
+  const events = t.events.filter((e) => e.path === rel || (e.kind === 'linked' && e.to === rel))
+  const near = new Set([rel, ...events.flatMap((e) => [e.path, e.to || ''])])
   return { ...t, events, notes: t.notes.filter((n) => near.has(n.path)) }
 }
 
@@ -447,6 +452,8 @@ export function keepTime(lib: Library, dir: string): void {
 }
 
 export function timeApi(ctx: { chatsDir?: string; time?: TimeHost }, lib: () => Library | null) {
+  // The last answer, for a few seconds: going from note to note asks for the same days again and again.
+  let last: { lib: Library; book: Book | null; saves: Saves | null; until: number; time: CortexTime } | null = null
   return {
     /**
      * When everything in the library was written, changed and linked. At once with what is known; `chats: true` looks
@@ -458,7 +465,13 @@ export function timeApi(ctx: { chatsDir?: string; time?: TimeHost }, lib: () => 
       l.refresh()
       const own = books.get(l)
       const saves = opts?.chats && ctx.chatsDir && own ? await own.saves.read(ctx.chatsDir).catch(() => null) : own?.saves.kept() ?? null
-      const t = timeOf(l, { book: own?.book.look() ?? null, saves, host: ctx.time, now: Date.now(), chats: opts?.chats ? 'read' : 'not yet' })
+      const book = own?.book.look() ?? null
+      const now = Date.now()
+      if (!last || last.lib !== l || last.book !== book || last.saves !== saves || now > last.until) {
+        last = { lib: l, book, saves, until: 0, time: timeOf(l, { book, saves, host: ctx.time, now, chats: 'read' }) }
+        last.until = Date.now() + 4000
+      }
+      const t: CortexTime = { ...last.time, chats: opts?.chats ? 'read' : 'not yet' }
       if (opts?.note === undefined) return t
       const rel = l.resolve(String(opts.note))
       return rel ? aroundNote(t, rel) : null

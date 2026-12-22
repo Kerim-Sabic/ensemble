@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
 import { Library } from '../../src/main/cortex/library'
-import { ChatSaves, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
+import { aroundNote, ChatSaves, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
 import { cortexApi } from '../../src/main/cortex/ipc'
 import type { LiveStudy } from '../../src/shared/live-study'
 import { bulkWords, dateInName, dayAt, dayNumber, dayOf, originWords, readDate, storyOf, updatedOn, writtenOn, type CortexTime } from '../../src/shared/cortex-time'
@@ -139,6 +139,9 @@ export default async function checks(c: Ctx): Promise<void> {
   own.refresh(true)
   const second = book.look()!
   same('time: a new note, one brought in with an older date, a change and a link', second.events.map((e) => [e[1], e[2], e[3] ?? '']).sort(), [['a', 'C.md', ''], ['e', 'A.md', ''], ['l', 'A.md', 'C.md'], ['o', 'Kept dates.md', '']])
+  const linked = timeOf(own, { book: second, saves: null, now: clock, chats: 'read' })
+  const said = (rel: string): string[] => storyOf(aroundNote(linked, rel), rel).filter((s) => s.kind === 'linked').map((s) => `${s.text} ${s.path} ${s.day === dayOf(clock)}`)
+  same('time: a link is in the story of both its notes, on the day it was made', [said('A.md'), said('C.md')], [['Linked to C.md true'], ['Linked from A.md true']])
   await tick()
   fs.mkdirSync(path.join(live, 'Topics'))
   fs.renameSync(path.join(live, 'C.md'), path.join(live, 'Topics', 'Crates.md'))

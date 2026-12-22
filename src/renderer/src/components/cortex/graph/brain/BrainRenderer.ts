@@ -16,6 +16,8 @@ import { EDGE_FRAG, EDGE_VERT, HALO_FRAG, HALO_VERT, HULL_FRAG, HULL_VERT, NODE_
 
 const TEX_W = 1024
 const NO_FIRE = -1e9
+/** Every day there is. */
+const EVERYTHING = 1e9
 
 export interface BrainGraph {
   /** Number of nodes. Node index = position in every array below. */
@@ -29,8 +31,8 @@ export interface BrainGraph {
   kind: Float32Array
   /** Soma size in world units. */
   size: Float32Array
-  /** Growth time per node, 0..1 (creation order). */
-  birth: Float32Array
+  /** The day each node was written, counted in days (see setTime); absent: all of them are simply there. */
+  birth?: Float32Array
 }
 
 export interface RendererOptions {
@@ -92,7 +94,14 @@ export class BrainRenderer {
     uEdge: { value: null },
     uW: { value: TEX_W },
     uTime: { value: 0 },
-    uGrow: { value: 1 },
+    uGrow: { value: EVERYTHING },
+    /** Days a note takes to fade in: a sliver when standing on a day, more the faster time runs. */
+    uFade: { value: 0.28 },
+    /** What just appeared: how strongly it is lit, for how many days fully, and over how many it fades. */
+    uFresh: { value: new THREE.Vector3(0, 1, 0.001) },
+    uFreshEdge: { value: 1 },
+    /** How far everything older steps back while a day is looked at. */
+    uPast: { value: 0 },
     uFlat: { value: 0 },
     uSizeMul: { value: 1 },
     uFog: { value: 0.0015 },
@@ -231,12 +240,13 @@ export class BrainRenderer {
       colorData[4 * i + 2] = g.colors[3 * i + 2]
       colorData[4 * i + 3] = g.kind[i]
       this.nodeState[4 * i] = NO_FIRE
-      this.nodeState[4 * i + 1] = g.birth[i]
+      this.nodeState[4 * i + 1] = g.birth?.[i] ?? 0
       this.nodeState[4 * i + 2] = 0
       this.nodeState[4 * i + 3] = 0
     }
     for (let e = 0; e < this.e; e++) {
       this.edgeState[4 * e] = NO_FIRE
+      this.edgeState[4 * e + 3] = 1
     }
     // Adjacency (CSR) for firing waves.
     const deg = new Uint32Array(this.n + 1)
@@ -353,10 +363,76 @@ export class BrainRenderer {
   private restTarget = 1
   private restT = 1
 
-  setBirth(birth: Float32Array): void {
+  // ── time travel ─────────────────────────────────────────────────────────────────────────────
+  /**
+   * The day each note was written and, where it is known, each link was made: days counted from 1, with a fraction for
+   * the order within a day; negative when a note shares its day with many through an import. Null: no days, all of it is there.
+   */
+  setTime(t: { node: Float32Array; edge: Float32Array } | null): void {
     if (!this.g) return
-    for (let i = 0; i < this.n; i++) this.nodeState[4 * i + 1] = birth[i]
+    for (let i = 0; i < this.n; i++) this.nodeState[4 * i + 1] = t ? t.node[i] : 0
+    for (let e = 0; e < this.e; e++) this.edgeState[4 * e + 3] = Math.sign(this.edgeState[4 * e + 3] || 1) * ((t ? t.edge[e] : 0) + 1)
+    this.end = 2
+    if (t) for (const b of t.node) this.end = Math.max(this.end, Math.ceil(Math.abs(b)) + 1)
+    if (!this.travelling) this.growAt = this.growTarget = EVERYTHING
     this.stateDirty = true
+    this.edgeDirty = true
+  }
+
+  /**
+   * Shows the brain as it was at `at` (in the same days; the end of day 5 is 6). Null: as it is now. `playing`: time
+   * runs by itself, so it is followed exactly; otherwise the brain eases to it. `lit`: how strongly that day's new
+   * notes and links stand out once it stands still. Only a few numbers change, whatever the size of the library.
+   */
+  travel(at: number | null, o: { playing?: boolean; instant?: boolean; lit?: number; litLinks?: number } = {}): void {
+    if (at === null && this.growAt === EVERYTHING) return
+    if (this.growAt === EVERYTHING) this.growAt = this.end
+    this.growTarget = at ?? this.end
+    this.travelling = at !== null
+    this.playing = !!o.playing
+    this.lit = o.lit ?? 1
+    this.U.uFreshEdge.value = o.litLinks ?? 1
+    // Nothing is drawn yet: there is nothing to follow with the eye, and no last day to go to.
+    if (!this.g && at === null) this.growTarget = EVERYTHING
+    if (o.instant || !this.g) this.growAt = this.growTarget
+  }
+  private end = 2
+  private growTarget = EVERYTHING
+  private growAt = EVERYTHING
+  private growSpeed = 0
+  private travelling = false
+  private playing = false
+  private lit = 1
+
+  private stepTime(dt: number): void {
+    const was = this.growAt
+    const gap = this.growTarget - was
+    if (this.playing || Math.abs(gap) < 0.02) this.growAt = this.growTarget
+    else this.growAt = was + gap * (1 - Math.exp(-dt * 14))
+    const speed = dt > 0 ? Math.abs(this.growAt - was) / dt : 0
+    this.growSpeed += (Math.min(speed, 4000) - this.growSpeed) * (1 - Math.exp(-dt * 12))
+    const moving = this.playing || Math.abs(this.growTarget - this.growAt) >= 0.02
+    if (!moving) this.growSpeed = 0
+    this.U.uGrow.value = this.growAt
+    this.U.uFade.value = Math.min(60, Math.max(0.28, this.growSpeed * 0.3))
+    const fresh = this.U.uFresh.value as THREE.Vector3
+    const lit = !this.travelling ? 0 : moving ? 0.75 : this.lit
+    fresh.x += (lit - fresh.x) * (1 - Math.exp(-dt * 10))
+    if (!this.travelling && fresh.x < 0.01) fresh.x = 0
+    if (moving) fresh.set(fresh.x, 0, Math.min(90, Math.max(1, this.growSpeed * 0.8)))
+    else fresh.set(fresh.x, 1.001, 0.001)
+    const past = this.travelling && !moving ? 0.45 : 0
+    this.U.uPast.value += (past - (this.U.uPast.value as number)) * (1 - Math.exp(-dt * 6))
+  }
+
+  /** The moment being shown, in the days of setTime; past every note when the brain is as it is now. */
+  shownAt(): number {
+    return this.growAt
+  }
+
+  /** Whether a note was there on the day being shown. */
+  isBorn(i: number): boolean {
+    return Math.abs(this.nodeState[4 * i + 1]) <= this.growAt + 0.0005
   }
 
   /** A faint translucent brain surface: fresnel rims of a few ellipsoids, no textures. Hidden in 2D. */
@@ -563,8 +639,9 @@ export class BrainRenderer {
    */
   setTracts(edges: number[]): void {
     if (!this.g) return
-    for (let e = 0; e < this.e; e++) this.edgeState[4 * e + 3] = 0
-    for (const e of edges) if (e >= 0 && e < this.e) this.edgeState[4 * e + 3] = 1
+    // The channel is shared with the day a link was made (setTime): the sign says "tract".
+    for (let e = 0; e < this.e; e++) this.edgeState[4 * e + 3] = Math.abs(this.edgeState[4 * e + 3]) || 1
+    for (const e of edges) if (e >= 0 && e < this.e) this.edgeState[4 * e + 3] *= -1
     this.edgeDirty = true
   }
 
@@ -616,15 +693,6 @@ export class BrainRenderer {
     if (!this.g || node < 0 || node >= this.n) return
     this.nodeState[4 * node + 3] = Math.max(this.nodeState[4 * node + 3], heat)
     this.stateDirty = true
-  }
-
-  /** Growth position, 0..1. 1 shows everything. */
-  setGrow(g: number): void {
-    this.U.uGrow.value = g
-  }
-
-  get grow(): number {
-    return this.U.uGrow.value as number
   }
 
   setFlat(flat: boolean): void {
@@ -907,7 +975,7 @@ export class BrainRenderer {
 
   /** Screen position of a node in CSS pixels, or null when behind the camera. */
   project(i: number): { x: number; y: number } | null {
-    if (!this.g || i < 0 || i >= this.n) return null
+    if (!this.g || i < 0 || i >= this.n || !this.isBorn(i)) return null
     const s = this.projectAll()
     if (s[3 * i + 2] <= 0) return null
     return { x: s[3 * i], y: s[3 * i + 1] }
@@ -926,7 +994,7 @@ export class BrainRenderer {
     let bestD = radius * radius
     for (let i = 0; i < this.n; i++) {
       if (s[3 * i + 2] <= 0) continue
-      if (this.nodeState[4 * i + 2] >= 0.99) continue
+      if (this.nodeState[4 * i + 2] >= 0.99 || !this.isBorn(i)) continue
       // Neurons faded out on the far side of the brain cannot be picked either.
       if (1 - ((s[3 * i + 2] - (this.U.uFogNear.value as number)) / (this.U.uFogRange.value as number)) * (this.U.uFogCut.value as number) <= 0.05) continue
       const dx = s[3 * i] - x
@@ -953,12 +1021,15 @@ export class BrainRenderer {
 
   private frame(): void {
     const now = this.now()
-    const dt = Math.min(0.05, Math.max(0, now - this.lastFrame))
+    const passed = Math.max(0, now - this.lastFrame)
+    const dt = Math.min(0.05, passed)
     this.lastFrame = now
     this.frames++
     this.frameMs = this.frameMs * 0.9 + dt * 1000 * 0.1
     this.U.uTime.value = now
     this.brain?.update(now, this.flatT)
+    // In real time, also while frames are slow: the day named on the timeline is the day that is drawn.
+    this.stepTime(Math.min(0.5, passed))
     // Depth fog relative to the brain: the near side full, the far side about a third.
     const R = Math.max(this.extent.x, this.extent.y, this.extent.z)
     this.U.uFogNear.value = this.camera.position.distanceTo(this.centroid) - R
@@ -1052,7 +1123,7 @@ export class BrainRenderer {
     // The picture is shifted sideways so the brain sits in the middle of the canvas, and clear of the panels.
     this.setThickOffsets()
     const shift = centreShift(w, h, this.insetLeft, this.insetRight, this.extent)
-    if (shift && w > 900) this.camera.setViewOffset(w, h, -shift, 0, w, h)
+    if (shift && w > 560) this.camera.setViewOffset(w, h, -shift, 0, w, h)
     else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
   }
@@ -1117,6 +1188,9 @@ export class BrainRenderer {
         uFlat: this.U.uFlat,
         uSizeMul: this.U.uSizeMul,
         uRest: this.U.uRest,
+        uFade: this.U.uFade,
+        uFresh: this.U.uFresh,
+        uPast: this.U.uPast,
         uFog: this.U.uFog,
         uFogNear: this.U.uFogNear,
         uFogRange: this.U.uFogRange,
@@ -1193,6 +1267,10 @@ export class BrainRenderer {
         uBaseAlpha: this.U.uBaseAlpha,
         uRoute: this.U.uRoute,
         uRest: this.U.uRest,
+        uFade: this.U.uFade,
+        uFresh: this.U.uFresh,
+        uFreshEdge: this.U.uFreshEdge,
+        uPast: this.U.uPast,
         uThickOnly: { value: 0 },
         uOffset: { value: new THREE.Vector2() },
       },

@@ -20,6 +20,8 @@ export const NODE_VERT = `
   uniform float uFlat;
   uniform float uSizeMul;
   uniform float uRest;
+  uniform float uFade;
+  uniform vec3 uFresh;
   ${TEXEL}
   in float aIndex;
   in float aSize;
@@ -33,16 +35,20 @@ export const NODE_VERT = `
   out float vAlive;
   out float vDepth;
   out float vDim;
+  out float vFresh;
   void main() {
     ivec2 c = texel(aIndex);
     vec4 p = texelFetch(uPos, c, 0);
     vec4 col = texelFetch(uColor, c, 0);
     vec4 st = texelFetch(uState, c, 0);
-    float birth = st.y;
+    // The day it was written, counted in days (time travel). Negative: a day it shares with many through an import.
+    float birth = abs(st.y);
     float dim = st.z;
     float heat = st.w;
     float born = step(birth, uGrow + 0.0005);
-    float grow = clamp((uGrow - birth) / 0.035, 0.0, 1.0);
+    float grow = clamp((uGrow - birth) / uFade, 0.0, 1.0);
+    // New on the day being looked at, or just grown while it plays. An import is never lit as a day's work.
+    float fresh = uFresh.x * step(0.5, st.y) * born * (1.0 - clamp((uGrow - birth - uFresh.y) / uFresh.z, 0.0, 1.0));
     float fa = uTime - st.x;
     float fire = fa >= 0.0 ? exp(-fa * 2.4) : 0.0;
     float hidden = step(0.99, dim);
@@ -50,8 +56,8 @@ export const NODE_VERT = `
     float alive = born * grow * (1.0 - hidden);
     // At rest only the hubs are full somas. Every other neuron is a faint point, until it fires, an agent
     // touches it, or the view moves in or focuses (uRest falls to 0).
-    float rest = (1.0 - aHub) * uRest * (1.0 - clamp(heat * 1.6 + fire * 2.0, 0.0, 1.0));
-    float size = aSize * uSizeMul * alive * (1.0 + 1.1 * fire + 0.45 * heat) * (1.0 - 0.45 * clamp(dim, 0.0, 1.0)) * mix(1.0, 0.5, rest) * (1.0 + 0.18 * aHub * uRest);
+    float rest = (1.0 - aHub) * uRest * (1.0 - clamp(heat * 1.6 + fire * 2.0 + fresh * 2.0, 0.0, 1.0));
+    float size = aSize * uSizeMul * alive * (1.0 + 1.1 * fire + 0.45 * heat + 0.6 * fresh) * (1.0 - 0.45 * clamp(dim, 0.0, 1.0)) * mix(1.0, 0.5, rest) * (1.0 + 0.18 * aHub * uRest);
     vRest = rest;
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     mv.xy += position.xy * size;
@@ -64,10 +70,12 @@ export const NODE_VERT = `
     vAlive = alive;
     vDepth = -mv.z;
     vDim = dim;
+    vFresh = fresh;
   }
 `
 
 export const NODE_FRAG = `
+  uniform float uPast;
   uniform float uFog;
   uniform float uFogNear;
   uniform float uFogRange;
@@ -82,6 +90,7 @@ export const NODE_FRAG = `
   in float vDepth;
   in float vDim;
   in float vRest;
+  in float vFresh;
   out vec4 fragColor;
   void main() {
     float d = length(vUv);
@@ -92,12 +101,14 @@ export const NODE_FRAG = `
     float soma = 1.0 - smoothstep(0.24, 0.31, d);
     float halo = exp(-d * d * 7.0) * mix(0.16, 0.05, vRest);
     vec3 hot = vec3(1.0, 0.97, 0.9);
-    float vis = (1.0 - vDim * 0.95) * (1.0 - uDimAll) * mix(1.0, 0.34, vRest);
+    float vis = (1.0 - vDim * 0.95) * (1.0 - uDimAll) * mix(1.0, 0.34, vRest) * (1.0 - uPast * (1.0 - clamp(vFresh * 1.5 + vHeat * 1.4, 0.0, 1.0)));
     // A lit bead: brighter toward the centre, with a small highlight; a thin dark rim sets it off the tissue.
     vec3 body = base * (1.05 + 0.75 * (1.0 - d / 0.31)) * (1.0 + vFire * 0.9) + hot * (0.10 * (1.0 - smoothstep(0.0, 0.14, length(vUv - vec2(-0.07, 0.08)))) + vFire * 0.22);
     float rim = (1.0 - smoothstep(0.31, 0.44, d)) * 0.5 * (1.0 - vRest);
     vec3 c = (body * soma + base * halo * (1.0 + vFire * 2.2)) * vis;
     float a = max(soma * mix(0.96, 0.5, vRest), rim) * vis;
+    // Fresh: a warm white ring around it, told apart from the orange of what changed by its shape as well.
+    c += (hot * 0.75 + base * 0.35) * smoothstep(0.42, 0.48, d) * (1.0 - smoothstep(0.54, 0.62, d)) * vFresh * vis + base * vFresh * halo * 1.4 * vis;
     float isGhost = step(abs(vKind - 0.5), 0.1);
     float isOrphan = step(abs(vKind - 0.25), 0.1);
     if (isGhost > 0.5) {
@@ -129,6 +140,10 @@ export const EDGE_VERT = `
   uniform float uRest;
   uniform vec2 uOffset;
   uniform float uThickOnly;
+  uniform float uFade;
+  uniform vec3 uFresh;
+  uniform float uFreshEdge;
+  uniform float uPast;
   ${TEXEL}
   in float aEdge;
   in float aT;
@@ -151,9 +166,20 @@ export const EDGE_VERT = `
     vec4 sa = texelFetch(uState, cs, 0);
     vec4 sb = texelFetch(uState, cd, 0);
     vec4 fe = texelFetch(uEdge, texel(aEdge), 0);
-    float bmax = max(sa.y, sb.y);
+    // A link is there once both notes are, or later when the day it was made is known. The fourth channel holds that
+    // day plus one, negative for a tract.
+    float ba = abs(sa.y);
+    float bb = abs(sb.y);
+    float be = max(abs(fe.w) - 1.0, 0.0);
+    float tract = step(fe.w, -0.5);
+    float bmax = max(max(ba, bb), be);
+    float old = uGrow - bmax;
+    float shared = be >= bmax ? 0.0 : (ba >= bmax && sa.y < 0.0) || (bb >= bmax && sb.y < 0.0) ? 1.0 : 0.0;
     float hub = 1.0 / (1.0 + 0.6 * sqrt(max(texelFetch(uPos, cs, 0).w, texelFetch(uPos, cd, 0).w)));
-    float reach = clamp((uGrow - bmax) / 0.06, 0.0, 1.0);
+    // It grows out of the newer note toward the older one.
+    float along = ba >= bb ? aT : 1.0 - aT;
+    float reach = clamp((clamp(old / (uFade * 1.4), 0.0, 1.0) * 1.2 - along) / 0.2, 0.0, 1.0);
+    float fresh = uFresh.x * uFreshEdge * (1.0 - shared) * step(0.5, bmax) * step(0.0, old) * (1.0 - clamp((old - uFresh.y) / uFresh.z, 0.0, 1.0));
     float born = step(bmax, uGrow + 0.0005);
     float dimE = max(sa.z, sb.z);
     float hidden = step(0.99, dimE);
@@ -186,10 +212,10 @@ export const EDGE_VERT = `
     vCa = texelFetch(uColor, cs, 0).rgb;
     vCb = texelFetch(uColor, cd, 0).rgb;
     vT = t;
-    float hl = fe.z;
-    vA = taper * reach * born * (1.0 - hidden) * (1.0 - dimE * 0.9 * (1.0 - hl)) * uEdgeGain * max(hub, hl);
+    float hl = max(fe.z, fresh * 0.5);
+    vA = taper * reach * born * (1.0 - hidden) * (1.0 - dimE * 0.9 * (1.0 - hl)) * uEdgeGain * max(hub, hl) * (1.0 - 0.6 * uPast * (1.0 - fresh));
     // Tracts: in the resting view the strongest links between hubs are drawn a little bolder than the rest.
-    vA += fe.w * uRest * taper * reach * born * (1.0 - hidden) * 2.6;
+    vA += tract * uRest * (1.0 - uPast) * taper * reach * born * (1.0 - hidden) * 2.6;
     vHl = hl * taper * reach * born;
     // Pulses ignore the hub thinning: firing must stay visible on any axon.
     vPulse = pulse * taper * reach * born * (1.0 - hidden) * (1.0 - dimE * 0.6);

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CortexGraphData, CortexGraphEdge, CortexResortReport, CortexTumor } from '@shared/cortex-types'
 import { Spinner } from '../ui'
+import { cn } from '@/lib/util'
 import { useCortex, folderOf } from './cortexStore'
 import { G } from './graph/graphApi'
 import type { CortexGraphExtra } from './graph/CortexGraph'
@@ -14,6 +15,10 @@ import { loadDiagnose, loadRewire, saveDiagnose, saveRewire, toEngine, type Diag
 import { DiagnoseControl } from './graph/diagnose/DiagnoseControl'
 import { DiagnosePanel } from './graph/diagnose/DiagnosePanel'
 import { kindLabel, oneLine, openTumors } from './graph/diagnose/model'
+import { Timeline } from './graph/time/Timeline'
+import { DayPanel } from './graph/time/DayPanel'
+import { NoteStory } from './graph/time/NoteStory'
+import { useTime } from './graph/time/useTime'
 
 // The brain, with the extra props the Graph tab gives it (topics, tumors, panels). It loads (three.js and the mesh) when the tab opens.
 const Brain = lazy(() => import('./graph/CortexGraph'))
@@ -215,6 +220,36 @@ export function GraphTab() {
     if (diagnoseOpen) setRewireOpen(false)
   }, [diagnoseOpen])
 
+  // ── time travel: one more panel, so the others step aside for it ──
+  const t = useTime(edges, !!data)
+  const [picked, setPicked] = useState<string | null>(null)
+  const travelTo = useCortex((s) => s.travelTo)
+  const { model: days, goTo, setDay, setPlaying, setShown } = t
+  const travelDay = useCallback(
+    (d: number | null) => {
+      if (d !== null) {
+        setRewireOpen(false)
+        if (useCortex.getState().diagnoseOpen) closeDiagnose()
+      }
+      goTo(d)
+    },
+    [goTo, closeDiagnose],
+  )
+  useEffect(() => {
+    if (!travelTo) return
+    if (!t.shown) return setShown(true)
+    if (!days) return
+    setRewireOpen(false)
+    closeDiagnose()
+    setDay(travelTo)
+    useCortex.setState({ travelTo: null })
+  }, [travelTo, days, t.shown, setShown, setDay, closeDiagnose])
+  useEffect(() => {
+    if (!showRewire && !diagnoseOpen) return
+    setPlaying(false)
+    setDay(null)
+  }, [showRewire, diagnoseOpen, setPlaying, setDay])
+
   const onTumors = useCallback(
     (list: CortexTumor[]) => {
       // Tumors from this diagnosis replace the same ones; others stay.
@@ -243,6 +278,20 @@ export function GraphTab() {
         onClosePanel: () => {
           setRewireOpen(false)
           closeDiagnose()
+          setPlaying(false)
+          setDay(null)
+        },
+        time: {
+          travel: { model: days, handle: t.handle, day: t.index, playing: t.playing },
+          growth: { playing: t.playing, play: () => (t.shown ? setPlaying(!t.playing) : setShown(true)), shown: t.shown, show: setShown },
+          dock: t.shown && t.time !== null ? <Timeline model={t.time === undefined ? undefined : days} day={t.index} playing={t.playing} handle={t.handle} onDay={travelDay} onPlaying={setPlaying} /> : undefined,
+          onSelect: setPicked,
+          cardExtra: (n) => (
+            <details className="ct-why" key={n.id}>
+              <summary>Where did this come from?</summary>
+              <NoteStory path={n.path} time={t.time} compact />
+            </details>
+          ),
         },
         toolbar: (
           <>
@@ -283,7 +332,10 @@ export function GraphTab() {
           />
         ) : diagnoseOpen ? (
           <DiagnosePanel symptom={diagnoseSymptom} nodes={nodes} days={diagnoseOpts.days} onTumors={onTumors} onSelect={showInGraph} onClose={closeDiagnose} />
+        ) : days && t.index !== null ? (
+          <DayPanel model={days} day={t.index} playing={t.playing} selected={picked} handle={t.handle} onOpen={(p) => open(p)} onDay={travelDay} onDate={setDay} />
         ) : undefined,
+        panelWidth: t.index !== null && !showRewire && !diagnoseOpen ? 344 : undefined,
       } satisfies Parameters<typeof Brain>[0] & CortexGraphExtra)
     : null
 
@@ -296,7 +348,7 @@ export function GraphTab() {
       )}
       {!data && <div className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-ink-3"><Spinner /> Laying out the graph…</div>}
       {data && (data.totals.missing > 0 || data.totals.orphans > 0) && (
-        <div className="pointer-events-none absolute bottom-3 left-3 text-[11.5px] text-ink-3">
+        <div className={cn('pointer-events-none absolute left-3 text-[11.5px] text-ink-3', t.shown && t.time !== null ? 'bottom-[88px]' : 'bottom-3', t.index !== null && 'hidden')}>
           <span className="tabular">{data.totals.missing.toLocaleString()}</span> missing {data.totals.missing === 1 ? 'note' : 'notes'} · <span className="tabular">{data.totals.orphans.toLocaleString()}</span> {data.totals.orphans === 1 ? 'orphan' : 'orphans'} in the library
         </div>
       )}
