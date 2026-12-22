@@ -355,6 +355,14 @@ If Settings asks you to reload the extension after an update, open `brave://exte
 
 Ensemble is free to use and has no separate account fee. Live work uses each connected account's provider allowance. Check your provider's plan and terms. Larger teams, deeper reasoning and repeated reviews can use it quickly. Start with Auto for routine work. Use Direct to keep a specific request with one account.
 
+**Read a dollar figure.** Ensemble estimates what work would cost at API prices, even when a plan covers it. Task details and Usage say which one you are looking at:
+
+- **Covered by your plan:** the figure is an estimate for comparison.
+- **Charged to your API account** or **extra usage beyond your plan:** the work can add to your bill.
+- **Billing not known:** Ensemble has no record of how it was paid for. Your provider's billing page has the actual charges.
+
+**When a task reaches its limit.** Each task has a limit on steps, time and estimated cost, which you can change under *Settings, Models and allowance*. At 80% the agent is asked to save its work and report. If the task is stopped at the limit, the lead receives a record of what happened and can hand out the rest.
+
 ## When an account runs out
 
 Where a provider reports session and weekly limits, the team panel shows each account as fine, **running low**, or **out until 19:32**. Gemini has no live allowance meter in Ensemble.
@@ -469,6 +477,13 @@ Review the flagged moments yourself. A static shot or silence can be intentional
 ## Pick up where you left off
 
 **Waiting for you** on the new-chat screen brings together decisions, interrupted work and unread replies across projects. Click a row to review it. You decide whether to approve a request, resume work or send a reply. **See all in Mission control** opens the full list on **Now** and preserves your usual tab. Press **Alt+J** to move through the list.
+
+**After a crash.** A request that was waiting for your OK is still in the chat, marked as closed. Nothing was approved. Choose **Continue where they left off** to resume the work, and the agent asks again if it still needs your OK.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/restored-question-dark.png" />
+  <img src="screenshots/restored-question.png" alt="A demo chat after a restart: the request to run a deploy command is marked as closed, nothing was approved, and a button continues the work" width="100%" />
+</picture>
 
 **Find a chat.** Once you have four chats, you can search Mission control by chat name, project path, sidebar folder or the last message preview. Chats that need you appear first. Press **Esc** to clear the search.
 

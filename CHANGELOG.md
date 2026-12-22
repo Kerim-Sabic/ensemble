@@ -2,6 +2,14 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.2.0 (2026-12-22)
+
+- **A question survives a crash.** When an agent asks for your OK, the request is saved before you see it. If Ensemble closes before you answer, the request is still there when you return, marked as closed, with one button to continue the work. Nothing is approved for you.
+- **Work near its limit gets saved.** At 80% of a task limit, the agent is asked to save and report. If the task still reaches the limit, the lead gets Ensemble's own record of it: the last message, changed files, commands and checks with their results. Stopped work is never shown as finished. Gemini agents can only be told between steps that use a team tool.
+- **See what kind of cost a figure is.** Amounts now say whether your plan covers the work, whether it was charged, or whether the billing isn't known. The Usage page opens with "An estimate, not a bill." Work recorded before this version may show as not known.
+- **Your question stays above the answer.** In a short chat with a chart, your message could go missing until you scrolled. It now appears right away.
+- **The Cortex graph releases its memory.** Each visit to a large graph kept about 30 MB. Memory now stays level.
+
 ## 8.1.0 (2026-12-22)
 
 - **See your whole team at work.** The Team tab now shows the lead, everyone below and what each is doing. A bar at the top takes you to anything that needs your OK. Finished agents move out of the way, and larger teams group by the kind of work. This view replaces Groups, Map and Network.
