@@ -10,7 +10,7 @@ import path from 'node:path'
 import { CancellationToken } from 'builder-util-runtime'
 import { busy, HeldBack, knowsPrepare, makeReady, newer, opened, runProgram, START_SLOW, tidy, type Ended, type Held, type Readiness, type Run } from '../../src/main/update-ready'
 import { startUpdateChecks } from '../../src/main/updates'
-import { startCheckTarget } from '../../src/main/start-check'
+import { byHand, isWatched, startCheckTarget } from '../../src/main/start-check'
 import { newSince, releases } from '../../src/shared/changelog'
 import type { UpdateStatus } from '../../src/shared/types'
 import { updateView } from '../../src/renderer/src/components/updateView'
@@ -127,6 +127,21 @@ const checks: Checks = async (c) => {
     same('held: forgotten once it, or a newer one, runs', [new HeldBack(file, '9.9.9').get(), there(file)], [undefined, false])
     same('held: only a version is taken from the command line', new HeldBack(file, '9.9.8', ['--update-undone=..\\..\\x']).get(), undefined)
 
+    const left = path.join(root, 'not-installed.txt')
+    const after = (says: string, argv: string[] = [], now = '9.9.8') => { fs.writeFileSync(left, says); const x = new HeldBack(file, now, argv, left); return [x.get(), x.news, there(left)] }
+    const kept = { version: '9.9.9', why: 'files' }
+    same('held: what the installer left as it was is told once and not tried again by itself', [after('9.9.9 files'), [new HeldBack(file, '9.9.8', [], left).get(), new HeldBack(file, '9.9.8', [], left).news]], [[kept, kept, false], [kept, undefined]])
+    same('held: a folder in use, too', after('9.9.9 held')[1], { version: '9.9.9', why: 'held' })
+    same('held: not once that version is in, and nothing else is believed', [after('9.9.9 files', [], '9.9.9'), after('9.9.9 rm'), after('..\\x files')], [[undefined, undefined, false], [undefined, undefined, false], [undefined, undefined, false]])
+
+    // ───────────── who is watching a start ─────────────
+    const seen = (o: Partial<Parameters<typeof isWatched>[0]>): boolean => isWatched({ argv: ['Ensemble.exe'], trial: false, note: true, up: 2, ...o })
+    same('start: an error ends it only when an installer opened it and still looks, or when it is a trial', [
+      seen({ argv: ['Ensemble.exe', '--updated', '--first-start'] }), seen({ argv: ['Ensemble.exe', '--first-start'] }), seen({ trial: true, note: false }),
+      seen({}), seen({ argv: ['Ensemble.exe', '--updated'] }), seen({ argv: ['Ensemble.exe', '--first-start'], note: false }), seen({ argv: ['Ensemble.exe', '--first-start'], up: 70 }),
+    ], [true, true, true, false, false, false, false])
+    same('start: closed by hand in the first moments, not with a page that stayed empty or after a good while', [byHand(4), byHand(4, 900), byHand(9, 3500), byHand(25)], [true, true, false, false])
+
     // ───────────── the whole way, with the updater ─────────────
     const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
     const scenario = (ready: () => Promise<Readiness>, start?: Held) => {
@@ -193,6 +208,11 @@ const checks: Checks = async (c) => {
     await s5.arrive()
     same('flow: a newer version than the one held comes as usual', s5.state()?.state, 'ready')
     s5.driver.emit('update-available', s5.info)
+    const s7 = scenario(async () => ({ ok: true, quick: true }), { version: '9.9.9', why: 'files' })
+    s7.fire()
+    await s7.arrive()
+    same('flow: one the installer could not unpack is not fetched again by itself', [s7.driver.downloads, s7.state()], [0, { state: 'failed', reason: 'files', version: '9.9.9' }])
+    check('words: both say what to do, and that the version there is unchanged', (['files', 'held'] as const).every((reason) => { const x = updateView({ state: 'failed', reason, version: '9.9.9' }); return x.card && x.actions[0] === 'check' && /unchanged/.test(x.detail) && /Try again/.test(x.detail) }))
 
     // ───────────── words ─────────────
     const s6 = scenario(async () => ({ ok: true, quick: true }))

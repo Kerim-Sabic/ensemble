@@ -52,7 +52,7 @@ Claude accounts use the [Claude Agent SDK](https://code.claude.com/docs/en/agent
 
 Use 64-bit Windows 10 or 11. [Git for Windows](https://git-scm.com/downloads/win) helps Claude run commands. On Windows the app can download updates in the background. The logo and **Settings → Software updates** show progress. When ready, choose **Restart now** to install and reopen Ensemble, or choose **Later**. Later hides the card for that version and leaves installation for when you quit.
 
-While you keep working, Ensemble unpacks the new version beside the one you use and starts it once out of sight, so the restart takes seconds. This needs about 2 GB of free space until the update is in; with less, the update installs at the restart as before. A version that cannot start on your computer is not installed. If one still fails to open after a restart, the version you had comes back by itself. When you open Ensemble again while an update from your last quit is still being put in, the update waits for the next quit. Your chats and notes are kept elsewhere and are not touched. Read **What’s new** in the logo's menu.
+While you keep working, Ensemble unpacks the new version beside the one you use and starts it once out of sight, so the restart takes seconds. This needs about 2 GB of free space until the update is in; with less, the update installs at the restart as before. A version that cannot start on your computer is not installed. If one still fails to open after a restart, the version you had comes back by itself. If the new version can't be unpacked whole, or another program holds Ensemble's folder, nothing is installed: the version you have stays, and Ensemble tells you why. When you open Ensemble again while an update from your last quit is still being put in, the update waits for the next quit. Your chats and notes are kept elsewhere and are not touched. Read **What’s new** in the logo's menu.
 
 ### On a Mac (new, lightly tested)
 
@@ -493,7 +493,7 @@ Open **Cortex → Graph**. The timeline runs along the bottom.
 
 Drag the marker to a day, or press play to watch the graph grow. The panel lists what was new, changed, linked, moved and deleted that day, and the chat or study it came from. Select a note to see its own story. **Today** brings you back. With the keyboard, the arrow keys move by a day and Shift with an arrow jumps to the next day something happened.
 
-**How sure are these days?** at the bottom of the panel says where the dates come from. Ensemble notices renames, deletions and new links itself only from this version on. Earlier days are drawn from the notes and links that are still here, so a total may say "at least". When a whole folder is missing, Ensemble can't tell whether it was moved, deleted or is on a drive that is away: its notes are listed as not found, never as deleted. Names from shared chats stay hidden.
+**How sure are these days?** at the bottom of the panel says where the dates come from. Ensemble notices renames, deletions and new links itself only from this version on. Earlier days are drawn from the notes and links that are still here, so a total may say "at least". When a whole folder is missing, Ensemble can't tell whether it was moved, deleted or is on a drive that is away: its notes are listed as not found until they are back, never as deleted. Names from shared chats stay hidden.
 
 ### Studying a YouTube channel
 

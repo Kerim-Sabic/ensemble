@@ -113,6 +113,22 @@ try {
   assert.equal(check.status, 0)
   ok('it passes the check every copy makes before an update')
 
+  // An error while the app loads (its data folder is a file). After an update on quit the note is still there and nobody
+  // watches: the app must not vanish without a word. Opened by an installer that watches, it ends, and the old one comes back.
+  fs.writeFileSync(path.join(scratch, 'not a folder'), '')
+  const fails = async (...args) => {
+    fs.writeFileSync(first, now)
+    const run = spawn(exe, args, { env: { ...process.env, ENSEMBLE_DEMO: '1', ENSEMBLE_DATA: path.join(scratch, 'not a folder') }, stdio: 'ignore' })
+    const code = await Promise.race([new Promise((r) => run.once('exit', r)), sleep(20_000, 'stays')])
+    close()
+    fs.rmSync(first, { force: true })
+    await sleep(1000)
+    return code
+  }
+  assert.equal(await fails('--updated', '--first-start'), 1)
+  assert.equal(await fails(), 'stays')
+  ok('an error at the start ends it only when an installer is watching; otherwise Windows shows what is wrong')
+
   spawnSync(path.join(app, 'Uninstall Ensemble.exe'), ['/S', '_?=' + app], { windowsHide: true, windowsVerbatimArguments: true, timeout: 300_000 })
   assert(!fs.existsSync(exe) && !fs.existsSync(app + '.old') && !fs.existsSync(app + '.next'))
   nothingLeft()

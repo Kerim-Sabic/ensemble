@@ -1,6 +1,6 @@
 // The Windows installer from end to end, with a stand-in app: first install, an update, one made ready while the app
 // runs, one that is cut off while the folders change names, a version that cannot start and what the next quit does with
-// it, an app that was opened again meanwhile, a folder that is held open, a damaged package, uninstalling, a folder that
+// it, an app that was opened again meanwhile, a folder that is held open, unpacking that fails, a damaged package, uninstalling, a folder that
 // holds other things.
 //
 // The installers are built by electron-builder from electron-builder.yml and build/*.nsh as the real one is, but under a
@@ -97,6 +97,9 @@ const listed = () => {
 }
 /** What the installer wrote down about its last run. */
 const notes = () => fs.readFileSync(path.join(process.env.LOCALAPPDATA, 'ensemble-setup-check-updater', 'setup-log.txt'), 'utf8').trim()
+/** What it left for the app when it changed nothing. */
+const keptFile = path.join(process.env.LOCALAPPDATA, 'ensemble-setup-check-updater', 'not-installed.txt')
+const keptNote = () => fs.readFileSync(keptFile, 'utf8')
 /** What the installer left with Windows for the next sign-in, should it be cut off. */
 const RUN_ONCE = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce'
 const wayBack = () => {
@@ -192,7 +195,7 @@ const cases = {
     const code = await new Promise((r) => (setup.exitCode !== null ? r(setup.exitCode) : setup.once('exit', r)))
     assert.equal(code, 0)
     whole('9.3.0')
-    assert.deepEqual(started(), ['9.3.0 --updated'], 'opened once, as updated')
+    assert.deepEqual(started(), ['9.3.0 --updated --first-start'], 'opened once, as updated, and told that it is watched')
     assert(!fs.existsSync(path.join(app, 'first-start.txt')) && listed() === '9.3.0')
     ok('Restart after that only swaps: the new version opens once')
   },
@@ -290,7 +293,7 @@ const cases = {
     assert.equal(installed(), keep, 'the version before is back')
     whole(keep)
     assert.equal(listed(), keep)
-    assert.deepEqual(started(), ['9.4.0 --updated', `${keep} --update-undone=9.4.0`])
+    assert.deepEqual(started(), ['9.4.0 --updated --first-start', `${keep} --update-undone=9.4.0`])
     assert.equal(beside(), '')
     ok('a version that ends before it has opened is undone: the one before is back, opened again and told why')
     await reset()
@@ -300,7 +303,7 @@ const cases = {
     assert.deepEqual(started(), [])
     assert.equal(run(broken, ['--updated', '--force-run', '/S']), 5)
     whole(keep)
-    assert.deepEqual(started(), ['9.4.0 --updated', `${keep} --update-undone=9.4.0`])
+    assert.deepEqual(started(), ['9.4.0 --updated --first-start', `${keep} --update-undone=9.4.0`])
     await reset()
     const [next, to] = keep === '9.3.0' ? [two, '9.2.0'] : [three, '9.3.0']
     assert.equal(run(next, ['--updated', '/S']), 0)
@@ -342,15 +345,54 @@ const cases = {
     try {
       const running = open(60_000)
       await sleep(500)
-      const code = run(two, ['/S'], 'installed by hand while the app is open')
+      const code = run(before === '9.2.0' ? three : two, ['/S'], 'installed by hand while the app is open and a file is held')
       assert(running.exitCode !== null || running.signalCode || (await sleep(300), running.exitCode !== null), 'its programs are closed')
-      assert([0, 2].includes(code), 'code ' + code)
-      if (code === 0) whole('9.2.0')
-      else whole(before)
+      assert.equal(code, 8, notes())
+      whole(before)
+      assert.equal(listed(), before)
+      assert.equal(beside(), '.next', 'the new version is whole and waits')
+      assert.equal(keptNote(), `${before === '9.2.0' ? '9.3.0' : '9.2.0'} held`)
     } finally {
       fs.closeSync(file)
     }
-    ok(`a file held open by another program: what is there afterwards is one whole version (${installed()})`)
+    ok('a file held open by another program: the version that was there stays whole, and why is written down for the app')
+    fs.rmSync(keptFile)
+    const [next, to] = before === '9.2.0' ? [three, '9.3.0'] : [two, '9.2.0']
+    assert.equal(run(next, ['--updated', '/S'], 'once nothing holds it'), 0)
+    whole(to)
+    assert(!fs.existsSync(keptFile))
+    ok('once nothing holds it any more, the update goes in')
+  },
+  async 'unpacking fails'() {
+    await reset()
+    const was = installed()
+    const [next, to] = was === '9.3.0' ? [two, '9.2.0'] : [three, '9.3.0']
+    // A file nobody else may touch lies where the new version unpacks one of its own, as if a scanner had it.
+    const block = path.join(app + '.next', 'resources', 'app.asar')
+    fs.mkdirSync(path.dirname(block), { recursive: true })
+    fs.writeFileSync(block, 'x')
+    const lock = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-C', "$f = [IO.File]::Open($env:ENSEMBLE_LOCK, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); Start-Sleep 300"], { env: { ...process.env, ENSEMBLE_LOCK: block }, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] })
+    await new Promise((r) => lock.stdout.once('data', r))
+    const over = new Promise((r) => lock.once('exit', r))
+    try {
+      for (const args of [['--updated', '/S'], ['/S']]) {
+        assert.equal(run(next, args, 'the new version cannot be unpacked whole'), 8, notes())
+        whole(was)
+        assert.equal(listed(), was)
+        assert(fs.existsSync(shortcut) && !fs.existsSync(app + '.old'))
+        assert.equal(keptNote(), `${to} files`)
+        assert.match(notes(), /not installed, the version that is there stays: files\. .*app\.asar/)
+      }
+      assert.deepEqual(started(), [], 'silently: nothing is opened')
+    } finally {
+      lock.kill()
+      await over
+    }
+    ok('a new version that cannot be unpacked whole costs nothing: the one that was there stays, and why is written down')
+    fs.rmSync(keptFile)
+    assert.equal(run(next, ['--updated', '/S'], 'once it can be'), 0)
+    whole(to)
+    ok('once it can be unpacked, it goes in')
   },
   async 'uninstall'() {
     await reset()

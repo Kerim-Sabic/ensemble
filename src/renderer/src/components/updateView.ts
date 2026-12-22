@@ -31,6 +31,8 @@ export const FAILURE: Record<UpdateFailure, { title: string; detail: string }> =
   verification: { title: 'The update didn’t pass its check', detail: 'The download couldn’t be verified. Nothing was installed.' },
   start: { title: 'The new version couldn’t start here', detail: 'It was tried on this computer before installing it. Nothing was changed, and it won’t be installed by itself. The next version will be tried again.' },
   undone: { title: 'The version you had is back', detail: 'The new one couldn’t open on this computer. Your chats and notes were not touched. It won’t be installed again by itself.' },
+  files: { title: 'The update wasn’t installed', detail: 'Not every file could be unpacked: the drive may be full, or a virus scanner took a file. The version you have is unchanged. Free up some space, then choose Try again.' },
+  held: { title: 'The update wasn’t installed', detail: 'Another program was using Ensemble’s folder. The version you have is unchanged. Close other programs, such as a terminal open in that folder, then choose Try again.' },
   install: { title: 'The installer couldn’t start', detail: 'Ensemble is unchanged. Try again, or install from the release page.' },
 }
 

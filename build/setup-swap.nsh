@@ -10,13 +10,17 @@
 #   Ensemble-Setup-x.exe /S --prepare    unpacks and checks only, while Ensemble runs. The update after it only swaps.
 #
 # It ends with 0 done, 2 no room, 3 files missing afterwards, 4 could not be made ready, 5 taken back because it did not
-# open, 6 the folder is a link and nothing can be made ready beside it, 7 Ensemble is open and nobody asked for a restart.
+# open, 6 the folder is a link and nothing can be made ready beside it, 7 Ensemble is open and nobody asked for a restart, 8 not
+# installed, the version that was there is untouched.
 #
 # While the folders change names there is a moment without an "ensemble" folder. Should the power go just then, a line
 # left with Windows puts the old one back at the next sign-in (ensembleWayBack).
 #
-# What cannot be swapped (the folder is a link, or something holds it open) goes the builder's own way, file by file,
-# with the checks of setup-room.nsh. scripts/check-windows-swap.mjs runs all of it with a stand-in app.
+# When the new version cannot be unpacked whole, or something holds the folder, the installed one stays as it is and the
+# app says so when it is next open (ensembleKeep). The builder's own way, file by file, removes the old version first. It is
+# left for where nothing can be lost or no folder can be made beside: no working Ensemble there, a folder that holds other
+# things, a folder that is a link, or a place where nobody may make a folder. It has the checks of setup-room.nsh.
+# scripts/check-windows-swap.mjs runs all of it with a stand-in app.
 
 !include WordFunc.nsh
 !insertmacro VersionCompare
@@ -33,6 +37,8 @@
   Var /GLOBAL ensLog
   Var /GLOBAL ensBegan
   Var /GLOBAL ensUndone
+  Var /GLOBAL ensBeside
+  Var /GLOBAL ensWhy
 !macroend
 
 # One line in "setup-log.txt" next to the kept installer, for the day an update goes wrong. It stays on this computer
@@ -123,11 +129,17 @@
 !macroend
 
 # Unpacks into "ensemble.next" and checks it. $ensReady is "yes" when it is whole.
+# $ensBeside is "yes" when a folder could be made there at all.
 !macro ensembleUnpackNext
   StrCpy $ensReady ""
+  StrCpy $ensBeside ""
+  StrCpy $ensMissing ""
   RMDir /r "$ensNext"
   ClearErrors
   CreateDirectory "$ensNext"
+  ${ifNot} ${Errors}
+    StrCpy $ensBeside "yes"
+  ${endIf}
   !ifdef COMPRESS
     SetCompress off
   !endif
@@ -197,10 +209,11 @@
 !macroend
 
 # Opens the program in $INSTDIR, never with elevated rights. $ensProcess is its handle, or 0 when it cannot be had.
-!macro ensembleOpen ARGS
+# WATCHED is added only where its end can be seen: with elevated rights Windows opens it and gives no handle.
+!macro ensembleOpen ARGS WATCHED
   StrCpy $ensProcess 0
   ${ifNot} ${UAC_IsAdmin}
-    ${StdUtils.ExecShellWaitEx} $0 $ensProcess "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "open" "${ARGS}"
+    ${StdUtils.ExecShellWaitEx} $0 $ensProcess "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "open" "${ARGS}${WATCHED}"
     # The plug-in writes a handle as "hProc:000002A4".
     ${if} $0 == "ok"
       StrCpy $ensProcess $ensProcess "" 6
@@ -280,6 +293,46 @@
     ${endIf}
     ClearErrors
   ${endIf}
+!macroend
+
+# Whether there is an Ensemble in $INSTDIR that would be lost. $0 is "yes" or "".
+!macro ensembleWorks
+  StrCpy $0 ""
+  ${if} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${andIf} ${FileExists} "$INSTDIR\resources\app.asar"
+    StrCpy $0 "yes"
+  ${endIf}
+!macroend
+
+# Ends without having installed anything: the version that is there stays. $ensWhy is "files" when the new one could not be
+# unpacked whole, "held" when another program holds a folder. It is written down for the app, which tells the person and
+# does not try again by itself (HeldBack in src/main/update-ready.ts). Versions up to 8.5 do not read it.
+!macro ensembleKeep
+  !insertmacro ensembleNote "not installed, the version that is there stays: $ensWhy. $ensMissing"
+  !insertmacro ensembleNoWayBack
+  ClearErrors
+  ${GetParent} "$ensLog" $1
+  FileOpen $0 "$1\not-installed.txt" w
+  ${ifNot} ${Errors}
+    FileWrite $0 "${VERSION} $ensWhy"
+    FileClose $0
+  ${endIf}
+  ClearErrors
+  ${ifNot} ${Silent}
+    ${if} $ensWhy == "held"
+      StrCpy $1 "Another program is using Ensemble's folder. Close other programs, such as a terminal that is open there, and try again."
+    ${else}
+      StrCpy $1 "Not every file could be unpacked. The drive may be full, or a virus scanner may have taken a file. Then try again."
+    ${endIf}
+    ${if} ${isUpdated}
+      !insertmacro ensembleTell "Ensemble could not install the update, so nothing was changed.$\r$\n$\r$\n$1$\r$\n$\r$\nEnsemble opens again now."
+      !insertmacro ensembleReopen
+    ${else}
+      !insertmacro ensembleTell "Ensemble ${VERSION} was not installed. The version you have is unchanged.$\r$\n$\r$\n$1"
+    ${endIf}
+  ${endIf}
+  SetErrorLevel 8
+  Quit
 !macroend
 
 # Room for the new version beside the old one. An app that is still closing is waited for before it is opened again.
@@ -403,7 +456,13 @@
   ${endIf}
   !insertmacro ensembleNote "unpacking"
   !insertmacro ensembleUnpackNext
-  StrCmp $ensReady "" ens_stock
+  ${if} $ensReady == ""
+    # Something of the new version is missing. The way that takes the old one away first would meet the same trouble.
+    !insertmacro ensembleWorks
+    StrCmp "$ensBeside$0" "yesyes" 0 ens_stock
+    StrCpy $ensWhy "files"
+    Goto ens_keep
+  ${endIf}
 
   ens_swap:
   !insertmacro ensembleNote "ready, changing places"
@@ -432,7 +491,7 @@
       Rename "$INSTDIR" "$ensOld"
       ${if} ${Errors}
         # Counts 16 down to 0 while the app closes by itself (4 seconds), then its programs are closed, then -40 up to 0.
-        StrCmp $ensTries 0 ens_stock
+        StrCmp $ensTries 0 ens_held
         Sleep 250
         ${if} $ensTries > 0
           IntOp $ensTries $ensTries - 1
@@ -454,8 +513,18 @@
         Sleep 250
         Goto ens_in
       ${endIf}
-      Rename "$ensOld" "$INSTDIR"
-      Goto ens_stock
+      StrCpy $ensTries 0
+      ${Do}
+        ClearErrors
+        Rename "$ensOld" "$INSTDIR"
+        ${ifNot} ${Errors}
+        ${orIf} $ensTries >= 40
+          ${ExitDo}
+        ${endIf}
+        IntOp $ensTries $ensTries + 1
+        Sleep 250
+      ${Loop}
+      Goto ens_held
     ${endIf}
   !insertmacro ensembleNoWayBack
 
@@ -472,9 +541,9 @@
   ${orIf} ${isForceRun}
     !insertmacro ensembleSay "Opening Ensemble"
     ${if} ${isUpdated}
-      !insertmacro ensembleOpen "--updated"
+      !insertmacro ensembleOpen "--updated" " --first-start"
     ${else}
-      !insertmacro ensembleOpen ""
+      !insertmacro ensembleOpen "" "--first-start"
     ${endIf}
     !insertmacro ensembleWatch
   ${endIf}
@@ -484,6 +553,15 @@
   ${endIf}
   !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
   !insertmacro quitSuccess
+
+  # A folder that stays busy, whatever was closed. The new version is whole and waits beside it for the next try.
+  ens_held:
+  !insertmacro ensembleWorks
+  StrCmp $0 "" ens_stock
+  StrCpy $ensMissing ""
+  StrCpy $ensWhy "held"
+  ens_keep:
+  !insertmacro ensembleKeep
 
   ens_stock:
   !insertmacro ensembleLeaveOpen
@@ -573,7 +651,7 @@
   ${if} $ensWas != ""
     WriteRegStr SHELL_CONTEXT "${UNINSTALL_REGISTRY_KEY}" "DisplayVersion" "$ensWas"
   ${endIf}
-  !insertmacro ensembleOpen "--update-undone=${VERSION}"
+  !insertmacro ensembleOpen "--update-undone=${VERSION}" ""
   !insertmacro ensembleNote "opened the one before"
   ${ifNot} ${Silent}
     HideWindow

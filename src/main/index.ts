@@ -439,6 +439,7 @@ function createWindow(): void {
   // longer, and then goes.
   if (PACKED && !settled) {
     settled = true
+    initialWindow.webContents.once('did-finish-load', () => { opening.loaded = Date.now() })
     void pageShows(initialWindow, 120_000).then(async ({ shows }) => {
       if (!shows) return
       opening.there = true
@@ -988,10 +989,12 @@ function startUpdates(): void {
     return
   }
   note('update', policy.log)
-  const held = INSTALLED ? new HeldBack(path.join(dataDir, 'update-held.json'), app.getVersion(), process.argv) : undefined
-  if (held?.get()?.why === 'undone' && process.argv.some((a) => a.startsWith('--update-undone='))) {
-    note('update', `${held.get()!.version} did not open and was taken back`)
-    updateStatus = { state: 'failed', reason: 'undone', version: held.get()!.version }
+  const held = INSTALLED ? new HeldBack(path.join(dataDir, 'update-held.json'), app.getVersion(), process.argv,
+    // Beside the updater's own files, where the installer keeps its log.
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'ensemble-updater', 'not-installed.txt') : undefined) : undefined
+  if (held?.news) {
+    note('update', `${held.news.version} ${held.news.why === 'undone' ? 'did not open and was taken back' : `was not installed: ${held.news.why}`}`)
+    updateStatus = { state: 'failed', reason: held.news.why, version: held.news.version }
     send({ type: 'update', ...updateStatus })
   }
   // What an earlier update left beside the app, before the next one is put there.

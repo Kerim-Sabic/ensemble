@@ -1178,13 +1178,13 @@ export type UpdateStatus =
   | { state: 'current' }
   | { state: 'unavailable'; macInstaller?: 'arm64' | 'x64' }
   | { state: 'retry'; reason: UpdateFailure; minutes: number; background?: boolean }
-  | { state: 'failed'; reason: UpdateFailure; background?: boolean; /** reason 'start' and 'undone': the version that is not installed. */ version?: string; /** reason 'space' before a restart: the drive, its free bytes and the bytes the update needs. */ drive?: string; free?: number; needed?: number }
+  | { state: 'failed'; reason: UpdateFailure; background?: boolean; /** reason 'start', 'undone', 'files' and 'held': the version that is not installed. */ version?: string; /** reason 'space' before a restart: the drive, its free bytes and the bytes the update needs. */ drive?: string; free?: number; needed?: number }
   | { state: 'downloading'; version: string; percent?: number; /** Bytes so far and in all, and the seconds left at the speed of now. */ done?: number; total?: number; left?: number }
   /** `preparing` (Windows): unpacked and tried beside the running version. `quick`: that is done, the restart takes seconds. */
   | { state: 'verifying' | 'preparing' | 'ready' | 'installing'; version: string; quick?: boolean }
 
 /** `start`: the new version did not start when it was tried. `undone`: it was installed, did not open, and the one before came back. */
-export type UpdateFailure = 'space' | 'check' | 'download' | 'verification' | 'install' | 'start' | 'undone'
+export type UpdateFailure = 'space' | 'check' | 'download' | 'verification' | 'install' | 'start' | 'undone' | 'files' | 'held'
 
 export interface Bootstrap {
   update?: UpdateStatus

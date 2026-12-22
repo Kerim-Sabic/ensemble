@@ -13,6 +13,13 @@ export function startCheckTarget(argv: string[]): string | null {
   return a ? path.resolve(a.slice('--start-check='.length)) : null
 }
 
+/** Whether somebody waits for this start to succeed or to end: a trial, or an installer that opened it and still looks. */
+export const isWatched = (o: { argv: string[]; trial: boolean; note: boolean; up: number }): boolean =>
+  o.trial || (o.note && o.argv.includes('--first-start') && o.up < 55)
+
+/** Closed before the page was there, `up` seconds after the start and `loaded` ms after the page had come: did somebody simply close it? */
+export const byHand = (up: number, loaded?: number): boolean => up <= 20 && !(loaded && loaded > 3000)
+
 /** Waits until the page shows the app itself and not only an empty window. Answers what went wrong, '' when it is there. */
 export async function pageShows(win: BrowserWindow, limit: number): Promise<{ shows: boolean; wrong: string }> {
   const until = Date.now() + limit

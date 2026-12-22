@@ -13,8 +13,12 @@ import path from 'node:path'
 
 type Fs = Pick<typeof nodeFs, 'promises'>
 export type Readiness = { ok: true; quick: boolean; why?: string } | { ok: false; why: string }
-/** Why a version is not installed again by itself: it did not start when it was tried, or the installer took it back. */
-export interface Held { version: string; why: 'start' | 'undone' }
+/**
+ * Why a version is not installed again by itself: it did not start when it was tried, the installer took it back, or the
+ * installer left everything as it was because files were missing or another program held a folder.
+ */
+export interface Held { version: string; why: 'start' | 'undone' | 'files' | 'held' }
+const VERSION = /^\d+\.\d+\.\d+[\w.-]*$/
 
 /** How a program ended: its exit code, or that it could not be started, took too long, or never got as far as its window. */
 export type Ended = number | 'missing' | 'slow' | 'stuck'
@@ -168,15 +172,23 @@ export async function tidy(dir: string, version: string, which: 'next' | 'old', 
 /** The version that is not installed again by itself, kept across restarts until a newer one is in. */
 export class HeldBack {
   private now?: Held
-  constructor(private file: string, version: string, argv: string[] = []) {
+  /** What happened just before this start, for the person to be told. */
+  news?: Held
+  /** `left`: what the installer wrote down when it left everything as it was (build/setup-swap.nsh). Read once. */
+  constructor(private file: string, version: string, argv: string[] = [], left?: string) {
     const undone = argv.find((a) => a.startsWith('--update-undone='))?.slice('--update-undone='.length)
     try {
       const h = JSON.parse(nodeFs.readFileSync(file, 'utf8')) as Held
-      if (typeof h.version === 'string' && (h.why === 'start' || h.why === 'undone')) this.now = h
+      if (typeof h.version === 'string' && ['start', 'undone', 'files', 'held'].includes(h.why)) this.now = h
     } catch { /* none */ }
-    if (undone && /^\d+\.\d+\.\d+[\w.-]*$/.test(undone)) this.set({ version: undone, why: 'undone' })
+    if (undone && VERSION.test(undone)) this.set((this.news = { version: undone, why: 'undone' }))
+    if (left) try {
+      const [which, why] = nodeFs.readFileSync(left, 'utf8').trim().split(' ')
+      if (VERSION.test(which) && (why === 'files' || why === 'held')) this.set((this.news = { version: which, why }))
+      nodeFs.rmSync(left, { force: true })
+    } catch { /* The usual: it installed. */ }
     // It, or a newer one, is what runs now.
-    if (this.now && !newer(this.now.version, version)) this.set(undefined)
+    if (this.now && !newer(this.now.version, version)) this.set((this.news = undefined))
   }
   get(): Held | undefined {
     return this.now

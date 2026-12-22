@@ -19,7 +19,7 @@ export default async function updateUiChecks(c: Ctx): Promise<void> {
   same('update: ready offers restart now, later, and what is new', [ready.title, ready.actions, ready.mark], ['Ensemble 6.1.0 is ready', ['restart', 'later', 'releases'], 'ready'])
   const later = v({ state: 'ready', version: '6.1.0' }, { later: '6.1.0' })
   check('update: later puts the card away for that version only; the dot stays', !later.card && later.mark === 'ready' && later.detail === 'It installs when you quit.' && v({ state: 'ready', version: '6.2.0' }, { later: '6.1.0' }).card)
-  same('update: each failure says what happened and what to do', Object.keys(FAILURE).map((r) => v({ state: 'failed', reason: r as 'check' }).title), ['Couldn’t check for updates', 'Not enough disk space', 'The download stopped', 'The update didn’t pass its check', 'The new version couldn’t start here', 'The version you had is back', 'The installer couldn’t start'])
+  same('update: each failure says what happened and what to do', Object.keys(FAILURE).map((r) => v({ state: 'failed', reason: r as 'check' }).title), ['Couldn’t check for updates', 'Not enough disk space', 'The download stopped', 'The update didn’t pass its check', 'The new version couldn’t start here', 'The version you had is back', 'The update wasn’t installed', 'The update wasn’t installed', 'The installer couldn’t start'])
   same('update: a retry says when it tries again', v({ state: 'retry', reason: 'download', minutes: 1 }).detail, 'Nothing was installed. Try again, or get the installer from the release page. Trying again in 1 minute.')
   const failure = v({ state: 'failed', reason: 'check' })
   const retry = v({ state: 'retry', reason: 'check', minutes: 5 })
