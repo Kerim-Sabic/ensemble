@@ -137,9 +137,10 @@ export function sections(team: Account[], leadId: string | undefined, statusFor:
 }
 
 export interface Tally {
-  /** Tasks handed out, the called-off ones left out, and how many are done. */
+  /** Every task handed out, how many are done, and how many were stopped before they were. */
   tasks: number
   done: number
+  stopped: number
   working: number
   queued: number
   problem: number
@@ -148,6 +149,6 @@ export interface Tally {
 /** The numbers in the header: tasks from the chat's own record, people from what each is doing now. */
 export function tally(tasks: Task[], statuses: Status[]): Tally {
   const n = (s: Status): number => statuses.filter((x) => x === s).length
-  const kept = tasks.filter((t) => t.status !== 'cancelled')
-  return { tasks: kept.length, done: kept.filter((t) => t.status === 'done').length, working: n('working'), queued: n('queued'), problem: n('problem') }
+  const of = (s: Task['status']): number => tasks.filter((t) => t.status === s).length
+  return { tasks: tasks.length, done: of('done'), stopped: of('cancelled'), working: n('working'), queued: n('queued'), problem: n('problem') }
 }

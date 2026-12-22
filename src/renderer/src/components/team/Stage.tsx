@@ -491,7 +491,9 @@ export function Stage({ chatId, team, leadId, tasks, facts, packets, replaying, 
                   <div key={f.key} className="ts-node flex items-center gap-2 px-1 text-[12px] text-ink-3" style={at(f)} title={who.map((a) => a.name).join(', ')}>
                     <OrbStack accounts={who} size={14} max={4} />
                     <Check aria-hidden className="ts-tick size-3 shrink-0 text-ok" strokeWidth={2.6} />
-                    <span className="truncate">{who.length > 2 ? `${who.length} helpers finished` : `${who.map((a) => a.name).join(' and ')} finished`}</span>
+                    {who.length > 2
+                      ? <span className="truncate">{who.length} helpers finished</span>
+                      : <span className="truncate">{who.map((a, i) => <span key={a.id}>{i > 0 && ' and '}<button onClick={() => onOpen(a.id)} aria-label={`Open ${a.name}, finished`} className="rounded-[4px] underline-offset-2 hover:text-ink hover:underline">{a.name}</button></span>)} finished</span>}
                   </div>
                 )
               })}

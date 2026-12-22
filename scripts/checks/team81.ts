@@ -83,7 +83,7 @@ export default async function team81Checks(c: Ctx): Promise<void> {
   same('team stage: a line never doubles back on itself', tidy([{ x: 0, y: 0 }, { x: 9, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 5 }]), [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 5 }])
 
   const T = (status: Task['status']): Task => ({ id: status + Math.random(), chatId: 'c', title: '', brief: '', from: 'main', to: 'a', status, createdAt: 0 })
-  same('team stage: progress counts tasks done out of tasks handed out, called-off ones left out', tally([T('done'), T('done'), T('running'), T('failed'), T('cancelled')], ['working', 'problem', 'free']), { tasks: 4, done: 2, working: 1, queued: 0, problem: 1 })
+  same('team stage: stopped work is counted and named, never shown as finished', tally([T('done'), T('done'), T('running'), T('failed'), T('cancelled')], ['working', 'problem', 'free']), { tasks: 5, done: 2, stopped: 1, working: 1, queued: 0, problem: 1 })
   // One finishes every `gap` ms: when does the first of them go down to the finished row?
   const goneAfter = (gap: number): number => {
     for (let t = 0; t < 60_000; t += gap) if (settleIn(t) <= gap) return t + settleIn(t)

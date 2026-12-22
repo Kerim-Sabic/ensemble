@@ -129,7 +129,7 @@ If the app closed during a merge, reopen its review. **Record existing merge** c
   <img src="screenshots/team-stage.png" alt="The Team tab with the demo team: the lead at the top, teammates and their helpers below with what each is doing, one waiting for an OK, and three finished agents in a row" width="100%" />
 </picture>
 
-**Team** shows the lead at the top and everyone working below, with what each is doing and for how long. When someone needs your OK, **Review** takes you to the question. Finished agents move to a row at the bottom, and larger teams group by the kind of work. **List** shows the same team in rows. Open **Between them** for the messages, or **Replay** to watch the handoffs again.
+**Team** shows the lead at the top and everyone working below, with what each is doing and for how long. When someone needs your OK, **Review** takes you to the question. Finished agents move to a row at the bottom, or stay as one line under a teammate who is still working, and larger teams group by the kind of work. **List** shows the same team in rows. Open **Between them** for the messages, or **Replay** to watch the handoffs again.
 
 ### The brain view
 

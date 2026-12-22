@@ -77,7 +77,7 @@ const setup = `
     const now = Date.now(); const t0 = now - 260000
     if (!window.chat || o.fresh) { window.chat = (await ensemble.createChat({ cwd: null })).id; await st().openChat(chat); await sl(300) }
     const agents = list.filter(a => a.name).map((a, i) => ({ id: a.id, name: a.name, provider: 'claude', accent: a.accent, enabled: true, role: a.role, model: null, effort: null, createdAt: now, configDir: null, spawned: { chatId: chat, base: st().accounts[i % 4].id, by: a.by, depth: a.by === main.id ? 1 : 2, at: now, ...(a.gone ? { gone: true } : {}) } }))
-    const tasks = list.map((a, i) => ({ id: 'ft-' + a.id, chatId: chat, title: a.role, brief: a.role, from: a.by, to: a.id, status: a.state === 'done' ? 'done' : a.state === 'fail' ? 'failed' : a.state === 'queue' ? 'queued' : 'running', createdAt: t0 + 5000 + i * 300, startedAt: a.state === 'queue' ? undefined : t0 + 6000 + i * 900, finishedAt: a.state === 'done' ? t0 + 70000 + (i * 7919) % 60000 : undefined, ...(a.state === 'queue' ? { after: ['ft-' + claude.id], waitingOn: ['ft-' + claude.id], waitingFor: claude.name } : {}) }))
+    const tasks = list.map((a, i) => ({ id: 'ft-' + a.id, chatId: chat, title: a.role, brief: a.role, from: a.by, to: a.id, status: a.state === 'done' ? 'done' : a.state === 'stop' ? 'cancelled' : a.state === 'fail' ? 'failed' : a.state === 'queue' ? 'queued' : 'running', createdAt: t0 + 5000 + i * 300, startedAt: a.state === 'queue' ? undefined : t0 + 6000 + i * 900, finishedAt: a.state === 'done' ? t0 + 70000 + (i * 7919) % 60000 : undefined, ...(a.state === 'queue' ? { after: ['ft-' + claude.id], waitingOn: ['ft-' + claude.id], waitingFor: claude.name } : {}) }))
     const states = Object.fromEntries([{ id: main.id, state: o.lead || 'run', act: o.leadAct || 'Checking what came back' }, ...list].map((a, i) => [chat + ':' + a.id, { chatId: chat, accountId: a.id, phase: a.state === 'run' ? 'tool' : a.state === 'need' ? 'waiting' : a.state === 'fail' ? 'error' : 'idle', activity: a.state === 'need' ? 'Wants to run npm install stripe' : a.state === 'run' ? a.act || ACTS[i % ACTS.length] : undefined, queued: 0, taskId: a.state === 'run' || a.state === 'need' ? 'ft-' + a.id : null, turnStartedAt: a.state === 'run' || a.state === 'need' ? now - 20000 - (i * 13331) % 170000 : undefined, ...(a.state === 'fail' ? { error: 'The tests did not finish in ten minutes.' } : {}) }]))
     const its = {}
     for (const id of [main.id, ...list.map(a => a.id)]) {
@@ -192,6 +192,8 @@ if (mode === 'before') {
   shot(`button(/^Who worked/).click(); await sl(300)`, 's6-when-dark')
   shot(`await sl(300)`, 's7-wide-dark', { size: [1920, 1080] })
   shot(`await show(CREW[40])`, 's8-forty-wide-light', { theme: 'light' })
+  shot(`await show(withState(CREW[12].slice(0, 5).map(a => ({ ...a, state: 'stop' })), { [CREW[12][0].id]: { state: 'done' } }), { lead: 'idle' }); await sl(4200)`, 's9-stopped-light', { size: wide })
+  shot(`await sl(100)`, 's10-stopped-dark', { theme: 'dark' })
 } else if (mode === 'film') {
   // A picture takes a quarter of a second here, so the page runs five times slower while it is filmed (its clock,
   // timers and animations alike) and ffmpeg plays the pictures five times faster, by the times they print.

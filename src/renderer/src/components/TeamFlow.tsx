@@ -338,6 +338,7 @@ function Header({ count, view, setView, beats, feedOpen, beside, onFeed }: { cou
             <span className="tabular flex items-center gap-1.5 text-[14px] font-semibold tracking-[-0.01em]">
               {all && <Check aria-hidden className="size-3.5 text-ok" strokeWidth={2.8} />}
               {count.done} of {count.tasks} {count.tasks === 1 ? 'task' : 'tasks'} done
+              {count.stopped > 0 && <span className="font-normal text-ink-3">· {count.stopped} stopped</span>}
             </span>
             <span role="progressbar" aria-label="Tasks done" aria-valuemin={0} aria-valuemax={count.tasks} aria-valuenow={count.done} className="block h-1.5 w-[clamp(72px,14cqw,208px)] overflow-hidden rounded-full bg-active">
               <span className="block h-full origin-left rounded-full bg-ok transition-transform duration-500 ease-out motion-reduce:transition-none" style={{ transform: `scaleX(${count.done / count.tasks})` }} />
@@ -406,6 +407,7 @@ export function TeamFlow() {
   const { team, leadId, tasks, byAccount, beats, live } = useFlow(chatId)
   const facts = useFacts(chatId, team, leadId)
   const dark = useDark()
+  const loaded = useStore((s) => !!s.loaded[chatId])
   const [packets, setPackets] = useState<Packet[]>([])
   const [lit, setLit] = useState<string | null>(null)
   const [replaying, setReplaying] = useState(false)
@@ -436,6 +438,9 @@ export function TeamFlow() {
 
   // Before the next effect, which takes what is already there as seen: after it, the first arrival would be lost.
   useEffect(() => {
+    // A replay belongs to the chat it was started in.
+    for (const t of timers.current) clearTimeout(t)
+    timers.current = []
     seen.current = null
     setPackets([])
     setLit(null)
@@ -444,6 +449,8 @@ export function TeamFlow() {
 
   // Anything that arrives while you are watching travels its line. What was already there does not.
   useEffect(() => {
+    // A chat still being read from disk has no past yet: what it brings is not news.
+    if (!loaded) return
     if (!seen.current) {
       seen.current = new Set(beats.map((b) => b.id))
       return
@@ -454,7 +461,7 @@ export function TeamFlow() {
       // Starting an agent and handing it its first task happen in one breath: one light, not two.
       if (!replaying && !(b.kind === 'joined' && beats.some((x) => x.kind === 'task' && x.to === b.to))) launch(b)
     }
-  }, [beats, launch, replaying])
+  }, [beats, launch, replaying, loaded])
 
   useEffect(
     () => () => {

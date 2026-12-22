@@ -338,13 +338,12 @@ function WorktreeRows() {
           </Button>
         </SRow>
       )}
-      {on && summary && (summary.waiting > 0 || summary.stale > 0 || (summary.freeGb !== null && summary.freeGb < 10)) && (
+      {on && summary && (summary.waiting > 0 || (summary.freeGb !== null && summary.freeGb < 10)) && (
         <SRow
           label="Task worktrees"
-          keywords="git stale disk space review"
+          keywords="git disk space review"
           hint={[
             summary.waiting ? `${summary.waiting} waiting for your review.` : '',
-            summary.stale ? `${summary.stale} stale: their task stopped or failed, or the folder is gone.` : '',
             summary.freeGb !== null && summary.freeGb < 10 ? `Only ${summary.freeGb} GB free on that drive.` : '',
           ]
             .filter(Boolean)
