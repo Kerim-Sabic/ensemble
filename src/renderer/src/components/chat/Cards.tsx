@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, C
 import { compactNumber } from '@/lib/derive'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn } from '@shared/tools'
+import { closedNoticeText } from '@shared/asks'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
 import { agentKey, useStore } from '@/store'
@@ -1107,8 +1108,8 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
         <div className="flex items-start gap-2.5">
           <RotateCcw className={cn('mt-px size-4 shrink-0', open ? 'text-warn' : 'text-ink-3')} strokeWidth={2} />
           <div className="min-w-0 flex-1">
-            <div className={cn('font-semibold', !open && 'text-ink-2')}>{open ? 'Pick up where the team left off' : 'Picked up after the app closed'}</div>
-            <div className="selectable mt-0.5 leading-snug text-ink-2">{item.text}</div>
+            <div className={cn('font-semibold', !open && 'text-ink-2')}>{open ? 'Pick up where the team left off' : item.action.left ? 'Left as it was' : 'Picked up after the app closed'}</div>
+            <div className="selectable mt-0.5 leading-snug text-ink-2">{open ? item.text : closedNoticeText(item.text)}</div>
             {open && item.action.asks && <CutAskList asks={item.action.asks} chatId={chatId} here={accountId} />}
           </div>
         </div>

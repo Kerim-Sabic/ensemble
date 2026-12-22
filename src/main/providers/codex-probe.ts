@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { AccountUsage, ModelOption, UsageWindow } from '@shared/types'
 import { resetsFromCodex } from '@shared/resets'
-import { codexPays, type Pays } from '@shared/billing'
+import { codexCredits, codexPays, type Pays } from '@shared/billing'
 import { codexEnv } from './codex'
 
 export interface CodexProbe {
@@ -37,6 +37,7 @@ interface RateLimits {
   secondary?: RateWindow | null
   rateLimitReachedType?: string | null
   planType?: string | null
+  credits?: { hasCredits?: boolean; unlimited?: boolean; balance?: string | null } | null
 }
 
 interface ModelRow {
@@ -180,7 +181,8 @@ export function probeCodex(executable: string, configDir: string | null, what: '
               const wins = [rl.primary, rl.secondary].filter((w): w is RateWindow => !!w)
               const short = wins.find((w) => (w.windowDurationMins ?? 0) <= 24 * 60)
               const long = wins.find((w) => (w.windowDurationMins ?? 0) > 24 * 60)
-              const usage = { session: win(short, reached), weekly: win(long, reached), ...(resets ? { resets } : {}) }
+              const credits = codexCredits(rl.credits)
+              const usage = { session: win(short, reached), weekly: win(long, reached), ...(resets ? { resets } : {}), ...(credits === undefined ? {} : { credits }) }
               if (usage.session || usage.weekly || usage.resets) out.usage = usage
               if (rl.planType && !out.plan) out.plan = PLAN[rl.planType]
             },

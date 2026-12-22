@@ -193,10 +193,13 @@ export default async function intel(c: Ctx): Promise<void> {
       const session = (h.session as (chat: Chat, a: unknown) => AgentSession).call(hub, chat, mate)
       // The limit check sees a task that went past its steps.
       const task = hub.tasksOf(chat.id).find((t) => t.id === id)!
-      const saved = task.steps
+      const saved = task.steps, told = task.nearLimit
       task.steps = 10_000
+      // One that was told of its limit is stopped past it. One never told is told first (checks/keep82).
+      task.nearLimit = { to: session.account.id, at: Date.now(), what: 'tool steps', steps: 0 }
       check('limits: the hub sees a running task past its step limit', /tool steps/.test(hub.overLimit(session, { kind: 'task', taskId: id, origin: { kind: 'peer', name: lead.name }, itemIds: [], text: '' } as never) || ''))
       task.steps = saved
+      task.nearLimit = told
       await session.halt('the same Bash call failed 3 times with the same input')
       await c.until('the stopped task to settle', () => hub.tasksOf(chat.id).some((t) => t.id === id && t.status !== 'running' && t.status !== 'queued'), 30_000)
       const after = hub.tasksOf(chat.id).find((t) => t.id === id)

@@ -2,7 +2,7 @@
 // and the report whoever handed it out gets when the app stops it anyway. The report is put together
 // from what the app itself saw (the transcript's rows), never by asking a model, and never calls
 // unfinished work done.
-import { commandOf, evidenceOf, inputLine, pathsOf, redact, runOf, runPassed, runSummary, type CheckRun, type TraceRecord } from './trace'
+import { commandOf, evidenceOf, FILE_TOOLS, inputLine, pathsOf, redact, runOf, runPassed, runSummary, type CheckRun, type TraceRecord } from './trace'
 import type { Item } from './types'
 
 /** Tool steps a task may still take when it was already past its limit before it could be told. */
@@ -26,7 +26,8 @@ function recordsOf(agent: string, items: Item[]): TraceRecord[] {
     const command = commandOf(i.name, i.input)
     const paths = pathsOf(i.name, i.input)
     const what = command ? runOf(command) : null
-    const summary = i.output ? runSummary(i.output) : undefined
+    // Hidden before the line is cut: a key cut through loses the start it is known by.
+    const summary = i.output ? runSummary(redact(i.output)) : undefined
     return [{
       t: 'tool', ts: i.ts + (i.durationMs || 0), agent, id: i.id, name: i.name, input: inputLine(i.name, i.input), ok, ms: i.durationMs,
       ...(command ? { command } : {}),
@@ -44,6 +45,7 @@ const STATE: Record<CheckRun['state'], string> = {
   stale: 'passed, but code changed after it',
 }
 const FILES_SHOWN = 20
+const COMMANDS_SHOWN = 6
 const SAID_MAX = 6000
 
 /** Forward slashes, and inside the project without its folder. */
@@ -51,6 +53,36 @@ function short(p: string, cwd: string): string {
   const flat = (s: string): string => s.replace(/\\/g, '/').replace(/\/+$/, '')
   const f = flat(p), root = flat(cwd)
   return root && f.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? f.slice(root.length + 1) : f
+}
+
+/**
+ * What it did besides running checks, newest last: the last few, and everything the person had to approve.
+ * Whoever takes the work over must not do a deploy, or anything like it, a second time without knowing.
+ */
+function done(items: Item[]): { lines: string[]; left: number } {
+  const approved = items.filter((i): i is Extract<Item, { kind: 'permission' }> => i.kind === 'permission' && (i.status === 'allowed' || i.status === 'always'))
+  const key = (name: string, input: unknown): string => commandOf(name, input) ?? `${name} ${inputLine(name, input)}`
+  const asked = new Set(approved.map((a) => key(a.toolName, a.input)))
+  const seen = new Set<string>()
+  const steps = items.flatMap((i) => {
+    if (i.kind !== 'tool') return []
+    const command = commandOf(i.name, i.input)
+    const k = key(i.name, i.input)
+    seen.add(k)
+    const needed = asked.has(k)
+    // Checks have their own list; other tools are told only when the person had to say yes to them.
+    if (command ? !!runOf(command) : !needed || FILE_TOOLS.has(i.name)) return []
+    // A step cut off by the stop is closed with no time and no output: what it did is not known.
+    const cut = i.status === 'running' || (i.status === 'error' && i.durationMs === undefined && !i.output)
+    return [{ text: command ?? k, needed, result: cut ? 'had not finished when the task was stopped, so what it did is not known' : i.status === 'done' ? 'succeeded' : 'failed' }]
+  })
+  for (const a of approved) {
+    const k = key(a.toolName, a.input)
+    if (!seen.has(k) && !FILE_TOOLS.has(a.toolName)) { seen.add(k); steps.push({ text: commandOf(a.toolName, a.input) ?? k, needed: true, result: 'the app saw no result for it' }) }
+  }
+  const shown = steps.filter((x, n) => x.needed || n >= steps.length - COMMANDS_SHOWN)
+  const line = (t: string): string => { const one = t.replace(/\s+/g, ' '); return one.length > 160 ? `${one.slice(0, 159)}…` : one }
+  return { lines: shown.map((x) => `- \`${line(x.text)}\`: ${x.result}${x.needed ? ' (the person approved it)' : ''}`), left: steps.length - shown.length }
 }
 
 export interface StoppedFacts {
@@ -92,12 +124,13 @@ export function stoppedReport(f: StoppedFacts): string {
   const runs = e.runs || []
   if (runs.length) parts.push(`**Checks it ran**\n${runs.map((r) => `- ${r.what}, \`${r.command.length > 160 ? `${r.command.slice(0, 159)}…` : r.command}\`: ${STATE[r.state]}${r.summary && r.state !== 'not-run' ? ` (${r.summary})` : ''}`).join('\n')}`)
   else if (e.changed.length) parts.push('**Checks it ran**\nNone were seen, so the changes are untested.')
-  if (!said && !e.changed.length && !runs.length) {
-    parts.push(`**What it left**\nNothing was said, no file was changed with its editing tools and no check was run${e.ran.length ? `. It ran ${e.ran.length} ${e.ran.length === 1 ? 'command' : 'commands'}, the last one \`${e.ran.at(-1)!.command.slice(0, 160)}\`` : ''}.`)
-  } else if (e.ran.length > runs.length) parts.push('Commands it ran can change files too. Those are not listed here.')
+  const did = done(f.items)
+  if (!said && !e.changed.length && !runs.length) parts.push('**What it left**\nNothing was said, no file was changed with its editing tools and no check was run.')
+  if (did.lines.length) parts.push(`**Commands and approved actions**\n${did.left ? `${did.left} earlier ${did.left === 1 ? 'one is' : 'ones are'} not listed.\n` : ''}${did.lines.join('\n')}\n\nSee whether one of these already took effect before doing it again.`)
   if (f.out?.length) parts.push(`**What it had handed out**\n${f.out.map((t) => `- ${t.id} to ${t.to}, "${t.title}": ${t.status}`).join('\n')}`)
   parts.push(`**To continue**\n${f.limit
     ? `Hand ${f.name} the rest as a new task and tell it to carry on from ${f.taskId}: its conversation and its files are as it left them. A narrower brief helps. If the work needs more room, the person can raise the limit in Settings, Models and allowance, Task limits.`
     : `It looked like the work was going round in circles, so the same brief would likely end the same way. Hand it out again with a narrower brief or a different approach. ${f.name}'s conversation and files are as it left them.`}`)
-  return parts.join('\n\n')
+  // Commands and output carry keys as easily as words do.
+  return redact(parts.join('\n\n'))
 }

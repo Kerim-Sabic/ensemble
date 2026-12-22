@@ -833,6 +833,11 @@ export class AgentSession implements RuntimeHost {
     return this.account.provider !== 'gemini' && !!this.runtime?.steer && !this.runtime.confirmsSteers
   }
 
+  /** A step is under way: words put in now would cut it short. */
+  get stepRunning(): boolean {
+    return this.liveTools.size > 0
+  }
+
   /**
    * Words from the app itself for the turn under way, put in between two steps. Nothing of theirs is shown as
    * the person's. False while a step is still running (a ChatGPT run would cut it short), or where it cannot be done.
@@ -1606,8 +1611,10 @@ export class AgentSession implements RuntimeHost {
   /** Puts a request in front of the person: on disk first, then on screen, so no closing can lose one they saw. */
   private showAsk(item: AskItem, activity: string, attention: string): void {
     this.host.beforeAsk?.(this)
-    this.askLog.put(item)
+    const kept = this.askLog.put(item)
     this.add(item)
+    // It is shown and can be answered all the same; only its copy for after a crash is missing.
+    if (!kept) this.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'warn', text: 'The disk would not save this request, so it may not survive a crash. Answer it while Ensemble is open, and check the free space.' })
     this.openAsks.set(item.requestId, { itemId: item.id, activity })
     this.setState({})
     this.host.onAttention(this, attention)

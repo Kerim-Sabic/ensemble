@@ -129,6 +129,8 @@ export interface AccountUsage {
   weekly?: UsageWindow
   scoped?: { label: string; utilization: number; resetsAt: number | null }[]
   resets?: AccountResets
+  /** ChatGPT: whether the account holds credits that pay once the allowance is used. Absent: not read. */
+  credits?: boolean
   updatedAt: number
   /** Where the account stands, worked out by the app from the windows above (see shared/failover.ts). */
   supply?: Supply
@@ -673,7 +675,7 @@ export type Item =
       level: 'info' | 'warn' | 'error'
       text: string
       /** A one-click way out of the problem the notice describes. */
-      action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[] }
+      action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[]; left?: boolean }
       /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
       handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
       /**

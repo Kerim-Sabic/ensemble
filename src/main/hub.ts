@@ -371,9 +371,11 @@ export function boundedReport(text: string, limit: number): string {
   return text.slice(0, limit - gap.length - tail) + gap + text.slice(-tail)
 }
 
-// Only an explicit first-line outcome controls scheduling. Older agents send free text.
+// Only an explicit first-line outcome controls scheduling. Older agents send free text. Bold, a heading or
+// words after it ("Outcome: partial. 4 pages left") do not make unfinished work done.
 export function incompleteReport(text: string): boolean {
-  return !text.trim() || /^Outcome:[ \t]*(partial|blocked)[ \t]*(?:\r?\n|$)/i.test(text.trim())
+  const first = (text.trim().split(/\r?\n/, 1)[0] || '').replace(/[*_`]/g, '').replace(/^[\s>#-]+/, '')
+  return !text.trim() || /^outcome\s*[:\u2013\u2014-]\s*(?:partial(?:ly)?|blocked|incomplete|unfinished|not (?:done|finished|complete))\b/i.test(first)
 }
 
 export class Hub implements SessionHost {
@@ -2191,9 +2193,18 @@ export class Hub implements SessionHost {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
     const used = this.usedOf(task, session)
+    const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
     // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
-    if (task.nearLimit?.past && task.nearLimit.to === session.account.id && used.steps - task.nearLimit.steps < WRAP_UP_STEPS) return null
-    return overLimits(used, this.taskLimits())
+    if (told?.past && used.steps - told.steps < WRAP_UP_STEPS) return null
+    const over = overLimits(used, this.taskLimits())
+    if (!over || told) return over
+    // Never told: a task that waited for the person can be past its limit the moment work goes on. It is told now, and has the same steps to report.
+    if (session.nudge(pastLimitNote(over))) {
+      this.toldNear(session, task, over, true)
+      return null
+    }
+    // A step still running would be cut short by the words: they go in after that one.
+    return session.takesNotes && session.stepRunning ? null : over
   }
 
   private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
@@ -2278,7 +2289,7 @@ export class Hub implements SessionHost {
     const own = this.metered(session, ev)
     if (!own) return own
     // How it was paid is written down now: the sign-in and its allowance may be different tomorrow.
-    const paid = paidBy(own, this.accounts.statuses.get(this.accounts.baseId(session.account.id))?.pays, this.accounts.usage.get(this.accounts.baseId(session.account.id)), session.state.model)
+    const paid = paidBy(own, this.accounts.statuses.get(this.accounts.baseId(session.account.id))?.pays, this.accounts.usage.get(this.accounts.baseId(session.account.id)), session.state.model, Date.now(), session.account.provider)
     return paid ? { ...own, paid } : own
   }
 
@@ -4538,7 +4549,7 @@ ${task.brief}`.slice(0, 3000)
     }
     this.taskWrites.flush(path.join(this.dataDir, 'chats', chatId, 'tasks.json'))
     for (const x of this.sessionsOf(chatId)) {
-      for (const it of x.items) if (it.kind === 'notice' && it.action?.kind === 'resume' && !it.action.done) x.patch(it.id, { action: { ...it.action, done: true } })
+      for (const it of x.items) if (it.kind === 'notice' && it.action?.kind === 'resume' && !it.action.done) x.patch(it.id, { action: { ...it.action, done: true, left: true } })
       x.closeTail()
     }
     chat.recovery = null
@@ -5316,10 +5327,12 @@ ${task.brief}`.slice(0, 3000)
           // The app stopped it (a loop, or past its limits): the assigner gets what was seen of it, why, and how to go on.
           const halted = this.haltedTasks.get(`${chat.id}:${task.id}`)!
           this.haltedTasks.delete(`${chat.id}:${task.id}`)
+          // Stop pressed in the same instant: the report is kept on the task, and nobody is set going by it.
+          const personStopped = this.stoppedBy.get(`${chat.id}:${task.id}`) === 'you' || this.quiet.has(chat.id)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
           task.stopped = halted.limit ? 'limit' : 'loop'
           this.setTask(task, 'failed', this.stoppedFacts(session, task, halted))
-          this.reportBack(task)
+          if (!personStopped) this.reportBack(task)
         } else if (ev.status === 'interrupted') {
           const by = this.stoppedBy.get(`${chat.id}:${task.id}`)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
