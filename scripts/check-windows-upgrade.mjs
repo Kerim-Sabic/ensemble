@@ -39,6 +39,15 @@ const notes = () => {
   const log = path.join(local, 'ensemble-updater', 'setup-log.txt')
   if (fs.existsSync(log)) console.log(fs.readFileSync(log, 'utf8').trim().replace(/^/gm, '      '))
 }
+/**
+ * After the uninstaller. Started with "_?=", so that it can be waited for, it runs from the app's own folder and cannot
+ * delete itself: it is the one thing that may be left. Anything else is a fault. Then the folder goes, for the next check.
+ */
+const nothingLeft = () => {
+  const left = fs.existsSync(app) ? fs.readdirSync(app, { recursive: true }).map(String) : []
+  assert.deepEqual(left.filter((f) => f !== 'Uninstall Ensemble.exe'), [], 'the uninstaller took everything of the app with it')
+  fs.rmSync(app, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+}
 const running = () => (spawnSync('tasklist', ['/FI', 'IMAGENAME eq Ensemble.exe', '/NH'], { encoding: 'utf8', windowsHide: true }).stdout.match(/Ensemble\.exe/g) ?? []).length
 const close = () => spawnSync('taskkill', ['/F', '/T', '/IM', 'Ensemble.exe'], { stdio: 'ignore', windowsHide: true })
 const open = async () => {
@@ -106,6 +115,7 @@ try {
 
   spawnSync(path.join(app, 'Uninstall Ensemble.exe'), ['/S', '_?=' + app], { windowsHide: true, windowsVerbatimArguments: true, timeout: 300_000 })
   assert(!fs.existsSync(exe) && !fs.existsSync(app + '.old') && !fs.existsSync(app + '.next'))
+  nothingLeft()
   assert.equal(fs.readFileSync(mine, 'utf8'), 'still here')
   const left = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce'], { encoding: 'utf8', windowsHide: true }).stdout || ''
   assert(!left.includes('ensemble'), 'nothing is left for the next sign-in: ' + left)

@@ -125,6 +125,15 @@ const whole = (version) => {
     assert(fs.existsSync(path.join(app, f)) && fs.readFileSync(path.join(app, f)).equals(fs.readFileSync(path.join(from, f))), `${f} is as it was packed`)
   }
 }
+/**
+ * After the uninstaller. Started with "_?=", so that it can be waited for, it runs from the app's own folder and cannot
+ * delete itself: it is the one thing that may be left. Anything else is a fault. Then the folder goes, for the next check.
+ */
+const nothingLeft = () => {
+  const left = fs.existsSync(app) ? fs.readdirSync(app, { recursive: true }).map(String) : []
+  assert.deepEqual(left.filter((f) => f !== `Uninstall ${NAME}.exe`), [], 'the uninstaller took everything of the app with it')
+  fs.rmSync(app, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+}
 /** The app as the person has it open. */
 const open = (stay) => spawn(path.join(app, EXE), ['--stay=' + stay], { env, cwd: temp, stdio: 'ignore' })
 const clear = () => fs.rmSync(log, { force: true })
@@ -350,6 +359,7 @@ const cases = {
     spawnSync(path.join(app, `Uninstall ${NAME}.exe`), ['/S', '_?=' + app], { windowsHide: true, windowsVerbatimArguments: true, timeout: 60_000 })
     assert(!fs.existsSync(path.join(app, EXE)) && !fs.existsSync(app + '.old') && !fs.existsSync(shortcut))
     assert.equal(listed(), null)
+    nothingLeft()
     ok('uninstalling removes the app, what an update left beside it, the shortcut and the entry in Windows')
   },
   async 'uninstalled, then a folder that holds other things'() {

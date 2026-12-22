@@ -80,6 +80,15 @@ if (!to) {
   process.exit(0)
 }
 
+/**
+ * After the uninstaller. Started with "_?=", so that it can be waited for, it runs from the app's own folder and cannot
+ * delete itself: it is the one thing that may be left. Anything else is a fault. Then the folder goes, for the next check.
+ */
+const nothingLeft = () => {
+  const left = fs.existsSync(app) ? fs.readdirSync(app, { recursive: true }).map(String) : []
+  assert.deepEqual(left.filter((f) => f !== 'Uninstall Ensemble.exe'), [], 'the uninstaller took everything of the app with it')
+  fs.rmSync(app, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+}
 let whole = 0
 const look = (ran, what) => {
   const away = gone()
@@ -115,5 +124,6 @@ assert(!same(files(app), old) && same(files(app + '.old'), old), 'the new versio
 assert.notEqual(listed(), name)
 console.log(`OK  after all that an update goes through: ${listed()}  (${since(began)})`)
 spawnSync(path.join(app, 'Uninstall Ensemble.exe'), ['/S', '_?=' + app], { windowsHide: true, windowsVerbatimArguments: true, timeout: 300_000 })
-assert(!fs.existsSync(exe))
+assert(!fs.existsSync(exe) && !fs.existsSync(app + '.old') && !fs.existsSync(next))
+nothingLeft()
 console.log(`\n${whole} kills, ${whole} times a whole Ensemble`)
