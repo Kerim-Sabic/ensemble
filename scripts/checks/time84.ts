@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Ctx } from './ctx'
 import { Library } from '../../src/main/cortex/library'
-import { aroundNote, ChatSaves, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
+import { aroundNote, ChatSaves, readBook, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
 import { cortexApi } from '../../src/main/cortex/ipc'
 import { BrainRenderer } from '../../src/renderer/src/components/cortex/graph/brain/BrainRenderer'
 import { dateOf, spokenDay, thereBy, timeModel } from '../../src/renderer/src/components/cortex/graph/time/model'
@@ -81,6 +81,8 @@ export default async function checks(c: Ctx): Promise<void> {
     // The same name and the very same moment: in another library, and in one nobody wrote down.
     line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md', { library: path.join(base, 'Other library') }),
     line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md'),
+    // Paths that start from the chat's own folder, which is another library with the same names.
+    ...['Write', 'Edit', 'FileChange'].map((tool) => line(at(9, 1), tool, 'Knowledge/Interviews.md', { paths: ['Knowledge/Interviews.md', './Knowledge/Interviews.md', 'Knowledge\\Interviews.md'] })),
     line(at(10, 7, 14, 0), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Loose note.md')] }),
     line(at(10, 8), 'mcp__team__vault_save', 'Knowledge/Refused.md', { ok: false }),
     line(at(10, 8), 'Write', '', { paths: [path.join(base, 'elsewhere', 'Secret plan.md')] }),
@@ -96,6 +98,13 @@ export default async function checks(c: Ctx): Promise<void> {
   }
   const lib = new Library(root, { stateDir: state, now: () => now })
   lib.refresh(true)
+  // What an earlier build kept from such a path is not believed either: it is read again.
+  {
+    const st = fs.statSync(path.join(chatsDir, 'mine', 'trace.jsonl'))
+    fs.mkdirSync(state, { recursive: true })
+    fs.writeFileSync(path.join(state, 'time-chats.json'), JSON.stringify({ v: 2, chats: { mine: { stamp: `trace.jsonl:${st.size}:${st.mtimeMs};`, saves: [['Knowledge/Interviews.md', at(9, 1), 'a1']] } } }))
+    same('time: what an earlier build kept about chats is not believed', new ChatSaves(root, state).kept(), null)
+  }
   const saves = await new ChatSaves(root, state).read(chatsDir)
   const t = timeOf(lib, { book: null, saves, host, now, chats: 'read' })
   const note = (rel: string, from: CortexTime = t) => from.notes.find((n) => n.path === rel)!
@@ -222,6 +231,7 @@ export default async function checks(c: Ctx): Promise<void> {
     day = at(12, 12, 10)
     write('No date in it. [[To]]')
     day = at(12, 13, 10)
+    put('To.md', 'Two, a little longer', day, kept)
     write('No date in it.')
     day = at(12, 14, 10)
     const again = write('No date in it. [[To]]')
@@ -259,6 +269,57 @@ export default async function checks(c: Ctx): Promise<void> {
     const afterIt = totals(see())
     same('time: deleting a note leaves the totals of earlier days as they were', [afterIt.slice(0, -1), afterIt.at(-1)], [beforeIt.slice(0, -1), '14 1 note'])
     check('time: a day of which that is not known says "at least"', afterIt[0] === '09 at least 2 notes' && afterIt[1] === '10 2 notes' && /At least 2 notes by then/.test(spokenDay(timeModel(see(), []), 1)), afterIt.join(' | '))
+    // Another note under the name of a deleted one has a story of its own.
+    day = at(12, 15, 10)
+    put('To.md', '---\ncreated: 2026-12-15\n---\nAnother one', day, kept)
+    put('Plain.md', 'No date in it. [[To]]!', day, kept)
+    const reused = see()
+    const own = storyOf(aroundNote(reused, 'To.md'), 'To.md').map((s) => `${s.day!.slice(8)} ${s.text}`)
+    same('time: a new note under a deleted one’s name does not inherit its story', [own, storyOf(reused, 'To.md').map((s) => `${s.day!.slice(8)} ${s.text}`)], [['15 Written', '15 Linked from'], ['15 Written', '15 Linked from']])
+    // A record is only as good as its days: one that never was is damage.
+    const bad = (entry: unknown): unknown => {
+      const f = path.join(base, 'bad.json')
+      fs.writeFileSync(f, JSON.stringify({ v: 1, since: at(12, 1), at: at(12, 2), notes: {}, names: [], events: [entry] }))
+      const got = readBook(f, day)
+      const m = timeModel(timeOf(kl, { book: got.book, saves: null, now: day, chats: 'read' }), [])
+      return [got.hurt, got.book!.events.length, m.days < 60]
+    }
+    const tried = [[at(12, 2), 'g', 'X.md', '!'], [at(12, 2), 'g', 'X.md', '2026-02-31'], [at(12, 2), 'g', 'X.md', '2026-12-01', 'soon'], [-5, 'e', 'X.md'], [9e18, 'e', 'X.md']]
+    const seenBad = tried.map((x) => { try { return bad(x) } catch (e) { return (e as Error).message } })
+    same('time: an impossible day in the record is damage, and does not break the view', seenBad, tried.map(() => [true, 0, true]))
+    // One note renamed and edited between two looks, or away for a while, is counted once on the days before.
+    {
+      const dir = path.join(base, 'Once')
+      const dated = (rel: string, created: string, text: string): string => put(rel, `---\ncreated: ${created}\n---\n${text}`, day, dir)
+      day = at(12, 10, 10)
+      dated('Before.md', '2026-12-08', 'First version')
+      const ol = new Library(dir, { now: () => day })
+      const ob = new TimeBook(ol, path.join(base, 'state6'), () => day)
+      const look = (d: number, h = 10): string[] => {
+        day = at(12, d, h)
+        ol.refresh(true)
+        const m = timeModel(timeOf(ol, { book: ob.look(), saves: null, now: day, chats: 'read' }), [])
+        return Array.from({ length: m.days }, (_, i) => `${dateOf(m, i + 1).slice(8)} ${thereBy(m, i + 1)}`)
+      }
+      look(10)
+      fs.renameSync(path.join(dir, 'Before.md'), path.join(dir, 'After.md'))
+      dated('After.md', '2026-12-08', 'Second version')
+      same('time: a note renamed and edited between two looks is counted once', look(12), ['08 at least 1 note', '09 at least 1 note', '10 at least 1 note', '11 1 note', '12 1 note'])
+      fs.rmSync(path.join(dir, 'After.md'))
+      const away = look(13)
+      dated('Back/After.md', '2026-12-08', 'Second version')
+      const back = look(14)
+      fs.rmSync(path.join(dir, 'Back', 'After.md'))
+      const twice = look(15)
+      same('time: a note that went and came back is counted once', [away[3], back[3], twice[3], twice.at(-1)], ['11 1 note', '11 at least 1 note', '11 at least 1 note', '15 0 notes'])
+      dated('New.md', '2026-12-15', 'Here')
+      look(16)
+      fs.rmSync(path.join(dir, 'New.md'))
+      dated('Old import.md', '2026-12-09', 'From elsewhere')
+      const mixed = look(17)
+      same('time: when it is not certain that two are one, the count says "at least"', mixed.slice(-4), ['14 at least 2 notes', '15 at least 1 note', '16 at least 1 note', '17 1 note'])
+    }
+    day = at(12, 14, 12)
     // A damaged record: nothing breaks, what can be read is kept, and it is said.
     const bookFile = path.join(base, 'state4', 'time.json')
     const good = JSON.parse(fs.readFileSync(bookFile, 'utf8'))

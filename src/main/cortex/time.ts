@@ -7,7 +7,7 @@
 // those. Days before it began are told as what they are: known only from the notes and their files.
 import fs from 'node:fs'
 import path from 'node:path'
-import { dayOf, markBulk, readDate, together, updatedOn, within, writtenOn, type CortexTime, type TimeEvent, type TimeNote, type TimeOrigin } from '../../shared/cortex-time'
+import { dayAt, dayNumber, dayOf, EARLIEST, markBulk, readDate, together, updatedOn, within, writtenOn, type CortexTime, type TimeEvent, type TimeNote, type TimeOrigin } from '../../shared/cortex-time'
 import { skillTitle } from '../../shared/study-map'
 import type { LiveStudy } from '../../shared/live-study'
 import type { Library } from './library'
@@ -24,9 +24,12 @@ export interface TimeHost {
 
 // ───────────── the record kept from now on ─────────────
 
-/** e: changed, a: appeared, o: appeared but older than that, g: gone (x = the day it was there from), m: moved (x = from), l / u: linked, unlinked (x = target). */
+/**
+ * e: changed, a: appeared, o: appeared but older than that, m: moved (x = from), l / u: linked, unlinked (x = target).
+ * g: gone (x = the day it was there from; y = the day of a note that came at the same look and may be this one, renamed and edited).
+ */
 type Mark = 'e' | 'a' | 'o' | 'g' | 'm' | 'l' | 'u'
-type Entry = [at: number, mark: Mark, path: string, x?: string, by?: 'you']
+type Entry = [at: number, mark: Mark, path: string, x?: string, y?: 'you' | (string & {})]
 interface Book {
   v: 1
   since: number
@@ -53,7 +56,12 @@ const GONE_AFTER = 10 * 60_000
 
 const MARKS = new Set<unknown>(['e', 'a', 'o', 'g', 'm', 'l', 'u'])
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
-const goodEntry = (e: unknown): e is Entry => Array.isArray(e) && num(e[0]) && MARKS.has(e[1]) && typeof e[2] === 'string' && (e[3] === undefined || typeof e[3] === 'string')
+/** A moment a file can have had, and a day there is. Anything else in a record is damage. */
+const moment = (x: unknown): x is number => num(x) && x > 0 && x < Date.UTC(9999, 0, 1)
+const isDay = (x: unknown): x is string => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(dayNumber(x)) && dayAt(dayNumber(x)) === x
+const goodEntry = (e: unknown): e is Entry =>
+  Array.isArray(e) && moment(e[0]) && MARKS.has(e[1]) && typeof e[2] === 'string' &&
+  (e[1] === 'g' ? (e[3] === undefined || isDay(e[3])) && (e[4] === undefined || isDay(e[4])) : (e[3] === undefined || typeof e[3] === 'string') && (e[4] === undefined || e[4] === 'you'))
 
 /**
  * The record from the disk. What of it can still be read is kept, and that something was lost is kept with it.
@@ -73,16 +81,17 @@ export function readBook(file: string, now: number): { book: Book | null; hurt?:
     return { book: null, hurt: true }
   }
   if (b && typeof b === 'object' && num(b.v) && b.v > 1) return { book: null, locked: true }
-  if (!b || typeof b !== 'object' || b.v !== 1 || !Array.isArray(b.events) || !num(b.since)) return { book: null, hurt: true }
+  if (!b || typeof b !== 'object' || b.v !== 1 || !Array.isArray(b.events) || !moment(b.since)) return { book: null, hurt: true }
   const events = b.events.filter(goodEntry)
   const names = Array.isArray(b.names) ? b.names.map((n) => (typeof n === 'string' ? n : '')) : []
   const notes: Book['notes'] = {}
-  let lost = events.length !== b.events.length || !num(b.at) || !Array.isArray(b.names) || !b.notes || typeof b.notes !== 'object'
+  const odd = (['missing', 'hurt', 'cut'] as const).filter((k) => b[k] !== undefined && !moment(b[k]))
+  let lost = odd.length > 0 || events.length !== b.events.length || !moment(b.at) || !Array.isArray(b.names) || !b.notes || typeof b.notes !== 'object'
   for (const [p, n] of Object.entries(b.notes && typeof b.notes === 'object' ? b.notes : {})) {
-    if (Array.isArray(n) && num(n[0]) && typeof n[1] === 'string' && Array.isArray(n[2]) && n[2].every((i) => typeof names[i] === 'string')) notes[p] = n
+    if (Array.isArray(n) && num(n[0]) && typeof n[1] === 'string' && Array.isArray(n[2]) && n[2].every((i) => typeof names[i] === 'string') && (n[3] == null || moment(n[3])) && (n[4] === undefined || isDay(n[4]))) notes[p] = n
     else lost = true
   }
-  const whole: Book = { v: 1, since: b.since, at: num(b.at) ? b.at : now, notes, names, events, ...(num(b.missing) ? { missing: b.missing } : {}), ...(num(b.hurt) ? { hurt: b.hurt } : {}), ...(num(b.cut) ? { cut: b.cut } : {}) }
+  const whole: Book = { v: 1, since: b.since, at: moment(b.at) ? b.at : now, notes, names, events, ...(moment(b.missing) ? { missing: b.missing } : {}), ...(moment(b.hurt) ? { hurt: b.hurt } : {}), ...(moment(b.cut) ? { cut: b.cut } : {}) }
   return { book: lost ? { ...whole, hurt: now } : whole, hurt: lost || undefined }
 }
 const writeWhole = (file: string, value: unknown): void => {
@@ -201,10 +210,18 @@ export class TimeBook {
       }
       else add(now, 'o', n.rel)
     }
-    for (const p of left) {
-      const [mtime, , , first, stated] = had.notes[p]
-      add(now, 'g', p, stated ?? dayOf(first ?? mtime))
-    }
+    // One renamed and edited between two looks is gone here and new there. Nobody can tell, so with each note that is gone
+    // the day of one that came is kept: the two are then counted as one (timeOf).
+    const firstDay = (n: Book['notes'][string]): string => n[4] ?? dayOf(n[3] ?? n[0])
+    const moved = new Set(movedTo.values())
+    const came = fresh.filter((n) => !moved.has(n.rel)).map((n) => firstDay(notes[n.rel])).filter((d) => d < dayOf(now)).sort()
+    const went = [...left].map((p) => ({ p, day: firstDay(had.notes[p]), other: undefined as string | undefined })).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+    const spare = new Map<string, number>()
+    for (const d of came) spare.set(d, (spare.get(d) ?? 0) + 1)
+    const take = (d: string): string => (spare.get(d) === 1 ? spare.delete(d) : spare.set(d, spare.get(d)! - 1), d)
+    for (const w of went) if (spare.has(w.day)) w.other = take(w.day)
+    for (const w of went) if (!w.other && spare.size) w.other = take(spare.keys().next().value!)
+    for (const w of went) events.push(w.other ? [now, 'g', w.p, w.day, w.other] : [now, 'g', w.p, w.day])
     const wasNamed = new Map([...movedTo].map(([was, to]) => [to, was]))
     for (const n of live) {
       const old = had.notes[n.rel] ?? had.notes[wasNamed.get(n.rel) ?? '']
@@ -235,7 +252,8 @@ export class TimeBook {
 
 type Save = [ref: string, at: number, agent: string]
 interface Saves {
-  v: 2
+  /** 3: only whole paths and named libraries count. What an earlier one kept from a path alone is read again. */
+  v: 3
   chats: Record<string, { stamp: string; saves: Save[] }>
 }
 const TRACE = /^trace(\.\d+)?\.jsonl$/
@@ -254,7 +272,7 @@ export class ChatSaves {
     if (this.mem !== undefined) return this.mem
     try {
       const s = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Saves
-      const good = s?.v === 2 && s.chats && typeof s.chats === 'object' && Object.values(s.chats).every((c) => c && typeof c.stamp === 'string' && Array.isArray(c.saves) && c.saves.every((x) => Array.isArray(x) && typeof x[0] === 'string' && num(x[1]) && typeof x[2] === 'string'))
+      const good = s?.v === 3 && s.chats && typeof s.chats === 'object' && Object.values(s.chats).every((c) => c && typeof c.stamp === 'string' && Array.isArray(c.saves) && c.saves.every((x) => Array.isArray(x) && typeof x[0] === 'string' && num(x[1]) && typeof x[2] === 'string'))
       return (this.mem = good ? s : null)
     } catch {
       return (this.mem = null)
@@ -265,7 +283,7 @@ export class ChatSaves {
   }
   private async go(chatsDir: string): Promise<Saves> {
     const had = this.kept()
-    const out: Saves = { v: 2, chats: {} }
+    const out: Saves = { v: 3, chats: {} }
     const dirs = (await fs.promises.readdir(chatsDir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory())
     for (const d of dirs) {
       const dir = path.join(chatsDir, d.name)
@@ -322,7 +340,9 @@ export class ChatSaves {
         return ref.trim() ? [[asRel(ref.trim()), r.ts, agent]] : []
       }
       return (r.paths || []).flatMap((p): Save[] => {
-        const rel = path.relative(this.root, path.resolve(this.root, p))
+        // A path that is not whole starts from the chat's own folder, which may be another library with a note of that name.
+        if (typeof p !== 'string' || !path.isAbsolute(p)) return []
+        const rel = path.relative(this.root, path.resolve(p))
         return /\.md$/i.test(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) ? [[asRel(rel), r.ts, agent]] : []
       })
     } catch {
@@ -502,7 +522,37 @@ export function timeOf(lib: Library, k: Known): CortexTime {
     const [from, to] = [nameNow(b.source, b.at), nameNow(b.target, b.at)]
     if (b.at <= now && from && to && linked.get(from)?.has(to) && !pairs.has(`${from}\n${to}`)) link('linked', b.at, b.source, b.target, { kind: 'you', label: '' })
   }
+  // The days on which notes were there that are gone now. A note that went and came back, under its own name or another
+  // one with the same first day, is one note: its days are counted once, and that the two are one is not certain.
   const past: CortexTime['past'] = []
+  let mixed = ''
+  {
+    const dayNow = new Map(out.map((n) => [n.path, n.day]))
+    // The record is in the order of the looks, which file times and a clock that was changed are not.
+    type Arrival = { nr: number; day: string; used?: true }
+    const ended = new Map<string, { nr: number; day?: string }[]>()
+    marks.forEach(([, mark, p, x], nr) => mark === 'g' && (ended.get(p) ?? ended.set(p, []).get(p)!).push({ nr, day: x }))
+    const [byPath, byDay] = [new Map<string, Arrival[]>(), new Map<string, Arrival[]>()]
+    for (const [nr, [at, mark, p]] of marks.entries()) {
+      if (mark !== 'a' && mark !== 'o') continue
+      const day = (ended.get(lastName(p, at)) ?? []).find((e) => e.nr > nr)?.day ?? dayNow.get(nameNow(p, at) ?? '')
+      if (!day) continue
+      const a: Arrival = { nr, day }
+      ;(byPath.get(p) ?? byPath.set(p, []).get(p)!).push(a)
+      ;(byDay.get(day) ?? byDay.set(day, []).get(day)!).push(a)
+    }
+    for (const [nr, [at, mark, p, x, y]] of marks.entries()) {
+      if (mark !== 'g' || !x || x < EARLIEST) continue
+      const until = dayOf(at)
+      const later = (a: Arrival): boolean => !a.used && a.nr > nr && a.day < until
+      const again = y ? undefined : byPath.get(p)?.find(later) ?? byDay.get(x)?.find(later)
+      if (again) again.used = true
+      const other = y ?? again?.day
+      const to = other && other < until ? other : until
+      if (x < to) past.push({ from: x, to })
+      if (other && !(y && y === x) && until > mixed) mixed = until
+    }
+  }
   // Changes to notes that are gone, once a day each.
   const told = new Set<string>()
   for (const [at, mark, p] of marks) {
@@ -514,10 +564,6 @@ export function timeOf(lib: Library, k: Known): CortexTime {
   }
   for (const [at, mark, p, x] of marks) {
     if (mark === 'g') {
-      const back = lower.get(p.toLowerCase())
-      const day = back && out.find((n) => n.path === back)?.day
-      // One that is here again is counted from its own day on.
-      if (x && x <= dayOf(at) && !(day && day < dayOf(at))) past.push({ from: x, to: dayOf(at) })
       events.push({ day: dayOf(at), at, kind: 'gone', path: p, title: plain(p), from: 'seen' })
     } else if (mark === 'm' && x) {
       const cur = nameNow(p, at + 1)
@@ -540,6 +586,7 @@ export function timeOf(lib: Library, k: Known): CortexTime {
     events,
     bulk,
     past,
+    ...(mixed ? { mixed } : {}),
     ...(book?.hurt ? { hurt: dayOf(Math.min(book.hurt, now)) } : {}),
     ...(book?.cut ? { cut: dayOf(Math.min(book.cut, now)) } : {}),
     ...(later ? { later } : {}),
@@ -556,8 +603,9 @@ const safeReal = (p: string): string => {
 
 /** Only what one note's story needs. */
 export function aroundNote(t: CortexTime, rel: string): CortexTime {
-  const events = t.events.filter((e) => e.path === rel || (e.kind === 'linked' && e.to === rel))
-  const near = new Set([rel, ...events.flatMap((e) => [e.path, e.to || ''])])
+  // What happened to an older note of the same name, deleted since, is not this one's story.
+  const events = t.events.filter((e) => (e.path === rel && !e.dead && e.kind !== 'gone') || (e.kind === 'linked' && e.to === rel && !e.toDead))
+  const near = new Set([rel, ...events.flatMap((e) => [e.dead ? '' : e.path, e.toDead ? '' : e.to || ''])])
   return { ...t, events, past: [], notes: t.notes.filter((n) => near.has(n.path)) }
 }
 

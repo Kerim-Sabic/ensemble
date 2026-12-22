@@ -77,7 +77,7 @@ export function timeModel(time: CortexTime, edges: { source: string; target: str
     if (e.kind === 'changed') per[d].changed++
     else if (e.kind === 'linked') {
       per[d].linked++
-      links.set(`${e.path}\n${e.to}`, d + SPREAD / 2)
+      if (!e.dead && !e.toDead) links.set(`${e.path}\n${e.to}`, d + SPREAD / 2)
     } else if (e.kind === 'moved') per[d].moved++
     else if (e.kind === 'gone') per[d].gone++
     else per[d].linked++
@@ -107,8 +107,8 @@ export function timeModel(time: CortexTime, edges: { source: string; target: str
   // A day that stands out has clearly more than a usual day with new notes.
   const usual = active.filter((d) => per[d].fresh > 0).map((d) => per[d].fresh).sort((a, b) => a - b)
   const median = usual[Math.floor(usual.length / 2)] ?? 0
-  // Before the record began, and before it was damaged, a note could go without a trace.
-  const known = [time.since, time.hurt].filter((d): d is string => !!d).map((d) => dayNumber(d) - from + 1)
+  // Before the record began, and before it was damaged, a note could go without a trace; and one that went may be one that came.
+  const known = [time.since, time.hurt, time.mixed].filter((d): d is string => !!d).map((d) => dayNumber(d) - from + 1)
   return { time, days, per, notesBy, linksBy, goneBy, unsureTo: known.length && !undated ? Math.max(...known) : days, active, busiest: top.filter((d) => per[d].fresh >= 2 * median).slice(0, 3), undated, births, links, notesOn, eventsOn }
 }
 

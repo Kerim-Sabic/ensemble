@@ -141,7 +141,7 @@ function Sure({ m }: { m: TimeModel }) {
       <p>
         {m.time.since ? `Ensemble notices renames, deletions and new links itself since ${midDate(m.time.since)}. ` : ''}
         A link without a known day appears once both of its notes are there. A part of the brain gains its colour as its notes arrive.
-        {m.unsureTo > 1 ? ' “At least” is said of days on which there may have been more notes that are gone now.' : ''}
+        {m.unsureTo > 1 ? ` “At least” is said of days on which there may have been more notes that are gone now${m.time.mixed ? ', or on which a deleted note may be one that is here under another name' : ''}.` : ''}
         {m.time.cut ? ` The record is full: up to ${midDate(m.time.cut)} it no longer has every change.` : ''}
         {m.time.later ? ` ${m.time.later.toLocaleString('en-US')} ${m.time.later === 1 ? 'entry is' : 'entries are'} from later than this computer’s clock and ${m.time.later === 1 ? 'is' : 'are'} left out until then.` : ''}
         {m.time.chats === 'not yet' ? ' Your chats are still being looked through for where notes came from.' : ''}

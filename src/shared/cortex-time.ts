@@ -84,6 +84,8 @@ export interface CortexTime {
   bulk: TimeBulk[]
   /** Notes that are gone: from which day to which they were there. They are not drawn, and still count on those days. */
   past: { from: string; to: string }[]
+  /** On this day at the latest a note went that may be one that came: they are counted as one, so there may have been more. */
+  mixed?: string
   /** The record was damaged, noticed on this day: what it knew from before may be missing. */
   hurt?: string
   /** The record is full: of the days up to this one it no longer has every change. */
@@ -367,8 +369,9 @@ export function storyOf(time: CortexTime, path: string, links: { path: string; t
   steps.push({ day: n.day, at: n.at, kind: 'written', text: n.from !== 'by' && n.from !== 'none' ? made : n.origin?.kind === 'chat' ? 'Saved from a chat' : n.origin?.kind === 'study' ? made : 'First known', how: [how, n.doubt, n.origin ? '' : WHERE_UNKNOWN].filter(Boolean).join(' '), origin: n.origin })
   const dated = new Set<string>()
   for (const e of time.events) {
-    if (e.kind === 'linked' && e.to === path) steps.push({ day: e.day, at: e.at, kind: 'linked', ...(e.dead ? { text: `Linked from ${e.title}, deleted since` } : { text: 'Linked from', path: e.path }), origin: e.origin })
-    if (e.path !== path) continue
+    // One that is gone and had the same name is another note.
+    if (e.kind === 'linked' && e.to === path && !e.toDead) steps.push({ day: e.day, at: e.at, kind: 'linked', ...(e.dead ? { text: `Linked from ${e.title}, deleted since` } : { text: 'Linked from', path: e.path }), origin: e.origin })
+    if (e.path !== path || e.dead) continue
     if (e.kind === 'changed') steps.push({ day: e.day, at: e.at, kind: 'changed', text: 'Changed', how: e.from === 'by' ? 'From the file’s own time.' : '', origin: e.origin })
     else if (e.kind === 'moved') steps.push({ day: e.day, at: e.at, kind: 'moved', text: `Moved here from ${e.was}`, origin: e.origin })
     else if (e.kind === 'linked' || e.kind === 'unlinked') {
@@ -379,7 +382,7 @@ export function storyOf(time: CortexTime, path: string, links: { path: string; t
   }
   const rest = links.filter((l) => !dated.has(l.path))
   if (rest.length) {
-    const last = [...time.events].reverse().find((e) => e.path === path && e.kind === 'changed')?.day || n.day
+    const last = [...time.events].reverse().find((e) => e.path === path && e.kind === 'changed' && !e.dead)?.day || n.day
     const between = n.day && last && last !== n.day ? `sometime between ${say(n.day)} and ${say(last)}` : last ? `by ${say(last)}` : 'on a day that is not stored'
     steps.push({ day: last, kind: 'links', text: rest.length === 1 ? 'Links to one more note' : `Links to ${rest.length} notes`, how: `${last ? 'Probably made' : 'Made'} ${between}. When a link was added is only known since Ensemble keeps a record${time.since ? ` (${say(time.since)})` : ''}.` })
   }
