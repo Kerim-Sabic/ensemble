@@ -792,6 +792,13 @@ export interface Task {
   usage?: UsageTotal
   /** Tool steps over all of the task's turns, for its limit (src/shared/runaway.ts). */
   steps?: number
+  /**
+   * The owner was told, once, that the task is close to its limit (src/shared/limit-report.ts): when, what it was
+   * told, and the steps taken by then. `past`: it was already over when its turn began, so it has a few steps to report.
+   */
+  nearLimit?: { to: string; at: number; what: string; steps: number; past?: boolean }
+  /** The app stopped it: 'limit' (past a limit) or 'loop' (going round in circles). Its report is the app's own record. */
+  stopped?: 'limit' | 'loop'
   /** What kind of work it is, worked out from its title and brief: research, code, review, writing, media, routine. */
   kind?: string
   /** Set when the app chose the model, not whoever handed the task out, with the reason. */

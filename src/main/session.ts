@@ -181,7 +181,9 @@ export interface SessionHost {
   /** Whether the task this turn belongs to has gone past its limits on steps, time or cost: the reason, or null. */
   overLimit?(session: AgentSession, pending: Pending): string | null
   /** The app is stopping this turn because it stopped getting anywhere (a loop, or a task past its limits). */
-  onHalt?(session: AgentSession, pending: Pending, why: string): void
+  onHalt?(session: AgentSession, pending: Pending, why: string, limit: boolean): void
+  /** Between two steps, with no limit reached: the moment to tell the agent that one is close. */
+  nearLimit?(session: AgentSession, pending: Pending): void
   /**
    * At Full access: the decision made at once for a permission card, so nothing waits for the
    * person (src/main/fullaccess.ts). Null when this one still goes to them (a level below Full, or
@@ -826,6 +828,20 @@ export class AgentSession implements RuntimeHost {
     return true
   }
 
+  /** Whether the app's own words can reach a turn under way: not where each addition is the person's explicit choice (Gemini). */
+  get takesNotes(): boolean {
+    return this.account.provider !== 'gemini' && !!this.runtime?.steer && !this.runtime.confirmsSteers
+  }
+
+  /**
+   * Words from the app itself for the turn under way, put in between two steps. Nothing of theirs is shown as
+   * the person's. False while a step is still running (a ChatGPT run would cut it short), or where it cannot be done.
+   */
+  nudge(text: string): boolean {
+    if (!this.canSteer || !this.takesNotes || this.haltWhy || this.liveTools.size) return false
+    return this.runtime!.steer!({ text, origin: { kind: 'peer', name: 'Ensemble' } })
+  }
+
   /** A turn is under way that can take the person's words now (not one being stopped, not one still reading the project). */
   get canSteer(): boolean {
     return !this.ended && !this.preparing && !this.briefReply && !!this.current && this.stopping !== this.current && !!this.runtime?.steer
@@ -1052,10 +1068,10 @@ export class AgentSession implements RuntimeHost {
   }
 
   /** Stops the turn under way because it stopped getting anywhere; the queue is left as it is. */
-  async halt(why: string): Promise<void> {
+  async halt(why: string, limit = false): Promise<void> {
     if (!this.current || this.haltWhy) return
     this.haltWhy = why
-    this.host.onHalt?.(this, this.current, why)
+    this.host.onHalt?.(this, this.current, why, limit)
     await this.interruptCurrent()
   }
 
@@ -1364,8 +1380,10 @@ export class AgentSession implements RuntimeHost {
         if (it?.kind === 'tool' && !it.parentId) this.toolDone(ev.id)
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
         if (it?.kind === 'tool' && this.current && !this.haltWhy) {
-          const why = this.loops.record(it.name, it.input, ev.isError) || this.host.overLimit?.(this, this.current) || null
-          if (why) void this.halt(why)
+          const loop = this.loops.record(it.name, it.input, ev.isError)
+          const over = loop ? null : this.host.overLimit?.(this, this.current) || null
+          if (loop || over) void this.halt((loop || over)!, !loop)
+          else if (!this.stopping) this.host.nearLimit?.(this, this.current)
         }
         return
       }

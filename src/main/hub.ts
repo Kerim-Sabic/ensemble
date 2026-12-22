@@ -138,7 +138,8 @@ import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } 
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
-import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
+import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
+import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
@@ -437,7 +438,7 @@ export class Hub implements SessionHost {
   private convModel = new Map<string, string>()
   private convTask = new Map<string, string>()
   /** Tasks whose turn the app stopped because it stopped getting anywhere, with why ("chatId:taskId"). */
-  private haltedTasks = new Map<string, string>()
+  private haltedTasks = new Map<string, { why: string; limit: boolean }>()
   private sessionTools = new Map<string, boolean>()
   /** Who is in the middle of a reply right now. Kept on disk, so a crash leaves a trace of what was cut short. */
   private running = new Map<string, Set<string>>()
@@ -2188,12 +2189,72 @@ export class Hub implements SessionHost {
   overLimit(session: AgentSession, pending: Pending): string | null {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
-    return overLimits({ steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0 }, this.taskLimits())
+    const used = this.usedOf(task, session)
+    // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
+    if (task.nearLimit?.past && task.nearLimit.to === session.account.id && used.steps - task.nearLimit.steps < WRAP_UP_STEPS) return null
+    return overLimits(used, this.taskLimits())
+  }
+
+  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number } {
+    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0 }
+  }
+
+  /**
+   * Close to a limit: the agent is told once to save its work and report, in the turn under way. Where that
+   * turn takes no words from the app (Gemini), it reads them with the next team tool's answer (lateNote) or
+   * at the start of its next turn, whichever comes first.
+   */
+  nearLimit(session: AgentSession, pending: Pending): void {
+    const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
+    if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
+    const near = nearLimits(this.usedOf(task, session), this.taskLimits())
+    if (near && session.nudge(wrapUpNote(near))) this.toldNear(session, task, near)
+  }
+
+  private toldNear(session: AgentSession, task: Task, what: string, past = false): void {
+    task.nearLimit = { to: session.account.id, at: Date.now(), what, steps: this.usedOf(task, session).steps, ...(past ? { past } : {}) }
+    this.commitTask(task)
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: past ? `Past its limit: ${what}. ${session.account.name} was told to report with what it has.` : `Close to its limit: ${what}. ${session.account.name} was told to save its work and report.` })
+  }
+
+  /** The same words with a team tool's answer, for a turn that cannot be given them directly. */
+  private lateNote(session: AgentSession): string {
+    if (!session.busy || session.takesNotes) return ''
+    const task = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId) : undefined
+    if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return ''
+    const near = nearLimits(this.usedOf(task, session), this.taskLimits())
+    if (!near) return ''
+    this.toldNear(session, task, near)
+    return `\n\n${wrapUpNote(near)}`
+  }
+
+  /** A turn on a task that is close to its limit, or past it, starts with being told so. */
+  private limitAtStart(session: AgentSession, pending: Pending, task: Task): void {
+    const used = { ...this.usedOf(task, session), steps: task.steps || 0 }
+    const over = overLimits(used, this.taskLimits())
+    const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
+    if (over ? told?.past : told) return
+    const near = over || nearLimits(used, this.taskLimits())
+    if (!near) return
+    pending.text = `${over ? pastLimitNote(over) : wrapUpNote(near)}\n\n${pending.text}`
+    this.toldNear(session, task, near, !!over)
+  }
+
+  /** What the app saw of a task it stopped: said, changed, checked, handed out, and how to go on. No model is asked. */
+  private stoppedFacts(session: AgentSession, task: Task, h: { why: string; limit: boolean }): string {
+    const from = task.startedAt || task.createdAt
+    const tree = task.worktree?.state === 'active' ? task.worktree : undefined
+    return stoppedReport({
+      name: session.account.name, agent: session.account.id, taskId: task.id, why: h.why, limit: h.limit,
+      items: session.items.filter((i) => i.ts >= from), cwd: session.chat.cwd,
+      copy: tree && { path: tree.path, branch: tree.branch },
+      out: this.tasksOf(task.chatId).filter((t) => t.from === task.to && t.createdAt >= from).map((t) => ({ id: t.id, to: this.accounts.get(t.to)?.name || 'an agent', title: t.title, status: t.status === 'done' ? 'finished' : t.status === 'running' ? 'still under way' : t.status })),
+    })
   }
 
   /** The app is stopping a turn that stopped getting anywhere: the task it belongs to ends as failed, with why. */
-  onHalt(session: AgentSession, pending: Pending, why: string): void {
-    if (pending.taskId) this.haltedTasks.set(`${session.chat.id}:${pending.taskId}`, why)
+  onHalt(session: AgentSession, pending: Pending, why: string, limit = false): void {
+    if (pending.taskId) this.haltedTasks.set(`${session.chat.id}:${pending.taskId}`, { why, limit })
   }
 
   /** What a fresh conversation is told about the agent's earlier work in this chat: its last few tasks and how they ended. */
@@ -5029,6 +5090,7 @@ ${task.brief}`.slice(0, 3000)
       task.holding = false
       if (!this.commitTask(task)) return false
     }
+    this.limitAtStart(session, pending, task)
   }
 
   /** The tasks someone handed out that are still under way. */
@@ -5242,12 +5304,12 @@ ${task.brief}`.slice(0, 3000)
           this.setTask(task, incomplete ? 'failed' : 'done', ev.resultText.trim() || 'No report returned. Inspect any changes before retrying. Dependent work was stopped.')
           this.reportBack(task)
         } else if (ev.status === 'interrupted' && this.haltedTasks.has(`${chat.id}:${task.id}`)) {
-          // The app stopped it (a loop, or past its limits): the assigner is told why and what to do next.
-          const why = this.haltedTasks.get(`${chat.id}:${task.id}`)
+          // The app stopped it (a loop, or past its limits): the assigner gets what was seen of it, why, and how to go on.
+          const halted = this.haltedTasks.get(`${chat.id}:${task.id}`)!
           this.haltedTasks.delete(`${chat.id}:${task.id}`)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
-          const partial = ev.resultText.trim()
-          this.setTask(task, 'failed', `The app stopped this task because ${why}. It looked like the work was going round in circles, or had run past its limits. Hand it out again with a narrower brief or a different approach, or raise the limit under Settings, Models and allowance, Task limits, if the work really needs more.${partial ? `\n\nPartial output:\n${partial}` : ''}`)
+          task.stopped = halted.limit ? 'limit' : 'loop'
+          this.setTask(task, 'failed', this.stoppedFacts(session, task, halted))
           this.reportBack(task)
         } else if (ev.status === 'interrupted') {
           const by = this.stoppedBy.get(`${chat.id}:${task.id}`)
@@ -7375,7 +7437,11 @@ ${task.brief}`.slice(0, 3000)
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
-    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(tool => {
+    const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
+      const out = await tool.run(...args)
+      return typeof out === 'string' ? out + this.lateNote(session) : out
+    } })
+    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
       return stoppable(session,{ ...tool,run: async (...args) => {
         // A decline, a narrow choice, and approval of two workers all exclude
