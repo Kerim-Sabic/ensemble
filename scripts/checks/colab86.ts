@@ -138,6 +138,22 @@ const checks: Checks = async (c) => {
     await b.close()
   }
 
+  // The same while Google's program starts, which can take minutes the first time: nobody left who may, no page.
+  for (const [who, first, second, opens] of [['one agent', false, null, 0], ['the opener of two', false, true, 1], ['the one that waits', true, false, 1], ['both', false, false, 0]] as const) {
+    const g = google({ pages: [true] })
+    const b = new ColabBridge(async () => { await new Promise((r) => setTimeout(r, 40)); return g.connect() }, QUICK)
+    const may = [true, true]
+    const calls = [0, 1].slice(0, second === null ? 1 : 2).map((i) => colabTools(b, 'chat-a', yes, () => may[i])[0].run({}))
+    await new Promise((r) => setTimeout(r, 15))
+    may[0] = first
+    may[1] = !!second
+    const said = (await Promise.all(calls)).map((x) => typeof x === 'string')
+    same(`colab: access taken away while Google’s program starts, ${who}`, [said, g.log.opened, !!(await b.live())], [second === null ? [first] : [first, second], opens, opens === 1])
+    may[0] = true
+    check(`colab: and it opens again afterwards, ${who}`, /Connected/.test(String(await colabTools(b, 'chat-a', yes, () => may[0])[0].run({}))))
+    await b.close()
+  }
+
   // No OK, no page.
   {
     const g = google({ pages: [true] })

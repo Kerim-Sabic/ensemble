@@ -49,6 +49,8 @@ export class ColabBridge {
   private users = new Set<string>()
   /** The one that opened it. */
   private owner = ''
+  /** The calls that wait for a page to open: the chat, and whether it may use Colab at this moment. */
+  private waiting = new Set<{ chat: string; still: () => boolean }>()
 
   constructor(private connect: () => Promise<ColabPeer>, private wait = { page: 75_000, tools: 10_000, call: 10 * MINUTE }) {}
 
@@ -97,14 +99,20 @@ export class ColabBridge {
       if (!there || only !== this.round || !this.users.has(chat)) throw new Error(CLOSED)
       return checked(there)
     }
-    if (this.opening) return checked(await this.opening)
-    const was = await this.live()
-    if (checked(was || []).length) return was!
-    this.opening ||= this.start(chat, still).finally(() => { this.opening = undefined })
-    return checked(await this.opening)
+    const me = { chat, still }
+    this.waiting.add(me)
+    try {
+      if (this.opening) return checked(await this.opening)
+      const was = await this.live()
+      if (checked(was || []).length) return was!
+      this.opening ||= this.start(chat).finally(() => { this.opening = undefined })
+      return checked(await this.opening)
+    } finally {
+      this.waiting.delete(me)
+    }
   }
 
-  private async start(chat: string, still: () => boolean): Promise<NotebookTool[]> {
+  private async start(chat: string): Promise<NotebookTool[]> {
     // Always a new one: Google's program takes no second page once the first has gone or never came.
     const closed = this.close()
     const round = this.round
@@ -112,7 +120,10 @@ export class ColabBridge {
     this.owner = chat
     await closed
     if (round !== this.round) throw new Error('Colab was switched off while it was starting.')
-    if (!still()) {
+    // Starting Google's program can take minutes, and access can be taken away meanwhile. It goes on while any agent of this
+    // chat that waits for the page may still use it.
+    const wanted = (): boolean => [...this.waiting].some((w) => w.chat === chat && w.still())
+    if (!wanted()) {
       await this.close()
       throw new Error(OFF)
     }
@@ -125,6 +136,10 @@ export class ColabBridge {
       throw new Error('Colab was switched off while it was starting.')
     }
     this.peer = peer
+    if (!wanted()) {
+      await this.close()
+      throw new Error(OFF)
+    }
     try {
       await peer.call(OPEN_TOOL, {}, { timeout: this.wait.page })
       // The page says that it is there a moment before its tools can be read.
@@ -149,7 +164,8 @@ export class ColabBridge {
     if (!still()) return { isError: true, text: OFF }
     if (!tools.some((t) => t.name === name)) return { isError: true, text: `The notebook has no tool "${clip(name, 80)}". It has: ${tools.map((t) => t.name).join(', ')}.` }
     try {
-      return shown(await (this.peer as ColabPeer).call(name, args, { signal, timeout: this.wait.call }))
+      const out = shown(await (this.peer as ColabPeer).call(name, args, { signal, timeout: this.wait.call }))
+      return still() ? out : { isError: true, text: OFF }
     } catch (e) {
       if (signal?.aborted) return { isError: true, text: 'Stopped waiting. A cell that was started may still be running in the notebook.' }
       if (late(e)) return { isError: true, text: 'No answer yet after 10 minutes. The cell may still be running: read the notebook before starting it again.' }

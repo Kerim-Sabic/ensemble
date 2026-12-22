@@ -33,9 +33,12 @@ export function resetTime(text: string, now: number): number | null {
     d.setHours(h, clock ? Number(clock[2]) : 0, 0, 0)
     return d.getTime()
   }
+  // "9:15 PM UTC" is not this computer's clock, and which day "Mon 9:00" is, is not worth a guess.
+  const elsewhere = !!clock && /^\s*(?:\(?(?!AM\b|PM\b)[A-Z]{2,5}\b|[+-]\d)/.test(text.slice(clock.index + clock[0].length))
+  const weekday = /\b(?:mon|tue|wed|thu|fri|sat|sun)(?:day|s|sday|nesday|r|rs|rsday|urday)?\b/i.test(text)
   const day = /\b([A-Za-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?\b/.exec(text) || /\b(\d{1,2})\.? ([A-Za-z]{3,9})\b/.exec(text)
   const month = day ? MONTHS.findIndex((m) => (/^\d/.test(day[1]) ? day[2] : day[1]).toLowerCase().startsWith(m)) : -1
-  if (day && month >= 0) {
+  if (day && month >= 0 && !elsewhere) {
     const n = Number(/^\d/.test(day[1]) ? day[1] : day[2])
     const at = new Date(now)
     const t = time(new Date(at.getFullYear(), month, n))
@@ -45,7 +48,7 @@ export function resetTime(text: string, now: number): number | null {
   const part = (unit: string): number => Number(new RegExp(`(\\d+)\\s*(?:${unit})\\b`, 'i').exec(text)?.[1] || 0)
   const ms = part('d|days?') * 24 * HOUR + part('h|hrs?|hours?') * HOUR + part('m|mins?|minutes?') * 60_000
   if (ms) return now + ms
-  if (!clock) return null
+  if (!clock || elsewhere || weekday || month >= 0) return null
   const today = time(new Date(now))
   return today > now ? today : time(new Date(now + 24 * HOUR))
 }
@@ -56,13 +59,13 @@ const SHARE = /(?<![\d.,])(100|\d{1,2})(?:[.,](\d{1,2}))?\s*%/
  * What may stand right before the share: a word that names the limit or the direction, a colon, "=" or a bracket. Whatever
  * else is there (a range, a sign, "to", "about", another number) makes it something other than one plain figure.
  */
-const BEFORE = /(?:^|[:=()[\]]|\b(?:limit|quota|allowance|usage|window|left|remaining|available|used|consumed|week|weekly|days?|hrs?|hours?|\d+h))\s*$/i
+const BEFORE = /(?:^|[:=()[\]·]|\b(?:limit|quota|allowance|usage|window|left|remaining|available|used|consumed|week|weekly|days?|hrs?|hours?|\d+h))\s*$/i
 /** A figure that goes on after the share: "65% - 70", "65% to 70". */
 const GOES_ON = /^\s*(?:[-–—−~±+/]|to\b|or\b|of\b)\s*[~<>≤≥]?\s*\d/i
 /** What may follow it: the direction, the name of the limit, and when it resets. Any other word may change what it means. */
-const AFTER = /^(?:left|remaining|available|used|consumed|of|the|your|this|in|at|on|and|gemini|limit|quota|allowance|usage|window|week|weekly|today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|five|days?|hours?|hrs?|minutes?|mins?|[ap]\.?m|utc|gmt|\d[\d:.]*(?:st|nd|rd|th|d|h|m|s|z|am|pm)?|\d+t[\d:.]+z?)$/i
-/** Words and signs that make a figure a bound or an estimate, wherever they stand in the line: "65% or less", "at most: 65%". */
-const LOOSE = /[~≈<>≤≥±+]|\b(?:at (?:most|least)|or (?:less|more|fewer|so)|up to|(?:less|more|fewer) than|under|over|below|above|about|around|approx\w*|roughly|almost|nearly|between|maximum|minimum|max|estimated?)\b/i
+const AFTER = /^(?:left|remaining|available|used|consumed|of|the|your|this|in|at|on|and|until|next|will|gemini|limit|quota|allowance|usage|window|week|weekly|today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|five|days?|hours?|hrs?|minutes?|mins?|[ap]\.?m|utc|gmt|\d[\d:.]*(?:st|nd|rd|th|d|h|m|s|z|am|pm)?|\d+t[\d:.]+z?)$/i
+/** Words and signs that make a figure a bound or an estimate, wherever they stand in the line ("65% or less", "at most: 65%"), or one about something else ("last week", "not used"). */
+const LOOSE = /[~≈<>≤≥±+]|\b(?:at (?:most|least)|or (?:less|more|fewer|so)|up to|(?:less|more|fewer) than|under|over|below|above|about|around|approx\w*|roughly|almost|nearly|between|maximum|minimum|max|estimated?|last|previous|past|not|yesterday|daily|month(?:ly)?)\b/i
 const plainAfter = (s: string): boolean => s.split(/[\s()[\],;:·•–—-]+/).map((w) => w.replace(/\.$/, '')).every((w) => !w || AFTER.test(w))
 
 /** The Gemini limits in Google's answer. A group of other models (Claude, GPT) in the same list is not this account's. */
@@ -71,13 +74,15 @@ export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
   // Columns say it once, above the rows: "Group  Limit  Remaining  Resets".
   const left = /\b(?:left|remaining|available)\b/i
   const used = /\b(?:used|consumed|usage)\b/i
-  const heads = lines.filter((l) => !/\d\s*%/.test(l)).join('\n')
+  const first = lines.findIndex((l) => SHARE.test(l))
+  const heads = lines.slice(0, Math.max(first, 0)).join('\n')
   const overall = left.test(heads) ? 'left' : /\b(?:used|consumed)\b/i.test(heads) ? 'used' : null
+  const unsure = new Set<keyof GeminiWindows>()
   const out: GeminiWindows = {}
   let group: 'gemini' | 'other' | null = null
   for (const line of lines) {
     if (/\bgemini\b/i.test(line)) group = 'gemini'
-    else if (/\b(?:claude|gpt|gpt-oss|anthropic|openai)\b/i.test(line)) group = 'other'
+    else if (/\b(?:claude|gpt|gpt-oss|anthropic|openai|third[- ]party|other models)\b/i.test(line)) group = 'other'
     const pct = SHARE.exec(line)
     if (!pct || group !== 'gemini') continue
     const cut = line.search(/\b(?:resets?|refresh(?:es)?|refills?|renews?)\b/i)
@@ -90,11 +95,17 @@ export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
     if (LOOSE.test(what) || !plainAfter(what.slice(pct.index + pct[0].length))) continue
     const way = left.test(what) && used.test(what) ? null : left.test(what) ? 'left' : used.test(what) ? 'used' : overall
     const value = Number(`${pct[1]}.${pct[2] || 0}`) / 100
-    if (!kind || !way || !(value >= 0 && value <= 1) || out[kind]) continue
+    if (!kind || !way || !(value >= 0 && value <= 1) ) continue
+    // Two figures for one limit: which one counts is not for us to say.
+    if (out[kind]) {
+      unsure.add(kind)
+      continue
+    }
     const when = resetTime(cut > pct.index ? line.slice(cut) : line.slice(pct.index + pct[0].length), now)
     const longest = (kind === 'weekly' ? 8 * 24 : 6) * HOUR
     out[kind] = { utilization: Math.round((way === 'left' ? 1 - value : value) * 1000) / 1000, resetsAt: when && when > now && when - now <= longest ? when : null }
   }
+  for (const kind of unsure) delete out[kind]
   return out
 }
 
