@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { ArrowRight, CornerUpRight, FileText, Search, SquarePen, X } from 'lucide-react'
 import type { Item } from '@shared/types'
-import { canMove, goneOf, movePlaces, moveScope, moveWill, rootOf, stopsAny, MOVE_SHOWN_MS, type MoveScope } from '@shared/move'
+import { canMove, goneNote, goneOf, movePlaces, moveScope, moveWill, rootOf, stopsAny, MOVE_SHOWN_MS, type MoveScope } from '@shared/move'
 import { agentKey, isBusy, useStore } from '@/store'
 import { api, cn, errorText, folderLabel, relative } from '@/lib/util'
 import { Button, IconButton, Modal } from '../ui'
@@ -101,7 +101,7 @@ export function MovedRow({ item }: { item: UserItem }) {
         ) : (
           <span className="font-medium">{moved.chatId ? moved.title : 'a new chat'}</span>
         )}
-        . {moved.note}
+        . {moved.chatId && !there ? goneNote(moved.note) : moved.note}
       </p>
     </div>
   )

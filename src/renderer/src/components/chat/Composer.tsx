@@ -438,10 +438,23 @@ export function Composer() {
     })
   }, [])
 
+  /** Other words are about to take the box. A message that was moved here is never written over: it waits above the box. */
+  const keepMoved = useCallback((): void => {
+    const box = { text: textRef.current, attachments: filesRef.current, extras: extrasRef.current }
+    const moves = drafts.get(slotRef.current)?.moves
+    if (!moves?.length || !hasBox(box)) return
+    drafts.setAside(slotRef.current, { ...box, why: 'earlier', moves })
+    drafts.clearBox(slotRef.current)
+    setAttachments([])
+    setExtras(NO_EXTRAS)
+    toast('Your message is kept above the box.')
+  }, [toast])
+
   useEffect(() => {
     const onSeed = (e: Event): void => {
       const detail = (e as CustomEvent<string | { text: string; attachments: Attachment[] }>).detail
       const seed = typeof detail === 'string' ? detail : detail.text
+      keepMoved()
       // A message taken back from the queue brings its files; a native review is approved again before it goes.
       if (typeof detail !== 'string') setAttachments(detail.attachments.map(({ name, path, kind }) => ({ name, path, kind })))
       // A bare "/goal ", "/loop 15m " or "/plan " from a starter turns the switch on instead,
@@ -529,7 +542,7 @@ export function Composer() {
       composerBus.removeEventListener('studio-review', onReview)
       uiBus.removeEventListener('focus-composer', focusEnd)
     }
-  }, [focusEnd, chatId])
+  }, [focusEnd, chatId, keepMoved])
 
   // A long draft: the box can grow to most of the window, and back. It goes back by itself once the box is empty.
   const [tall, setTall] = useState(false)
@@ -645,7 +658,8 @@ export function Composer() {
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
-      const target = failedTarget(sentFrom, created)
+      const home = moves?.[0].cwd ?? draftCwd
+      const target = failedTarget(sentFrom, created, { chats: useStore.getState().chats.map((c) => c.id), slot: newSlot(home, windows) })
       // Navigation to Mission control unmounts this composer. Its last slot still has a name,
       // but updating local React state there would lose the message.
       const showing = ref.current ? slotRef.current : null
@@ -658,11 +672,11 @@ export function Composer() {
         setUndo(sent.undo)
       } else {
         // Keep the folder from the send, including for the link in Continue working.
-        drafts.setAside(target, { text: sent.text, attachments: sent.attachments, extras: sent.extras, why: 'failed', moves }, isNewSlot(target) ? draftCwd : undefined)
+        drafts.setAside(target, { text: sent.text, attachments: sent.attachments, extras: sent.extras, why: 'failed', moves }, isNewSlot(target) ? (target === sentFrom ? draftCwd : home) : undefined)
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result])
+  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -685,13 +699,14 @@ export function Composer() {
     if (!last) return false
     const taken = last.queued ? await useStore.getState().dequeue(chatId, focusId, last.id, true) : null
     const from = taken || last
+    keepMoved()
     setText(from.text)
     if (from.attachments?.length) setAttachments(from.attachments)
     setUndo(null)
     setRecalled(!!taken)
     focusEnd()
     return true
-  }, [chatId, focusId, focusEnd])
+  }, [chatId, focusId, focusEnd, keepMoved])
 
   const enhance = useCallback(async () => {
     const original = text
@@ -948,7 +963,7 @@ export function Composer() {
           )}
         </div>
       )}
-      <ArrivedLine slot={slot} empty={!hasBox({ text, attachments, extras })} aside={aside.some((a) => a.why === 'moved')} />
+      <ArrivedLine slot={slot} empty={!hasBox({ text, attachments, extras }) || !drafts.get(slot)?.moves?.length} aside={aside.some((a) => a.why === 'moved')} />
       {aside.length > 0 && (
         <div data-aside className="mb-2 animate-rise rounded-[14px] bg-surface py-1.5 pr-1.5 pl-3.5 text-[12.5px] shadow-card">
           {aside.map((a, i) => (

@@ -1544,6 +1544,7 @@ export class Hub implements SessionHost {
     if (gone) this.auto.drop(gone)
     this.chats.delete(id)
     this.movesWithout(id)
+    this.moveStep?.('unlinked')
     this.away.chatGone(id)
     this.tasks.delete(id)
     this.handoffStore.drop(path.join(this.dataDir, 'chats', id, 'tasks.json'))
@@ -3086,7 +3087,7 @@ export class Hub implements SessionHost {
   }
 
   /** For the checks of a move: told each step as it is reached, so a process can be ended right there. */
-  moveStep?: (step: 'stopped' | 'saved' | 'withdrawn' | 'left' | 'sending' | 'sent') => void | Promise<void>
+  moveStep?: (step: 'stopped' | 'saved' | 'withdrawn' | 'left' | 'unlinked' | 'sending' | 'sent') => void | Promise<void>
 
   /**
    * Stops what is in this chat for one message and nothing else: replies under way, parts handed out, notes about them
@@ -3221,10 +3222,11 @@ export class Hub implements SessionHost {
 
   /** At the start: moves the last run did not finish are finished, and a draft that was being sent is looked for where it went. */
   private finishMoves(): void {
+    // Where they were going may have been deleted just before the app ended.
+    for (const to of new Set(this.moves.all().map((e) => e.to))) if (to && !this.chats.has(to)) this.movesWithout(to)
     for (const e of [...this.moves.all()]) {
       try {
-        if (e.to && !this.chats.has(e.to)) this.moves.mark(e.id, { to: null, title: 'a new chat' })
-        if (!e.left) this.leave({ ...e, ...(e.to && !this.chats.has(e.to) ? { to: null, title: 'a new chat' } : {}) })
+        if (!e.left) this.leave(e)
         if (e.sent) {
           if (this.arrived(e.sent, e.id)) this.moves.drop([e.id], true)
           else this.moves.mark(e.id, { sent: undefined })
@@ -3243,8 +3245,9 @@ export class Hub implements SessionHost {
 
   /** Sends a message that was a moved draft. The draft counts until the message is saved in this chat, and not a moment longer. */
   private arriving<T>(req: SendRequest, run: () => T): T {
-    const ids = (Array.isArray(req.moves) ? req.moves : []).filter((id) => this.moves.all().some((e) => e.id === id))
-    if (!ids.length) return run()
+    const all = Array.isArray(req.moves) ? req.moves : []
+    if (!all.length) return run()
+    const ids = all.filter((id) => this.moves.all().some((e) => e.id === id))
     for (const id of ids) this.moves.mark(id, { sent: req.chatId })
     this.moveStep?.('sending')
     let out: T
@@ -3254,7 +3257,9 @@ export class Hub implements SessionHost {
       for (const id of ids) this.moves.mark(id, { sent: undefined })
       throw e
     }
+    // The draft is on its way out of the window's storage: the message, and a chat made for it just now, go to disk first.
     for (const s of this.sessionsOf(req.chatId)) s.flush()
+    this.saveChats.flush()
     // A command or a loop leaves no row of its own. Anything else that has not come to stand here yet is looked for at the next start.
     const command = !!req.loop || req.text.trim().startsWith('/')
     this.moveStep?.('sent')

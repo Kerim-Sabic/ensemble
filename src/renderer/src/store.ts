@@ -606,7 +606,7 @@ export const useStore = create<State>((set, get) => {
       api.onEvent(receive)
       startFrames()
       const b = await api.bootstrap()
-      await settleMoves(b.env.platform === 'win32')
+      await settleMoves(b.env.platform === 'win32', b.chats.map((c) => c.id))
       const mq = window.matchMedia('(prefers-color-scheme: dark)')
       mq.addEventListener('change', (e) => set({ dark: e.matches }))
       set({

@@ -104,6 +104,9 @@ export function moveWill(i: { name: string; waiting: boolean; shared: boolean; b
   return `${i.name} stops working on it here${i.tasks ? `, and ${i.tasks === 1 ? 'the part' : `the ${i.tasks} parts`} handed to teammates ${i.tasks === 1 ? 'is' : 'are'} called off` : ''}.${i.shared ? ' What is also for something else goes on.' : ''}${kept}`
 }
 
+/** The note once the chat it went to has been deleted: whatever was still a draft there went on to a new chat. */
+export const goneNote = (note: string): string => note.replace(/^It is a draft there\./, 'That chat has been deleted since. If you had not sent it, it is now a draft for a new chat.')
+
 /** What became of it, for the small note that stays in its place. */
 export function movedNote(how: MovedMessage['how'], tasks: number, missing: string[], shared = false): string {
   const files = missing.length ? ` ${missing.length === 1 ? `${missing[0]} is` : `${missing.length} files are`} no longer on this computer and did not go along.` : ''
