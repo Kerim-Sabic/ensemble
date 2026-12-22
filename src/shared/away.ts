@@ -535,7 +535,7 @@ export function headline(c: AwayCounts): string {
     if (n) parts.push(`${count(n, !parts.length)} ${n === 1 ? one : many}`)
   }
   say(c.done, 'chat finished', 'chats finished')
-  say(c.part || 0, parts.length ? 'finished in part' : 'chat finished in part', parts.length ? 'finished in part' : 'chats finished in part')
+  say(c.part || 0, parts.length ? 'in part' : 'chat finished in part', parts.length ? 'in part' : 'chats finished in part')
   say(c.waiting, parts.length ? 'needs you' : 'chat needs you', parts.length ? 'need you' : 'chats need you')
   say(c.broke, parts.length ? 'did not finish' : 'chat did not finish', parts.length ? 'did not finish' : 'chats did not finish')
   if (!parts.length) return c.running ? `${count(c.running, true)} ${c.running === 1 ? 'chat is' : 'chats are'} still being worked on.` : 'Nothing happened while you were away.'

@@ -121,13 +121,14 @@ export function ArrivedLine({ slot, empty, aside }: { slot: string; empty: boole
     if (there) had.current = true
     else if (a && had.current) arrived(slot)
   }, [there, a, slot])
-  if (!a) return null
+  // Beside a draft, the message's own row below says where it stands; this line then only adds what it lost on the way.
+  if (!a || (a.how === 'beside' && !a.more)) return null
   return (
     <div role="status" data-arrived className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface py-1.5 pr-1.5 pl-3.5 text-[12.5px] shadow-card">
       <CornerUpRight aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />
       <span className="min-w-0 flex-1 leading-snug text-ink-2">
-        <span className="font-medium text-ink">{a.how === 'box' ? `Moved here from “${a.from}”, not sent.` : 'Your draft here keeps the box.'}</span>{' '}
-        {a.how === 'box' ? 'Send it when it reads right.' : `The message from “${a.from}” waits below, not sent.`}
+        <span className="font-medium text-ink">Moved here from “{a.from}”, not sent.</span>
+        {a.how === 'box' && !a.more && ' Send it when it reads right.'}
         {a.more && <span className="text-warn"> {a.more}</span>}
       </span>
       <button type="button" aria-label="Hide this line" onClick={() => arrived(slot)} className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-4 outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--link)]">

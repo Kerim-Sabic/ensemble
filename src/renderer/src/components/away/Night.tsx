@@ -73,7 +73,7 @@ export function Night({ digest, title, note, corner, ends, sweep, onRow }: { dig
       <Sky from={from} to={to} />
       <div className="flex items-start gap-4 px-[clamp(18px,3.4cqw,36px)] pt-[clamp(20px,3.2cqw,34px)]">
         <div className="min-w-0 flex-1">
-          <h1 className="max-w-[24ch] text-[clamp(25px,3.7cqw,40px)] leading-[1.08] font-semibold tracking-[-0.032em] text-balance">{title}</h1>
+          <h1 className="max-w-[27ch] text-[clamp(25px,3.7cqw,40px)] leading-[1.08] font-semibold tracking-[-0.032em] text-balance">{title}</h1>
           <p className="tabular mt-3 text-[13.5px] text-white/80">{note}</p>
         </div>
         {corner}

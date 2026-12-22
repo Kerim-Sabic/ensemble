@@ -160,7 +160,7 @@ function limits(c: Ctx): void {
     (storyOf(input(answered, { tasks: [task('t1', 'cancelled', at(2))] })) as AwayStory).short,
   ], [undefined, undefined])
   const n = countsOf([part, { chatId: 'b', state: 'done' }, { chatId: 'c', state: 'done' }], new Set())
-  c.same('away85: the headline does not count it as finished', [n, headline(n), headline({ done: 0, part: 1, running: 0, broke: 0, waiting: 0 }), worthOffering({ done: 0, part: 1, running: 0, broke: 0, waiting: 0 })], [{ done: 2, part: 1, running: 0, broke: 0, waiting: 0 }, 'Two chats finished and one finished in part.', 'One chat finished in part.', true])
+  c.same('away85: the headline does not count it as finished', [n, headline(n), headline({ done: 0, part: 1, running: 0, broke: 0, waiting: 0 }), worthOffering({ done: 0, part: 1, running: 0, broke: 0, waiting: 0 })], [{ done: 2, part: 1, running: 0, broke: 0, waiting: 0 }, 'Two chats finished and one in part.', 'One chat finished in part.', true])
   const parked = storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined, parkedUntil: at(9) }), task('t2', 'done', at(1))] })) as AwayStory
   c.same('away85: work that waits for allowance is not finished: it is still going, and says when it goes on', [parked.state, parked.resumesAt], ['running', at(9)])
   c.same('away85: after a crash the cut work is stopped, whatever its parts say', (storyOf(input(turn, { tasks: [task('t1', 'queued', 0, { finishedAt: undefined })], chat: { id: 'k', title: 't', cwd: 'C:/w', recovery: { at: at(1), tasks: ['t1'], agents: ['mate'] } } as unknown as Chat })) as AwayStory).state, 'stopped')
@@ -389,8 +389,7 @@ async function move(c: Ctx): Promise<void> {
     await c.until('everybody to stop again', quiet)
 
     // What is kept, and what a restart makes of it.
-    const text = hub.exportChat ? await hub.exportChat(here.id) : ''
-    c.check('away85 move: a copy of the chat says where it went', typeof text !== 'string' || !text || text.includes('> Moved to Pricing page'))
+    c.check('away85 move: a copy of the chat says where it went', hub.chatMarkdown(here.id).includes('> Moved to Pricing page'))
     c.check('away85 move: a new lead is not told to do it', !hub.sessions.get(`${here.id}:${lead.id}`)!.lastUserText().includes('every page'))
     await hub.dispose()
     const kept = JSON.parse(fs.readFileSync(path.join(dataDir, 'chats', here.id, `${lead.id}.json`), 'utf8')) as Item[]
