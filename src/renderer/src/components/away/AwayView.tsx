@@ -188,7 +188,7 @@ export function AwayView() {
 
 function ScopePick({ scope, onPick }: { scope: AwayScope; onPick(v: AwayScope): void }) {
   return (
-    <div className="flex shrink-0 gap-0.5 rounded-[10px] bg-white/10 p-0.5" role="group" aria-label="Which time to show">
+    <div className="flex shrink-0 gap-0.5 rounded-[10px] bg-white/10 p-0.5 backdrop-blur-[5px]" role="group" aria-label="Which time to show">
       {([['last', 'While away'], ['day', 'Last 24 hours']] as const).map(([v, label]) => (
         <button
           key={v}
