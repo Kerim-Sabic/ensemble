@@ -541,7 +541,7 @@ export class CodexRuntime implements AgentRuntime {
       this.abort = new AbortController()
       // The approval this turn started with stays for its own work when the person adds words; a cut ends it for the turn.
       const keep = !this.offlineCut && (allowNativeVideo(this.o, input) || more.some(m => allowNativeVideo(this.o, m)))
-      const said = more.length ? [`${more.map((m) => m.text).join('\n\n')}\n\n(The person sent this while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`] : []
+      const said = more.length ? [`${more.map((m) => m.text).join('\n\n')}\n\n(${more.every((m) => m.origin.kind === 'peer') ? 'This reached you' : 'The person sent this'} while you were working, so your last step was stopped to let you read it. Carry on from where you were, taking it into account.)`] : []
       if (this.videoCut && !cutTold) {
         cutTold = true
         said.push(`(Ensemble: native video review is off for the rest of this reply because ${this.videoCut}. Do not call video_view or get_metadata again now. Answer from the frames and sound you already received, and list the clips and times you did not inspect so the person can ask again later.)`)

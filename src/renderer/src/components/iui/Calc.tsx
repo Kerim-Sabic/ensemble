@@ -2,11 +2,12 @@
 // again as you type or drag, and an optional chart of one answer across one input's range.
 import { useId, useMemo, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { formatValue, runCalc, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
+import { calcText } from '@shared/iui-live'
+import { formatValue, runCalc, whyNoAnswer, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
-import { ChartPlot, useWidth } from './Chart'
-import { Card } from './kit'
+import { ChartPlot, cropped, useWidth } from './Chart'
+import { Do, Foot, Notes, offer, Sheet } from './kit'
 
 const SWEEP = 40
 
@@ -89,7 +90,7 @@ function InputRow({ inp, raw, onChange, id }: { inp: CalcInput; raw: string; onC
   )
 }
 
-export function Calc({ block }: { block: CalcBlock }) {
+export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
   const id = useId()
   const start = useMemo(() => Object.fromEntries(block.inputs.map((i) => [i.name, String(i.default)])), [block])
   const [raw, setRaw] = useState<Record<string, string>>(start)
@@ -131,8 +132,9 @@ export function Calc({ block }: { block: CalcBlock }) {
   }, [block, values])
 
   const main = block.outputs.findIndex((o) => o.main)
+  const why = block.outputs.map((_, i) => whyNoAnswer(block, values, i))
   return (
-    <Card
+    <Sheet
       title={block.title}
       label="Calculator"
       aside={
@@ -151,11 +153,12 @@ export function Calc({ block }: { block: CalcBlock }) {
           ))}
         </div>
         <div className="min-w-0">
-          <div className="rounded-[10px] bg-surface-2 p-3.5 shadow-[inset_0_0_0_1px_var(--line)]" aria-live="polite" role="group" aria-label="Results">
+          <div className="" aria-live="polite" role="group" aria-label="Results">
             {main >= 0 && (
               <div className="mb-2">
                 <div className="text-[12px] text-ink-3">{block.outputs[main].label}</div>
-                <div className="tabular mt-0.5 text-[28px] leading-tight font-semibold tracking-[-0.025em] text-ink">{formatValue(results[main], block.outputs[main].format, block.outputs[main].unit, block.outputs[main].digits)}</div>
+                <div className="tabular mt-0.5 text-[34px] leading-tight font-semibold tracking-[-0.032em] text-ink">{formatValue(results[main], block.outputs[main].format, block.outputs[main].unit, block.outputs[main].digits)}</div>
+                {why[main] && <div className="text-[12.5px] leading-snug text-ink-2">{why[main]}.</div>}
               </div>
             )}
             <div className="space-y-0">
@@ -163,7 +166,7 @@ export function Calc({ block }: { block: CalcBlock }) {
                 i === main ? null : (
                   <div key={i} className="flex items-baseline gap-3 border-t border-line py-1.5 first:border-t-0">
                     <span className="min-w-0 flex-1 text-[12.5px] text-ink-2">{o.label}</span>
-                    <span className={cn('tabular text-[13.5px] font-medium', Number.isFinite(results[i]) ? 'text-ink' : 'text-ink-3')}>{formatValue(results[i], o.format, o.unit, o.digits)}</span>
+                    <span className={cn('tabular text-[13.5px] font-medium', Number.isFinite(results[i]) ? 'text-ink' : 'text-ink-3')}>{why[i] && <span className="mr-2 font-normal text-ink-3">{why[i]}</span>}{formatValue(results[i], o.format, o.unit, o.digits)}</span>
                   </div>
                 ),
               )}
@@ -179,7 +182,15 @@ export function Calc({ block }: { block: CalcBlock }) {
           )}
         </div>
       </div>
-    </Card>
+      <Foot
+        action={
+          <Do onClick={() => void offer(calcText(block, values))} disabled={!results.some(Number.isFinite)} title="Puts the inputs and results in the message box. You send it.">
+            Use these numbers
+          </Do>
+        }
+      />
+      <Notes facts={[chart && cropped(chart), ...(notes || [])].map((x) => x || undefined)} />
+    </Sheet>
   )
 }
 

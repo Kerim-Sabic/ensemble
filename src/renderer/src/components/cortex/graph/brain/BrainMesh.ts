@@ -38,6 +38,7 @@ const TISSUE_FRAG = `
   uniform vec3 uBase;
   uniform float uBaseAmt;
   uniform float uMute;
+  uniform float uLife;
   uniform float uGlowAt;
   uniform float uTime;
   uniform float uCavity;
@@ -70,7 +71,7 @@ const TISSUE_FRAG = `
     float folia = 1.0 - uFolia * 0.6 * smoothstep(-0.2, 0.9, band);
     vec3 neutral = mix(vec3(0.70, 0.72, 0.80), vec3(0.74, 0.70, 0.84), uDeep);
     // The lobe's own colour; muted to grey when another lobe is in focus.
-    float own = uBaseAmt * (1.0 - uMute * (1.0 - step(0.01, uTintAmt)));
+    float own = uBaseAmt * (1.0 - uMute * (1.0 - step(0.01, uTintAmt))) * uLife;
     vec3 tint = mix(neutral, uBase, own);
     tint = mix(tint, uTint, min(1.0, uTintAmt * 1.6));
     // The body: lit crests, occluded grooves, a warm glow where the light does not reach directly.
@@ -80,6 +81,8 @@ const TISSUE_FRAG = `
     col += tint * vec3(1.0, 0.72, 0.62) * pow(1.0 - key, 2.0) * 0.022 * occ;
     // The rim: where the shell is seen edge-on, plus the light from behind.
     col += mix(vec3(0.66, 0.76, 0.96), tint, 0.72) * fres * (0.26 + 0.42 * back);
+    // Travelling through time, a part of the brain that has no notes yet is dark, clear glass.
+    col *= mix(0.5, 1.0, uLife);
     // A faint broad sheen only: the surface is matte.
     vec3 H = normalize(L1 + V);
     float nh = max(dot(N, H), 0.0);
@@ -135,6 +138,8 @@ export interface LoadedBrain {
   setDeepSolid(o: number): void
   /** 0..1: how far the lobes that are not in focus fall back to grey. */
   setMute(m: number): void
+  /** 0..1: how far one parcel has its colour. 1 normally; less while an earlier day is shown and its notes are still to come. */
+  setLife(index: number, life: number): void
   dispose(): void
 }
 
@@ -487,6 +492,7 @@ function assemble(geo: BrainGeometry): LoadedBrain {
         uTintAmt: { value: 0 },
         uBase: { value: new THREE.Color(1, 1, 1) },
         uBaseAmt: { value: 0 },
+        uLife: { value: 1 },
         uGlowAt: { value: 0 },
         uCavity: { value: isSulcus(b.id) ? 0.86 : 1 },
         uDeep: { value: outer ? 0 : 1 },
@@ -582,6 +588,10 @@ function assemble(geo: BrainGeometry): LoadedBrain {
     },
     setMute(m) {
       shared.uMute.value = m
+    },
+    setLife(index, life) {
+      const m = materials[index]
+      if (m) m.uniforms.uLife.value = life
     },
     dispose() {
       group.traverse((o) => {

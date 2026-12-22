@@ -32,8 +32,8 @@ interface Props {
   onFlat(v: boolean): void
   pathOn: boolean
   onPath(): void
-  growth: boolean
-  onGrowth(): void
+  /** The timeline: whether it plays, whether it is shown. Absent where the view has none. */
+  growth?: { playing: boolean; play(): void; shown: boolean; show(v: boolean): void }
   /** The simulated activity control, when the view has it. */
   firing?: { on: boolean; toggle(): void }
 }
@@ -92,6 +92,7 @@ export function ViewMenu(p: Props) {
             {check('Missing notes', p.showMissing, p.onShowMissing, 'Linked to, but not written yet')}
             {check('Imported library', p.showImported, p.onShowImported)}
             {check('Only notes with no links', p.onlyOrphans, p.onOnlyOrphans)}
+            {p.growth && check('Timeline', p.growth.shown, p.growth.show, 'The days your knowledge grew, along the bottom')}
             {check('Flat map instead of 3D', p.flat, p.onFlat)}
           </div>
 
@@ -116,7 +117,7 @@ export function ViewMenu(p: Props) {
           <div className="cp-sep" />
           <div className="cp-btns">
             <button className="cp-btn" aria-pressed={p.pathOn} onClick={() => { p.onPath(); close() }}>{p.pathOn ? 'Stop the path' : 'Trace a path'}</button>
-            <button className="cp-btn" aria-pressed={p.growth} onClick={p.onGrowth}>Replay growth</button>
+            {p.growth && <button className="cp-btn" aria-pressed={p.growth.playing} onClick={() => { p.growth!.play(); close() }}>{p.growth.playing ? 'Pause' : 'Play its growth'}</button>}
             {p.firing && <button className="cp-btn" aria-pressed={p.firing.on} onClick={p.firing.toggle}>Simulated activity</button>}
           </div>
         </div>

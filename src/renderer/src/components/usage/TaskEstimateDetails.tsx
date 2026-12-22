@@ -23,7 +23,7 @@ export function TaskEstimateDetails({ task }: { task: Task }) {
   return <details className="mt-1.5" onToggle={e => expand(e.currentTarget.open)} data-estimate-details>
     <summary className="w-fit cursor-pointer text-link">Which accounts were used?</summary>
     {open && <div className="mt-2 rounded-xl bg-surface-2 px-3 py-2.5 leading-relaxed text-ink-2">
-      <p>Dollar figures estimate token usage at API rates. A subscription may cover this work. Only your provider can confirm charges or credits used.</p>
+      <p>These dollars are estimates at API prices, not a bill. On a plan they show what the same work would have cost through the API. Your provider’s billing page has the real charges.</p>
       {sources === undefined ? <p>Reading the local usage log…</p> : sources === null ? <p>The local usage log is unavailable.</p> :
         <>
           <ul className="divide-y divide-line">
@@ -34,7 +34,7 @@ export function TaskEstimateDetails({ task }: { task: Task }) {
           </ul>
           {mismatch && <p className="mt-1">The usage log and task totals differ. The log holds up to 400 days of recorded turns.</p>}
         </>}
-      <p className="text-ink-3">Unpriced means the provider supplied no usable estimate. Every recorded attempt counts, including retries.</p>
+      <p className="text-ink-3">“Billing not known” means the app was not told who pays: the provider does not say, the plan’s allowance was used up, or the work is from before the app kept this. Every attempt counts, including retries.</p>
     </div>}
   </details>
 }

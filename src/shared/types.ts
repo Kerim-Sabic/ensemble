@@ -86,6 +86,8 @@ export interface AccountStatus {
   state: 'checking' | 'ready' | 'signed-out' | 'error'
   email?: string
   plan?: string
+  /** How this sign-in pays, when it says so: with a plan, or by use through the API (src/shared/billing.ts). */
+  pays?: import('./billing').Pays
   organization?: string
   error?: string
   models?: ModelOption[]
@@ -127,6 +129,8 @@ export interface AccountUsage {
   weekly?: UsageWindow
   scoped?: { label: string; utilization: number; resetsAt: number | null }[]
   resets?: AccountResets
+  /** ChatGPT: whether the account holds credits that pay once the allowance is used. Absent: not read. */
+  credits?: boolean
   updatedAt: number
   /** Where the account stands, worked out by the app from the windows above (see shared/failover.ts). */
   supply?: Supply
@@ -239,7 +243,7 @@ export interface Settings {
   smartModels: boolean
   /** Opt in to one automatic worker per free sign-in, keeping the lead's sign-in clear. */
   idleAccounts?: boolean
-  /** A lighter reply for simple messages in Auto, and activity checks without a provider. */
+  /** A lighter reply for simple messages in Auto (on unless false), and, when true, activity questions answered without a provider. */
   quickReplies?: boolean
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
@@ -327,6 +331,8 @@ export interface Chat {
   pinned?: boolean
   /** In a shared project (joined by a code): its name, who else is in it, and whether it is connected. */
   shared?: import('./rooms').ChatShared
+  /** Whether other people were ever in it; it stays true after sharing stops. Absent: a chat from before this was kept, so nobody knows. */
+  everShared?: boolean
   snippet?: string
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
@@ -581,6 +587,27 @@ interface ItemBase {
   ts: number
 }
 
+/**
+ * On a request to the person that Ensemble closed on (src/shared/asks.ts): before they answered
+ * ('waiting'), or right after a yes, before it is known what came of it ('answered'). The agent that
+ * asked is gone, so it can be read but never answered. `done`: the work was picked up, or left.
+ */
+export interface AskCut {
+  when: 'waiting' | 'answered'
+  done?: boolean
+}
+
+/** One such request, as the offer to continue lists it. */
+export interface AskLeft {
+  who: string
+  itemId: string
+  ask: 'permission' | 'question' | 'signin'
+  when: AskCut['when']
+  title: string
+  detail?: string
+  answer?: string
+}
+
 export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
@@ -637,6 +664,7 @@ export type Item =
       expiresAt?: number
       /** Why it asks and what the run has touched, a line each, for the card. */
       risk?: string[]
+      cut?: AskCut
     })
   | (ItemBase & {
       /** An agent needs the user to sign in to a site in its browser, and waits. */
@@ -646,6 +674,7 @@ export type Item =
       url: string
       why?: string
       status: 'pending' | 'done' | 'skipped' | 'expired'
+      cut?: AskCut
     })
   | (ItemBase & {
       kind: 'question'
@@ -654,13 +683,14 @@ export type Item =
       parallel?: ParallelPreview
       status: 'pending' | 'answered' | 'expired'
       answers?: Record<string, string>
+      cut?: AskCut
     })
   | (ItemBase & {
       kind: 'notice'
       level: 'info' | 'warn' | 'error'
       text: string
       /** A one-click way out of the problem the notice describes. */
-      action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean }
+      action?: { kind: 'switch-lead'; to: string; done?: boolean } | { kind: 'resume'; done?: boolean; asks?: AskLeft[]; left?: boolean }
       /** The app moved the lead by itself because the old one ran out of usage: drawn as a handover row. */
       handover?: { from: string; to: string; why: 'out' | 'low'; until: number | null }
       /**
@@ -724,6 +754,8 @@ export type Item =
       requestedEffort?: string
       /** The model the reply ran on. */
       model?: string
+      /** The app ran this reply light by itself (shared/simple.ts), and what kind of message it answered. */
+      eased?: 'talk' | 'question' | 'followup'
       undone?: boolean
     })
 
@@ -781,6 +813,13 @@ export interface Task {
   usage?: UsageTotal
   /** Tool steps over all of the task's turns, for its limit (src/shared/runaway.ts). */
   steps?: number
+  /**
+   * The owner was told, once, that the task is close to its limit (src/shared/limit-report.ts): when, what it was
+   * told, and the steps taken by then. `past`: it was already over when its turn began, so it has a few steps to report.
+   */
+  nearLimit?: { to: string; at: number; what: string; steps: number; past?: boolean }
+  /** The app stopped it: 'limit' (past a limit) or 'loop' (going round in circles). Its report is the app's own record. */
+  stopped?: 'limit' | 'loop'
   /** What kind of work it is, worked out from its title and brief: research, code, review, writing, media, routine. */
   kind?: string
   /** Set when the app chose the model, not whoever handed the task out, with the reason. */
@@ -1267,6 +1306,8 @@ export interface SendRequest {
    * person typing it. Such a message is never read as an app command and carries no mode, goal or loop.
    */
   fromControl?: boolean
+  /** "Think longer" on a quick reply: the same words again, never run light. */
+  thorough?: boolean
 }
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
@@ -1525,6 +1566,8 @@ export interface EnsembleApi extends OperatorBridge {
   cortexReview(): Promise<ReviewItem[]>
   cortexDecide(id: string, state: ReviewItem['state'], snoozeDays?: number): Promise<void>
   cortexGraph(opts?: { focus?: string; depth?: 1 | 2 | 3; max?: number; orphans?: boolean }): Promise<CortexGraphData>
+  /** Time travel: when each note was written, what changed and was linked, and where it came from. `chats` looks through the chats first. */
+  cortexTime(opts?: { chats?: boolean; note?: string }): Promise<import('./cortex-time').CortexTime | null>
   cortexActivity(): Promise<CortexActivity[]>
   /** Tags and property names of every note, read from the library's cached index (no note is read here). Used by the Tags pane. */
   cortexPropertyIndex(): Promise<import('./cortex-types').CortexPropertyIndexRow[]>
@@ -1591,6 +1634,8 @@ export interface EnsembleApi extends OperatorBridge {
   onCortexDiagnose(cb: (ev: CortexDiagnoseProgress) => void): () => void
 
   send(req: SendRequest): Promise<void>
+  /** The person is typing in a chat: start what their message will go to, ahead of Send. No model is called. */
+  prepareChat(chatId: string, to: string, draft: string, fresh?: { cwd?: string | null; folderId?: string | null }): Promise<boolean>
   stop(chatId: string, accountId?: string): Promise<void>
 
   /** Sets the chat's goal and puts the lead to work on it. null takes the goal off the chat (it stops if it was running). */

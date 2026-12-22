@@ -204,6 +204,8 @@ export interface SendOptions {
   scope?: SendRequest['scope']
   /** Sent from a Work move: the request it follows up (SendRequest.work). */
   work?: { requestId: string }
+  /** "Think longer" on a quick reply (SendRequest.thorough). */
+  thorough?: boolean
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`
@@ -781,7 +783,8 @@ export const useStore = create<State>((set, get) => {
               tasks: { ...st.tasks, [chat.id]: [] },
             }
           })
-        } else if (to && s.focus[chatId] !== to) {
+          // An answer given in a teammate's card leaves the person where they are.
+        } else if (to && !opts?.fromControl && s.focus[chatId] !== to) {
           set((st) => ({ focus: { ...st.focus, [chatId as string]: to } }))
         }
         const req: SendRequest = { chatId, to: target, text, attachments }
@@ -789,6 +792,7 @@ export const useStore = create<State>((set, get) => {
         if (opts?.goal) req.goal = opts.goal
         else if (opts?.loop) req.loop = opts.loop
         if (opts?.fromControl) req.fromControl = true
+        if (opts?.thorough) req.thorough = true
         if (opts?.geminiReview && !req.mode && !req.goal && !req.loop && !req.fromControl) req.geminiReview = opts.geminiReview
         if (opts?.work && !req.mode && !req.goal && !req.loop && !req.fromControl) req.work = opts.work
         if (opts?.scope && !req.mode && !req.goal && !req.loop && !req.fromControl && !req.work) req.scope = opts.scope

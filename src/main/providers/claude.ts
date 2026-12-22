@@ -17,6 +17,7 @@ import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionS
 import type { TurnUsage } from '@shared/usage'
 import { AsyncQueue, cleanEnv, clip, mimeOf, uid } from '../util'
 import { NO_QUESTION_WORDS } from '@shared/fullaccess'
+import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
@@ -186,6 +187,11 @@ export function guarded(options: Options, gate: NonNullable<RuntimeOptions['guar
 }
 
 export class ClaudeRuntime implements AgentRuntime {
+  static effortWaitMs = 1500
+  /** The lighter effort the running program was last given, or null at its own. */
+  private lighter: string | null = null
+  /** A message waits for that change, so nothing may go to the program ahead of it. */
+  private held = false
   private q: Query | null = null
   private input = new AsyncQueue<SDKUserMessage>()
   private disposed = false
@@ -193,6 +199,8 @@ export class ClaudeRuntime implements AgentRuntime {
   private turnStart = 0
   private inTurn = false
   private lastError: string | null = null
+  /** The program said this account is past its plan's allowance and on extra usage. */
+  private extra = false
   private pendingText: string[] = []
   private pendingThinking: string[] = []
   private blocks = new Map<number, { id: string; kind: 'text' | 'thinking' }>()
@@ -450,6 +458,7 @@ export class ClaudeRuntime implements AgentRuntime {
         const usage = usageFromEvent(m.rate_limit_info as unknown as Record<string, unknown>)
         if (usage) this.emit({ type: 'usage', usage })
         if (m.rate_limit_info.status === 'rejected') this.lastError = 'rate_limit'
+        if (typeof m.rate_limit_info.isUsingOverage === 'boolean') this.extra = m.rate_limit_info.isUsingOverage
         return
       }
 
@@ -498,7 +507,7 @@ export class ClaudeRuntime implements AgentRuntime {
           steps: m.num_turns,
           tokens: m.usage?.output_tokens || undefined,
           // The main loop's tokens for this turn (the SDK reports them per turn), and the running cost total for the conversation.
-          usage: claudeUsage(m.usage as Parameters<typeof claudeUsage>[0]),
+          usage: paidExtra(claudeUsage(m.usage as Parameters<typeof claudeUsage>[0]), this.extra),
           costTotal: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined,
           checkpoint: this.edited ? m.user_message_uuid || this.turnId || undefined : undefined,
           reason: failed ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
@@ -526,6 +535,8 @@ export class ClaudeRuntime implements AgentRuntime {
         } else if (m.subtype === 'task_progress' && m.tool_use_id) {
           this.emit({ type: 'tool-heartbeat', id: m.tool_use_id })
         }
+        // The program has read the message and is asking the model: said while the first words are on their way.
+        if (m.subtype === 'init' && this.inTurn && !this.moved) this.emit({ type: 'status', text: 'Waiting for the model' })
         if (m.subtype === 'init') {
           // Once the copy exists it is ours: later restarts carry on in it rather than copying again.
           if (this.o.forkSession && this.o.resumeId && m.session_id !== this.o.resumeId) this.o.forkSession = false
@@ -603,6 +614,11 @@ export class ClaudeRuntime implements AgentRuntime {
     }
   }
 
+  /** The program starts and waits for its first message: nothing reaches the model until send. */
+  prepare(): void {
+    if (!this.disposed && !this.q) this.restart()
+  }
+
   send(input: TurnInput): void {
     if (this.disposed) return
     if (!this.q) this.restart()
@@ -627,17 +643,43 @@ export class ClaudeRuntime implements AgentRuntime {
     const plain = content.length === 1 && input.origin.kind === 'human'
     // Naming the message ourselves gives the turn an undo point we can refer to later.
     this.turnId = randomUUID()
-    this.input.push({
+    const message: SDKUserMessage = {
       type: 'user',
-      uuid: this.turnId,
+      uuid: this.turnId as SDKUserMessage['uuid'],
       message: { role: 'user', content: (plain ? input.text : content) as never },
       parent_tool_use_id: null,
       origin: input.origin.kind === 'human' ? { kind: 'human' } : { kind: 'peer', from: input.origin.name, name: input.origin.name },
-    })
+    }
+    const queue = this.input
+    const push = (): void => queue.push(message)
+    // A light turn lowers the effort of the running program, and the next ordinary one puts it back.
+    const q = this.q
+    if (!q || (input.effort || null) === this.lighter) return push()
+    this.lighter = input.effort || null
+    // The change goes first; one that does not answer never holds the message.
+    this.held = true
+    let gone = false
+    const go = (): void => {
+      if (gone) return
+      gone = true
+      clearTimeout(limit)
+      // A later message has taken this one's place: it stays unsent.
+      if (this.turnId !== message.uuid) return
+      this.held = false
+      // Stopped while the change was on its way: the message is not sent after all.
+      if (!this.interrupted) return push()
+      this.inTurn = false
+      this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: Date.now() - this.turnStart })
+    }
+    const limit = setTimeout(go, ClaudeRuntime.effortWaitMs)
+    void Promise.resolve()
+      .then(() => q.applyFlagSettings({ effortLevel: this.lighter as 'low' | null }))
+      .catch(() => {})
+      .then(go)
   }
 
   steer(input: TurnInput): boolean {
-    if (this.disposed || !this.q || !this.inTurn || this.interrupted) return false
+    if (this.disposed || !this.q || !this.inTurn || this.interrupted || this.held) return false
     const content: unknown[] = []
     for (const p of input.images || []) {
       try {
@@ -678,6 +720,8 @@ export class ClaudeRuntime implements AgentRuntime {
   }
 
   private restart(): void {
+    // A new program starts at the effort it was built with.
+    this.lighter = null
     this.input = new AsyncQueue<SDKUserMessage>()
     this.start()
   }
@@ -744,9 +788,13 @@ export class ClaudeRuntime implements AgentRuntime {
   }
 }
 
+/** A turn that ran past the plan's allowance says so (src/shared/billing.ts). */
+const paidExtra = (u: ReturnType<typeof claudeUsage>, extra: boolean): ReturnType<typeof claudeUsage> => (u && extra ? { ...u, paid: 'extra' } : u)
+
 export interface ClaudeProbe {
   email?: string
   plan?: string
+  pays?: Pays
   organization?: string
   models: ModelOption[]
   commands: CommandInfo[]
@@ -834,6 +882,7 @@ export async function probeClaude(configDir: string | null, cwd: string, executa
     return {
       email: init.account?.email,
       plan: init.account?.subscriptionType,
+      pays: claudePays(init.account),
       organization: init.account?.organization,
       models,
       commands: (init.commands || [])

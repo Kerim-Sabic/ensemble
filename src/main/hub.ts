@@ -82,6 +82,9 @@ import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
+import { SpareSlot } from './spare'
+import { readMark, signedInAs, StartupSeen } from './startup'
+import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -136,11 +139,15 @@ import { RemoteServer } from './remote'
 import { Rooms } from './rooms'
 import { createWorktree, diffOf, freeGb, mergeWorktree, removeWorktree, reviewWorktree, STALE_MS } from './worktrees'
 import { gitRoot } from './repository'
-import { addUsage, costDelta, nextBase, usageDelta, usageLine, type TurnUsage } from '@shared/usage'
+import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
+import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
-import { limitsOf, overLimits, type TaskLimits } from '@shared/runaway'
+import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
+import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
+import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
+import { hasAsks } from './ask-journal'
 import { debounce, demoTime, exists, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
@@ -369,10 +376,20 @@ export function boundedReport(text: string, limit: number): string {
   return text.slice(0, limit - gap.length - tail) + gap + text.slice(-tail)
 }
 
-// Only an explicit first-line outcome controls scheduling. Older agents send free text.
+// Only an explicit first-line outcome controls scheduling. Older agents send free text. Bold, a heading or
+// words after it ("Outcome: partial. 4 pages left") do not make unfinished work done.
+const outcomeLine = (text: string): string => (text.trim().split(/\r?\n/, 1)[0] || '').replace(/[*_`]/g, '').replace(/^[\s>#-]+/, '')
 export function incompleteReport(text: string): boolean {
-  return !text.trim() || /^Outcome:[ \t]*(partial|blocked)[ \t]*(?:\r?\n|$)/i.test(text.trim())
+  const first = outcomeLine(text)
+  return !text.trim() || /^outcome\s*[:\u2013\u2014-]\s*(?:partial(?:ly)?|blocked|incomplete|unfinished|not (?:done|finished|complete))\b/i.test(first)
 }
+/** Told to stop and report because its task was past a limit: only a report that says it is done counts as done. */
+export function saysDone(text: string): boolean {
+  return /^outcome\s*[:\u2013\u2014-]\s*(?:done|complete[d]?|finished)\b/i.test(outcomeLine(text))
+}
+
+/** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
+const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
 
 export class Hub implements SessionHost {
   settings: Settings
@@ -437,7 +454,7 @@ export class Hub implements SessionHost {
   private convModel = new Map<string, string>()
   private convTask = new Map<string, string>()
   /** Tasks whose turn the app stopped because it stopped getting anywhere, with why ("chatId:taskId"). */
-  private haltedTasks = new Map<string, string>()
+  private haltedTasks = new Map<string, { why: string; limit: boolean }>()
   private sessionTools = new Map<string, boolean>()
   /** Who is in the middle of a reply right now. Kept on disk, so a crash leaves a trace of what was cut short. */
   private running = new Map<string, Set<string>>()
@@ -480,7 +497,10 @@ export class Hub implements SessionHost {
     },
     markShared: (id, shared) => {
       const chat = this.chats.get(id)
-      if (!chat || JSON.stringify(chat.shared || null) === JSON.stringify(shared)) return
+      if (!chat) return
+      const first = !!shared && !chat.everShared
+      if (first) chat.everShared = true
+      if (!first && JSON.stringify(chat.shared || null) === JSON.stringify(shared)) return
       chat.shared = shared || undefined
       this.saveChats()
       this.emit({ type: 'chat', chat })
@@ -528,7 +548,7 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       ledger: () => this.ledger.read(400),
       accounts: () => [
-        ...this.accounts.accounts.map((a) => ({ id: a.id, name: a.name, provider: a.provider, plan: this.accounts.statuses.get(a.id)?.plan, configDir: a.configDir })),
+        ...this.accounts.accounts.map((a) => ({ id: a.id, name: a.name, provider: a.provider, plan: this.accounts.statuses.get(a.id)?.plan, pays: this.accounts.statuses.get(a.id)?.pays, configDir: a.configDir })),
         ...[...this.chats.values()].flatMap((c) => (c.agents || []).map((a) => ({ id: a.id, name: a.name, provider: a.provider, base: baseOf(a) }))),
       ],
       planPrices: () => this.settings.planPrices,
@@ -564,6 +584,7 @@ export class Hub implements SessionHost {
           && (this.host.demo || (session.busy && !session.stoppingTurn && this.sessions.get(session.key) === session)),
         // The person's browser connected or went away: each agent's tools and briefing are made again before its next turn.
         changed: () => {
+          this.spare.drop()
           for (const s of this.sessions.values()) s.recycle()
         },
       },
@@ -574,6 +595,7 @@ export class Hub implements SessionHost {
       demo: host.demo,
       googleDisconnected: (id) => this.disconnectGoogle(id),
       modelsChanged: (id) => {
+        this.spare.drop()
         for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) s.recycle()
       },
       emit: (ev) => {
@@ -703,7 +725,7 @@ export class Hub implements SessionHost {
       addItem: (chatId, agentId, item) => {
         const chat = this.chats.get(chatId)
         const a = this.accounts.get(agentId)
-        if (chat && a) this.session(chat, a).add(item)
+        if (chat && a) isAsk(item) ? this.session(chat, a).addStanding(item) : this.session(chat, a).add(item)
       },
       patchItem: (chatId, agentId, itemId, patch) => this.sessions.get(`${chatId}:${agentId}`)?.patch(itemId, patch),
       wake: (chatId, agentId, text) => {
@@ -747,6 +769,7 @@ export class Hub implements SessionHost {
       for (const a of c.agents || []) this.accounts.register(a)
     }
     this.folders = readJson<Folder[]>(this.file('folders.json'), []).sort((a, b) => a.order - b.order)
+    this.startup = new StartupSeen(this.file('startup-seen.json'))
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
       demo: host.demo,
@@ -942,6 +965,7 @@ export class Hub implements SessionHost {
   }
 
   emit(ev: HubEvent): void {
+    if (this.hidden.has((ev as { chatId?: string }).chatId ?? (ev as { state?: { chatId?: string } }).state?.chatId ?? '')) return
     this.tracer?.hubEvent(ev)
     if (ev.type === 'item' && ev.item.kind === 'tool' && ev.item.status === 'running') this.guard?.observe(ev.chatId, ev.accountId, ev.item.name, ev.item.input)
     this.host.emit(ev)
@@ -1023,6 +1047,8 @@ export class Hub implements SessionHost {
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
     if (patch.autoUpdateClaude && !before.autoUpdateClaude) this.checkClaudeUpdate(true)
+    // A program waiting for Send was built with the old ones.
+    if (this.settings.claudePath !== before.claudePath || this.settings.suggestions !== before.suggestions) this.coolWaiting()
     if (this.settings.claudePath !== before.claudePath) {
       this.accounts.watchClaude()
       void this.accounts.refreshClaudeModels()
@@ -1286,6 +1312,7 @@ export class Hub implements SessionHost {
       if (patch.enabled === false) this.disconnectGoogle(id)
       if (a.enabled && (patch.model !== undefined || patch.enabled)) void this.accounts.refresh(id)
     }
+    this.spare.drop()
     if (patch.model !== undefined || patch.effort !== undefined) {
       for (const s of this.sessions.values()) if (s.account.id === id) s.recycle()
     }
@@ -1405,25 +1432,32 @@ export class Hub implements SessionHost {
 
   // ----- chats -----
 
-  createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Chat {
+  createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }, from: { adopt?: boolean } = {}): Chat {
+    // The window's new chat may already exist out of sight, its program started (prepareNew).
+    const chat = (from.adopt && !input.title && this.takeSpare(input)) || this.draftChat(input)
+    this.chats.set(chat.id, chat)
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
+    return chat
+  }
+
+  /** The chat createChat would make, not yet known to anyone. */
+  private draftChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Chat {
     const now = Date.now()
     let cwd = input.cwd || this.settings.defaultCwd || os.homedir()
     if (!exists(cwd)) cwd = os.homedir()
-    const chat: Chat = {
+    return {
       id: uid('c'),
       title: input.title?.trim() || NEW_TITLE,
       titleLocked: !!input.title?.trim(),
       cwd,
+      everShared: false,
       createdAt: now,
       updatedAt: now,
       permission: this.settings.defaultPermission,
       sessions: {},
       folderId: input.folderId && this.folders.some((f) => f.id === input.folderId) ? input.folderId : null,
     }
-    this.chats.set(chat.id, chat)
-    this.saveChats()
-    this.emit({ type: 'chat', chat })
-    return chat
   }
 
   private need(chatId: string): Chat {
@@ -1445,7 +1479,7 @@ export class Hub implements SessionHost {
     const states: AgentState[] = []
     // Agents that were sent home are included: what they did stays readable.
     for (const a of [...this.accounts.accounts, ...(chat.agents || [])]) {
-      const has = this.sessions.has(`${id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', id, `${a.id}.json`))
+      const has = this.sessions.has(`${id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', id, `${a.id}.json`)) || hasAsks(this.dataDir, id, a.id)
       if (!has) continue
       const s = this.session(chat, a)
       items[a.id] = s.items
@@ -1955,6 +1989,18 @@ export class Hub implements SessionHost {
   }
 
   /** What an agent is told about its role, its team and its tools when it starts in a chat. */
+  /**
+   * Whether a message stays with the coding program this chat already has. Swapping it for the full
+   * briefing restarts the program and the provider reads the whole conversation again, so that is done
+   * only for what the coding briefing leaves out (design, research, writing, media, live answers,
+   * monitoring) or for large work. "yes, do it", "fix it" and "run the tests again" stay.
+   */
+  private staysCoding(chat: Chat, account: Account, text: string): boolean {
+    const fit = taskProfile(text)
+    if (fit.coding) return true
+    return fit.size === 'small' && STAYS_CODING.has(fit.kind) && !codingSupplement(this.briefingContext(chat, account, true), text, false)
+  }
+
   private brief(chat: Chat, account: Account, hasTools: boolean, coding = false): string {
     const ctx = this.briefingContext(chat, account, hasTools)
     return this.lead(chat)?.id === account.id ? leadBriefing(ctx, coding) : memberBriefing(ctx)
@@ -1968,9 +2014,11 @@ export class Hub implements SessionHost {
    */
   turnContext(session: AgentSession): string | undefined {
     if (session.account.spawned?.parallel) return undefined
-    if (session.jsonOnly || session.briefReply) return undefined
+    if (session.jsonOnly) return undefined
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
+    // A quick reply has the short briefing and no tools. What the person asked to have always done still goes with it.
+    if (session.briefReply) return this.savedPreferences(session.chat)
     const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
     const ctx = this.briefingContext(session.chat, session.account, hasTools)
     const text = turnContext(session.direct ? { ...ctx, teammates: [], spawn: 0 } : ctx)
@@ -1979,6 +2027,14 @@ export class Hub implements SessionHost {
     if (this.contextSent.get(session.key) === mark) return undefined
     this.contextSent.set(session.key, mark)
     return text
+  }
+
+  /** The person's standing preferences for this chat, confirmed ones only, as a short memory block. */
+  private savedPreferences(chat: Chat): string | undefined {
+    if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return undefined
+    const picked = this.memory.core({ scope: chat.cwd, about: this.aboutOf(chat) }).picked.filter((n) => n.kind === 'preference' || (!n.kind && !n.scope))
+    if (!picked.length) return undefined
+    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => `- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`), '</memory>'].join('\n')
   }
 
   private briefingContext(chat: Chat, account: Account, hasTools: boolean): BriefingContext {
@@ -2114,7 +2170,7 @@ export class Hub implements SessionHost {
       : this.connectors.forClaude(base, account.provider === 'claude' ? ownConnectors(base) : undefined)
     const briefing = group ? 'Work only inside the approved Git checkout. Respect the project rules and file list. Never delegate or use other accounts. Report changes, checks actually run, their output and any uncertainty.' :
       textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
-      (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message in a sentence or two. Use only the conversation. Take no action and never claim unverified progress.' : '')
+      (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message briefly: a greeting or a short question in a sentence or two; a translation, a repeat or an explanation as fully as it needs. Use only the conversation. Take no action and never claim unverified progress.' : '')
       : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
@@ -2203,15 +2259,87 @@ export class Hub implements SessionHost {
   }
 
   /** Whether the task a turn belongs to has gone past its limits on steps, time or cost. */
-  overLimit(session: AgentSession, pending: Pending): string | null {
+  overLimit(session: AgentSession, pending: Pending, inner = false): string | null {
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || (task.status !== 'running' && task.status !== 'queued')) return null
-    return overLimits({ steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0 }, this.taskLimits())
+    const used = this.usedOf(task, session)
+    const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
+    // Already over when this turn began (what a turn cost is only known once it ends): it was told to report, and may.
+    // A helper's own steps are not the task's: they are counted here, so one long helper cannot go on without end.
+    const wait = (): boolean => (pending.pastSteps = (pending.pastSteps || 0) + 1) <= WRAP_UP_STEPS
+    if (told?.past && used.steps - told.steps < WRAP_UP_STEPS && (!inner || wait())) return null
+    const over = overLimits(used, this.taskLimits())
+    if (!over || told) return over
+    // Never told: a task that waited for the person can be past its limit the moment work goes on. It is told now, and has the same steps to report.
+    if (session.nudge(pastLimitNote(over))) {
+      this.toldNear(session, task, over, true)
+      pending.pastSteps = 0
+      return null
+    }
+    // A step still running would be cut short by the words: they go in after that one, unless it goes on and on.
+    return session.takesNotes && session.stepRunning && wait() ? null : over
+  }
+
+  private usedOf(task: Task, session: AgentSession): { steps: number; startedAt?: number; usd: number; paid: string } {
+    return { steps: (task.steps || 0) + (session.state.steps || 0), startedAt: task.startedAt, usd: task.usage?.usd || 0, paid: paidWords(task.usage) }
+  }
+
+  /**
+   * Close to a limit: the agent is told once to save its work and report, in the turn under way. Where that
+   * turn takes no words from the app (Gemini), it reads them with the next team tool's answer (lateNote) or
+   * at the start of its next turn, whichever comes first.
+   */
+  nearLimit(session: AgentSession, pending: Pending): void {
+    const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
+    if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
+    const near = nearLimits(this.usedOf(task, session), this.taskLimits())
+    if (near && session.nudge(wrapUpNote(near))) this.toldNear(session, task, near)
+  }
+
+  private toldNear(session: AgentSession, task: Task, what: string, past = false): void {
+    task.nearLimit = { to: session.account.id, at: Date.now(), what, steps: this.usedOf(task, session).steps, ...(past ? { past } : {}) }
+    this.commitTask(task)
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: past ? `Past its limit: ${what}. ${session.account.name} was told to report with what it has.` : `Close to its limit: ${what}. ${session.account.name} was told to save its work and report.` })
+  }
+
+  /** The same words with a team tool's answer, for a turn that cannot be given them directly. */
+  private lateNote(session: AgentSession): string {
+    if (!session.busy || session.takesNotes) return ''
+    const task = session.currentTaskId ? this.findTask(session.chat.id, session.currentTaskId) : undefined
+    if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return ''
+    const near = nearLimits(this.usedOf(task, session), this.taskLimits())
+    if (!near) return ''
+    this.toldNear(session, task, near)
+    return `\n\n${wrapUpNote(near)}`
+  }
+
+  /** A turn on a task that is close to its limit, or past it, starts with being told so. */
+  private limitAtStart(session: AgentSession, pending: Pending, task: Task): void {
+    const used = { ...this.usedOf(task, session), steps: task.steps || 0 }
+    const over = overLimits(used, this.taskLimits())
+    const told = task.nearLimit?.to === session.account.id ? task.nearLimit : undefined
+    if (over ? told?.past : told) return
+    const near = over || nearLimits(used, this.taskLimits())
+    if (!near) return
+    pending.text = `${over ? pastLimitNote(over) : wrapUpNote(near)}\n\n${pending.text}`
+    this.toldNear(session, task, near, !!over)
+  }
+
+  /** What the app saw of a task it stopped: said, changed, checked, handed out, and how to go on. No model is asked. */
+  private stoppedFacts(session: AgentSession, task: Task, h: { why: string; limit: boolean }): string {
+    const from = task.startedAt || task.createdAt
+    const tree = task.worktree?.state === 'active' ? task.worktree : undefined
+    return stoppedReport({
+      name: session.account.name, agent: session.account.id, taskId: task.id, why: h.why, limit: h.limit,
+      items: session.items.filter((i) => i.ts >= from), cwd: session.chat.cwd,
+      copy: tree && { path: tree.path, branch: tree.branch },
+      out: this.tasksOf(task.chatId).filter((t) => t.from === task.to && t.createdAt >= from).map((t) => ({ id: t.id, to: this.accounts.get(t.to)?.name || 'an agent', title: t.title, status: t.status === 'done' ? 'finished' : t.status === 'running' ? 'still under way' : t.status })),
+    })
   }
 
   /** The app is stopping a turn that stopped getting anywhere: the task it belongs to ends as failed, with why. */
-  onHalt(session: AgentSession, pending: Pending, why: string): void {
-    if (pending.taskId) this.haltedTasks.set(`${session.chat.id}:${pending.taskId}`, why)
+  onHalt(session: AgentSession, pending: Pending, why: string, limit = false): void {
+    if (pending.taskId) this.haltedTasks.set(`${session.chat.id}:${pending.taskId}`, { why, limit })
   }
 
   /** What a fresh conversation is told about the agent's earlier work in this chat: its last few tasks and how they ended. */
@@ -2231,6 +2359,14 @@ export class Hub implements SessionHost {
 
   /** This turn's usage with its cost: the difference between the provider's running total and the last one kept (src/shared/usage.ts). */
   meter(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
+    const own = this.metered(session, ev)
+    if (!own) return own
+    // How it was paid is written down now: the sign-in and its allowance may be different tomorrow.
+    const paid = paidBy(own, this.accounts.statuses.get(this.accounts.baseId(session.account.id))?.pays, this.accounts.usage.get(this.accounts.baseId(session.account.id)), session.state.model, Date.now(), session.account.provider)
+    return paid ? { ...own, paid } : own
+  }
+
+  private metered(session: AgentSession, ev: TurnEnd): TurnUsage | undefined {
     const entry = session.chat.sessions[session.account.id]
     const usd = costDelta(ev.costTotal, entry?.costBase)
     if (entry && typeof ev.costTotal === 'number') entry.costBase = nextBase(ev.costTotal, entry.costBase)
@@ -3077,6 +3213,23 @@ ${task.brief}`.slice(0, 3000)
     }
   }
 
+  /** Before a request is shown: the chat, its agents and who is at work, so a start after a crash finds it. */
+  beforeAsk(session: AgentSession): void {
+    const set = this.running.get(session.chat.id) || new Set<string>()
+    if (!set.has(session.account.id)) {
+      set.add(session.account.id)
+      this.running.set(session.chat.id, set)
+      this.saveRunning()
+    }
+    // Neither writes anything when nothing changed since its last save.
+    this.saveRunning.flush()
+    this.saveChats.flush()
+  }
+
+  askStands(requestId: string): boolean {
+    return this.guard.stands(requestId)
+  }
+
   registerAsk(requestId: string, ask: OpenAsk): void {
     this.asks.set(requestId, ask)
   }
@@ -3279,6 +3432,166 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
+  /** The session holding a program started ahead of time: one at a time. */
+  private warmed: AgentSession | null = null
+
+  /** What a simple message is judged against (src/shared/simple.ts lightTurn). */
+  private said(session: AgentSession, ready: boolean): { replied: boolean; ready: boolean; size: number; asked: boolean; grave: boolean } {
+    let last = ''
+    for (let n = session.items.length - 1; n >= 0 && !last; n--) {
+      const i = session.items[n]
+      if (i.kind === 'assistant') last = i.text || ''
+    }
+    return {
+      replied: !!last,
+      asked: /[?？]/.test(last.slice(-300)),
+      grave: graveTalk(last),
+      ready,
+      size: session.items.reduce((n, i) => n + ('text' in i ? i.text?.length || 0 : 0) + ('output' in i ? i.output?.length || 0 : 0), 0),
+    }
+  }
+
+  /** Which folders' start-up files the person has already sent a message with (src/main/startup.ts). */
+  private startup!: StartupSeen
+
+  /** The program waiting for a chat that does not exist yet (src/main/spare.ts). */
+  readonly spare = new SpareSlot<{ chat: Chat; session: AgentSession; stamp: string }>((held) => held.session.dispose())
+  /** Ids of chats drafted for the spare: nothing about them reaches the window until one is made. */
+  private hidden = new Set<string>()
+  private adopted: string | null = null
+
+  /**
+   * The person is typing: the program their message will go to is started now, so Send does not wait
+   * for it. Claude only (ChatGPT starts one for each reply). Nothing reaches a model. True when ready.
+   */
+  prepare(chatId: string, to: string, draft = ''): boolean {
+    const chat = this.chats.get(chatId)
+    const account = this.accounts.get(to)
+    const text = draft.trim()
+    if (!chat || !account || !this.mayPrepare(chat, account, text) || !this.spare.room) return false
+    const session = this.session(chat, account)
+    if (session.busy) return false
+    this.spare.drop()
+    if (this.warmed && this.warmed !== session) this.warmed.cool()
+    const ready = this.startProgram(session, text)
+    this.warmed = session.prepared ? session : null
+    return ready
+  }
+
+  /**
+   * The same for a chat that does not exist yet. Only the plain case, a Claude lead in Auto: the chat
+   * is drafted, its program started, and both are kept out of the list, the disk and the screen.
+   * createChat hands that chat over if nothing it was built from has changed, and closes it if not.
+   */
+  prepareNew(input: { cwd?: string | null; folderId?: string | null }, to: string, draft = ''): boolean {
+    const account = this.accounts.get(to)
+    const text = draft.trim()
+    if (!text || !account || !this.spare.room) return false
+    const at = this.draftChat(input)
+    let held = this.spare.value
+    if (held && !(held.session.account.id === to && this.sameNewChat(held, at))) {
+      this.spare.drop()
+      held = null
+    }
+    const chat = held?.chat ?? at
+    if (this.lead(chat)?.id !== to || this.ultraOf(chat) || !this.mayPrepare(chat, account, text)) return false
+    const session = held?.session ?? new AgentSession(this, chat, account)
+    this.hidden.add(chat.id)
+    this.warmed?.cool()
+    this.warmed = null
+    if (!this.startProgram(session, text) || !session.prepared) {
+      if (held) this.spare.drop()
+      else session.dispose()
+      return false
+    }
+    if (held) this.spare.touch()
+    else this.spare.put({ chat, session, stamp: '' })
+    this.spare.value!.stamp = this.spareStamp(session)
+    return true
+  }
+
+  /** Everything a new chat's program was built from, to tell at Send whether any of it moved. */
+  /** Everything outside the chat that a program takes in as it starts: one of these changes and a waiting one is not used. */
+  warmStamp(session: AgentSession): string {
+    const { chat, account } = session
+    const status = this.accounts.statuses.get(account.id)
+    const real = account.provider === 'claude' && !this.host.demo
+    let program = this.settings.claudePath || ''
+    // The same path can hold another version after an update.
+    const exe = real ? findClaude(this.settings.claudePath) : null
+    try { if (exe) program = `${exe}:${fs.statSync(exe).mtimeMs}` } catch { /* gone: Send says what is wrong */ }
+    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program])
+  }
+
+  private spareStamp(session: AgentSession): string {
+    const { chat, account } = session
+    const base = this.accounts.get(this.accounts.baseId(account.id)) || account
+    return createHash('sha1').update(JSON.stringify([
+      this.settings,
+      this.folders.find((f) => f.id === chat.folderId) || null,
+      [account.configDir, account.model, account.effort, account.enabled, this.accounts.isReady(account.id)],
+      this.host.demo ? null : this.connectors.forClaude(base, ownConnectors(base)),
+      this.brief(chat, account, true),
+      this.warmStamp(session),
+    ])).digest('hex')
+  }
+
+  private sameNewChat(held: { chat: Chat; session: AgentSession; stamp: string }, at: Chat): boolean {
+    return held.chat.cwd === at.cwd && held.chat.folderId === at.folderId && held.chat.permission === at.permission &&
+      held.session.prepared && held.stamp === this.spareStamp(held.session)
+  }
+
+  private takeSpare(input: { cwd?: string | null; folderId?: string | null }): Chat | null {
+    const held = this.spare.value
+    if (!held) return null
+    if (!this.sameNewChat(held, this.draftChat(input))) {
+      this.spare.drop()
+      return null
+    }
+    this.spare.take()
+    this.hidden.delete(held.chat.id)
+    this.sessions.set(held.session.key, held.session)
+    this.warmed = held.session
+    this.adopted = held.chat.id
+    held.chat.createdAt = held.chat.updatedAt = Date.now()
+    return held.chat
+  }
+
+  /** Closes every program started ahead of time: the window closed or hid, or the app is stopping. */
+  coolWaiting(): void {
+    this.spare.drop()
+    this.warmed?.cool()
+    this.warmed = null
+  }
+
+  private mayPrepare(chat: Chat, account: Account, text: string): boolean {
+    if (!account.enabled || account.spawned || account.provider !== 'claude' || account.effort === 'persistent' || text.startsWith('/')) return false
+    if (!this.accounts.isReady(account.id) || this.accounts.limitedUntil(account.id)) return false
+    if (chat.watchId || chat.shared || chat.imported || chat.recovery || chat.goal || chat.sessions[account.id]?.fork ||
+      this.guard.gateFor(chat.id, account.id) || !exists(chat.cwd)) return false
+    // Starting it runs the folder's own hooks and MCP servers: not before a message, unless sent once already.
+    if (!this.startup.early(account.id, chat.cwd)) return false
+    // An effort the model does not have is said in the chat when the program is built: not while someone types.
+    return !account.effort || effortAvailable(selectedModel(this.choices(account), account.model), account.effort)
+  }
+
+  /** The same shape Send would ask for, so the program made here is the one it uses. */
+  private startProgram(session: AgentSession, text: string): boolean {
+    const { chat, account } = session
+    const plain = this.lead(chat)?.id === account.id && !this.ultraOf(chat)
+    // A program only started ahead of time may still be swapped for the lighter one.
+    const light = plain && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram && !session.prepared)) : null
+    let run: RunSpec | undefined
+    if (light === 'brief') {
+      const choice = selectedModel(this.choices(account), account.model)
+      run = { model: choice?.value ?? account.model, effort: account.effort ?? replyEffort(choice, account.effort), quick: true, briefReply: true }
+    }
+    const first = !chat.sessions[account.id]?.providerSessionId && !session.items.length
+    const coding = light === 'follow' ? session.hasCodingRuntime
+      : !run && plain && !!text && ((first && !!taskProfile(text).coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
+    return session.prepare({ run, coding })
+  }
+
   send(req: SendRequest): void {
     if (!req.scope && this.localProgress(req)) return
     const chat = this.need(req.chatId)
@@ -3417,16 +3730,31 @@ ${task.brief}`.slice(0, 3000)
     if (goalLead && goalLead.id !== account.id && this.accounts.statuses.get(goalLead.id)?.state !== 'signed-out') return this.send({ ...req, to: goalLead.id, text, mode, goal: goalIn })
 
     const session = this.session(chat, account)
+    // From here the folder's start-up files run for a message of the person's.
+    if (account.provider === 'claude' && !goalIn && !loopIn && !chat.watchId) this.startup.sent(account.id, chat.cwd)
+    // A program started before this chat existed was built for its lead in Auto. Anything else: not used.
+    if (this.adopted === chat.id) {
+      this.adopted = null
+      if (this.warmed && (this.warmed !== session || req.mode || req.scope)) {
+        this.warmed.cool()
+        this.warmed = null
+      }
+    }
     const eligible = soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
-    const automatic = !scope && simple && !!this.settings.quickReplies && !cmd && !mode && !session.busy &&
-      this.lead(chat)?.id === account.id && !this.ultraOf(chat)
+    // A greeting, a short general question or a small follow-up in Auto needs no long thinking
+    // (src/shared/simple.ts). It takes the short briefing, or stays with the program that is already
+    // there, only lighter. Anything chosen by hand (a way of working, a model, an effort, Max) stays.
+    const ease = !scope && !req.thorough && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
+      !this.ultraOf(chat) && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram)) : null
+    const automatic = ease === 'brief'
+    const followUp = ease === 'follow'
     if (automatic) mode = 'quick'
     const answer = scope?.kind === 'answer'
     const quick = eligible && (mode === 'quick' || answer)
-    const brief = answer || (quick && simple)
+    const brief = answer || (quick && (simple || automatic))
     const item: Item = {
       id: uid('u'),
       kind: 'user',
@@ -3493,13 +3821,13 @@ ${task.brief}`.slice(0, 3000)
       if (!quick) this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
-    const fit = !scope && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const fit = !scope && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
     // Start small and stay there across adjacent coding turns. Once the full
     // instructions are in history, switching back only invalidates the cache.
-    const coding = plainAuto && !!fit.coding && (first || session.hasCodingRuntime)
+    const coding = plainAuto && ((first && !!fit.coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
     // How the user wants this one handled comes right before their words.
     if (mode && !brief && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
@@ -3522,6 +3850,9 @@ ${task.brief}`.slice(0, 3000)
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = auto.note + body
     }
+    // A small follow-up goes without the team's notes: one line that it needs none.
+    else if (followUp) body = LIGHT_NOTE + body
+    if (req.thorough) body = THINK_NOTE + body
     // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
     if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
       const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
@@ -3544,7 +3875,8 @@ ${task.brief}`.slice(0, 3000)
     if (cut && toLead && !cut.told) {
       cut.told = true
       this.saveChats()
-      body = `${this.recoveryNote(chat, false)}\n\n${body}`
+      const asked = askNote(this.session(chat, account).unfinished?.asks || [])
+      body = `${this.recoveryNote(chat, false, asked ? [asked] : [])}\n\n${body}`
     }
     // A chat brought in from Claude Code as a summary: the lead is told what was said, once.
     const imp = chat.imported
@@ -3554,7 +3886,9 @@ ${task.brief}`.slice(0, 3000)
       body = this.importDigest(session) + body
     }
     // An explicitly input-only request defers recall to the first normal message.
-    if (jsonOnly || brief) item.inputOnly = true
+    // A greeting or thanks run light on its own is not a request either. A question stays one, however
+    // light its run: a later "continue" must not reach past it to an older job.
+    if (jsonOnly || (brief && (!automatic || simpleKind(text) === 'talk'))) item.inputOnly = true
     if (!item.inputOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
     // The lead is known to be out of allowance: the message waits for the refill, or for whoever takes over, instead of failing.
     const dry = toLead && !goalIn ? this.accounts.limitedUntil(account.id) : null
@@ -3574,9 +3908,15 @@ ${task.brief}`.slice(0, 3000)
     const plan = standalone ? jsonPlan(text, model) : undefined
     const choice = quick && !leadIn ? selectedModel(this.choices(account), account.model) : undefined
     const light = quick && !leadIn ? {
-      model: choice?.value ?? account.model, effort: replyEffort(choice, account.effort), quick, briefReply: brief,
+      // Sent this way by the app itself, an effort the person chose stays theirs.
+      model: choice?.value ?? account.model, effort: (automatic && account.effort) || replyEffort(choice, account.effort), quick, briefReply: brief,
       why: automatic ? 'Quick replies is on for simple messages' : 'Quick for this message',
     } : undefined
+    // A follow-up stays in the running conversation. Its effort goes down only where the model keeps
+    // what it has read across the change: elsewhere the whole conversation would be read again.
+    const lighter = followUp && !leadIn && !account.effort && account.provider === 'claude' &&
+      (!chat.sessions[account.id]?.providerSessionId || keepsCacheAcrossEffort(session.state.model || account.model))
+      ? replyEffort(selectedModel(this.choices(account), account.model), undefined) : undefined
     const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut && !media.review &&
       !attachments.length && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
       account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
@@ -3598,7 +3938,10 @@ ${task.brief}`.slice(0, 3000)
       liveText: !scope && account.provider === 'gemini' && !mode && !leadIn && !attachments.length && !control &&
         !req.work && !goalIn && !loopIn && !studying && !cmd && !standalone && !record,
       jsonOnly: standalone,
-      coding: coding && !jsonOnly && !leadIn,
+      // A follow-up keeps the briefing it has: another one would start the program again.
+      coding: (followUp ? session.hasCodingRuntime : coding && !jsonOnly) && !leadIn,
+      liveEffort: lighter,
+      eased: ease && !leadIn ? simpleKind(text) ?? undefined : undefined,
       images,
       origin: { kind: 'human' },
       itemIds: [...pre.itemIds, item.id],
@@ -4061,10 +4404,21 @@ ${task.brief}`.slice(0, 3000)
       const lead = this.lead(chat)
       if (lead) {
         const owner = this.session(chat, lead)
+        // What the person was being asked when it closed. It can be read, never answered: nobody waits on it now.
+        const asks = sessions.flatMap((x) => (x.unfinished?.asks || []).map((i) => askLeft(i, x.account.id)))
         // The offer may already have reached disk just before an earlier exit.
-        if (owner.items.some(i => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done)) continue
+        const standing = owner.items.find(i => i.kind === 'notice' && i.action?.kind === 'resume' && !i.action.done)
+        if (standing) {
+          if (standing.kind === 'notice' && standing.action?.kind === 'resume' && asks.length !== (standing.action.asks?.length || 0)) {
+            owner.patch(standing.id, { action: { ...standing.action, asks } })
+            owner.flush()
+          }
+          continue
+        }
         const n = chat.recovery.tasks.length
-        const mid = sessions.filter((x) => x.unfinished?.worked).map((x) => x.account.name)
+        const asked = askSummary(asks, (id) => this.accounts.get(id)?.name || 'An agent')
+        const waited = new Set(asks.filter((a) => a.when === 'waiting').map((a) => a.who))
+        const mid = sessions.filter((x) => x.unfinished?.worked && !waited.has(x.account.id)).map((x) => x.account.name)
         const what = [n ? `${n} ${n === 1 ? 'task was' : 'tasks were'} cut short` : '', mid.length ? `${mid.join(' and ')} ${mid.length === 1 ? 'was' : 'were'} in the middle of working` : ''].filter(Boolean).join(', and ')
         owner.add({
           id: uid('n'),
@@ -4073,8 +4427,10 @@ ${task.brief}`.slice(0, 3000)
           level: 'warn',
           text: this.tasksOf(id).some(t => t.handoff && tasks.includes(t.id))
             ? 'Protected assignments paused. Check files and any external jobs before you choose Continue. A stopped process may have already made changes.'
-            : `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
-          action: { kind: 'resume' },
+            : asked
+              ? `${asked}.${what ? ` ${what[0].toUpperCase()}${what.slice(1)}.` : ''} Continue, and the work goes on from the saved conversation. You are asked again if it is still needed.`
+              : `This chat has unfinished work${what ? `. ${what[0].toUpperCase()}${what.slice(1)}` : ''}. Continue to pick up from the saved conversation.`,
+          action: { kind: 'resume', ...(asks.length ? { asks } : {}) },
         })
         owner.flush()
       }
@@ -4427,7 +4783,10 @@ ${task.brief}`.slice(0, 3000)
       t.waitingOn = waits.length ? waits : undefined
       this.wordWaits(t)
       if (t.waitingOn) this.commitTask(t)
-      else this.begin(t, 'this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.')
+      else {
+        const asked = askNote(was.get(t.to)?.asks || [])
+        this.begin(t, `this task was interrupted. Check the saved work and any running jobs first, then finish the remaining steps and report as usual.${asked ? `\n\n${asked}` : ''}`)
+      }
     }
 
     // Whatever reached an agent and was never read is put in front of it again.
@@ -4457,12 +4816,15 @@ ${task.brief}`.slice(0, 3000)
         } else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
         else if (it.kind === 'peer' && it.tag === 'message') parts.push(`<team-message from="${esc(name(it.from))}">\n${it.text}\n</team-message>`)
       }
-      // A teammate that was only on a task is picked up through that task.
-      if (!isLead && !parts.length && !unanswered.length) continue
+      // A teammate that was only on a task is picked up through that task, and told there what it had asked.
+      const onTask = restarted.some((t) => t.to === x.account.id && !t.waitingOn)
+      const asked = onTask ? '' : askNote(u?.asks || [])
+      if (!isLead && !parts.length && !unanswered.length && !asked) continue
       const extra: string[] = []
       if (u?.worked) extra.push('You were in the middle of your work when it closed. Look at what is already done before redoing anything, then carry on from where you stopped.')
       if (isLead && restarted.length) extra.push(`The tasks that were out have been started again with the same teammates and will report as usual: ${restarted.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}.`)
       if (isLead && blockers) extra.push(blockers)
+      if (asked) extra.push(asked)
       if (parts.length) extra.push('What follows reached you just before it closed and you had not read it yet.')
       const said = isLead ? opts.said : undefined
       if (said) x.add(said.item)
@@ -4505,7 +4867,7 @@ ${task.brief}`.slice(0, 3000)
     }
     this.taskWrites.flush(path.join(this.dataDir, 'chats', chatId, 'tasks.json'))
     for (const x of this.sessionsOf(chatId)) {
-      for (const it of x.items) if (it.kind === 'notice' && it.action?.kind === 'resume' && !it.action.done) x.patch(it.id, { action: { ...it.action, done: true } })
+      for (const it of x.items) if (it.kind === 'notice' && it.action?.kind === 'resume' && !it.action.done) x.patch(it.id, { action: { ...it.action, done: true, left: true } })
       x.closeTail()
     }
     chat.recovery = null
@@ -5066,6 +5428,7 @@ ${task.brief}`.slice(0, 3000)
       task.holding = false
       if (!this.commitTask(task)) return false
     }
+    this.limitAtStart(session, pending, task)
   }
 
   /** The tasks someone handed out that are still under way. */
@@ -5254,7 +5617,8 @@ ${task.brief}`.slice(0, 3000)
       if (task && (task.status === 'running' || task.status === 'queued')) {
         // A finished task, or one that failed at its work, says something about the model. A stop or a limit does not.
         const waiting = ev.status === 'done' && this.outFrom(chat, session.account).length > 0
-        const incomplete = ev.status === 'done' && incompleteReport(ev.resultText)
+        const unsaid = ev.status === 'done' && !incompleteReport(ev.resultText) && !!task.nearLimit?.past && task.nearLimit.to === session.account.id && !saysDone(ev.resultText)
+        const incomplete = ev.status === 'done' && (unsaid || incompleteReport(ev.resultText))
         if (ev.status === 'done' && !waiting && !incomplete) {
           this.learning.outcome(session.state.model, true, task)
           // Finishing is not evidence of good work: a test or build its own work ran (from the trace) is.
@@ -5276,16 +5640,18 @@ ${task.brief}`.slice(0, 3000)
           this.commitTask(task)
         } else if (ev.status === 'done') {
           task.holding = false
-          this.setTask(task, incomplete ? 'failed' : 'done', ev.resultText.trim() || 'No report returned. Inspect any changes before retrying. Dependent work was stopped.')
+          this.setTask(task, incomplete ? 'failed' : 'done', ev.resultText.trim() ? ev.resultText.trim() + (unsaid ? '\n\n(From Ensemble: this task was past its limit and its report does not begin with "Outcome: done", so it is not counted as finished. Check what is left before handing it out again.)' : '') : 'No report returned. Inspect any changes before retrying. Dependent work was stopped.')
           this.reportBack(task)
         } else if (ev.status === 'interrupted' && this.haltedTasks.has(`${chat.id}:${task.id}`)) {
-          // The app stopped it (a loop, or past its limits): the assigner is told why and what to do next.
-          const why = this.haltedTasks.get(`${chat.id}:${task.id}`)
+          // The app stopped it (a loop, or past its limits): the assigner gets what was seen of it, why, and how to go on.
+          const halted = this.haltedTasks.get(`${chat.id}:${task.id}`)!
           this.haltedTasks.delete(`${chat.id}:${task.id}`)
+          // Stop pressed in the same instant: the report is kept on the task, and nobody is set going by it.
+          const personStopped = this.stoppedBy.get(`${chat.id}:${task.id}`) === 'you' || this.quiet.has(chat.id)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
-          const partial = ev.resultText.trim()
-          this.setTask(task, 'failed', `The app stopped this task because ${why}. It looked like the work was going round in circles, or had run past its limits. Hand it out again with a narrower brief or a different approach, or raise the limit under Settings, Models and allowance, Task limits, if the work really needs more.${partial ? `\n\nPartial output:\n${partial}` : ''}`)
-          this.reportBack(task)
+          task.stopped = halted.limit ? 'limit' : 'loop'
+          this.setTask(task, 'failed', this.stoppedFacts(session, task, halted))
+          if (!personStopped) this.reportBack(task)
         } else if (ev.status === 'interrupted') {
           const by = this.stoppedBy.get(`${chat.id}:${task.id}`)
           this.stoppedBy.delete(`${chat.id}:${task.id}`)
@@ -5366,7 +5732,7 @@ ${task.brief}`.slice(0, 3000)
       if (task.handoff?.pendingReport === item.id) s.afterSaved(item.id, () => this.delivered(task, item.id))
     }
     const open = this.tasksOf(chat.id).filter((t) => t.from === from.id && (t.status === 'running' || t.status === 'queued'))
-    const used = usageLine(task.usage)
+    const used = usedLine(task.usage)
     const block = `<task-result id="${task.id}" from="${esc(to.name)}" title="${esc(task.title)}" status="${task.status}"${used ? ` used="${esc(used)}"` : ''}>\n${result}\n</task-result>`
     // No allowance left to read it with: it waits for the refill, or for a new lead.
     const dry = this.accounts.limitedUntil(from.id)
@@ -7336,6 +7702,7 @@ ${task.brief}`.slice(0, 3000)
             let r: { path: string; created: boolean; hash: string }
             try {
               r = vault.save({ path: String(a.path || ''), content: String(a.content || ''), mode, heading: a.heading ? String(a.heading) : undefined, expectedHash: a.expected_hash ? String(a.expected_hash) : undefined })
+              this.tracer.savedTo(chat.id, String(a.path || ''), vault.root)
             } catch (e) {
               if (e instanceof ConflictError) return `Not written: ${e.path} was changed by someone else after you read it. Read it again with vault_read, then save with the new hash (${e.currentHash}).`
               throw e
@@ -7412,7 +7779,11 @@ ${task.brief}`.slice(0, 3000)
     const teamOnly = new Set(['roster', 'message', 'ask', 'spawn_agent', 'assign_task', 'dismiss_agent', 'resume_work', 'cancel_task', 'task_status', 'rate_work', 'board_post', 'board_read'])
     const allowed = session.direct ? tools.filter((tool) => !teamOnly.has(tool.name)) : tools
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
-    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(tool => {
+    const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
+      const out = await tool.run(...args)
+      return typeof out === 'string' ? out + this.lateNote(session) : out
+    } })
+    return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
       return stoppable(session,{ ...tool,run: async (...args) => {
         // A decline, a narrow choice, and approval of two workers all exclude
@@ -8018,7 +8389,8 @@ ${task.brief}`.slice(0, 3000)
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
     this.away.dispose()
-    for (const s of this.sessions.values()) s.abandonPreparation()
+    this.spare.drop()
+    for (const s of this.sessions.values()) s.closeForApp()
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.operator.dispose()

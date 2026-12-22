@@ -9,9 +9,11 @@ import { mediaPathsIn } from '@shared/tools'
 import { MediaStrip } from '../Media'
 import { Orb } from '../Orb'
 import { Markdown } from '../Markdown'
+import { useMessage } from '../iui/kit'
 import { ActivityGroup } from './ToolRows'
 import { ScreenCard } from '../screen/ScreenCard'
 import { CopyButton } from './MessageActions'
+import { CutAskCard } from './CutAsk'
 import { AutoRow, AskCard, DelegateCard, DelegateGroup, SpawnGroup, ImageCard, NoticeRow, OutgoingRow, PeerCard, PermissionCard, QuestionCard, SignInCard, SpawnCard, TurnFooter, UserBubble, WorkingLine } from './Cards'
 import { rendered, timed, useRenderTime } from '@/lib/perf'
 import { sameRows, windowOf } from '@/lib/windowing'
@@ -26,11 +28,12 @@ const AssistantText = memo(function AssistantText({ item, compact, shown, replyT
   rendered('AssistantText')
   // While it is being written the words arrive here directly, without the rest of the chat hearing of it.
   const text = useStreamed(item.id, item.text, item.streaming)
+  const msg = useMessage(item, replyTo)
   // Files it mentions are shown with it, once it has finished writing, unless they are already on show.
   const media = useMemo(() => (item.streaming ? [] : mediaPathsIn(item.text).filter((p) => !shown.has(p.toLowerCase()))), [item.streaming, item.text, shown])
   return (
     <div className="group/a relative py-1">
-      <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} />
+      <Markdown text={text} compact={compact} streaming={item.streaming} replyTo={replyTo} msg={msg} />
       <MediaStrip paths={media} />
       {/* At the end of the reply, in the margin, on hover: nothing moves. */}
       {!item.streaming && item.text.trim() && (
@@ -130,11 +133,11 @@ const Row = memo(function Row({
     case 'ask':
       return <AskCard item={it} onOpen={onOpen} />
     case 'permission':
-      return <PermissionCard item={it} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <PermissionCard item={it} />
     case 'signin':
-      return <SignInCard item={it} chatId={chatId} accountId={accountId} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <SignInCard item={it} chatId={chatId} accountId={accountId} />
     case 'question':
-      return <QuestionCard item={it} accountId={accountId} />
+      return it.cut ? <CutAskCard item={it} chatId={chatId} accountId={accountId} /> : <QuestionCard item={it} accountId={accountId} />
     case 'notice':
       return <NoticeRow item={it} chatId={chatId} accountId={accountId} />
     case 'image':
@@ -266,6 +269,15 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' })
   }, [])
 
+  // Rows above are left out on a guess of their height. If the blank standing in for them is still on screen
+  // once the drawn rows are measured, choose again: a chat that fits never scrolls, so nothing else would.
+  const fill = useCallback(() => {
+    const el = ref.current
+    const now = spanRef.current
+    // Only ever to draw more, so this cannot go round for ever.
+    if (el && el.scrollTop < now.top && spanFor(blocksRef.current).start < now.start) setTick((t) => t + 1)
+  }, [spanFor])
+
   // New transcript on screen: start at the latest message.
   useLayoutEffect(() => {
     stick.current = true
@@ -276,7 +288,8 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   useLayoutEffect(() => {
     measure()
     if (stick.current) toBottom()
-  }, [items, state?.activity, busy, span, measure, toBottom])
+    fill()
+  }, [items, state?.activity, busy, span, measure, toBottom, fill])
 
   // Text is written into rows without this component hearing of it, and pictures load late:
   // whenever what is drawn gets taller while you are at the end, stay at the end. The width
@@ -293,12 +306,13 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
       measure()
       if (stick.current) toBottom()
       if (resized) setTick((t) => t + 1)
+      else fill()
     })
     ro.observe(el)
     // The window onto the chat gets shorter too, when something opens above or below it.
     ro.observe(view)
     return () => ro.disconnect()
-  }, [toBottom, measure])
+  }, [toBottom, measure, fill])
 
   useEffect(() => {
     const el = ref.current

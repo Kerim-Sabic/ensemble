@@ -71,6 +71,9 @@ interface CortexState {
   /** A note to show selected in the graph (a tumor's note, a suggestion's note); the Graph tab reads it and clears it. */
   graphFocus: string | null
   showInGraph(path: string): void
+  /** A day ("2026-11-02") to show in the graph as it was then; the Graph tab reads it and clears it. */
+  travelTo: string | null
+  travel(day: string): void
   /** Opens a note: in the tab in front, or with `where` in a new tab or in the pane to the right. Ctrl+click and Alt+click on anything that opens a note choose those two by themselves (openIn). */
   open(path: string, o?: { line?: number; edit?: boolean; where?: Where; pane?: number }): void
   back(pane?: number): void
@@ -213,6 +216,8 @@ export const useCortex = create<CortexState>((set, get) => ({
   closeDiagnose: () => set({ diagnoseOpen: false }),
   graphFocus: null,
   showInGraph: (path) => set({ tab: 'graph', graphFocus: path }),
+  travelTo: null,
+  travel: (travelTo) => set({ tab: 'graph', travelTo }),
   open: (path, o) => {
     const asked = takeWhere()
     const layout = openNote(get().layout, path, { where: o?.where ?? asked, line: o?.line ?? null, edit: !!o?.edit, pane: o?.pane })

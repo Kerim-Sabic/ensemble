@@ -94,7 +94,7 @@ Use **Direct** in the message menu or type `/direct` before a request for full-d
 
 ### Ask for a short answer
 
-Choose **Quick** for a single message. For simple questions in Auto, opt into **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
+Choose **Quick** for a single message. Simple questions in Auto get a quick reply by themselves. The reply says so, and **Think longer** asks the same again the full way. Work, and questions about health, law, money or safety, keep full effort. You can turn this off in **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
 
 ### Ask for one specific result
 
@@ -150,9 +150,17 @@ When a chat runs Go crazy with a goal, the chat shows it as a brain. The lead si
 
 ## Live answers
 
-Agents can include charts, tables, comparisons and controls in their replies. Use a calculator to change an assumption, or choose between proposed next steps without retyping the answer.
+Agents can include charts, tables, comparisons and controls in their replies. Use a calculator to change an assumption, or choose between proposed next steps without retyping the answer. **Use these numbers** under a calculator puts your inputs and its results in the message box, after anything you have already written, for you to send.
 
-For anything else (a small game, a simulation, a one-off tool) an agent writes a **mini app**. It runs in a locked box with no network, no files and no access to the app or your computer. It can offer you a message to send, but never sends one itself. Try the [Northwind demo](../README.md#try-the-films-demo) to see how a page works inside the reply.
+- **Ask about a figure.** Click a bar or a point (or use the arrow keys and Enter), then **Ask about** it. The question lands in the message box for you to finish.
+- **Set what matters.** A scored comparison puts the highest first. When it is scored row by row, say how much each row matters to you and the options change places. **Undo** goes back to the agent's own scores.
+- **Answer a question.** Pick an option, then select **Send**. Picking alone sends nothing.
+- **Change an answer.** What you type in a form is kept until you send it, also through a restart. If one answer is too long to keep, the form says which. After sending, **Change answers** sends only what you changed.
+- **Take it along.** The **...** menu copies a chart or a comparison as a picture, and any chart, comparison or table as rows for a spreadsheet. Charts and tables can also be saved as files.
+
+Only a **Send** button sends anything. Missing figures and scales that do not start at zero are said under the chart. A figure that can be read two ways, such as "1.200", is shown as the agent wrote it and is not drawn, ranked or sorted.
+
+For anything else (a small game, a simulation, a one-off tool) an agent writes a **mini app**. It runs in a locked box with no network, no files and no access to the app or your computer. It can offer you a message to send, but never sends one itself. You see the whole message first, with line breaks and hidden characters marked, and can send it once you have reached its end. Try the [Northwind demo](../README.md#try-the-films-demo) to see how a page works inside the reply.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-answers-landing-dark.png" />
@@ -355,6 +363,14 @@ If Settings asks you to reload the extension after an update, open `brave://exte
 
 Ensemble is free to use and has no separate account fee. Live work uses each connected account's provider allowance. Check your provider's plan and terms. Larger teams, deeper reasoning and repeated reviews can use it quickly. Start with Auto for routine work. Use Direct to keep a specific request with one account.
 
+**Read a dollar figure.** Ensemble estimates what work would cost at API prices, even when a plan covers it. Task details and Usage say which one you are looking at:
+
+- **Covered by your plan:** the figure is an estimate for comparison.
+- **Charged to your API account** or **extra usage beyond your plan:** the work can add to your bill.
+- **Billing not known:** Ensemble has no record of how it was paid for. Your provider's billing page has the actual charges.
+
+**When a task reaches its limit.** Each task has a limit on steps, time and estimated cost, which you can change under *Settings, Models and allowance*. At 80% the agent is asked to save its work and report. If the task is stopped at the limit, the lead receives a record of what happened and can hand out the rest.
+
 ## When an account runs out
 
 Where a provider reports session and weekly limits, the team panel shows each account as fine, **running low**, or **out until 19:32**. Gemini has no live allowance meter in Ensemble.
@@ -439,6 +455,19 @@ Use **Trace links** to reveal the sources, the steps that cite them and the conn
 
 **Preview as note** shows the exact Markdown and destination. **Create note** makes a separate copy of the current checked method, including links to up to 20 notes with a common source. If another note already uses the name, it stays untouched. Later edits to the skill leave your copy alone. Viewing the map itself runs locally and does not fetch the sources.
 
+### Go back in time in Cortex
+
+Open **Cortex → Graph**. The timeline runs along the bottom.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/time-travel-dark.png" />
+  <img src="screenshots/time-travel.png" alt="The Cortex graph in the demo as it was on 24 July, with the timeline below and a list of the 25 notes that were new that day on the right" width="100%" />
+</picture>
+
+Drag the marker to a day, or press play to watch the graph grow. The panel lists what was new, changed, linked, moved and deleted that day, and the chat or study it came from. Select a note to see its own story. **Today** brings you back. With the keyboard, the arrow keys move by a day and Shift with an arrow jumps to the next day something happened.
+
+**How sure are these days?** at the bottom of the panel says where the dates come from. Ensemble notices renames, deletions and new links itself only from this version on. Earlier days are drawn from the notes and links that are still here, so a total may say "at least". Names from shared chats stay hidden.
+
 ### Studying a YouTube channel
 
 Type `/learn https://www.youtube.com/@HANDLE` with the actual channel link. For a one-off report, use **Analyze this YouTube channel** followed by the link. Give the team a dated export if exact dates or counts are unavailable. Add authorized clips for close review. Native video review requires separate approval for the selected attachments.
@@ -469,6 +498,13 @@ Review the flagged moments yourself. A static shot or silence can be intentional
 ## Pick up where you left off
 
 **Waiting for you** on the new-chat screen brings together decisions, interrupted work and unread replies across projects. Click a row to review it. You decide whether to approve a request, resume work or send a reply. **See all in Mission control** opens the full list on **Now** and preserves your usual tab. Press **Alt+J** to move through the list.
+
+**After a crash.** A request that was waiting for your OK is still in the chat, marked as closed. Nothing was approved. Choose **Continue where they left off** to resume the work, and the agent asks again if it still needs your OK.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/restored-question-dark.png" />
+  <img src="screenshots/restored-question.png" alt="A demo chat after a restart: the request to run a deploy command is marked as closed, nothing was approved, and a button continues the work" width="100%" />
+</picture>
 
 **Find a chat.** Once you have four chats, you can search Mission control by chat name, project path, sidebar folder or the last message preview. Chats that need you appear first. Press **Esc** to clear the search.
 

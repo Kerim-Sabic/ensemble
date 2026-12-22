@@ -2,6 +2,28 @@
 
 What changed in each version of Ensemble. Earlier versions are described on the [releases page](https://github.com/Kerim-Sabic/ensemble/releases).
 
+## 8.4.0 (2026-12-22)
+
+- **Messages set off sooner.** Ensemble gets an agent ready while you type, and keeps its program open between messages. In our local test, a follow-up message reached it in about 0.1 seconds instead of 1, and the first message of a new chat in about 0.25 seconds instead of 1.8. The time a model spends thinking is not part of this.
+- **Typing never runs a project's own scripts.** If a folder has its own Claude settings or tool servers, nothing starts there until you have sent a message in it. If those files change, Ensemble waits for you again.
+- **Quick replies are on.** Short, simple questions in Auto get a short answer without the long thinking. The reply says **Quick reply**, and **Think longer** asks again the full way. Work, and questions about health, law, money or safety, keep full effort. Turn it off in **Settings → Team → Quick replies**.
+- **The right method for the job.** Asking for an app with a video in it, or a film with a screen in it, is now read more accurately, so software keeps its tests and films keep their review.
+- **A clearer report near a limit.** When a task ends past its limit without saying that it is done, the lead is told why it isn't counted as finished.
+
+## 8.3.0 (2026-12-22)
+
+- **Travel through time in your notes.** The Cortex graph has a timeline. Drag it to any day to see the notes and links you had then, or press play and watch the graph grow. Each day lists what was new, changed, linked, moved and deleted.
+- **See where a note came from.** Pick a note to see the day it was written and the chat, study or person behind it. Names from shared chats stay hidden.
+- **Dates are never made up.** Ensemble says how it knows each day: it saw the change, the note says so, or the file was there by then. When it can't be sure of a total, it says "at least". Links are remembered from this version on, so earlier days are drawn from the notes and links that are still here.
+
+## 8.2.0 (2026-12-22)
+
+- **A question survives a crash.** When an agent asks for your OK, the request is saved before you see it. If Ensemble closes before you answer, the request is still there when you return, marked as closed, with one button to continue the work. Nothing is approved for you.
+- **Work near its limit gets saved.** At 80% of a task limit, the agent is asked to save and report. If the task still reaches the limit, the lead gets Ensemble's own record of it: the last message, changed files, commands and checks with their results. Stopped work is never shown as finished. Gemini agents can only be told between steps that use a team tool.
+- **See what kind of cost a figure is.** Amounts now say whether your plan covers the work, whether it was charged, or whether the billing isn't known. The Usage page opens with "An estimate, not a bill." Work recorded before this version may show as not known.
+- **Your question stays above the answer.** In a short chat with a chart, your message could go missing until you scrolled. It now appears right away.
+- **The Cortex graph releases its memory.** Each visit to a large graph kept about 30 MB. Memory now stays level.
+
 ## 8.1.0 (2026-12-22)
 
 - **See your whole team at work.** The Team tab now shows the lead, everyone below and what each is doing. A bar at the top takes you to anything that needs your OK. Finished agents move out of the way, and larger teams group by the kind of work. This view replaces Groups, Map and Network.

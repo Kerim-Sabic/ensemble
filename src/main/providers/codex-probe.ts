@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process'
 import type { AccountUsage, ModelOption, UsageWindow } from '@shared/types'
 import { resetsFromCodex } from '@shared/resets'
+import { codexCredits, codexPays, type Pays } from '@shared/billing'
 import { codexEnv } from './codex'
 
 export interface CodexProbe {
   video?: boolean
   email?: string
   plan?: string
+  pays?: Pays
   models: ModelOption[]
   usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> | null
 }
@@ -35,6 +37,7 @@ interface RateLimits {
   secondary?: RateWindow | null
   rateLimitReachedType?: string | null
   planType?: string | null
+  credits?: { hasCredits?: boolean; unlimited?: boolean; balance?: string | null } | null
 }
 
 interface ModelRow {
@@ -178,7 +181,8 @@ export function probeCodex(executable: string, configDir: string | null, what: '
               const wins = [rl.primary, rl.secondary].filter((w): w is RateWindow => !!w)
               const short = wins.find((w) => (w.windowDurationMins ?? 0) <= 24 * 60)
               const long = wins.find((w) => (w.windowDurationMins ?? 0) > 24 * 60)
-              const usage = { session: win(short, reached), weekly: win(long, reached), ...(resets ? { resets } : {}) }
+              const credits = codexCredits(rl.credits)
+              const usage = { session: win(short, reached), weekly: win(long, reached), ...(resets ? { resets } : {}), ...(credits === undefined ? {} : { credits }) }
               if (usage.session || usage.weekly || usage.resets) out.usage = usage
               if (rl.planType && !out.plan) out.plan = PLAN[rl.planType]
             },
@@ -189,6 +193,7 @@ export function probeCodex(executable: string, configDir: string | null, what: '
           jobs.push(
             call<{ account?: { type?: string; email?: string | null; planType?: string } | null }>('account/read', { refreshToken: false }).then(
               (r) => {
+                out.pays = codexPays(r.account?.type)
                 if (r.account?.type !== 'chatgpt') return
                 out.email = r.account.email || undefined
                 out.plan = PLAN[r.account.planType || ''] || out.plan

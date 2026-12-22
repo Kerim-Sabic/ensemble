@@ -143,7 +143,22 @@ export class Guard implements UnattendedGate {
       approvals: Array.isArray(raw.approvals) ? raw.approvals.filter((a) => a && typeof a.requestId === 'string') : [],
     }
     this.roll()
-    for (const a of this.data.approvals) if (a.status === 'pending' || a.status === 'allowed') this.arm(a)
+    for (const a of this.data.approvals) {
+      if (a.status === 'pending') {
+        this.arm(a)
+        // Its card was closed with the rest of the last run's requests, but this one can still be answered.
+        this.host.patchItem(a.chatId, a.agentId, a.itemId, { status: 'pending' })
+      } else if (a.status === 'allowed') {
+        // A yes given before the app closed and not used by then is over: whether the call was made just
+        // before is not known, so the same call asks again rather than going through on an old answer.
+        this.settle(a, 'expired')
+      }
+    }
+  }
+
+  /** Still open for an answer. Nothing waits on it: a yes starts the agent on that one call. */
+  stands(requestId: string): boolean {
+    return this.data.approvals.some((a) => a.requestId === requestId && a.status === 'pending' && a.expiresAt > this.now())
   }
 
   dispose(): void {
@@ -456,6 +471,8 @@ export class Guard implements UnattendedGate {
     const a: Approval = { requestId: uid('p'), itemId: uid('q'), chatId, agentId, tool, digest, summary: s.summary, dest: s.dest, grant: lets ? s.web : undefined, risk: [d.why, ...(lets ? [lets] : []), ...riskLines(state)], createdAt: this.now(), expiresAt: this.now() + this.approvalMs, status: 'pending' }
     run.asks++
     this.data.approvals.push(a)
+    // On disk before it is on screen: a request that was seen is still there, and still one call only, after a crash.
+    this.save(true)
     this.host.addItem(chatId, agentId, { id: a.itemId, kind: 'permission', ts: a.createdAt, requestId: a.requestId, toolName: tool, title: a.summary, detail: a.risk.join(' '), input: this.trim(input), canRemember: false, status: 'pending', unattended: true, expiresAt: a.expiresAt, risk: a.risk } as Item)
     this.host.attention(chatId, agentId, `Needs your OK: ${a.summary}`)
     this.arm(a)

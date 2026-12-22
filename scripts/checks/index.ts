@@ -31,6 +31,7 @@ import gemini65 from './gemini65'
 import placement8 from './placement8'
 import waves8 from './waves8'
 import conversation8 from './conversation8'
+import fast83 from './fast83'
 import request8 from './request8'
 import gemini8 from './gemini8'
 import handoff8 from './handoff8'
@@ -47,6 +48,7 @@ import mcp57 from './mcp57'
 import connect57 from './connect57'
 import routing57 from './routing57'
 import film57 from './film57'
+import film83 from './film83'
 import studio57 from './studio57'
 import director58 from './director58'
 import review59 from './review59'
@@ -62,6 +64,7 @@ import context61 from './context61'
 import signals61 from './signals61'
 import learning61 from './learning61'
 import livestudy81 from './livestudy81'
+import time84 from './time84'
 import vercel70 from './vercel70'
 import services70 from './services70'
 import youtube70 from './youtube70'
@@ -118,6 +121,8 @@ import resume176 from './resume176'
 import ready180 from './ready180'
 import estimate from './review-estimate8'
 import stress189 from './stress189'
+import keep82 from './keep82'
+import iui85 from './iui85'
 import browser652 from './browser652'
 import modelRefresh from './model-refresh'
 
@@ -153,6 +158,7 @@ export const CHECKS: [string, Checks][] = [
   ['Idle account placement and the signed-in Gemini model', placement8],
   ['Reviewed parallel work and exact Git ownership', waves8],
   ['Quick replies and local activity checks', conversation8],
+  ['Fast replies: simple messages and the program started while typing (fast83)', fast83],
   ['Choosing a result for one message', request8],
   ['Gemini live follow-ups on a single ACP turn', gemini8],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
@@ -169,6 +175,7 @@ export const CHECKS: [string, Checks][] = [
   ['Connector search, account visibility and access changes', connect57],
   ['Persistent effort in the account and model menus', effortui57],
   ['Film production, editing and review guidance', film57],
+  ['Quick replies: software work that names video is not a film', film83],
   ['Studio video review and revision drafts', studio57],
   ['Studio film planning, safe export and cancellation', director58],
   ['Studio measured cut comparison and revision notes', review59],
@@ -204,6 +211,7 @@ export const CHECKS: [string, Checks][] = [
   ['picture work', images],
   ['skills the team has learned', skills],
   ['live study: a study watched as it happens', livestudy81],
+  ['time travel in Cortex: when notes were written and where they came from', time84],
   ['cheaper and steadier turns (cost audit L0 to L3)', intel],
   ['keyboard travel between chats', travel],
   ['picking work up again: what waits for you, Mission control search, drafts per project', continuity],
@@ -242,5 +250,7 @@ export const CHECKS: [string, Checks][] = [
   ['Native video readiness: clips above the published size, unreadable sizes and long batches, said before a review starts', ready180],
   ['Local review estimate for picture and sound before a full pass', estimate],
   ['Native review handoff under stress: 16 clips picked up across replies, orders, renamed twins, replaced files, older receipts, accounts, offline and a restart', stress189],
+  ['Keep 8.2: requests survive a crash, work near its limit is reported, costs in plain words', keep82],
+  ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['away85: while you were away, and a message moved to another chat', away85],
 ]

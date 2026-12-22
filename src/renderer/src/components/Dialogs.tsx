@@ -249,7 +249,7 @@ const LIMIT_ROWS: { key: keyof TaskLimits; label: string; hint: string; min: num
   { key: 'failuresInRow', label: 'Steps failing in a row', hint: 'Stops a task when this many steps in a row fail.', min: 2, unit: 'steps', words: 'errors failures stuck retry retries runaway guard' },
   { key: 'steps', label: 'Steps in one task', hint: 'Tool steps over all of a task’s turns.', min: 1, unit: 'steps', words: 'maximum max tool calls long runaway guard' },
   { key: 'minutes', label: 'Time for one task', hint: 'Counted while its teammate is working on it.', min: 1, unit: 'minutes', words: 'timeout time limit duration maximum max long runaway guard' },
-  { key: 'usd', label: 'Cost of one task', hint: 'The provider’s estimate at API prices. 0 means no limit.', min: 0, unit: 'dollars', words: 'budget money price spend spending cap maximum max guard' },
+  { key: 'usd', label: 'Cost of one task', hint: 'Counted at API prices, also for work your plan covers. A cap on use, not a bill. 0 means no limit.', min: 0, unit: 'dollars', words: 'budget money price spend spending cap maximum max guard' },
 ]
 
 /** One limit as a number box that saves when you leave it. A value that is not a number, or too small, goes back to what it was. */
@@ -638,8 +638,8 @@ export function SettingsDialog() {
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
           </SRow>
           <SRow label="Quick replies" keywords="fast short chat effort progress light conversation"
-            hint="Use lighter effort for greetings and simple questions in Auto. Ask “What’s the progress?” to check activity without interrupting a reply. You can always type /progress.">
-            <Toggle checked={settings.quickReplies === true} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
+            hint="Greetings, short general questions and small follow-ups in Auto get a quick, light reply. An effort you chose stays. Type /progress to check activity without interrupting a reply.">
+            <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
           </SRow>
           <SRow wide label="Use idle accounts" keywords="automatic routing balance spare worker Google sign in provider"
             hint="Rotate automatic assignments among idle Claude, ChatGPT and Gemini accounts. Save the lead’s allowance. Gemini only joins chats you’re attending.">

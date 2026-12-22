@@ -422,12 +422,24 @@ export class Tracer {
     }
   }
 
+  /** Which library a note is being saved to. The step's own input does not say, and another library can hold a note of the same name. */
+  savedTo(chatId: string, note: string, library: string): void {
+    if (this.libraries.size > 500) this.libraries.clear()
+    this.libraries.set(`${chatId}\u0000${note}`, library)
+  }
+  private libraries = new Map<string, string>()
+
   private tool(chatId: string, agent: string, id: string, name: string, input: unknown, ok: boolean, ms: number | undefined, output: string | undefined, ts: number): void {
     const command = commandOf(name, input)
     const paths = pathsOf(name, input)
     const what = command ? runOf(command) : null
     const rec: Extract<TraceRecord, { t: 'tool' }> = { t: 'tool', ts: ts + (ms || 0), agent, id, name, input: inputLine(name, input), ok, ms }
     if (command) rec.command = command
+    if (ok && /vault_save$/.test(name)) {
+      const key = `${chatId}\u0000${String((input as { path?: unknown } | undefined)?.path || '')}`
+      rec.library = this.libraries.get(key)
+      this.libraries.delete(key)
+    }
     if (paths.length) {
       rec.paths = paths
       if (ok) rec.hashes = paths.map((p) => this.hash(chatId, p))

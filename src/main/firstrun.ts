@@ -142,6 +142,12 @@ export async function recentProjects(home: string, limit = 4, skipUnder: string 
   return out
 }
 
+/**
+ * The home folder whose projects may be listed. A demo or test run gets an empty one of its own, so neither the
+ * screen nor a picture of it ever names a folder of the person whose computer it runs on.
+ */
+export const homeToList = (own: boolean, dataDir: string, home: string): string => (own ? path.join(dataDir, 'demo-home') : home)
+
 /** Everything the first-run screen needs to offer a folder. Writes nothing. */
 export async function firstFolders(home: string, documents: string): Promise<FirstFolders> {
   return { app: appFolderPath(home, documents), recent: await recentProjects(home).catch(() => []) }

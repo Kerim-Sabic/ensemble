@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, C
 import { compactNumber } from '@/lib/derive'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn } from '@shared/tools'
+import { closedNoticeText } from '@shared/asks'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
 import { agentKey, useStore } from '@/store'
@@ -19,12 +20,14 @@ import { nativeClip } from '@shared/astra'
 import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
 import { Markdown } from '../Markdown'
+import { useMessage } from '../iui/kit'
 import { began, Done, rendered } from '@/lib/perf'
 import { lapseLine } from '../watches/words'
 import { friendlyError } from '@/lib/friendlyError'
 import { OPERATOR_TOOL } from '@shared/operator-ui'
 import { OperatorAsk } from '../operator/OperatorParts'
 import { SocialReviewCard } from './SocialReviewCard'
+import { CutAskList } from './CutAsk'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
 import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
 
@@ -43,13 +46,13 @@ export function useElapsed(since?: number): number {
   return since ? Date.now() - since : 0
 }
 
-function Clamp({ text, lines = 5, compact, replyTo }: { text: string; lines?: number; compact?: boolean; replyTo?: string }) {
+function Clamp({ text, lines = 5, compact, replyTo, msg }: { text: string; lines?: number; compact?: boolean; replyTo?: string; msg?: string }) {
   const [open, setOpen] = useState(false)
   const long = text.length > lines * 90 || text.split('\n').length > lines
   return (
     <div>
       <div className={cn(!open && long && 'relative overflow-hidden')} style={!open && long ? { maxHeight: `${lines * 1.6}em` } : undefined}>
-        <Markdown text={text} compact={compact} replyTo={replyTo} />
+        <Markdown text={text} compact={compact} replyTo={replyTo} msg={msg} />
         {!open && long && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--clamp-bg,var(--surface))] to-transparent" />}
       </div>
       {long && (
@@ -278,6 +281,8 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
   // A returned report is available in full on demand. Keep questions, failures
   // and other messages visible, since those can require an immediate decision.
   const [expanded, setExpanded] = useState(false)
+  // A report is one asking wherever it is shown; anything else is a message of its own.
+  const msg = useMessage(item.tag === 'result' ? item : { ...item, taskId: undefined }, item.tag === 'result' ? item.from : undefined)
   if (item.tag === 'result' && item.status === 'done' && item.title) {
     return (
       <div className="my-1 text-[12.5px]" style={accentVars(from?.accent)}>
@@ -295,7 +300,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             <span className="truncate">{name}</span>
           </button>
         </div>
-        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} /></div>}
+        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={msg} /></div>}
       </div>
     )
   }
@@ -334,7 +339,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             </Tip>
           )}
         </div>
-        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} />
+        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} msg={msg} />
       </div>
     </div>
   )
@@ -345,15 +350,19 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
 const STATUS: Record<Task['status'], string> = { queued: 'Queued', running: 'Working', done: 'Done', failed: 'Failed', cancelled: 'Stopped', interrupted: 'Cut short' }
 
 /** "Waits for t1 and t2" while a task is lined up behind others. */
-export const waitingLabel = (t: { waitingOn?: string[]; waitingFor?: string; holding?: boolean; status?: string; parkedUntil?: number } | undefined): string =>
-  t?.waitingOn?.length
+export const waitingLabel = (t: { waitingOn?: string[]; waitingFor?: string; holding?: boolean; status?: string; parkedUntil?: number; stopped?: Task['stopped']; nearLimit?: Task['nearLimit'] } | undefined): string =>
+  t?.status === 'failed' && t.stopped
+    ? t.stopped === 'limit' ? 'Stopped at its limit' : 'Stopped, going in circles'
+    : t?.waitingOn?.length
     ? // Who it waits for, by name; never the task ids the engine keeps.
       `Waits for ${t.waitingFor || (t.waitingOn.length === 1 ? 'another task' : `${t.waitingOn.length} other tasks`)}`
     : t?.parkedUntil && t.status === 'queued'
       ? `Waits for allowance · ${new Date(t.parkedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
       : t?.holding && t.status === 'running'
         ? 'Waiting on its agents'
-        : ''
+        : t?.nearLimit && t.status === 'running'
+          ? 'Wrapping up near its limit'
+          : ''
 
 export const DelegateCard = memo(function DelegateCard({
   item,
@@ -386,7 +395,7 @@ export const DelegateCard = memo(function DelegateCard({
         <span
           className={cn(
             'tabular flex items-center gap-1.5 text-[11.5px] font-medium',
-            status === 'done' ? 'text-ok' : status === 'failed' ? 'text-bad' : status === 'cancelled' ? 'text-ink-3' : status === 'interrupted' ? 'text-warn' : 'text-ink-2',
+            status === 'done' ? 'text-ok' : status === 'failed' ? (task?.stopped === 'limit' ? 'text-warn' : 'text-bad') : status === 'cancelled' ? 'text-ink-3' : status === 'interrupted' ? 'text-warn' : 'text-ink-2',
           )}
         >
           {status === 'done' && <Check className="size-3" strokeWidth={2.75} />}
@@ -526,7 +535,7 @@ export const DelegateGroup = memo(function DelegateGroup({ items, chatId, onOpen
                 <span
                   className={cn(
                     'tabular shrink-0 text-[11.5px]',
-                    st === 'done' ? 'text-ok' : st === 'failed' ? 'text-bad' : st === 'running' ? 'font-medium text-ink-2' : 'text-ink-3',
+                    st === 'done' ? 'text-ok' : st === 'failed' ? (t?.stopped === 'limit' ? 'text-warn' : 'text-bad') : st === 'running' ? 'font-medium text-ink-2' : 'text-ink-3',
                   )}
                 >
                   {waitingLabel(t) || STATUS[st]}
@@ -608,7 +617,7 @@ export const AskCard = memo(function AskCard({ item, onOpen }: { item: Of<'ask'>
           className={cn('mt-1.5 ml-[23px] rounded-[12px] px-3.5 py-2.5', item.status === 'answered' ? 'bg-[var(--a-soft)] shadow-[inset_0_0_0_1px_var(--a-line)]' : 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]')}
           style={{ ['--clamp-bg' as string]: item.status === 'answered' ? 'color-mix(in oklab, var(--a2) 9%, var(--surface))' : 'var(--surface-2)' }}
         >
-          {item.status === 'answered' ? <Clamp text={item.answer} lines={6} compact replyTo={item.to} /> : <span className="text-[12.5px] text-ink-3">{item.answer}</span>}
+          {item.status === 'answered' ? <Clamp text={item.answer} lines={6} compact replyTo={item.to} msg={item.id} /> : <span className="text-[12.5px] text-ink-3">{item.answer}</span>}
         </div>
       )}
     </div>
@@ -1116,8 +1125,9 @@ function PlainNotice({ item, chatId, accountId }: { item: Of<'notice'>; chatId: 
         <div className="flex items-start gap-2.5">
           <RotateCcw className={cn('mt-px size-4 shrink-0', open ? 'text-warn' : 'text-ink-3')} strokeWidth={2} />
           <div className="min-w-0 flex-1">
-            <div className={cn('font-semibold', !open && 'text-ink-2')}>{open ? 'Pick up where the team left off' : 'Picked up after the app closed'}</div>
-            <div className="selectable mt-0.5 leading-snug text-ink-2">{item.text}</div>
+            <div className={cn('font-semibold', !open && 'text-ink-2')}>{open ? 'Pick up where the team left off' : item.action.left ? 'Left as it was' : 'Picked up after the app closed'}</div>
+            <div className="selectable mt-0.5 leading-snug text-ink-2">{open ? item.text : closedNoticeText(item.text)}</div>
+            {open && item.action.asks && <CutAskList asks={item.action.asks} chatId={chatId} here={accountId} />}
           </div>
         </div>
         {open && (
@@ -1304,6 +1314,24 @@ function CheckButton({ chatId, accountId }: { chatId: string; accountId: string 
   )
 }
 
+/** Under a quick reply: the same words again, with the usual effort and nothing left out. */
+function ThinkLonger({ words, accountId }: { words: string; accountId: string }) {
+  const send = useStore((s) => s.send)
+  const [sent, setSent] = useState(false)
+  return (
+    <button
+      disabled={sent}
+      onClick={() => {
+        setSent(true)
+        void send(words, undefined, accountId, { thorough: true }).then((ok) => { if (!ok) setSent(false) })
+      }}
+      className="rounded-[6px] px-1.5 py-0.5 font-medium text-ink-3 underline-offset-2 hover:bg-hover hover:text-ink focus-visible:bg-hover disabled:opacity-60"
+    >
+      Think longer
+    </button>
+  )
+}
+
 export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: { item: Of<'turn'>; chatId: string; accountId: string }) {
   rendered('TurnFooter')
   // Offered under the lead's latest finished reply, when there is anyone to do the checking.
@@ -1314,6 +1342,14 @@ export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: 
     if (!isLead || (s.settings.maxAgents === 0 && s.accounts.filter((a) => a.enabled).length < 2)) return false
     const list = s.items[agentKey(chatId, accountId)]
     return !!list && [...list].reverse().find((i) => i.kind === 'turn')?.id === item.id
+  })
+  // The words a quick reply answered, offered again only under the latest reply. A greeting has nothing to think about.
+  const again = useStore((s) => {
+    if (!item.eased || item.eased === 'talk') return ''
+    const list = s.items[agentKey(chatId, accountId)]
+    if (!list || [...list].reverse().find((i) => i.kind === 'turn')?.id !== item.id) return ''
+    const asked = list.findLast((i) => i.kind === 'user' && !!item.inputIds?.includes(i.id))
+    return asked?.kind === 'user' ? asked.text : ''
   })
   if (item.status === 'error') return <div className="h-2" />
   const parts: string[] = []
@@ -1326,12 +1362,14 @@ export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: 
   const usage = item.tokens ? compactNumber(item.tokens) + ' tokens' : ''
   if (item.undone) parts.push('file changes undone')
   const canUndo = !!item.checkpoint && !item.undone
+  if (item.eased) parts.unshift('Quick reply')
   if (!parts.length && !canUndo && !canCheck) return <div className="h-3" />
   return (
     <div className="group/turn tabular mt-1 mb-3 flex min-h-[20px] flex-wrap items-center gap-2 text-[11.5px] text-ink-4">
       {(usage || receipt) && parts.length ? (
         <Tip label={[receipt && 'Requested for this reply: ' + receipt, usage].filter(Boolean).join(' · ')} side="top"><span tabIndex={0} className="cursor-help hover:text-ink-2">{parts.join(' · ')}</span></Tip>
       ) : <span>{parts.join(' · ')}</span>}
+      {again && <ThinkLonger words={again} accountId={accountId} />}
       {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} />}
       {canCheck && <CheckButton chatId={chatId} accountId={accountId} />}
     </div>

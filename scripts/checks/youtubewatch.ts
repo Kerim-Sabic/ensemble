@@ -142,8 +142,8 @@ export default async function youtubewatch(c: Ctx): Promise<void> {
     await tool.run({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', at: ['0:10', 20, 'x'], captions: false })
     same('exact moments, and captions can be left out', [asked.at(-1)!.ask.at, asked.at(-1)!.captions], [[10, 20], false])
     const calls = asked.length
-    const other = await tool.run({ url: 'https://vimeo.com/12345' })
-    check('another site is not opened: the agent is told what the tool takes', typeof other === 'string' && /takes a link to one YouTube video/.test(other) && asked.length === calls)
+    const other = (await tool.run({ url: 'https://vimeo.com/12345' })) as ToolOutput
+    check('another site is not opened: the agent is told what the tool takes, and that it did not work', other.isError === true && /takes a link to one YouTube video/.test(other.text) && asked.length === calls)
     fail = new WatchError('age')
     const shown = images()
     const refused = (await tool.run({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' })) as ToolOutput

@@ -33,7 +33,7 @@ import { createDemoBrave } from './hands/brave/demo'
 import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { Github } from './github'
-import { firstFolders, folderProbe, makeAppFolder } from './firstrun'
+import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
 import { roomShort, startUpdateChecks } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
@@ -352,8 +352,11 @@ function createWindow(): void {
   }, 500)
   win.on('resize', remember)
   win.on('move', remember)
+  // A program started ahead of typing is not kept for a window that is gone or put away.
+  win.on('hide', () => hub?.coolWaiting())
   win.on('close', (e) => {
     remember.flush()
+    hub?.coolWaiting()
     // With "keep running" on, closing the window leaves the team working in the tray.
     if (!quitting && tray && hub?.settings.keepRunning) {
       e.preventDefault()
@@ -376,7 +379,7 @@ function createWindow(): void {
     filmJobs.stopAll()
     estimates.cancel()
     hub?.screenViewersGone()
-    if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason})`)
+    if (d.reason !== 'clean-exit') reload(`the page stopped (${d.reason}, exit code ${d.exitCode})`)
   })
   // A page that is replaced (reload, a crash that was reloaded) runs no cleanup, so the viewers it had of the
   // agents' browsers were never taken off: without this, those browsers are never closed when unused.
@@ -571,6 +574,17 @@ function registerIpc(): void {
       // Rewire: the vectors the index already has, and the lobes' phrases as vectors of the same model.
       engine: () => hub.vaultEngine(),
       embed: (texts) => hub.vaultEmbed(texts),
+      // Time travel: which chat, study and teammate a note came from. A chat others are in, or were, is only called shared.
+      time: {
+        chat: (id) => {
+          const c = hub.chats.get(id)
+          return c ? { title: c.title, shared: !!c.shared || !!c.everShared || hub.rooms.list().some((r) => r.chatId === id), unsure: c.everShared === undefined } : null
+        },
+        // Changes the moment a chat is shared, renamed or deleted: an answer from before is not given again.
+        stamp: () => JSON.stringify([[...hub.chats.values()].map((c) => [c.id, c.title, !!c.shared, c.everShared]), hub.rooms.list().map((r) => r.chatId)]),
+        who: (id) => hub.accounts.get(id)?.name,
+        studies: () => hub.studies.list().flatMap((s) => hub.studies.get(s.id) ?? []),
+      },
     }),
     liveStudy: (id: string) => hub.studies.get(String(id)),
     liveStudySave: (id: string, makeLibrary?: boolean) => hub.studies.saveNote(id, makeLibrary === true),
@@ -610,7 +624,7 @@ function registerIpc(): void {
     cancelLogin: (id: string) => hub.accounts.cancelLogin(id),
     logout: (id: string) => hub.accounts.logout(id),
 
-    createChat: (input: { cwd?: string | null; title?: string; folderId?: string | null }) => hub.createChat(input || {}),
+    createChat: (input: { cwd?: string | null; title?: string; folderId?: string | null }) => hub.createChat(input || {}, { adopt: true }),
     createFolder: (name: string) => hub.createFolder(String(name || '')),
     updateFolder: (id: string, patch: Parameters<typeof hub.updateFolder>[1]) => hub.updateFolder(id, patch || {}),
     deleteFolder: (id: string) => hub.deleteFolder(id),
@@ -699,8 +713,8 @@ function registerIpc(): void {
     reuseClips: async (chatId: string, accountId: string, itemId: string) => hub.reuseClips(String(chatId), String(accountId), String(itemId)),
     folderChanges: (id: string) => hub.folderChanges(id),
     folderProbe: (dir: string | null) => folderProbe(dir),
-    // Demo and test runs never write into the person's real Documents.
-    firstFolders: () => firstFolders(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
+    // Demo and test runs never write into the person's real Documents, nor list the projects of the real home.
+    firstFolders: () => firstFolders(homeToList(TESTING, dataDir, os.homedir()), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     makeFirstFolder: async () => makeAppFolder(os.homedir(), TESTING ? path.join(dataDir, 'Documents') : app.getPath('documents')),
     fileDiff: (id: string, rel: string) => hub.fileDiff(id, rel),
     previewDeliverable: (id: string, rel: string) => hub.previewDeliverable(id, rel),
@@ -775,6 +789,10 @@ function registerIpc(): void {
     },
 
     send: (req: Parameters<typeof hub.send>[0]) => hub.send(req),
+    // No chat yet: the program is started for the one Send will make (hub prepareNew).
+    prepareChat: (chatId: string, to: string, draft: string, fresh?: { cwd?: string | null; folderId?: string | null }) =>
+      chatId ? hub.prepare(String(chatId), String(to), String(draft || ''))
+        : hub.prepareNew({ cwd: fresh?.cwd ? String(fresh.cwd) : null, folderId: fresh?.folderId ? String(fresh.folderId) : null }, String(to), String(draft || '')),
     stop: (chatId: string, accountId?: string) => hub.stop(chatId, accountId),
     setGoal: (chatId: string, input: Parameters<typeof hub.setGoal>[1]) => hub.setGoal(chatId, input || null),
     goalAction: (chatId: string, action: Parameters<typeof hub.goalAction>[1]) => hub.goalAction(chatId, action),

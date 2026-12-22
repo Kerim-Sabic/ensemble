@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import type { CortexGraphProps } from '@shared/cortex-types'
-import { BrainView, type BrainTopic, type BrainTumor } from './brain/BrainView'
+import { BrainView, type BrainTopic, type BrainTumor, type BrainViewProps } from './brain/BrainView'
 import { agentEventsOf, fromCortexGraph } from './fromCortex'
 import type { ColorBy, GraphNode, Suggestion } from './types'
 
@@ -19,9 +19,11 @@ export interface CortexGraphExtra {
   panel?: ReactNode
   panelWidth?: number
   onClosePanel?: () => void
+  /** Time travel (time/): see BrainViewProps. */
+  time?: Pick<BrainViewProps, 'travel' | 'growth' | 'dock' | 'onSelect' | 'cardExtra'>
 }
 
-export function CortexGraph({ nodes, edges, activity, focus, depth, mode, onOpen, onAcceptSuggestion, colorBy, onColorBy, topics, lobeMeaning, tumors, suggested, focusRequest, toolbar, panel, panelWidth, onClosePanel }: Omit<CortexGraphProps, 'colorBy'> & CortexGraphExtra) {
+export function CortexGraph({ nodes, edges, activity, focus, depth, mode, onOpen, onAcceptSuggestion, colorBy, onColorBy, topics, lobeMeaning, tumors, suggested, focusRequest, toolbar, panel, panelWidth, onClosePanel, time }: Omit<CortexGraphProps, 'colorBy'> & CortexGraphExtra) {
   const data = useMemo(() => fromCortexGraph(nodes, edges), [nodes, edges])
   const events = useMemo(() => agentEventsOf(activity), [activity])
   const open = useCallback((n: GraphNode) => {
@@ -53,6 +55,7 @@ export function CortexGraph({ nodes, edges, activity, focus, depth, mode, onOpen
       panel={panel}
       panelWidth={panelWidth}
       onClosePanel={onClosePanel}
+      {...time}
     />
   )
 }

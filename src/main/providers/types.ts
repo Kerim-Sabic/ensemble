@@ -28,6 +28,8 @@ export interface TurnInput {
   ref?: string
   /** The person opted into holding ambiguous work for confirmation. */
   holdOnLoss?: true
+  /** Lighter effort for this turn alone, on the program already running. Runtimes that cannot ignore it. */
+  effort?: string
 }
 
 /** Said with a message the user sends into a turn under way, where the model reads it between steps. */
@@ -212,6 +214,8 @@ export interface ToolGate {
 }
 
 export interface AgentRuntime {
+  /** Start the program now, ahead of its first message. Calls no model. Runtimes with nothing to start leave it out. */
+  prepare?(): void
   /** Current full review at transcript save time. Never creates a media grant. */
   reviewCheckpoint?(): import('@shared/review-progress').ReviewProgress | undefined
   /** Begin a turn. The caller guarantees the previous turn has ended. */

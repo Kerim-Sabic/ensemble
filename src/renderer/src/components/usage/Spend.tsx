@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Download, History, Info, Pencil } from 'lucide-react'
 import type { ChartBlock } from '@shared/iui'
 import type { SpendAccount, SpendModel, SpendReport } from '@shared/spend-types'
+import { splitWords } from '@shared/billing'
 import { useStore } from '@/store'
 import { api, cn, prettyModel } from '@/lib/util'
 import { Button, inputClass, Segmented, Tip } from '../ui'
@@ -96,6 +97,17 @@ function PlanPrice({ a, onChanged }: { a: SpendAccount; onChanged(): void }) {
   )
 }
 
+/** Who pays for an account's dollars: what its turns recorded, else only how it signs in now. */
+const accountPays = (a: SpendAccount): string => {
+  const p = a.paid
+  if (p && p.extra >= 0.005) return `an estimate, on its plan and up to ${usd(p.extra)} of extra usage`
+  const all = (kind: 'plan' | 'api'): boolean => !!p && a.usd > 0 && p[kind] - (p.today?.[kind] || 0) >= a.usd - 0.005
+  if (all('plan')) return 'an estimate, on its plan'
+  if (all('api')) return 'charged by use, to your API account'
+  if (a.pays === 'api') return 'it is charged by use now'
+  return a.pays === 'plan' ? 'an estimate; it is on a plan now' : 'billing not known'
+}
+
 function AccountRow({ a, max, onChanged }: { a: SpendAccount; max: number; onChanged(): void }) {
   const pct = max > 0 && a.usd > 0 ? Math.max(2, Math.round((a.usd / max) * 100)) : 0
   const vs = a.planUsd ? ratio(a.usd, a.planUsd) : null
@@ -108,9 +120,10 @@ function AccountRow({ a, max, onChanged }: { a: SpendAccount; max: number; onCha
       <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-hover">{pct > 0 && <div className="h-full rounded-full bg-link/70" style={{ width: `${pct}%` }} />}</div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-ink-3">
         <span>{a.provider === 'claude' ? 'Claude' : a.provider === 'chatgpt' ? 'ChatGPT' : 'Other'}{a.plan ? ` · ${a.plan.replace(/^(chatgpt|claude)\s+/i, '')}` : ''}</span>
-        {a.known && <PlanPrice a={a} onChanged={onChanged} />}
-        <span className="tabular">{tokens(a.tokenCount)} tokens{a.unpricedTokens ? `, ${tokens(a.unpricedTokens)} without a list price` : ''}</span>
-        {vs && <span className="tabular">· {vs} its plan</span>}
+        {a.known && a.pays !== 'api' && <PlanPrice a={a} onChanged={onChanged} />}
+        {a.usd > 0 && <span>· {accountPays(a)}</span>}
+        <span className="tabular">· {tokens(a.tokenCount)} tokens{a.unpricedTokens ? `, ${tokens(a.unpricedTokens)} without a list price` : ''}</span>
+        {vs && <span className="tabular">· {vs} the plan’s price</span>}
       </div>
     </li>
   )
@@ -251,7 +264,10 @@ export function Spend({ range, recordedFrom }: { range: Range; recordedFrom: num
     <div>
       {/* The two-second answer. */}
       <section aria-label="API price estimates" className="mt-4 rounded-[14px] bg-surface px-5 py-4.5 shadow-card">
-        <h2 className="mb-3 text-[14px] font-semibold">Estimated value at API prices</h2>
+        <h2 className="text-[14px] font-semibold">Estimated value at API prices</h2>
+        <p className="mt-1 mb-4 text-[13px] leading-relaxed text-ink-2" data-not-a-bill>
+          <b className="font-semibold text-ink">An estimate, not a bill.</b> {splitWords(m.usd, m.paid, usd)}
+        </p>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
           <Figure label={`${monthName} so far`} value={usd(m.usd)} sub={m.unpricedTokens ? `and ${tokens(m.unpricedTokens)} tokens with no list price` : `${m.turns.toLocaleString()} turns${m.requests ? `, ${m.requests.toLocaleString()} earlier requests` : ''}`} />
           <Figure label="Month end, at this pace" value={m.projectedUsd !== null ? usd(m.projectedUsd) : 'Too early'} sub={m.projectedUsd !== null ? `average so far × ${m.daysInMonth} days` : 'needs three days of the month'} quiet={m.projectedUsd === null} />
@@ -265,7 +281,7 @@ export function Spend({ range, recordedFrom }: { range: Range; recordedFrom: num
         <div className="mt-2 flex items-start gap-1.5 text-[12px] text-ink-3">
           <Info className="mt-px size-3.5 shrink-0" />
           <span>
-            List prices checked {all.prices.read}. Subscriptions can include usage. Check your provider’s billing page for actual charges and extra credits.{' '}
+            API prices checked {all.prices.read}. Your provider’s billing page has the actual charges, including extra usage or credits.{' '}
             <button className="text-link hover:underline" onClick={() => setNotesOpen((v) => !v)}>{notesOpen ? 'Less' : 'What these numbers cannot say'}</button>
           </span>
         </div>
@@ -280,7 +296,7 @@ export function Spend({ range, recordedFrom }: { range: Range; recordedFrom: num
         {budget !== null && (m.usd > budget || (m.projectedUsd !== null && m.projectedUsd > budget)) && (
           <div className={cn('mt-2.5 flex items-start gap-2 rounded-[10px] px-3 py-2 text-[12.5px]', m.usd > budget ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn')}>
             <AlertTriangle className="mt-px size-3.5 shrink-0" />
-            <span>{m.usd > budget ? `This month is past the ${usd(budget)} budget, at list prices.` : `At this pace the month ends at about ${usd(m.projectedUsd as number)}, past the ${usd(budget)} budget.`}</span>
+            <span>{m.usd > budget ? `This month is past the ${usd(budget)} budget, counted at API prices.` : `At this pace the month ends at about ${usd(m.projectedUsd as number)} at API prices, past the ${usd(budget)} budget.`}</span>
           </div>
         )}
         {notesOpen && (

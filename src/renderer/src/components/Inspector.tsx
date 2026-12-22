@@ -852,7 +852,7 @@ export function TaskDialog() {
           <span className="font-medium text-ink">{to?.name}</span>
           <span className="mx-1 text-ink-4">·</span>
           <span className="flex items-center gap-1.5">
-            <TaskStatusIcon status={task.status} />
+            <TaskStatusIcon status={task.status} className={task.stopped === 'limit' ? 'text-warn' : undefined} />
             {label}
             <span className="tabular text-ink-3">{live ? duration(elapsed) : took ? duration(took) : ''}</span>
           </span>
@@ -869,8 +869,8 @@ export function TaskDialog() {
         </div>
         {task.usage && task.usage.turns > 0 && (
           <div className="mt-2 text-[12px] text-ink-3">
-            <p className="tabular flex items-center gap-1.5">
-              <Coins className="size-3.5 shrink-0" strokeWidth={1.9} /> {taskUsageLine(task.usage)}
+            <p className="tabular flex items-start gap-1.5">
+              <Coins className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.9} /> <span>{taskUsageLine(task.usage)}</span>
             </p>
             <TaskEstimateDetails key={task.chatId + '/' + task.id} task={task} />
           </div>
@@ -896,7 +896,7 @@ export function TaskDialog() {
         {task.result && (
           <div className="mt-5">
             <div className="mb-1.5 text-[11.5px] font-medium text-ink-3">{task.status === 'done' ? 'Report' : 'What happened'}</div>
-            <Markdown text={task.result} compact replyTo={task.to} />
+            <Markdown text={task.result} compact replyTo={task.to} msg={task.id} />
           </div>
         )}
         {task.status !== 'queued' && task.status !== 'running' && <EvidenceBlock chatId={task.chatId} evidenceRef={{ kind: 'task', taskId: task.id }} className="mt-4" />}

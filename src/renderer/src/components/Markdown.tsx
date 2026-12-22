@@ -1,4 +1,4 @@
-import { Children, isValidElement, memo, useMemo, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
+import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ClickEvent, type ReactNode } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -9,7 +9,8 @@ import { api, baseName, cn, errorText } from '@/lib/util'
 import { useStore } from '@/store'
 import { viewFrom } from './Viewer'
 import { AppFence, IUI_LANGS, UiFence } from './iui/Block'
-import { IuiContext } from './iui/kit'
+import { IuiContext, PlaceContext } from './iui/kit'
+import { placeOf } from './iui/keep'
 import { MdTable, scopeOf, TaskBox, TaskScope } from './iui/MdTable'
 
 const ABS_PATH = /^(?:[A-Za-z]:[\\/]|\/)[^\n]*$/
@@ -49,26 +50,37 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   )
 }
 
-type Hast = { type: string; tagName?: string; value?: string; children?: Hast[]; properties?: { className?: unknown }; data?: { meta?: string | null }; position?: { end?: { offset?: number } } }
+type Hast = { type: string; tagName?: string; value?: string; children?: Hast[]; properties?: { className?: unknown }; data?: { meta?: string | null }; position?: { start?: { offset?: number }; end?: { offset?: number } } }
 const hastText = (n: Hast): string => (n.type === 'text' ? n.value || '' : (n.children || []).map(hastText).join(''))
 
 /**
- * A fence whose language is `ui` or `app` is a Live answers block; anything
- * else is code. `open` is given while the text is still arriving and its last fence has not
- * been closed: the block reaching the end of the text is then still being written.
+ * Given while the text is still arriving and its last fence has not been closed: where the text ends so far.
+ * It reaches the block through a context, so the block stays the same one from its first word to its last
+ * instead of being thrown away and drawn anew on every update.
  */
-function pre(open?: { end: number }): NonNullable<Components['pre']> {
-  return function Pre({ children, node }) {
-    const code = (node as Hast | undefined)?.children?.find((c) => c.type === 'element' && c.tagName === 'code')
-    const cls = code?.properties?.className
-    const lang = (Array.isArray(cls) ? cls : [cls]).map(String).find((c) => c.startsWith('language-'))?.slice(9).toLowerCase()
-    if (code && lang && IUI_LANGS.has(lang)) {
-      const source = hastText(code).replace(/\n$/, '')
-      const writing = !!open && ((node as Hast).position?.end?.offset ?? 0) >= open.end
-      return lang === 'ui' ? <UiFence source={source} open={writing} /> : <AppFence source={source} meta={code.data?.meta || undefined} open={writing} />
-    }
-    return <CodeBlock>{children}</CodeBlock>
+const WritingEnd = createContext<number | null>(null)
+/** The whole text being drawn, and where in it the stretch at hand begins: a live answer is known by its place in it. */
+const WholeText = createContext<{ text: string; from: number }>({ text: '', from: 0 })
+
+/** A fence whose language is `ui` or `app` is a Live answers block; anything else is code. The block reaching the end of a text still arriving is itself still being written. */
+const Pre: NonNullable<Components['pre']> = ({ children, node }) => {
+  const end = useContext(WritingEnd)
+  const whole = useContext(WholeText)
+  const outer = useContext(PlaceContext)
+  const code = (node as Hast | undefined)?.children?.find((c) => c.type === 'element' && c.tagName === 'code')
+  const cls = code?.properties?.className
+  const lang = (Array.isArray(cls) ? cls : [cls]).map(String).find((c) => c.startsWith('language-'))?.slice(9).toLowerCase()
+  if (code && lang && IUI_LANGS.has(lang)) {
+    const source = hastText(code).replace(/\n$/, '')
+    const writing = end != null && ((node as Hast).position?.end?.offset ?? 0) >= end
+    const place = `${outer}/${placeOf(whole.text, whole.from + ((node as Hast).position?.start?.offset ?? 0))}`
+    return (
+      <PlaceContext.Provider value={place}>
+        {lang === 'ui' ? <UiFence source={source} open={writing} /> : <AppFence source={source} meta={code.data?.meta || undefined} open={writing} />}
+      </PlaceContext.Provider>
+    )
   }
+  return <CodeBlock>{children}</CodeBlock>
 }
 
 /** A task list item ([ ] or [x]): its box can be ticked. */
@@ -121,7 +133,7 @@ function Link({ href, children, onNote }: { href?: string; children?: ReactNode;
 }
 
 const components: Components = {
-  pre: pre(),
+  pre: Pre,
   // Every table is sortable, and one of labels and figures can be flipped to a chart.
   table: ({ children }) => <MdTable>{children}</MdTable>,
   li,
@@ -233,12 +245,13 @@ const Part = memo(function Part({ text, parts, writing }: { text: string; parts:
   // The last stretch of a text still being written may end inside an interactive block.
   const open = writing && endsOpen(text)
   const end = text.trimEnd().length
-  const own = useMemo<Components>(() => (open ? { ...parts, pre: pre({ end }) } : parts), [open, end, parts])
-  if (own === components && !writing) return parsedOnce(text)
+  if (parts === components && !writing) return parsedOnce(text)
   return (
-    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={own} urlTransform={keepLinks}>
-      {text}
-    </ReactMarkdown>
+    <WritingEnd.Provider value={open ? end : null}>
+      <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={parts} urlTransform={keepLinks}>
+        {text}
+      </ReactMarkdown>
+    </WritingEnd.Provider>
   )
 })
 
@@ -249,6 +262,7 @@ export const Markdown = memo(function Markdown({
   onNote,
   streaming,
   replyTo,
+  msg,
 }: {
   text: string
   compact?: boolean
@@ -262,6 +276,8 @@ export const Markdown = memo(function Markdown({
    * Left out, an answer goes to whoever the chat is focused on.
    */
   replyTo?: string
+  /** The message this text is. What a person answers in it is kept under that, so the same question asked again starts fresh. */
+  msg?: string
 }) {
   const parts = useMemo<Components>(() => {
     if (!onNote) return components
@@ -274,18 +290,40 @@ export const Markdown = memo(function Markdown({
       ),
     }
   }, [onNote])
+  // The last word arriving draws the text anew, once and whole. Its box keeps its height meanwhile: empty for a
+  // moment, it would pull the page up under whoever is reading further down.
+  const box = useRef<HTMLDivElement>(null)
+  const wasWriting = useRef(false)
+  if (wasWriting.current && !streaming && box.current && !box.current.style.minHeight) box.current.style.minHeight = `${box.current.offsetHeight}px`
+  useEffect(() => {
+    wasWriting.current = !!streaming
+    const el = box.current
+    if (streaming || !el?.style.minHeight) return
+    const free = (): void => void (el.style.minHeight = '')
+    const f = requestAnimationFrame(free)
+    return () => {
+      cancelAnimationFrame(f)
+      free()
+    }
+  }, [streaming])
   let out: ReactNode
   if (streaming) {
     const cut = settledAt(text)
     out = (
-      <div className={cn('md streaming', compact && 'compact', className)}>
-        {cut > 0 && <Part key="settled" text={text.slice(0, cut)} parts={parts} />}
-        <Part key="writing" text={text.slice(cut)} parts={parts} writing />
+      <div ref={box} className={cn('md streaming', compact && 'compact', className)}>
+        {cut > 0 && (
+          <WholeText.Provider value={{ text, from: 0 }}>
+            <Part key="settled" text={text.slice(0, cut)} parts={parts} />
+          </WholeText.Provider>
+        )}
+        <WholeText.Provider value={{ text, from: cut }}>
+          <Part key="writing" text={text.slice(cut)} parts={parts} writing />
+        </WholeText.Provider>
       </div>
     )
   } else {
     out = (
-      <div className={cn('md', compact && 'compact', className)}>
+      <div ref={box} className={cn('md', compact && 'compact', className)}>
         {onNote ? (
           <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={parts} urlTransform={keepLinks}>
             {text}
@@ -296,6 +334,8 @@ export const Markdown = memo(function Markdown({
       </div>
     )
   }
-  out = <TaskScope.Provider value={streaming ? '' : scopeOf(text)}>{out}</TaskScope.Provider>
-  return replyTo ? <IuiContext.Provider value={{ replyTo }}>{out}</IuiContext.Provider> : out
+  const said = useMemo(() => ({ replyTo, msg }), [replyTo, msg])
+  out = <TaskScope.Provider value={streaming ? '' : scopeOf(text)}><WholeText.Provider value={{ text, from: 0 }}>{out}</WholeText.Provider></TaskScope.Provider>
+  // A tab inside a live answer keeps the message it is in.
+  return replyTo || msg ? <IuiContext.Provider value={said}>{out}</IuiContext.Provider> : out
 })
