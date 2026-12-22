@@ -776,7 +776,9 @@ export async function fullDisk(c: Ctx): Promise<void> {
         const p = project(path.join(root, 'near'), 'shop')
         const a = await copy(p)
         const at = path.join(far, 'shop-wt-far')
-        sh(p, 'worktree', 'move', a.at, at)
+        // Git cannot move a copy between drives, so it is made there.
+        sh(p, 'worktree', 'remove', '--force', a.at)
+        sh(p, 'worktree', 'add', '-q', at, a.branch)
         const b: Made = { ...a, at, wt: { ...a.wt, path: at, createdAt: Date.now() } }
         const noted = furnish(at, other ? far : root)
         const files = new Set(sh(at, 'ls-files', '-z').split('\0').filter(Boolean))
