@@ -81,6 +81,9 @@ import { watchSource, type PickAccount } from '@shared/guard'
 import { goalEvidence, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 import { CONTINUE_WORDS, workBrief, workState, type WorkInput } from '@shared/work'
 import { conversational, replyEffort, showLocalStatus, soloText, statusSnapshot } from '@shared/conversation'
+import { SpareSlot } from './spare'
+import { readMark, signedInAs, StartupSeen } from './startup'
+import { graveTalk, keepsCacheAcrossEffort, LIGHT_NOTE, lightTurn, simpleKind, THINK_NOTE } from '@shared/simple'
 import { ConnectorStore, findConnectors, ownConnectors, type Sealer } from './connectors'
 import { builtIn, socialService } from '@shared/connectors'
 import { SocialBroker } from './social'
@@ -383,6 +386,9 @@ export function saysDone(text: string): boolean {
   return /^outcome\s*[:\u2013\u2014-]\s*(?:done|complete[d]?|finished)\b/i.test(outcomeLine(text))
 }
 
+/** Kinds of small message the coding briefing covers as it stands (Hub.staysCoding). */
+const STAYS_CODING: ReadonlySet<string> = new Set(['other', 'bug', 'question', 'talk', 'resume', 'technical'])
+
 export class Hub implements SessionHost {
   settings: Settings
   accounts: AccountManager
@@ -574,6 +580,7 @@ export class Hub implements SessionHost {
           && (this.host.demo || (session.busy && !session.stoppingTurn && this.sessions.get(session.key) === session)),
         // The person's browser connected or went away: each agent's tools and briefing are made again before its next turn.
         changed: () => {
+          this.spare.drop()
           for (const s of this.sessions.values()) s.recycle()
         },
       },
@@ -584,6 +591,7 @@ export class Hub implements SessionHost {
       demo: host.demo,
       googleDisconnected: (id) => this.disconnectGoogle(id),
       modelsChanged: (id) => {
+        this.spare.drop()
         for (const s of this.sessions.values()) if (this.accounts.baseId(s.account.id) === id) s.recycle()
       },
       emit: (ev) => {
@@ -742,6 +750,7 @@ export class Hub implements SessionHost {
       for (const a of c.agents || []) this.accounts.register(a)
     }
     this.folders = readJson<Folder[]>(this.file('folders.json'), []).sort((a, b) => a.order - b.order)
+    this.startup = new StartupSeen(this.file('startup-seen.json'))
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
       demo: host.demo,
@@ -936,6 +945,7 @@ export class Hub implements SessionHost {
   }
 
   emit(ev: HubEvent): void {
+    if (this.hidden.has((ev as { chatId?: string }).chatId ?? (ev as { state?: { chatId?: string } }).state?.chatId ?? '')) return
     this.tracer?.hubEvent(ev)
     if (ev.type === 'item' && ev.item.kind === 'tool' && ev.item.status === 'running') this.guard?.observe(ev.chatId, ev.accountId, ev.item.name, ev.item.input)
     this.host.emit(ev)
@@ -1017,6 +1027,8 @@ export class Hub implements SessionHost {
     const ledBy = leadChanged ? new Map([...this.chats.values()].filter((c) => !c.leadId).map((c) => [c.id, this.lead(c)])) : null
     this.settings = { ...before, ...patch }
     if (patch.autoUpdateClaude && !before.autoUpdateClaude) this.checkClaudeUpdate(true)
+    // A program waiting for Send was built with the old ones.
+    if (this.settings.claudePath !== before.claudePath || this.settings.suggestions !== before.suggestions) this.coolWaiting()
     if (this.settings.claudePath !== before.claudePath) {
       this.accounts.watchClaude()
       void this.accounts.refreshClaudeModels()
@@ -1280,6 +1292,7 @@ export class Hub implements SessionHost {
       if (patch.enabled === false) this.disconnectGoogle(id)
       if (a.enabled && (patch.model !== undefined || patch.enabled)) void this.accounts.refresh(id)
     }
+    this.spare.drop()
     if (patch.model !== undefined || patch.effort !== undefined) {
       for (const s of this.sessions.values()) if (s.account.id === id) s.recycle()
     }
@@ -1399,11 +1412,21 @@ export class Hub implements SessionHost {
 
   // ----- chats -----
 
-  createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Chat {
+  createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }, from: { adopt?: boolean } = {}): Chat {
+    // The window's new chat may already exist out of sight, its program started (prepareNew).
+    const chat = (from.adopt && !input.title && this.takeSpare(input)) || this.draftChat(input)
+    this.chats.set(chat.id, chat)
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
+    return chat
+  }
+
+  /** The chat createChat would make, not yet known to anyone. */
+  private draftChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Chat {
     const now = Date.now()
     let cwd = input.cwd || this.settings.defaultCwd || os.homedir()
     if (!exists(cwd)) cwd = os.homedir()
-    const chat: Chat = {
+    return {
       id: uid('c'),
       title: input.title?.trim() || NEW_TITLE,
       titleLocked: !!input.title?.trim(),
@@ -1415,10 +1438,6 @@ export class Hub implements SessionHost {
       sessions: {},
       folderId: input.folderId && this.folders.some((f) => f.id === input.folderId) ? input.folderId : null,
     }
-    this.chats.set(chat.id, chat)
-    this.saveChats()
-    this.emit({ type: 'chat', chat })
-    return chat
   }
 
   private need(chatId: string): Chat {
@@ -1950,6 +1969,18 @@ export class Hub implements SessionHost {
   }
 
   /** What an agent is told about its role, its team and its tools when it starts in a chat. */
+  /**
+   * Whether a message stays with the coding program this chat already has. Swapping it for the full
+   * briefing restarts the program and the provider reads the whole conversation again, so that is done
+   * only for what the coding briefing leaves out (design, research, writing, media, live answers,
+   * monitoring) or for large work. "yes, do it", "fix it" and "run the tests again" stay.
+   */
+  private staysCoding(chat: Chat, account: Account, text: string): boolean {
+    const fit = taskProfile(text)
+    if (fit.coding) return true
+    return fit.size === 'small' && STAYS_CODING.has(fit.kind) && !codingSupplement(this.briefingContext(chat, account, true), text, false)
+  }
+
   private brief(chat: Chat, account: Account, hasTools: boolean, coding = false): string {
     const ctx = this.briefingContext(chat, account, hasTools)
     return this.lead(chat)?.id === account.id ? leadBriefing(ctx, coding) : memberBriefing(ctx)
@@ -1963,9 +1994,11 @@ export class Hub implements SessionHost {
    */
   turnContext(session: AgentSession): string | undefined {
     if (session.account.spawned?.parallel) return undefined
-    if (session.jsonOnly || session.briefReply) return undefined
+    if (session.jsonOnly) return undefined
     // The scripted team reads its turns word for word, so it is given none (the checks switch it on to test it).
     if (this.host.demo && !this.contextInDemo) return undefined
+    // A quick reply has the short briefing and no tools. What the person asked to have always done still goes with it.
+    if (session.briefReply) return this.savedPreferences(session.chat)
     const hasTools = this.sessionTools.get(session.key) ?? session.account.provider === 'claude'
     const ctx = this.briefingContext(session.chat, session.account, hasTools)
     const text = turnContext(session.direct ? { ...ctx, teammates: [], spawn: 0 } : ctx)
@@ -1974,6 +2007,14 @@ export class Hub implements SessionHost {
     if (this.contextSent.get(session.key) === mark) return undefined
     this.contextSent.set(session.key, mark)
     return text
+  }
+
+  /** The person's standing preferences for this chat, confirmed ones only, as a short memory block. */
+  private savedPreferences(chat: Chat): string | undefined {
+    if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return undefined
+    const picked = this.memory.core({ scope: chat.cwd, about: this.aboutOf(chat) }).picked.filter((n) => n.kind === 'preference' || (!n.kind && !n.scope))
+    if (!picked.length) return undefined
+    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => `- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`), '</memory>'].join('\n')
   }
 
   private briefingContext(chat: Chat, account: Account, hasTools: boolean): BriefingContext {
@@ -2109,7 +2150,7 @@ export class Hub implements SessionHost {
       : this.connectors.forClaude(base, account.provider === 'claude' ? ownConnectors(base) : undefined)
     const briefing = group ? 'Work only inside the approved Git checkout. Respect the project rules and file list. Never delegate or use other accounts. Report changes, checks actually run, their output and any uncertainty.' :
       textOnly ? jsonBriefing(this.briefingContext(chat, account, false)) +
-      (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message in a sentence or two. Use only the conversation. Take no action and never claim unverified progress.' : '')
+      (session.briefReply ? '\nYou are ' + account.name + ' in Ensemble. Answer this message briefly: a greeting or a short question in a sentence or two; a translation, a repeat or an explanation as fully as it needs. Use only the conversation. Take no action and never claim unverified progress.' : '')
       : session.direct ? directBriefing(this.briefingContext(chat, account, hasTools)) : this.brief(chat, account, hasTools, session.coding)
     // A ChatGPT agent is briefed in its first message, so a resumed one is briefed again only when its briefing changed.
     const brief = createHash('sha1').update(briefing).digest('hex').slice(0, 16)
@@ -3315,6 +3356,166 @@ ${task.brief}`.slice(0, 3000)
     return true
   }
 
+  /** The session holding a program started ahead of time: one at a time. */
+  private warmed: AgentSession | null = null
+
+  /** What a simple message is judged against (src/shared/simple.ts lightTurn). */
+  private said(session: AgentSession, ready: boolean): { replied: boolean; ready: boolean; size: number; asked: boolean; grave: boolean } {
+    let last = ''
+    for (let n = session.items.length - 1; n >= 0 && !last; n--) {
+      const i = session.items[n]
+      if (i.kind === 'assistant') last = i.text || ''
+    }
+    return {
+      replied: !!last,
+      asked: /[?？]/.test(last.slice(-300)),
+      grave: graveTalk(last),
+      ready,
+      size: session.items.reduce((n, i) => n + ('text' in i ? i.text?.length || 0 : 0) + ('output' in i ? i.output?.length || 0 : 0), 0),
+    }
+  }
+
+  /** Which folders' start-up files the person has already sent a message with (src/main/startup.ts). */
+  private startup!: StartupSeen
+
+  /** The program waiting for a chat that does not exist yet (src/main/spare.ts). */
+  readonly spare = new SpareSlot<{ chat: Chat; session: AgentSession; stamp: string }>((held) => held.session.dispose())
+  /** Ids of chats drafted for the spare: nothing about them reaches the window until one is made. */
+  private hidden = new Set<string>()
+  private adopted: string | null = null
+
+  /**
+   * The person is typing: the program their message will go to is started now, so Send does not wait
+   * for it. Claude only (ChatGPT starts one for each reply). Nothing reaches a model. True when ready.
+   */
+  prepare(chatId: string, to: string, draft = ''): boolean {
+    const chat = this.chats.get(chatId)
+    const account = this.accounts.get(to)
+    const text = draft.trim()
+    if (!chat || !account || !this.mayPrepare(chat, account, text) || !this.spare.room) return false
+    const session = this.session(chat, account)
+    if (session.busy) return false
+    this.spare.drop()
+    if (this.warmed && this.warmed !== session) this.warmed.cool()
+    const ready = this.startProgram(session, text)
+    this.warmed = session.prepared ? session : null
+    return ready
+  }
+
+  /**
+   * The same for a chat that does not exist yet. Only the plain case, a Claude lead in Auto: the chat
+   * is drafted, its program started, and both are kept out of the list, the disk and the screen.
+   * createChat hands that chat over if nothing it was built from has changed, and closes it if not.
+   */
+  prepareNew(input: { cwd?: string | null; folderId?: string | null }, to: string, draft = ''): boolean {
+    const account = this.accounts.get(to)
+    const text = draft.trim()
+    if (!text || !account || !this.spare.room) return false
+    const at = this.draftChat(input)
+    let held = this.spare.value
+    if (held && !(held.session.account.id === to && this.sameNewChat(held, at))) {
+      this.spare.drop()
+      held = null
+    }
+    const chat = held?.chat ?? at
+    if (this.lead(chat)?.id !== to || this.ultraOf(chat) || !this.mayPrepare(chat, account, text)) return false
+    const session = held?.session ?? new AgentSession(this, chat, account)
+    this.hidden.add(chat.id)
+    this.warmed?.cool()
+    this.warmed = null
+    if (!this.startProgram(session, text) || !session.prepared) {
+      if (held) this.spare.drop()
+      else session.dispose()
+      return false
+    }
+    if (held) this.spare.touch()
+    else this.spare.put({ chat, session, stamp: '' })
+    this.spare.value!.stamp = this.spareStamp(session)
+    return true
+  }
+
+  /** Everything a new chat's program was built from, to tell at Send whether any of it moved. */
+  /** Everything outside the chat that a program takes in as it starts: one of these changes and a waiting one is not used. */
+  warmStamp(session: AgentSession): string {
+    const { chat, account } = session
+    const status = this.accounts.statuses.get(account.id)
+    const real = account.provider === 'claude' && !this.host.demo
+    let program = this.settings.claudePath || ''
+    // The same path can hold another version after an update.
+    const exe = real ? findClaude(this.settings.claudePath) : null
+    try { if (exe) program = `${exe}:${fs.statSync(exe).mtimeMs}` } catch { /* gone: Send says what is wrong */ }
+    return JSON.stringify([readMark(chat.cwd, account.configDir), status?.email, status?.plan, real ? signedInAs(account.configDir) : '', this.settings.suggestions, program])
+  }
+
+  private spareStamp(session: AgentSession): string {
+    const { chat, account } = session
+    const base = this.accounts.get(this.accounts.baseId(account.id)) || account
+    return createHash('sha1').update(JSON.stringify([
+      this.settings,
+      this.folders.find((f) => f.id === chat.folderId) || null,
+      [account.configDir, account.model, account.effort, account.enabled, this.accounts.isReady(account.id)],
+      this.host.demo ? null : this.connectors.forClaude(base, ownConnectors(base)),
+      this.brief(chat, account, true),
+      this.warmStamp(session),
+    ])).digest('hex')
+  }
+
+  private sameNewChat(held: { chat: Chat; session: AgentSession; stamp: string }, at: Chat): boolean {
+    return held.chat.cwd === at.cwd && held.chat.folderId === at.folderId && held.chat.permission === at.permission &&
+      held.session.prepared && held.stamp === this.spareStamp(held.session)
+  }
+
+  private takeSpare(input: { cwd?: string | null; folderId?: string | null }): Chat | null {
+    const held = this.spare.value
+    if (!held) return null
+    if (!this.sameNewChat(held, this.draftChat(input))) {
+      this.spare.drop()
+      return null
+    }
+    this.spare.take()
+    this.hidden.delete(held.chat.id)
+    this.sessions.set(held.session.key, held.session)
+    this.warmed = held.session
+    this.adopted = held.chat.id
+    held.chat.createdAt = held.chat.updatedAt = Date.now()
+    return held.chat
+  }
+
+  /** Closes every program started ahead of time: the window closed or hid, or the app is stopping. */
+  coolWaiting(): void {
+    this.spare.drop()
+    this.warmed?.cool()
+    this.warmed = null
+  }
+
+  private mayPrepare(chat: Chat, account: Account, text: string): boolean {
+    if (!account.enabled || account.spawned || account.provider !== 'claude' || account.effort === 'persistent' || text.startsWith('/')) return false
+    if (!this.accounts.isReady(account.id) || this.accounts.limitedUntil(account.id)) return false
+    if (chat.watchId || chat.shared || chat.imported || chat.recovery || chat.goal || chat.sessions[account.id]?.fork ||
+      this.guard.gateFor(chat.id, account.id) || !exists(chat.cwd)) return false
+    // Starting it runs the folder's own hooks and MCP servers: not before a message, unless sent once already.
+    if (!this.startup.early(account.id, chat.cwd)) return false
+    // An effort the model does not have is said in the chat when the program is built: not while someone types.
+    return !account.effort || effortAvailable(selectedModel(this.choices(account), account.model), account.effort)
+  }
+
+  /** The same shape Send would ask for, so the program made here is the one it uses. */
+  private startProgram(session: AgentSession, text: string): boolean {
+    const { chat, account } = session
+    const plain = this.lead(chat)?.id === account.id && !this.ultraOf(chat)
+    // A program only started ahead of time may still be swapped for the lighter one.
+    const light = plain && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram && !session.prepared)) : null
+    let run: RunSpec | undefined
+    if (light === 'brief') {
+      const choice = selectedModel(this.choices(account), account.model)
+      run = { model: choice?.value ?? account.model, effort: account.effort ?? replyEffort(choice, account.effort), quick: true, briefReply: true }
+    }
+    const first = !chat.sessions[account.id]?.providerSessionId && !session.items.length
+    const coding = light === 'follow' ? session.hasCodingRuntime
+      : !run && plain && !!text && ((first && !!taskProfile(text).coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
+    return session.prepare({ run, coding })
+  }
+
   send(req: SendRequest): void {
     if (!req.scope && this.localProgress(req)) return
     const chat = this.need(req.chatId)
@@ -3453,16 +3654,31 @@ ${task.brief}`.slice(0, 3000)
     if (goalLead && goalLead.id !== account.id && this.accounts.statuses.get(goalLead.id)?.state !== 'signed-out') return this.send({ ...req, to: goalLead.id, text, mode, goal: goalIn })
 
     const session = this.session(chat, account)
+    // From here the folder's start-up files run for a message of the person's.
+    if (account.provider === 'claude' && !goalIn && !loopIn && !chat.watchId) this.startup.sent(account.id, chat.cwd)
+    // A program started before this chat existed was built for its lead in Auto. Anything else: not used.
+    if (this.adopted === chat.id) {
+      this.adopted = null
+      if (this.warmed && (this.warmed !== session || req.mode || req.scope)) {
+        this.warmed.cool()
+        this.warmed = null
+      }
+    }
     const eligible = soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
-    const automatic = !scope && simple && !!this.settings.quickReplies && !cmd && !mode && !session.busy &&
-      this.lead(chat)?.id === account.id && !this.ultraOf(chat)
+    // A greeting, a short general question or a small follow-up in Auto needs no long thinking
+    // (src/shared/simple.ts). It takes the short briefing, or stays with the program that is already
+    // there, only lighter. Anything chosen by hand (a way of working, a model, an effort, Max) stays.
+    const ease = !scope && !req.thorough && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
+      !this.ultraOf(chat) && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram)) : null
+    const automatic = ease === 'brief'
+    const followUp = ease === 'follow'
     if (automatic) mode = 'quick'
     const answer = scope?.kind === 'answer'
     const quick = eligible && (mode === 'quick' || answer)
-    const brief = answer || (quick && simple)
+    const brief = answer || (quick && (simple || automatic))
     const item: Item = {
       id: uid('u'),
       kind: 'user',
@@ -3529,13 +3745,13 @@ ${task.brief}`.slice(0, 3000)
       if (!quick) this.freshen()
     }
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
-    const fit = !scope && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
+    const fit = !scope && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1
     const jsonOnly = plainAuto && first && jsonOnlyRequest(text)
     // Start small and stay there across adjacent coding turns. Once the full
     // instructions are in history, switching back only invalidates the cache.
-    const coding = plainAuto && !!fit.coding && (first || session.hasCodingRuntime)
+    const coding = plainAuto && ((first && !!fit.coding) || (session.hasCodingRuntime && this.staysCoding(chat, account, text)))
     // How the user wants this one handled comes right before their words.
     if (mode && !brief && (toLead || mode === 'direct' || mode === 'quick' || mode === 'plan')) {
       const ultra = mode === 'ultra' || mode === 'gocrazy'
@@ -3558,6 +3774,9 @@ ${task.brief}`.slice(0, 3000)
       if (auto.method) this.methodsTold.set(session, told.add(auto.method))
       body = auto.note + body
     }
+    // A small follow-up goes without the team's notes: one line that it needs none.
+    else if (followUp) body = LIGHT_NOTE + body
+    if (req.thorough) body = THINK_NOTE + body
     // Substantial work while the lead's own account has clearly less left than a teammate's: that teammate does it.
     if (toLead && !jsonOnly && (!mode || mode === 'thorough' || mode === 'council' || mode === 'research')) {
       const big = mode ? true : !!fit && fit.size !== 'small' && !['answer', 'attempts'].includes(taskRoute(fit, { hands: true }))
@@ -3591,7 +3810,9 @@ ${task.brief}`.slice(0, 3000)
       body = this.importDigest(session) + body
     }
     // An explicitly input-only request defers recall to the first normal message.
-    if (jsonOnly || brief) item.inputOnly = true
+    // A greeting or thanks run light on its own is not a request either. A question stays one, however
+    // light its run: a later "continue" must not reach past it to an older job.
+    if (jsonOnly || (brief && (!automatic || simpleKind(text) === 'talk'))) item.inputOnly = true
     if (!item.inputOnly && toLead && !session.items.some((i) => i.kind === 'user' && i.id !== item.id && !i.inputOnly) && !text.startsWith('/')) body = this.recalledFor(chat, this.recall(text)) + body
     // The lead is known to be out of allowance: the message waits for the refill, or for whoever takes over, instead of failing.
     const dry = toLead && !goalIn ? this.accounts.limitedUntil(account.id) : null
@@ -3611,9 +3832,15 @@ ${task.brief}`.slice(0, 3000)
     const plan = standalone ? jsonPlan(text, model) : undefined
     const choice = quick && !leadIn ? selectedModel(this.choices(account), account.model) : undefined
     const light = quick && !leadIn ? {
-      model: choice?.value ?? account.model, effort: replyEffort(choice, account.effort), quick, briefReply: brief,
+      // Sent this way by the app itself, an effort the person chose stays theirs.
+      model: choice?.value ?? account.model, effort: (automatic && account.effort) || replyEffort(choice, account.effort), quick, briefReply: brief,
       why: automatic ? 'Quick replies is on for simple messages' : 'Quick for this message',
     } : undefined
+    // A follow-up stays in the running conversation. Its effort goes down only where the model keeps
+    // what it has read across the change: elsewhere the whole conversation would be read again.
+    const lighter = followUp && !leadIn && !account.effort && account.provider === 'claude' &&
+      (!chat.sessions[account.id]?.providerSessionId || keepsCacheAcrossEffort(session.state.model || account.model))
+      ? replyEffort(selectedModel(this.choices(account), account.model), undefined) : undefined
     const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut && !media.review &&
       !attachments.length && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
       account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
@@ -3635,7 +3862,10 @@ ${task.brief}`.slice(0, 3000)
       liveText: !scope && account.provider === 'gemini' && !mode && !leadIn && !attachments.length && !control &&
         !req.work && !goalIn && !loopIn && !studying && !cmd && !standalone && !record,
       jsonOnly: standalone,
-      coding: coding && !jsonOnly && !leadIn,
+      // A follow-up keeps the briefing it has: another one would start the program again.
+      coding: (followUp ? session.hasCodingRuntime : coding && !jsonOnly) && !leadIn,
+      liveEffort: lighter,
+      eased: ease && !leadIn ? simpleKind(text) ?? undefined : undefined,
       images,
       origin: { kind: 'human' },
       itemIds: [...pre.itemIds, item.id],
@@ -8081,7 +8311,8 @@ ${task.brief}`.slice(0, 3000)
   private async closeHub(): Promise<void> {
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
-    for (const s of this.sessions.values()) s.closeForApp()
+    this.spare.drop()
+    for (const s of this.sessions.values()) { s.abandonPreparation(); s.closeForApp() }
     // Save pending messages before waiting for the database to stop.
     try { this.flushBeforeUpdate() } catch (error) { console.error('Saving before shutdown failed', error) }
     await this.operator.dispose()

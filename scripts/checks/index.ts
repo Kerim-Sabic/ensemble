@@ -30,6 +30,7 @@ import gemini65 from './gemini65'
 import placement8 from './placement8'
 import waves8 from './waves8'
 import conversation8 from './conversation8'
+import fast83 from './fast83'
 import request8 from './request8'
 import gemini8 from './gemini8'
 import handoff8 from './handoff8'
@@ -46,6 +47,7 @@ import mcp57 from './mcp57'
 import connect57 from './connect57'
 import routing57 from './routing57'
 import film57 from './film57'
+import film83 from './film83'
 import studio57 from './studio57'
 import director58 from './director58'
 import review59 from './review59'
@@ -154,6 +156,7 @@ export const CHECKS: [string, Checks][] = [
   ['Idle account placement and the signed-in Gemini model', placement8],
   ['Reviewed parallel work and exact Git ownership', waves8],
   ['Quick replies and local activity checks', conversation8],
+  ['Fast replies: simple messages and the program started while typing (fast83)', fast83],
   ['Choosing a result for one message', request8],
   ['Gemini live follow-ups on a single ACP turn', gemini8],
   ['Protected handoffs keep operations unique and pause at an uncertain boundary', handoff8],
@@ -170,6 +173,7 @@ export const CHECKS: [string, Checks][] = [
   ['Connector search, account visibility and access changes', connect57],
   ['Persistent effort in the account and model menus', effortui57],
   ['Film production, editing and review guidance', film57],
+  ['Quick replies: software work that names video is not a film', film83],
   ['Studio video review and revision drafts', studio57],
   ['Studio film planning, safe export and cancellation', director58],
   ['Studio measured cut comparison and revision notes', review59],

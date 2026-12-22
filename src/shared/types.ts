@@ -243,7 +243,7 @@ export interface Settings {
   smartModels: boolean
   /** Opt in to one automatic worker per free sign-in, keeping the lead's sign-in clear. */
   idleAccounts?: boolean
-  /** A lighter reply for simple messages in Auto, and activity checks without a provider. */
+  /** A lighter reply for simple messages in Auto (on unless false), and, when true, activity questions answered without a provider. */
   quickReplies?: boolean
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
@@ -741,6 +741,8 @@ export type Item =
       requestedEffort?: string
       /** The model the reply ran on. */
       model?: string
+      /** The app ran this reply light by itself (shared/simple.ts), and what kind of message it answered. */
+      eased?: 'talk' | 'question' | 'followup'
       undone?: boolean
     })
 
@@ -1289,6 +1291,8 @@ export interface SendRequest {
    * person typing it. Such a message is never read as an app command and carries no mode, goal or loop.
    */
   fromControl?: boolean
+  /** "Think longer" on a quick reply: the same words again, never run light. */
+  thorough?: boolean
 }
 
 export type PermissionDecision = 'allow' | 'always' | 'deny'
@@ -1615,6 +1619,8 @@ export interface EnsembleApi extends OperatorBridge {
   onCortexDiagnose(cb: (ev: CortexDiagnoseProgress) => void): () => void
 
   send(req: SendRequest): Promise<void>
+  /** The person is typing in a chat: start what their message will go to, ahead of Send. No model is called. */
+  prepareChat(chatId: string, to: string, draft: string, fresh?: { cwd?: string | null; folderId?: string | null }): Promise<boolean>
   stop(chatId: string, accountId?: string): Promise<void>
 
   /** Sets the chat's goal and puts the lead to work on it. null takes the goal off the chat (it stops if it was running). */

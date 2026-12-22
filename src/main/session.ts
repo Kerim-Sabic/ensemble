@@ -51,6 +51,8 @@ export interface Pending {
   jsonOnly?: boolean
   /** Narrower lead briefing only. Permissions and available tools do not change. */
   coding?: boolean
+  /** The app chose to run this light: the reply says so, and offers to think longer. */
+  eased?: 'talk' | 'question' | 'followup'
   /** Scoped to a direct user request for project work, never saved to chat history. */
   project?: { root: string; read: ReadProject }
   /** What the model reads. */
@@ -66,6 +68,8 @@ export interface Pending {
   liveText?: boolean
   /** The model and effort this turn should run at, when someone chose them for it. */
   run?: RunSpec
+  /** A simple follow-up: lighter effort for this reply alone, on the program already running (src/shared/simple.ts). */
+  liveEffort?: string
   /** Told how the turn ended, or that it never ran. */
   onDone?(ev: TurnEnd): void
   /** The study (src/main/live-study.ts) this turn is part of, when the message asked for one. */
@@ -173,6 +177,8 @@ export interface SessionHost {
   meter?(session: AgentSession, ev: TurnEnd): TurnUsage | undefined
   /** What to add to a turn about what changed since its conversation was last told, or nothing. */
   turnContext?(session: AgentSession): string | undefined
+  /** What a program started ahead of time was built from outside the chat: the files it read as it started, the sign-in, settings. */
+  warmStamp?(session: AgentSession): string
   /**
    * A string when this turn should start a fresh conversation (the old one is let go): the handover
    * to put ahead of the turn's own words, possibly empty. Null or undefined: carry on as before.
@@ -209,7 +215,7 @@ export type OpenAsk = { session: AgentSession; itemId: string; expire(): void } 
  * installed app, 2026-11-20) and takes about 3 s to start (claude --version, 2.6 to 3.5 s), so a
  * team that waits holds memory only for those at work. Checks set it shorter.
  */
-export const IDLE = { closeMs: 4 * 60 * 1000 }
+export const IDLE = { closeMs: 4 * 60 * 1000, /** A program started while the person typed, and never sent to. */ prepareMs: 2 * 60 * 1000 }
 /** How often a transcript that is changing is written while its agent works (each write is the whole file); a reply's end is written at once. */
 export const SAVE_GAP_MS = 10_000
 /** Kinds of row saved at once, when they are added and when they change (an approval answered, a question settled). */
@@ -324,6 +330,12 @@ export class AgentSession implements RuntimeHost {
   private spec = specKey()
   /** The permission level the running process was started with, or null when none is running. */
   private builtAt: PermissionLevel | null = null
+  /** The turn a program is being started for ahead of time (prepare), so the same getters read it. */
+  private drafting: Pending | null = null
+  /** Set while the process was started ahead of time and has had no turn: what it was started from. */
+  private warm: string | null = null
+  /** What the window showed before a light follow-up changed it. */
+  private beforeLight: Pick<AgentState, 'requestedEffort' | 'modelWhy'> | null = null
   /** Ended for good (its account or chat is gone): nothing more starts here. */
   private ended = false
   /** When the agent last finished a reply (or was set up), for sending idle agents home. */
@@ -476,7 +488,8 @@ export class AgentSession implements RuntimeHost {
 
   // Read the actual queued user item, never infer authority from text inside a report.
   get coding(): boolean {
-    return this.current?.kind === 'user' && !!this.current.coding
+    const turn = this.current ?? this.drafting
+    return turn?.kind === 'user' && !!turn.coding
   }
 
   get hasCodingRuntime(): boolean {
@@ -484,11 +497,13 @@ export class AgentSession implements RuntimeHost {
   }
 
   get jsonOnly(): boolean {
-    return this.current?.kind === 'user' && this.current.jsonOnly === true
+    const turn = this.current ?? this.drafting
+    return turn?.kind === 'user' && turn.jsonOnly === true
   }
 
   get briefReply(): boolean {
-    return this.current?.kind === 'user' && (this.current.run?.briefReply === true || this.current.itemIds.some(id => {
+    const turn = this.current ?? this.drafting
+    return turn?.kind === 'user' && (turn.run?.briefReply === true || turn.itemIds.some(id => {
       const row = this.byId.get(id)
       return row?.kind === 'user' && row.scope?.kind === 'answer'
     }))
@@ -737,7 +752,12 @@ export class AgentSession implements RuntimeHost {
       }
       // A task can ask for its own model and effort; otherwise the conversation carries over.
       // Direct and team turns expose different tools even on the same model.
-      const spec = specKey(next.run) + (this.jsonOnly ? '|json' : this.briefReply ? '|brief' : this.direct ? '|direct' : this.coding ? '|coding' : '')
+      const spec = this.shapeKey(next.run)
+      // A program started ahead of time is used only if nothing it was built from has changed since.
+      if (this.warm !== null) {
+        if (this.warm !== this.warmKey()) this.stale = true
+        this.warm = null
+      }
       if (this.stale || (this.runtime && this.spec !== spec)) {
         this.stale = false
         this.runtime?.dispose()
@@ -748,6 +768,14 @@ export class AgentSession implements RuntimeHost {
         this.runtime = this.host.buildRuntime(this, next.run)
         this.spec = spec
         this.builtAt = this.chat.permission
+        this.beforeLight = null
+      }
+      if (next.liveEffort) {
+        this.beforeLight ??= { requestedEffort: this.state.requestedEffort, modelWhy: this.state.modelWhy }
+        this.inform({ requestedEffort: next.liveEffort, modelWhy: 'Light effort for a simple message' })
+      } else if (this.beforeLight) {
+        this.inform(this.beforeLight)
+        this.beforeLight = null
       }
       // What changed since the conversation was last told (who is free, memory, skills) rides with the
       // turn, after its words, so the briefing and the cached prefix stay the same (hub turnContext).
@@ -781,7 +809,7 @@ export class AgentSession implements RuntimeHost {
         ? next.mediaReport.note : reviewFailure('The media report was withheld because access changed.').note
       const message = media + next.text + (context ? '\n\n' + context : '')
       this.runtime.send({ text: opening + instructions + message, localText: instructions ? opening + message : undefined,
-        images: next.images, origin: next.origin,
+        images: next.images, origin: next.origin, effort: next.liveEffort,
         holdOnLoss: next.handoffAttempt ? true : undefined,
         nativeVideoFor: video ? next.nativeVideoFor : undefined,
         nativeTimeline: video ? next.nativeTimeline : undefined,
@@ -791,6 +819,66 @@ export class AgentSession implements RuntimeHost {
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
+  }
+
+  private shapeKey(run?: RunSpec): string {
+    return specKey(run) + (this.jsonOnly ? '|json' : this.briefReply ? '|brief' : this.direct ? '|direct' : this.coding ? '|coding' : '')
+  }
+
+  /** What a program started ahead of time was built from. A change to any of it and it is not used. */
+  private warmKey(): string {
+    const { chat, account } = this
+    return JSON.stringify([chat.cwd, chat.permission, chat.leadId, chat.ultra, chat.worktrees, account.model, account.effort, account.configDir, chat.sessions[account.id]?.providerSessionId, this.host.warmStamp?.(this)])
+  }
+
+  /** A program with the full briefing is here to carry the next message: left by a turn, or started while typing. */
+  get hasProgram(): boolean {
+    return !!this.runtime && !this.stale && !/\|(?:brief|json)$/.test(this.spec) && (this.warm === null || this.warm === this.warmKey())
+  }
+
+  /** A program was started ahead of time and no message has reached it. */
+  get prepared(): boolean {
+    return this.warm !== null && !!this.runtime
+  }
+
+  /**
+   * Starts the program the next message will go to, before it is sent, so Send does not wait for it.
+   * Nothing is asked of the model: the program waits for its first message. One left from an earlier
+   * turn is left alone. True when one is ready.
+   */
+  prepare(shape: Pick<Pending, 'run' | 'coding' | 'jsonOnly'>): boolean {
+    if (this.ended || this.busy || this.queue.length || this.restoring) return false
+    if (this.runtime && this.warm === null) return true
+    this.drafting = { kind: 'user', text: '', itemIds: [], origin: { kind: 'human' }, ...shape }
+    try {
+      const spec = this.shapeKey(shape.run)
+      if (this.runtime && !this.stale && spec === this.spec && this.warm === this.warmKey()) return true
+      this.cool()
+      this.stale = false
+      this.runtime = this.host.buildRuntime(this, shape.run)
+      this.spec = spec
+      this.builtAt = this.chat.permission
+      this.beforeLight = null
+      this.warm = this.warmKey()
+      this.runtime.prepare?.()
+    } catch {
+      this.cool()
+      return false // Send builds it again and says what went wrong.
+    } finally {
+      this.drafting = null
+    }
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = setTimeout(this.rest, IDLE.prepareMs)
+    return true
+  }
+
+  /** Puts away a program started ahead of time that no message has reached. */
+  cool(): void {
+    if (this.warm === null || this.busy) return
+    this.warm = null
+    this.runtime?.dispose()
+    this.runtime = null
+    this.builtAt = null
   }
 
   /**
@@ -1150,6 +1238,7 @@ export class AgentSession implements RuntimeHost {
       return
     }
     this.stale = false
+    this.warm = null
     if (this.runtime) this.host.onStep?.(this, { type: 'background', helpers: [], gone: true })
     this.runtime?.dispose()
     this.runtime = null
@@ -1469,7 +1558,7 @@ export class AgentSession implements RuntimeHost {
         ev.tools = this.state.steps || 0
         // Tokens by kind and this turn's share of the conversation's running cost (src/shared/usage.ts).
         if (this.host.meter) ev.usage = this.host.meter(this, ev)
-        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model, requestedEffort: ev.requestedEffort, inputIds: pending?.itemIds })
+        this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: retry !== null ? 'interrupted' : ev.status, durationMs: ev.durationMs, steps: ev.steps, tokens: ev.tokens, usage: ev.usage, checkpoint: ev.checkpoint, model: this.state.model, requestedEffort: ev.requestedEffort, inputIds: pending?.itemIds, ...(pending?.eased && ev.status === 'done' && retry === null ? { eased: pending.eased } : {}) })
         // Commit the closing row and its consumed inputs in the same snapshot.
         for (const id of pending?.itemIds || []) {
           const item = this.byId.get(id)
