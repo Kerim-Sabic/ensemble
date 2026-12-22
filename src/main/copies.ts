@@ -335,7 +335,7 @@ export class WorkCopies {
     this.saved.lastRun = this.now()
     this.save()
     const r = await this.clean('app')
-    if (r.removed) this.host.toast('info', `Cleaned up ${r.removed === 1 ? '1 finished work copy' : `${r.removed} finished work copies`} and freed ${sizeWords(r.bytes)}.${r.later ? ` ${sizeWords(r.later)} more is kept for ${HELD_DAYS} days` : ' You can bring them back'} in Settings, Work copies.`)
+    if (r.removed) this.host.toast('info', `Cleaned up ${r.removed === 1 ? '1 finished work copy' : `${r.removed} finished work copies`} and freed ${sizeWords(r.bytes)}.${r.later ? ` ${sizeWords(r.later)} more is kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.` : ' You can bring them back in Settings, Work copies.'}`)
     return r
   }
 

@@ -368,7 +368,7 @@ function WorkCopyRows() {
       <SRow
         label="Clean up finished work copies"
         keywords={COPIES_WORDS}
-        hint="Each coding task works in its own copy of your project. A copy whose task has ended goes by itself after this many days without use. One with changes that are not committed stays. Work saved in your project stays there. Everything else in the copy is kept for 30 days."
+        hint="Each coding task works in its own copy of your project. A copy whose task has ended goes by itself after this many days without use. One with changes that are not committed stays. Work saved in your project stays there. Everything else in the copy is kept for 30 days, then deleted."
       >
         <Segmented<string>
           value={String(cleanDays(chosen))}

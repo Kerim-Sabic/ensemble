@@ -432,8 +432,8 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
       // ───── the words the person decides by ─────
       {
         const l = { exists: true, uncommitted: ['idea.txt'], files: ['.env', 'a', 'b', 'c', 'd'], commits: 2, stamp: '' }
-        same('Discard says what is only there, and that it is kept', lossWords(l), 'The folder and its branch go. Only here: 2 commits on no other branch; changes that are not committed: idea.txt; files that are not in git: .env, a, b, c and 1 more. All of it is kept for 30 days, in Settings, Work copies.')
-        check('says when nothing is, and when it cannot be done', /^The folder and its branch go\. It can be brought back for 30 days, in Settings/.test(lossWords({ ...l, uncommitted: [], files: [], commits: 0 })) && /^Someone locked it\. It cannot/.test(lossWords({ ...l, blocked: 'Someone locked it.' })))
+        same('Discard says what is only there, and that it is kept', lossWords(l), 'The folder and its branch go. Only here: 2 commits on no other branch; changes that are not committed: idea.txt; files that are not in git: .env, a, b, c and 1 more. All of it is kept for 30 days in Settings, Work copies, then deleted.')
+        check('says when nothing is, and when it cannot be done', /^The folder and its branch go\. It can be brought back for 30 days in Settings/.test(lossWords({ ...l, uncommitted: [], files: [], commits: 0 })) && /^Someone locked it\. It cannot/.test(lossWords({ ...l, blocked: 'Someone locked it.' })))
         const MB = 1024 ** 2
         const held = (items: [string, number][], more = 0) => ({ dir: '', bytes: 0, files: 0, items: items.map(([name, bytes]) => ({ name, bytes })), more })
         same('what was kept names a person’s own files first, and packages in one word', [heldWords(held([['node_modules', 90 * MB], ['out', 9 * MB], ['intro.mp4', 8 * MB], ['.env', 20], ['web/node_modules', 10 * MB]])), heldWords(held([['node_modules', 5 * MB]])), heldWords(held([])), heldWords(held([['.env', 20]], 3))],
@@ -445,7 +445,7 @@ async function cleanup81(c: Ctx, part: 'stays' | 'goes'): Promise<void> {
         const words = /const COPIES_WORDS = '([^']+)'/.exec(settings)?.[1] || ''
         same('Settings finds it by the words people use', ['disk space', 'worktree', 'clean up', 'free space', 'storage'].filter((x) => !words.includes(x)), [])
         const notice = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/settings/CopiesNotice.tsx'), 'utf8')
-        check('and it says what happens to the rest, there and in the notice', [settings, notice].every((x) => /Work saved in your project stays there\. Everything else in (?:the|a) copy is kept for 30 days\./.test(x)))
+        check('and it says what happens to the rest, there and in the notice', [settings, notice].every((x) => /Work saved in your project stays there\. Everything else in (?:the|a) copy is kept for 30 days, then deleted\./.test(x)))
       }
 
       // ───── all together: two projects, the setting, the timer, the history ─────

@@ -36,7 +36,7 @@ export function CopiesNotice() {
           {known ? `${n} finished work ${n === 1 ? 'copy uses' : 'copies use'} ${sizeWords(offer.bytes)}` : `${n} ${n === 1 ? 'folder looks like an old work copy and uses' : 'folders look like old work copies and use'} ${sizeWords(offer.looseBytes)}`}
         </p>
       </div>
-      <p className="mt-1 leading-snug text-ink-3">{known ? `They can go by themselves after ${CLEAN_DAYS_DEFAULT} days without use. Work saved in your project stays there. Everything else in a copy is kept for 30 days.` : 'Ensemble has no record of them, so only you can remove them.'}</p>
+      <p className="mt-1 leading-snug text-ink-3">{known ? `They can go by themselves after ${CLEAN_DAYS_DEFAULT} days without use. Work saved in your project stays there. Everything else in a copy is kept for 30 days, then deleted.` : 'Ensemble has no record of them, so only you can remove them.'}</p>
       <div className="mt-2 grid grid-cols-2 gap-1">
         {known && (
           <Button size="sm" variant="secondary" className="col-span-2 justify-center" onClick={() => {

@@ -72,6 +72,8 @@ function GoneRow({ r }: { r: RemovedCopy }) {
   const [busy, setBusy] = useState(false)
   // Its branch has moved on or is open elsewhere: said here, with the exact commit on a branch of its own as the way on.
   const [moved, setMoved] = useState<string | null>(null)
+  // It cannot come back now, and its files are somewhere: said here, with the way to them.
+  const [away, setAway] = useState<{ error: string; at: string } | null>(null)
   const [sure, setSure] = useState(false)
   const name = baseName(r.path)
   const called = copyName(r)
@@ -95,10 +97,12 @@ function GoneRow({ r }: { r: RemovedCopy }) {
     setBusy(true)
     try {
       const got = await api.bringBackCopy(r.id, anew)
+      setAway(null)
       if (got.ok) {
         setMoved(null)
         toast(`It is back at ${got.path}${got.branch === r.branch ? '' : ` on the new branch ${got.branch}`}, with the commit it had${got.files === 'back' ? ' and the files that were set aside' : got.files === 'gone' ? '. What was set aside was not there any more' : ''}.`)
       } else if (got.moved) setMoved(got.error)
+      else if (got.at) setAway({ error: got.error, at: got.at })
       else toast(got.error, 'error')
     } catch (e) {
       toast((e as Error).message, 'error')
@@ -133,6 +137,12 @@ function GoneRow({ r }: { r: RemovedCopy }) {
           <div role="status" className="mt-1.5 text-[12px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">
             {moved}{' '}
             <button type="button" disabled={busy} className="rounded-[4px] font-medium text-link hover:underline" title={r.sha} onClick={() => void back(true)}>Bring it back on a new branch</button>
+          </div>
+        )}
+        {away && !r.backAt && (
+          <div role="status" className="mt-1.5 text-[12px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">
+            {away.error}{' '}
+            <button type="button" className="rounded-[4px] font-medium text-link hover:underline" title={away.at} onClick={() => void api.openPath(away.at)}>Open the folder</button>
           </div>
         )}
       </div>
@@ -236,7 +246,7 @@ export function CopiesPanel({ view }: { view: CopiesView | null }) {
     try {
       const r = await api.cleanWorkCopies(only)
       const left = r.skipped.length ? ` ${r.skipped.length === 1 ? '1 was' : `${r.skipped.length} were`} left: ${r.skipped[0].why}` : ''
-      const rest = r.later ? ` ${sizeWords(r.later)} more is set aside for 30 days.` : ''
+      const rest = r.later ? ` ${sizeWords(r.later)} more is kept for 30 days, then deleted.` : ''
       if (r.error) toast(`Stopped after ${copies(r.removed)}.${rest} ${r.error}`, 'warn')
       else toast(r.removed ? `Removed ${copies(r.removed)} and freed ${sizeWords(r.bytes)}.${rest} You can bring them back below.${left}` : `Nothing was removed.${left}`)
     } catch (e) {
@@ -266,7 +276,7 @@ export function CopiesPanel({ view }: { view: CopiesView | null }) {
         )}
       </div>
       <Fold title="Look like Ensemble’s, not in its records" items={loose} row={(c) => <KeptRow key={c.path} c={c} quiet />}
-        note="No task here has a record of these, so they never go by themselves. Another Ensemble on this computer may still be using them. Work saved in your project stays there. Everything else in a copy is kept for 30 days."
+        note="No task here has a record of these, so they never go by themselves. Another Ensemble on this computer may still be using them. Work saved in your project stays there. Everything else in a copy is kept for 30 days, then deleted."
         action={
           <Button size="sm" className="my-1.5" disabled={cleaning || !!looking} onClick={() => void clean(loose.map((c) => c.path))}>
             Remove {loose.length === 1 ? 'this 1' : `these ${loose.length}`}
@@ -274,7 +284,7 @@ export function CopiesPanel({ view }: { view: CopiesView | null }) {
         } detail={frees(loose)} />
       <Fold title="Kept, and why" items={kept} row={(c) => <KeptRow key={c.path} c={c} />} />
       <Fold title="Made by you or other programs" note="Ensemble never removes these." items={others} row={(c) => <KeptRow key={c.path} c={c} />} />
-      <Fold title="Set aside" note="What removed copies held and your project’s history does not have, untouched, on the same drive. Bring back puts it where it was, with the work of the task." items={aside} row={(r) => <GoneRow key={r.id} r={r} />}
+      <Fold title="Set aside" note="What removed copies held and your project’s history does not have, untouched, on the same drive. Bring back puts it where it was, with the work of the task. What is not brought back is deleted after 30 days." items={aside} row={(r) => <GoneRow key={r.id} r={r} />}
         action={<DropAll list={aside} />} />
       <Fold title="Removed" note="Bring back makes the folder again, with the work of the task as it was." items={view.history.filter((r) => !setAside(r))} row={(r) => <GoneRow key={r.id} r={r} />} />
     </div>

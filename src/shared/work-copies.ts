@@ -203,7 +203,7 @@ export function copyName(c: { title?: string; branch: string | null; path: strin
 
 /** Where the rest of a copy is, right after it went. Nothing when there was no rest. */
 export function asideWords(h: HeldFiles | undefined, due: number | undefined): string | undefined {
-  return h ? `What was only there is kept until at least ${dayWords(due ?? Date.now() + HELD_DAYS * 86_400_000)}, in Settings, Work copies.` : undefined
+  return h ? `What was only there is kept until at least ${dayWords(due ?? Date.now() + HELD_DAYS * 86_400_000)} in Settings, Work copies, then deleted.` : undefined
 }
 
 /** What Discard does, and what of it is only there, for the person to read before confirming. */
@@ -215,5 +215,8 @@ export function lossWords(l: Loss): string {
     // Files with names of their own first: what is installed or built must not hide them.
     l.files.length ? `files that are not in git: ${few([...l.files].sort((a, b) => Number(!!kindOf(a.replace(/ \(\d+ files\)$/, ''))) - Number(!!kindOf(b.replace(/ \(\d+ files\)$/, '')))))}` : '',
   ].filter(Boolean)
-  return `${l.exists ? 'The folder and its branch go.' : 'The branch goes; its folder is not there.'} ${only.length ? `Only here: ${only.join('; ')}. All of it is kept for ${HELD_DAYS} days` : `It can be brought back for ${HELD_DAYS} days`}, in Settings, Work copies.`
+  return `${l.exists ? 'The folder and its branch go.' : 'The branch goes; its folder is not there.'} ${only.length ? `Only here: ${only.join('; ')}. All of it is kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.` : `It can be brought back for ${HELD_DAYS} days in Settings, Work copies. After that it is gone.`}`
 }
+
+/** What Merge does to the folder, for the person to read before it. */
+export const MERGE_WORDS = `Merging also removes this task’s folder. Files that are only in it, such as .env, are kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.`

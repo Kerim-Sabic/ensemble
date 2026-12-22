@@ -6,9 +6,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { WorkCopies } from '../../src/main/copies'
 import { WRITING } from '../../src/main/set-aside'
-import { heldWords } from '../../src/shared/work-copies'
+import * as words from '../../src/shared/work-copies'
 import { differences, furnish, listed, picture, project, put, sh, yard, type Made } from './cleanup81-aside'
 import type { Ctx } from './ctx'
+
+const { asideWords, heldWords, lossWords } = words
 
 const DAY = 86_400_000
 const HOLD = '.ensemble-set-aside'
@@ -186,6 +188,51 @@ export default async function (c: Ctx): Promise<void> {
       await w.dispose()
     }
 
+    // ───── a git that outlives the app is not disturbed ─────
+    const running = async (): Promise<void> => {
+      const p = project(path.join(root, 'running'), 'shop')
+      const a = await copy(p)
+      put(a.at, '.env', 'KEY=only here')
+      const was = picture(a.at, listed(a.at), [])
+      const w = app('running-app', p, () => [note(a)])
+      await w.clean('button')
+      const id = w.view().history[0].id
+      w.between = (s) => {
+        if (s === 'written') throw new Error('the app is closed')
+      }
+      await w.back(id)
+      w.between = undefined
+      const list = path.join(adminOf(a.at), 'ensemble-index')
+      // A real one, waiting for input with its lock in place.
+      const git = spawn('git', ['update-index', '--index-info'], { cwd: a.at, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'], env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k))), GIT_INDEX_FILE: list } })
+      const over = new Promise((r) => git.once('close', r))
+      for (let i = 0; i < 200 && !fs.existsSync(`${list}.lock`); i++) await new Promise((r) => setTimeout(r, 50))
+      const began = fs.existsSync(`${list}.lock`)
+      const no = await w.back(id)
+      check('a git still at work keeps its lock, and that is what Bring back says', began && !no.ok && /git is still at work/.test(no.error) && no.error.includes(a.at) && fs.existsSync(`${list}.lock`) && git.exitCode === null, JSON.stringify([began, no, fs.existsSync(`${list}.lock`), git.exitCode]))
+      git.kill('SIGKILL')
+      await over
+      const left = fs.existsSync(`${list}.lock`)
+      const yes = await w.back(id)
+      same('once that git has ended, the lock it left is cleared and all of it is back', yes.ok ? [left, differences(was, picture(a.at, listed(a.at), [])), sh(a.at, 'status', '--porcelain'), locks(adminOf(a.at))] : yes, [true, [], '', []])
+      await w.dispose()
+    }
+
+    // ───── the words before anything goes: how long it is kept, and what comes after ─────
+    const said = (): void => {
+      const loss = { exists: true, uncommitted: ['idea.txt'], files: ['.env'], commits: 1, stamp: '' }
+      const read = (f: string): string => fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components', f), 'utf8')
+      const ends = /kept for 30 days[^.]*, then deleted\./
+      check('Discard says before it that all of it is deleted after 30 days', ends.test(lossWords(loss)) && /for 30 days.*After that it is gone\./.test(lossWords({ ...loss, uncommitted: [], files: [], commits: 0 })), lossWords(loss))
+      const merge = (words as { MERGE_WORDS?: string }).MERGE_WORDS || ''
+      const review = read('ReviewDialog.tsx')
+      check('Merge says it before the button', ends.test(merge) && /folder/.test(merge) && review.includes('{MERGE_WORDS}') && review.indexOf('{MERGE_WORDS}') < review.indexOf("'Merge into '"), merge)
+      check('and so do the notice, the setting and the list', [['settings/CopiesNotice.tsx', ends], ['Dialogs.tsx', ends], ['settings/WorkCopies.tsx', ends], ['settings/WorkCopies.tsx', /note="What removed copies held[^"]*deleted after 30 days/]].every(([f, x]) => (x as RegExp).test(read(f as string))))
+      check('and what is said right after it', /kept until at least 21 Jan.* then deleted\.$/.test(asideWords({ dir: '', bytes: 0, files: 0, items: [], more: 0 }, new Date(2027, 0, 21).getTime()) || ''))
+      const row = read('settings/WorkCopies.tsx')
+      check('a refusal that names the folder has a button that opens it', /openPath\(away\.at\)/.test(row) && /Open the folder/.test(row))
+    }
+
     // ───── really ended by the system while git writes, at moments nobody chose ─────
     const ended = async (): Promise<void> => {
       const p = project(path.join(root, 'kill'), 'shop')
@@ -249,6 +296,7 @@ export default async function (c: Ctx): Promise<void> {
       fs.renameSync(p, `${p}-2`)
       const no = await w.back(row.id)
       check('Bring back says that the project is not there, and where the files are', !no.ok && no.error.includes(p) && no.error.includes(row.held!.dir), JSON.stringify(no))
+      same('and hands the window the folder to open', (no as { at?: string }).at, row.held!.dir)
       await days(40)
       check('nothing is deleted while the project is not where it was', fs.existsSync(env) && !w.view().history[0].endedAt, JSON.stringify(w.view().history[0]))
       fs.renameSync(`${p}-2`, p)
@@ -266,8 +314,9 @@ export default async function (c: Ctx): Promise<void> {
     }
 
     // The one that slows every answer of the disk is alone; the others share nothing.
+    said()
     await twice()
-    const done = await Promise.allSettled([staged(), cutOff(), ended(), renamed()])
+    const done = await Promise.allSettled([staged(), cutOff(), running(), ended(), renamed()])
     for (const d of done) if (d.status === 'rejected') throw d.reason
   } finally {
     clear()

@@ -1654,7 +1654,7 @@ export interface EnsembleApi extends OperatorBridge {
   /** Removes the folders of the copies that are safe to go now. `only`: these ones, which merely look like the app's and the person chose. Every branch stays. */
   cleanWorkCopies(only?: string[]): Promise<import('./work-copies').CopiesResult>
   /** Makes a removed copy's folder again with exactly the commit it had, and with the files that were set aside. `anew`: on a new branch, when its own has moved on (`moved`). */
-  bringBackCopy(id: string, anew?: boolean): Promise<{ ok: true; path: string; branch: string; files: 'back' | 'gone' | 'none' } | { ok: false; error: string; moved?: boolean }>
+  bringBackCopy(id: string, anew?: boolean): Promise<{ ok: true; path: string; branch: string; files: 'back' | 'gone' | 'none' } | { ok: false; error: string; moved?: boolean; /** Where the files are meanwhile. */ at?: string }>
   /** Deletes what was set aside for these removed copies, for good, before their 30 days are over. */
   deleteSetAside(ids: string[]): Promise<import('./work-copies').DropResult>
   /** The one-time offer to clean up, or null. */

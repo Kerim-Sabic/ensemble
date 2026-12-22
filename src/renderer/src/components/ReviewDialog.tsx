@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, CircleAlert, GitBranch, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
 import type { WorktreeReview } from '@shared/types'
-import { lossWords, type Loss } from '@shared/work-copies'
+import { lossWords, MERGE_WORDS, type Loss } from '@shared/work-copies'
 import { useStore } from '@/store'
 import { accentVars, api, cn, errorText, relative } from '@/lib/util'
 import { Button, IconButton, Modal, Segmented, Spinner, Tip, inputClass } from './ui'
@@ -330,6 +330,8 @@ export function ReviewDialog() {
               </div>
             </div>
           ) : (
+            <>
+            {!task.parallel && !discarding && !working && !!review?.files.length && <p className="mb-2.5 text-[12px] leading-snug text-ink-3">{MERGE_WORDS}</p>}
             <div className="flex items-center gap-2">
               {discarding ? (
                 <>
@@ -362,6 +364,7 @@ export function ReviewDialog() {
                 </>
               )}
             </div>
+            </>
           )}
         </div>
       )}

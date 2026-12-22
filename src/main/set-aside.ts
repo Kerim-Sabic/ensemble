@@ -91,7 +91,7 @@ interface About {
 }
 
 const README = `Ensemble keeps files here that were in work copies it removed and are not in git.
-Each folder stays for at least 30 days. In Ensemble, Settings, Work copies: "Bring back" puts the
+Each folder stays for at least 30 days and is then deleted. In Ensemble, Settings, Work copies: "Bring back" puts the
 files back where they were, "Delete now" deletes them.
 `
 
@@ -530,7 +530,7 @@ export async function unpin(repo: string, key: string): Promise<void> {
 export type Back =
   /** `files`: what was set aside is back too, was not there any more, or there was nothing. */
   | { ok: true; path: string; branch: string; files: 'back' | 'gone' | 'none' }
-  | { ok: false; error: string; /** The branch does not hold the removed commit now, but the commit itself is there. */ moved?: boolean }
+  | { ok: false; error: string; /** The branch does not hold the removed commit now, but the commit itself is there. */ moved?: boolean; /** Where the files are meanwhile. */ at?: string }
 
 export interface ToBring { path: string; repo: string; branch: string; sha: string; key?: string; held?: HeldFiles }
 
@@ -579,10 +579,24 @@ async function place(at: string, f: string): Promise<void> {
  */
 const LIST = 'ensemble-index'
 
+/**
+ * Clears a lock that a git of ours left when it was ended. Never one of anybody else's, which has another name, and never
+ * under a git that outlived the app and is still at work.
+ */
+async function unlock(admin: string): Promise<void> {
+  const lock = path.join(admin, `${LIST}.lock`)
+  for (let k = 0; await there(lock); k++) {
+    // Windows lets nobody delete a file that git has open: there the try is the question. Elsewhere it is asked first.
+    if (!(await heldOpen(admin)) && (await fs.promises.unlink(lock).then(() => true, () => false))) return
+    if (k >= 6) throw new Error('git is still at work in it. Try again when it has finished.')
+    await new Promise((r) => setTimeout(r, 400))
+  }
+}
+
 /** Begins that list, or goes on with the one that is there. False: the copy is whole already. */
 async function listing(at: string, admin: string, repo: string, key: string, about: About | null): Promise<boolean> {
   const mine = path.join(admin, LIST)
-  await fs.promises.unlink(`${mine}.lock`).catch(() => undefined)
+  await unlock(admin)
   if (await there(mine)) return true
   if (await there(path.join(admin, 'index'))) return false
   await ask(at, ['read-tree', about?.index || (await stagedIn(repo, key)) || 'HEAD'], { GIT_INDEX_FILE: mine })
@@ -605,7 +619,10 @@ async function fill(at: string, repo: string, key: string, about: About | null, 
   }
   const aside = path.join(at, WRITING)
   // From a time before that was cut off.
-  if (await there(aside)) await deleteTree(aside)
+  if (await there(aside)) {
+    if (await heldOpen(aside)) throw new Error('git is still at work in it. Try again when it has finished.')
+    await deleteTree(aside)
+  }
   if (need.length) {
     await feed(at, ['checkout-index', '-z', '--stdin', `--prefix=${WRITING}/`], need.join('\0') + '\0', env)
     await between?.('written', at)
@@ -652,8 +669,8 @@ async function undoReturn(j: Journal): Promise<void> {
  */
 export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<MoveHooks, 'journal' | 'between'>> = {}): Promise<Back> {
   if (!(await there(r.repo))) {
-    const at = r.held && !r.held.goneAt && (await there(r.held.dir)) ? ` The files that were set aside are at ${r.held.dir}, and stay there.` : ''
-    return { ok: false, error: `The project folder ${r.repo} is not there. If it has another name or place now, put it back for a moment and try again.${at}` }
+    const at = r.held && !r.held.goneAt && (await there(r.held.dir)) ? r.held.dir : undefined
+    return { ok: false, at, error: `The project folder ${r.repo} is not there. If it has another name or place now, put it back for a moment and try again.${at ? ` The files that were set aside are at ${at}, and stay there until then.` : ''}` }
   }
   const wanted = r.held && !r.held.goneAt && HELD.test(r.held.dir) ? r.held.dir : null
   if (wanted && !(await there(path.dirname(path.dirname(path.dirname(wanted)))))) return { ok: false, error: `The drive or folder ${path.dirname(path.dirname(path.dirname(wanted)))}, where its files are set aside, is not there now.` }
@@ -664,7 +681,7 @@ export async function bringBack(r: ToBring, anew = false, hooks: Partial<Pick<Mo
   let at = r.path
   for (let n = 2; fs.existsSync(at); n++) at = `${r.path}-${n}`
   const has = (await git(r.repo, ['cat-file', '-e', `${r.sha}^{commit}`])).code === 0
-  if (!has) return { ok: false, error: `Its last commit, ${r.sha.slice(0, 10)}, is not in the project any more.${held ? ` Its other files are at ${held}.` : ''}` }
+  if (!has) return { ok: false, at: held ?? undefined, error: `Its last commit, ${r.sha.slice(0, 10)}, is not in the project any more.${held ? ` Its other files are at ${held}.` : ''}` }
   let tip: string | null
   let branch = r.branch
   try {
