@@ -295,7 +295,7 @@ export function leftWords(b: ChartBlock): string | undefined {
   const open = all.filter((q) => twoWays(q.w!))
   const words = all.filter((q) => !twoWays(q.w!))
   const said: string[] = []
-  if (open.length) said.push(`${listed(open.map((q) => q.at))} can be read two ways (${twoWays(open[0].w!)}), so ${open.length > 1 ? 'they are' : 'it is'} shown as written and left out of the drawing`)
+  if (open.length) said.push(`${listed(open.map((q) => q.at))} can be read two ways (${twoWays(open[0].w!)}), so ${open.length > 1 ? 'they are' : 'it is'} shown as written and ${canDraw(b) ? 'left out of the drawing' : 'nothing is drawn or compared'}`)
   if (words.length) said.push(`${listed(words.map((q) => q.at))} ${words.length > 1 ? 'are not numbers' : 'is not a number'}`)
   return said.length ? said.join('. ') : undefined
 }

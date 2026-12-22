@@ -174,8 +174,8 @@ function DataTable({ b, f }: { b: ChartBlock; f: Fmt }) {
               (s.points || []).map((p, i) => (
                 <tr key={`${si}-${i}`}>
                   <td>{s.name}</td>
-                  <td className="tabular text-right">{formatValue(p[0], 'number')}</td>
-                  <td className="tabular text-right">{full(p[1], f)}</td>
+                  <td className="tabular" style={{ textAlign: 'right' }}>{formatValue(p[0], 'number')}</td>
+                  <td className="tabular" style={{ textAlign: 'right' }}>{full(p[1], f)}</td>
                 </tr>
               )),
             )}
@@ -202,7 +202,7 @@ function DataTable({ b, f }: { b: ChartBlock; f: Fmt }) {
             <tr key={i}>
               <td>{x}</td>
               {b.series.map((s, j) => (
-                <td key={j} className="tabular text-right">
+                <td key={j} className="tabular" style={{ textAlign: 'right' }}>
                   {s.data[i] == null ? asWritten(b, j, i) ? shownAt(b, j, i) : <span className="text-ink-3">no figure</span> : full(s.data[i], f)}
                 </td>
               ))}
@@ -1062,7 +1062,8 @@ export function ChartSheet({ block, notes, arriving, title }: { block?: ChartBlo
   const asTable = table || !drawn
   const f = fmtOf(block)
   const p = picked != null && picked < block.x.length ? pointFacts(block, picked) : null
-  const unit = block.unit && block.format !== 'money' && !/^[$€£¥₹%]$/.test(block.unit) ? `in ${block.unit}` : undefined
+  // A title that ends in its unit has said it.
+  const unit = block.unit && block.format !== 'money' && !/^[$€£¥₹%]$/.test(block.unit) && !/\([^)]+\)\s*$/.test(block.title || '') ? `in ${block.unit}` : undefined
   const csv = (): string => blockCsv(block) || ''
   const picture = async (use: (b: Blob) => void | Promise<void>): Promise<void> => {
     const el = root.current?.closest<HTMLElement>('.iui-sheet')
