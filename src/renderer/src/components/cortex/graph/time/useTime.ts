@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CortexGraphEdge } from '@shared/cortex-types'
-import type { CortexTime } from '@shared/cortex-time'
+import { nameless, type CortexTime } from '@shared/cortex-time'
+import { useStore } from '@/store'
 import { G } from '../graphApi'
 import { dateOf, dayIndex, timeModel, type TimeModel } from './model'
 
@@ -21,9 +22,24 @@ const wasShown = (): boolean => {
   }
 }
 
+type Chats = ReturnType<typeof useStore.getState>['chats']
+let seenChats: Chats | null = null
+let seenKey = ''
+const sharingOf = (chats: Chats): string => {
+  if (chats !== seenChats) {
+    seenChats = chats
+    seenKey = chats.map((c) => `${c.id}${c.shared ? 's' : c.everShared === undefined ? 'u' : c.everShared ? 'e' : ''}`).join()
+  }
+  return seenKey
+}
+/** Different whenever it changed who a chat is shared with, or a chat came or went. What was read before that is not shown with its names any more. */
+export const useSharing = (): string => useStore((s) => sharingOf(s.chats))
+
 /** The library's days: at once from what the notes say, and again when the chats have been looked through. */
 export function useTime(edges: CortexGraphEdge[], ready: boolean) {
-  const [time, setTime] = useState<CortexTime | null | undefined>(undefined)
+  const sharing = useSharing()
+  const [got, setGot] = useState<{ time: CortexTime | null; sharing: string } | undefined>(undefined)
+  const time = useMemo(() => (got?.time && got.sharing !== sharing ? nameless(got.time) : got?.time), [got, sharing])
   const [day, setDay] = useState<string | null>(null)
   const [playing, setPlaying] = useState(false)
   const [shown, setShownState] = useState(wasShown)
@@ -35,16 +51,16 @@ export function useTime(edges: CortexGraphEdge[], ready: boolean) {
     const ask = (chats: boolean): Promise<CortexTime | null> => Promise.resolve(G('cortexTime')({ chats })).catch(() => null)
     void ask(false).then(async (quick) => {
       if (!live) return
-      setTime(quick)
+      setGot({ time: quick, sharing })
       if (!quick) return
       const full = await ask(true)
       // The chats seldom change a day: then the picture is left as it is.
-      if (live && full) setTime((had) => (had && JSON.stringify({ ...had, chats: '' }) === JSON.stringify({ ...full, chats: '' }) ? { ...had, chats: 'read' } : full))
+      if (live && full) setGot((had) => ({ sharing, time: had?.time && JSON.stringify({ ...had.time, chats: '' }) === JSON.stringify({ ...full, chats: '' }) ? { ...had.time, chats: 'read' } : full }))
     })
     return () => {
       live = false
     }
-  }, [ready, shown])
+  }, [ready, shown, sharing])
 
   const model = useMemo<TimeModel | null>(() => (time ? timeModel(time, edges) : null), [time, edges])
   const setShown = useCallback((on: boolean) => {

@@ -732,6 +732,12 @@ export class BrainRenderer {
       this.controls.target.copy(this.centroid)
       this.camera.position.copy(this.centroid.clone().add(this.homeDir.clone().normalize()))
     }
+    // The camera is still swinging round to the front: it goes on, and ends where the whole brain fits now.
+    if (this.orbit && !instant && !resetView) {
+      this.orbit.d1 = d
+      this.orbit.target1 = this.centroid.clone()
+      return
+    }
     this.flyToPoint(this.centroid.clone(), d, instant)
   }
 

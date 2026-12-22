@@ -4,7 +4,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import { Pause, Play } from 'lucide-react'
-import { bars, dateOf, dayWords, film, litFor, longDate, midDate, something, spokenDay, stepActive, ticks, type TimeModel } from './model'
+import { bars, capital, dateOf, dayWords, film, litFor, longDate, midDate, something, spokenDay, stepActive, thereBy, ticks, type TimeModel } from './model'
 import type { TimeHandle } from './useTime'
 import './time.css'
 
@@ -293,7 +293,7 @@ export const Timeline = memo(function Timeline({ model: m, day, playing, handle,
   }
   const notes = at === null ? m.time.notes.length : m.notesBy[at]
   const said = at === null ? null : dayWords(m.per[at])
-  const words = `${notes.toLocaleString('en-US')} ${notes === 1 ? 'note' : 'notes'} · ${(at === null ? m.linksBy[days] : m.linksBy[at]).toLocaleString('en-US')} links`
+  const words = at === null || at === days ? `${notes.toLocaleString('en-US')} ${notes === 1 ? 'note' : 'notes'} · ${m.linksBy[days].toLocaleString('en-US')} links` : capital(thereBy(m, at))
   if (oneDay) {
     return (
       <div className="ct-dock">

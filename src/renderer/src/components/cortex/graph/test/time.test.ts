@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bars, birthsFor, dateOf, dayGroups, dayIndex, film, spokenDay, stepActive, sureness, ticks, timeModel, wakeFor } from '../time/model'
+import { bars, birthsFor, dateOf, dayGroups, dayIndex, film, spokenDay, stepActive, sureness, thereBy, ticks, timeModel, wakeFor } from '../time/model'
 import type { CortexTime, TimeNote } from '../../../../../../shared/cortex-time'
 
 const note = (path: string, day: string | null, more: Partial<TimeNote> = {}): TimeNote => ({ path, title: path.replace('.md', ''), day, from: day ? 'note' : 'none', ...more })
@@ -22,6 +22,7 @@ const time = (more: Partial<CortexTime> = {}): CortexTime => ({
     { day: '2026-04-03', kind: 'gone', path: 'z.md', title: 'z', from: 'seen' },
   ],
   bulk: [{ day: '2026-03-05', notes: 40, why: 'copied' }],
+  past: [],
   chats: 'read',
   ...more,
 })
@@ -79,6 +80,25 @@ describe('time model', () => {
       last = next
     }
     last.forEach((v) => expect(v).toBeCloseTo(1, 6))
+  })
+  it('keeps deleted notes in the count of the days they were there, and says where the count may be short', () => {
+    const notes = time().notes.filter((n) => n.day)
+    const was = timeModel(time({ notes }), edges)
+    const now = timeModel(time({ notes, past: [{ from: '2026-03-10', to: '2026-04-20' }] }), edges)
+    const on = (x: typeof now, day: string): string => thereBy(x, dayIndex(x, day))
+    expect(on(now, '2026-04-10')).toBe('45 notes')
+    expect(on(was, '2026-04-10')).toBe('44 notes')
+    expect(on(now, '2026-04-20')).toBe('44 notes')
+    expect(on(now, '2026-03-20')).toBe('at least 45 notes') // before the record began
+    expect(on(now, '2026-04-30')).toBe('44 notes')
+    expect(on(timeModel(time({ notes, hurt: '2026-04-15' }), edges), '2026-04-10')).toBe('at least 44 notes')
+    expect(on(timeModel(time(), edges), '2026-04-10')).toBe('at least 44 notes') // one note nobody can date
+    expect(spokenDay(now, dayIndex(now, '2026-03-20'))).toContain('At least 45 notes by then')
+  })
+  it('does not put a day that has not come on today', () => {
+    const ahead = timeModel(time({ events: [{ day: '2026-05-20', kind: 'changed', path: 'a.md', title: 'a', from: 'seen' }] }), edges)
+    expect(ahead.per[ahead.days].changed).toBe(0)
+    expect(ahead.eventsOn.size).toBe(0)
   })
   it('steps between days on which something happened', () => {
     expect(stepActive(m, 1, 1)).toBe(41)

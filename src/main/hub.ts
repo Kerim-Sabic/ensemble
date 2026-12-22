@@ -478,8 +478,10 @@ export class Hub implements SessionHost {
     },
     markShared: (id, shared) => {
       const chat = this.chats.get(id)
-      if (chat && shared) chat.everShared = true
-      if (!chat || JSON.stringify(chat.shared || null) === JSON.stringify(shared)) return
+      if (!chat) return
+      const first = !!shared && !chat.everShared
+      if (first) chat.everShared = true
+      if (!first && JSON.stringify(chat.shared || null) === JSON.stringify(shared)) return
       chat.shared = shared || undefined
       this.saveChats()
       this.emit({ type: 'chat', chat })
@@ -7262,6 +7264,7 @@ ${task.brief}`.slice(0, 3000)
             let r: { path: string; created: boolean; hash: string }
             try {
               r = vault.save({ path: String(a.path || ''), content: String(a.content || ''), mode, heading: a.heading ? String(a.heading) : undefined, expectedHash: a.expected_hash ? String(a.expected_hash) : undefined })
+              this.tracer.savedTo(chat.id, String(a.path || ''), vault.root)
             } catch (e) {
               if (e instanceof ConflictError) return `Not written: ${e.path} was changed by someone else after you read it. Read it again with vault_read, then save with the new hash (${e.currentHash}).`
               throw e

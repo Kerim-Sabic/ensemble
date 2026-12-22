@@ -56,6 +56,9 @@ export interface TimeEvent {
   title: string
   /** linked, unlinked: the note on the other end. */
   to?: string
+  /** The note is gone now (`toDead`: the one on the other end). What happened to it stays told; there is nothing to open. */
+  dead?: true
+  toDead?: true
   /** moved: where it was before. */
   was?: string
   from: TimeFrom
@@ -79,6 +82,14 @@ export interface CortexTime {
   notes: TimeNote[]
   events: TimeEvent[]
   bulk: TimeBulk[]
+  /** Notes that are gone: from which day to which they were there. They are not drawn, and still count on those days. */
+  past: { from: string; to: string }[]
+  /** The record was damaged, noticed on this day: what it knew from before may be missing. */
+  hurt?: string
+  /** The record is full: of the days up to this one it no longer has every change. */
+  cut?: string
+  /** Things recorded later than this computer's clock now says. They are left out until their day has come. */
+  later?: number
   /** Whether the chats have been looked through for where notes came from. */
   chats: 'read' | 'not yet'
 }
@@ -110,7 +121,12 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
  */
 export function readDate(raw: string | undefined): { day: string; at?: number } | null {
   if (!raw) return null
-  // The same few hundred days come up again and again in a library.
+  // The same few hundred days come up again and again in a library. A moment is another day in another time zone.
+  const zone = new Date(2026, 0, 1).getTimezoneOffset() * 10_000 + new Date(2026, 6, 1).getTimezoneOffset()
+  if (zone !== readIn) {
+    read.clear()
+    readIn = zone
+  }
   let d = read.get(raw)
   if (d === undefined) {
     if (read.size > 4000) read.clear()
@@ -119,6 +135,7 @@ export function readDate(raw: string | undefined): { day: string; at?: number } 
   return d
 }
 const read = new Map<string, { day: string; at?: number } | null>()
+let readIn = NaN
 function parseDate(raw: string): { day: string; at?: number } | null {
   const s = raw.trim().replace(/^\[\[|\]\]$/g, '').replace(/^["']|["']$/g, '').trim()
   if (!s) return null
@@ -187,7 +204,10 @@ export function writtenOn(f: DateFacts, now: number): Pick<TimeNote, 'day' | 'at
   const usable = (d: { day: string; at?: number } | null, what: string): { day: string; at?: number } | null => {
     if (!d) return null
     if (d.day > today) {
-      if (dayNumber(d.day) - dayNumber(today) <= 1) return { day: today }
+      if (dayNumber(d.day) - dayNumber(today) <= 1) {
+        doubt ??= `${what} says ${say(d.day)}, a day ahead of this computer, so it is shown today.`
+        return { day: today }
+      }
       doubt ??= `${what} says ${say(d.day)}, which has not come yet, so it was not used.`
       return null
     }
@@ -282,13 +302,21 @@ export function markBulk(notes: TimeNote[]): TimeBulk[] {
 
 export const bulkWords = (b: TimeBulk): string =>
   b.why === 'copied'
-    ? `${b.notes.toLocaleString('en-US')} notes got here within moments of each other. That is a copy or an import, not a day of writing, and when each was written is not stored.`
+    ? `${b.notes.toLocaleString('en-US')} notes got here within moments of each other. That looks like a copy or an import, not a day of writing, and when each was written is not stored.`
     : `${b.notes.toLocaleString('en-US')} notes carry this same date. That is usually an import or a script, so it is not counted as a busy day.`
 
 /** How a day is known, in a few quiet words; nothing when it needs no remark. */
 export function fromWords(n: Pick<TimeNote, 'from' | 'bulk'>): string {
   if (n.bulk !== undefined) return 'date shared by many'
   return n.from === 'by' ? 'on or before this day' : n.from === 'name' ? 'date from its name' : n.from === 'none' ? 'no date' : ''
+}
+
+const nameOf = (p: string): string => p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, '')
+
+/** The same days without a name in them: for the moment in which it has changed who a chat is shared with. */
+export function nameless(t: CortexTime): CortexTime {
+  const bare = <T extends { origin?: TimeOrigin }>(x: T): T => (x.origin && (x.origin.kind === 'chat' || x.origin.kind === 'study') && !x.origin.shared ? { ...x, origin: { kind: x.origin.kind, label: '', unsure: true } } : x)
+  return { ...t, notes: t.notes.map(bare), events: t.events.map(bare) }
 }
 
 export function originWords(o: TimeOrigin | undefined): string {
@@ -339,20 +367,21 @@ export function storyOf(time: CortexTime, path: string, links: { path: string; t
   steps.push({ day: n.day, at: n.at, kind: 'written', text: n.from !== 'by' && n.from !== 'none' ? made : n.origin?.kind === 'chat' ? 'Saved from a chat' : n.origin?.kind === 'study' ? made : 'First known', how: [how, n.doubt, n.origin ? '' : WHERE_UNKNOWN].filter(Boolean).join(' '), origin: n.origin })
   const dated = new Set<string>()
   for (const e of time.events) {
-    if (e.kind === 'linked' && e.to === path) steps.push({ day: e.day, at: e.at, kind: 'linked', text: 'Linked from', path: e.path, origin: e.origin })
+    if (e.kind === 'linked' && e.to === path) steps.push({ day: e.day, at: e.at, kind: 'linked', ...(e.dead ? { text: `Linked from ${e.title}, deleted since` } : { text: 'Linked from', path: e.path }), origin: e.origin })
     if (e.path !== path) continue
     if (e.kind === 'changed') steps.push({ day: e.day, at: e.at, kind: 'changed', text: 'Changed', how: e.from === 'by' ? 'From the file’s own time.' : '', origin: e.origin })
     else if (e.kind === 'moved') steps.push({ day: e.day, at: e.at, kind: 'moved', text: `Moved here from ${e.was}`, origin: e.origin })
     else if (e.kind === 'linked' || e.kind === 'unlinked') {
       if (e.kind === 'linked') dated.add(e.to!)
-      steps.push({ day: e.day, at: e.at, kind: e.kind, text: e.kind === 'linked' ? 'Linked to' : 'Link removed to', path: e.to, origin: e.origin })
+      const text = e.kind === 'linked' ? 'Linked to' : 'Link removed to'
+      steps.push({ day: e.day, at: e.at, kind: e.kind, ...(e.toDead ? { text: `${text} ${nameOf(e.to!)}, deleted since` } : { text, path: e.to }), origin: e.origin })
     }
   }
   const rest = links.filter((l) => !dated.has(l.path))
   if (rest.length) {
     const last = [...time.events].reverse().find((e) => e.path === path && e.kind === 'changed')?.day || n.day
     const between = n.day && last && last !== n.day ? `sometime between ${say(n.day)} and ${say(last)}` : last ? `by ${say(last)}` : 'on a day that is not stored'
-    steps.push({ day: last, kind: 'links', text: rest.length === 1 ? 'Links to one more note' : `Links to ${rest.length} notes`, how: `Made ${between}. When a link was added is only known since Ensemble keeps a record${time.since ? ` (${say(time.since)})` : ''}.` })
+    steps.push({ day: last, kind: 'links', text: rest.length === 1 ? 'Links to one more note' : `Links to ${rest.length} notes`, how: `${last ? 'Probably made' : 'Made'} ${between}. When a link was added is only known since Ensemble keeps a record${time.since ? ` (${say(time.since)})` : ''}.` })
   }
   const order = (s: StoryStep): string => s.day || ''
   return steps.map((s, i) => ({ s, i })).sort((a, b) => (a.s.kind === 'written' ? -1 : b.s.kind === 'written' ? 1 : order(a.s) < order(b.s) ? -1 : order(a.s) > order(b.s) ? 1 : Number(a.s.kind === 'links') - Number(b.s.kind === 'links') || (a.s.at || 0) - (b.s.at || 0) || a.i - b.i)).map((x) => x.s)

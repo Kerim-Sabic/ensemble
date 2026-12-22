@@ -21,6 +21,10 @@ export interface TimeModel {
   /** Notes and links there were at the end of each day (index = day; 0 is before the first). */
   notesBy: Uint32Array
   linksBy: Uint32Array
+  /** Of the notes there were at the end of each day, those deleted since. They are counted and cannot be drawn. */
+  goneBy: Uint32Array
+  /** The last day of which it is not known whether more notes were there that are gone now. */
+  unsureTo: number
   /** Days on which something happened, in order. */
   active: number[]
   /** The days with the most new notes, busiest first: marked on the timeline. */
@@ -67,6 +71,7 @@ export function timeModel(time: CortexTime, edges: { source: string; target: str
   }
   const links = new Map<string, number>()
   for (const e of time.events) {
+    if (e.day > time.today) continue // its day has not come by this computer's clock
     const d = at(e.day)
     ;(eventsOn.get(d) ?? eventsOn.set(d, []).get(d)!).push(e)
     if (e.kind === 'changed') per[d].changed++
@@ -79,6 +84,11 @@ export function timeModel(time: CortexTime, edges: { source: string; target: str
   }
   const notesBy = new Uint32Array(days + 1)
   const linksBy = new Uint32Array(days + 1)
+  const goneBy = new Uint32Array(days + 1)
+  for (const p of time.past ?? []) {
+    const to = dayNumber(p.to) - from + 1
+    for (let d = at(p.from); d < to && d <= days; d++) goneBy[d]++
+  }
   for (let d = 1; d <= days; d++) notesBy[d] = per[d].fresh + per[d].bulk
   notesBy[days] += undated
   for (const e of edges) {
@@ -97,7 +107,9 @@ export function timeModel(time: CortexTime, edges: { source: string; target: str
   // A day that stands out has clearly more than a usual day with new notes.
   const usual = active.filter((d) => per[d].fresh > 0).map((d) => per[d].fresh).sort((a, b) => a - b)
   const median = usual[Math.floor(usual.length / 2)] ?? 0
-  return { time, days, per, notesBy, linksBy, active, busiest: top.filter((d) => per[d].fresh >= 2 * median).slice(0, 3), undated, births, links, notesOn, eventsOn }
+  // Before the record began, and before it was damaged, a note could go without a trace.
+  const known = [time.since, time.hurt].filter((d): d is string => !!d).map((d) => dayNumber(d) - from + 1)
+  return { time, days, per, notesBy, linksBy, goneBy, unsureTo: known.length && !undated ? Math.max(...known) : days, active, busiest: top.filter((d) => per[d].fresh >= 2 * median).slice(0, 3), undated, births, links, notesOn, eventsOn }
 }
 
 export const dateOf = (m: Pick<TimeModel, 'time'>, d: number): string => dayAt(dayNumber(m.time.first) + d - 1)
@@ -284,7 +296,13 @@ export function dayWords(d: DayCount): string {
   ].filter(Boolean).join(', ')
 }
 /** What a screen reader hears for a place on the timeline. */
-export const spokenDay = (m: TimeModel, d: number): string => `${longDate(dateOf(m, d))}. ${dayWords(m.per[d]) || 'Nothing recorded'}. ${many(m.notesBy[d], 'note')} by then.`
+/**
+ * How many notes there were at the end of a day, with "at least" where deleted ones may be missing from the count.
+ * Those known to be deleted since count too.
+ */
+export const thereBy = (m: TimeModel, d: number): string => `${d < m.days && d <= m.unsureTo ? 'at least ' : ''}${many(m.notesBy[d] + (d < m.days ? m.goneBy[d] : 0), 'note')}`
+export const spokenDay = (m: TimeModel, d: number): string => `${longDate(dateOf(m, d))}. ${dayWords(m.per[d]) || 'Nothing recorded'}. ${capital(thereBy(m, d))} by then.`
+export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
 export interface DayGroup {
   key: string

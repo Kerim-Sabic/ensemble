@@ -6,7 +6,7 @@ import { Library } from '../../src/main/cortex/library'
 import { aroundNote, ChatSaves, TimeBook, keepTime, timeApi, timeOf, type TimeHost } from '../../src/main/cortex/time'
 import { cortexApi } from '../../src/main/cortex/ipc'
 import type { LiveStudy } from '../../src/shared/live-study'
-import { bulkWords, dateInName, dayAt, dayNumber, dayOf, originWords, readDate, storyOf, updatedOn, writtenOn, type CortexTime } from '../../src/shared/cortex-time'
+import { bulkWords, dateInName, dayAt, dayNumber, dayOf, originWords, readDate, storyOf, nameless, updatedOn, writtenOn, type CortexTime } from '../../src/shared/cortex-time'
 
 // Time travel in Cortex: which day a note belongs to, what is only known roughly, what a day's list says about where a
 // note came from, and what it must never say. Invented notes in temp folders; no account, no model, no page.
@@ -72,15 +72,17 @@ export default async function checks(c: Ctx): Promise<void> {
     fs.writeFileSync(path.join(chatsDir, chat, 'trace.jsonl'), lines.join('\n') + '\n{"t":"tool","ts":1,"name":"mcp__team__vault_sa')
   }
   trace('mine', [
-    line(at(10, 5, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Chat note.md'),
+    line(at(10, 5, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Chat note.md', { library: root }),
     line(at(10, 8), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Pricing.md')] }),
-    line(at(9, 1, 20), 'mcp__team__vault_save', 'Knowledge/Interviews.md'),
+    // The same name and the very same moment: in another library, and in one nobody wrote down.
+    line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md', { library: path.join(base, 'Other library') }),
+    line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md'),
     line(at(10, 7, 14, 0), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Loose note.md')] }),
     line(at(10, 8), 'mcp__team__vault_save', 'Knowledge/Refused.md', { ok: false }),
     line(at(10, 8), 'Write', '', { paths: [path.join(base, 'elsewhere', 'Secret plan.md')] }),
   ])
-  trace('shared', [line(at(10, 6, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Team note.md')])
-  trace('deleted', [line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md')])
+  trace('shared', [line(at(10, 6, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Team note.md', { library: root })])
+  trace('deleted', [line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md', { library: root })])
   const study = (id: string, chatId: string, topic: string, notePath: string): LiveStudy =>
     ({ id, chatId, topic, notes: [{ skill: 'x', path: notePath, title: 'x', library: root, hash: 'h', made: true }], links: [{ id: 'l1', why: 'saved', ref: notePath }], events: [{ seq: 1, at: at(10, 9), kind: 'saved', ref: 'l1' }] }) as unknown as LiveStudy
   const host: TimeHost = {
@@ -142,10 +144,10 @@ export default async function checks(c: Ctx): Promise<void> {
   put('Kept dates.md', 'Copied in', at(3, 1), live)
   own.refresh(true)
   const second = book.look()!
-  same('time: a new note, one brought in with an older date, a change and a link', second.events.map((e) => [e[1], e[2], e[3] ?? '']).sort(), [['a', 'C.md', ''], ['e', 'A.md', ''], ['l', 'A.md', 'C.md'], ['o', 'Kept dates.md', '']])
+  same('time: a new note, one brought in with an older date, a change and a link', second.events.map((e) => [e[1], e[2], e[3] ?? '']).sort(), [['a', 'C.md', ''], ['e', 'A.md', ''], ['l', 'A.md', 'C.md'], ['l', 'C.md', 'A.md'], ['o', 'Kept dates.md', '']])
   const linked = timeOf(own, { book: second, saves: null, now: clock, chats: 'read' })
   const said = (rel: string): string[] => storyOf(aroundNote(linked, rel), rel).filter((s) => s.kind === 'linked').map((s) => `${s.text} ${s.path} ${s.day === dayOf(clock)}`)
-  same('time: a link is in the story of both its notes, on the day it was made', [said('A.md'), said('C.md')], [['Linked to C.md true'], ['Linked from A.md true']])
+  same('time: a link is in the story of both its notes, on the day it was made', [said('A.md').sort(), said('C.md').sort()], [['Linked from C.md true', 'Linked to C.md true'], ['Linked from A.md true', 'Linked to A.md true']])
   await tick()
   fs.mkdirSync(path.join(live, 'Topics'))
   fs.renameSync(path.join(live, 'C.md'), path.join(live, 'Topics', 'Crates.md'))
@@ -235,12 +237,65 @@ export default async function checks(c: Ctx): Promise<void> {
     const soon = mb.look()!.events.length
     late += 11 * 60_000
     same('time: notes that stay gone are told, also when nothing else changes', [soon, mb.look()!.events.filter((e) => e[1] === 'g').length], [0, 20])
+// The clock goes back: what is recorded for later days waits, and is not today's.
+    day = at(12, 11, 10)
+    const back = see()
+    check('time: with the clock set back, later entries are left out and counted', back.today === '2026-12-11' && back.events.every((e) => e.day <= '2026-12-11') && back.later! >= 5, JSON.stringify([back.today, back.later, back.events]))
+    day = at(12, 14, 12)
+    // A deleted note still counts on the days it was there.
+    fs.rmSync(path.join(kept, 'To.md'))
+    same('time: a deleted note is known to have been there from its day to the day it went', see().past, [{ from: '2026-12-09', to: '2026-12-14' }])
+    // A damaged record: nothing breaks, what can be read is kept, and it is said.
+    const bookFile = path.join(base, 'state4', 'time.json')
+    const good = JSON.parse(fs.readFileSync(bookFile, 'utf8'))
+    const reopen = (text: string): { t: CortexTime; file: { events: unknown[] } } => {
+      fs.writeFileSync(bookFile, text)
+      const b = new TimeBook(kl, path.join(base, 'state4'), () => day)
+      kl.refresh(true)
+      return { t: timeOf(kl, { book: b.look(), saves: null, now: day, chats: 'read' }), file: JSON.parse(fs.readFileSync(bookFile, 'utf8')) }
+    }
+    const some = reopen(JSON.stringify({ ...good, events: [null, ...good.events, [1, 'zz', 5], { a: 1 }] }))
+    same('time: a record with broken entries keeps the good ones and says so', [some.t.hurt, some.file.events.length, some.t.events.filter((e) => e.kind === 'linked').length], ['2026-12-14', good.events.length, 2])
+    const bare = reopen(JSON.stringify({ ...good, notes: null, names: 7 }))
+    same('time: one that lost its list of notes does not call every note new', [bare.t.hurt, bare.file.events.length], ['2026-12-14', good.events.length])
+    const none = reopen(JSON.stringify(good).slice(0, 200))
+    same('time: one cut in half starts again, says so, and the damaged one is kept', [none.t.hurt, none.t.since, none.file.events.length, fs.readFileSync(path.join(base, 'state4', 'time.damaged.json'), 'utf8').length], ['2026-12-14', '2026-12-14', 0, 200])
+    const newer = JSON.stringify({ ...good, v: 9 })
+    fs.writeFileSync(bookFile, newer)
+    const held = new TimeBook(kl, path.join(base, 'state4'), () => day).look()
+    check('time: the record of a newer Ensemble is not written over', held === null && fs.readFileSync(bookFile, 'utf8') === newer)
+    // The answer after sharing changed has no name in it, however soon it is asked for.
+    let open = true
+    let stamp: (() => string) | undefined = () => String(open)
+    const api = timeApi({ chatsDir, time: { ...host, chat: (id) => (id === 'mine' ? { title: 'Pricing for shops', shared: !open } : null), get stamp() { return stamp } } as TimeHost }, () => lib)
+    keepTime(lib, state)
+    trace('mine', [line(at(10, 5, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Chat note.md', { library: root })])
+    const names = async (): Promise<boolean> => /Pricing for shops|"mine"/.test(JSON.stringify(await api.cortexTime({ chats: true })))
+    const seenNames = [await names()]
+    open = false
+    seenNames.push(await names())
+    open = true
+    stamp = undefined
+    seenNames.push(await names())
+    open = false
+    seenNames.push(await names())
+    same('time: a chat shared a moment ago is anonymous in the very next answer', seenNames, [true, false, true, false])
+    check('time: and what the window still holds loses its names at once', !/Pricing for shops|"mine"|"s1"|how to test/.test(JSON.stringify(nameless(t))) && nameless(t).notes.length === t.notes.length)
     const room = c.hub.createChat({ title: 'Kept apart', cwd: null })
     const before = room.everShared
     const mark = (c.hub.rooms as unknown as { host: { markShared(id: string, s: unknown): void } }).host
     mark.markShared(room.id, { projectId: 'p', role: 'host', name: 'n', people: [], connected: true })
     mark.markShared(room.id, null)
     same('time: a chat stays marked as shared after sharing stops', [before, room.shared, room.everShared], [false, undefined, true])
+    // A note saved to the library through the team's tool: the trace says which library it was.
+    const tracer = (c.hub as unknown as { tracer: { savedTo(c: string, n: string, l: string): void; tool(...a: unknown[]): void; flush(id: string): Promise<void> } }).tracer
+    for (const n of ['One.md', 'Two.md']) {
+      if (n === 'One.md') tracer.savedTo(room.id, n, root)
+      tracer.tool(room.id, 'a1', n, 'mcp__team__vault_save', { path: n }, true, 3, undefined, now)
+    }
+    await tracer.flush(room.id)
+    const written = fs.readFileSync(path.join(c.dataDir, 'chats', room.id, 'trace.jsonl'), 'utf8').split('\n').filter((l) => l.includes('vault_save')).map((l) => JSON.parse(l).library ?? null)
+    same('time: the trace of a saved note says which library it went to', written, [root, null])
   }
   void keepTime
   await c.pause(1400) // the record's own timer

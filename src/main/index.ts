@@ -576,6 +576,8 @@ function registerIpc(): void {
           const c = hub.chats.get(id)
           return c ? { title: c.title, shared: !!c.shared || !!c.everShared || hub.rooms.list().some((r) => r.chatId === id), unsure: c.everShared === undefined } : null
         },
+        // Changes the moment a chat is shared, renamed or deleted: an answer from before is not given again.
+        stamp: () => JSON.stringify([[...hub.chats.values()].map((c) => [c.id, c.title, !!c.shared, c.everShared]), hub.rooms.list().map((r) => r.chatId)]),
         who: (id) => hub.accounts.get(id)?.name,
         studies: () => hub.studies.list().flatMap((s) => hub.studies.get(s.id) ?? []),
       },

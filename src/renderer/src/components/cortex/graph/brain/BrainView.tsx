@@ -296,6 +296,8 @@ export function BrainView(props: BrainViewProps) {
     return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([t]) => t)
   }, [data])
 
+  /** How far in the view was, at the last width it was measured for. */
+  const zoomWas = useRef({ z: 1, w: 0 })
   // ── renderer lifecycle ───────────────────────────────────────────────────────────────────────
   useEffect(() => {
     const r = new BrainRenderer(stageRef.current!, { maxPixelRatio: 2, bloom: props.bloom !== false })
@@ -310,7 +312,11 @@ export function BrainView(props: BrainViewProps) {
     let first = true
     const sized = new ResizeObserver(() => {
       if (!first) r.resize()
+      // A whole brain stays whole in the new size, clear of the panels; one looked at from close by is left alone.
+      const u = uiRef.current
+      if (!first && zoomWas.current.z > 0.7 && zoomWas.current.z < 1.3 && u.mode === 'global' && !u.selected && !isFocused(u)) r.frameAll(false)
       first = false
+      zoomWas.current.w = stageRef.current?.clientWidth ?? 0
       setNarrow((rootRef.current?.clientWidth ?? 1440) < 980)
       setSlim((rootRef.current?.clientWidth ?? 1440) < 800)
     })
@@ -1152,6 +1158,7 @@ export function BrainView(props: BrainViewProps) {
       // No label sits under the toolbars, the legend or the side column.
       const stageW = stageRef.current?.clientWidth ?? 1440
       const stageH = stageRef.current?.clientHeight ?? 900
+      if (stageW === zoomWas.current.w) zoomWas.current.z = r.zoomRatio()
       const legendBox = rootRef.current?.querySelector('.cb-legend')?.getBoundingClientRect()
       const rootBox = rootRef.current?.getBoundingClientRect()
       placed.push({ x0: 0, y0: 0, x1: stageW, y1: 56 })

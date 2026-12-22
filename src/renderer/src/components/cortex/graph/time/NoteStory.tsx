@@ -7,6 +7,7 @@ import { useStore } from '@/store'
 import { titleOf, useCortex } from '../../cortexStore'
 import { G } from '../graphApi'
 import { midDate } from './model'
+import { useSharing } from './useTime'
 import './time.css'
 
 /** Opens where something came from: the chat, or the study to watch again. A shared chat is only named as that. */
@@ -48,22 +49,25 @@ export function StoryList({ steps, onDay, onNote }: { steps: StoryStep[]; onDay?
 
 /** The story of the note on screen, asked for by itself (the reader's side column, the brain's card). */
 export function NoteStory({ path, time, links, compact }: { path: string; time?: CortexTime | null; links?: { path: string; title: string }[]; compact?: boolean }) {
-  const [own, setOwn] = useState<CortexTime | null | undefined>(undefined)
+  const sharing = useSharing()
+  const [got, setGot] = useState<{ time: CortexTime | null; sharing: string } | undefined>(undefined)
+  // Read before it changed who a chat is shared with: not shown again, not even for a moment.
+  const own = got?.sharing === sharing ? got.time : undefined
   const rev = useCortex((s) => s.rev)
   useEffect(() => {
     if (time) return
     let live = true
-    setOwn(undefined)
+    setGot(undefined)
     const ask = (chats: boolean): Promise<CortexTime | null> => Promise.resolve(G('cortexTime')({ note: path, chats })).catch(() => null)
     void ask(false).then((q) => {
       if (!live) return
-      setOwn(q)
-      if (q) void ask(true).then((f) => live && f && setOwn(f))
+      setGot({ time: q, sharing })
+      if (q) void ask(true).then((f) => live && f && setGot({ time: f, sharing }))
     })
     return () => {
       live = false
     }
-  }, [path, rev, time])
+  }, [path, rev, time, sharing])
   const from = time ?? own
   const steps = useMemo(() => (from ? storyOf(from, path, links) : []), [from, path, links])
   if (from === undefined) return <p className="ct-quiet">Looking where it came from…</p>

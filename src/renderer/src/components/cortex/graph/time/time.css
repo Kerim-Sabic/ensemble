@@ -132,3 +132,6 @@ button.ct-day:hover { color: var(--ct-link); text-decoration: underline; text-un
 .ct-why[open] > summary { margin-bottom: 9px; }
 
 @media (prefers-reduced-motion: reduce) { .ct-play { transition: none; } }
+/* What the picture and the count rest on, said where they are read. */
+.ct-drawn { margin: 0 0 12px; font-size: 12px; line-height: 1.4; color: var(--cg-ink-2); }
+.ct-drawn[data-warn] { padding: 8px 10px; border-radius: 8px; background: rgba(255, 170, 90, 0.1); color: #ffcf9e; }

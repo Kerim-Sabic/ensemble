@@ -201,7 +201,7 @@ const wait = setInterval(() => {
     return
   }
   const [a, b, d, priv] = ids
-  const line = (n, agent) => JSON.stringify({ t: 'tool', ts: n.at + 900, agent, id: 't', name: 'mcp__team__vault_save', input: n.path, ok: true, ms: 12 })
+  const line = (n, agent) => JSON.stringify({ t: 'tool', ts: n.at + 900, agent, id: 't', name: 'mcp__team__vault_save', input: n.path, library, ok: true, ms: 12 })
   const of = (folder) => lib.own.filter((n) => n.path.startsWith(folder + '/'))
   const give = (chat, notes, agent) => {
     const at = path.join(data, 'chats', chat)
