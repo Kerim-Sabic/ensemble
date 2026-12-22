@@ -2,6 +2,7 @@ import type { Account, ModelOption, WorkMode } from '@shared/types'
 import { IUI_BRIEFING } from './iui'
 import { sharedBriefing } from '@shared/rooms'
 import { SMALL_TALK, taskRoute, taskWords, type TaskProfile, type TaskRoute } from '@shared/taskfit'
+import type { AcceptStep, Surface } from '@shared/outcome-fit'
 
 // The briefings each agent starts with. They follow what Anthropic and OpenAI
 // publish about running teams of agents and about choosing models and effort:
@@ -222,10 +223,10 @@ Your reports go to the agent that gave you the task, so write them in plain text
  */
 const BUILD_METHOD = (o: { vault?: 'ask' | 'auto' | null; browser?: boolean }): string => `For a project or a feature, rather than a quick change:
 1. Read the project instructions and trace the affected path${o.vault ? ', and search the vault for what is already known or decided' : ''}. For a bug, reproduce the failure or identify evidence that distinguishes likely causes before committing to a fix.
-2. Write the plan as a checklist with your todo tool, so the user can follow it, and say what finished looks like and how it will be checked.
+2. Write the plan as a checklist with your todo tool, so the user can follow it. Say what finished looks like as the steps the person will take with the result, and how each will be checked.
 3. Settle whatever the parts share (names, data shapes, the interface between two pieces, who owns which files) in writing before handing those parts out. Pin it on the team board with \`board_post\` and put it in each brief. Build a shared piece yourself only when it is small; otherwise make it the first task and line the parts that need it up behind it with \`after\`.
 4. Keep coupled changes together. Give independent work clear boundaries and keep making progress on implementation and integration yourself.
-5. Check the result as a whole: run it and run its tests.${o.browser ? ' For anything with a screen, open it in the browser and look.' : ''} When a check fails, fix it or hand it back with the failing output, and check again. Done means it runs, not that it was written.
+5. Check the result as a whole, the way it will be used: start it fresh and walk those steps${o.browser ? ' (for anything with a screen, open it in the browser and do them there)' : ''}, then run its tests. When a check fails, fix it or hand it back with the failing output, and check again. Done means the person can use it, not that it was written or that it compiles.
 6. For work that is expensive to get wrong, have a teammate who did not write it review it before you call it done.${o.vault === 'auto' ? '\n7. Record what was learned and decided in the vault, so the next piece of work starts from it.' : ''}`
 
 const RESEARCH_METHOD = (hands: boolean, spawn: boolean): string => `For a question that needs research rather than a lookup:
@@ -352,6 +353,39 @@ const BRAIN = `Organise the team like a brain, in regions. Start 3 to 5 region l
 - Attention: after each judging or review round, read the scores per criterion and put more agents where they are weakest.
 The shapes below say what the regions do.`
 
+/** The user asked for the work to stay offline: said in the note, so no method in it sends the lead to the web. */
+const offlineLine = (p: TaskProfile): string => (p.offline ? ' Stay offline as asked: no web, no downloads and no outside service. Say what could not be checked without them.' : '')
+
+// What the result has to be seen doing before it is called done (shared/outcome-fit.ts): only the states
+// the request names, in a few words each. For something built they are the steps its user will take;
+// for a failure they are where its fix has to be proved.
+const FLOW: Record<Surface | 'any', string> = {
+  screen: 'the main flow done in the running app as its user would',
+  cli: 'the real command run on a good input and on a bad one',
+  api: 'each endpoint called over HTTP with a valid and an invalid request',
+  library: 'a small real caller using its public interface',
+  any: 'the main flow done for real, start to finish, as its user would',
+}
+const BUILT: Record<Exclude<AcceptStep, 'flow'>, string> = {
+  persist: 'a reload or restart that still shows what was entered',
+  recover: 'the failure it names forced, then recovery with nothing lost or doubled',
+  refuse: 'the bad input it names, with what the user then sees',
+  mobile: 'the same at phone width with touch',
+  interact: 'the interaction itself done in the running app',
+}
+const FIXED: Record<AcceptStep, string> = {
+  flow: 'in the running app',
+  persist: 'after a reload or restart',
+  recover: 'after the failure it names is forced, with nothing lost or doubled',
+  refuse: 'with the input it names',
+  mobile: 'at phone width with touch',
+  interact: 'by doing the interaction in the running app',
+}
+function acceptWords(p: TaskProfile): string {
+  const steps = p.accept || []
+  return p.kind === 'bug' ? steps.map((step) => FIXED[step]).join(', ') : steps.map((step) => (step === 'flow' ? FLOW[p.surface || 'any'] : BUILT[step])).join('; ')
+}
+
 // A diagnosis can still be a bug task. Keep the generic fix-and-test instructions
 // out of read-only turns, including when the user has pinned Max.
 function answerScope(p: TaskProfile, team: boolean): string {
@@ -362,7 +396,7 @@ function answerScope(p: TaskProfile, team: boolean): string {
   const reading = p.kind === 'bug' ? 'The app reads this as a question about a failure (a diagnosis is asked for, not a fix).' : 'This reads as a question.'
   return (p.noEdit ? 'Respect the restriction on edits.' : reading + ' Follow the user’s actual wording if it also requests action.') +
     ' ' + focus + ' Do not make changes on the strength of a question alone.' +
-    (p.skipRun ? ' ' + staticCheck(p, team) : '')
+    (p.skipRun ? ' ' + staticCheck(p, team) : offlineLine(p))
 }
 
 function staticCheck(p: TaskProfile, team: boolean): string {
@@ -371,8 +405,10 @@ function staticCheck(p: TaskProfile, team: boolean): string {
   const handoff = team ? ' Pass the same limits and shared interfaces to anyone who helps.' : ''
   // Rendering the screen is running the app: with running ruled out, a visual change is unseen, and is reported so.
   const unseen = p.visual ? ' Nothing was rendered either: say so, and name what to look at on screen to confirm it.' : ''
+  // What it would have been seen doing stays untried: named, so the user knows what is left to them.
+  const untried = p.accept?.length ? ` Name what is left for the user to try: ${acceptWords(p)}.` : ''
   return 'Respect the user’s limits on execution. Review the work against the requested contract and trace boundary cases by inspection.' +
-    parts + handoff + unseen + ' Never claim an unrun check passed. Honor the requested output format without adding a status report to a machine-readable answer.'
+    parts + handoff + unseen + untried + ' Never claim an unrun check passed. Honor the requested output format without adding a status report to a machine-readable answer.' + offlineLine(p)
 }
 
 /**
@@ -414,7 +450,7 @@ function ultraText(crazy: boolean, ctx: { team: boolean; spawn: boolean; cap?: n
     const scope = ctx.task && answerScope(ctx.task, team)
     if (scope) return 'Max is on. Check the answer in a separate pass. ' + scope
     if (ctx.task?.skipRun) return 'Max is on. Use a separate review pass. ' + staticCheck(ctx.task, team)
-    const proof = ctx.task && (ctx.task.also || ctx.task.visual === 'fault' || ctx.task.visual === 'match')
+    const proof = ctx.task && (ctx.task.also || ctx.task.visual === 'fault' || ctx.task.visual === 'match' || ctx.task.accept?.length || ctx.task.film)
       ? '\nFor this request, check ' + evidenceFor(ctx.task, taskRoute(ctx.task, { hands: team, max: true })) + '.'
       : ''
     const fit = ctx.task ? maxFit(ctx.task, team) + proof : ''
@@ -603,16 +639,20 @@ function evidenceFor(p: TaskProfile, route: TaskRoute): string {
     : p.visual === 'match' ? 'the rendered screen beside the given design'
       : 'the rendered screen you looked at, not the code that draws it'
   const unrun = '; never claim an unrun check passed'
+  // A film is proved by its export, watched: no test and no screenshot stands in for that.
+  if (p.film) return 'the exported file itself, watched end to end, with its path, length and resolution; never claim a render you did not watch'
+  const accept = acceptWords(p)
   switch (p.check) {
     case 'recalculate':
       return 'a reproducible calculation, a cross-check of the totals and a clear account of missing values and assumptions'
     case 'tests':
-      return (p.kind === 'bug' ? 'the failing case passing and the tests around it, with what you ran and what it printed' : 'what you ran (the thing itself and the tests that could break) and what it printed') +
+      return (p.kind === 'bug' ? 'the failing case passing and the tests around it, with what you ran and what it printed' + (accept ? `, proved where it failed: ${accept}` : '')
+        : accept ? `${accept}; then the tests that could break, with what each showed` : 'what you ran (the thing itself and the tests that could break) and what it printed') +
         (p.also === 'render' ? `, and ${screen}` : '') + unrun
     case 'render':
-      return p.also === 'tests' ? `${screen}, and the tests that cover the code you changed, with what ran and what it printed${unrun}` : screen
+      return (p.also === 'tests' ? `${screen}, and the tests that cover the code you changed, with what ran and what it printed` : screen) + (accept ? `, and ${accept}` : '') + (p.also === 'tests' ? unrun : '')
     case 'sources':
-      return 'a link and a date at the primary source for every claim the answer rests on'
+      return p.offline ? 'the local file each claim rests on, and a plain list of what could not be checked offline' : 'a link and a date at the primary source for every claim the answer rests on'
     case 'challenge':
       return route === 'solo-review' ? 'the concrete counterexamples a fresh reviewer raised, and how each was answered' : 'the run that tested the riskiest assumption, or a plain statement that nothing could be run'
     default:
@@ -648,6 +688,19 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
   const why = p.risky ? 'costly to get wrong' : p.hard ? 'hard' : 'large'
   // Code named beside the screen is run as well as looked at.
   const tests = p.also === 'tests' || p.check === 'tests'
+  // A film has its own direction (shared/film-direction.ts, sent with the message): the note keeps the software method away from it.
+  if (p.film) {
+    const watched = route === 'solo-review' || route === 'split' ? ` Because it is ${why}, have ${who} who did not make it watch the export before you call it done.` : ''
+    return {
+      note: `<way-of-working mode="auto">
+The app read this message as ${taskWords(p)}, not as software. That is a reading of its words, not something the user said: where it does not fit, go by what they wrote.
+Follow the film direction that comes with the message. Keep picture, timing and sound in one head; hand off only what is separable, such as a voice, music or images.${watched}${offlineLine(p)}
+Evidence that counts: ${evidenceFor(p, route)}.
+</way-of-working>
+
+`,
+    }
+  }
   let how: string
   if (seen && route !== 'split') {
     how = p.visual === 'fault'
@@ -665,6 +718,8 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
     how =
       route === 'split'
         ? 'These read as separate failures. Look at each once to see that they do not share a cause. Hand the independent ones out in one go, each with its failing case and the files that are its to change; keep the one that ties them together; run everything together at the end.'
+        : p.coupled
+          ? `The failures it lists look related, so keep them in one head and look for one shared cause before fixing each. Reproduce them, fix the cause rather than the symptom, then run the failing cases again and the tests around them.${route === 'solo-review' ? ` Because it is ${why}, line up one check by ${who} who did not write the fix.` : ''}`
         : route === 'solo-review'
           ? `The diagnosis is the critical path, so find and fix it yourself: reproduce the failure, fix the cause rather than the symptom, then run the failing case again and the tests around it. Because it is ${why}, line up one check by ${who} who did not write the fix: give them the failing case and the change, and ask for a case that breaks it.`
           : 'Keep it in one head. Reproduce the failure, or find the evidence that tells the likely causes apart; fix the cause rather than the symptom; then run the failing case again and the tests around it. Handing this off would cost a brief and a report for a chain of steps that depend on each other.'
@@ -672,6 +727,8 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
     how =
       route === 'split'
         ? "The request lists parts that look independent. Check that they are (shared files, shared data shapes), settle what they share on the board first, and hand the independent parts out at once with full briefs that keep the user's own words. Keep the integration yourself, and run the whole and its tests at the end. Parts that turn out to be coupled stay in one head."
+        : p.coupled
+          ? `The parts it lists depend on each other, so keep them in one head: get one path working through all of them first, then fill in the rest.${route === 'solo-review' ? ` Because it is ${why}, have ${who} who did not build it review the result before you call it done, told what to look for.` : ' Hand off only a part that is clearly separate.'}`
         : route === 'solo-review'
           ? `Do the critical path yourself. Because it is ${why}, have ${who} who did not build it review the result before you call it done, told what to look for, and run the whole yourself.`
           : 'One head is enough: trace the path it touches, make the change, then run it and the tests that could break. Hand off only if a clearly separate part turns up.'
@@ -682,8 +739,9 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
         : 'Look at strong references first, render it, and look at it at a small and a large size, in light and dark, before calling it done.'
     if (p.also === 'tests') how += ' Run the tests that cover the code you changed as well.'
   } else if (p.kind === 'research') {
-    how =
-      route === 'split'
+    how = p.offline
+      ? 'Work only from what is on this computer, cite the file each claim rests on, and say plainly what could not be checked without the web.'
+      : route === 'split'
         ? `Split the question into angles that do not overlap and give ${who} one angle each, all at once. Have the claims the answer will lean on checked at the primary source by someone who did not find them, and write the answer yourself: what is well supported, what is disputed, what nobody knows.`
         : route === 'solo-review'
           ? `Search it yourself, each angle several ways, at the primary sources. Then have ${who} who did not do the research check the claims the answer leans on, and say what is well supported, what is disputed and what could not be found.`
@@ -696,9 +754,11 @@ export function autoNote(p: TaskProfile, ctx: FitContext): { note: string; metho
         ? 'It lists parts that look independent: hand those out at once with full briefs, keep what ties them together, and check the whole yourself.'
         : `Do it yourself and, because it is ${why}, have ${who} who did not do it check the result against what was asked.`
   }
+  // Research kept offline already says so in its own method.
+  if (p.kind !== 'research') how += offlineLine(p)
   const evidence = evidenceFor(p, route)
-  // The method in full, the first time this conversation meets that kind of work.
-  const method = p.kind === 'build' && (p.size === 'large' || route === 'split') ? 'build' : p.kind === 'research' && (route === 'split' || p.size !== 'small') ? 'research' : undefined
+  // The method in full, the first time this conversation meets that kind of work. The research method is the web's: not for work kept offline.
+  const method = p.kind === 'build' && (p.size === 'large' || route === 'split') ? 'build' : p.kind === 'research' && !p.offline && (route === 'split' || p.size !== 'small') ? 'research' : undefined
   const full = method && !ctx.told?.has(method) ? `\n\n${method === 'build' ? BUILD_METHOD(ctx) : RESEARCH_METHOD(hands, ctx.spawn)}` : ''
   return {
     note: `<way-of-working mode="auto">

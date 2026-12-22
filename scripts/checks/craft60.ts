@@ -2,6 +2,7 @@ import type { Ctx } from './ctx'
 import { autoNote, modeNote } from '../../src/main/prompts'
 import { taskProfile, taskRoute, taskWords, type TaskProfile } from '../../src/shared/taskfit'
 import { givenDesign, namesCode, seenFault } from '../../src/shared/verify-fit'
+import outcome80 from './outcome80'
 
 // What proves a change to a screen or to code, for requests that need more than one main check: a
 // visual fault inside a code task is proved on the rendered screen as well as by its tests, a layout
@@ -181,4 +182,7 @@ export default async function checks(c: Ctx): Promise<void> {
   const t0 = Date.now()
   const odd = ['', '   ', 'cut off', 'misaligned', 'overflow '.repeat(30_000), 'the button is '.repeat(20_000) + 'misaligned', 'match the mockup '.repeat(10_000), undefined as unknown as string]
   check('odd input never throws and stays fast', odd.every((t) => typeof taskProfile(t).kind === 'string' && typeof autoNote(taskProfile(t), team).note === 'string' && typeof seenFault(t) !== 'undefined') && Date.now() - t0 < 2000, `${Date.now() - t0} ms`)
+
+  // What the person asked for, as the outcome to test (8.0): acceptance steps, coupled parts, limits, film or software.
+  await outcome80(c)
 }
