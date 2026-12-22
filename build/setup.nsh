@@ -1,15 +1,30 @@
 # Hook after the builder has included its normal process-check support. The
 # uninstaller and install-on-quit keep their standard behavior.
-!ifndef BUILD_UNINSTALLER
+!ifdef BUILD_UNINSTALLER
+  # What an update left beside the app goes with it. Not when an update calls the uninstaller.
+  !macro customUnInstall
+    ${ifNot} ${isUpdated}
+      RMDir /r "$INSTDIR.next"
+      RMDir /r "$INSTDIR.old"
+    ${endIf}
+  !macroend
+!else
   !ifdef ONE_CLICK
     # Free space before anything is removed, and every file in place after copying (setup-room.nsh).
     !include "${BUILD_RESOURCES_DIR}\setup-room.nsh"
+    # The new version is made ready beside the installed one, then two folders change names.
+    !include "${BUILD_RESOURCES_DIR}\setup-swap.nsh"
     !macro customHeader
       # The stock installer does not declare DPI awareness, so on a 125%+ display
       # Windows draws it small and stretches the picture: soft text and logo. Declared
       # aware, setup-window.nsh (which already scales every size by the real DPI) draws
       # crisp at 100%, 150%, 200%. Silent runs have no window and are unaffected.
       ManifestDPIAware true
+      # The app looks for this before it runs an installer with --prepare (src/main/update-ready.ts): one that does not
+      # know the word would install, and close the app that asked.
+      !ifndef ENSEMBLE_PREVIEW_SCALE
+        VIAddVersionKey /LANG=1033 "EnsemblePrepare" "1"
+      !endif
       !include "${BUILD_RESOURCES_DIR}\setup-window.nsh"
     !macroend
     # "Restart now" shows the installer's window and progress, whichever version asked for it. Started silently (as

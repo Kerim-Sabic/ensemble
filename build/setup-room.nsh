@@ -19,7 +19,7 @@
     !error "The Windows installer requires an x64 payload"
   !endif
   !tempfile ENSEMBLE_CHECKLIST
-  !system 'node "${BUILD_RESOURCES_DIR}\..\scripts\windows-payload.cjs" "${APP_64}" "${ENSEMBLE_CHECKLIST}"' = 0
+  !system 'node "${BUILD_RESOURCES_DIR}\..\scripts\windows-payload.cjs" "${APP_64}" "${ENSEMBLE_CHECKLIST}" "${APP_EXECUTABLE_FILENAME}"' = 0
   File "/oname=$PLUGINSDIR\ensemble-files.txt" "${ENSEMBLE_CHECKLIST}"
   !delfile "${ENSEMBLE_CHECKLIST}"
   !undef ENSEMBLE_CHECKLIST
@@ -211,11 +211,18 @@
   ClearErrors
 !macroend
 
-!macro customFiles_x64
+!macro ensembleFileVars
   Var /GLOBAL ensMissing
   Var /GLOBAL ensHandle
   Var /GLOBAL ensSize
-  !insertmacro ensembleEmbedChecklist
+!macroend
+
+!macro customFiles_x64
+  # In the real installer setup-swap.nsh, which comes first, has both already.
+  !ifndef ENSEMBLE_LISTED
+    !insertmacro ensembleFileVars
+    !insertmacro ensembleEmbedChecklist
+  !endif
   !insertmacro ensembleComplete
   ${if} $ensMissing != ""
     DetailPrint `After copying, $ensMissing. Unpacking again in place.`

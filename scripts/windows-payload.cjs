@@ -8,7 +8,7 @@ const { getPath7za } = require('app-builder-lib/out/toolsets/7zip')
 
 // UTF-16LE, one record per file. Fixed-width hex avoids NSIS parsing a leading zero
 // as octal. The final marker distinguishes a complete list from a short read.
-function checklist(listing) {
+function checklist(listing, app = 'Ensemble.exe') {
   const rows = []
   const names = new Set()
   for (const entry of listing.trimEnd().split(/\r?\n\r?\n/)) {
@@ -27,22 +27,22 @@ function checklist(listing) {
     names.add(key)
     rows.push('0x' + size.toString(16).padStart(8, '0') + ' ' + path)
   }
-  if (!names.has('ensemble.exe') || !names.has('resources\\app.asar')) throw new Error('No Ensemble application in Windows payload')
+  if (!names.has(app.toLowerCase()) || !names.has('resources\\app.asar')) throw new Error('No Ensemble application in Windows payload')
   return rows.join('\r\n') + '\r\nEND\r\n'
 }
 
-async function writeChecklist(archive, destination) {
+async function writeChecklist(archive, destination, app) {
   if (!archive || !destination) throw new Error('Expected the Windows payload archive and a destination')
   const list = execFileSync(await getPath7za(), ['l', '-slt', '-ba', '-sccUTF-8', '--', archive], {
     windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   })
-  const text = checklist(list)
+  const text = checklist(list, app)
   fs.writeFileSync(destination, text, 'utf16le')
   console.log('Ensemble Windows payload checked at build time, ' + (text.split('\n').length - 2) + ' files')
 }
 
 if (require.main === module) {
-  writeChecklist(process.argv[2], process.argv[3]).catch(error => {
+  writeChecklist(process.argv[2], process.argv[3], process.argv[4]).catch(error => {
     console.error(error.message)
     process.exitCode = 1
   })

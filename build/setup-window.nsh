@@ -3,13 +3,14 @@
 !macro customCheckAppRunning
   IfSilent +2
     Call EnsembleWindow
-  !insertmacro IS_POWERSHELL_AVAILABLE
-  !insertmacro _CHECK_APP_RUNNING
-  # Room for the update (setup-room.nsh): after the old app has fully exited, so that reopening it on "Restart now"
-  # never loses to an instance that is still closing, and still before anything of the installed version is touched.
-  # The window preview (scripts/visual/setup60.nsi) stands in for the process checks and has no update flags.
-  !ifndef ENSEMBLE_PREVIEW_SCALE
-    !insertmacro ensembleRoomCheck
+  # Puts the new version in place as a whole and ends there (setup-swap.nsh), with the builder's process checks and the
+  # room check (setup-room.nsh) in it. When it comes back, the builder goes on its own way.
+  # The window preview (scripts/visual/setup60.nsi) stands in for the process checks and has nothing to install.
+  !ifdef ENSEMBLE_PREVIEW_SCALE
+    !insertmacro IS_POWERSHELL_AVAILABLE
+    !insertmacro _CHECK_APP_RUNNING
+  !else
+    !insertmacro ensembleSwapInstall
   !endif
 !macroend
 
@@ -18,6 +19,8 @@ Var ensPanel
 Var ensLogo
 Var ensTrack
 Var ensLight
+# The line that says what is happening.
+Var ensStatus
 
 !macro place control left top width height
   System::Call 'kernel32::MulDiv(i ${left}, i $ensDpi, i 96)i.r0'
@@ -118,6 +121,7 @@ Function EnsembleWindow
   !insertmacro label "Ensemble" 119 41 21 600 1E2027 F2F3F5
   # Leave room for two lines in longer translations.
   !insertmacro label "$(installing)" 160 46 11 400 4A4C57 C9CDD8
+  StrCpy $ensStatus $5
   !insertmacro label "Version ${VERSION}" 231 28 10 400 5A5C67 A9AFBC
   # The labels above belong to the installer's working thread, which cannot answer a screen reader while it extracts.
   # The stock status label (behind them, on the window's own thread) can: it names the product, version and status.
