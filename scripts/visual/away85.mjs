@@ -304,6 +304,10 @@ const scenes = {
         await until(() => find('[data-move-dialog]'), 'the dialog'); await sl(300); [...document.querySelectorAll('[data-place]')].find(e => /Pricing page/.test(e.textContent)).click(); await sl(150); button(/^Stop here and move|^Move to /, find('[data-move-dialog]')).click(); await until(() => st().chatId === 'pricing', 'the other chat'); await sl(1200)
         return 'box kept: ' + (find('textarea').value === say)`, shot: 'move-beside-dark-1440.png' },
       { theme: 'light', size: sizes.small, wait: 600, shot: 'move-beside-light-small.png' },
+      // The chat that was picked is deleted with the picker open: no other one may take its place under the button.
+      { size: sizes.wide, js: `await st().openChat('cover'); await ensemble.send({ chatId: 'cover', to: st().settings.leadId, text: 'Where do the refunds stand?' }); await until(() => find('[data-move-hint]'), 'the hint'); await sl(500); find('[data-move-hint]').click()
+        await until(() => find('[data-move-dialog]'), 'the dialog'); find('#move-refunds').click(); await sl(150); await ensemble.deleteChat('refunds'); await until(() => !find('#move-refunds'), 'it to go'); await sl(400)
+        const b = [...find('[data-move-dialog]').querySelectorAll('button')].at(-1); return 'picked one deleted: button ' + (b.disabled ? 'off' : 'ON') + ', says ' + find('[data-move-will]').textContent`, shot: 'move-deleted-light-1440.png' },
     ],
   },
   // (A hidden window has no system focus, so the ring itself is checked by its style and not seen in these pictures.)
