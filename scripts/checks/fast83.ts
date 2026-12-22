@@ -98,6 +98,7 @@ const checkFast: Checks = async (c) => {
   await checkPrepared(c)
   await checkNewChat(c)
   await checkStartup(c)
+  await checkSignOut(c)
   await checkRuntime(c)
 }
 
@@ -485,6 +486,51 @@ async function checkStartup(c: Ctx): Promise<void> {
     fs.rmSync(path.join(mine, '.claude'), { recursive: true })
     c.check('With the files gone the folder is plain', starts(mine))
   } finally {
+    await h.dispose()
+  }
+}
+
+/**
+ * The demo must not touch this computer's real sign-in. A stand-in takes Claude's place for this check:
+ * Node itself, run in a folder where `auth` is a script that only notes it was started.
+ */
+async function checkSignOut(c: Ctx): Promise<void> {
+  const t = await team(c, 'fast83-signout')
+  const { h } = t
+  const here = process.cwd()
+  const asNode = process.env.ELECTRON_RUN_AS_NODE
+  try {
+    const dir = path.join(c.work, 'fast83-standin')
+    fs.mkdirSync(dir, { recursive: true })
+    const marker = path.join(dir, 'started.txt')
+    fs.rmSync(marker, { force: true })
+    fs.writeFileSync(path.join(dir, 'auth.js'), `require('fs').appendFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(' ') + '\\n')\n`)
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"commonjs"}')
+    process.env.ELECTRON_RUN_AS_NODE = '1'
+    process.chdir(dir)
+    h.updateSettings({ claudePath: process.execPath })
+    const started = (): string => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').trim() : '')
+    const main = h.accounts.accounts.find((a) => a.provider === 'claude' && !a.configDir && !a.spawned)!
+    const state = (id: string) => h.accounts.statuses.get(id)?.state
+    h.accounts.login(main.id)
+    c.same('Demo sign in starts no program', started(), '')
+    h.accounts.cancelLogin(main.id)
+    await h.accounts.logout(main.id)
+    const quiet = started() === ''
+    c.check('Demo sign out starts no program', quiet, started())
+    c.same('Demo sign out only marks the account signed out', state(main.id), 'signed-out')
+    // ChatGPT's program cannot be stood in for, so it is only asked once the demo is known to run nothing.
+    const gpt = h.accounts.accounts.find((a) => a.provider === 'chatgpt' && !a.spawned)
+    if (quiet && gpt) {
+      await h.accounts.logout(gpt.id)
+      c.same('The same for a ChatGPT account', state(gpt.id), 'signed-out')
+    }
+    await h.removeAccount(main.id)
+    c.check('Demo removal starts no program', started() === '' && !h.accounts.accounts.some((a) => a.id === main.id), started())
+  } finally {
+    process.chdir(here)
+    if (asNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE
+    else process.env.ELECTRON_RUN_AS_NODE = asNode
     await h.dispose()
   }
 }

@@ -914,6 +914,14 @@ export class AccountManager {
       this.cancelLogin(id)
       return this.googleAction(a, 'logout')
     }
+    // The demo never runs a sign-out command. Its "Main" has no folder of its own, so the command
+    // would sign out this computer's real Claude.
+    if (this.host.demo) {
+      this.cancelLogin(id)
+      this.usage.delete(id)
+      this.setStatus({ accountId: id, state: 'signed-out', checkedAt: Date.now() })
+      return
+    }
     const isClaude = a.provider === 'claude'
     const exe = isClaude ? findClaude(this.host.claudePath()) : findCodex()
     if (!exe) return
