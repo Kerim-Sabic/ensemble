@@ -94,7 +94,7 @@ Use **Direct** in the message menu or type `/direct` before a request for full-d
 
 ### Ask for a short answer
 
-Choose **Quick** for a single message. Simple questions in Auto get a quick reply by themselves. The reply says so, and **Think longer** asks the same again the full way. Work, and questions about health, law, money or safety, keep full effort. You can turn this off in **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
+Choose **Quick** for a single message. In Auto, greetings, small questions about code and well-known technical terms get a quick reply by themselves. The reply says so, and **Think longer** asks the same again the full way. Work, and questions about health, law, money or safety, keep full effort. You can turn this off in **Settings → Team → Quick replies**. Type `/progress` to check local activity without interrupting the current reply.
 
 ### Ask for one specific result
 
@@ -113,6 +113,21 @@ Under **Settings → Team**, **Protect handoffs** saves each new assignment befo
 Open a finished task's review to read the exact changes and the evidence for the check you asked for. Git verifies the proposed file changes. Run the project tests to check behavior. **Ask for changes** keeps the same owner and folder. **Set aside** keeps the branch and files on disk. Merge only when you're satisfied with the result.
 
 If the app closed during a merge, reopen its review. **Record existing merge** closes the record when Git confirms both original commits and the resulting file tree. This leaves your project untouched. If Git cannot confirm the result, compare the listed commits with the project's history, then choose **Check Git again**. Ensemble leaves the branch available and never repeats an uncertain merge.
+
+### Clean up old work copies
+
+Coding tasks work in their own copies of your project. Finished ones stay on disk until you remove them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/set-aside-dark.png" />
+  <img src="screenshots/set-aside.png" alt="Settings, On this computer, in the demo: removed work copies, what was set aside from each, until when it is kept, and the Delete now and Bring back buttons" width="100%" />
+</picture>
+
+Open **Settings → On this computer**. Ensemble lists the copies it can remove and says why it keeps the others. A copy with uncommitted changes stays. The branch always stays.
+
+What your project's history doesn't have, such as an `.env` file or a video, is set aside on the same drive for 30 days. **Bring back** makes the copy again with those files. After 30 days they are deleted. **Discard** and **Merge** in a task's review set files aside in the same way.
+
+You can also let old copies go by themselves after 7, 14 or 30 days without use. This is off until you choose it. Bringing back a large copy can take a while: about 15 seconds for 3,000 files in our test on a busy computer. We have not tested a power cut, a network drive or an unplugged USB drive.
 
 ### Max, Go crazy and deep teams
 

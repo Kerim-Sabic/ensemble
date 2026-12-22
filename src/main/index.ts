@@ -21,7 +21,7 @@ import { cortexApi } from './cortex/ipc'
 import { connectApi } from './cortex/connect'
 import { cortexImportApi } from './cortex-import'
 import { Vault } from './vault'
-import { debounce, exists, readJson, writeJson } from './util'
+import { debounce, exists, programsFromPathOnly, readJson, writeJson } from './util'
 import { openLocal } from './links'
 import { electronBrowsers } from './hands/browser'
 import { electronVideo } from './hands/video'
@@ -68,6 +68,7 @@ if (process.platform === 'win32') app.setAppUserModelId(TESTING ? 'app.ensemble.
 // A Mac app opened from Finder or the Dock starts with a bare PATH: give it (and every agent it
 // starts) the login shell's PATH plus the usual tool folders. Windows is left as it is.
 if (process.platform === 'darwin') process.env.PATH = guiPath(here(), loginShellPath())
+programsFromPathOnly()
 
 const dataDir =
   process.env.ENSEMBLE_DATA || (process.argv.includes('--demo') ? path.join(os.tmpdir(), 'ensemble-try-demo') : DEMO ? path.join(os.tmpdir(), 'ensemble-demo') : path.join(app.getPath('userData'), 'data'))
@@ -807,8 +808,15 @@ function registerIpc(): void {
     worktreeDiff: (chatId: string, taskId: string, rel: string, stamp?: string) => hub.worktreeDiff(String(chatId), String(taskId), String(rel || ''), stamp),
     worktreeMerge: (chatId: string, taskId: string, stamp?: string) => hub.worktreeMerge(String(chatId), String(taskId), stamp),
     worktreeChanges: (chatId: string, taskId: string, feedback: string) => hub.worktreeChanges(String(chatId), String(taskId), String(feedback || '')),
-    worktreeDiscard: (chatId: string, taskId: string) => hub.worktreeDiscard(String(chatId), String(taskId)),
+    worktreeLoss: (chatId: string, taskId: string) => hub.worktreeLoss(String(chatId), String(taskId)),
+    worktreeDiscard: (chatId: string, taskId: string, stamp?: string) => hub.worktreeDiscard(String(chatId), String(taskId), typeof stamp === 'string' ? stamp : undefined),
     worktreeSummary: () => hub.worktreeSummary(),
+    workCopies: async (refresh?: boolean) => hub.copies.show(refresh === true),
+    cleanWorkCopies: (only?: string[]) => hub.copies.clean('button', Array.isArray(only) ? only.map(String) : undefined),
+    bringBackCopy: (id: string, anew?: boolean) => hub.copies.back(String(id), anew === true),
+    deleteSetAside: (ids: string[]) => hub.copies.drop(Array.isArray(ids) ? ids.map(String) : []),
+    workCopiesOffer: async () => hub.copies.offer(),
+    workCopiesAnswered: async () => hub.copies.answered(),
     githubList: (q: { cwd?: string | null; address?: string | null }) => github.list({ cwd: q?.cwd ? String(q.cwd) : null, address: q?.address ? String(q.address) : null }),
     // Watches and the inbox. The window speaks for the user: a watch saved here is the user's own.
     watches: () => hub.watches.list(),

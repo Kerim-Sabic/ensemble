@@ -9,23 +9,35 @@ import { readJson, writeJson } from './util'
 
 /** Files that can run something as the program starts. */
 const RUNS = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json']
-/** Files it reads once, as it starts. */
-const READS = ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md', ...RUNS]
 const UNREADABLE = 'unreadable'
 
 const same = (a: string, b: string): boolean => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b)
 
-/** The folder and those above it; a git worktree's main checkout too, whose settings it may share. */
-function folders(cwd: string, stop?: string): string[] {
+/** Where a folder really is, when a link or junction leads to it: Claude Code walks up from there. */
+function real(dir: string): string {
+  try {
+    return fs.realpathSync.native(dir)
+  } catch {
+    return path.resolve(dir)
+  }
+}
+
+/**
+ * The folder and those above it, by the path given and by where it really is; a git worktree's main
+ * checkout too, whose settings it may share. The walk up ends at `stops`; where it starts always counts.
+ */
+function folders(cwd: string, stops: string[] = []): string[] {
   const out: string[] = []
   const add = (from: string): void => {
-    for (let at = path.resolve(from); ; at = path.dirname(at)) {
-      if (stop && out.length && same(at, stop)) break
+    const start = path.resolve(from)
+    for (let at = start; ; at = path.dirname(at)) {
+      if (at !== start && stops.some((s) => same(at, s))) break
       if (!out.some((x) => same(x, at))) out.push(at)
       if (path.dirname(at) === at) break
     }
   }
   add(cwd)
+  add(real(cwd))
   for (const dir of [...out]) {
     let link = ''
     try { link = fs.readFileSync(path.join(dir, '.git'), 'utf8') } catch { continue } // a folder, or none
@@ -83,20 +95,71 @@ const mark = (entries: (string | null)[]): string => {
 
 /** '' for a plain folder; otherwise a mark of each file there, or above it below the home folder, that can run something at start. */
 export function startupMark(cwd: string, home = os.homedir()): string {
-  const stop = path.resolve(home)
-  return mark(folders(cwd, stop).flatMap((dir) => {
+  // The home folder by both its names, or a home reached through a link would count the person's own settings.
+  const homes = [path.resolve(home), real(home)]
+  return mark(folders(cwd, homes).flatMap((dir) => {
     // In the home folder itself, .claude/ is the person's own, not a folder's.
-    if (same(dir, stop)) return [entry(path.join(dir, '.mcp.json'))]
+    if (homes.some((h) => same(dir, h))) return [entry(path.join(dir, '.mcp.json'))]
     return [...RUNS.map((name) => entry(path.join(dir, name), name !== '.mcp.json')), ...plugins(dir)]
   }))
+}
+
+/** The instruction files in a rules folder and the folders in it. */
+function rules(dir: string, depth = 0): string[] {
+  let found: fs.Dirent[]
+  try {
+    found = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  return found.sort((a, b) => a.name.localeCompare(b.name)).flatMap((x) => {
+    const at = path.join(dir, x.name)
+    if (x.name.endsWith('.md') && !x.isDirectory()) return [at]
+    return depth < 4 && (x.isDirectory() || x.isSymbolicLink()) ? rules(at, depth + 1) : []
+  })
+}
+
+/**
+ * These instruction files and what they pull in with @path, and so on, as Claude Code reads them at start.
+ * A path that is not there is left out until it is; one inside quoted code is counted too, which only
+ * means a program is thrown away more often than it has to be.
+ */
+function withImports(files: string[], home: string): string[] {
+  const seen = new Set<string>()
+  const add = (file: string, depth: number): void => {
+    if (seen.has(file) || seen.size >= 200) return
+    let text: string
+    try {
+      if (!fs.statSync(file).isFile()) return
+      seen.add(file)
+      text = fs.readFileSync(file, 'utf8')
+    } catch {
+      return
+    }
+    if (depth >= 5) return
+    for (const m of text.matchAll(/(?<![\p{L}\p{N}.])@([^\s`'"<>()[\]]+)/gu)) {
+      const name = m[1].replace(/[.,;:!?]+$/, '')
+      add(path.resolve(/^~[\\/]/.test(name) ? path.join(home, name.slice(2)) : path.resolve(path.dirname(file), name)), depth + 1)
+    }
+  }
+  for (const file of files) add(file, 0)
+  return [...seen]
 }
 
 /** Changes whenever anything a program read as it started does: the folders' files, and the sign-in folder's own. */
 export function readMark(cwd: string, configDir: string | null | undefined, home = os.homedir()): string {
   const own = configDir || path.join(home, '.claude')
+  const around = folders(cwd)
+  const told = withImports([
+    ...around.flatMap((dir) => ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md'].map((name) => path.join(dir, name))),
+    ...around.flatMap((dir) => rules(path.join(dir, '.claude', 'rules'))),
+    path.join(own, 'CLAUDE.md'),
+    ...rules(path.join(own, 'rules')),
+  ], home)
   return mark([
-    ...folders(cwd).flatMap((dir) => READS.map((name) => entry(path.join(dir, name)))),
-    ...['CLAUDE.md', 'settings.json', 'settings.local.json'].map((name) => entry(path.join(own, name))),
+    ...told.map((file) => entry(file)),
+    ...around.flatMap((dir) => RUNS.map((name) => entry(path.join(dir, name)))),
+    ...['settings.json', 'settings.local.json'].map((name) => entry(path.join(own, name))),
   ])
 }
 
