@@ -574,7 +574,7 @@ function registerIpc(): void {
       time: {
         chat: (id) => {
           const c = hub.chats.get(id)
-          return c ? { title: c.title, shared: !!c.shared || hub.rooms.list().some((r) => r.chatId === id) } : null
+          return c ? { title: c.title, shared: !!c.shared || !!c.everShared || hub.rooms.list().some((r) => r.chatId === id), unsure: c.everShared === undefined } : null
         },
         who: (id) => hub.accounts.get(id)?.name,
         studies: () => hub.studies.list().flatMap((s) => hub.studies.get(s.id) ?? []),

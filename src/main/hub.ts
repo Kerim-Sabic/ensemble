@@ -478,6 +478,7 @@ export class Hub implements SessionHost {
     },
     markShared: (id, shared) => {
       const chat = this.chats.get(id)
+      if (chat && shared) chat.everShared = true
       if (!chat || JSON.stringify(chat.shared || null) === JSON.stringify(shared)) return
       chat.shared = shared || undefined
       this.saveChats()
@@ -1394,6 +1395,7 @@ export class Hub implements SessionHost {
       title: input.title?.trim() || NEW_TITLE,
       titleLocked: !!input.title?.trim(),
       cwd,
+      everShared: false,
       createdAt: now,
       updatedAt: now,
       permission: this.settings.defaultPermission,

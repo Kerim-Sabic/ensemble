@@ -73,7 +73,8 @@ export default async function checks(c: Ctx): Promise<void> {
   }
   trace('mine', [
     line(at(10, 5, 14, 0) + 500, 'mcp__team__vault_save', 'Knowledge/Chat note.md'),
-    line(at(10, 8), 'mcp__team__vault_save', 'Knowledge/Pricing'),
+    line(at(10, 8), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Pricing.md')] }),
+    line(at(9, 1), 'mcp__team__vault_save', 'Knowledge/Interviews.md'),
     line(at(10, 7, 14, 0), 'Write', '', { paths: [path.join(root, 'Knowledge', 'Loose note.md')] }),
     line(at(10, 8), 'mcp__team__vault_save', 'Knowledge/Refused.md', { ok: false }),
     line(at(10, 8), 'Write', '', { paths: [path.join(base, 'elsewhere', 'Secret plan.md')] }),
@@ -112,6 +113,9 @@ export default async function checks(c: Ctx): Promise<void> {
   check('time: a shared chat’s title, people and id stay out', note('Knowledge/Team note.md').origin?.shared === true && originWords(note('Knowledge/Team note.md').origin) === 'From a shared chat' && !/Kestrel|Osprey|"shared"[^:]|"chatId":"shared"/.test(all), all.match(/.{60}(Kestrel|Osprey|"chatId":"shared").{20}/)?.[0])
   same('time: a study from a shared chat too', originWords(note('Studies/Study - Mixing.md').origin), 'Learned in a shared chat')
   check('time: a deleted chat has no say, and files outside the library are not named', !all.includes('"chatId":"deleted"') && !all.includes('Secret plan') && !all.includes('Refused'))
+  check('time: a note of the same name saved in another library is not this one', !t.events.concat().some((e) => e.path === 'Knowledge/Interviews.md' && e.origin?.kind === 'chat') && originWords(note('Knowledge/Interviews.md').origin) === 'By Ada')
+  const old = timeOf(lib, { book: null, saves, host: { ...host, chat: (id) => (id === 'mine' ? { title: 'Pricing for shops', shared: false, unsure: true } : null), studies: () => [study('s1', 'mine', 'how to test speakers', 'Studies/Study - Test speakers.md')] }, now, chats: 'read' })
+  check('time: a chat nobody can say was never shared is only called a chat', originWords(note('Knowledge/Chat note.md', old).origin) === 'From a chat' && originWords(note('Studies/Study - Test speakers.md', old).origin) === 'Learned in a chat' && !/Pricing for shops|"mine"|"s1"|how to test speakers|"who":"Hello"/.test(JSON.stringify(old)), JSON.stringify(old).match(/.{40}(Pricing for shops|"mine"|"s1"|"Hello").{20}/)?.[0])
   const cache = fs.readFileSync(path.join(state, 'time-chats.json'), 'utf8')
   check('time: what is kept about chats is paths and moments only', !cache.includes('Secret plan') && !cache.includes('Pricing for shops') && !cache.includes(base.replace(/\\/g, '\\\\')), cache.slice(0, 300))
   fs.rmSync(path.join(chatsDir, 'mine'), { recursive: true })
@@ -192,6 +196,52 @@ export default async function checks(c: Ctx): Promise<void> {
   check('time: asked about one note, it answers about that one', !!small && small.notes.length === 1 && small.events.every((x) => x.path === 'Knowledge/Pricing.md'))
   const before = JSON.stringify(fs.readdirSync(root, { recursive: true }).map(String).sort())
   check('time: looking changes nothing in the library', before === JSON.stringify(fs.readdirSync(root, { recursive: true }).map(String).sort()) && !fs.existsSync(path.join(root, '.cortex')))
+  {
+    // ───────────── what the record must not lose ─────────────
+    const kept = path.join(base, 'Kept')
+    let day = at(12, 9, 10)
+    put('Plain.md', 'No date in it.', day, kept)
+    put('To.md', 'Two', day, kept)
+    const kl = new Library(kept, { stateDir: path.join(base, 'state4'), now: () => day })
+    const kb = new TimeBook(kl, path.join(base, 'state4'), () => day)
+    const see = (): CortexTime => {
+      kl.refresh(true)
+      return timeOf(kl, { book: kb.look(), saves: null, now: day, chats: 'read' })
+    }
+    const birth = kl.dated
+    // The file system keeps a real birth time, which is today's: here it is as old as the file.
+    kl.dated = function* () { for (const n of birth.call(kl)) yield { ...n, birth: n.mtime } } as typeof kl.dated
+    see()
+    const write = (text: string): CortexTime => (put('Plain.md', text, day, kept), see())
+    day = at(12, 12, 10)
+    write('No date in it. [[To]]')
+    day = at(12, 13, 10)
+    write('No date in it.')
+    day = at(12, 14, 10)
+    const again = write('No date in it. [[To]]')
+    const plain = again.events.filter((e) => e.path === 'Plain.md').map((e) => `${e.day.slice(8)} ${e.kind}`)
+    same('time: saving a note without a date does not make it younger', [note('Plain.md', again).day, note('Plain.md', again).from], ['2026-12-09', 'by'])
+    check('time: and the changes are told', ['12 changed', '13 changed', '14 changed'].every((x) => plain.includes(x)), plain.join())
+    same('time: a link made, taken out and made again is told three times', plain.filter((x) => /link/.test(x)), ['12 linked', '13 unlinked', '14 linked'])
+    let late = at(12, 9, 10)
+    const drive = path.join(base, 'Many')
+    for (let i = 0; i < 24; i++) put(`M${i}.md`, `Many ${i}`, late, drive)
+    const ml = new Library(drive, { now: () => late })
+    const mb = new TimeBook(ml, path.join(base, 'state5'), () => late)
+    ml.refresh(true)
+    mb.look()
+    for (let i = 0; i < 20; i++) fs.rmSync(path.join(drive, `M${i}.md`))
+    ml.refresh(true)
+    const soon = mb.look()!.events.length
+    late += 11 * 60_000
+    same('time: notes that stay gone are told, also when nothing else changes', [soon, mb.look()!.events.filter((e) => e[1] === 'g').length], [0, 20])
+    const room = c.hub.createChat({ title: 'Kept apart', cwd: null })
+    const before = room.everShared
+    const mark = (c.hub.rooms as unknown as { host: { markShared(id: string, s: unknown): void } }).host
+    mark.markShared(room.id, { projectId: 'p', role: 'host', name: 'n', people: [], connected: true })
+    mark.markShared(room.id, null)
+    same('time: a chat stays marked as shared after sharing stops', [before, room.shared, room.everShared], [false, undefined, true])
+  }
   void keepTime
   await c.pause(1400) // the record's own timer
   fs.rmSync(base, { recursive: true, force: true })

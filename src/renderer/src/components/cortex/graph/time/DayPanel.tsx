@@ -135,7 +135,7 @@ function Sure({ m }: { m: TimeModel }) {
       <ul>{rows.map((r) => <li key={r.text}><b className="tabular">{r.notes.toLocaleString('en-US')}</b> {r.text}</li>)}</ul>
       <p>
         {m.time.since ? `Ensemble notices renames, deletions and new links itself since ${midDate(m.time.since)}. ` : ''}
-        A link without a known day appears once both of its notes are there. A part of the brain gains its colour as its notes arrive.
+        Counts are of the notes and links that are still here; a deleted note is told on the day it went. A link without a known day appears once both of its notes are there. A part of the brain gains its colour as its notes arrive.
         {m.time.chats === 'not yet' ? ' Your chats are still being looked through for where notes came from.' : ''}
       </p>
     </details>

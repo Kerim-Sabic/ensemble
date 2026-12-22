@@ -14,8 +14,8 @@ import type { Library } from './library'
 
 /** What the app knows about chats, people and studies. Everything is asked for when it is shown, so a deleted chat is gone here too. */
 export interface TimeHost {
-  /** A chat of this person's list, and whether other people are in it (or were). Null: there is none. */
-  chat(id: string): { title: string; shared: boolean } | null
+  /** A chat of this person's list, and whether other people are in it or ever were (`unsure`: nobody kept that). Null: there is none. */
+  chat(id: string): { title: string; shared: boolean; unsure?: boolean } | null
   who(id: string): string | undefined
   studies(): LiveStudy[]
 }
@@ -30,8 +30,8 @@ interface Book {
   since: number
   /** The last look. */
   at: number
-  /** path → [mtime, hash, link targets as indices into `names`]. */
-  notes: Record<string, [number, string, number[]]>
+  /** path → [mtime, hash, link targets as indices into `names`, the earliest time its file ever had]. */
+  notes: Record<string, [number, string, number[], number?]>
   names: string[]
   events: Entry[]
   /** Since when most of the library has been missing. It may be a drive that is not there. */
@@ -82,7 +82,8 @@ export class TimeBook {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     const had = (this.kept ??= readBook(this.file))
-    if (!this.dirty && had) return had
+    // Most of it missing is looked at again once the wait is over, also when nothing else changes.
+    if (!this.dirty && had && !(had.missing && this.now() - had.missing >= GONE_AFTER)) return had
     try {
       if (!fs.existsSync(this.lib.root)) return had
       const next = this.compare(had)
@@ -106,7 +107,8 @@ export class TimeBook {
       return i
     }
     const notes: Book['notes'] = {}
-    for (const n of live) notes[n.rel] = [n.mtime, n.hash.slice(0, 16), [...n.resolved].map(of)]
+    const earliest = (...times: number[]): number => Math.min(...times.filter((t) => t > 0))
+    for (const n of live) notes[n.rel] = [n.mtime, n.hash.slice(0, 16), [...n.resolved].map(of), earliest(n.mtime, n.birth, now)]
     if (!had) return { v: 1, since: now, at: now, notes, names, events: [] }
 
     const gone = Object.keys(had.notes).filter((p) => !notes[p])
@@ -140,6 +142,8 @@ export class TimeBook {
     const wasNamed = new Map([...movedTo].map(([was, to]) => [to, was]))
     for (const n of live) {
       const old = had.notes[n.rel] ?? had.notes[wasNamed.get(n.rel) ?? '']
+      // Saving writes the file anew, and with it its times: the earliest one it had is kept here.
+      if (old) notes[n.rel][3] = earliest(old[3] ?? old[0], old[0], n.mtime, n.birth)
       if (!old || old[1] === n.hash.slice(0, 16)) continue
       const at = when(n.mtime)
       add(at, 'e', n.rel)
@@ -160,7 +164,8 @@ export class TimeBook {
 
 // ───────────── which chat saved which note ─────────────
 
-type Save = [ref: string, at: number, agent: string]
+/** `here`: the trace gives the whole path, so it was this library. A path alone could be a note of the same name in another. */
+type Save = [ref: string, at: number, agent: string, here?: 1]
 interface Saves {
   v: 1
   chats: Record<string, { stamp: string; saves: Save[] }>
@@ -247,7 +252,7 @@ export class ChatSaves {
       }
       return (r.paths || []).flatMap((p): Save[] => {
         const rel = path.relative(this.root, path.resolve(this.root, p))
-        return /\.md$/i.test(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) ? [[asRel(rel), r.ts, agent]] : []
+        return /\.md$/i.test(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) ? [[asRel(rel), r.ts, agent, 1]] : []
       })
     } catch {
       return [] // a line cut short
@@ -317,16 +322,20 @@ export function timeOf(lib: Library, k: Known): CortexTime {
   const fromChat = (id: string, agent?: string): TimeOrigin | undefined => {
     const c = chatOf(id)
     if (!c) return undefined
-    return c.shared ? { kind: 'chat', label: '', shared: true } : { kind: 'chat', label: c.title, who: agent ? host?.who(agent) : undefined, chatId: id }
+    return c.shared ? { kind: 'chat', label: '', shared: true } : c.unsure ? { kind: 'chat', label: '', unsure: true } : { kind: 'chat', label: c.title, who: agent ? host?.who(agent) : undefined, chatId: id }
   }
 
   // What agents saved, by note. A deleted chat has no say any more.
   const saved = new Map<string, { at: number; origin: TimeOrigin }[]>()
+  // A path alone counts only when this library's file, or the record, shows a write at that very moment.
+  const writes = new Map(notes.map((n) => [n.rel, [n.birth, n.mtime]]))
+  for (const [at, mark, p] of marks) if (mark === 'a' || mark === 'e') writes.get(nameNow(p, at) ?? '')?.push(at)
+  const wrote = (p: string, at: number): boolean => !!writes.get(p)?.some((t) => Math.abs(t - at) <= 10_000)
   for (const [id, c] of Object.entries(k.saves?.chats || {})) {
     if (!c.saves.length || !chatOf(id)) continue
-    for (const [ref, at, agent] of c.saves) {
+    for (const [ref, at, agent, here] of c.saves) {
       const p = nameNow(ref, at) ?? (lower.has(ref.toLowerCase()) && !ends.some((e) => e[2] === ref || e[3] === ref) ? lower.get(ref.toLowerCase())! : null)
-      if (p) saved.set(p, [...(saved.get(p) || []), { at, origin: fromChat(id, agent)! }])
+      if (p && (here || wrote(p, at))) saved.set(p, [...(saved.get(p) || []), { at, origin: fromChat(id, agent)! }])
     }
   }
   for (const list of saved.values()) list.sort((a, b) => a.at - b.at)
@@ -340,7 +349,7 @@ export function timeOf(lib: Library, k: Known): CortexTime {
       const at = s.events.find((e) => e.kind === 'saved' && e.ref === link?.id)?.at
       const p = nameNow(n.path, at ?? 0)
       const c = chatOf(s.chatId)
-      if (p) studied.set(p, { at, origin: c && !c.shared ? { kind: 'study', label: s.topic, studyId: s.id, chatId: s.chatId } : { kind: 'study', label: '', shared: true } })
+      if (p) studied.set(p, { at, origin: !c || c.shared ? { kind: 'study', label: '', shared: true } : c.unsure ? { kind: 'study', label: '', unsure: true } : { kind: 'study', label: s.topic, studyId: s.id, chatId: s.chatId } })
     }
   }
 
@@ -380,7 +389,7 @@ export function timeOf(lib: Library, k: Known): CortexTime {
     const skill = n.props.type === 'study' && n.props.ensemble_skill ? n.props.ensemble_skill : ''
     // A study's note says its day in its text.
     const told = skill ? /^Saved on (\d{4}-\d{2}-\d{2}) · /m.exec(n.text)?.[1] : undefined
-    const w = writtenOn({ title: n.title, props: told && !readDate(n.props.created) ? { ...n.props, created: told } : n.props, mtime: n.mtime, birth: n.birth, seen: appeared, there: sv[0]?.at }, now)
+    const w = writtenOn({ title: n.title, props: told && !readDate(n.props.created) ? { ...n.props, created: told } : n.props, mtime: n.mtime, birth: n.birth, seen: appeared, there: Math.min(sv[0]?.at ?? Infinity, book?.notes[n.rel]?.[3] ?? Infinity) }, now)
     const origin: TimeOrigin | undefined =
       st?.origin ?? (skill ? { kind: 'study', label: skillTitle(skill) } : undefined) ?? start?.origin ?? (sn?.you ? { kind: 'you', label: '' } : n.props.author ? { kind: 'outside', label: '', who: n.props.author.replace(/^\[\[|\]\]$/g, '').slice(0, 60) } : undefined)
     out.push({ path: n.rel, title: n.title, ...w, ...(origin ? { origin } : {}) })
@@ -404,13 +413,16 @@ export function timeOf(lib: Library, k: Known): CortexTime {
   const linked = new Map(notes.map((n) => [n.rel, n.resolved]))
   const pairs = new Set<string>()
   const link = (at: number, a: string | null, b: string | null, origin?: TimeOrigin): void => {
-    if (!a || !b || !linked.get(a)?.has(b) || pairs.has(`${a}\n${b}`)) return
+    if (!a || !b) return
     pairs.add(`${a}\n${b}`)
     events.push({ day: dayOf(at), at, kind: 'linked', path: a, title: title.get(a)!, to: b, from: 'seen', origin })
   }
-  // The last time a link was added is the day it is there from: one taken out and put back began again.
-  for (const [at, mark, p, x, by] of [...marks].reverse()) if (mark === 'l' && x) link(at, nameNow(p, at), nameNow(x, at), by === 'you' ? { kind: 'you', label: '' } : undefined)
-  for (const b of batches(lib.root)) if (b.at <= now) link(b.at, nameNow(b.source, b.at), nameNow(b.target, b.at), { kind: 'you', label: '' })
+  // Everything that was seen is told: a link taken out and put back is there from the last time on (time/model.ts).
+  for (const [at, mark, p, x, by] of marks) if (mark === 'l' && x) link(at, nameNow(p, at), nameNow(x, at), by === 'you' ? { kind: 'you', label: '' } : undefined)
+  for (const b of batches(lib.root)) {
+    const [from, to] = [nameNow(b.source, b.at), nameNow(b.target, b.at)]
+    if (b.at <= now && from && to && linked.get(from)?.has(to) && !pairs.has(`${from}\n${to}`)) link(b.at, from, to, { kind: 'you', label: '' })
+  }
   const plain = (p: string): string => path.posix.basename(p).replace(/\.md$/i, '')
   for (const [at, mark, p, x] of marks) {
     if (mark === 'g') events.push({ day: dayOf(at), at, kind: 'gone', path: p, title: plain(p), from: 'seen' })
@@ -420,7 +432,7 @@ export function timeOf(lib: Library, k: Known): CortexTime {
     } else if (mark === 'u' && x) {
       const a = nameNow(p, at)
       const b = nameNow(x, at)
-      if (a && b && !linked.get(a)?.has(b)) events.push({ day: dayOf(at), at, kind: 'unlinked', path: a, title: title.get(a)!, to: b, from: 'seen' })
+      if (a && b) events.push({ day: dayOf(at), at, kind: 'unlinked', path: a, title: title.get(a)!, to: b, from: 'seen' })
     }
   }
   events.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : (a.at || 0) - (b.at || 0)))

@@ -19,6 +19,8 @@ export type TimeFrom =
   | 'none'
 
 export interface TimeOrigin {
+  /** The chat is from before it was kept whether others were ever in it: neither its name nor which one it was is told. */
+  unsure?: true
   kind: 'study' | 'chat' | 'you' | 'outside'
   /** The study's topic or the chat's title. Empty when it may not be told. */
   label: string
@@ -293,6 +295,7 @@ export function originWords(o: TimeOrigin | undefined): string {
   if (!o) return ''
   const by = o.who ? ` · ${o.who}` : ''
   if (o.shared) return o.kind === 'study' ? 'Learned in a shared chat' : 'From a shared chat'
+  if (o.unsure) return o.kind === 'study' ? 'Learned in a chat' : 'From a chat'
   if (o.kind === 'study') return `Learned: ${o.label}`
   if (o.kind === 'chat') return `Chat: ${o.label || 'Untitled'}${by}`
   if (o.kind === 'you') return 'You, in Cortex'

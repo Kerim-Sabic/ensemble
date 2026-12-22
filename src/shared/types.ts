@@ -327,6 +327,8 @@ export interface Chat {
   pinned?: boolean
   /** In a shared project (joined by a code): its name, who else is in it, and whether it is connected. */
   shared?: import('./rooms').ChatShared
+  /** Whether other people were ever in it; it stays true after sharing stops. Absent: a chat from before this was kept, so nobody knows. */
+  everShared?: boolean
   snippet?: string
   /** Who leads this chat, when it is not the team's usual lead. */
   leadId?: string | null
