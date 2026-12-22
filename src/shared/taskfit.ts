@@ -7,6 +7,8 @@
 // suggestion the lead may overrule; when the words say too little, there is no reading at all.
 
 import { isSmallTalk } from './auto'
+import { filmTask, type FilmTask } from './film-direction'
+import { acceptSteps, coupling, listedParts, requirements, surfaceOf, REQUESTED_STATE, type AcceptStep, type Surface } from './outcome-fit'
 import { givenDesign, namesCode, seenFault, type VisualWork } from './verify-fit'
 
 export type TaskKind = 'talk' | 'question' | 'resume' | 'analysis' | 'bug' | 'build' | 'design' | 'research' | 'technical' | 'writing' | 'review' | 'other'
@@ -17,8 +19,10 @@ export type TaskCheck = 'none' | 'recalculate' | 'tests' | 'render' | 'sources' 
 export interface TaskProfile {
   kind: TaskKind
   size: TaskSize
-  /** How many parts the request itself lists that could be done side by side (1 when it is one thing). */
+  /** How many parts the request itself lists that could be done side by side (1 when it is one thing). A clause that only states a requirement ("; the suite must stay green") is not a part. */
   parts: number
+  /** The listed parts depend on each other (one uses another, they share data, or they are layers of one change): one piece of work, not parts to hand out. */
+  coupled?: boolean
   /** It names something that can be run to tell right from wrong: a test, a build, an error, a benchmark. */
   objective: boolean
   /** The user explicitly reserved execution or testing. */
@@ -40,6 +44,14 @@ export interface TaskProfile {
   visual?: VisualWork
   /** A second check the result needs where the main one misses part of it: the rendered screen for visual work whose main check is its tests, the tests for code named beside a screen. */
   also?: 'render' | 'tests'
+  /** Film work, when the words ask for a film to be made or edited (shared/film-direction.ts): its proof is the export watched, not tests. Never set for software whose subject is video. */
+  film?: FilmTask
+  /** What the result has to be seen doing before it is called done, from the states the request names (shared/outcome-fit.ts). Only for substantial building and for failures. */
+  accept?: AcceptStep[]
+  /** How what is built gets used (a screen, a terminal, HTTP, other code), when `accept` asks for its main flow. */
+  surface?: Surface
+  /** The user asked for the work itself to stay offline: no web, no downloads, no outside service. */
+  offline?: boolean
   /** The words that decided it, for the checks and for saying why. */
   signals: string[]
 }
@@ -119,7 +131,7 @@ const JOINTS = /(\s*,\s*(?:and then|then|and also|and|but|so|plus|or)?\s*|\s+[�
 
 // What the user ruled out. Only a rule about everything counts ("do not edit anything", "no code
 // changes"): "do not change the public API" is a constraint on the work, not a ban on doing it.
-const RULED_OUT = /(?:^|[,;:—–(]\s*|\b(?:and|but|so|then|also|plus|or|please|just|hey|ok|okay|now|first|again)\s+)(?:please\s+)?(?:do not|don['’]?t|dont|never|no need to|needn['’]?t|nemoj(?:te)?)\s+|\b(?:without|not asking (?:you )?to|don['’]?t want you to|do not want you to)\s+/gi
+const RULED_OUT = /(?:^|[,;:—–(]\s*|\b(?:and|but|so|then|also|plus|or|please|just|hey|ok|okay|now|first|again)\s+)(?:please\s+)?(?:do not|don['’]?t|dont|never|no need to|needn['’]?t|skip|nemoj(?:te)?)\s+|\b(?:without|not asking (?:you )?to|don['’]?t want you to|do not want you to)\s+/gi
 const EDIT_VERB = /^(?:edit(?:ing)?|change|changing|modify(?:ing)?|touch(?:ing)?|alter(?:ing)?|rewrite|rewriting|write|writing|fix(?:ing)?|implement(?:ing)?|apply(?:ing)?|patch(?:ing)?|refactor(?:ing)?|code|coding|make|making|do|doing|mijenjaj(?:te)?|diraj(?:te)?)$/i
 const RUN_VERB = /^(?:run(?:ning)?|rerun|execute|executing|test(?:ing)?|build(?:ing)?|compil(?:e|ing)|launch(?:ing)?|pokre[cć]i(?:te)?)$/i
 /** Verbs that may stand in the same list ("do not install, edit or run anything") without being either. */
@@ -138,6 +150,19 @@ const ANSWER_ONLY = new RegExp(
     String.raw`|\bread[- ]only\b|\bhands off\b|\bsamo (?:objasni|reci|plan|pitanje|pitam)\b`,
   'i',
 )
+
+/** "No code yet", "plan the redesign only", "research only": the work stays on paper, with nothing built. */
+const PAPER_ONLY = new RegExp(
+  String.raw`(?:^|[^a-z])(?<!not )no (?:code|coding|implementation|building)\s*(?:yet|for now|at this stage|please|at all)?\s*(?:[.!?,;:)—–-]|$)` +
+    String.raw`|(?:^|[.!?;:\n]\s*)(?:please\s+)?(?:just\s+|only\s+)?(?:plan|research|investigate|outline|scope|estimate|spec|specify|propose|sketch|map out)\b[^.!?;,\n]{0,90}?\bonly\s*(?:[.!?,;:)—–-]|$)` +
+    String.raw`|\b(?:research|investigation|proposal|spec|scoping|design doc|planning)(?: and (?:plan|planning|proposal))?[- ]only\b`,
+  'i',
+)
+/**
+ * The work itself is to stay offline: "work offline", "no network calls", "without the internet".
+ * "It should work offline" and "offline mode" ask for a feature; they limit nothing.
+ */
+const OFFLINE_LIMIT = /(?:^|[.!?,;:\n(]\s*)(?:please\s+)?(?:work|stay|do (?:it|this|everything|all of it)|keep (?:it|this|everything|the work))\s+(?:fully |completely |strictly |entirely )?(?:offline|local(?:ly)?)\b|\boffline only\b|\bno (?:network|internet|web)(?: (?:calls?|access|requests?|use|usage|lookups?))?\b|(?<!\b(?:works?|working|runs?|running|usable|available|used?|functions?) )\bwithout (?:the |any )?(?:internet|network|web)(?: access)?\b|\b(?:do not|don['’]?t|never) (?:go online|use the (?:internet|web|network)|browse(?: the web)?|search the web|download anything|call (?:any )?(?:external|outside) (?:services?|apis?))\b|\bbez interneta\b/i
 
 interface Intent {
   /** Sentences that ask for an answer, and how many of them ask what went wrong. */
@@ -177,7 +202,7 @@ function limitsOf(s: string, out: Intent): void {
     }
     if (verbs.some((w) => RUN_VERB.test(w)) && ANY_RUN.test(object)) out.skipRun = true
   }
-  const none = NO_CHANGES.exec(s) || ANSWER_ONLY.exec(s)
+  const none = NO_CHANGES.exec(s) || ANSWER_ONLY.exec(s) || PAPER_ONLY.exec(s)
   if (none) {
     out.noEdit = true
     out.words.push(none[0].trim().replace(/^[^a-z]+|[^a-z]+$/gi, '').toLowerCase())
@@ -263,10 +288,39 @@ const MAKES_NEW = /\b(?:design|redesign|create|build|mock-?ups?|wireframes?|land
 /** Words that ask for a look to be made, as against a fault to be fixed in one that exists. */
 const MAKES_LOOK = /\b(?:design|redesign|mock-?ups?|wireframes?|landing page|from scratch|concepts?|directions?|brand(?:ing)?|identity|illustrations?|restyl(?:e|ing)|polish(?:ed)?|beautify|look (?:good|great|better|nicer|premium|modern))\b/i
 
-/** The parts a request lists itself: bullets or numbered lines, or things joined with "also". */
+// ───────────── a failure reported, or a failure to handle ─────────────
+// "Make a signup form that shows an error when the server rejects it" asks for a state to be built.
+// "The Pay button does nothing on iPhone" reports one that went wrong, with none of the usual words.
+
+/** Verbs that ask for something to be made, as against something broken to be repaired. */
+const MAKING = /^(?:build|create|make|implement|add|develop|design|write|generate|scaffold|set up|setup|prototype|extend|integrate|refactor|restructure|rewrite|migrate|port|rename|napravi(?:te)?|dodaj(?:te)?|implementiraj(?:te)?|izgradi(?:te)?|napi[sš]i(?:te)?|dizajniraj(?:te)?)$/i
+/** Whether the request opens by asking for something to be made. */
+function opensMaking(said: string): boolean {
+  const first = said.split(/(?<=[.!?;])\s+|\n+/, 1)[0] || ''
+  const polite = POLITE.exec(first)
+  const opens = OPENS_ACT.exec(polite?.[1] ? polite[1] : first)
+  return !!opens && MAKING.test(opens[1]) && !(/^(?:build|design|make|port)$/i.test(opens[1]) && NOT_OBJECT.test(opens[2].replace(/[^\w'’]+$/, '')))
+}
+/** Something on a screen that fails without an error: it does nothing, will not open, loses what was typed. */
+const FAILS_QUIETLY = /\b(?:does nothing|nothing happens|(?:doesn['’]?t|does not|won['’]?t|will not|can['’]?t|cannot)\s+(?:open|load|respond|save|submit|start|launch|close|play|scroll|sync|appear|show up|render|connect|go through|persist)\b(?!\s+(?:until|till|before|unless)\b)|(?:isn['’]?t|is not|aren['’]?t|are not|not)\s+(?:opening|loading|responding|saving|submitting|starting|closing|playing|scrolling|syncing|updating|appearing|showing up|rendering|connecting|sending|registering|persisting)|(?<!\b(?:he|she|i|we|they|you|who)\s)(?:is|are|was|were|gets?|got|goes|went)\s+(?:stuck (?:on|at) (?:the |a )?(?:loading|splash|login|spinner|white|blank|black|\d)|unresponsive|frozen|blank)|loses?\s+(?:my|the|its|all|every|your|our|their|focus|data|state)|disappear(?:s|ed|ing)?|blank (?:page|screen)|white screen|unresponsive|duplicate (?:entries|orders|rows|records|messages|emails|charges|payments|requests|submissions)|(?:sends?|sent|charges?|charged|creates?|created|saves?|saved|posts?|posted|submits?|submitted|fires?|fired|runs?|ran) twice|keeps? (?:spinning|loading|reloading|logging me out|resetting|closing))\b/gi
+/** "Shows the wrong total": a wrong value, proved by its tests, not judged by eye. */
+const WRONG_VALUE = /^(?:shows?|displays?|renders?) (?:the |a |an )?wrong\s+(?:total|amount|price|sum|count|number|value|date|time|name|balance|result|data|status|currency|quantity|tax|discount|percentage|score|unit)s?\b/i
+/** "Settings looks broken": a fault that is seen, whatever it is said of. */
+const LOOKS_BROKEN = /\b(?:looks?|looking|renders?|displays?)\s+(?:(?:a bit|a little|kind of|kinda|really|very|so|totally|completely|still|all)\s+)*(?:broken|garbled|messed up|glitchy)\b/i
+
+/** Something whole being made: "build a habit tracker", "create a booking app", "make me a quiz". */
+const MAKES_WHOLE = /\b(?:build|create|develop|make|write|scaffold|set up|napravi|izgradi)\s+(?:(?:me|us)\s+)?(?:an?|another|(?:our|my) own|a new|the new)\s+(?:[\w-]+\s+){0,4}?(?:web ?apps?|apps?|applications?|websites?|sites?|dashboards?|services?|pipelines?|platforms?|products?|plugins?|extensions?|games?|librar(?:y|ies)|sdks?|clis?|backends?|frontends?|trackers?|planners?|calculators?|chat ?bots?|blogs?|portfolios?|marketplaces?|crms?|cms|portals?|clones?|mvps?|prototypes?|quiz(?:zes)?|schedulers?|converters?|generators?|simulators?|shops?|online stores?|tools?|apis?|servers?)(?=\s*(?:$|[.,:;!?\n)])|\s+(?:for|that|which|with|to|in|on|where|so|and|who|using|like|called|named)\b)/im
+
+/** One instruction that names one thing, then a colon and its parts: "Add X: a, also b; plus c". Not "fix these: …" or "build two modules: …". */
+const ITEMISED = /^(?![^:\n]*\b(?:these|those|following|several|some|a few|both|two|three|four|five|six|\d+)\b)[^:\n.!?]{6,120}:\s+\S/i
+
+/** The parts a request lists itself: bullets or numbered lines, steps numbered inside a line, or things joined with "also". */
 function partsOf(text: string): number {
   const bullets = text.split('\n').filter((l) => /^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/.test(l)).length
   if (bullets >= 2) return Math.min(bullets, 9)
+  // "1) the endpoint 2) the client that uses it 3) the progress bar": counted when they start at 1.
+  const steps: string[] = text.slice(0, 20_000).match(/(?:^|\s)\d{1,2}[.)]\s+(?=\S)/g) || []
+  if (steps.length >= 2 && /^\s*1[.)]/.test(steps[0] ?? '')) return Math.min(steps.length, 9)
   // "; plus" is one joint, not two.
   const joined = (text.match(/;\s*(?:and\s+)?(?:also\b|plus\b)?|\b(?:and also|as well as|plus|additionally|also)\b/gi) || []).length
   return Math.min(1 + joined, 9)
@@ -289,6 +343,13 @@ export function taskProfile(text: string): TaskProfile {
 
   const hits = Object.fromEntries(Object.entries(WORDS).map(([k, re]) => [k, count(said, re)])) as Record<keyof typeof WORDS, string[]>
   const trace = TRACE.test(raw)
+  // "Make a signup form that shows an error when the server rejects it": a failure to handle, in something
+  // to be built. Only a failure that happened makes it a bug.
+  if (!trace && opensMaking(said)) hits.bug = count(said.replace(REQUESTED_STATE, ' '), WORDS.bug)
+  // "The Pay button does nothing on iPhone": a failure reported with none of the usual words.
+  else for (const w of count(said, FAILS_QUIETLY)) if (!hits.bug.includes(w)) hits.bug.push(w)
+  // A film to make or edit is not software, whatever verb asks for it; software whose subject is video is.
+  const film = filmTask(said.slice(0, 6000), false) ?? undefined
   const objectiveWords = count(said, OBJECTIVE)
   const hardWords = count(said, HARD)
   const riskyWords = count(said, RISKY)
@@ -296,7 +357,12 @@ export function taskProfile(text: string): TaskProfile {
   // "Make the startup screen look good", "polish the header": judged by eye, so it is design work whatever verb asks for it.
   const looks = looksOf(said)
   // "The close button is invisible in dark mode": a fault seen on screen is judged there too.
-  const fault = seenFault(said)
+  let fault = seenFault(said)
+  // "Shows the wrong total" is a wrong value: its tests prove it, not the eye.
+  if (fault && WRONG_VALUE.test(said.slice(Math.max(0, said.toLowerCase().indexOf(fault))))) fault = null
+  // "Settings looks broken" is seen, whatever it is said of.
+  const broken = fault ? null : LOOKS_BROKEN.exec(said)
+  if (broken && !NOT_SEEN.test(said.slice(Math.max(0, broken.index - 40), broken.index))) fault = broken[0].toLowerCase()
   if (fault && !looks.includes(fault)) looks.push(fault)
   for (const w of looks) if (!hits.design.includes(w)) hits.design.push(w)
   // "Design the schema" is a technical decision, not a visual design.
@@ -322,9 +388,10 @@ export function taskProfile(text: string): TaskProfile {
   }
   // A listed illustration or market chart is a component of the requested product.
   // Read the opening instruction before counting signals from the list.
+  const listed = partsOf(said)
   const opening = said.split(/[:\n]/, 1)[0]
   if (!trace && /^(?:(?:please|can you|could you)\s+)*(?:build|create|implement|develop|napravi|izgradi)\b/i.test(opening)
-    && count(opening, WHOLE_THING).length && partsOf(said) > 1) kind = 'build'
+    && count(opening, WHOLE_THING).length && listed > 1) kind = 'build'
   // "Fix the typo": a small change, not a failure to track down.
   if (kind === 'bug' && !trace && hits.bug.every((w) => /^fix/.test(w)) && /\b(typo|spelling|wording|rename|label|caption|comment)\b/i.test(said)) kind = 'other'
   // A review that names nothing to make stays a review even when it mentions a bug or a design.
@@ -353,16 +420,32 @@ export function taskProfile(text: string): TaskProfile {
 
   // What the result is judged by on screen. A given design is matched, a fault is fixed where it shows, anything else is a look to make.
   const given = kind === 'bug' || kind === 'build' || kind === 'design' ? givenDesign(said) : null
-  const visual: VisualWork | undefined = kind !== 'bug' && kind !== 'build' && kind !== 'design' ? undefined
+  // A film is watched, not rendered as a screen: its direction comes from film-direction.ts.
+  const filmed = film !== undefined && film !== 'review' && (kind === 'bug' || kind === 'build' || kind === 'design')
+  const visual: VisualWork | undefined = filmed || (kind !== 'bug' && kind !== 'build' && kind !== 'design') ? undefined
     : given ? 'match' : fault ? 'fault' : kind === 'design' || looks.length ? 'make' : undefined
 
-  const parts = partsOf(said)
+  // What the request lists. A clause that states a requirement ("; the suite must stay green") is not a part,
+  // and parts that use each other, share their subject or are layers of one change are one piece of work.
+  const pieces = listed > 1 ? listedParts(said) : []
+  const parts = Math.max(1, listed - requirements(pieces))
+  // A film's cutdowns, captions and sound all come from the one cut: listed deliverables are never separate work.
+  const joined = parts > 1 && filmed ? 'uses' : parts > 1 && (kind === 'bug' || kind === 'build' || kind === 'other') ? coupling(pieces) : null
+  const paper = kind === 'other' && /\b(?:docs?|documentation|changelog|guide|readme|articles?|posts?|notes|copy|translat\w+|write-?up)\b/i.test(said)
+  // "Set up CI: lint, also unit tests, also a build step": one named thing and, after the colon, what it consists of.
+  const itemised = parts > 1 && (kind === 'build' || kind === 'other') && ITEMISED.test(said) && !/\n\s*(?:[-*•]|\d{1,2}[.)])\s/.test(said)
+  const tied = joined === 'layers' && paper ? null : joined ?? (itemised && !paper ? 'itemised' : null)
   const largeWords = count(said, LARGE)
   const smallWords = count(said, SMALL)
   const whole = count(said, WHOLE_THING)
+  // Something whole is being made ("build a habit tracker"), whether or not it is called an app.
+  const made = kind === 'build' ? MAKES_WHOLE.exec(said) : null
+  const product = !!made
+  // "A small tool", "a simple quiz" are modest by their own words; "on a small screen" says nothing of the size of the work.
+  const modest = !!made && /\b(?:tiny|small|quick|minor|simple|trivial|little|basic|minimal)\b/i.test(made[0])
   let size: TaskSize = 'medium'
-  if (parts >= 3 || words > 160 || largeWords.length >= 2 || (largeWords.length >= 1 && whole.length >= 1) || (kind === 'build' && whole.length >= 1 && /\b(build|create|make|develop|napravi|izgradi)\b/i.test(said))) size = 'large'
-  else if ((words <= 28 && parts <= 1 && !largeWords.length && (kind !== 'build' || !whole.length)) || (smallWords.length >= 1 && words <= 60 && parts <= 1)) size = 'small'
+  if ((parts >= 3 && !tied) || words > 160 || largeWords.length >= 2 || (largeWords.length >= 1 && whole.length >= 1) || (product && !modest) || (kind === 'build' && whole.length >= 1 && /\b(build|create|make|develop|napravi|izgradi)\b/i.test(said))) size = 'large'
+  else if ((words <= 28 && listed <= 1 && !largeWords.length && (kind !== 'build' || !whole.length)) || (smallWords.length >= 1 && words <= 60 && listed <= 1)) size = 'small'
   if (kind === 'question') size = words > 60 ? 'medium' : 'small'
   // A design or a piece of research is small only when its own words say so: a short request for a landing page is not a small job.
   // Two things do say so without the word: a change to one named property of something that exists
@@ -373,12 +456,13 @@ export function taskProfile(text: string): TaskProfile {
   if (visual === 'fault' && kind === 'design' && !largeWords.length && !MAKES_LOOK.test(said)) size = 'small'
 
   // A named test can be a deliverable without permission to run it.
-  const skipRun = intent.skipRun || /(?:^|[.!?,:\n]\s*)(?:please\s+)?(?:do not|don['’]t|never)\s+(?:use (?:any )?external (?:services|tools)\s+(?:or|and)\s+)?(?:run|execute)\s+(?:(?:any|the|this|your)\s+)?(?:code|commands?|scripts?|tests?|test suite|anything)\b/i.test(said)
+  // "Skip the tests" rules running out; "don't skip the tests" asks for it.
+  const skipRun = intent.skipRun || /(?<!\b(?:not|never|don['’]?t|dont|cannot|can['’]?t|shouldn['’]?t|mustn['’]?t)\s)\bskip (?:the |any |all )?(?:tests?|test suite|test run|checks)\b/i.test(said) || /(?:^|[.!?,:\n]\s*)(?:please\s+)?(?:do not|don['’]t|never)\s+(?:use (?:any )?external (?:services|tools)\s+(?:or|and)\s+)?(?:run|execute)\s+(?:(?:any|the|this|your)\s+)?(?:code|commands?|scripts?|tests?|test suite|anything)\b/i.test(said)
   const objective = trace || objectiveWords.length > 0
   const hard = hardWords.length > 0
   const risky = riskyWords.length > 0
   const check: TaskCheck =
-    kind === 'analysis' ? 'recalculate' : kind === 'question' ? 'none' :
+    kind === 'analysis' ? 'recalculate' : kind === 'question' ? 'none' : filmed ? 'render' :
     // A fault or a change that is seen, with no test named: the proof is the rendered screen.
     (kind === 'bug' || kind === 'build') && (looks.length || visual === 'match') && !objective ? 'render' :
     kind === 'bug' || kind === 'build' ? 'tests' : kind === 'design' ? 'render' : kind === 'research' ? 'sources' : kind === 'technical' || kind === 'review' ? 'challenge' : kind === 'writing' ? 'reread' : objective ? 'tests' : 'none'
@@ -393,14 +477,24 @@ export function taskProfile(text: string): TaskProfile {
     ...hardWords.slice(0, 2),
     ...riskyWords.slice(0, 2),
     ...(parts > 1 ? [`${parts} parts`] : []),
+    ...(tied ? [tied === 'uses' ? 'one part uses another' : tied === 'shares' ? 'parts share a subject' : tied === 'layers' ? 'layers of one change' : 'parts of one named thing'] : []),
     ...(advice || intent.noEdit ? intent.words.slice(0, 2) : []),
   ])]
+  // What the result must be seen doing, for substantial building and for failures. A visual fault or a
+  // design to match already says where to look; a film has its own direction.
+  const steps = !filmed && visual !== 'fault' && visual !== 'match' && ((kind === 'bug' && !advice) || ((kind === 'build' || kind === 'design') && size !== 'small'))
+    ? acceptSteps(said, { product }).filter((step) => !(step === 'mobile' && check === 'render')) : []
+  const offline = OFFLINE_LIMIT.test(said)
   // Deliberately conservative. A coding verb may have masked a design request above.
-  const coding = (kind === 'bug' || kind === 'build') && (codeish || trace) &&
+  const coding = (kind === 'bug' || kind === 'build') && !film && (codeish || trace) &&
     !count(said, WORDS.design).length && !hits.research.length &&
     !/\b(?:visual|render|images?|pictures?|screens?|screenshots?|website|web ?app|front[ -]?end|videos?|media|audio|photos?|charts?|graphs?|forms?|mockups?|css|html|jsx|tsx|benchmark report|research|goal|loop|schedule|monitor|overnight|until|interactive|plots?|diagrams?|presentations?|3d|webgl|canvas|landing page)\b/i.test(said) &&
     !/\.(?:tsx|jsx|html|css|svg|png|jpe?g|webp)\b/i.test(said)
-  return { kind, size, parts, objective, hard, risky, check, signals, ...(skipRun ? { skipRun } : {}), ...(coding ? { coding } : {}), ...(visual ? { visual } : {}), ...(also ? { also } : {}), ...(advice ? { advice } : {}), ...(intent.noEdit ? { noEdit: true } : {}), ...(about ? { about } : {}) }
+  return {
+    kind, size, parts, objective, hard, risky, check, signals,
+    ...(skipRun ? { skipRun } : {}), ...(coding ? { coding } : {}), ...(visual ? { visual } : {}), ...(also ? { also } : {}), ...(advice ? { advice } : {}), ...(intent.noEdit ? { noEdit: true } : {}), ...(about ? { about } : {}),
+    ...(tied ? { coupled: true } : {}), ...(filmed ? { film } : {}), ...(steps.length ? { accept: steps, ...(steps.includes('flow') ? { surface: surfaceOf(said) } : {}) } : {}), ...(offline ? { offline } : {}),
+  }
 }
 
 /**
@@ -417,17 +511,17 @@ export function taskRoute(p: TaskProfile, o: { hands: boolean; max?: boolean }):
   if (o.max && makes && !p.skipRun && !p.advice && !p.noEdit && p.objective && (p.hard || p.size === 'large')) return 'attempts'
   // A question about what went wrong is a diagnosis: one head, and no reviewer for a fix nobody asked for.
   if (p.kind === 'bug' && p.advice) return 'solo'
-  if (p.kind === 'other' || p.kind === 'writing' || p.kind === 'review') return p.size === 'small' ? 'answer' : p.size === 'large' && p.parts >= 3 && o.hands ? 'split' : p.risky && o.hands ? 'solo-review' : 'solo'
+  if (p.kind === 'other' || p.kind === 'writing' || p.kind === 'review') return p.size === 'small' ? 'answer' : p.size === 'large' && p.parts >= 3 && !p.coupled && o.hands ? 'split' : p.risky && o.hands ? 'solo-review' : 'solo'
   if (p.kind === 'bug') {
     // A routine bug is one chain of steps: finding it, fixing it and proving it belong in one head.
-    if (p.parts >= 3 && p.size === 'large' && o.hands) return 'split'
+    if (p.parts >= 3 && p.size === 'large' && !p.coupled && o.hands) return 'split'
     return (p.hard || p.risky) && o.hands ? 'solo-review' : 'solo'
   }
   // Research: a lookup stays in one head; a real question is cross-checked by someone else; only a large one, or one in several parts, is split by angle.
   if (p.kind === 'research') return !o.hands || p.size === 'small' ? 'solo' : p.size === 'large' || p.parts >= 2 ? 'split' : 'solo-review'
   if (p.kind === 'design' || p.kind === 'technical') return p.size === 'small' && !p.risky ? 'solo' : o.hands ? 'solo-review' : 'solo'
-  // Building: split only what the request itself lists as separate; size alone is no reason.
-  if (p.size === 'large' && p.parts >= 2 && o.hands) return 'split'
+  // Building: split only what the request itself lists as separate; size alone is no reason, and parts that depend on each other stay in one head.
+  if (p.size === 'large' && p.parts >= 2 && !p.coupled && o.hands) return 'split'
   if (p.size === 'small' && !p.risky && !p.hard) return 'solo'
   return (p.risky || p.hard || p.size === 'large') && o.hands ? 'solo-review' : 'solo'
 }
@@ -437,6 +531,11 @@ export function taskWords(p: TaskProfile): string {
   const size = p.size === 'small' ? 'small' : p.size === 'large' ? 'large' : ''
   // One fault seen on screen; a large list that includes one is still named by its parts.
   const seenFault = p.visual === 'fault' && p.size !== 'large'
+  // A film to make or edit is named as what it is, so nobody reads "a piece of building" into it.
+  if (p.film) {
+    const extra = [p.parts > 1 ? `in ${p.parts} parts` : '', p.risky ? 'costly to get wrong' : ''].filter(Boolean)
+    return `${p.film === 'make' ? `${size ? `a ${size} ` : 'a '}film to make` : 'an edit of a film that exists'}${extra.length ? `, ${extra.join(', ')}` : ''}`
+  }
   const name: Record<TaskKind, string> = {
     talk: 'a short reply',
     analysis: 'data analysis',
@@ -451,6 +550,6 @@ export function taskWords(p: TaskProfile): string {
     review: 'a review',
     other: `${size ? `a ${size} ` : 'a '}task`,
   }
-  const extra = [p.parts > 1 && !seenFault ? `in ${p.parts} parts` : '', p.visual === 'match' ? 'to a given design' : '', p.risky ? 'costly to get wrong' : '', p.noEdit ? 'with nothing to be edited' : '', p.objective && p.kind !== 'bug' ? 'with something to run as the check' : ''].filter(Boolean)
+  const extra = [p.parts > 1 && !seenFault ? `in ${p.parts} parts${p.coupled ? ' that depend on each other' : ''}` : '', p.visual === 'match' ? 'to a given design' : '', p.risky ? 'costly to get wrong' : '', p.noEdit ? 'with nothing to be edited' : '', p.objective && p.kind !== 'bug' ? 'with something to run as the check' : ''].filter(Boolean)
   return `${name[p.kind]}${extra.length ? `, ${extra.join(', ')}` : ''}`
 }
