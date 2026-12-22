@@ -2,12 +2,13 @@
 // that cannot start here is not installed, one the installer took back is not installed again by itself, and what is left
 // beside the app is removed only when it is safe. Folders in temp, and an installer and app that are only words here; the
 // real installer runs in scripts/check-windows-swap.mjs.
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CancellationToken } from 'builder-util-runtime'
-import { HeldBack, knowsPrepare, makeReady, newer, opened, runProgram, START_SLOW, tidy, type Ended, type Held, type Readiness, type Run } from '../../src/main/update-ready'
+import { busy, HeldBack, knowsPrepare, makeReady, newer, opened, runProgram, START_SLOW, tidy, type Ended, type Held, type Readiness, type Run } from '../../src/main/update-ready'
 import { startUpdateChecks } from '../../src/main/updates'
 import { startCheckTarget } from '../../src/main/start-check'
 import { newSince, releases } from '../../src/shared/changelog'
@@ -32,13 +33,15 @@ const checks: Checks = async (c) => {
     same('ready: an installer from before 8.6 is known by its version details', [await knowsPrepare(installer), await knowsPrepare(old)], [true, false])
 
     const calls: { file: string; args: string[]; env?: NodeJS.ProcessEnv; stays?: boolean }[] = []
-    const fake = (o: { prepare?: Ended; writes?: string; starts?: Ended[] }): Run => async (file, args, r) => {
+    const fake = (o: { prepare?: Ended; writes?: string; starts?: Ended[]; stands?: boolean }): Run => async (file, args, r) => {
       calls.push({ file, args, env: r.env, stays: r.stays })
       if (args.includes('--prepare')) {
         if (o.writes) { fs.mkdirSync(next, { recursive: true }); fs.writeFileSync(path.join(next, 'ensemble-ready.txt'), o.writes) }
         return o.prepare ?? 0
       }
-      return (o.starts ?? [0]).shift() ?? 1
+      const ended = (o.starts ?? [0]).shift() ?? 1
+      if (ended === 'slow' && !o.stands) fs.writeFileSync(args[0].slice('--start-check='.length), '{}')
+      return ended
     }
     const make = (run: Run, room = true): Promise<Readiness> => { calls.length = 0; fs.rmSync(next, { recursive: true, force: true }); return makeReady({ installer, version: '9.9.9', dir, run, room: async () => room }) }
     const good = await make(fake({ writes: '9.9.9 ABC' }))
@@ -52,6 +55,10 @@ const checks: Checks = async (c) => {
     check('ready: nothing of this run’s own settings reaches it', !('ENSEMBLE_LEAK86' in (calls[1].env || {})))
     const bad = await make(fake({ writes: '9.9.9 ABC', starts: [1, 3221225477] }))
     check('ready: a version that fails to start twice is not installed', !bad.ok && calls.length === 3)
+    same('ready: and its files go, so that the next try unpacks them anew', there(next), false)
+    same('ready: the second try is without the graphics card, both when this copy runs that way', [calls.slice(1).map((x) => x.args.includes('--disable-gpu')), (calls.length = 0, await makeReady({ installer, version: '9.9.9', dir, run: fake({ writes: '9.9.9 ABC' }), argv: ['Ensemble.exe', '--disable-gpu'] }), calls[1].args.includes('--disable-gpu'))], [[false, true], true])
+    const stands = await make(fake({ writes: '9.9.9 ABC', starts: ['slow', 'slow'], stands: true }))
+    check('ready: one that never gets as far as a window is not taken for slow', !stands.ok && /stuck/.test(stands.why) && !there(next) && calls.length === 3, JSON.stringify(stands))
     same('ready: one bad start followed by a good one is fine', await make(fake({ writes: '9.9.9 ABC', starts: [1, 0] })), { ok: true, quick: true })
     same('ready: a computer too slow to tell does not hold an update back', [await make(fake({ writes: '9.9.9 ABC', starts: ['slow'] })), await make(fake({ writes: '9.9.9 ABC', starts: [START_SLOW] }))], [{ ok: true, quick: true }, { ok: true, quick: true }])
     const plain = async (r: Promise<Readiness>): Promise<unknown[]> => { const x = await r; return [x.ok, x.ok && x.quick, calls.length] }
@@ -65,6 +72,23 @@ const checks: Checks = async (c) => {
       await runProgram(path.join(root, 'none.exe'), [], { ms: 5000 }),
       await runProgram(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { ms: 700 }),
     ], [7, 'missing', 'slow'])
+    if (process.platform === 'win32') {
+      // A program in place of the installer, still at work when it is asked for.
+      const at = path.join(root, 'At work.exe')
+      fs.writeFileSync(at, Buffer.concat([fs.readFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'ping.exe')), word]))
+      const work = spawn(at, ['-n', '60', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
+      const over = new Promise((r) => work.once('exit', r))
+      await c.until('it runs', () => busy(at))
+      let asked = 0
+      const waits = makeReady({ installer: at, version: '9.9.9', dir, pause: 40, run: async (_f, args) => { if (args.includes('--prepare')) asked++; return 4 } })
+      await c.pause(400)
+      const while_ = asked
+      work.kill()
+      await over
+      const then = await waits
+      same('ready: an installer still at work is waited for, a second one would only end', [while_, asked, then.ok && then.quick, await busy(at)], [0, 1, false, false])
+    }
+    check('ready: what ends a version that fails to open is the first thing the app reads, before the data folder is touched', /^import \{[^}]*cannotOpen[^}]*\} from '\.\/first-start'/.test(fs.readFileSync('src/main/index.ts', 'utf8')))
     same('ready: the trial start is asked for by one flag', [startCheckTarget(['x', '--start-check=C:/t/out.json']) !== null, startCheckTarget(['x', '--updated'])], [true, null])
 
     // ───────────── what is left beside the app ─────────────

@@ -11,12 +11,13 @@ import nodeFs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+type Fs = Pick<typeof nodeFs, 'promises'>
 export type Readiness = { ok: true; quick: boolean; why?: string } | { ok: false; why: string }
 /** Why a version is not installed again by itself: it did not start when it was tried, or the installer took it back. */
 export interface Held { version: string; why: 'start' | 'undone' }
 
-/** How a program ended: its exit code, or that it could not be started or took too long. */
-export type Ended = number | 'missing' | 'slow'
+/** How a program ended: its exit code, or that it could not be started, took too long, or never got as far as its window. */
+export type Ended = number | 'missing' | 'slow' | 'stuck'
 export type Run = (file: string, args: string[], o: { ms: number; env?: NodeJS.ProcessEnv; stays?: boolean }) => Promise<Ended>
 
 /** Exit code of a start check that ran out of time without anything having gone wrong. */
@@ -31,10 +32,11 @@ export const runProgram: Run = (file, args, o) => new Promise((resolve) => {
     clearTimeout(timer)
     resolve(r)
   }
-  // `stays`: it finishes also when Ensemble quits meanwhile. An installer that is cut off leaves its archive in %TEMP%.
+  // `stays`: it finishes also when Ensemble quits meanwhile. One that takes far too long is ended all the same: only one
+  // installer runs at a time, and "Restart now" would close Ensemble for one that then does nothing.
   const child = spawn(file, args, { cwd: os.tmpdir(), env: o.env, detached: !!o.stays, stdio: 'ignore', windowsHide: true })
   const timer = setTimeout(() => {
-    if (!o.stays) child.kill()
+    child.kill()
     end('slow')
   }, o.ms)
   child.on('error', () => end('missing'))
@@ -66,6 +68,17 @@ export interface ReadyOptions {
   room?(): Promise<boolean>
   run?: Run
   log?(what: unknown): void
+  /** Electron's original-fs, which deletes an .asar file as the file it is. */
+  fs?: Fs
+  /** Between two looks at an installer that is still at work. */
+  pause?: number
+  /** What this copy of Ensemble was started with. */
+  argv?: string[]
+}
+
+/** Whether a program is running from this file: Windows then lets nobody write to it. */
+export async function busy(file: string): Promise<boolean> {
+  return nodeFs.promises.open(file, 'r+').then((h) => h.close().then(() => false), (e: NodeJS.ErrnoException) => e.code === 'EBUSY' || e.code === 'ETXTBSY')
 }
 
 /** Unpacks the new version beside this one and tries it. `quick` is whether the restart only has to change places. */
@@ -77,6 +90,8 @@ export async function makeReady(o: ReadyOptions): Promise<Readiness> {
   }
   if (!(await knowsPrepare(o.installer).catch(() => false))) return plain('this installer does not do that')
   if (o.room && !(await o.room().catch(() => true))) return plain('not enough room for a second copy')
+  // Ensemble was closed and opened again while the installer was at work beside it: a second one would only end at once.
+  for (const until = Date.now() + 20 * MINUTE; Date.now() < until && (await busy(o.installer)); ) await new Promise((r) => setTimeout(r, o.pause ?? 2000))
   const began = Date.now()
   const code = await run(o.installer, ['/S', '--prepare'], { ms: 20 * MINUTE, stays: true })
   if (code !== 0) return plain(`the installer ended with ${code}`)
@@ -85,21 +100,29 @@ export async function makeReady(o: ReadyOptions): Promise<Readiness> {
   // Another folder, when this copy of the app is not the installed one.
   if (!said.startsWith(o.version + ' ')) return plain('it is not beside this copy of Ensemble')
   const unpacked = Date.now()
-  const ended = await tryStart(path.join(next, path.basename(process.execPath)), run)
+  const ended = await tryStart(path.join(next, path.basename(process.execPath)), run, o.argv?.includes('--disable-gpu'))
   o.log?.(`${o.version} made ready in ${unpacked - began} ms, start check ${ended} in ${Date.now() - unpacked} ms`)
   if (ended === 0 || ended === 'slow' || ended === START_SLOW) return { ok: true, quick: true }
+  // Its files may be damaged although their sizes are right: the next try unpacks them anew.
+  await (o.fs ?? nodeFs).promises.rm(next, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch((error) => o.log?.(error))
   return { ok: false, why: `Ensemble ${o.version} did not start when it was tried (${ended}).` }
 }
 
-/** Starts a copy of the app once, out of sight and with invented data. Tried twice before it counts as unable to start. */
-export async function tryStart(exe: string, run: Run = runProgram): Promise<Ended> {
+/**
+ * Starts a copy of the app once, out of sight and with invented data. Tried twice before it counts as unable to start, the
+ * second time without the graphics card, as Ensemble itself offers it when its window stays blank.
+ */
+export async function tryStart(exe: string, run: Run = runProgram, plain = false): Promise<Ended> {
   let ended: Ended = 'missing'
   for (let i = 0; i < 2; i++) {
     const dir = await nodeFs.promises.mkdtemp(path.join(os.tmpdir(), 'ensemble-start-'))
     try {
       const env: NodeJS.ProcessEnv = {}
       for (const [k, v] of Object.entries(process.env)) if (!/^(ENSEMBLE_|ELECTRON_)/i.test(k)) env[k] = v
-      ended = await run(exe, [`--start-check=${path.join(dir, 'start.json')}`], { ms: 2 * MINUTE, env: { ...env, ENSEMBLE_DEMO: '1', ENSEMBLE_HIDDEN: '1', ENSEMBLE_DATA: path.join(dir, 'data') } })
+      const report = path.join(dir, 'start.json')
+      ended = await run(exe, [`--start-check=${report}`, ...(plain || i ? ['--disable-gpu'] : [])], { ms: 2 * MINUTE, env: { ...env, ENSEMBLE_DEMO: '1', ENSEMBLE_HIDDEN: '1', ENSEMBLE_DATA: path.join(dir, 'data') } })
+      // The report is begun once there is a window (start-check.ts). Without one it was not slow: it stands still before that.
+      if (ended === 'slow' && !nodeFs.existsSync(report)) ended = 'stuck'
     } finally {
       await nodeFs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }).catch(() => undefined)
     }
@@ -107,8 +130,6 @@ export async function tryStart(exe: string, run: Run = runProgram): Promise<Ende
   }
   return ended
 }
-
-type Fs = Pick<typeof nodeFs, 'promises'>
 
 /** The window is there: the installer, which is watching for this, may finish, and the old version is no longer needed. */
 export async function opened(dir: string, fs: Fs = nodeFs): Promise<void> {

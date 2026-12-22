@@ -1,3 +1,4 @@
+import { cannotOpen, closedEarly, opening, START_CHECK } from './first-start'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { clipSizes } from './clip-sizes'
@@ -42,7 +43,7 @@ import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
 import { operatorComputer, operatorEngine, operatorRunning, stopOperator } from './operator/runtime'
 import { operatorHandlers } from './operator/ipc'
 import { packagedSelfTest, selfTestTarget } from './selftest'
-import { pageShows, startCheck, startCheckTarget } from './start-check'
+import { pageShows, startCheck } from './start-check'
 import { HeldBack, makeReady, opened, tidy } from './update-ready'
 
 // `__dirname` is supplied by the bundler for the ESM build.
@@ -64,8 +65,6 @@ const MICA = process.platform === 'win32' && build >= 22621 && process.env.ENSEM
 
 // A test or demo run is its own world, kept apart from the installed app in every way that matters.
 const TESTING = !!process.env.ENSEMBLE_DATA || DEMO
-/** Tried by its predecessor before it is installed (start-check.ts). Never with the person's own data. */
-const START_CHECK = startCheckTarget(process.argv)
 if (START_CHECK && !(DEMO && process.env.ENSEMBLE_DATA && process.env.ENSEMBLE_HIDDEN === '1')) process.exit(2)
 /** The folder of the packed app on Windows. INSTALLED: the same, but not in a test run: updates are made ready beside it (update-ready.ts). */
 const PACKED = process.platform === 'win32' && app.isPackaged ? path.dirname(process.execPath) : null
@@ -442,6 +441,7 @@ function createWindow(): void {
     settled = true
     void pageShows(initialWindow, 120_000).then(async ({ shows }) => {
       if (!shows) return
+      opening.there = true
       await opened(PACKED)
       if (INSTALLED) setTimeout(() => void tidy(INSTALLED, app.getVersion(), 'old', originalFs).catch((error) => note('update', error)), 60_000).unref()
     }).catch((error) => note('update', error))
@@ -1019,6 +1019,7 @@ function startUpdates(): void {
       return makeReady({
         installer: info.downloadedFile, version: info.version, dir: INSTALLED,
         room: async () => !(await room(info.downloadedFile)), log: what => note('update', what),
+        fs: originalFs, argv: process.argv,
       })
     } : undefined,
     held,
@@ -1071,6 +1072,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       try { hub?.markUpdateRestart() } catch (error) { note('update', error) }
     }
     quitting = true
+    closedEarly()
     // The extension is told the app has gone, and the local port is given back.
     void brave?.stop().catch(() => undefined)
     // The Operator's database is stopped cleanly before the app goes: no PostgreSQL is left behind.
@@ -1083,6 +1085,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
   const desktop = new WindowsDesktop(findHands([path.join(__dirname, '../../resources/hands.exe')]))
 
   void app.whenReady().then(async () => {
+    opening.begun = true
     // A packed or installed copy checks its Cortex and Operator parts and quits (src/main/selftest.ts).
     const selfTest = selfTestTarget(process.argv)
     if (selfTest) return app.exit((await packagedSelfTest({ out: selfTest, dataDir, log: (kind, detail) => console.log(kind, detail) })) ? 0 : 1)
@@ -1203,7 +1206,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     win?.on('focus', () => win?.flashFrame(false))
     // A scripted or hidden run has nobody at the keyboard to come back.
     if (win && !TESTING) watchPresence(win, (l) => void hub.away.see(l).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
-  })
+  }).catch((e) => { note('unhandled', e); cannotOpen() })
 
   app.on('window-all-closed', () => {
     tray?.destroy()
