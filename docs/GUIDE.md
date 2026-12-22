@@ -152,6 +152,13 @@ When a chat runs Go crazy with a goal, the chat shows it as a brain. The lead si
 
 Agents can include charts, tables, comparisons and controls in their replies. Use a calculator to change an assumption, or choose between proposed next steps without retyping the answer.
 
+- **Ask about a figure.** Click a bar or a point (or use the arrow keys and Enter), then **Ask about** it. The question lands in the message box for you to finish.
+- **Set what matters.** When a comparison is scored row by row, say how much each row matters to you and the options change places. **Undo** brings the agent's own order back.
+- **Change an answer.** What you type in a form is kept until you send it, also through a restart. After sending, **Change answers** sends only what you changed.
+- **Take it along.** The **...** menu copies a chart or a comparison as a picture, and any chart, comparison or table as rows for a spreadsheet. Charts and tables can also be saved as files.
+
+Only a form, a choice or the send button sends anything. Missing figures and scales that do not start at zero are said under the chart.
+
 For anything else (a small game, a simulation, a one-off tool) an agent writes a **mini app**. It runs in a locked box with no network, no files and no access to the app or your computer. It can offer you a message to send, but never sends one itself. Try the [Northwind demo](../README.md#try-the-films-demo) to see how a page works inside the reply.
 
 <picture>

@@ -258,7 +258,7 @@ A \`ui\` fence holds one JSON object. Three examples:
 \`\`\`
 Fields (? means optional):
 - compare: options [{name, summary?, pros?, cons?, pick?, scores? {criterion: 0 to 10}}], criteria? [{name, weight: 1 to 3}]. With both, the user sets what matters.
-- chart: kind bar|line|area|pie|scatter, x [labels], series [{name, data [numbers, null if missing]}], unit?, stacked?
+- chart: kind bar|line|area|pie|scatter, unit?, stacked?, x [labels], series [{name, data [numbers, null if missing]}]
 - form: fields [{name, label, type: text|textarea|number|select|checkbox|date, options?, required?}], submit?. Sends the answers to you.
 - choices: prompt?, options [{label, detail?}]. A click sends the choice to you.
 - calc: inputs [{name, label, default, min?, max?, unit?}], outputs [{label, formula, format?: number|money|percent}]. Formulas use input names with + - * / ^ ( ), a ? b : c, min max round sqrt pow log.

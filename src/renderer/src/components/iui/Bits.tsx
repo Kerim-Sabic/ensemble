@@ -97,7 +97,7 @@ export function Checklist({ block, source, arriving }: { block: ChecklistBlock; 
   const done = ticks.filter(Boolean).length
   return (
     <Sheet title={block.title} label="Checklist" aside={!arriving && <span className="tabular pt-1 pr-1.5 text-[12.5px] text-ink-3" aria-live="polite">{done === block.items.length ? 'All done' : `${done} of ${block.items.length}`}</span>}>
-      <ul className="-mx-1.5 m-0 list-none p-0">
+      <ul className="list-none p-0" style={{ margin: '0 -0.375rem' }}>
         {block.items.map((it, i) => {
           const on = !!ticks[i]
           return (
@@ -114,7 +114,7 @@ export function Checklist({ block, source, arriving }: { block: ChecklistBlock; 
                   aria-hidden
                   className={cn(
                     'mt-[2px] flex size-4 shrink-0 items-center justify-center rounded-[5px] transition-colors peer-focus-visible:shadow-[0_0_0_3px_color-mix(in_oklab,var(--link)_30%,transparent)]',
-                    on ? 'bg-ok text-white' : 'shadow-[inset_0_0_0_1.25px_var(--ink-4)]',
+                    on ? 'bg-ink text-inverse' : 'shadow-[inset_0_0_0_1.25px_var(--ink-4)]',
                   )}
                 >
                   {on && <Check className="size-3" strokeWidth={3} />}

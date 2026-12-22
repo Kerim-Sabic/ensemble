@@ -97,7 +97,7 @@ export function Table({ block, notes, arriving }: { block: TableBlock; notes?: s
               <tr key={i}>
                 {block.columns.map((c, j) => (
                   <td key={c.key} className={cn(c.format !== 'text' && 'tabular', j === 0 ? 'font-medium text-ink' : 'text-ink-2', 'max-w-[360px]')} style={{ textAlign: c.align }}>
-                    {show(r[c.key], c)}
+                    {show(r[c.key], c) || (!arriving && <span className="text-[12px] font-normal text-ink-3">not given</span>)}
                   </td>
                 ))}
               </tr>

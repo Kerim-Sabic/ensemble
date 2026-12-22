@@ -45,6 +45,9 @@ const checks: Checks = async (c) => {
   const was = read(old[1][1]) as CompareBlock
   c.check('an old comparison gains no criteria, scores by row or priorities', !was.criteria && was.options.every((o) => !o.scores) && was.scale === 5 && was.options[1].pick)
 
+  const years = read({ type: 'table', columns: ['Van', { key: 'Year', format: 'number' }, 'Price'], rows: [['Vito', 2022, 2100.5], ['Trafic', '2021', 1950]] }) as TableBlock
+  c.same('a year is written as a year, an amount as an amount', years.columns.map((x) => [x.format, x.align]), [['text', 'left'], ['text', 'right'], ['number', 'right']])
+
   // ── a comparison by what matters to the reader ──
   const places = read(fences(replies.offsite)[1]) as CompareBlock
   const names = (order: number[]): string => order.map((i) => places.options[i].name).join(' > ')

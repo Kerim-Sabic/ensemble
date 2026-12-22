@@ -5,7 +5,7 @@ import { RotateCcw } from 'lucide-react'
 import { formatValue, runCalc, type CalcBlock, type CalcInput, type ChartBlock } from '@shared/iui'
 import { cn } from '@/lib/util'
 import { inputClass } from '../ui'
-import { ChartPlot, useWidth } from './Chart'
+import { ChartPlot, cropped, useWidth } from './Chart'
 import { Notes, Sheet } from './kit'
 
 const SWEEP = 40
@@ -179,7 +179,7 @@ export function Calc({ block, notes }: { block: CalcBlock; notes?: string[] }) {
           )}
         </div>
       </div>
-      <Notes facts={notes} />
+      <Notes facts={[chart && cropped(chart), ...(notes || [])].map((x) => x || undefined)} />
     </Sheet>
   )
 }

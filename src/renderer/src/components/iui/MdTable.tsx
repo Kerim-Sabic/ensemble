@@ -197,7 +197,7 @@ export function TaskBox({ checked, at }: { checked?: boolean; at: number }) {
       onClick={() => setOn((v) => !v)}
       className={cn(
         'relative top-[2px] mr-2 inline-flex size-[15px] items-center justify-center rounded-[4px] align-baseline transition-colors',
-        on ? 'bg-ok text-white' : 'shadow-[inset_0_0_0_1.25px_var(--ink-4)] hover:shadow-[inset_0_0_0_1.25px_var(--ink-3)]',
+        on ? 'bg-ink text-inverse' : 'shadow-[inset_0_0_0_1.25px_var(--ink-4)] hover:shadow-[inset_0_0_0_1.25px_var(--ink-3)]',
       )}
     >
       {on && <Check className="size-[11px]" strokeWidth={3} />}

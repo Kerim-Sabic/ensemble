@@ -991,7 +991,7 @@ export const ChartPlot = memo(function ChartPlot({ block, picked = null, onPick,
 const lone = (b: ChartBlock): number | null => (b.x.length === 1 && b.series.length === 1 && b.kind !== 'scatter' ? b.series[0].data[0] : null)
 
 /** Whether the scale leaves zero out, which makes small differences look large: then it is said. */
-function cropped(b: ChartBlock): string | undefined {
+export function cropped(b: ChartBlock): string | undefined {
   if (b.kind !== 'line') return undefined
   const vals = b.series.flatMap((s) => s.data).filter((v): v is number => v != null)
   const lo = Math.min(...vals)

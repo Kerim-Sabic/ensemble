@@ -919,6 +919,11 @@ function readTable(o: Obj, notes: string[]): TableBlock {
       }
     } else if (c.format !== 'text' && c.align === 'left') c.align = 'right'
     delete c._auto
+    // Years are names, not amounts: 2023, never 2,023.
+    if ((c.format === 'number' || c.format === 'integer') && !c.unit) {
+      const vals = rows.map((r) => r[c.key]).filter((v) => v != null && v !== '')
+      if (vals.length && vals.every((v) => /^(19|20)\d\d$/.test(String(v).trim()))) c.format = 'text'
+    }
   }
   return { type: 'table', title: opt(o.title, 160), columns, rows, sortable: o.sortable === undefined ? rows.length > 3 : bool(o.sortable), filter: bool(o.filter) || (o.filter === undefined && rows.length > 12) }
 }

@@ -162,7 +162,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
               {crit.map((c, j) => (
                 <div key={c.name} className={cn(hair, 'pb-2')} style={{ gridColumn: 1, gridRow: rowOf + j }}>
                   <div className="text-[13px] leading-snug text-ink">{c.name}</div>
-                  {!arriving && <Weight name={c.name} value={weights[j]} onChange={(v) => setWeight(j, v)} />}
+                  {arriving ? <div className="h-6" aria-hidden /> : <Weight name={c.name} value={weights[j]} onChange={(v) => setWeight(j, v)} />}
                 </div>
               ))}
               {judged && <div aria-hidden className={hair} style={{ gridColumn: 1, gridRow: last }} />}
@@ -175,7 +175,8 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
                   </div>,
                   ...crit.map((c, j) => (
                     <div key={`${i}-${j}`} data-opt={`${i}-${j}`} aria-label={`${o.name}, ${c.name}`} className={cn(hair, 'min-w-0 transition-opacity', weights[j] === 0 && 'opacity-35')} style={{ gridColumn: col, gridRow: rowOf + j }}>
-                      <Score v={o.scores?.[j] ?? null} scale={scale} best={o.scores?.[j] != null && o.scores[j] === best[j]} lead={i === lead} />
+                      {/* Not written yet is not the same as missing. */}
+                      {!(arriving && o.scores?.[j] == null) && <Score v={o.scores?.[j] ?? null} scale={scale} best={!arriving && o.scores?.[j] != null && o.scores[j] === best[j]} lead={i === lead} />}
                     </div>
                   )),
                   <div key={`p${i}`} data-opt={`p${i}`} className={cn(hair, 'min-w-0 space-y-1')} style={{ gridColumn: col, gridRow: last }}>
@@ -210,7 +211,7 @@ export function Compare({ block, source, arriving }: { block: CompareBlock; sour
                         <div className="tabular mt-1.5 flex flex-wrap gap-x-3 text-[12.5px] text-ink-3">
                           {crit.map((c, j) => (
                             <span key={c.name} className={cn(weights[j] === 0 && 'opacity-45')}>
-                              {c.name} <span className={cn(o.scores?.[j] != null && o.scores[j] === best[j] ? 'font-semibold text-ink' : 'text-ink-2')}>{o.scores?.[j] ?? 'no figure'}</span>
+                              {c.name} <span className={cn(o.scores?.[j] != null && o.scores[j] === best[j] ? 'font-semibold text-ink' : 'text-ink-2')}>{o.scores?.[j] ?? (arriving ? '' : 'no figure')}</span>
                             </span>
                           ))}
                         </div>

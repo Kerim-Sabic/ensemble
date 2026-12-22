@@ -15,7 +15,7 @@
   --iui-ghost: color-mix(in oklab, var(--ink) 13%, transparent);
   --grid: color-mix(in oklab, var(--ink) 7%, transparent);
   --axis: color-mix(in oklab, var(--ink) 18%, transparent);
-  --iui-pick: var(--a2, var(--link));
+  --iui-pick: var(--ink);
   font-size: 13px;
   line-height: 1.45;
   overflow-wrap: normal;

@@ -254,7 +254,7 @@ export const Writing = ({ kind }: { kind?: string }): ReactNode => <span classNa
 /** A block whose parts cannot be shown yet: its rule, its name once known, and what it will be. It grows from here, never shrinks. */
 export function Waiting({ kind, title }: { kind?: string; title?: string }) {
   return (
-    <Sheet title={title} label="A live answer, still being written" aside={title ? <Writing kind={kind} /> : undefined}>
+    <Sheet title={title} label="A live answer, still being written" aside={title ? <span className="pt-[3px] pr-1.5"><Writing kind={kind} /></span> : undefined}>
       {!title && (
         <div className="flex min-h-7 items-start pt-[3px]" role="status">
           <Writing kind={kind} />

@@ -50,7 +50,7 @@ export function Choices({ block, source, arriving }: { block: ChoicesBlock; sour
   return (
     <Sheet title={block.prompt} label="Choices">
       <div role={block.multiple ? 'group' : 'radiogroup'} aria-label={block.prompt || 'Choices'}>
-        {block.options.map((o) => {
+        {block.options.map((o, i) => {
           const on = chosen.includes(o.label)
           return (
             <button
@@ -61,11 +61,12 @@ export function Choices({ block, source, arriving }: { block: ChoicesBlock; sour
               disabled={locked || busy || arriving}
               onClick={() => (block.multiple ? setPicked((p) => (p.includes(o.label) ? p.filter((x) => x !== o.label) : [...p, o.label])) : void go([o.label]))}
               className={cn(
-                'group/o relative -mx-2 flex w-[calc(100%+16px)] items-start gap-3 rounded-[8px] border-t border-line px-2 py-2.5 text-left transition-[background,opacity] first:border-t-0 disabled:cursor-default',
+                'group/o relative -mx-2 flex w-[calc(100%+1rem)] items-start gap-3 rounded-[8px] px-2 py-2.5 text-left transition-[background,opacity] disabled:cursor-default',
                 'enabled:hover:bg-hover',
                 locked && !on && 'opacity-45',
               )}
             >
+              {i > 0 && <span className="absolute inset-x-2 top-0 h-px bg-line" aria-hidden />}
               <span
                 aria-hidden
                 className={cn(
