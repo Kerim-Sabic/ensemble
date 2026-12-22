@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Paperclip } from 'lucide-react'
 import type { Attachment } from '@shared/types'
+import { mediaKind } from '@shared/tools'
 import { useStore } from '@/store'
+import { baseName } from '@/lib/util'
 import { composerBus } from './chat/Composer'
 import { attachmentsFrom } from './chat/composer/files'
 
@@ -25,12 +27,13 @@ const covered = (): boolean => {
 export function DropFiles() {
   const [count, setCount] = useState<number | null>(null)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.title)
-  // Something picked up inside the window (a picture, a chat on its way to a folder) is not a file from outside.
-  const own = useRef(false)
+  // What was picked up inside the window: the path of a picture, or '' for anything else (a chat on its way to a
+  // folder, say). Null while the drag comes from outside.
+  const own = useRef<string | null>(null)
 
   useEffect(() => {
     let gone: ReturnType<typeof setTimeout> | undefined
-    const files = (e: DragEvent): boolean => !own.current && !!e.dataTransfer?.types.includes('Files')
+    const files = (e: DragEvent): boolean => !!e.dataTransfer && (own.current === null ? e.dataTransfer.types.includes('Files') : own.current !== '')
     const end = (): void => {
       clearTimeout(gone)
       setCount(null)
@@ -42,7 +45,7 @@ export function DropFiles() {
       e.dataTransfer!.dropEffect = no ? 'none' : 'copy'
       if (no) return end()
       const n = [...e.dataTransfer!.items].filter((i) => i.kind === 'file').length
-      setCount(n)
+      setCount(own.current ? 1 : n)
       // The page hears nothing when a drag is given up outside the window, only that it stops coming by.
       clearTimeout(gone)
       gone = setTimeout(end, 400)
@@ -56,6 +59,8 @@ export function DropFiles() {
       e.preventDefault()
       end()
       if (covered()) return
+      // A picture of the chat goes along as the file it is, not as a copy of it.
+      if (own.current) return void hand([{ path: own.current, name: baseName(own.current), kind: 'image' }])
       // Only readable during the event itself.
       const kinds = [...e.dataTransfer!.items].filter((i) => i.kind === 'file').map((i) => !!i.webkitGetAsEntry()?.isDirectory)
       void take([...e.dataTransfer!.files], kinds)
@@ -64,7 +69,10 @@ export function DropFiles() {
       const s = useStore.getState()
       const { list, lost } = await attachmentsFrom(dropped, folders)
       if (lost) s.toast(lost === 1 ? 'One file could not be read. Save it to a folder first, then drop it from there.' : `${lost} files could not be read. Save them to a folder first, then drop them from there.`, 'warn')
-      if (!list.length) return
+      if (list.length) await hand(list)
+    }
+    const hand = async (list: Attachment[]): Promise<void> => {
+      const s = useStore.getState()
       if (useStore.getState().view !== 'chat') s.setView('chat')
       // The box appears a moment after its page.
       for (let i = 0; i < 40; i++) {
@@ -73,10 +81,16 @@ export function DropFiles() {
       }
       s.toast('The files could not be attached. Open a chat and drop them again.', 'warn')
     }
-    const begin = (): void => { own.current = true }
-    const done = (): void => { own.current = false }
+    const begin = (e: DragEvent): void => {
+      const path = (e.target as Element | null)?.closest?.<HTMLElement>('img[data-view-path], [data-view-path] img')?.closest<HTMLElement>('[data-view-path]')?.dataset.viewPath
+      own.current = path && mediaKind(path) === 'image' ? path : ''
+    }
+    // No pointer moves during a drag. So the first one says that it is over, even when the end itself went unheard
+    // because what was dragged is gone from the page.
+    const done = (): void => { own.current = null }
     window.addEventListener('dragstart', begin, true)
     window.addEventListener('dragend', done, true)
+    window.addEventListener('pointermove', done, true)
     window.addEventListener('dragenter', over)
     window.addEventListener('dragover', over)
     window.addEventListener('dragleave', leave)
@@ -85,6 +99,7 @@ export function DropFiles() {
       clearTimeout(gone)
       window.removeEventListener('dragstart', begin, true)
       window.removeEventListener('dragend', done, true)
+      window.removeEventListener('pointermove', done, true)
       window.removeEventListener('dragenter', over)
       window.removeEventListener('dragover', over)
       window.removeEventListener('dragleave', leave)
@@ -94,8 +109,9 @@ export function DropFiles() {
 
   if (count === null) return null
   const them = count > 1
+  // It takes the drag itself, so that a mini app or a page inside the window does not get the file instead.
   return (
-    <div data-drop-files role="status" className="pointer-events-none fixed inset-0 z-[75] flex animate-fade-in items-center justify-center bg-black/22 p-6 shadow-[inset_0_0_0_3px_var(--action)] backdrop-blur-[3px] dark:bg-black/50">
+    <div data-drop-files role="status" className="fixed inset-0 z-[75] flex animate-fade-in items-center justify-center bg-black/22 p-6 shadow-[inset_0_0_0_3px_var(--action)] backdrop-blur-[3px] dark:bg-black/50">
       <div className="flex max-w-[400px] items-center gap-4 rounded-[18px] bg-raised py-4 pr-6 pl-4 shadow-pop">
         <span className="flex size-12 shrink-0 items-center justify-center rounded-[12px] bg-[color-mix(in_srgb,var(--action)_12%,transparent)] text-[var(--action)]">
           <Paperclip className="size-[22px]" strokeWidth={2} />

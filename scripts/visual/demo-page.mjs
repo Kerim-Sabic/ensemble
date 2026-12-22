@@ -33,7 +33,10 @@ export async function openDemo({ app = '.', theme = 'light', shots = '', seconds
   await new Promise((r) => ws.addEventListener('open', r, { once: true }))
   let n = 0
   const asked = new Map()
-  ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); const a = asked.get(m.id); if (a) { asked.delete(m.id); m.error ? a.no(Error(m.error.message)) : a.yes(m.result) } })
+  const heard = new Map()
+  /** The next event of that name. */
+  const next = (method) => new Promise((r) => heard.set(method, r))
+  ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); heard.get(m.method)?.(m.params); const a = asked.get(m.id); if (a) { asked.delete(m.id); m.error ? a.no(Error(m.error.message)) : a.yes(m.result) } })
   const cdp = (method, params = {}) => new Promise((yes, no) => { asked.set(++n, { yes, no }); ws.send(JSON.stringify({ id: n, method, params })) })
   const js = async (code) => {
     const r = await cdp('Runtime.evaluate', { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true })
@@ -56,7 +59,7 @@ export async function openDemo({ app = '.', theme = 'light', shots = '', seconds
     await window.ensemble.updateSettings({ onboarded: true, theme: ${JSON.stringify(theme)} }); await sl(300)
     const chat = await window.ensemble.createChat({ cwd: S().env.home, title: 'Northwind launch' }); await S().openChat(chat.id); S().setView('chat'); await sl(900)`)
   const close = async () => { clearTimeout(limit); ws.close(); child.kill(); await wait(700); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
-  return { cdp, js, shot, click, key, dir, close }
+  return { cdp, next, js, shot, click, key, dir, close }
 }
 
 /** Runs named checks one after the other and says how it went. */

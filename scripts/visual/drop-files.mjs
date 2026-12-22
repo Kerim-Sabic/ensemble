@@ -8,7 +8,7 @@ import { openDemo, runChecks, wait } from './demo-page.mjs'
 
 const [app, theme, shots] = process.argv.slice(2)
 const demo = await openDemo({ app, theme, shots })
-const { cdp, js, shot } = demo
+const { cdp, next, js, shot } = demo
 const files = path.join(demo.dir, 'files')
 fs.mkdirSync(path.join(files, 'Brand kit'), { recursive: true })
 const file = (name) => { const p = path.join(files, name); fs.writeFileSync(p, 'x'); return p }
@@ -77,6 +77,24 @@ await runChecks('Drop check', demo, [
     await js(`S().setModal(null); await sl(400)`)
     assert.deepEqual(await attached(), [])
     assert.equal(await js('return location.href'), url)
+  }],
+  ['a picture of the chat can be dragged into the message, as the file it is', async () => {
+    await js(`const i = document.createElement('img'); i.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"><rect width="120" height="90" fill="teal"/></svg>'); i.dataset.viewPath = ${JSON.stringify(pic)}; i.id = 'probe'; i.style.cssText = 'position:fixed;left:500px;top:200px;width:120px;height:90px;z-index:40'; document.body.append(i); await sl(200)`)
+    await cdp('Input.setInterceptDrags', { enabled: true })
+    const picked = next('Input.dragIntercepted')
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: 550, y: 240, button: 'left', clickCount: 1 })
+    for (const x of [556, 566, 580]) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: 246, button: 'left', buttons: 1 })
+    const { data } = await picked
+    await cdp('Input.setInterceptDrags', { enabled: false })
+    for (const type of ['dragEnter', 'dragOver']) await cdp('Input.dispatchDragEvent', { type, x: mid[0], y: mid[1], data })
+    await wait(120)
+    assert(await js(`return !!document.querySelector('[data-drop-files]')`))
+    await cdp('Input.dispatchDragEvent', { type: 'drop', x: mid[0], y: mid[1], data })
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: mid[0], y: mid[1], button: 'left', clickCount: 1 })
+    await wait(400)
+    assert.deepEqual(await attached(), [pic])
+    await js(`document.querySelector('#probe').remove()`)
+    await clear()
   }],
   ['dragged text still lands in the message as text', async () => {
     const box = await js(`const r = document.querySelector('.composer textarea').getBoundingClientRect(); return [Math.round(r.left + 40), Math.round(r.top + 14)]`)
