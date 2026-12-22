@@ -65,7 +65,7 @@ jobs:
   # The real thing at its real size: the published version is installed, and this branch's installer updates it.
   upgrade:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
@@ -106,9 +106,53 @@ jobs:
         shell: powershell
         timeout-minutes: 30
         run: scripts/as-plain-user.ps1 -Script scripts/check-windows-upgrade.mjs -Arguments ".setup-check\old\Ensemble-Setup-$env:FROM.exe dist\Ensemble-Setup-8.999.0.exe" -Log "$env:LOGS\upgrade.txt"
+      - name: Kill the installer halfway, again and again
+        shell: powershell
+        timeout-minutes: 45
+        run: scripts/as-plain-user.ps1 -Script scripts/check-windows-killed.mjs -Arguments ".setup-check\old\Ensemble-Setup-$env:FROM.exe dist\Ensemble-Setup-8.999.0.exe" -Log "$env:LOGS\killed.txt" -Minutes 40
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: upgrade-logs
+          retention-days: 14
+          path: .setup-check/logs
+
+  # What the installers from before 8.6 leave behind when they are killed halfway. It shows the fault that this one removes.
+  published:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [8.4.0, 8.5.0]
+    permissions:
+      contents: read
+    env:
+      FROM: ${{ matrix.version }}
+      LOGS: ${{ github.workspace }}\.setup-check\logs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: The published installer, checked against its release's list
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$LOGS" .setup-check/old && cd .setup-check/old
+          for f in "Ensemble-Setup-$FROM.exe" SHA256SUMS.txt; do
+            curl -fsSL --retry 3 -o "$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$FROM/$f"
+          done
+          grep "Ensemble-Setup-$FROM.exe\$" SHA256SUMS.txt | sha256sum -c -
+      - name: Kill it halfway
+        shell: powershell
+        timeout-minutes: 20
+        run: scripts/as-plain-user.ps1 -Script scripts/check-windows-killed.mjs -Arguments ".setup-check\old\Ensemble-Setup-$env:FROM.exe" -Log "$env:LOGS\killed-$env:FROM.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: published-${{ matrix.version }}-logs
           retention-days: 14
           path: .setup-check/logs

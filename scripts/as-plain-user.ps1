@@ -19,8 +19,12 @@ New-Item -ItemType Directory -Force $logs | Out-Null
 
 # The password is made here, used once below and written nowhere.
 $password = ConvertTo-SecureString ([guid]::NewGuid().ToString('N') + 'aA1!') -AsPlainText -Force
-New-LocalUser -Name $name -Password $password -AccountNeverExpires | Out-Null
-Add-LocalGroupMember -Group 'Users' -Member $name
+if (Get-LocalUser | Where-Object Name -eq $name) {
+  Set-LocalUser -Name $name -Password $password
+} else {
+  New-LocalUser -Name $name -Password $password -AccountNeverExpires | Out-Null
+  Add-LocalGroupMember -Group 'Users' -Member $name
+}
 
 # It may read the project and write the logs. Node looks at every folder on the way there.
 function Grant([string]$path, [string]$right) {
