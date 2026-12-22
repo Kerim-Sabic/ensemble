@@ -20,7 +20,9 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 const plain = (line: string): string => line.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/^\s*>+(?!\s*\d)/, ' ').replace(/[|│┃*`_#]+/g, ' ').replace(/[█▓▒░▏▎▍▌▋▊▉■□─-╿]+/g, ' ').replace(/\s+/g, ' ').trim()
 
 /** When a limit refills, from "in 3h 12m", "Dec 28, 3:15 PM", "15:30" or an ISO time. Null when it does not say. */
-export function resetTime(text: string, now: number): number | null {
+export function resetTime(said: string, now: number): number | null {
+  // "9 p.m." is "9:00 pm".
+  const text = said.replace(/\b([ap])\.\s?m\b\.?/gi, '$1m').replace(/(?<![\d:])(\d{1,2})\s*([ap]m)\b/gi, '$1:00 $2')
   const iso = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?: ?(?:Z|[+-]\d{2}:?\d{2}))?/i.exec(text)
   if (iso) {
     const t = Date.parse(iso[0].replace(' ', 'T'))
@@ -34,9 +36,9 @@ export function resetTime(text: string, now: number): number | null {
     return d.getTime()
   }
   // "9:15 PM UTC" is not this computer's clock, and which day "Mon 9:00" is, is not worth a guess.
-  const elsewhere = !!clock && /^\s*(?:\(?(?!AM\b|PM\b)[A-Z]{2,5}\b|[+-]\d)/.test(text.slice(clock.index + clock[0].length))
+  const elsewhere = !!clock && /^\s*(?:\(?(?!(?:am|pm|on|today|local)\b)[a-z]{2,}|[+-]\d)/i.test(text.slice(clock.index + clock[0].length))
   const weekday = /\b(?:mon|tue|wed|thu|fri|sat|sun)(?:day|s|sday|nesday|r|rs|rsday|urday)?\b/i.test(text)
-  const day = /\b([A-Za-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?\b/.exec(text) || /\b(\d{1,2})\.? ([A-Za-z]{3,9})\b/.exec(text)
+  const day = /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.? (\d{1,2})(?:st|nd|rd|th)?\b(?!:\d)/i.exec(text) || /\b(\d{1,2})(?:st|nd|rd|th|\.)? ((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b/i.exec(text)
   const month = day ? MONTHS.findIndex((m) => (/^\d/.test(day[1]) ? day[2] : day[1]).toLowerCase().startsWith(m)) : -1
   if (day && month >= 0 && !elsewhere) {
     const n = Number(/^\d/.test(day[1]) ? day[1] : day[2])
@@ -48,7 +50,7 @@ export function resetTime(text: string, now: number): number | null {
   const part = (unit: string): number => Number(new RegExp(`(\\d+)\\s*(?:${unit})\\b`, 'i').exec(text)?.[1] || 0)
   const ms = part('d|days?') * 24 * HOUR + part('h|hrs?|hours?') * HOUR + part('m|mins?|minutes?') * 60_000
   if (ms) return now + ms
-  if (!clock || elsewhere || weekday || month >= 0) return null
+  if (!clock || elsewhere || weekday || /\btomorrow\b/i.test(text) || month >= 0) return null
   const today = time(new Date(now))
   return today > now ? today : time(new Date(now + 24 * HOUR))
 }
@@ -74,16 +76,19 @@ export function readGeminiUsage(text: string, now = Date.now()): GeminiWindows {
   // Columns say it once, above the rows: "Group  Limit  Remaining  Resets".
   const left = /\b(?:left|remaining|available)\b/i
   const used = /\b(?:used|consumed|usage)\b/i
-  const first = lines.findIndex((l) => SHARE.test(l))
-  const heads = lines.slice(0, Math.max(first, 0)).join('\n')
-  const overall = left.test(heads) ? 'left' : /\b(?:used|consumed)\b/i.test(heads) ? 'used' : null
+  // The nearest heading above a row counts. A line with a number of its own ("Tokens used: 45,000") is no heading.
+  let overall: 'left' | 'used' | null = null
   const unsure = new Set<keyof GeminiWindows>()
   const out: GeminiWindows = {}
   let group: 'gemini' | 'other' | null = null
   for (const line of lines) {
+    const taken = /\b(?:used|consumed)\b/i.test(line)
+    if (!/\d/.test(line) && (left.test(line) || taken)) overall = left.test(line) && taken ? null : taken ? 'used' : 'left'
     if (/\bgemini\b/i.test(line)) group = 'gemini'
     else if (/\b(?:claude|gpt|gpt-oss|anthropic|openai|third[- ]party|other models)\b/i.test(line)) group = 'other'
     const pct = SHARE.exec(line)
+    // A figure of the session: its heading says nothing about the limits further down.
+    if (pct && !group) overall = null
     if (!pct || group !== 'gemini') continue
     const cut = line.search(/\b(?:resets?|refresh(?:es)?|refills?|renews?)\b/i)
     const what = cut > pct.index ? line.slice(0, cut) : line

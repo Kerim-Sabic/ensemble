@@ -82,6 +82,13 @@ const checks: Checks = async (c) => {
   c.same('A date with its weekday, and a time to go, are', ['resets Sat, Dec 26, 9:00 PM', 'next reset Dec 26, 9:00 PM', 'until Dec 26, 9:00 PM', 'will reset in 102 hours', 'resets in 102 hours (9:00 PM UTC)'].map((x) => short(`Gemini\nWeekly limit · 65% remaining, ${x}`)[1]), Array(5).fill([0.35, 102]))
   c.same('Another period or meaning is not this week’s', ['Last week: 65% used', 'Weekly limit not yet used: 65%', 'Monthly and weekly: 65% used'].map((x) => short(`Gemini\n${x}`)), Array(3).fill([null, null]))
   c.same('Words below the figures give them no direction', short('Gemini\nWeekly limit 65%\nExtra credits are available'), [null, null])
+  const table = '| Group | Limit | Remaining | Resets |\n|---|---|---|---|\n| Gemini | Weekly | 65% | in 2 days |\n| Gemini | 5-hour | 90% | in 2h |'
+  c.same('The session’s own numbers above a table do not turn it around', ['Tokens used: 45,000\nContext: 12%', 'Context: 12% used', 'Session\nTokens used: 45,000\nContext: 12% used (120k of 1M)'].map((x) => short(`${x}\n${table}`)), Array(3).fill([[0.1, 2], [0.35, 48]]))
+  c.same('Nor give a direction to figures without a heading', short('Tokens used: 45,000\nGemini\nWeekly limit 65%'), [null, null])
+  c.same('A heading with both directions gives none', short('| Limit | Used | Remaining |\n| Gemini weekly | 65% | |'), [null, null])
+  c.same('Nor does a heading of the session', short('Context window used\n12%\nModels & Quota\nGemini models\nWeekly limit 65%'), [null, null])
+  c.same('The day before the month', ['resets 26 Dec 21:15', 'resets on 26th December, 9:15 PM'].map((x) => short(`Gemini\nWeekly limit 65% remaining, ${x}`)[1]), Array(2).fill([0.35, 102.25]))
+  c.same('More ways to write a time', ['resets Dec 26, 9:15 p.m.', 'resets Dec 26 at 9 PM', 'resets tomorrow at 17:30', 'resets 9:15 PM (Pacific)', 'resets 9:15 PM pst', 'resets at 9 pm'].map((x) => short(`Gemini\nWeekly limit 65% remaining, ${x}`)[1]), [[0.35, 102.25], [0.35, 102], [0.35, null], [0.35, null], [0.35, null], [0.35, 6]])
   c.same('Two different groups of Gemini are not one figure', short('Gemini Flash\nWeekly limit 90% left\nGemini Pro\nWeekly limit 0% left\n5h limit 20% left'), [[0.8, null], null])
   c.same('Third-party models are not Gemini', short('Gemini models\nNo limit shown\nThird-party models\nWeekly limit 10% left'), [null, null])
   c.same('A quoted answer is still read', short('> Gemini\n> Weekly limit: 65% remaining'), [null, [0.35, null]])
