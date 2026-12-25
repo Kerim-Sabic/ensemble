@@ -8,14 +8,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { lookAnswer } from '@shared/look'
 import { untagged } from '@shared/tags'
-import type { BackResult, OpenPreview, ResultState, Shown } from '@shared/preview'
+import { pointedWords, type BackResult, type OpenPreview, type ResultState, type Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
 import { SITE_SCHEME, siteFolder, siteUrl, type Site } from './site'
 import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore, shownKind, titleOf, worthShowing } from './shown'
 import { DevRuns } from './dev'
 import { listening } from './who'
-import { cleanMarks, lookupOf, marksNote, markWords, searchPlaces, type Places } from './marks'
+import { cleanMarks, lookupOf, marksNote, plainName, searchPlaces, type Places } from './marks'
 import { Kept, placeOf, planBack, putBack, within } from './keep'
 import { watchSite } from './watch'
 import type { Look } from './look'
@@ -339,7 +339,7 @@ export class Results {
     const said: string[] = []
     for (const s of this.store.list(chatId)) {
       const last = s.versions?.findLast((x) => x.back && x.at > since)
-      if (last) said.push(`"${s.title}" (${s.full || s.url}): the files are as they were in version ${last.back} again: ${(last.files || []).map((f) => f.p).join(', ').slice(0, 600)}.`)
+      if (last) said.push(`${plainName(s.full || '') || 'The page on show'}: the files are as they were in version ${last.back} again: ${(last.files || []).map((f) => plainName(f.p)).filter(Boolean).slice(0, 12).join(', ') || 'all it was made of'}.`)
     }
     return said.length ? `<brought-back>\nThe person put an older version of what is on show back. Go on from there, and read these files again before you change them.\n${untagged(said.join('\n'))}\n</brought-back>` : ''
   }
@@ -608,7 +608,7 @@ export class Results {
     const base = shown?.full && holder(folders!, shown.full)
     const places = await this.places([base || folders![0]], shown?.full, marks.marks.map(lookupOf)).catch(() => [])
     this.notes.set(marks, marksNote(marks, shown, places))
-    return { ...req, marks, text: String(req.text || '').trim() || markWords(marks) }
+    return { ...req, marks, text: String(req.text || '').trim() || pointedWords(marks.marks.length) }
   }
 
   /** What goes to the agent with a message's marks. Empty for marks that did not come through marked(). */

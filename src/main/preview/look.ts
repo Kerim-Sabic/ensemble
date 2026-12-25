@@ -64,7 +64,7 @@ async function makeRoom(kind: Kind): Promise<Session> {
     ses.protocol.handle(SITE_SCHEME, async (req) => {
       const site = sites.get(new URL(req.url).hostname)
       if (!site) return new Response(null, { status: 404 })
-      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onOut: () => { if (watch) watch.web = true }, onServed: (f) => site.used.add(f) })
+      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onLeft: () => { if (watch) watch.web = true }, onServed: (f) => site.used.add(f) })
       if (res.status === 404) watch?.miss(req.url)
       res.headers.append('Content-Security-Policy', SANDBOX)
       return res
@@ -360,6 +360,12 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
       plain = !img || img.isEmpty() || blank(img)
       nothing = !!img && (await empty())
       still = !!img
+    }
+    // There is something on the page and the picture shows none of it: a window that was just made may not be drawn yet.
+    for (let i = 0; i < 3 && plain && !nothing && still; i++) {
+      await pause(120)
+      img = (await within(wc.capturePage(), 1_500)) || img
+      plain = !img || img.isEmpty() || blank(img)
     }
     // Each step on this thread is a few milliseconds, and others get their turn in between.
     await new Promise((r) => setImmediate(r))

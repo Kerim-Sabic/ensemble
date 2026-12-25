@@ -12,6 +12,7 @@ import https from 'node:https'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { PREVIEW_SANDBOX } from '../src/shared/preview'
 import type { AddressInfo } from 'node:net'
 import { guardFrames, holdApp, IUI_PRIVILEGES, registerIui } from '../src/main/iui'
 import { SITE_PRIVILEGES, startPreviews } from '../src/main/preview'
@@ -23,7 +24,6 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 app.commandLine.appendSwitch('log-net-log', path.join(base, 'net.json'))
 protocol.registerSchemesAsPrivileged([SITE_PRIVILEGES, IUI_PRIVILEGES])
 const CSP = /const CSP =\s*"([^"]+)"/.exec(fs.readFileSync('electron.vite.config.ts', 'utf8'))![1]
-const PAGE_BOX = /sandbox: '([^']+)'/.exec(fs.readFileSync('src/renderer/src/components/result/engine.ts', 'utf8'))![1]
 const APP_BOX = /\ssandbox="([^"]*)"/.exec(fs.readFileSync('src/renderer/src/components/iui/AppFrame.tsx', 'utf8'))![1]
 
 let bad = 0
@@ -58,13 +58,13 @@ async function main(): Promise<void> {
 
   const results = new Results({ dataDir: path.join(base, 'data'), emit: () => undefined, folders: () => [path.join(base, 'work')], rows: () => [], name: () => 'Ada' })
   let win: BrowserWindow | null = null
-  const frames = startPreviews(() => results, { window: () => win, openExternal: () => undefined })
+  const frames = startPreviews(() => results, { window: () => win })
   registerIui()
   win = new BrowserWindow({ show: false, skipTaskbar: true, width: 1000, height: 800, webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false } })
   guardFrames(win.webContents)
   frames.guard(win.webContents)
   const host = path.join(base, 'host.html')
-  fs.writeFileSync(host, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP}"></head><body style="margin:0"><textarea id="box"></textarea><iframe id="page" sandbox="${PAGE_BOX}" style="width:900px;height:500px;border:0"></iframe><iframe id="app" sandbox="${APP_BOX}" style="width:900px;height:200px;border:0"></iframe></body></html>`)
+  fs.writeFileSync(host, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP}"></head><body style="margin:0"><textarea id="box"></textarea><iframe id="page" sandbox="${PREVIEW_SANDBOX}" style="width:900px;height:500px;border:0"></iframe><iframe id="app" sandbox="${APP_BOX}" style="width:900px;height:200px;border:0"></iframe></body></html>`)
   await win.loadFile(host)
   const wc = win.webContents
   let gone = ''

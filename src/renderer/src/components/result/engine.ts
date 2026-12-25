@@ -3,10 +3,10 @@
 // real thing or the stand-in used for pictures of the demo (fake.ts).
 import { create } from 'zustand'
 import type { BackResult, Box, DevRun, OpenPreview, PageMarks, PointedAt, ResultState } from '@shared/preview'
-import { cleanBox } from '@shared/preview'
+import { PREVIEW_SANDBOX, cleanBox } from '@shared/preview'
 import { api } from '@/lib/util'
 import { useStore } from '@/store'
-import { fakeEngine, type FakeSetup } from './fake'
+import type { FakeSetup } from './fake'
 import type { Pin } from './logic'
 
 export interface Engine {
@@ -62,8 +62,23 @@ const real: Engine = {
   shot: (id, box) => api.previewShot(id, box).catch(() => null),
   devStart: (chatId, script) => api.devStart(chatId, script),
   devStop: (chatId) => api.devStop(chatId),
-  // The last word lets a link to another website through after a real click; the main process opens the browser instead.
-  sandbox: 'allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation',
+  sandbox: PREVIEW_SANDBOX,
+}
+
+/** The stand-in is no part of what the app loads: it is fetched when a demo's picture script asks for it, and what is asked of it waits so long. */
+function standIn(setup: FakeSetup): Engine {
+  const it = import('./fake').then((m) => m.fakeEngine(setup))
+  const late = <K extends keyof Engine>(k: K): Engine[K] => ((...a: unknown[]) => it.then((e) => (e[k] as (...x: unknown[]) => unknown)(...a))) as unknown as Engine[K]
+  return {
+    watch: (chatId, cb) => {
+      let off: (() => void) | null = null
+      let gone = false
+      void it.then((e) => { if (!gone) off = e.watch(chatId, cb) })
+      return () => { gone = true; off?.() }
+    },
+    open: late('open'), back: late('back'), close: late('close'), online: late('online'), point: late('point'), where: late('where'), scroll: late('scroll'),
+    attempt: late('attempt'), shot: late('shot'), devStart: late('devStart'), devStop: late('devStop'), sandbox: 'allow-scripts',
+  }
 }
 
 let chosen: Engine | null = null
@@ -71,7 +86,7 @@ let chosen: Engine | null = null
 export function engine(): Engine {
   if (chosen) return chosen
   const setup = (window as unknown as { __resultFake?: FakeSetup }).__resultFake
-  chosen = setup && useStore.getState().env.demo ? fakeEngine(setup) : real
+  chosen = setup && useStore.getState().env.demo ? standIn(setup) : real
   return chosen
 }
 

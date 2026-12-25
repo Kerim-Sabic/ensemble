@@ -1382,7 +1382,8 @@ export class DemoRuntime implements AgentRuntime {
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
       // The page gets better first, so the tests cover what is handed over.
       if (fs.existsSync(demoSitePage(this.o.cwd)) && this.o.tools.some((t) => t.name === 'show_result')) {
-        const [site, style] = writeDemoSite(this.o.cwd, 2)
+        const [site, style, , hero] = writeDemoSite(this.o.cwd, 2)
+        await this.tool('Write', { file_path: hero.file, content: hero.content }, 'File created', 350)
         await this.tool('Edit', { file_path: site.file, old_string: '  <header>\n    <h1>', new_string: '  <header>\n    <img src="hero.svg" alt="A paper boat on still water">\n    <h1>' }, 'Applied 1 edit', 400)
         await this.tool('Edit', { file_path: style.file, old_string: 'font-size: 34px;', new_string: 'font-size: 46px;' }, 'Applied 1 edit', 300)
         await this.call('show_result', { title: 'Pricing page', path: site.file, note: 'Now with the picture, yearly prices and the Team plan standing out' })
@@ -1654,7 +1655,7 @@ export class DemoRuntime implements AgentRuntime {
     // The page as it will look, on show as soon as there is something to look at.
     if (isTask && /title="[^"]*pricing page/i.test(input.text) && this.o.tools.some((t) => t.name === 'show_result')) {
       const files = writeDemoSite(this.o.cwd, 1)
-      for (const f of files.slice(0, 2)) await this.tool('Write', { file_path: f.file, content: f.content }, 'File created', 500)
+      for (const f of files) await this.tool('Write', { file_path: f.file, content: f.content }, 'File created', 500)
       const show = { title: 'Pricing page', path: files[0].file, note: 'A first look: the three plans. The picture and yearly prices come next' }
       const seen = await this.call('show_result', show)
       // The app opened the page itself and says what is wrong with it. That is really so, and really fixed.

@@ -42,7 +42,7 @@ const Turn = memo(function Turn({ chatId, turn, leadId, first }: { chatId: strin
           {answered && (turn.told ? (
             <span className="flex h-7 items-center gap-1.5 px-2"><Check className="size-3.5 text-ok" strokeWidth={2.4} />In the chat</span>
           ) : (
-            <button type="button" data-take onClick={() => { takeIntoChat(chatId, turn); closeSide() }} className={act}>
+            <button type="button" data-take onClick={() => { takeIntoChat(chatId, turn); closeSide('box') }} className={act}>
               <CornerUpLeft className="size-3.5" strokeWidth={2} />Take into the chat
             </button>
           ))}
@@ -175,6 +175,7 @@ function Sheet({ chatId }: { chatId: string }) {
             value={draft}
             maxLength={SIDE_CHARS}
             disabled={!lead}
+            data-asks-side
             aria-label="Your question on the side"
             placeholder={working && name ? `Ask while ${name} works` : 'Ask about this chat'}
             onChange={(e) => {
@@ -208,8 +209,9 @@ const writes = (t: Element | null): boolean => !!t && (/^(INPUT|TEXTAREA|SELECT)
 const onTop = (): boolean => !!document.querySelector('[role="menu"], [role="listbox"], [role="alertdialog"], [role="dialog"]:not([data-side-sheet])')
 
 /**
- * A question on the side: a small sheet over the work, which stays in view and goes on behind it. "?" opens it when
- * no text field has the keys, Esc puts it away, and what was asked stays with the chat it was asked in.
+ * A question on the side: a small sheet over the work, which stays in view and goes on behind it. Alt+Enter opens it
+ * from anywhere in the chat and "?" when no text field has the keys, Esc puts it away, and what was asked stays with
+ * the chat it was asked in.
  */
 export function SideSheet() {
   const chatId = useSide((s) => s.open)
@@ -227,11 +229,16 @@ export function SideSheet() {
         e.preventDefault()
         e.stopPropagation()
         closeSide()
-      } else if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (!s.chatId || !sideFits(s) || s.modal || s.viewer || writes(document.activeElement) || onTop()) return
-        e.preventDefault()
-        openSide(s.chatId)
+        return
       }
+      const plain = e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey
+      const always = e.key === 'Enter' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
+      if ((!plain && !always) || !s.chatId || !sideFits(s) || s.modal || s.viewer || onTop()) return
+      // The boxes for writing ask what stands in them.
+      if (plain ? writes(document.activeElement) : (e.target as Element | null)?.closest?.('[data-asks-side]')) return
+      e.preventDefault()
+      e.stopPropagation()
+      openSide(s.chatId)
     }
     // Before the message box hears it: there Esc stops the work.
     window.addEventListener('keydown', onKey, true)

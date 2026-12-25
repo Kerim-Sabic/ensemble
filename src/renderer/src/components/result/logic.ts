@@ -1,7 +1,7 @@
 // The parts of the result view that are plain arithmetic and words: how a page sits in the stage, where an outline,
 // a pin and a bubble go, which version is on show and what is said about it, and what a set of pins becomes when it
 // is sent. Nothing here touches the window, so all of it is checked in scripts/checks/result90.ts.
-import { MARK_LIMITS, type Box, type DevRun, type PageMark, type PageMarks, type PointedAt, type Shown, type ShownVersion, type TriedStyle } from '@shared/preview'
+import { MARK_LIMITS, pointedWords, quoted, type Box, type DevRun, type PageMark, type PageMarks, type PointedAt, type Shown, type ShownVersion, type TriedStyle } from '@shared/preview'
 
 // ───────────── how a page sits in the stage ─────────────
 
@@ -257,11 +257,10 @@ export function toMarks(shown: Pick<Shown, 'id' | 'title' | 'path' | 'url' | 'fu
   return { shownId: shown.id, title: shown.title, target: shown.url || shown.path || shown.full || shown.title, view: { w: Math.round(view.w), h: Math.round(view.h) }, marks }
 }
 
-/** The words that go with the marks: short, so the row in the chat reads well even where marks are not drawn. */
-export const sayMarks = (m: Pick<PageMarks, 'title' | 'marks'>): string => `${changes(m.marks.length)} to ${m.title}`
 export const changes = (n: number): string => (n === 1 ? '1 change' : `${n} changes`)
-/** The message says nothing beyond its marks: the words are the ones put there for it, by the window or by the app. */
-export const onlyMarks = (text: string, m: Pick<PageMarks, 'title' | 'marks'>): boolean => text === sayMarks(m) || /^Change (this|these \d+ things) in ".*"\.$/.test(text)
+/** The message says nothing beyond its marks: the words are the ones the app put there for it. The last two are how it said so before. */
+export const onlyMarks = (text: string, m: Pick<PageMarks, 'title' | 'marks'>): boolean =>
+  text === pointedWords(m.marks.length) || text === `${changes(m.marks.length)} to ${m.title}` || /^Change (this|these \d+ things) in ".*"\.$/.test(text)
 
 /** Sent pins are done once a newer version of their page is on show. */
 export function settle(pins: Pin[], shownId: string, version: number): Pin[] {
@@ -362,11 +361,30 @@ export const versionsOf = (s: Shown): ShownVersion[] => (s.versions?.length ? [.
 /** "Main, 4 min ago". */
 export const whoWhen = (v: Pick<ShownVersion, 'by' | 'at'>, now: number): string => cap(`${v.by ? `${v.by}, ` : ''}${ago(v.at, now)}`)
 
+// ───────────── a link to another website ─────────────
+
+/** An address in the parts a person reads: which website it is comes first, and what is only there to look like one goes. */
+export interface LinkParts { url: string; scheme: string; host: string; rest: string; long: boolean }
+
+export function linkParts(raw: string): LinkParts | null {
+  try {
+    const u = new URL(raw)
+    if (!/^https?:$/.test(u.protocol) || !u.host || raw.length > 8_000) return null
+    // "https://bank.example@elsewhere.example" is elsewhere.example.
+    u.username = ''
+    u.password = ''
+    const rest = u.href.slice(`${u.protocol}//${u.host}`.length)
+    return { url: u.href, scheme: `${u.protocol}//`, host: u.host, rest: rest === '/' ? '' : rest, long: rest.length > 160 }
+  } catch {
+    return null
+  }
+}
+
 /** The request that asks for an older version, for when its files were not kept or somebody is at work on them. */
 export function askForVersion(s: Shown, v: ShownVersion): string {
   const d = new Date(v.at)
   const at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  return `Please bring back version ${v.v} of "${s.title}" (${s.path || s.url || s.title}), ${v.by ? `the one by ${v.by} ` : ''}from ${at}.${v.look ? ` This is how it looked: ${v.look}` : ''}`
+  return `Please bring back version ${v.v} of "${quoted(s.title)}" (${s.path || s.url || s.title}), ${v.by ? `the one by ${v.by} ` : ''}from ${at}.${v.look ? ` This is how it looked: ${v.look}` : ''}`
 }
 
 /** Words out of an answer, as a quote with room for the person's own under it. A long one keeps its beginning and its end. */
@@ -458,14 +476,16 @@ export function step(prop: Quick, current: string | undefined, dir: 1 | -1): str
   return sides.map((s) => `${s === 0 && !all ? 0 : next(SPACE_STEPS, s, dir)}px`).join(' ')
 }
 
-/** A look as a person reads it: "16", "600", "12 · 24", "Round". */
+/** A look as a person reads it: "16", "Bold", "24", "Round". Of a space with several sides, the widest. */
 export function shortValue(prop: Quick, v: string | undefined): string {
   if (!v) return '–'
   if (prop === 'border-radius') return /%/.test(v) || (px(v) ?? 0) >= 999 ? 'Round' : String(Math.round(px(v) ?? 0))
   if (prop === 'padding') {
-    const s = v.split(/\s+/).map((x) => Math.round(px(x) ?? 0))
-    const [t, r = t, b = t, l = r] = s
-    return t === b && r === l ? (t === r ? String(t) : `${t}·${r}`) : s.join(' ')
+    return String(Math.max(...v.split(/\s+/).map((x) => Math.round(px(x) ?? 0))))
+  }
+  if (prop === 'font-weight') {
+    const n = px(v) ?? 400
+    return n < 350 ? 'Light' : n < 450 ? 'Normal' : n < 550 ? 'Medium' : n < 650 ? 'Half bold' : n < 750 ? 'Bold' : 'Heavy'
   }
   return String(Math.round(px(v) ?? 0))
 }

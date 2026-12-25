@@ -97,12 +97,17 @@ for(const k of['wheel','touchstart','keydown','pointerdown'])addEventListener(k,
 const go=()=>{if(off)return;r.style.scrollBehavior='auto';scrollTo(x,y);r.style.scrollBehavior=b;if(!b&&!r.getAttribute('style'))r.removeAttribute('style');if(Math.abs(scrollY-y)>2&&n++<20)setTimeout(go,60)};go();addEventListener('load',go,{once:true})}`
 
 /**
- * Links to elsewhere open in the person's browser, only after a real click. A served page says which one it was
- * (PreviewFrames.out). A program's page asks for the whole window, which its sandbox lets through after a click, and the
- * main process turns that into the same. A link meant for a new tab stays in the frame when it is the page's own.
+ * A pressed link to elsewhere is told to the window, which shows its address and asks before the person's browser opens
+ * it (result/guard.ts). Nothing else gets out: no window.open, no form. A link meant for a new tab stays in the frame
+ * when it is the page's own.
  */
-export const LINKS = String.raw`function(){const away=h=>{try{const u=new URL(h,document.baseURI);return /^https?:$/.test(u.protocol)&&u.origin!==location.origin?u.href:null}catch(e){return null}},f=window.fetch,
-say=location.protocol==='ensemble-site:'?u=>{f('/.ensemble/out',{method:'POST',body:u}).catch(()=>{})}:null;
-addEventListener('click',e=>{const a=e.target&&e.target.closest&&e.target.closest('a[href],area[href]');if(!a||e.defaultPrevented)return;const u=away(a.href);if(u&&say){e.preventDefault();say(u)}else if(u){a.target='_top';a.rel=''}else if(a.target&&a.target!=='_self')a.target='_self'});
+export const LINKS = String.raw`function(){const away=h=>{try{const u=new URL(h,document.baseURI);return /^https?:$/.test(u.protocol)&&u.origin!==location.origin?u.href:null}catch(e){return null}};
+const go=e=>{const a=e.composedPath().find(n=>/^(A|AREA)$/.test(n.tagName||'')&&n.href);if(!a||e.defaultPrevented)return;const u=away(a.href);
+if(u){e.preventDefault();if(!e.isTrusted)return;const r=a.getBoundingClientRect(),k=!e.detail;parent.postMessage({ensemblePreview:1,kind:'link',url:u,x:k?r.x+r.width/2:e.clientX,y:k?r.bottom:e.clientY},'*')}
+else if(a.target&&a.target!=='_self')a.target='_self'};
+addEventListener('click',go);addEventListener('auxclick',e=>{if(e.button===1)go(e)});
 document.addEventListener('submit',e=>{const f=e.target;if(f&&f.target&&f.target!=='_self')f.target='_self'},true);
-window.open=h=>{const u=away(h||'');try{if(u&&say)say(u);else if(u)top.location.href=u;else if(h)location.href=h}catch(e){}return null}}`
+window.open=h=>{try{if(h&&!away(h))location.href=h}catch(e){}return null}}`
+
+/** Says that the person pressed inside the page, in it and in every frame it holds: only then may it have the keyboard. */
+export const PRESS = String.raw`function(){addEventListener('pointerdown',e=>{if(e.isTrusted)top.postMessage({ensemblePreview:1,kind:'press'},'*')},{capture:true,passive:true})}`

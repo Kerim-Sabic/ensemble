@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { adviseModel, budgetOf, modelForTier } from '@shared/budget'
 import { leadOf, useStore } from '@/store'
 import { MenuItem, MenuLabel } from '../../ui'
+import { Orb } from '../../Orb'
 
 export function LeadHint() {
   const smart = useStore((s) => s.settings.smartModels)
@@ -30,7 +31,7 @@ export function LeadHint() {
   const picked = draftLead === hint.other.id
   return <>
     <MenuLabel>Lead this chat</MenuLabel>
-    <MenuItem onSelect={() => setDraftLead(picked ? null : hint.other.id)}
+    <MenuItem icon={<Orb account={picked ? usual : hint.other} size={15} />} onSelect={() => setDraftLead(picked ? null : hint.other.id)}
       hint={picked ? usual.name + ' on ' + hint.now : hint.top + (hint.left !== undefined ? ' · ' + Math.round(hint.left * 100) + '% left' : '')}>
       {picked ? 'Keep ' + usual.name : 'Let ' + hint.other.name + ' lead'}
     </MenuItem>

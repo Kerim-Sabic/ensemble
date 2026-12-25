@@ -9,6 +9,8 @@ import { cropped, empty, isLight, kindOf, offers, parseColor, placeBubble, resiz
 import { SwapPanel, type Swap } from './SwapPanel'
 
 const WIDTH = 304
+/** Always there beside the page's own colours: a grey page would else offer only greys. */
+const BASIC = ['#dc2626', '#16a34a', '#2563eb', '#f59e0b', '#ffffff', '#111111']
 
 export function Bubble({
   chatId, pins, cropping, anchor, stage, keepBottom, colors, onChange, onCrop, onKeep, onSend, onRemove, onClose,
@@ -33,7 +35,7 @@ export function Bubble({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [h, setH] = useState(236)
-  const [picked, setTarget] = useState<'color' | 'background-color'>('color')
+  const [picked, setTarget] = useState<'color' | 'background-color' | null>(null)
   const [swapping, setSwapping] = useState(false)
   const first = pins[0]
   const at = first.at
@@ -52,7 +54,7 @@ export function Bubble({
   const element = !!at && !first.area
   const can = offers(element ? at : null)
   const colour = can.text || can.fill
-  const target = can.text && can.fill ? picked : can.fill ? 'background-color' : 'color'
+  const target = can.text && can.fill ? picked ?? (at?.name === 'button' ? 'background-color' : 'color') : can.fill ? 'background-color' : 'color'
   const now = (prop: string): string | undefined => first.tried[prop] ?? at?.styles[prop]
   const changed = (prop: string): boolean => first.tried[prop] !== undefined && first.tried[prop] !== at?.styles[prop]
   const nudge = (prop: Quick, dir: 1 | -1): void => {
@@ -60,7 +62,7 @@ export function Bubble({
     onChange({ tried: { [prop]: to === at?.styles[prop] ? null : to } })
   }
   const current = parseColor(now(target))
-  const swatches = [...new Set([...colors, '#ffffff', '#111111'])].slice(0, 9)
+  const swatches = [...new Set([...colors.slice(0, 4), ...BASIC])].slice(0, 8)
   const words = first.words ?? at?.text ?? ''
   const anyTried = Object.keys(first.tried).length > 0 || (first.words !== undefined && first.words !== at?.text) || !!first.swap || cropped(first.crop)
   // Opened again to change what it says, not to add it.

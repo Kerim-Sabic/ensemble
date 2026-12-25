@@ -53,7 +53,7 @@ import { onStage } from './lib/stage'
  * 'flow' is the Team view (who is talking to whom); 'team' is everyone's chat side by side;
  * 'now' is mission control: every chat that is being worked on, at once. 'away' is what happened while the person was gone.
  */
-export type View = 'chat' | 'flow' | 'team' | 'live' | 'result' | 'sources' | 'side' | 'memory' | 'library' | 'now' | 'inbox' | 'away'
+export type View = 'chat' | 'flow' | 'team' | 'live' | 'result' | 'sources' | 'memory' | 'library' | 'now' | 'inbox' | 'away'
 
 /** Views that are not about one chat, and so stay up whichever chat is open. */
 export const isGlobalView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox' || v === 'away'
@@ -487,6 +487,9 @@ export const useStore = create<State>((set, get) => {
       case 'focus-chat':
         // A notice for an inbox item that has no chat of its own (chatId '') opens the inbox.
         later.push(() => (ev.chatId ? void get().openChat(ev.chatId, ev.accountId) : get().setView('inbox')))
+        return null
+      case 'key':
+        later.push(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: ev.key, ctrlKey: ev.ctrl, altKey: ev.alt, bubbles: true, cancelable: true })))
         return null
       case 'summon':
         later.push(() => {

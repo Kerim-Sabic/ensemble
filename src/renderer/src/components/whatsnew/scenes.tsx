@@ -193,8 +193,8 @@ const Less: Scene = () => (
     <div>
       <h5>Your words get there sooner</h5>
       <div className="wn-bars">
-        <span>Before</span><i><b style={{ width: '100%', animationDelay: '4s', animationDuration: '1.14s' }} /></i><em className="wn-in wn-still" style={{ animationDelay: '5.1s' }}>0.57 s</em>
-        <span>Now</span><i><b data-now style={{ width: '8.8%', animationDelay: '5.4s', animationDuration: '0.1s' }} /></i><em data-now className="wn-in wn-still" style={{ animationDelay: '5.5s' }}>0.05 s</em>
+        <span>Before</span><i><b style={{ width: '100%', animationDelay: '1.2s', animationDuration: '1.14s' }} /></i><em className="wn-in wn-still" style={{ animationDelay: '2.3s' }}>0.57 s</em>
+        <span>Now</span><i><b data-now style={{ width: '8.8%', animationDelay: '2.6s', animationDuration: '0.1s' }} /></i><em data-now className="wn-in wn-still" style={{ animationDelay: '2.7s' }}>0.05 s</em>
       </div>
       <p>A second message to a ChatGPT agent, in our local test</p>
     </div>
