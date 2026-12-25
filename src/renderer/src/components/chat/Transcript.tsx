@@ -19,6 +19,7 @@ import { sameRows, windowOf } from '@/lib/windowing'
 import { build, guess, keepSame, NO_KIDS, withCounts, type Block } from './blocks'
 import { EndRow } from './EndRow'
 import { Made } from '../result/MadeCards'
+import { QuoteAnswer } from '../result/QuoteAnswer'
 import { requestStart } from '../ultra/activity'
 import { FoldRow } from './FoldRow'
 import { inOrder, settle, type FoldBlock, type ViewBlock } from './settle'
@@ -462,6 +463,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
           {compact && busy && state && (!runningRow || state.queued > 0) && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
         </div>
       </div>
+      {!compact && <QuoteAnswer chatId={chatId} within={ref} />}
       {away && (
         <button
           onClick={() => {
