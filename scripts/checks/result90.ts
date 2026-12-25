@@ -124,6 +124,7 @@ export default async function result90({ check, same }: Ctx) {
   const v2 = [shown({ version: 2, at: now })]
   same('result90: nothing is announced when the view first opens', arrival(null, v1, { id: null, version: 0 }, false, now), { kind: 'none' })
   same('result90: a newer version comes in with one line', arrival(v1, v2, { id: 's1', version: 1 }, false, now), { kind: 'show', shownId: 's1', line: 'Version 2 · Main, just now', other: false })
+  same('result90: an older version that was brought back says which one', arrival(v1, [shown({ version: 4, at: now, by: 'You', versions: [{ v: 4, at: now, by: 'You', back: 1 }] })], { id: 's1', version: 1 }, false, now), { kind: 'show', shownId: 's1', line: 'Version 1 is back, as version 4', other: false })
   same('result90: while the person points, a chip waits instead', arrival(v1, v2, { id: 's1', version: 1 }, true, now), { kind: 'wait', shownId: 's1', chip: 'Newer version', other: false })
   same('result90: the same version again is no news', arrival(v2, v2, { id: 's1', version: 2 }, false, now), { kind: 'none' })
   const more = [shown({ id: 's2', title: 'Checkout', at: now, by: 'Ada' }), ...v1]
@@ -176,6 +177,7 @@ export default async function result90({ check, same }: Ctx) {
   same('result90: the same thing is no change', whatChanged(at(), at(), { sameSize: true }), [])
   same('result90: another file behind a picture is a changed picture', whatChanged(pic, { ...pic, html: '<img src="boat.png">' }, { sameSize: true }), ['picture'])
   same('result90: and so is new content in the same file', whatChanged(pic, pic, { sameSize: true, picture: true }), ['picture'])
+  same('result90: which the page itself tells by what is in it', whatChanged({ ...pic, print: 'a1' }, { ...pic, print: 'b2', styles: { 'object-view-box': 'inset(0% 0% 0% 20%)' } }, { sameSize: true }), ['picture', 'crop'])
   same('result90: a file asked for again under a new address is the same one', whatChanged(pic, { ...pic, html: '<img src="hero.svg?2">' }, { sameSize: true }), [])
   same('result90: an element that went is said so', whatChanged(at(), null, { sameSize: true }), ['it is gone'])
 

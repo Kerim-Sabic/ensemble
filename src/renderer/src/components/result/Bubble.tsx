@@ -124,7 +124,7 @@ export function Bubble({
             <>
               <div className="grid grid-cols-2 gap-1.5">
                 <Act icon={<ArrowLeftRight className="size-3.5" />} on={swapping || !!first.swap} open={swapping} onClick={() => setSwapping(!swapping)}>Swap</Act>
-                <Act icon={cropping ? <Check className="size-3.5" /> : <Crop className="size-3.5" />} on={cropping || cropped(first.crop)} open={cropping} onClick={onCrop}>{cropping ? 'Crop is right' : 'Crop'}</Act>
+                <Act icon={cropping ? <Check className="size-3.5" /> : <Crop className="size-3.5" />} on={cropping || cropped(first.crop)} open={cropping} onClick={onCrop}>{cropping ? 'Keep this part' : 'Crop'}</Act>
               </div>
               {swapping && <SwapPanel chatId={chatId} value={first.swap} not={/\bsrc\s*=\s*"([^"?#]*)/.exec(at.html)?.[1]?.split('/').pop() || ''} onPick={(x) => onChange({ swap: x })} />}
             </>

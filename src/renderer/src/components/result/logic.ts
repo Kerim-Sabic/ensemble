@@ -283,7 +283,8 @@ export function whatChanged(was: PointedAt, now: PointedAt | null, how: { sameSi
   const out: string[] = []
   const word = (w: string): void => { if (!out.includes(w)) out.push(w) }
   const src = (h: string): string => /\bsrc\s*=\s*"([^"]*)"/.exec(h)?.[1]?.replace(/[?#].*$/, '') || ''
-  if (how.picture || src(was.html) !== src(now.html)) word('picture')
+  if (how.picture || src(was.html) !== src(now.html) || (was.print && now.print && was.print !== now.print)) word('picture')
+  if ((was.styles['object-view-box'] || '') !== (now.styles['object-view-box'] || '')) word('crop')
   if (was.text !== now.text) word('words')
   for (const [prop, name] of Object.entries(EVERYDAY)) if (was.styles[prop] !== undefined && now.styles[prop] !== undefined && was.styles[prop] !== now.styles[prop]) word(name)
   if (how.sameSize && !out.includes('size') && (Math.abs(was.box.w - now.box.w) > 3 || Math.abs(was.box.h - now.box.h) > 3) && !out.includes('words')) word('size')
@@ -400,7 +401,8 @@ export function arrival(prev: Shown[] | null, next: Shown[], current: { id: stri
   if (!prev || !next.length) return { kind: 'none' }
   const mine = next.find((s) => s.id === current.id)
   if (mine && mine.version > current.version) {
-    const line = versionLine(mine, now)
+    const back = mine.versions?.find((v) => v.v === mine.version)?.back
+    const line = back ? `Version ${back} is back, as version ${mine.version}` : versionLine(mine, now)
     return busy ? { kind: 'wait', shownId: mine.id, chip: 'Newer version', other: false } : { kind: 'show', shownId: mine.id, line, other: false }
   }
   const top = next[0]

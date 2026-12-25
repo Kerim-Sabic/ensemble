@@ -138,6 +138,8 @@ export interface PointedAt {
   styles: Record<string, string>
   /** Its opening tag, shortened. */
   html: string
+  /** For a picture: a short number of what is in it, so the same file with something else in it is known. */
+  print?: string
 }
 
 /** A change the person tried on the page itself before asking for it. */
@@ -211,5 +213,6 @@ export function cleanPoint(v: unknown): PointedAt | null {
     trail: clip(p.trail, MARK_LIMITS.trail),
     styles,
     html: clip(p.html, MARK_LIMITS.html),
+    ...(typeof p.print === 'string' && /^[0-9a-f]{1,8}$/.test(p.print) ? { print: p.print } : {}),
   }
 }

@@ -179,7 +179,7 @@ function Versions({ result, current, old, narrow, onVersion }: { result: ResultS
           picture={versionPicture(current, v, result.kept)}
           icon={KIND_ICON[current.kind]}
           title={`Version ${v.v}`}
-          line={i === 0 ? `Now · ${whoWhen(v, now)}` : whoWhen(v, now)}
+          line={i === 0 && old ? `Now · ${whoWhen(v, now)}` : whoWhen(v, now)}
           note={v.note}
           warn={v.found?.length ? lookLine(v.found) : undefined}
           on={v.v === on.v}

@@ -133,10 +133,10 @@ export function PageStage({
 
   const ready = useCallback(() => {
     setLoaded(true)
-    // A fresh load has forgotten what was tried on it.
-    for (const p of usePins.getState().pins[chatId] || NONE) if (p.shownId === shown.id && p.state === 'draft' && !empty(p)) tryOn(p)
+    // A fresh load has forgotten what was tried on it: a draft shows it again, and so does what was asked for and is not here yet.
+    for (const p of usePins.getState().pins[chatId] || NONE) if (p.shownId === shown.id && (p.state === 'draft' ? !empty(p) : p.state === 'sent' && p.sentVersion === shown.version)) tryOn(p)
     track()
-  }, [chatId, shown.id, track, tryOn])
+  }, [chatId, shown.id, shown.version, track, tryOn])
 
   const scrolled = useRef({ x: 0, y: 0 })
   useEffect(track, [f.w, f.h, track])
@@ -432,6 +432,8 @@ export function PageStage({
     void (async () => {
       const ids = arrived.split(',')
       const pinsNow = (): Pin[] => (usePins.getState().pins[chatId] || NONE).filter((p) => ids.includes(p.id))
+      // From here on the page speaks for itself, without what was tried on it.
+      for (const p of pinsNow()) if (p.at?.selector && !p.area) void engine().attempt(id, p.at.selector, null)
       // The page is read again, or only its styles are: both take a moment, and the copies of its files come after that.
       for (const wait of [350, 700, 1_500, 2_500]) {
         await new Promise((r) => setTimeout(r, wait))
@@ -699,8 +701,8 @@ export function PageStage({
           const b = areaNow(p) || p.box
           if (!b) return null
           const at = pinSpot(b, f)
-          // Out of view: it waits in the count at that edge, below.
-          if (at.off) return null
+          // Out of view: it waits in the count at that edge, below. While its picture is cropped the corner is for the hand.
+          if (at.off || p.id === cropping) return null
           const title = p.state === 'draft' ? `Change ${p.n}. Edit` : `Change ${p.n}, ${p.state === 'sent' ? 'asked for: ' : ''}${noteOf(p)}`
           // What was asked for stands beside its number until it is here, and then what is different.
           if (p.state !== 'draft') {

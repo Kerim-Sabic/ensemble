@@ -46,8 +46,12 @@ const own=A(n,'aria-label');if(own)w=own.slice(0,40);else if(/^(section|article|
 if(!w&&/^(main|nav|header|footer|aside|form|dialog)$/.test(g))w=g==='main'?'main':N[g]||g;
 if(w&&w!==trail[0])trail.unshift(w);n=n.parentElement}
 const st={};for(const p of['color','background-color','font-size','font-weight','padding','border-radius','gap']){let v=s.getPropertyValue(p);if(v==='rgba(0, 0, 0, 0)')v='transparent';if(v&&v!=='normal'&&!(p==='gap'&&!/flex|grid/.test(s.display)))st[p]=v}
+if(name==='picture'){const v=s.getPropertyValue('object-view-box');if(v&&v!=='none')st['object-view-box']=v}
+// A few grey levels of the picture itself: the same file with something else in it is known by that.
+let print='';if(t==='img'&&e.complete&&e.naturalWidth)try{const K=Symbol.for('ensemble.print');let m=W[K];if(!m){m=new WeakMap();Object.defineProperty(W,K,{value:m,configurable:true})}const had=m.get(e);
+if(had&&had.src===e.currentSrc)print=had.v;else{const c=new OffscreenCanvas(24,24).getContext('2d',{willReadFrequently:true});c.drawImage(e,0,0,24,24);let h=2166136261;for(const b of c.getImageData(0,0,24,24).data)h=Math.imul(h^b,16777619);print=(h>>>0).toString(16);m.set(e,{src:e.currentSrc,v:print})}}catch(x){}
 const o=e.cloneNode(false);let html=(o.outerHTML||'').slice(0,600);const z=html.lastIndexOf('</');if(z>0)html=html.slice(0,z);
-return{box:{x:r.x,y:r.y,w:r.width,h:r.height},tag:t,name,text,selector:sel,trail:trail.join(' › '),styles:st,html}}`
+return{box:{x:r.x,y:r.y,w:r.width,h:r.height},tag:t,name,text,selector:sel,trail:trail.join(' › '),styles:st,html,print}}`
 
 /** Where these elements are now, in the page's own view. Null for one that is gone or not drawn. */
 export const WHERE = String.raw`function(q){return q.map(s=>{try{const r=document.querySelector(s).getBoundingClientRect();return r.width||r.height?{x:r.x,y:r.y,w:r.width,h:r.height}:null}catch(x){return null}})}`
