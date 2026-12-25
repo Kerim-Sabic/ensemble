@@ -2,7 +2,7 @@
 import type { PointedAt, Shown } from '../../src/shared/preview'
 import {
   CROP, WHOLE, ago, areaNow, arrival, askForVersion, boxOf, changes, cropOf, cropStyle, cropped, dragCrop, dragged, gathered, empty, fit, fixRequest, labelSpot, lineOf, noteOf, offers, onlyMarks, palette, parseColor, parseTable, pick, pinLine, pinSpot,
-  placeBubble, px, renumber, resized, sayMarks, seen, settle, shortValue, step, toHex, toMarks, toPage, toStage, triedLine, triedOf, versionLine, versionsOf, whatChanged, whoWhen, whyFailed,
+  placeBubble, px, quoteOf, renumber, resized, sayMarks, seen, settle, shortValue, step, toHex, toMarks, toPage, toStage, triedLine, triedOf, versionLine, versionsOf, whatChanged, whoWhen, whyFailed,
   type Offers, type Pin,
 } from '../../src/renderer/src/components/result/logic'
 import type { Ctx } from './ctx'
@@ -189,6 +189,10 @@ export default async function result90({ check, same }: Ctx) {
   same('result90: without a name only the time', whoWhen({ at: now }, now), 'Just now')
   const wish = askForVersion(kept, { ...kept.versions![0], look: 'C:/looks/1.jpg' })
   check('result90: asking for a version names it, its file and how it looked', /^Please bring back version 1 of "Pricing page" \(site\/pricing\.html\), the one by Main from \d\d:\d\d\. This is how it looked: C:\/looks\/1\.jpg$/.test(wish), wish)
+
+  same('result90: words out of an answer become a quote with room under it', quoteOf(' The discount is 20%.  \n\n\n\nSay the word. '), '> The discount is 20%.\n>\n> Say the word.\n\n')
+  const long = quoteOf(`Start ${'a '.repeat(2000)}end`)
+  check('result90: a long one keeps its beginning and its end', long.length < 960 && long.startsWith('> Start a') && / … /.test(long) && long.endsWith('a end\n\n'), String(long.length))
 
   // ───────────── tables, and a project that does not start ─────────────
   same('result90: a table with commas, quotes and a line break in a cell', parseTable('Plan,Price,Note\nTeam,"1,200","two\nlines"\n"Say ""hi""",5,\n').rows, [['Plan', 'Price', 'Note'], ['Team', '1,200', 'two\nlines'], ['Say "hi"', '5', '']])

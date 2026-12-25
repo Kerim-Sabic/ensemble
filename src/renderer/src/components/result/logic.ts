@@ -369,6 +369,13 @@ export function askForVersion(s: Shown, v: ShownVersion): string {
   return `Please bring back version ${v.v} of "${s.title}" (${s.path || s.url || s.title}), ${v.by ? `the one by ${v.by} ` : ''}from ${at}.${v.look ? ` This is how it looked: ${v.look}` : ''}`
 }
 
+/** Words out of an answer, as a quote with room for the person's own under it. A long one keeps its beginning and its end. */
+export function quoteOf(text: string, most = 900): string {
+  const t = text.replace(/\r/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim()
+  const short = t.length <= most ? t : `${t.slice(0, Math.round(most * 0.7)).trimEnd()} … ${t.slice(-Math.round(most * 0.3)).trimStart()}`
+  return `${short.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')}\n\n`
+}
+
 /** The one on show: the one the person chose while it is still there, else the newest. */
 export const pick = (shown: Shown[], wanted: string | null): Shown | null => shown.find((s) => s.id === wanted) || shown[0] || null
 
