@@ -15,7 +15,7 @@ import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
-import { previewHandlers } from './preview'
+import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -91,7 +91,7 @@ if (TESTING) app.setPath('userData', path.join(dataDir, 'profile'))
 // Test runs can stay off the screen entirely: the window is drawn but never shown.
 const HIDDEN = process.env.ENSEMBLE_HIDDEN === '1'
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }, IUI_PRIVILEGES])
+protocol.registerSchemesAsPrivileged([{ scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }, IUI_PRIVILEGES, SITE_PRIVILEGES])
 
 // Voice checks without a person: a scripted test run can hear a recording as if it were the
 // microphone (ENSEMBLE_FAKE_MIC names a WAV). Never in normal use.
@@ -297,6 +297,7 @@ function createWindow(): void {
   })
   if (saved.maximized && !HIDDEN) win.maximize()
   guardFrames(win.webContents)
+  previews?.guard(win.webContents)
   // A page that starts again has no picture open.
   win.webContents.on('did-finish-load', () => {
     if (!dimmed) return
@@ -477,6 +478,8 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e, url) => {
+    // Asked by a page beside the chat: never here, at most in the person's browser (src/main/preview/frame.ts).
+    if (previews?.leaves(e.initiator, url)) return e.preventDefault()
     if (url !== win?.webContents.getURL()) {
       e.preventDefault()
       if (/^https?:/.test(url)) void shell.openExternal(url)
@@ -600,6 +603,8 @@ const estimates = new ReviewEstimator()
 // The person's own browser, through the Ensemble extension. Made once the app is ready: the real bridge, a pretend
 // one for the demo team, and none at all for a test run on real accounts (which must not open a port or pair).
 let brave: BraveBridge | null = null
+/** Pages and programs open beside the chat (src/main/preview). */
+let previews: ReturnType<typeof startPreviews> | null = null
 const BRAVE_OFF: BraveStatus = { state: 'off', port: 0, tabs: 0, agentTabs: 0, folder: '' }
 function registerIpc(): void {
   const handlers: Record<string, (...args: never[]) => unknown> = {
@@ -751,7 +756,7 @@ function registerIpc(): void {
     evidence: (chatId: string, ref: Parameters<typeof hub.evidence>[1]) => hub.evidence(String(chatId), ref),
     unattendedToday: () => hub.guard.today(),
     tracePath: async (chatId: string) => hub.tracePath(String(chatId)),
-    steer: async (req: Parameters<typeof hub.steer>[0]) => hub.steer(req),
+    steer: async (req: Parameters<typeof hub.steer>[0]) => hub.steer(req?.marks ? await hub.results.marked(req) : req),
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
@@ -790,7 +795,7 @@ function registerIpc(): void {
     },
     videoCapability: (id: string) => hub.videoCapability(id),
     previewPlacement: (id: string) => hub.previewPlacement(id),
-    ...previewHandlers(),
+    ...previewHandlers(() => hub.results),
     clipSizes: (paths: string[]) => clipSizes(paths),
     estimateClips: (id: string, paths: string[]) => estimates.start(id, paths),
     cancelEstimate: (id: string) => estimates.cancel(id),
@@ -835,7 +840,7 @@ function registerIpc(): void {
       return r.filePath
     },
 
-    send: (req: Parameters<typeof hub.send>[0]) => hub.send(req),
+    send: async (req: Parameters<typeof hub.send>[0]) => hub.send(req?.marks ? await hub.results.marked(req) : req),
     // No chat yet: the program is started for the one Send will make (hub prepareNew).
     prepareChat: (chatId: string, to: string, draft: string, fresh?: { cwd?: string | null; folderId?: string | null }) =>
       chatId ? hub.prepare(String(chatId), String(to), String(draft || ''))
@@ -986,6 +991,7 @@ function registerIpc(): void {
   }
 
   ipcMain.handle('ensemble', async (_e, method: string, ...args: unknown[]) => {
+    if (PREVIEW_CALLS.has(method) && (!win || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     if (['estimateClips', 'cancelEstimate', 'scanFilm', 'cancelFilmScan', 'saveFilmProject', 'previewDeliverable', 'saveDeliverableCopy'].includes(method) &&
         (!win || _e.sender !== win.webContents || _e.senderFrame !== win.webContents.mainFrame)) throw new Error('Use the main window for this action.')
     const fn = handlers[method]
@@ -1099,6 +1105,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
 
   app.on('before-quit', (event) => {
     filmJobs.stopAll()
+    hub?.results.dev.endNow()
     estimates.cancel()
     if (!quitting && !TESTING) note('lifecycle', { event: 'quitting', pid: process.pid })
     try { hub?.flushBeforeUpdate() } catch (error) { note('shutdown', error) }
@@ -1131,7 +1138,8 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     // Voice: the window may use the microphone (sound only, never the camera), and nothing else may.
     // Other permissions are answered as Electron always did here.
     session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) => {
-      if (permission !== 'media') return cb(true)
+      // A page beside the chat (src/main/preview) or a mini app gets no rights at all.
+      if (permission !== 'media') return cb(!previews?.asks(wc, details))
       // Only the app's own page asks: not a mini app's frame inside it, not a web page.
       const url = details.requestingUrl || ''
       const page = url.startsWith('file:') || (isDev && !!process.env.ELECTRON_RENDERER_URL && url.startsWith(process.env.ELECTRON_RENDERER_URL))
@@ -1219,6 +1227,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       },
     })
     applyTheme(hub.settings.theme)
+    previews = startPreviews(() => hub.results, { window: () => win, openExternal: (url) => void shell.openExternal(url) })
     registerIpc()
     createWindow()
     if (START_CHECK) return app.exit(await startCheck(win!, hub.start(), START_CHECK, app.getVersion()))

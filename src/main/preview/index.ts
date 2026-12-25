@@ -1,18 +1,45 @@
 // What a chat made, running beside the conversation: the engine's side (shapes in src/shared/preview.ts).
-import type { ResultState } from '@shared/preview'
+// The window's calls, tied to the hub's list (results.ts) and to the frame (frame.ts).
+import { protocol } from 'electron'
+import type { Results } from './results'
+import { SITE_PRIVILEGES, SITE_SCHEME, serveSite } from './site'
+import { PREVIEW_SANDBOX, PreviewFrames, type FrameHost } from './frame'
 
-/** The window's calls. Until the engine is in place nothing is on show. */
-export function previewHandlers(): Record<string, (...args: never[]) => unknown> {
+export { PREVIEW_SANDBOX, SITE_PRIVILEGES, SITE_SCHEME }
+
+/** The calls only the window's own page may make: never a frame inside it. */
+export const PREVIEW_CALLS = new Set(['result', 'previewOpen', 'previewClose', 'previewOnline', 'previewPoint', 'previewScroll', 'previewTry', 'previewShot', 'devStart', 'devStop'])
+
+let frames: PreviewFrames | null = null
+
+/** Serves the pages and guards their frames. Call once, when the app is ready and the hub is there. */
+export function startPreviews(results: () => Results | undefined, host: FrameHost): PreviewFrames {
+  frames = new PreviewFrames(results, host)
+  protocol.handle(SITE_SCHEME, async (req) => {
+    const id = new URL(req.url).hostname
+    const open = results()?.open.get(id)
+    if (!open?.site) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain', 'Content-Security-Policy': "default-src 'none'" } })
+    return serveSite(open.site, { url: req.url, method: req.method, range: req.headers.get('range'), body: () => req.text(), onAsked: () => results()?.asked(id) })
+  })
+  return frames
+}
+
+/** The window's calls. */
+export function previewHandlers(results: () => Results): Record<string, (...args: never[]) => unknown> {
+  const frame = (): PreviewFrames => {
+    if (!frames) throw new Error('Not ready yet.')
+    return frames
+  }
   return {
-    result: (chatId: string): ResultState => ({ chatId: String(chatId), shown: [], scripts: [] }),
-    previewOpen: () => ({ error: 'There is nothing to show yet.' }),
-    previewClose: () => undefined,
-    previewOnline: () => undefined,
-    previewPoint: () => null,
-    previewScroll: () => undefined,
-    previewTry: () => undefined,
-    previewShot: () => null,
-    devStart: () => undefined,
-    devStop: () => undefined,
+    result: (chatId: string) => results().state(String(chatId)),
+    previewOpen: (chatId: string, shownId: string) => results().openPreview(String(chatId), String(shownId)),
+    previewClose: (id: string) => results().closePreview(String(id)),
+    previewOnline: (id: string, on: boolean) => results().online(String(id), on === true),
+    previewPoint: (id: string, at: { x: number; y: number }) => frame().point(String(id), at),
+    previewScroll: (id: string, by: { x: number; y: number }) => frame().scroll(String(id), by),
+    previewTry: (id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null) => frame().attempt(String(id), String(selector), change),
+    previewShot: (id: string, box?: { x: number; y: number; w: number; h: number }) => frame().shot(String(id), box),
+    devStart: (chatId: string, script: string) => results().devStart(String(chatId), String(script)),
+    devStop: (chatId: string) => results().dev.stop(String(chatId)),
   }
 }

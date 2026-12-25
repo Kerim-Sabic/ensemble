@@ -7,6 +7,7 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
+import { applyMarks, demoSitePage, planMarks, writeDemoSite } from './demo-site'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
 import { PartialInput } from '@shared/partial-input'
@@ -300,6 +301,11 @@ export class DemoRuntime implements AgentRuntime {
         .map((x) => x.text.replace(/^\(Sent while you were working[^)]*\)\s*/, '').trim())
         .join('\n')
       try {
+        const spots = await this.pointed(said)
+        if (spots !== null) {
+          if (!this.steerIn.length) return spots
+          continue
+        }
         await this.think(`A new message from you while I was working: "${said.slice(0, 120)}". Changing course.`, 500)
         const just = /just say\s+["“]?([^"”\n]+?)["”]?\s*$/i.exec(said)?.[1]
         const reply = just ? just.trim() : `Got your message while I was working, so I changed course: ${said}`
@@ -309,6 +315,24 @@ export class DemoRuntime implements AgentRuntime {
         if (!(e instanceof Steered)) throw e
       }
     }
+  }
+
+  /** Spots the person pointed at in the page on show: the page is really changed. Null when the message has none. */
+  private async pointed(text: string): Promise<string | null> {
+    if (!text.includes('<page-marks ')) return null
+    const plan = planMarks(this.o.cwd, text)
+    if (!plan) return this.said('I can see what you pointed at. This scripted team only changes the pricing page it made itself.')
+    const n = (text.match(/^\d+\. /gm) || []).length
+    await this.think(n === 1 ? 'One spot, with the exact element. Straight to its file.' : `${n} spots, each with its exact element. Straight to their files.`, 400)
+    await this.tool('Read', { file_path: plan.page }, numbered(plan.html), 300)
+    for (const e of plan.edits) await this.tool('Edit', { file_path: e.file, old_string: e.old, new_string: e.new }, 'Applied 1 edit', 350)
+    if (plan.edits.length) {
+      applyMarks(plan)
+      await this.call('show_result', { title: 'Pricing page', path: plan.page, note: 'With the changes you pointed at' })
+    }
+    const did = plan.edits.map((e) => `- ${e.said[0].toUpperCase()}${e.said.slice(1)}`).join('\n')
+    const not = plan.unsure.length ? `${did ? '\n\n' : ''}Not done: ${plan.unsure.map((u) => `“${u}”`).join(', ')}. This scripted team only understands simple wishes, such as bigger, bold, rounder, a colour, new words in quotes, or remove.` : ''
+    return this.said(`${did ? `Done, it is on the page beside the chat.\n\n${did}` : ''}${not}`)
   }
 
   /** Waits like the real thing would, but a stop cuts the wait short and ends the turn. */
@@ -1262,6 +1286,8 @@ export class DemoRuntime implements AgentRuntime {
     // The app's one follow-up when teammates had no part of an Ultra or Go crazy run: hand each a part, start nothing again.
     const left = /Your reply left (?:these teammates|this teammate) without any part of the work: ([^\n]+?)\. (?:Each|It) is/.exec(input.text)
     if (left) return this.branchCatchUp(left[1].split(', ').map((s) => s.trim()).filter(Boolean))
+    const spots = input.origin.kind === 'human' ? await this.pointed(input.text) : null
+    if (spots !== null) return spots
     const mode = /<way-of-working mode="(\w+)"/.exec(input.text)?.[1]
     if (mode) {
       const done = await this.modeTurn(mode, input)
@@ -1303,7 +1329,13 @@ export class DemoRuntime implements AgentRuntime {
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
       await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, testRun('all', 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s'), 1400)
       // Open the finished page and try the toggle, the way a person would check it.
-      const page = await this.call('browser', { action: 'open', url: demoPage() })
+      if (this.o.tools.some((t) => t.name === 'show_result')) {
+        const [site, style] = writeDemoSite(this.o.cwd, 2)
+        await this.tool('Edit', { file_path: site.file, old_string: '  <header>\n    <h1>', new_string: '  <header>\n    <img src="hero.svg" alt="A paper boat on still water">\n    <h1>' }, 'Applied 1 edit', 400)
+        await this.tool('Edit', { file_path: style.file, old_string: 'font-size: 34px;', new_string: 'font-size: 46px;' }, 'Applied 1 edit', 300)
+        await this.call('show_result', { title: 'Pricing page', path: site.file, note: 'Now with the picture, yearly prices and the Team plan standing out' })
+      }
+      const page = await this.call('browser', { action: 'open', url: fs.existsSync(demoSitePage(this.o.cwd)) ? demoSitePage(this.o.cwd) : demoPage() })
       const annual = /\[(\d+)\] button "Annual/.exec(page)?.[1]
       if (annual) {
         await this.pause(900)
@@ -1541,6 +1573,12 @@ export class DemoRuntime implements AgentRuntime {
       600,
     )
     await this.tool('Bash', { command: `npx vitest run ${api ? 'src/api' : 'src/pages'}`, description: api ? 'Run the API tests' : 'Run the page tests' }, testRun(api ? 'src/api' : 'src/pages', 'Test Files  3 passed (3)\n     Tests  14 passed (14)'), 1100)
+    // The page as it will look, on show as soon as there is something to look at.
+    if (isTask && !api && this.o.tools.some((t) => t.name === 'show_result')) {
+      const files = writeDemoSite(this.o.cwd, 1)
+      for (const f of files.slice(0, 2)) await this.tool('Write', { file_path: f.file, content: f.content }, 'File created', 500)
+      await this.call('show_result', { title: 'Pricing page', path: files[0].file, note: 'A first look: the three plans. The picture and yearly prices come next' })
+    }
     const text = isTask
       ? api
         ? 'Done.\n\n- Created `src/api/checkout.ts` with `createCheckout(plan)` and the webhook handler\n- Added `src/api/checkout.test.ts`\n- `npx vitest run src/api` passes (14 tests)\n\nNothing left open.'
