@@ -13,7 +13,7 @@ import { filesWritten, localAddress, localUrl, needsBuilding, order, shownKind, 
 import { managerOf, whyFailed } from '../../src/main/preview/dev'
 import { cleanMarks, lookupOf, marksNote, searchPlaces } from '../../src/main/preview/marks'
 import { Results } from '../../src/main/preview/results'
-import { demoPicture, demoSiteDir, planMarks, writeDemoSite } from '../../src/main/providers/demo-site'
+import { demoPictures, demoSiteDir, planMarks, writeDemoSite } from '../../src/main/providers/demo-site'
 import { cleanPoint, type PageMark, type PageMarks, type ResultState } from '../../src/shared/preview'
 import type { AgentRuntime, TurnInput } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
@@ -323,9 +323,9 @@ export default async (c: Ctx): Promise<void> => {
     { text: 'think about it', at: at({ name: 'text', text: 'Good to know' }) },
   ]))!
   check('preview90: in the demo, wishes really change the page', /article\.popular > a\.button \{ font-size: 18px; padding: 16px 20px; background-color: #2b7a55; color: #ffffff; \}/.test(plan.style) && plan.html.includes('<h1>Fair &lt;prices&gt;</h1>') && plan.unsure.join() === 'think about it', plan.edits.map((e) => e.said).join(' | '))
-  const boat = demoPicture(demo)
+  const [boat, nightBoat] = demoPictures(demo)
   const hero = path.join(path.dirname(files[0].file), 'hero.svg')
-  check('preview90: the demo\'s picture is the drawing on its page, kept beside the project', fs.readFileSync(boat, 'utf8') === fs.readFileSync(hero, 'utf8') && !path.relative(demo, boat).startsWith('site'), boat)
+  check('preview90: the demo\'s picture is the drawing on its page, kept beside the project', fs.readFileSync(boat, 'utf8') === fs.readFileSync(hero, 'utf8') && !path.relative(demo, boat).startsWith('site') && fs.readFileSync(nightBoat, 'utf8').includes('#1c2748'), boat)
   const img = at({ tag: 'img', name: 'picture', text: '', selector: 'header > img', html: '<img src="hero.svg">', styles: {} })
   const night = planMarks(demo, ask([{ text: 'Make it a night sky', at: img, crop: { x: 20, y: 0, w: 60, h: 100 } }]))!
   check('preview90: in the demo, a wish for a picture changes the picture, and a crop is kept in the page', !!night.picture?.includes('#1c2748') && /header > img \{ object-view-box: inset\(0% 20% 0% 20%\); \}/.test(night.style) && !night.unsure.length, night.edits.map((e) => e.said).join(' | '))
