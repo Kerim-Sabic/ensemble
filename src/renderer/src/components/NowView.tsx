@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, MoonStar, ArrowUpRight, CheckCheck, ChevronRight, FolderOpen, Pause, Play, Plus, Repeat, Search, ShieldQuestion, Square, SquarePen, Target, X } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, ChevronRight, FolderOpen, History, Pause, Play, Plus, Repeat, Search, ShieldQuestion, Square, Target, X } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
 import type { Account, AgentState, Chat, Item, Task } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, modelForTier, type WindowBudget } from '@shared/budget'
@@ -16,27 +16,27 @@ import { plain } from './auto/plain'
 import { UltraGlyph, UltraWord } from './ultra/Ultra'
 import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
-import { NeedsYouList, wantKey } from './NeedsYou'
+import { NeedsYouList } from './NeedsYou'
 import { TimeLeft } from './live/TimeLeft'
 import { PaceLeft } from './pace/PaceLeft'
 import { openAway } from './away/state'
 import { InboxList, markAllDone } from './watches/InboxList'
 import { WatchList } from './watches/WatchList'
 import { ApprovedForYou } from './watches/ApprovedForYou'
-import { groupInbox, inboxCount } from './watches/words'
+import { groupInbox } from './watches/words'
 import { openWatchEditor, startWatches, useWatches } from './watches/state'
 import { useRepo } from './watches/WatchEditor'
-import { goWant, onWaitingAsk, takeWaitingAsk } from '@/lib/goto'
-import { useNeeds } from './home/needs'
-import { blocking, wantDetail, type Want } from '@/lib/travel'
+import { goWant, onInboxAsk, openInbox, takeInboxAsk } from '@/lib/goto'
+import { useNeeds, useReady } from './home/needs'
+import { needCount, needWords, wantDetail, type Want } from '@/lib/travel'
 import { boardOf, findChats, pruneQuiet, RECENT_MS } from '@/lib/board'
 
-// Mission control (9.0): the one place for everything going on. Four tabs: Now (what waits for you, each chat at
-// work, the accounts), Inbox and Watches (what the watches found, and the watches themselves), Usage. "While you
-// were away" opens from here. The views 'now' and 'inbox' are both this page, on the tab the address names.
+// Mission control (9.0): the one place for everything going on. Four tabs: Now (what needs you, each chat at work, the
+// accounts), Inbox (everything that needs you, what is ready to read, what the watches found), Watches, and Usage.
+// "While you were away" opens from here. The views 'now' and 'inbox' are both this page, on the tab the address names.
 //
-// Nothing is said twice on Now: what waits for you is in one list at the top and not again in a chat's card; a chat
-// at work has one card (who does what, how far the plan is, how much time is left); a chat that went quiet is one
+// The headline says what needs the person before what runs. Nothing is said twice on Now: what needs you is in one
+// list at the top and not again in a chat's card; a chat at work has one card (who does what, how far the plan is, how much time is left); a chat that went quiet is one
 // row; an account is one line with the allowance that is closest to running out, and its details open on a click.
 // The drawing of the network lives in the Team view.
 
@@ -98,7 +98,8 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
         )}
       </span>
       <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-3">
-        {working > 0 && <span className="tabular">{working} working</span>}
+        {/* An account with nothing left does no work: its agents wait until it refills. */}
+        {working > 0 && !(tight && tight.w.pace === 'out') && <span className="tabular">{working} working</span>}
         {!out && tight && (tight.w.pace === 'save' || tight.w.pace === 'out') && <PaceChip pace={tight.w.pace} />}
         <ChevronRight aria-hidden className="size-3.5 text-ink-4 opacity-0 transition-opacity group-hover/acc:opacity-100 group-focus-visible/acc:opacity-100" />
       </span>
@@ -257,7 +258,6 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
             {all ? 'Show fewer' : `${working.length - MAX_LINES} more at work`}
           </button>
         )}
-        {want && <WaitsLine want={want} />}
         {!working.length && !want && (
           <button onClick={() => go()} className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] text-ink-3 hover:bg-hover hover:text-ink">
             <span className="min-w-0 flex-1 truncate">{chat.snippet ? plain(chat.snippet) : 'Nobody is working here right now.'}</span>
@@ -266,23 +266,6 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
         )}
       </div>
     </section>
-  )
-}
-
-/** What a chat at work waits for from you, in its own card: the chat is on the page once, with everything about it. */
-function WaitsLine({ want }: { want: Want }) {
-  const who = useStore((s) => (want.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
-  if (want.kind !== 'chat') return null
-  const d = wantDetail(want, who)
-  return (
-    <button type="button" data-want={wantKey(want)} onClick={() => goWant(want)} className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[12px] hover:bg-hover focus-visible:bg-hover">
-      <ShieldQuestion aria-hidden className={cn('size-3.5 shrink-0', d.tone === 'bad' ? 'text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-3')} strokeWidth={1.9} />
-      <span className={cn('min-w-0 flex-1 truncate font-medium', d.tone === 'bad' ? 'text-bad' : d.tone === 'warn' ? 'text-warn' : 'text-ink-2')}>{d.reason}</span>
-      <span className="flex shrink-0 items-center gap-1 font-medium text-ink">
-        {d.action}
-        <ArrowUpRight aria-hidden className="size-3" />
-      </span>
-    </button>
   )
 }
 
@@ -350,6 +333,9 @@ function writeTab(tab: Tab): void {
 }
 
 const FOUND_MAX = 40
+/** What needs you and what is ready to read, on Now: the rest is one click away, in the Inbox. */
+const MOST_NEEDS = 6
+const MOST_READY = 3
 
 /** One chat that is working towards a goal or running loops by itself, with a quick pause. */
 function AutopilotRow({ chat, now }: { chat: Chat; now: number }) {
@@ -486,7 +472,6 @@ export function MissionControl({ at }: { at: Here }) {
   const accounts = useStore((s) => s.accounts)
   const team = useAccounts()
   const leadId = useStore((s) => leadOf(s, null, true)?.id)
-  const newChat = useStore((s) => s.newChat)
   const setView = useStore((s) => s.setView)
   // Who is at work in which chat, as a string: the page redraws when that changes, not with each word written.
   // A chat in which everyone waits for an answer is not at work: it is in the list of what waits for you, and only there.
@@ -502,14 +487,12 @@ export function MissionControl({ at }: { at: Here }) {
   const liveIds = useMemo(() => new Set(workingIn.keys()), [workingIn])
   const working = useMemo(() => [...workingIn.values()].reduce((a, b) => a + b, 0), [workingIn])
   const wants = useNeeds()
+  const ready = useReady()
+  const needs = needCount(wants)
   const inboxOpen = useInboxOpen()
   const inboxItems = useWatches((s) => s.inbox)
-  const waiting = blocking(wants)
   const wanted = useMemo(() => wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])), [wants])
   const wantOf = useMemo(() => new Map(wants.flatMap((w) => (w.kind === 'chat' ? [[w.chatId, w] as const] : []))), [wants])
-  // What a chat at work waits for is said in that chat's card; the list at the top holds the rest.
-  const listed = useMemo(() => wants.filter((w) => w.kind !== 'chat' || !liveIds.has(w.chatId)), [wants, liveIds])
-  const inboxNeeds = useWatches((s) => (s.inbox ? inboxCount(s.inbox).needs : 0))
   const activeWatches = useWatches((s) => s.watches?.filter((w) => w.status === 'active').length || 0)
 
   // A chat stays on the board for a while after it goes quiet, so a finished one does not vanish from under you:
@@ -527,13 +510,12 @@ export function MissionControl({ at }: { at: Here }) {
   // A chat nobody has written in yet never went quiet: it is left off the board, so it takes no place from one that did.
   const begun = useMemo(() => chats.filter((c) => !!c.snippet || liveIds.has(c.id) || !!quietAt[c.id]), [chats, liveIds, quietAt])
   const { live, recent } = useMemo(() => boardOf({ chats: begun, live: liveIds, quietAt, now: Math.max(now, Date.now() - RECENT_MS / 2) }, wanted), [begun, liveIds, quietAt, now, wanted])
-  // A chat that waits for you is in the list at the top: not again among the ones that went quiet.
-  const quiet = useMemo(() => recent.filter((c) => !wantOf.has(c.id)), [recent, wantOf])
+  // A chat that needs you, or has a reply to read, is in the lists at the top: not again among the ones that went quiet.
+  const quiet = useMemo(() => recent.filter((c) => !wantOf.has(c.id) && !ready.some((w) => w.chatId === c.id)), [recent, wantOf, ready])
 
-  // "See all in Mission control" opens Now with everything waiting shown, whatever tab was left open; the tab the
-  // person picks themselves is the only one remembered.
-  const asked = useRef(at === 'now' && takeWaitingAsk())
-  const [tab, setTabState] = useState<Tab>(() => (asked.current ? 'now' : readTab(at)))
+  // "See all in the Inbox" opens the Inbox even when this address was left on Watches; the tab the person picks
+  // themselves is the only one remembered.
+  const [tab, setTabState] = useState<Tab>(() => (at === 'inbox' && takeInboxAsk() ? 'inbox' : readTab(at)))
   const setTab = (t: Tab): void => {
     writeTab(t)
     const to: Here = t === 'inbox' || t === 'watches' ? 'inbox' : 'now'
@@ -541,25 +523,7 @@ export function MissionControl({ at }: { at: Here }) {
     if (to !== at) return setView(to)
     setTabState(t)
   }
-  const [allWants, setAllWants] = useState(asked.current)
-  const wantsRef = useRef<HTMLElement>(null)
-  const [scrollTo, setScrollTo] = useState(asked.current ? 1 : 0)
-  useEffect(
-    () =>
-      onWaitingAsk(() => {
-        if (at !== 'now' || !takeWaitingAsk()) return
-        setTabState('now')
-        setAllWants(true)
-        setQuery('')
-        setScrollTo((n) => n + 1)
-      }),
-    [at],
-  )
-  useEffect(() => {
-    if (!scrollTo) return
-    const t = requestAnimationFrame(() => wantsRef.current?.scrollIntoView({ block: 'start' }))
-    return () => cancelAnimationFrame(t)
-  }, [scrollTo])
+  useEffect(() => onInboxAsk(() => at === 'inbox' && takeInboxAsk() && setTabState('inbox')), [at])
 
   const [query, setQuery] = useState('')
   const searching = query.trim().length > 0
@@ -567,20 +531,25 @@ export function MissionControl({ at }: { at: Here }) {
   const operators = team.filter(isOperator)
   const people = team.filter((a) => !isOperator(a))
 
+  const chatsAt = `${live.length} ${live.length === 1 ? 'chat is' : 'chats are'} at work`
   const title =
-    tab === 'usage' ? 'What the team has used' : tab === 'inbox' ? 'Inbox' : tab === 'watches' ? 'Watches' : working ? `${working} ${working === 1 ? 'agent is' : 'agents are'} working` : 'Nobody is working right now'
+    tab === 'usage' ? 'What the team has used' : tab === 'inbox' ? 'Inbox' : tab === 'watches' ? 'Watches' : needs ? needWords(needs) : live.length ? chatsAt : 'All quiet'
   const says =
     tab === 'usage'
       ? 'Cost and tokens by day, teammate, model and task, with where the month is heading.'
       : tab === 'inbox'
-        ? 'What the watches found, and what needs a word from you.'
+        ? needs
+          ? `${needWords(needs)}. What your watches found is here too.`
+          : 'Nothing needs you. What your watches found is here too.'
         : tab === 'watches'
           ? 'What the team keeps an eye on for you, and tells you about when it changes.'
-          : working
-            ? `In ${live.length} ${live.length === 1 ? 'chat' : 'chats'}${waiting ? `. ${waiting} ${waiting === 1 ? 'thing is' : 'things are'} held up until you decide` : '. Each runs on its own, so you can start another'}.`
-            : waiting
-              ? `${waiting} ${waiting === 1 ? 'thing is' : 'things are'} held up until you decide.`
-              : 'Start a chat and it shows up here. Several can run at the same time.'
+          : needs
+            ? live.length
+              ? `${chatsAt}, with ${working} ${working === 1 ? 'agent' : 'agents'}.`
+              : 'Nobody is at work.'
+            : live.length
+              ? `Nothing needs you. ${working === 1 ? 'One agent is' : `${working} agents are`} on it.`
+              : 'Nothing needs you, and nobody is at work.'
 
   return (
     <div className="page-ground h-full overflow-y-auto bg-surface-2" data-mission={tab}>
@@ -592,22 +561,19 @@ export function MissionControl({ at }: { at: Here }) {
             onChange={setTab}
             options={[
               { value: 'now', label: 'Now' },
-              { value: 'inbox', label: 'Inbox', badge: inboxNeeds || undefined },
+              { value: 'inbox', label: 'Inbox', badge: needs || undefined },
               { value: 'watches', label: 'Watches', badge: activeWatches || undefined },
               { value: 'usage', label: 'Usage' },
             ]}
           />
           <span className="flex-1" />
           <Button variant="ghost" onClick={openAway} data-open-away>
-            <MoonStar className="size-3.5" /> While you were away
-          </Button>
-          <Button variant="primary" onClick={() => newChat()}>
-            <SquarePen className="size-3.5" /> New chat
+            <History className="size-3.5" /> While you were away
           </Button>
         </header>
         <div className="mt-6 flex min-h-[50px] items-end gap-4">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[22px] leading-tight font-semibold tracking-[-0.025em]">{title}</h1>
+            <h1 data-needs={needs} className="truncate text-[22px] leading-tight font-semibold tracking-[-0.025em]">{title}</h1>
             <p className="mt-1 truncate text-[13px] text-ink-2">{says}</p>
           </div>
           {tab === 'inbox' && inboxOpen && (
@@ -678,33 +644,36 @@ export function MissionControl({ at }: { at: Here }) {
               </div>
             ) : (
               <>
-                {listed.length > 0 && (
-                  <section ref={wantsRef} aria-labelledby="now-wants" data-waiting className="mt-5 scroll-mt-4">
-                    <div className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
-                      <ShieldQuestion aria-hidden className="size-3.5" strokeWidth={1.9} />
-                      <h2 id="now-wants">Waiting for you</h2>
-                      <span className="tabular font-normal text-ink-4">{listed.length}</span>
-                      <span className="ml-auto hidden items-center gap-1 font-normal text-ink-4 sm:flex">
-                        <Kbd>Alt</Kbd>
-                        <Kbd>J</Kbd> goes to the next one
-                      </span>
-                    </div>
-                    <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
-                      <NeedsYouList wants={listed} limit={allWants ? undefined : 6} more={{ label: `Show all ${listed.length}`, onClick: () => setAllWants(true) }} />
-                      {allWants && listed.length > 6 && (
-                        <button type="button" onClick={() => setAllWants(false)} className="mt-1 ml-[34px] h-7 rounded-[7px] px-1.5 text-[12px] font-medium text-ink-3 hover:bg-hover hover:text-ink">
-                          Show fewer
-                        </button>
-                      )}
-                    </div>
-                  </section>
+                {(wants.length > 0 || ready.length > 0) && (
+                  <div data-waiting className="mt-5 space-y-5">
+                    {wants.length > 0 && (
+                      <section aria-labelledby="now-wants">
+                        <div className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
+                          <h2 id="now-wants">Needs you</h2>
+                          <span className="ml-auto hidden items-center gap-1 font-normal text-ink-4 sm:flex">
+                            <Kbd>Alt</Kbd>
+                            <Kbd>J</Kbd> goes to the next one
+                          </span>
+                        </div>
+                        <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
+                          <NeedsYouList wants={wants} limit={MOST_NEEDS} more={{ label: `See all ${needs} in the Inbox`, onClick: openInbox }} />
+                        </div>
+                      </section>
+                    )}
+                    {ready.length > 0 && (
+                      <section aria-labelledby="now-ready">
+                        <h2 id="now-ready" className="mb-2 text-[12px] font-medium text-ink-3">Ready to read</h2>
+                        <div className="rounded-[14px] bg-surface p-1.5 shadow-card">
+                          <NeedsYouList wants={ready} limit={MOST_READY} more={{ label: `See all ${ready.length} in the Inbox`, onClick: openInbox }} />
+                        </div>
+                      </section>
+                    )}
+                  </div>
                 )}
 
                 {live.length > 0 && (
                   <section aria-labelledby="now-live" className="mt-6">
-                    <h2 id="now-live" className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink-3">
-                      <Activity aria-hidden className="size-3.5" strokeWidth={1.9} /> At work <span className="tabular font-normal text-ink-4">{live.length}</span>
-                    </h2>
+                    <h2 id="now-live" className="mb-2 text-[12px] font-medium text-ink-3">At work</h2>
                     <div className="grid gap-2.5">
                       {live.map((c) => (
                         <ChatCard key={c.id} chat={c} accounts={accounts} leadId={leadId} want={wantOf.get(c.id)} />

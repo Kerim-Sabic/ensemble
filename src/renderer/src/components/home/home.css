@@ -26,6 +26,7 @@
 .home-needs [data-want] { min-height: 44px; }
 .home-answer { padding: 2px 6px 8px 34px; }
 .home-answer > * { margin: 0; max-width: none; animation: none; }
+.home-answer-wait { height: 128px; }
 
 /* at work now */
 .home-works { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -67,6 +68,7 @@
 .home-dones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .home-dones[data-n='1'] { grid-template-columns: minmax(0, 1fr); }
 .home-dones[data-n='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.home-new { font-weight: 550; color: var(--link); }
 .continue-row.home-done { display: flex; align-items: center; gap: 11px; width: auto; height: auto; min-height: 68px; padding: 8px 10px 8px 8px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); text-align: left; transition: box-shadow 0.15s, background 0.15s; }
 .dark .continue-row.home-done { background: #101216; }
 .continue-row.home-done:is(:hover, :focus-visible) { background: var(--surface); box-shadow: 0 0 0 1px var(--line-2), 0 8px 20px -16px rgba(20, 16, 8, 0.4); }
@@ -96,7 +98,8 @@
   .home-works, .home-dones, .home-dones[data-n='2'], .home-first { grid-template-columns: minmax(0, 1fr); }
   .home-step-act { display: none; }
 }
-.launchpad.calm .shortcuts { container: home / inline-size; }
+.launchpad.calm .home-parts { container: home / inline-size; }
+.home-ways .lp-starters { margin-top: 0; }
 @media (max-height: 680px) {
   .home-work .lv-tile, .home-works[data-n='1'] .lv-tile { height: 104px; }
   .home-step-main { min-height: 42px; }

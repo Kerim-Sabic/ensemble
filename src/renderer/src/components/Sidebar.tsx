@@ -1,18 +1,18 @@
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { memo, useMemo, useRef, useState, type DragEvent } from 'react'
 import { History } from 'lucide-react'
 import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '@shared/budget'
 import { supplyNow, supplyWords } from '@shared/failover'
-import { reviewsDue, reviewWords } from '@shared/work-copies'
-import { leadOf, useAccounts, useLiveByChat, useStore, useWorkByAccount, useWorkSummary } from '@/store'
+import { leadOf, useAccounts, useLiveByChat, useStore, isGlobalView, useWorkByAccount, useWorkSummary } from '@/store'
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from './ui'
 import { BudgetMeter, Orb, OrbStack } from './Orb'
 import { resetsTip } from './Resets'
 import { UltraGlyph } from './ultra/Ultra'
-import { useNeeds } from './home/needs'
+import { needWords, wantChip, wantSentence } from '@/lib/travel'
+import { useAtWork, useNeedCount, useNeeds, useReady } from './home/needs'
 import { rendered } from '@/lib/perf'
 import { isOperator } from '@shared/operator-ui'
 import { operatorLine } from './operator/OperatorParts'
@@ -71,19 +71,27 @@ function AutoMarks({ chat }: { chat: Chat }) {
   )
 }
 
-/** How many of the lead's replies each chat had when you last had it open. */
-const seenReplies = new Map<string, number>()
-
 const NO_LIVE: Account[] = []
 
-const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, onNewFolder }: { chat: Chat; active: boolean; live: Account[]; waiting: boolean; folders: Folder[]; onNewFolder(chat: Chat): void }) {
-  // Replies from the lead that arrived while you were elsewhere: a dot until you open the chat.
-  const replies = useStore((s) => s.unread[`${chat.id}:${leadOf(s, chat.id)?.id}`] || 0)
-  useEffect(() => {
-    if (active) seenReplies.set(chat.id, replies)
-  }, [active, chat.id, replies])
-  const unread = !active && replies > (seenReplies.get(chat.id) ?? 0)
-  const reviews = reviewsDue(chat)
+/** From this many chats on, a chat at rest takes one line: the list is read by its names. */
+const ONE_LINE_FROM = 12
+
+/** How a chat stands, from the lists every place shares (home/needs.ts): what it needs from you, or a reply to read. */
+interface Stands {
+  /** "Needs your OK", "3 to review": nothing when it needs nothing. */
+  need?: string
+  /** It ran into a problem. */
+  bad?: boolean
+  /** The same in a sentence. */
+  says?: string
+  unread?: boolean
+}
+const AT_REST: Stands = {}
+
+const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folders, onNewFolder }: { chat: Chat; active: boolean; live: Account[]; stands: Stands; /** One line, unless something goes on in it. */ short: boolean; folders: Folder[]; onNewFolder(chat: Chat): void }) {
+  const { need } = stands
+  // A reply that came while you were elsewhere: marked until you open the chat.
+  const unread = !active && !!stands.unread
   const openChat = useStore((s) => s.openChat)
   const setModal = useStore((s) => s.setModal)
   const run = useStore((s) => s.run)
@@ -91,6 +99,8 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
   const home = useStore((s) => s.env.home)
   const [renaming, setRenaming] = useState(false)
   const title = useRef<HTMLButtonElement>(null)
+  const auto = goalOpen(chat.goal) || liveLoops(chat.loops).length > 0 || !!chat.ultra
+  const line = short && !need && !live.length && !renaming
 
   const save = (title: string): void => {
     setRenaming(false)
@@ -106,13 +116,17 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
       }}
       onClick={() => !renaming && void openChat(chat.id)}
       data-chat-row
+      data-line={line || undefined}
       className={cn(
-        'group/chat relative flex cursor-default flex-col rounded-[10px] px-3 py-[7px] transition-colors duration-100',
+        'group/chat relative flex cursor-default rounded-[10px] px-3 transition-colors duration-100',
+        line ? 'h-[30px] items-center gap-2' : 'flex-col py-[7px]',
         active ? 'current-chat' : 'hover:bg-hover',
       )}
     >
-      <div className="flex min-h-[19px] items-start gap-2">
-        {chat.pinned && <Pin className="mt-1 size-3 shrink-0 text-ink-3" />}
+      {line && unread && <span data-says="new" className="absolute top-1/2 left-[3px] -mt-[3px] size-1.5 rounded-full bg-link"><span className="sr-only">New reply</span></span>}
+      {/* One line: the folder stands behind the name where there is room for it, and is left out whole where there is not. */}
+      <div className={cn(line ? 'mr-4 flex h-[18px] min-w-0 flex-1 flex-wrap gap-x-2 overflow-hidden' : 'flex min-h-[19px] items-start gap-2')}>
+        {chat.pinned && !line && <Pin className="mt-1 size-3 shrink-0 text-ink-3" />}
         {renaming ? (
           <input
             autoFocus
@@ -136,8 +150,8 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
             ref={title}
             data-open-chat
             aria-current={active ? 'page' : undefined}
-            title={chat.title}
-            className={cn('line-clamp-2 min-w-0 flex-1 rounded text-left text-[13px] leading-[18px] text-ink [overflow-wrap:anywhere] focus-visible:line-clamp-none', (active || unread) && 'font-medium')}
+            title={line ? `${chat.title}\n${folderLabel(chat.cwd, home)} · ${relative(chat.updatedAt)}` : chat.title}
+            className={cn('rounded text-left text-[13px] leading-[18px] text-ink', line ? 'max-w-full truncate' : 'line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] focus-visible:line-clamp-none', (active || unread) && 'font-medium')}
             onKeyDown={e => {
               if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
               if (e.key === 'Enter') {
@@ -161,36 +175,33 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
             {chat.title}
           </button>
         )}
+        {line && <span aria-hidden className="max-w-[45%] shrink-0 truncate text-[11.5px] leading-[18px] text-ink-4">{folderLabel(chat.cwd, home)}</span>}
       </div>
-      <div className="flex min-h-5 items-center gap-2 text-[11.5px] text-ink-3">
-        <span className="min-w-0 flex-1 truncate">{folderLabel(chat.cwd, home)}</span>
+      <div className={cn('flex items-center text-[11.5px] text-ink-3', line ? 'absolute top-0 right-3 h-full' : 'min-h-5 gap-2')}>
+        {!line && <span className="min-w-0 flex-1 truncate">{folderLabel(chat.cwd, home)}</span>}
         {!renaming && (
           <span className="flex shrink-0 items-center gap-1.5">
             {/* One thing, the one most worth knowing: it needs you, who is working, a new result, what runs by itself, or when. Never two. */}
-            {live.length > 0 && !waiting ? (
+            {live.length > 0 && !need ? (
               <span className="flex items-center gap-1.5" data-says="working" aria-label={live.map((a) => a.name).join(', ') + ' working'}>
                 <span className="text-ink-2">{live.length} working</span>
                 <OrbStack accounts={live.map((a) => ({ ...a, live: true }))} size={12} max={3} />
               </span>
             ) : (
               <span className={cn('flex items-center', live.length === 0 && 'transition-opacity group-focus-within/chat:opacity-0 group-hover/chat:opacity-0 group-has-[[data-state=open]]/chat:opacity-0')}>
-                {waiting ? (
-                  <span data-says="needs" className="font-medium text-warn">Needs your OK</span>
-                ) : reviews > 0 ? (
-                  <span data-says="needs" className="tabular font-medium text-warn" title={reviewWords(reviews)}>{reviews} to review</span>
-                ) : chat.recovery ? (
-                  <span data-says="needs" className="font-medium text-warn" title="Ensemble closed while the team was at work here">Cut short</span>
-                ) : unread ? (
+                {need ? (
+                  <span data-says="needs" className={cn('tabular font-medium', stands.bad ? 'text-bad' : 'text-warn')} title={stands.says}>{need}</span>
+                ) : unread && !line ? (
                   <span data-says="new" className="font-medium text-link">New reply</span>
-                ) : goalOpen(chat.goal) || liveLoops(chat.loops).length > 0 || chat.ultra ? (
+                ) : auto ? (
                   <span data-says="auto" title={`Last change ${relative(chat.updatedAt)} ago`}><AutoMarks chat={chat} /></span>
-                ) : (
+                ) : line ? null : (
                   <span data-says="when" className="tabular text-[11px] text-ink-3">{relative(chat.updatedAt)}</span>
                 )}
               </span>
             )}
             {/* In the place of the time, so that a row at rest ends in a straight edge. Beside the marks of a chat at work. */}
-            <span className={cn(live.length === 0 && 'absolute right-3 bottom-[7px]', live.length > 0 && 'hidden group-focus-within/chat:inline group-hover/chat:inline has-[[data-state=open]]:inline', "opacity-0 transition-opacity group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 has-[[data-state=open]]:opacity-100")} onClick={(e) => e.stopPropagation()}>
+            <span className={cn(live.length === 0 && (line ? 'absolute right-0' : 'absolute right-3 bottom-[7px]'), live.length > 0 && 'hidden group-focus-within/chat:inline group-hover/chat:inline has-[[data-state=open]]:inline', "opacity-0 transition-opacity group-focus-within/chat:opacity-100 group-hover/chat:opacity-100 has-[[data-state=open]]:opacity-100")} onClick={(e) => e.stopPropagation()}>
               <Menu
                 align="start"
                 width={220}
@@ -261,6 +272,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
 })
 
 type Live = Map<string, { live: Account[]; waiting: boolean }>
+type AllStand = ReadonlyMap<string, Stands>
 
 /** One folder: a heading that opens and closes, and the chats filed under it. A chat can be dropped on it. */
 function FolderSection({
@@ -268,6 +280,8 @@ function FolderSection({
   chats,
   chatId,
   live,
+  stands,
+  short,
   folders,
   renaming,
   setRenaming,
@@ -277,6 +291,8 @@ function FolderSection({
   chats: Chat[]
   chatId: string | null
   live: Live
+  stands: AllStand
+  short: boolean
   folders: Folder[]
   renaming: boolean
   setRenaming(id: string | null): void
@@ -290,7 +306,7 @@ function FolderSection({
   const open = !folder.collapsed
   // Closed, the folder still shows that something inside it is being worked on.
   const working = useMemo(() => chats.flatMap((c) => live.get(c.id)?.live || []), [chats, live])
-  const waiting = chats.some((c) => live.get(c.id)?.waiting)
+  const asking = chats.reduce((n, c) => n + (stands.get(c.id)?.need ? 1 : 0), 0)
 
   const save = (name: string): void => {
     setRenaming(null)
@@ -346,7 +362,8 @@ function FolderSection({
         </button>
         {!renaming && (
           <>
-            {waiting && <span className="mr-1 size-[7px] shrink-0 animate-pulse-soft rounded-full bg-warn" title="Needs your OK" />}
+            {/* Open, the chats below say it themselves. */}
+            {!open && asking > 0 && <span className="tabular mr-1 shrink-0 text-[11px] font-medium text-warn group-hover/folder:hidden group-focus-within/folder:hidden">{needWords(asking)}</span>}
             {working.length > 0 && (
               <span className={cn('mr-1 shrink-0', menu ? 'hidden' : 'group-hover/folder:hidden group-focus-within/folder:hidden')}>
                 <OrbStack accounts={working.map((a) => ({ ...a, live: true }))} size={12} max={3} />
@@ -400,13 +417,31 @@ function FolderSection({
         <div className="space-y-px pb-1 pl-2.5">
           {chats.map((c) => {
             const l = live.get(c.id)
-            return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} waiting={!!l?.waiting} folders={folders} onNewFolder={onNewFolder} />
+            return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} stands={stands.get(c.id) || AT_REST} short={short} folders={folders} onNewFolder={onNewFolder} />
           })}
           {!chats.length && <div className="px-2.5 py-1.5 text-[11.5px] text-ink-4">Drop a chat here, or start one with +</div>}
         </div>
       )}
     </div>
   )
+}
+
+/** How each chat stands, the same object for a chat until that changes, so only its own row is drawn again. */
+function useStands(): AllStand {
+  const needs = useNeeds()
+  const ready = useReady()
+  const kept = useRef<AllStand>(new Map())
+  return useMemo(() => {
+    const was = kept.current
+    const out = new Map<string, Stands>()
+    const add = (id: string, now: Stands): void => {
+      const had = was.get(id)
+      out.set(id, had && had.need === now.need && had.says === now.says && had.unread === now.unread ? had : now)
+    }
+    for (const w of ready) add(w.chatId, { unread: true })
+    for (const w of needs) if (w.kind === 'chat') add(w.chatId, { need: wantChip(w), bad: w.why === 'failed', says: wantSentence(w, 'This chat').replace(/[“”]/g, '') })
+    return (kept.current = out)
+  }, [needs, ready])
 }
 
 function ChatList() {
@@ -425,6 +460,8 @@ function ChatList() {
 
   // Changes only when who is busy in which chat changes, not on every move an agent makes.
   const live: Live = useLiveByChat()
+  const stands = useStands()
+  const short = chats.length >= ONE_LINE_FROM
 
   const { pinned, filed, days } = useMemo(() => {
     const known = new Set(folders.map((f) => f.id))
@@ -457,7 +494,7 @@ function ChatList() {
 
   const row = (c: Chat) => {
     const l = live.get(c.id)
-    return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} waiting={!!l?.waiting} folders={folders} onNewFolder={onNewFolder} />
+    return <ChatRow key={c.id} chat={c} active={c.id === chatId} live={l?.live || NO_LIVE} stands={stands.get(c.id) || AT_REST} short={short} folders={folders} onNewFolder={onNewFolder} />
   }
 
   return (
@@ -491,7 +528,7 @@ function ChatList() {
         {folders.length > 0 && (
           <div className="mt-0.5 space-y-px">
             {folders.map((f) => (
-              <FolderSection key={f.id} folder={f} chats={filed.get(f.id) || []} chatId={chatId} live={live} folders={folders} renaming={renaming === f.id} setRenaming={setRenaming} onNewFolder={onNewFolder} />
+              <FolderSection key={f.id} folder={f} chats={filed.get(f.id) || []} chatId={chatId} live={live} stands={stands} short={short} folders={folders} renaming={renaming === f.id} setRenaming={setRenaming} onNewFolder={onNewFolder} />
             ))}
           </div>
         )}
@@ -558,21 +595,26 @@ function NowButton() {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
   const { working, chats } = useWorkSummary()
-  // The same list the start page and Mission control show: questions, approvals, changes to review, replies not read, the inbox.
-  const needs = useNeeds().length
+  // The same number as on the start page, in Mission control's headline and on its Inbox.
+  const needs = useNeedCount()
+  // The open chat says itself who is at work in it: said here only when somebody works elsewhere.
+  const open = useStore((s) => (isGlobalView(s.view) ? null : s.chatId))
+  const at = useAtWork()
+  const elsewhere = !open || at.some((id) => id !== open)
   const on = view === 'now' || view === 'inbox' || view === 'away'
-  const says = needs ? `${needs} ${needs === 1 ? 'needs' : 'need'} you` : working ? `${working} working` : 'All quiet'
+  const says = needs ? needWords(needs) : !working ? 'All quiet' : elsewhere ? `${working} working` : ''
   return (
     <button
       onClick={() => setView(on ? 'chat' : 'now')}
       data-mission-row
-      aria-label={`Mission control. ${says}`}
+      data-needs={needs}
+      aria-label={says ? `Mission control. ${says}` : 'Mission control'}
       className={cn('no-drag mt-1.5 flex h-8 w-full items-center gap-2.5 rounded-[10px] px-3 text-[12.5px] transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}
     >
       <Activity className={cn('size-[15px] shrink-0', working > 0 && 'text-ok')} strokeWidth={1.9} />
       <span className="min-w-0 flex-1 truncate text-left font-medium whitespace-nowrap">Mission control</span>
       <span
-        title={[needs ? `${needs} ${needs === 1 ? 'thing waits' : 'things wait'} for you` : '', working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : ''].filter(Boolean).join(' · ') || 'Nobody is working and nothing waits for you'}
+        title={[needs ? needWords(needs) : '', working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : ''].filter(Boolean).join(' · ') || 'Nobody is working and nothing waits for you'}
         className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', needs ? 'font-medium text-warn' : working ? 'text-ink-2' : 'text-ink-3')}
       >
         {says}
@@ -663,7 +705,7 @@ function TeamDock() {
     else if (failed) sub = <span className="text-bad">Needs attention</span>
     else if (supply.state === 'out') sub = <span className="text-warn">{state}</span>
     else if (supply.state === 'low' && !working) sub = <span className="text-warn">{state}</span>
-    else if (working) sub = <span className="shimmer-text">{supply.state === 'low' ? 'Running low · ' : ''}{working.phase === 'waiting' ? 'Needs your OK' : on.length > 1 ? `${on.length} agents working` : working.activity || 'Working'}</span>
+    else if (working) sub = <span className="text-ink-2">{supply.state === 'low' ? 'Running low · ' : ''}{working.phase === 'waiting' ? 'Needs your OK' : on.length > 1 ? `${on.length} agents working` : working.activity || 'Working'}</span>
     else if (st?.state === 'checking' || !st) sub = 'Checking…'
     else sub = a.role?.trim() || (a.provider === 'gemini' ? st.models?.find(m => m.isDefault)?.label || 'Gemini' : a.provider === 'chatgpt' ? st.plan || 'ChatGPT' : `Claude${st.plan ? ` · ${st.plan}` : ''}`)
     const line = (label: string, w: WindowBudget | undefined) =>
@@ -721,7 +763,7 @@ function TeamDock() {
   return (
     <div className="px-2 pt-2.5">
       <div className="flex h-6 items-center justify-between pr-1 pl-1">
-        <Tip side="right" label={minimised ? 'Show the team' : 'Minimise the team'}>
+        <Tip side="right" label={minimised ? 'Show the accounts' : 'Fold the accounts away'}>
           <button
             onClick={() => void api.updateSettings({ teamCollapsed: !minimised })}
             aria-expanded={!minimised}
@@ -729,7 +771,7 @@ function TeamDock() {
             className="flex h-6 items-center gap-1 rounded-[7px] pr-2 pl-1 text-[11px] font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink-2"
           >
             <ChevronRight className={cn('size-3.5 shrink-0 text-ink-4 transition-transform duration-200', !minimised && 'rotate-90')} />
-            Team
+            Accounts
             {minimised && team.length + disabled.length > 0 && <span className="tabular text-ink-4">{team.length + disabled.length}</span>}
           </button>
         </Tip>

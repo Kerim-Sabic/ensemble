@@ -127,8 +127,20 @@ export function wants(i: WantInput): Want[] {
   return [...head, ...(loose ? [{ kind: 'inbox' as const, count: loose }] : []), ...tail]
 }
 
-/** The count of things that hold someone up until the user acts: an OK, an Inbox question, a stopped goal, cut-short work. */
-export const blocking = (list: Want[]): number => list.reduce((n, w) => n + (w.kind === 'inbox' ? w.count || 1 : w.why === 'failed' || w.why === 'review' || w.why === 'reply' ? 0 : 1), 0)
+/**
+ * Whether it needs the person: an OK, a question, a stopped goal, work cut short, a failure, changes to review. A reply
+ * nobody has read is news ("ready to read"), it waits for nothing.
+ */
+export const needsPerson = (w: Want): boolean => w.kind === 'inbox' || w.why !== 'reply'
+
+/**
+ * THE number of what needs the person. The start page, the sidebar, Mission control's headline and its Inbox all say
+ * this one: a chat counts once however much it asks, and each of the Inbox's own questions counts by itself.
+ */
+export const needCount = (list: Want[]): number => list.reduce((n, w) => n + (!needsPerson(w) ? 0 : w.kind === 'inbox' ? w.count || 1 : 1), 0)
+
+/** "1 needs you", "6 need you". */
+export const needWords = (n: number): string => `${n} ${n === 1 ? 'needs' : 'need'} you`
 
 /** Move in displayed order, wrapping at the end. From outside the list, start at the first item. */
 export function nextWant(list: Want[], here: { chatId: string | null; view: View }): Want | null {
@@ -141,11 +153,64 @@ export function nextWant(list: Want[], here: { chatId: string | null; view: View
 /** A view that is not the chat itself: "already here" only holds when the chat is what is on screen. */
 const isOtherView = (v: View): boolean => v === 'memory' || v === 'library' || v === 'now' || v === 'inbox' || v === 'away'
 
+/** What a waiting teammate waits for. The engine's own line (session.ts) says which it is. */
+const askOf = (text: string | undefined): { kind: 'ok' | 'question' | 'signin'; what: string } => {
+  if (/^Waiting for your answer/.test(text || '')) return { kind: 'question', what: '' }
+  const site = /^Waiting for you to sign in to (.+)$/.exec(text || '')?.[1]
+  if (site) return { kind: 'signin', what: site }
+  return { kind: 'ok', what: /^Waiting for you(r|\b)/.test(text || '') ? '' : text || '' }
+}
+
+/** What a chat waits for, in the two or three words a row of the sidebar has room for. */
+export function wantChip(w: Want): string {
+  if (w.kind === 'inbox') return needWords(w.count || 1)
+  switch (w.why) {
+    case 'ok': {
+      const { kind } = askOf(w.text)
+      return kind === 'question' ? 'Has a question' : kind === 'signin' ? 'Needs a sign-in' : 'Needs your OK'
+    }
+    case 'review':
+      return `${w.more || 1} to review`
+    case 'resume':
+      return 'Cut short'
+    case 'failed':
+      return 'Failed'
+    case 'reply':
+      return 'New reply'
+    default:
+      return 'Needs you'
+  }
+}
+
+/** The same as a sentence about the chat: "“Checkout” has 3 changes to review". */
+export function wantSentence(w: Want, title: string): string {
+  if (w.kind === 'inbox') return (w.count || 1) === 1 ? 'The Inbox has a question for you' : `The Inbox has ${w.count} questions for you`
+  const name = `“${title}”`
+  switch (w.why) {
+    case 'ok': {
+      const { kind, what } = askOf(w.text)
+      return kind === 'question' ? `${name} has a question` : kind === 'signin' ? `${name} needs you to sign in to ${what}` : `${name} needs your OK`
+    }
+    case 'review':
+      return `${name} has ${reviewWords(w.more || 1)}`
+    case 'resume':
+      return `${name} was cut short`
+    case 'failed':
+      return `${name} ran into a problem`
+    case 'reply':
+      return `${name} is ready to read`
+    default:
+      return `${name} needs you`
+  }
+}
+
 export function wantWords(w: Want): string {
   if (w.kind === 'inbox') return 'The Inbox has something for you.'
   switch (w.why) {
-    case 'ok':
-      return 'A teammate here is waiting for your OK.'
+    case 'ok': {
+      const { kind } = askOf(w.text)
+      return kind === 'question' ? 'A teammate here has a question.' : kind === 'signin' ? 'A teammate here needs you to sign in.' : 'A teammate here needs your OK.'
+    }
     case 'asked':
       return 'This chat has something for you in the Inbox.'
     case 'goal':
@@ -155,9 +220,9 @@ export function wantWords(w: Want): string {
     case 'failed':
       return 'The last reply here ended with a problem.'
     case 'review':
-      return `Here ${reviewWords(w.more || 1)}.`
+      return `This chat has ${reviewWords(w.more || 1)}.`
     default:
-      return 'A reply here is waiting for you.'
+      return 'A reply here is ready to read.'
   }
 }
 
@@ -165,12 +230,15 @@ export function wantWords(w: Want): string {
 export function wantDetail(w: Want, who?: string): { reason: string; action: string; tone: 'warn' | 'bad' | 'quiet' } {
   if (w.kind === 'inbox') {
     const n = w.count || 1
-    return { reason: `${n} ${n === 1 ? 'question waits' : 'questions wait'} in the Inbox`, action: 'Open Inbox', tone: 'warn' }
+    return { reason: `${n} ${n === 1 ? 'question' : 'questions'} in the Inbox`, action: 'Open Inbox', tone: 'warn' }
   }
   const name = who || 'A teammate'
   switch (w.why) {
-    case 'ok':
-      return { reason: `${name}: ${w.text || 'Needs your OK'}${w.more ? ` · ${w.more} more waiting` : ''}`, action: 'Review', tone: 'warn' }
+    case 'ok': {
+      const { kind, what } = askOf(w.text)
+      const says = kind === 'question' ? `${name} has a question` : kind === 'signin' ? `${name} needs you to sign in to ${what}` : `${name} needs your OK${what ? `: ${what}` : ''}`
+      return { reason: `${says}${w.more ? ` · ${w.more} more here` : ''}`, action: kind === 'question' ? 'Answer' : kind === 'signin' ? 'Sign in' : 'Review', tone: 'warn' }
+    }
     case 'asked':
       return { reason: `In the Inbox: ${w.text || 'a question for you'}`, action: 'Open', tone: 'warn' }
     case 'goal':
