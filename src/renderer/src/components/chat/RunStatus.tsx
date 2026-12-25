@@ -16,6 +16,20 @@ const answers: Record<LocalCheck, string> = {
   unavailable: 'Ensemble did not respond to the check',
 }
 
+/** For work that takes longer than hoped: the time it should be ready in, given while it runs. */
+function ReadyIn({ chatId }: { chatId: string }) {
+  const box = useStore(s => s.chats.find(c => c.id === chatId)?.timeBox)
+  const run = useStore(s => s.run)
+  if (box && !box.ended) return null
+  return (
+    <div className="mt-3 flex items-center gap-1.5 border-t border-line pt-3 text-[12px]">
+      <span className="flex-1 text-ink-2">Need it sooner? Ready in</span>
+      {[5, 10, 20].map(min => <button type="button" key={min} className="run-action tabular-nums" title="The team is told, and plans for it. Nothing is cut off."
+        aria-label={`Ready in ${min} minutes`} onClick={() => void run(api.setTimeBox(chatId, min))}>{min} min</button>)}
+    </div>
+  )
+}
+
 /** Only mounted when a person opens details. Never ping a provider or retry a prompt. */
 function LocalStatus({ state }: { state: AgentState }) {
   const [attempt, setAttempt] = useState({ refresh: false })
@@ -148,6 +162,7 @@ function Details({ selected, all, now, choose, show }: {
           {info.waiting ? 'Review request' : 'View conversation'} <ArrowUpRight className="size-3.5" />
         </button>
       </div>
+      <ReadyIn chatId={selected.chatId} />
       <LocalStatus key={selected.runId || selected.accountId} state={selected} />
     </>
   )

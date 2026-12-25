@@ -67,8 +67,8 @@ export class Clock {
     if (told) s.knows = lead?.id
     else s.news = !!was && !!was.knows
     for (const [id, t] of s.tasks) s.tasks.set(id, { start: box.ended ? t.start : this.now(), told: new Set(), news: true })
-    // Tasks already at work get their share of it from here on.
-    if (!box.ended) for (const t of this.host.tasks(chat.id)) if (t.status === 'running' && !s.tasks.has(t.id)) s.tasks.set(t.id, { start: this.now(), told: new Set() })
+    // Tasks already at work get their share of it from here on, and hear of it at their next step.
+    if (!box.ended) for (const t of this.host.tasks(chat.id)) if (t.status === 'running' && !s.tasks.has(t.id)) s.tasks.set(t.id, { start: this.now(), told: new Set(), news: true })
     this.all.set(chat.id, s)
     this.look(chat)
   }

@@ -319,12 +319,12 @@ function WorktreeRows() {
       <SRow
         label="Give each coding task its own worktree"
         keywords="git worktrees branch branches checkout repository repo isolation parallel merge review conflicts"
-        hint="In a git repository, a teammate's coding task gets its own checkout of the project on a branch of its own, so tasks running side by side never overwrite each other. When it is done you review the changes and merge them, send it back, or discard it. Turn it off for one chat from the command palette."
+        hint="Teammates each code in their own copy of a Git project, so nobody overwrites anybody. You review and merge each one."
       >
         <Toggle checked={on} onChange={(worktrees) => set({ worktrees })} label="Give each coding task its own worktree" />
       </SRow>
       {on && (
-        <SRow label="Where worktrees go" keywords="git folder location path drive disk directory" hint={settings.worktreeRoot ? settings.worktreeRoot : 'Next to the project folder, as <project>-wt-<task>. Each one is a full copy of the project, so choose a drive with room.'}>
+        <SRow label="Where worktrees go" keywords="git folder location path drive disk directory" hint={settings.worktreeRoot ? settings.worktreeRoot : 'Next to the project folder. Each one is a full copy, so choose a drive with room.'}>
           {settings.worktreeRoot && (
             <Button size="sm" variant="ghost" onClick={() => set({ worktreeRoot: null })}>
               Clear
@@ -370,7 +370,7 @@ function WorkCopyRows() {
       <SRow
         label="Clean up finished work copies"
         keywords={COPIES_WORDS}
-        hint="Each coding task works in its own copy of your project. A copy whose task has ended goes by itself after this many days without use. One with changes that are not committed stays. Work saved in your project stays there. Everything else in the copy is kept for 30 days, then deleted."
+        hint="A finished task's copy of your project goes after this many days without use, and is kept for 30 more. One with changes that are not committed stays."
       >
         <Segmented<string>
           value={String(cleanDays(chosen))}
@@ -631,7 +631,7 @@ export function SettingsDialog() {
             wide
             label="Voice"
             keywords="speech dictation dictate microphone mic talk speak language transcribe transcription speech to text spoken commands"
-            hint={`Speak into the message box with the microphone or Alt+V. Speech becomes text on this computer: "Most accurate" runs a large model on the graphics card when it can (a one-time 1.6 GB download), "Small" a 105 MB one on the processor. Spoken commands, said on their own: "send it", "stop", "new chat", "pin max", "unpin max", "make this a goal".`}
+            hint={`Speak with the microphone or Alt+V. It becomes text on this computer. With Commands on, "send it", "stop", "new chat", "pin max", "unpin max" and "make this a goal" do what they say.`}
           >
             <select
               aria-label="Language you speak"
@@ -651,8 +651,8 @@ export function SettingsDialog() {
               onChange={(e) => chooseModel(e.target.value === 'small' ? 'small' : 'best')}
               className={cn(inputClass, 'ml-1 h-7 w-auto! py-0 pr-7 text-[12.5px]')}
             >
-              <option value="best">Most accurate</option>
-              <option value="small">Small</option>
+              <option value="best">Most accurate (1.6 GB)</option>
+              <option value="small">Small (105 MB)</option>
             </select>
             <span className="ml-1 text-[12px] text-ink-3">Commands</span>
             <Toggle checked={settings.voice?.commands !== false} onChange={(commands) => set({ voice: { language: settings.voice?.language || 'english', commands } })} label="Spoken commands" />
@@ -666,23 +666,23 @@ export function SettingsDialog() {
             <Picker value={lead?.id || null} options={accounts.filter((a) => a.enabled).map((a) => ({ value: a.id, label: a.name }))} onChange={(leadId) => set({ leadId })} placeholder="Nobody yet" />
           </SRow>
           <SRow label="Quick replies" keywords="fast short chat effort progress light conversation"
-            hint="Greetings, short general questions and small follow-ups in Auto get a quick, light reply. An effort you chose stays. Type /progress to check activity without interrupting a reply.">
+            hint="In Auto, greetings, short questions and small follow-ups get a quick, light answer. An effort you chose stays.">
             <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
           </SRow>
           <SRow wide label="Use idle accounts" keywords="automatic routing balance spare worker Google sign in provider"
-            hint="Rotate automatic assignments among idle Claude, ChatGPT and Gemini accounts. Save the lead’s allowance. Gemini only joins chats you’re attending.">
+            hint="Shares automatic work among accounts that are free, which saves the lead’s allowance. Gemini only joins chats you are in.">
             <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
           </SRow>
           <SRow label="Protect handoffs" keywords="recovery crash retry deduplicate tasks disk failure"
-            hint="Save each new assignment before it starts. If a worker dies or hits its allowance, pause for your review before retrying. Saving can add a delay.">
+            hint="Saves each task before it starts, and asks you before it retries one that was cut off. Adds a small delay.">
             <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Protect handoffs" />
           </SRow>
           <SRow label="Review parallel work" keywords="swarm plan group approval tasks sign-ins branches worktrees"
-            hint="Let the lead propose separate coding tasks in a clean Git project. Review the accounts and files before starting a group. Each worker uses allowance and gets its own checkout and protected handoff.">
+            hint="The lead proposes coding tasks that can run side by side, and you approve the accounts and files before they start.">
             <Toggle checked={settings.parallelWork === true} onChange={(parallelWork) => set({ parallelWork })} label="Review parallel work" />
           </SRow>
           <div>
-          <SRow label="Extra agents per chat" keywords="subagents helpers parallel spawn how many concurrency limit maximum" hint="The lead can start more agents inside a chat, and those can start sub-agents for parts of their work. They share the accounts' allowance.">
+          <SRow label="Extra agents per chat" keywords="subagents helpers parallel spawn how many concurrency limit maximum" hint="How many more agents a chat may start. They share your accounts' allowance.">
             <Picker<string>
               value={String(settings.maxAgents)}
               width={230}
@@ -700,7 +700,7 @@ export function SettingsDialog() {
           {/* What this computer can carry now, as the engine measured it. Nothing until it has. */}
           {capacity?.text && <p className="-mt-1.5 pb-3 text-[12px] leading-snug text-ink-3">{capacity.text}</p>}
           </div>
-          <SRow label="Agents one agent may start" keywords="subagents helpers depth nested fan out limit maximum" hint="Keeps any single agent below the lead from fanning out too far. How many levels deep a team may go depends on the way of working: two as a rule, more in Max and Go crazy.">
+          <SRow label="Agents one agent may start" keywords="subagents helpers depth nested fan out limit maximum" hint="Keeps any one agent below the lead from starting too many of its own.">
             <Picker<string>
               value={String(settings.maxPerAgent)}
               width={170}
@@ -708,10 +708,10 @@ export function SettingsDialog() {
               onChange={(v) => set({ maxPerAgent: Number(v) })}
             />
           </SRow>
-          <SRow label="Keep team talk light" keywords="messages chatter usage tokens cheaper questions" hint="Quick questions between teammates are answered on each one's lightest model, and a note to someone who is free may wait up to a minute for others to join it. Saves allowance; the work itself is not affected.">
+          <SRow label="Keep team talk light" keywords="messages chatter usage tokens cheaper questions" hint="Quick questions between teammates go to their lightest model, and notes may wait up to a minute. The work itself is the same.">
             <Toggle checked={settings.lightTalk} onChange={(lightTalk) => set({ lightTalk })} label="Keep team talk light" />
           </SRow>
-          <SRow label="Read finished reports together" keywords="results wait batch slow fast speed allowance" hint="Off, the lead gets each report as soon as it is in, so your answer comes sooner. On, finished reports wait until all of them are in, which saves some allowance.">
+          <SRow label="Read finished reports together" keywords="results wait batch slow fast speed allowance" hint="Off, the lead reads each report as it comes in and you get your answer sooner. On saves some allowance.">
             <Toggle checked={!!settings.holdReports} onChange={(holdReports) => set({ holdReports })} label="Read finished reports together" />
           </SRow>
           <SRow label="Shared memory" keywords="remember memories forget context" hint="Let the team keep notes between chats.">
@@ -752,14 +752,14 @@ export function SettingsDialog() {
           <SRow
             label="Choose models by allowance"
             keywords="automatic model selection picker quota usage rate limit tokens"
-            hint="Each account runs the strongest model it can afford: the top model while there is allowance to spare before it refills, a step down when it is running short or the top model's own allowance is used up. A model picked by hand for an account is the most it uses: as lead it always runs that model, and work handed to it runs a step below unless what the team has learned shows it needs more (Best quality: always the picked model)."
+            hint="Each account runs the strongest model it can afford, and steps down when its allowance runs short. A model you pick for an account is the most it uses."
           >
             <Toggle checked={settings.smartModels} onChange={(smartModels) => set({ smartModels })} label="Choose models by allowance" />
           </SRow>
           <SRow
             label="Hand over when an account runs out"
             keywords="handover failover fallback switch accounts quota rate limit usage limit takeover"
-            hint="When an account is about to run out of usage, or has, the work moves on by itself: the best placed teammate takes over as lead and is caught up, tasks move to someone with room, and agents move to an account that has some. Off: you are offered the switch instead."
+            hint="The work moves to an account with allowance by itself, the lead's part included. Off, you are asked instead."
           >
             <Toggle checked={settings.handover !== false} onChange={(handover) => set({ handover })} label="Hand over when an account runs out" />
           </SRow>
@@ -770,10 +770,10 @@ export function SettingsDialog() {
             keywords="economy saver save most ensemble decides best quality cheaper cheap budget tokens usage cost mode"
             hint={
               settings.economy === 'quality'
-                ? 'Every agent runs the strongest model its allowance can afford. Best results, fastest use of allowance.'
+                ? 'Every agent runs the strongest model it can afford. Uses allowance fastest.'
                 : settings.economy === 'saver'
-                  ? 'The lead keeps the strongest model; agents it hands work to run the mid-sized model, and their sub-agents the smallest. Uses the least allowance.'
-                  : 'The lead gets the strongest model; agents it hands work to run a step below, their sub-agents a step further. Ensemble adjusts the steps from what it learns.'
+                  ? 'The lead keeps the strongest model, agents it hands work to run the mid-sized one, their helpers the smallest.'
+                  : 'The lead runs the strongest model, agents it hands work to a step below. Ensemble adjusts that as it learns.'
             }
           >
             <Segmented<Settings['economy']>
@@ -796,7 +796,7 @@ export function SettingsDialog() {
           </Found>
           <Section title="Review progress">
             <SRow label="Keep progress during review" keywords="native video sound timeline crash resume restart checkpoints labels time"
-              hint="Show picture and sound times in Run details. Include them in regular chat saves so you can resume after a crash. Applies to new full reviews in private chats. You still approve each file.">
+              hint="Shows how far a full review is, and lets it resume after a crash. For new reviews in private chats. You still approve each file.">
               <Toggle checked={settings.reviewCheckpoints === true} onChange={(reviewCheckpoints) => set({ reviewCheckpoints })} label="Keep progress during review" />
             </SRow>
           </Section>
@@ -810,7 +810,7 @@ export function SettingsDialog() {
 
         <Page title="Goals" lede="How long a goal runs and who decides it is met.">
         <Section title="Goals">
-          <SRow label="Rounds before it stops and asks" keywords="loop iterations repeat maximum limit how long keep going" hint="When a goal is set, the lead is sent back to it after every reply until it is met. After this many rounds the team stops and asks you whether to go on.">
+          <SRow label="Rounds before it stops and asks" keywords="loop iterations repeat maximum limit how long keep going" hint="How often the lead goes back to an unfinished goal before it stops and asks you.">
             <Picker<string>
               value={String(settings.goalRounds ?? 12)}
               width={180}
@@ -834,7 +834,7 @@ export function SettingsDialog() {
 
         <Page title="Browser and computer" lede="What the team may use to get things done on the web and on this computer.">
         <Section title="Browser and computer">
-          <SRow label="Give the team a browser" keywords="web internet built-in browsing websites automation" hint={env.canBrowse ? 'Each teammate gets a browser of its own for sites that need clicking, typing or signing in. You can watch it live and take the mouse.' : 'Not available in this build.'}>
+          <SRow label="Give the team a browser" keywords="web internet built-in browsing websites automation" hint={env.canBrowse ? 'Each teammate gets its own, for sites that need clicking or signing in. You can watch, and take the mouse.' : 'Not available in this build.'}>
             <Toggle checked={settings.browser && env.canBrowse} onChange={(browser) => set({ browser })} label="Give the team a browser" />
           </SRow>
           <SRow label="Let the team use this computer" keywords="computer use desktop control remote apps off ask first always privacy security" hint={env.canControl ? 'Your real mouse, keyboard and screen. A notice stays up while a teammate is in control, and Esc stops it.' : 'Not available on this computer.'}>
@@ -881,14 +881,14 @@ export function SettingsDialog() {
           <SRow
             label="Vault"
             keywords="obsidian notes markdown folder library knowledge base cortex choose"
-            hint={vault ? `About ${vault.notes.toLocaleString()} notes. The team searches it before it works${vault.guide ? ` and follows the rules in ${vault.guide}` : ''}.` : 'A folder of notes, such as an Obsidian vault, that the team reads before it researches or builds.'}
+            hint={vault ? `About ${vault.notes.toLocaleString()} notes. The team searches them before it works${vault.guide ? ` and follows ${vault.guide}` : ''}.` : 'A folder of notes, such as an Obsidian vault, that the team reads before it works.'}
           >
             <VaultPicker />
           </SRow>
-          <SRow label="Recall from the vault" keywords="search notes memory context remember lookup" hint="Before the lead starts on a request, and before any task, the vault is searched and the notes that bear on it are put in front of the agent. Earlier work is found without anyone having to remember it.">
+          <SRow label="Recall from the vault" keywords="search notes memory context remember lookup" hint="The notes that bear on a request or a task are found and given to the agent before it starts.">
             <Toggle checked={!!vault && settings.recall} onChange={(recall) => vault && set({ recall })} label="Recall from the vault" />
           </SRow>
-          <SRow label="Keep a note of every chat" keywords="chat notes summary summaries log history journal" hint="After the work goes quiet, each substantial chat gets a note under Ensemble/Chats: what was asked, where it ended, who did what, what was agreed and which files changed. Written from the record, so it costs no allowance.">
+          <SRow label="Keep a note of every chat" keywords="chat notes summary summaries log history journal" hint="Once a chat goes quiet, what was asked, done and agreed is noted under Ensemble/Chats. Costs no allowance.">
             <Toggle checked={!!vault && settings.chatNotes} onChange={(chatNotes) => vault && set({ chatNotes })} label="Keep a note of every chat" />
           </SRow>
           <SRow label="Write down what it learns" keywords="notes research decisions automatically save journal" hint="After substantial work the team records research and decisions in the vault. When off, it writes there only when you ask.">

@@ -581,7 +581,7 @@ async function costs(c: Ctx): Promise<void> {
   // Claude says when a turn is past the plan's allowance: that turn is extra usage, the next one after it ended is not.
   {
     const ends: unknown[] = []
-    const claude = Object.assign(Object.create(ClaudeRuntime.prototype), { o: { host: { emit: (e: { type: string; usage?: { paid?: string } }) => e.type === 'turn-end' && ends.push(e.usage?.paid) } }, inTurn: true, moved: true, extra: false, blocks: new Map(), steered: new Map(), seenTools: new Set() }) as { onMessage(m: unknown): void; inTurn: boolean }
+    const claude = Object.assign(Object.create(ClaudeRuntime.prototype), { o: { host: { emit: (e: { type: string; usage?: { paid?: string } }) => e.type === 'turn-end' && ends.push(e.usage?.paid) } }, inTurn: true, moved: true, extra: false, blocks: new Map(), writing: new Map(), helpers: new Map(), starters: new Map(), jobs: [], terminal: { rest: () => {} }, steered: new Map(), seenTools: new Set() }) as { onMessage(m: unknown): void; inTurn: boolean }
     const result = { type: 'result', subtype: 'success', num_turns: 1, result: 'Done.', total_cost_usd: 1, usage: { input_tokens: 5, output_tokens: 5 } }
     for (const over of [undefined, true, undefined, false]) {
       claude.inTurn = true
