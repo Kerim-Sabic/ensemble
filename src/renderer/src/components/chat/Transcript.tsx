@@ -152,12 +152,7 @@ const Row = memo(function Row({
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':
-      return (
-        <>
-          {!interim && !compact && <Made chatId={chatId} from={from || it.ts - it.durationMs} to={it.ts} by={isLead ? undefined : account?.name} />}
-          <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} />
-        </>
-      )
+      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} by={isLead ? undefined : account?.name} />
     default:
       return null
   }

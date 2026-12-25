@@ -3,7 +3,7 @@ import { Popover } from 'radix-ui'
 import { ArrowUpRight, Check, ChevronUp, CircleAlert, CircleDashed, CornerDownRight, FileText, ListChecks, MessageSquareQuote, RotateCcw, ShieldQuestion, SquareTerminal, UserCheck, X } from 'lucide-react'
 import type { Item, Task } from '@shared/types'
 import { evidenceStamp, type CheckRun, type Evidence } from '@shared/trace'
-import { workState, type Gap, type Move, type Target, type WorkState } from '@shared/work'
+import { beyondCard, workState, type Gap, type Move, type Target, type WorkState } from '@shared/work'
 import { useShallow } from 'zustand/react/shallow'
 import { agentKey, isBusy, leadOf, useStore } from '@/store'
 import { cn } from '@/lib/util'
@@ -15,11 +15,12 @@ import { chatReviewRecords } from './reviewRecords'
 import { openReview, type ReviewRecord } from '@shared/review-progress'
 import './work-bar.css'
 
-// Work: where the latest substantial job in this chat stands, for the person coming back to it. One line above the
-// message box while nobody works and something needs a decision: a check or a task failed, the work was cut short, a
-// message was never sent. It opens a panel with the request, what changed since, who did what, what the reply says
-// next to what the record shows, what is open, and a few next moves. What is merely unverified is said by the line
-// under the answer (EndRow), with the same next moves. A move only fills the message box.
+// Work: where the latest substantial job in this chat stands, for the person coming back to it. What failed, what was
+// left unfinished and what nobody has checked is said by the card under the answer (EndRow, FinishCard), with the way
+// on beside it. One line above the message box is left for what no card can say: a message that was never sent, clips
+// to pick up again, a reply that broke off, work the app's own end cut short, and a job the lead before this one had.
+// It opens a panel with the request, what changed since, who did what, what the reply says next to what the record
+// shows, what is open, and a few next moves. A move only fills the message box.
 
 const NO_ITEMS: Item[] = []
 const NO_TASKS: Task[] = []
@@ -322,7 +323,12 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
       return ''
     }
   })
+  const cutShort = useStore((s) => !!s.chats.find((c) => c.id === chatId)?.recovery)
+  const elsewhere = useStore((s) => !!state.owner && leadOf(s, chatId)?.id !== state.owner)
   if (!state.show || state.tone !== 'attention' || state.reading || !ev) return null
+  const left = cutShort || elsewhere ? state.gaps : beyondCard(state.gaps)
+  if (!left.length && !cutShort) return null
+  const headline = left[0] && left[0] !== state.gaps[0] ? left[0].text : state.headline
   const sig = signature(state)
   if (hidden === sig) return null
   const hide = (): void => {
@@ -333,15 +339,15 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
       /* this window only */
     }
   }
-  const first = state.next[0]
+  const first = left[0]?.kind === 'unsent' && !cutShort ? undefined : state.next[0]
   return (
     <div className="ws-side work-wrap mx-auto flex w-full max-w-[820px] shrink-0 items-center gap-1 px-7 pb-1.5" data-work={state.tone}>
-      <span role="status" className="sr-only">Work in this chat: {state.headline}</span>
+      <span role="status" className="sr-only">Work in this chat: {headline}</span>
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
-          <button type="button" className="work-trigger" aria-label={`Work: ${state.headline}. Open details`}>
+          <button type="button" className="work-trigger" aria-label={`Work: ${headline}. Open details`}>
             <CircleAlert aria-hidden className="size-4 shrink-0 text-warn" strokeWidth={2} />
-            <span className="min-w-0 flex-1 truncate font-medium text-ink" title={state.headline}>{state.headline}</span>
+            <span className="min-w-0 flex-1 truncate font-medium text-ink" title={headline}>{headline}</span>
             <ChevronUp aria-hidden className={cn('size-3.5 shrink-0 text-ink-3', open && 'rotate-180')} />
           </button>
         </Popover.Trigger>
