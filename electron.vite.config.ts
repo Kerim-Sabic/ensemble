@@ -39,6 +39,6 @@ export default defineConfig({
     root: 'src/renderer',
     resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': shared } },
     plugins: [react(), tailwindcss(), csp],
-    build: { rollupOptions: { input: resolve('src/renderer/index.html') } },
+    build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), quick: resolve('src/renderer/quick.html') } } },
   },
 })

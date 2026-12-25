@@ -1,0 +1,442 @@
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { ArrowUp, Check, Clipboard, Copy, Folder, FileText, MonitorUp, Square, User, X } from 'lucide-react'
+import type { Attachment, Item } from '@shared/types'
+import { addRecent, clipPreview, progressLine, readRecent, RESUME_MS, screenAllowed, walk, withClip, type Recent } from '@shared/quick'
+import { Markdown } from '@/components/Markdown'
+import { VoiceButton } from '@/components/chat/composer/VoiceButton'
+import { attachmentsFrom } from '@/components/chat/composer/files'
+import { joinDictation } from '@/components/chat/composer/voice-commands'
+import { Button, IconButton, Spinner } from '@/components/ui'
+import { planFrom } from '@/lib/derive'
+import { api, baseName, cn, errorText } from '@/lib/util'
+import { focusOf, useStore } from '@/store'
+
+// The app's own cards for a question, an approval or a sign-in: fetched only when one is asked.
+const PermissionCard = lazy(() => import('@/components/chat/Cards').then((m) => ({ default: m.PermissionCard })))
+const QuestionCard = lazy(() => import('@/components/chat/Cards').then((m) => ({ default: m.QuestionCard })))
+const SignInCard = lazy(() => import('@/components/chat/Cards').then((m) => ({ default: m.SignInCard })))
+
+const RECENT_KEY = 'ensemble.quick.recent'
+const recents = (): Recent[] => readRecent(localStorage.getItem(RECENT_KEY))
+
+/** What the app knows now. The bar is told nothing while it is away, so it asks again each time it opens. */
+async function load(): Promise<void> {
+  const b = await api.bootstrap()
+  const was = useStore.getState()
+  const chatId = was.chatId && b.chats.some((c) => c.id === was.chatId) ? was.chatId : null
+  const members = Object.fromEntries([...b.accounts, ...b.chats.flatMap((c) => c.agents || [])].map((a) => [a.id, a]))
+  useStore.setState({
+    ready: true,
+    env: b.env,
+    settings: b.settings,
+    accounts: b.accounts,
+    members,
+    statuses: Object.fromEntries(b.statuses.map((s) => [s.accountId, s])),
+    usage: Object.fromEntries(b.usage.map((u) => [u.accountId, u])),
+    chats: [...b.chats].sort((a, c) => c.updatedAt - a.updatedAt),
+    folders: b.folders || [],
+    agents: Object.fromEntries(b.states.map((s) => [`${s.chatId}:${s.accountId}`, s])),
+    chatId,
+    // The chat's rows are read again: they may have moved on while the bar was away.
+    loaded: {},
+    view: 'chat',
+  })
+  if (chatId) await useStore.getState().openChat(chatId)
+}
+
+/** The last project anything was done in, or the home folder when there is none. */
+function lastProject(): string {
+  const s = useStore.getState()
+  const home = s.env.home
+  return s.chats.find((c) => c.cwd && c.cwd !== home)?.cwd || s.settings.defaultCwd || home
+}
+
+function freshStart(): void {
+  useStore.setState({ chatId: null, draftTo: null, draftLead: null, draftFolder: null, draftCwd: lastProject(), toasts: [] })
+}
+
+const spoken = (i: Item): i is Extract<Item, { kind: 'user' | 'assistant' }> => (i.kind === 'user' && !i.withdrawn) || (i.kind === 'assistant' && !!i.text.trim())
+
+export function Quick() {
+  const [text, setText] = useState('')
+  const [files, setFiles] = useState<Attachment[]>([])
+  const [clip, setClip] = useState('')
+  const [useClip, setUseClip] = useState(false)
+  const [menu, setMenu] = useState<'folder' | 'who' | null>(null)
+  const [recent, setRecent] = useState(-1)
+  const [compact, setCompact] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [note, setNote] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [max, setMax] = useState(600)
+  const shell = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+
+  const chatId = useStore((s) => s.chatId)
+  const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
+  const dark = useStore((s) => s.dark)
+  const ready = useStore((s) => s.ready)
+  const home = useStore((s) => s.env.home)
+  const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || s.draftCwd || '')
+  const lead = useStore((s) => focusOf(s))
+  const leadName = useStore((s) => (lead ? s.members[lead]?.name : undefined))
+  const accounts = useStore((s) => s.accounts)
+  const chats = useStore((s) => s.chats)
+  const items = useStore((s) => s.items)
+  const tasks = useStore((s) => (s.chatId ? s.tasks[s.chatId] : undefined))
+  const agents = useStore((s) => s.agents)
+  const toasts = useStore((s) => s.toasts)
+  const settings = useStore((s) => s.settings)
+
+  const here = useMemo(() => Object.values(agents).filter((a) => a.chatId === chatId), [agents, chatId])
+  const working = here.some((a) => a.phase !== 'idle' && a.phase !== 'error') || !!tasks?.some((t) => t.status === 'running' || t.status === 'queued')
+  const rows = useMemo(() => (chatId && lead ? items[`${chatId}:${lead}`] || [] : []), [items, chatId, lead])
+  const thread = useMemo(() => {
+    const said = rows.filter(spoken)
+    // The last few exchanges; the whole chat is one click away.
+    const starts = said.flatMap((i, n) => (i.kind === 'user' ? [n] : []))
+    return said.slice(starts[starts.length - 3] ?? 0)
+  }, [rows])
+  const cards = useMemo(
+    () => (chatId ? Object.entries(items).filter(([k]) => k.startsWith(`${chatId}:`)).flatMap(([k, list]) => list.flatMap((item) => ((item.kind === 'permission' || item.kind === 'question' || item.kind === 'signin') && item.status === 'pending' ? [{ item, by: k.slice(chatId.length + 1) }] : []))) : []),
+    [items, chatId],
+  )
+  const failed = useMemo(() => {
+    const last = rows[rows.length - 1]
+    return last?.kind === 'notice' && last.level === 'error' ? last.text : ''
+  }, [rows])
+  const progress = useMemo(() => progressLine(planFrom(rows), tasks || [], working), [rows, tasks, working])
+  const answer = [...thread].reverse().find((i) => i.kind === 'assistant')
+  const activity = here.find((a) => a.accountId === lead)?.activity
+  const clipWords = useMemo(() => clipPreview(clip), [clip])
+  const mayLook = screenAllowed(chat, text)
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+  }, [dark])
+
+  // Light and dark follow the app's setting, which Windows tells every page of it.
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const follow = (): void => useStore.setState({ dark: mq.matches })
+    follow()
+    mq.addEventListener('change', follow)
+    return () => mq.removeEventListener('change', follow)
+  }, [])
+
+  // Events, and being opened and put away.
+  useEffect(() => {
+    const off = [
+      api.onEvent((ev) => useStore.getState().receive(ev)),
+      api.onQuickShow((show) => {
+        setCompact(false)
+        setMenu(null)
+        setNote('')
+        setClip(show.clip)
+        setMax(show.max)
+        setUseClip(false)
+        setRecent(-1)
+        const before = useStore.getState().chatId
+        void load().then(() => {
+          const s = useStore.getState()
+          const busy = Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error')
+          if (show.away < 0 || (show.away > RESUME_MS && !busy) || !s.chatId) {
+            freshStart()
+            if (before && !s.chats.some((c) => c.id === before)) setNote('That chat was deleted.')
+          }
+          box.current?.focus()
+          requestAnimationFrame(() => void api.quickShown(show.seq))
+        }, (e) => setNote(errorText(e)))
+      }),
+      api.onQuickHidden(() => setMenu(null)),
+      api.onQuickBlur(() => setCompact(true)),
+    ]
+    void api.quickReady()
+    const focus = (): void => {
+      setCompact(false)
+      box.current?.focus()
+    }
+    window.addEventListener('focus', focus)
+    // What would open over the main window opens there.
+    const stop = useStore.subscribe((s) => {
+      if (!s.viewer && !s.modal) return
+      useStore.setState({ viewer: null, modal: null })
+      if (s.chatId) void api.quickMain(s.chatId)
+    })
+    return () => {
+      off.forEach((f) => f())
+      window.removeEventListener('focus', focus)
+      stop()
+    }
+  }, [])
+
+  // The chat was deleted while the bar showed it.
+  const shown = useRef<string | null>(null)
+  useEffect(() => {
+    if (!chatId && shown.current && !chats.some((c) => c.id === shown.current)) {
+      setNote('That chat was deleted.')
+      freshStart()
+    }
+    shown.current = chatId
+  }, [chatId, chats])
+
+  useEffect(() => {
+    void api.quickWatch(chatId, working && !cards.length)
+  }, [chatId, working, cards.length])
+
+  // The window follows the height of what is in it.
+  useLayoutEffect(() => {
+    const el = shell.current
+    if (!el) return
+    const tell = (): void => void api.quickSize(el.offsetHeight)
+    const watch = new ResizeObserver(tell)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [thread, cards.length, progress, compact])
+
+  const add = useCallback(async (list: File[]) => {
+    const got = await attachmentsFrom(list)
+    setFiles((f) => [...f, ...got.list.filter((a) => !f.some((x) => x.path === a.path))])
+    if (got.lost) setNote('Something could not be attached.')
+  }, [])
+
+  const send = async (): Promise<void> => {
+    const words = text.trim()
+    if (sending || (!words && !files.length && !useClip)) return
+    setSending(true)
+    setNote('')
+    stick.current = true
+    const attachments = files.filter((a) => !a.name.startsWith('screen-') || screenAllowed(chat, words))
+    const fresh = !useStore.getState().chatId
+    const question = words || (useClip ? clipWords : attachments[0]?.name || '')
+    useStore.setState({ toasts: [] })
+    const ok = await useStore.getState().send(useClip ? withClip(words, clip) : words, attachments.length ? attachments : undefined, undefined, {
+      // Told before the message goes, so its first rows reach this window.
+      onCreated: (id) => {
+        void api.quickWatch(id, true)
+        localStorage.setItem(RECENT_KEY, JSON.stringify(addRecent(recents(), { chatId: id, question: question.slice(0, 200), at: Date.now() })))
+      },
+    })
+    setSending(false)
+    if (!ok) return
+    setText('')
+    setFiles([])
+    setUseClip(false)
+    if (fresh) setClip('')
+    setRecent(-1)
+  }
+
+  const look = async (): Promise<void> => {
+    const got = await api.quickScreen(text)
+    if (got) setFiles((f) => [...f, { ...got, name: `screen-${got.name}` }])
+    else setNote('The screen could not be pictured.')
+  }
+
+  const toEnsemble = (): void => {
+    if (chatId) void api.quickMain(chatId)
+  }
+
+  const copy = async (): Promise<void> => {
+    if (answer?.kind !== 'assistant') return
+    await navigator.clipboard.writeText(answer.text)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1400)
+  }
+
+  const earlier = (step: 1 | -1): void => {
+    const list = recents().filter((r) => chats.some((c) => c.id === r.chatId))
+    const next = walk(recent, step, list.length)
+    setRecent(next)
+    stick.current = true
+    if (next < 0) freshStart()
+    else void useStore.getState().openChat(list[next].chatId)
+  }
+
+  const keys = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (menu) setMenu(null)
+      else void api.quickHide()
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && chatId && !text.trim()) {
+      e.preventDefault()
+      toEnsemble()
+    } else if (e.key === 'Enter' && !e.shiftKey && e.target === box.current && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      void send()
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target === box.current && !text) {
+      e.preventDefault()
+      earlier(e.key === 'ArrowDown' ? 1 : -1)
+    }
+  }
+
+  const paste = (e: ClipboardEvent): void => {
+    const list = [...e.clipboardData.files]
+    if (!list.length) return
+    e.preventDefault()
+    void add(list)
+  }
+  const drop = (e: DragEvent): void => {
+    e.preventDefault()
+    void add([...e.dataTransfer.files])
+  }
+
+  const folderName = !cwd || cwd === home ? 'No project' : baseName(cwd)
+  const folders = [...new Set(chats.map((c) => c.cwd).filter((p) => p && p !== home))].slice(0, 5)
+  const problem = note || toasts.filter((t) => t.level !== 'info').at(-1)?.text || failed
+  const started = !!chatId
+
+  const composer = (
+    <div className={cn('q-drag shrink-0 px-3', started ? 'border-t border-line pt-2.5 pb-3' : 'pt-3 pb-3')}>
+      <div className="flex items-end gap-2">
+        <textarea
+          ref={box}
+          rows={1}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value)
+            setNote('')
+          }}
+          onPaste={paste}
+          aria-label={started ? 'Ask a follow-up' : 'Ask Ensemble'}
+          placeholder={started ? 'Ask a follow-up' : 'Ask Ensemble anything'}
+          className={cn('q-box min-w-0 flex-1 bg-transparent px-1 py-1 leading-[1.5] outline-none placeholder:text-ink-3', started ? 'text-[14px]' : 'text-[17px]')}
+        />
+        <VoiceButton onHeard={(h) => h.text && setText((t) => joinDictation(t, h.text))} language={settings.voice?.language || 'english'} commands={false} disabled={!ready} />
+        <Button variant="primary" size="sm" aria-label="Send" disabled={sending || !lead || (!text.trim() && !files.length && !useClip)} onClick={() => void send()} className="!w-7 !px-0">
+          {sending ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
+        </Button>
+      </div>
+
+      {files.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Going with your message">
+          {files.map((a) => (
+            <li key={a.path} className="flex h-12 items-center gap-2 rounded-[9px] bg-surface-2 pr-1 pl-1 shadow-[inset_0_0_0_1px_var(--line)]">
+              {a.kind === 'image' ? <img src={api.fileUrl(a.path)} alt="" className="h-10 max-w-[84px] rounded-[6px] object-cover" /> : <FileText className="ml-1.5 size-4 text-ink-3" />}
+              <span className="max-w-[150px] truncate text-[12px] text-ink-2">{a.name.startsWith('screen-') ? 'Your screen' : a.name}</span>
+              <IconButton label={`Remove ${a.name.startsWith('screen-') ? 'the picture of your screen' : a.name}`} className="!size-6" onClick={() => setFiles((f) => f.filter((x) => x !== a))}>
+                <X className="size-3.5" />
+              </IconButton>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {!started && (
+          <button type="button" className="q-chip" aria-expanded={menu === 'folder'} aria-label={`Folder: ${folderName}`} onClick={() => setMenu(menu === 'folder' ? null : 'folder')}>
+            <Folder />
+            <span className="max-w-[170px]">{folderName}</span>
+          </button>
+        )}
+        <button type="button" className="q-chip" disabled={started} aria-expanded={menu === 'who'} aria-label={`Who answers: ${leadName || 'nobody'}`} onClick={() => setMenu(menu === 'who' ? null : 'who')}>
+          <User />
+          <span className="max-w-[140px]">{leadName || 'No account'}</span>
+        </button>
+        {clipWords && (
+          <button type="button" className="q-chip" aria-pressed={useClip} onClick={() => setUseClip(!useClip)}>
+            {useClip ? <Check /> : <Clipboard />}
+            <span className="max-w-[260px]">Use what you copied: “{clipWords}”</span>
+          </button>
+        )}
+        {mayLook && !files.some((a) => a.name.startsWith('screen-')) && (
+          <button type="button" className="q-chip" onClick={() => void look()}>
+            <MonitorUp />
+            <span>Show it my screen</span>
+          </button>
+        )}
+      </div>
+
+      {menu && (
+        <div role="menu" aria-label={menu === 'folder' ? 'Folder' : 'Who answers'} className="mt-2 flex flex-wrap gap-1.5 border-t border-line pt-2">
+          {menu === 'folder'
+            ? [...folders, home].map((p) => (
+                <button key={p} type="button" role="menuitemradio" aria-checked={p === cwd} aria-pressed={p === cwd} title={p} className="q-chip" onClick={() => { useStore.setState({ draftCwd: p }); setMenu(null); box.current?.focus() }}>
+                  <span className="max-w-[200px]">{p === home ? 'No project' : baseName(p)}</span>
+                </button>
+              ))
+            : accounts.filter((a) => a.enabled).map((a) => (
+                <button key={a.id} type="button" role="menuitemradio" aria-checked={a.id === lead} aria-pressed={a.id === lead} className="q-chip" onClick={() => { useStore.setState({ draftLead: a.id, draftTo: null }); setMenu(null); box.current?.focus() }}>
+                  <span>{a.name}</span>
+                </button>
+              ))}
+        </div>
+      )}
+    </div>
+  )
+
+  return (
+    <div ref={shell} className="q-shell" style={{ maxHeight: max }} onKeyDown={keys} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+      {compact && started ? (
+        <button type="button" className="flex h-16 items-center gap-3 px-4 text-left" onClick={() => setCompact(false)}>
+          {working ? <Spinner className="size-4 shrink-0" /> : <Check className="size-4 shrink-0 text-ok" />}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13.5px] font-medium">{chat?.title}</span>
+            <span className="block truncate text-[12px] text-ink-3">{progress || (working ? activity || 'Working on it' : 'Your answer is ready')}</span>
+          </span>
+        </button>
+      ) : (
+        <>
+          {started && (
+            <>
+              <div ref={scroller} className="q-answer px-4 pt-3 pb-2" onScroll={(e) => (stick.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 30)} aria-live="polite">
+                {thread.map((i) =>
+                  i.kind === 'user' ? (
+                    <p key={i.id} className="q-drag mt-1 mb-1.5 line-clamp-2 text-[12.5px] font-medium text-ink-3">{i.text.split('\n\nWhat I copied:')[0]}</p>
+                  ) : (
+                    <Markdown key={i.id} text={i.text} streaming={i.streaming} replyTo={lead} msg={i.id} className="mb-3 !text-[13.5px]" />
+                  ),
+                )}
+                {cards.length > 0 && (
+                  <Suspense fallback={null}>
+                    {cards.map(({ item, by }) =>
+                      item.kind === 'permission' ? <PermissionCard key={item.id} item={item} />
+                        : item.kind === 'question' ? <QuestionCard key={item.id} item={item} accountId={by} />
+                          : <SignInCard key={item.id} item={item} chatId={chatId!} accountId={by} />,
+                    )}
+                  </Suspense>
+                )}
+                {working && !cards.length && !progress && !thread.some((i) => i.kind === 'assistant' && i.streaming) && (
+                  <p className="shimmer-text mb-2 text-[13px] text-ink-3">{activity || 'Thinking'}</p>
+                )}
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-2.5">
+                {progress && (
+                  <p className="flex min-w-0 items-center gap-2 text-[12.5px] text-ink-2">
+                    {working ? <Spinner className="size-3.5" /> : <Check className="size-3.5 text-ok" />}
+                    {progress}
+                  </p>
+                )}
+                {working && (
+                  <>
+                    {progress && <Button size="sm" variant="soft" onClick={() => void api.quickTell(chatId!)}>Tell me when it is done</Button>}
+                    <Button size="sm" variant="ghost" onClick={() => void api.stop(chatId!)}>
+                      <Square className="size-3" /> Stop
+                    </Button>
+                  </>
+                )}
+                <span className="flex-1" />
+                {answer && !working && (
+                  <Button size="sm" variant="ghost" onClick={() => void copy()}>
+                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} {copied ? 'Copied' : 'Copy'}
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onClick={toEnsemble}>
+                  Go on in Ensemble <span className="text-[11px] text-ink-3">Ctrl+Enter</span>
+                </Button>
+              </div>
+            </>
+          )}
+          {problem && <p role="alert" className="shrink-0 bg-warn-soft px-4 py-1.5 text-[12.5px] text-warn">{problem}</p>}
+          {composer}
+        </>
+      )}
+    </div>
+  )
+}

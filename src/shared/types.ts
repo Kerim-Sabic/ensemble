@@ -1869,6 +1869,20 @@ export interface EnsembleApi extends OperatorBridge {
   /** While a picture fills the window, the window's own buttons are drawn quietly on the dark. Windows only. */
   dimWindowButtons(on: boolean): Promise<void>
   presentLaunch(active: boolean): Promise<void>
+
+  /** Opens the quick ask bar (src/main/quick.ts). The other quick* calls are answered only to the bar's window. */
+  quickOpen(): Promise<void>
+  onQuickShow(cb: (v: import('./quick').QuickShow) => void): () => void
+  onQuickHidden(cb: () => void): () => void
+  onQuickBlur(cb: () => void): () => void
+  quickReady(): Promise<void>
+  quickShown(seq: number): Promise<void>
+  quickHide(): Promise<void>
+  quickSize(height: number): Promise<void>
+  quickWatch(chatId: string | null, answering: boolean): Promise<void>
+  quickScreen(text: string): Promise<Attachment | null>
+  quickMain(chatId: string): Promise<void>
+  quickTell(chatId: string): Promise<void>
   /** Restarts Ensemble on the downloaded version. */
   installUpdate(): Promise<void>
   /** The person's own browser through the Ensemble extension (src/main/hands/brave). */

@@ -1357,6 +1357,12 @@ export class DemoRuntime implements AgentRuntime {
       await this.say(text)
       return text
     }
+    // A small question, as the quick ask bar sends one: answered at once, nobody started.
+    if (/(?:^|\n)which day is best to send a newsletter\?\s*$/i.test(input.text)) {
+      const text = '**Tuesday or Thursday, mid-morning** is the usual pick: people have cleared Monday and are not yet winding down.\n\nSend to half your list on each for two weeks and keep the day with more clicks.'
+      await this.say(text)
+      return text
+    }
     this.plan = PLAN.map((s) => ({ ...s }))
     await this.think('This splits cleanly: the page and the checkout endpoint touch different files, and the illustration is a job for ChatGPT.', 1000)
     await this.say("I'll take a quick look at the project, then split this across the team.")
