@@ -15,10 +15,11 @@ import { chatReviewRecords } from './reviewRecords'
 import { openReview, type ReviewRecord } from '@shared/review-progress'
 import './work-bar.css'
 
-// Work: where the latest substantial job in this chat stands, for the person coming back to it. One quiet line
-// above the message box while nobody works and something is still open or unverified (the run bar has that
-// place while work runs); it opens a panel with the request, what changed since, who did what, what the reply
-// says next to what the record shows, what is open, and a few next moves. A move only fills the message box.
+// Work: where the latest substantial job in this chat stands, for the person coming back to it. One line above the
+// message box while nobody works and something needs a decision: a check or a task failed, the work was cut short, a
+// message was never sent. It opens a panel with the request, what changed since, who did what, what the reply says
+// next to what the record shows, what is open, and a few next moves. What is merely unverified is said by the line
+// under the answer (EndRow), with the same next moves. A move only fills the message box.
 
 const NO_ITEMS: Item[] = []
 const NO_TASKS: Task[] = []
@@ -29,7 +30,7 @@ const NO_RECORDS: ReviewRecord[] = []
 const hiddenKey = (chatId: string): string => `ensemble.work.hidden.${chatId}`
 const signature = (w: WorkState): string => `${w.request?.itemId}|${w.gaps.map((g) => g.kind + g.text).join(',')}`
 
-/** While anyone works the bar is not shown (the run bar has that place): nothing is worked out or read. */
+/** While anyone works the bar is not shown (the live strip has that place): nothing is worked out or read. */
 const AT_WORK: WorkState = { show: false, tone: 'running', headline: 'Under way', laterRequest: false, readOnly: false, since: [], who: [], checks: [], reviews: [], changed: [], gaps: [], next: [], partial: false, reading: false }
 
 function useWorkState(chatId: string): { state: WorkState; ev: Evidence | null } {
@@ -292,7 +293,23 @@ function WorkDetail({ chatId, state, ev, close }: { chatId: string; state: WorkS
   )
 }
 
-/** The line above the message box, and its panel. Nothing at all while there is nothing to say. */
+/** The next moves on their own, for the evidence under the latest answer. */
+export function WorkMoves({ chatId }: { chatId: string }) {
+  const { state } = useWorkState(chatId)
+  const moves = state.show && state.tone === 'unverified' && state.request ? state.next.filter((m) => m.prompt) : []
+  if (!moves.length) return null
+  return (
+    <div className="work-moves">
+      {moves.map((m) => (
+        <button key={m.id} type="button" className="work-action" title={`${m.why}. Fills the message box for you to review`} onClick={() => seedWork(chatId, m.prompt, state.request!.itemId)}>
+          {m.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** The line above the message box, and its panel. Nothing at all while there is nothing to decide. */
 export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
   const { state, ev } = useWorkState(chatId)
   const [opened, setOpened] = useState<string | null>(null)
@@ -305,7 +322,7 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
       return ''
     }
   })
-  if (!state.show || state.reading || !ev) return null
+  if (!state.show || state.tone !== 'attention' || state.reading || !ev) return null
   const sig = signature(state)
   if (hidden === sig) return null
   const hide = (): void => {
@@ -317,16 +334,14 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
     }
   }
   const first = state.next[0]
-  const Icon = state.tone === 'attention' ? CircleAlert : ShieldQuestion
   return (
     <div className="work-wrap mx-auto flex w-full max-w-[820px] shrink-0 items-center gap-1 px-7 pb-1.5" data-work={state.tone}>
       <span role="status" className="sr-only">Work in this chat: {state.headline}</span>
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <button type="button" className="work-trigger" aria-label={`Work: ${state.headline}. Open details`}>
-            <Icon aria-hidden className={cn('size-4 shrink-0', state.tone === 'attention' ? 'text-warn' : 'text-ink-3')} strokeWidth={2} />
-            <span className="shrink-0 font-medium text-ink">Work</span>
-            <span className="min-w-0 flex-1 truncate text-ink-2" title={state.headline}>{state.headline}</span>
+            <CircleAlert aria-hidden className="size-4 shrink-0 text-warn" strokeWidth={2} />
+            <span className="min-w-0 flex-1 truncate font-medium text-ink" title={state.headline}>{state.headline}</span>
             <ChevronUp aria-hidden className={cn('size-3.5 shrink-0 text-ink-3', open && 'rotate-180')} />
           </button>
         </Popover.Trigger>

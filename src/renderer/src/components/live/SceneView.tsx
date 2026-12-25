@@ -143,11 +143,12 @@ function Words({ scene, small }: { scene: Of<'words'>; small?: boolean }) {
       <div className="lc-body">
         {!text.trim() ? (
           <span className="shimmer-text">Thinking</span>
-        ) : scene.of === 'answer' ? (
-          <Markdown text={shown} compact={small} streaming={scene.streaming} />
+        ) : scene.of === 'answer' && !small ? (
+          <Markdown text={shown} streaming={scene.streaming} />
         ) : (
           <>
-            <span className="whitespace-pre-wrap">{shown.trimStart()}</span>
+            {/* In a small window an answer is its words: a table or a heading has no room there. */}
+            <span className="whitespace-pre-wrap">{scene.of === 'answer' ? plain(shown) : shown.trimStart()}</span>
             {scene.streaming && <span className="lc-caret" />}
           </>
         )}

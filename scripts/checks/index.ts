@@ -42,6 +42,7 @@ import live90 from './live90'
 import timeline90 from './timeline90'
 import scene90 from './scene90'
 import outcome90 from './outcome90'
+import settle90 from './settle90'
 import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
 import social65 from './social65'
@@ -180,7 +181,7 @@ export const CHECKS: [string, Checks][] = [
   ['Connector browser sign-in and cancellation', signin65],
   ['Social and ad requests, reviews and account isolation', social65],
   ['Social connection setup, scope and access', socialui65],
-  ['In-chat work recaps and delegated tasks', progress65],
+  ['watch it work: the line finished work folds into (progress65)', progress65],
   ['Astra native effort and video attachments', astra57],
   ['Astra shortened media labels and cursor boundaries', mediaReceipts8],
   ['Video attachments across multiple accounts', videoAccounts],
@@ -225,6 +226,7 @@ export const CHECKS: [string, Checks][] = [
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
+  ['watch it work: finished work folds, and where it ended (settle90)', settle90],
   ['links in replies', links],
   ['picture work', images],
   ['skills the team has learned', skills],

@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { TurnEvidence } from '../evidence/Evidence'
 import { ArrowDown } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
 import { agentKey, leadOf, useStore } from '@/store'
@@ -14,12 +13,13 @@ import { ActivityGroup } from './ToolRows'
 import { ScreenCard } from '../screen/ScreenCard'
 import { CopyButton } from './MessageActions'
 import { CutAskCard } from './CutAsk'
-import { AutoRow, AskCard, DelegateCard, DelegateGroup, SpawnGroup, ImageCard, NoticeRow, OutgoingRow, PeerCard, PermissionCard, QuestionCard, SignInCard, SpawnCard, TurnFooter, UserBubble, WorkingLine } from './Cards'
+import { AutoRow, AskCard, DelegateCard, DelegateGroup, SpawnGroup, ImageCard, NoticeRow, OutgoingRow, PeerCard, PermissionCard, QuestionCard, SignInCard, SpawnCard, UserBubble, WorkingLine } from './Cards'
 import { rendered, timed, useRenderTime } from '@/lib/perf'
 import { sameRows, windowOf } from '@/lib/windowing'
 import { build, guess, keepSame, NO_KIDS, withCounts, type Block } from './blocks'
-import { WorkRecap } from './WorkRecap'
-import { recapGuess, withRecaps, type RecapBlock, type ViewBlock } from './recap'
+import { EndRow } from './EndRow'
+import { FoldRow } from './FoldRow'
+import { inOrder, settle, type FoldBlock, type ViewBlock } from './settle'
 
 const EMPTY: Item[] = []
 
@@ -74,10 +74,11 @@ const Row = memo(function Row({
   account,
   isLead,
   active,
-  recapped,
+  interim,
+  from,
   shown,
   onOpen,
-  onJump,
+  onToggle,
 }: {
   b: ViewBlock
   chatId: string
@@ -86,16 +87,18 @@ const Row = memo(function Row({
   account: Account | undefined
   isLead: boolean
   active: boolean
-  recapped: boolean
+  /** For the end of a turn: the same work went on after it, and when that work began. */
+  interim: boolean
+  from: number
   shown: Set<string>
   onOpen(id: string): void
-  onJump(itemId: string): void
+  onToggle(key: string, open: boolean): void
 }) {
   rendered('Row')
   if (b.type === 'label') return compact ? null : <SenderLabel account={account} lead={isLead} />
-  if (b.type === 'recap') return <WorkRecap recap={b.recap} chatId={chatId} compact={compact} onJump={onJump} onOpen={onOpen} />
+  if (b.type === 'fold') return <FoldRow b={b} chatId={chatId} onToggle={onToggle} />
   if (b.type === 'screen') return <ScreenCard chatId={chatId} accountId={accountId} surface={b.surface} items={b.items} latest={!!b.latest} compact={compact} />
-  if (b.type === 'activity') return <ActivityGroup items={b.items} children={b.kids || NO_KIDS} recapped={recapped} active={active} chatId={chatId} accountId={accountId} />
+  if (b.type === 'activity') return <ActivityGroup items={b.items} children={b.kids || NO_KIDS} active={active} chatId={chatId} accountId={accountId} />
   if (b.type === 'spawns') {
     // Agents joining one after another read as one line once there are a few of them.
     if (b.items.length >= 3) return <SpawnGroup items={b.items} onOpen={onOpen} />
@@ -145,12 +148,7 @@ const Row = memo(function Row({
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':
-      return (
-        <>
-          <TurnFooter item={it} chatId={chatId} accountId={accountId} />
-          <TurnEvidence item={it} chatId={chatId} accountId={accountId} />
-        </>
-      )
+      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} compact={compact} />
     default:
       return null
   }
@@ -160,6 +158,8 @@ const Row = memo(function Row({
 const measured = new Map<string, Map<string, number>>()
 /** Blocks each transcript has drawn before: drawn again (scrolled back into view), they do not play their entrance again. */
 const drawnBefore = new Map<string, Set<string>>()
+/** Finished work opened (or folded again) by hand, by the fold's key: it stays that way while the window is open. */
+const byHand = new Map<string, boolean>()
 
 /**
  * Scrolls a transcript to one row and flashes it, even when that row is far off screen and not
@@ -177,9 +177,9 @@ export function revealItem(chatId: string, accountId: string, itemId: string): v
 // Reachable from the page's console in a measuring run, for scripts/visual/perf-window.json.
 if ((window as { __ensemblePerf?: unknown }).__ensemblePerf) (window as unknown as { __revealItem: typeof revealItem }).__revealItem = revealItem
 
-const idsOf = (b: ViewBlock): string[] => (b.type === 'item' ? [b.item.id] : b.type === 'label' || b.type === 'recap' ? [] : (b.items as { id: string }[]).map((i) => i.id))
+const idsOf = (b: ViewBlock): string[] => (b.type === 'item' ? [b.item.id] : b.type === 'label' || b.type === 'fold' ? [] : (b.items as { id: string }[]).map((i) => i.id))
 /** How tall a block probably is before it has been drawn. */
-const guessOf = (b: ViewBlock, compact?: boolean): number => (b.type === 'recap' ? recapGuess(b) : guess(b, compact))
+const guessOf = (b: ViewBlock, compact?: boolean): number => (b.type === 'fold' ? 38 : guess(b, compact))
 
 // Drawn again only when its own props or what it listens to change, not whenever the view around it is.
 export const Transcript = memo(function Transcript({ chatId, accountId, compact, fadeTop }: { chatId: string; accountId: string; compact?: boolean; fadeTop?: boolean }) {
@@ -199,28 +199,35 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   // Blocks that did not change are the very same objects as last time, so their rows are not drawn again.
   const last = useRef<{ k: string; blocks: Block[] }>({ k: '', blocks: [] })
   const built = useMemo(() => timed('T.build', () => {
-    const { blocks: next, children } = build(items)
+    const { blocks: next, children } = build(inOrder(items))
     withCounts(next, children)
     const kept = keepSame(last.current.k === k ? last.current.blocks : [], next)
     last.current = { k, blocks: kept }
     return kept
   }), [items, k])
-  // A run with some weight in it gets a recap after its latest work. Blocks that did not change stay the same objects.
-  const recaps = useRef<{ k: string; kept: Map<string, RecapBlock> }>({ k: '', kept: new Map() })
-  const busyNow = !!state && state.phase !== 'idle' && state.phase !== 'error'
-  const view: ViewBlock[] = useMemo(() => timed('T.recap', () => {
-    const { blocks: next, kept } = withRecaps(built, busyNow, recaps.current.k === k ? recaps.current.kept : new Map())
-    recaps.current = { k, kept }
-    return next
-  }), [built, busyNow, k])
-  // Media that already has a row of its own, so a reply mentioning it does not show it twice.
-  const mediaSig = useMemo(() => timed('T.media', () => items.filter((i) => i.kind === 'image').map((i) => (i as { path: string }).path.toLowerCase()).join('\n')), [items])
-  const onShow = useMemo(() => new Set(mediaSig ? mediaSig.split('\n') : []), [mediaSig])
   const busy = !!state && state.phase !== 'idle' && state.phase !== 'error'
+  /** At the latest message, and following it. */
+  const stick = useRef(true)
+  // Tasks still under way, as one string: work that waits for one of them is not over.
+  const out = useStore((s) => (s.tasks[chatId] ? s.tasks[chatId].filter((t) => t.status === 'running' || t.status === 'queued').map((t) => t.id).join(' ') : ''))
+  // Finished work folds into one line between the question and the answer (settle.ts). Blocks that did not change stay the same objects.
+  const folds = useRef<{ k: string; kept: Map<string, FoldBlock>; may: Set<string>; fresh: boolean }>({ k: '', kept: new Map(), may: new Set(), fresh: true })
+  const [turned, setTurned] = useState(0)
+  const { blocks: view, ends } = useMemo(() => timed('T.settle', () => {
+    if (folds.current.k !== k) folds.current = { k, kept: new Map(), may: new Set(), fresh: true }
+    const f = folds.current
+    const next = settle(built, { busy, going: new Set(out ? out.split(' ') : []), hand: byHand, may: f.may, fresh: f.fresh, free: stick.current, prev: f.kept })
+    f.kept = next.kept
+    if (built.length) f.fresh = false
+    return next
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [built, busy, k, out, turned])
+  // Media that already has a row of its own, so a reply mentioning it does not show it twice.
+  const mediaSig = useMemo(() => timed('T.media', () => view.flatMap((b) => (b.type === 'item' && b.item.kind === 'image' ? [b.item.path.toLowerCase()] : [])).join('\n')), [view])
+  const onShow = useMemo(() => new Set(mediaSig ? mediaSig.split('\n') : []), [mediaSig])
 
   const ref = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
   const [away, setAway] = useState(false)
 
   // ---- windowing: which blocks are drawn ----
@@ -347,7 +354,13 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     [setFocus, setView],
   )
 
-  const jump = useCallback((itemId: string) => revealItem(chatId, accountId, itemId), [chatId, accountId])
+  const toggle = useCallback((key: string, open: boolean) => {
+    byHand.set(key, open)
+    // It opens downwards from the line itself, instead of keeping the end in view.
+    if (open) stick.current = false
+    setTurned((n) => n + 1)
+    requestAnimationFrame(() => ref.current?.dispatchEvent(new Event('scroll')))
+  }, [])
 
   // Asked to show one row (revealItem): if it is drawn, scroll to it and flash it; if not, scroll to
   // where it should be, which draws it, and look again once it is there and measured.
@@ -361,7 +374,12 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     }
     const list = blocksRef.current
     const at = list.findIndex((b) => idsOf(b).includes(p.id))
-    if (at < 0) return // its rows have not come in yet
+    if (at < 0) {
+      // Folded away with the rest of its work: opened, and looked for again once it is drawn.
+      const shut = list.find((b): b is FoldBlock => b.type === 'fold' && !b.open && b.ids.includes(p.id))
+      if (shut) toggle(shut.key, true)
+      return // otherwise its rows have not come in yet
+    }
     const row = [...el.querySelectorAll<HTMLElement>('[data-items]')].find((r) => (r.dataset.items || '').split(' ').includes(p.id))
     if (row) {
       pending = null
@@ -393,7 +411,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     stick.current = false
     top.current = Math.max(0, y - el.clientHeight / 3)
     el.scrollTop = top.current
-  }, [k, heights, compact])
+  }, [k, heights, compact, toggle])
   useEffect(() => {
     revealBus.addEventListener('reveal', reveal)
     return () => revealBus.removeEventListener('reveal', reveal)
@@ -403,9 +421,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     if (pending) reveal()
   }, [view, span, reveal])
 
-  // The run that is live is the last block of work, not the recap drawn after it.
-  let lastIndex = view.length - 1
-  while (lastIndex > 0 && view[lastIndex].type === 'recap') lastIndex--
+  const lastIndex = view.length - 1
   const drawn = view.slice(span.start, span.end)
   let before = drawnBefore.get(k)
   if (!before) drawnBefore.set(k, (before = new Set()))
@@ -424,11 +440,14 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
       <div ref={ref} className="h-full overflow-y-auto [scrollbar-gutter:stable_both-edges]" style={accentVars(account?.accent)}>
         <div ref={inner} data-view-scope className={cn('mx-auto w-full', compact ? 'px-4 pt-3 pb-4' : 'max-w-[780px] px-7 pt-6 pb-10')}>
           {span.top > 0 && <div aria-hidden style={{ height: span.top }} />}
-          {drawn.map((b, n) => (
-            <div key={b.key} data-b={b.key} data-item={b.key} data-items={idsOf(b).join(' ')} data-seen={seen.has(b.key) ? '' : undefined}>
-              <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} recapped={b.type === 'activity' && view[span.start + n + 1]?.type === 'recap'} shown={onShow} onOpen={open} onJump={jump} />
-            </div>
-          ))}
+          {drawn.map((b, n) => {
+            const end = b.type === 'item' && b.item.kind === 'turn' ? ends.get(b.item.id) : undefined
+            return (
+              <div key={b.key} data-b={b.key} data-item={b.key} data-items={idsOf(b).join(' ')} data-seen={seen.has(b.key) ? '' : undefined}>
+                <Row b={b} chatId={chatId} accountId={accountId} compact={compact} account={account} isLead={isLead} active={busy && span.start + n === lastIndex} interim={!!end?.interim} from={end?.from || 0} shown={onShow} onOpen={open} onToggle={toggle} />
+              </div>
+            )
+          })}
           <div data-end aria-hidden style={span.bottom > 0 ? { height: span.bottom } : undefined} />
           {compact && busy && state && (!runningRow || state.queued > 0) && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
         </div>

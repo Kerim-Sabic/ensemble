@@ -310,8 +310,36 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 /* Nobody else at work: the room goes to the others' names, in as many columns as fit. */
 .lv[data-narrow] .lv-resting:only-child { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); column-gap: 4px; }
 
+/* the strip above the message box */
+.ld { container-type: inline-size; margin: 1px 1px 9px; border-radius: 16px; background: var(--lv-card); box-shadow: 0 0 0 1px var(--line), 0 6px 18px -14px rgba(0, 0, 0, 0.22); overflow: hidden; }
+.ld[data-needs] { box-shadow: 0 0 0 1px color-mix(in oklab, var(--warn) 45%, var(--line)); background: color-mix(in oklab, var(--warn-soft) 45%, var(--lv-card)); }
+.ld-head { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 8px 0 13px; font-size: 12.5px; color: var(--ink-3); }
+.ld-now { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; line-height: 18px; }
+.ld-quiet { flex-shrink: 0; color: var(--ink-3); }
+.ld-progress { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--ink-3); }
+.ld-track { display: block; width: 58px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.ld-track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width 0.5s var(--ease-out); }
+.ld-clock { flex-shrink: 0; min-width: 34px; height: 24px; padding: 0 6px; border-radius: 7px; color: var(--ink-2); text-align: right; }
+.ld-clock:hover, .ld-clock[data-state='open'] { background: var(--hover); color: var(--ink); }
+.ld-act { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.ld-act:hover { background: var(--hover); color: var(--ink); }
+.ld-act-first { background: var(--ink); color: var(--inverse); box-shadow: none; }
+.ld-act-first:hover { background: color-mix(in oklab, var(--ink) 86%, var(--inverse)); color: var(--inverse); }
+.ld-watch i { width: 6px; height: 6px; border-radius: 50%; background: var(--bad); animation: pulse-soft 1.8s ease-in-out infinite; }
+.ld-windows { display: flex; gap: 8px; padding: 0 8px 8px; }
+.ld-windows .lv-tile { flex: 1 1 0; height: 106px; min-height: 0; border-radius: 10px; background: var(--lv-pane); animation: fade-in 0.24s var(--ease-out) both; }
+.ld-windows .lv-tile-head { height: 27px; padding: 0 8px; gap: 6px; font-size: 11.5px; background: var(--lv-bar); }
+.ld-peek { display: block; position: relative; width: calc(100% - 16px); height: 96px; margin: 0 8px 8px; border-radius: 10px; overflow: hidden; text-align: left; background: var(--lv-pane); box-shadow: 0 0 0 1px var(--line); animation: fade-in 0.24s var(--ease-out) both; transition: box-shadow 0.15s var(--ease-out); }
+.ld-peek > * { pointer-events: none; }
+.ld-peek:hover { box-shadow: 0 0 0 1px color-mix(in oklab, var(--a2) 50%, var(--line)); }
+.ld :is(button, [role='slider']):focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+@container (max-width: 640px) { .ld-windows .lv-tile:nth-child(n + 4) { display: none; } .ld-track { display: none; } }
+@container (max-width: 480px) { .ld-windows .lv-tile:nth-child(n + 3) { display: none; } .ld-quiet, .ld-progress { display: none; } }
+/* On a low window the chat needs the room more. */
+@media (max-height: 640px) { .ld-windows, .ld-peek { display: none; } }
+
 @media (prefers-reduced-motion: reduce) {
-  .lv *, .lv *::before { animation: none !important; transition: none !important; }
+  :is(.lv, .ld) *, .lv *::before { animation: none !important; transition: none !important; }
 }
 /* The window is not the one in use: nothing blinks or glows for nobody. */
-html[data-away='true'] .lv :is(.lc-caret, .lt-cursor, .lv-live i, .lv-state i, .lw-ghost, .lp-making::before) { animation: none; }
+html[data-away='true'] :is(.lv, .ld) :is(.lc-caret, .lt-cursor, .lv-live i, .lv-state i, .ld-watch i, .lw-ghost, .lp-making::before) { animation: none; }

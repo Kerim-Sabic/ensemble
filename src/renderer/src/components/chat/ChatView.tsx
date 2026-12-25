@@ -5,7 +5,7 @@ import { draftLine, drafts, holdsMoved, isNewSlot, newSlot } from './drafts'
 import { NeedsYouList } from '../NeedsYou'
 import { openWaiting, useWants } from '@/lib/goto'
 import { Bug, ChevronDown, LayoutGrid, ListChecks, Repeat, Target, UsersRound, CornerDownRight, Crown, FolderOpen, FolderPlus, GitCompareArrows, Globe, ImagePlus, ListTree, Map as MapIcon, Monitor, PanelRight, Search, ScrollText, SlidersHorizontal, Sparkles, Telescope, UserMinus } from 'lucide-react'
-import { RunStatus } from './RunStatus'
+import { LiveDock } from '../live/Dock'
 import { WorkBar } from './WorkBar'
 import { StudyLine } from './StudyLine'
 import { agentKey, focusOf, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
@@ -438,7 +438,8 @@ export function ChatView() {
   const focusId = useStore(focusOf)
   const ultra = useStore((s) => !!s.chats.find((c) => c.id === s.chatId)?.ultra)
   const setFocus = useStore((s) => s.setFocus)
-  const strip = useStripShown(chatId)
+  // Max draws its whole network at the top of the chat. Otherwise who is at work is told above the message box, once.
+  const strip = useStripShown(chatId) && ultra
   // Ultra going crazy on a goal: the brain view takes the strip's place until it ends.
   const brain = useBrainMode(chatId)
   const inspector = useStore((s) => s.settings.inspector)
@@ -449,14 +450,14 @@ export function ChatView() {
       <div className="relative flex h-full min-w-0 flex-1 flex-col">
         {ultra && <UltraEdge />}
         {chatId && <Tabs canInspect={wide} />}
-        {chatId && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
+        {chatId && ultra && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
         <div className={chatId ? 'contents' : 'launchpad calm'}>
           {chatId && focusId ? <Transcript chatId={chatId} accountId={focusId} fadeTop={strip || brain.on} /> : <EmptyState />}
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
-          {chatId && <RunStatus chatId={chatId} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
+          {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} />}
           <Box />
           {!chatId && <Shortcuts />}
         </div>

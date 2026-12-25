@@ -266,14 +266,12 @@ export const ActivityGroup = memo(function ActivityGroup({
   items,
   children,
   active,
-  recapped,
   chatId,
   accountId,
 }: {
   items: ActivityItem[]
   children: Map<string, number>
   active: boolean
-  recapped?: boolean
   chatId: string
   accountId: string
 }) {
@@ -291,7 +289,7 @@ export const ActivityGroup = memo(function ActivityGroup({
   const history = foldable ? items.filter(i => !live(i)) : items
   const failed = history.filter(i => i.kind !== 'thinking' && i.status === 'error').length
   const total = history.reduce((ms, i) => ms + (i.durationMs || 0), 0)
-  const visible = expanded ? items : recapped ? [] : items.filter(live)
+  const visible = expanded ? items : items.filter(live)
   const studies = new Set<string>()
   for (const it of history) {
     if (it.kind !== 'tool' || it.status !== 'done' || it.name !== 'mcp__team__skill_propose') continue
@@ -309,9 +307,9 @@ export const ActivityGroup = memo(function ActivityGroup({
           className="group/sum -mx-1.5 flex h-7 w-[calc(100%+12px)] items-center gap-2 rounded-[7px] px-1.5 text-left text-[13px] text-ink-2 hover:bg-hover"
         >
           <ChevronRight className={cn('size-[15px] shrink-0 text-ink-3 transition-transform duration-200', expanded && 'rotate-90')} strokeWidth={1.75} />
-          <span className="flex-1 truncate">{recapped ? 'Step details' : active ? history.length + (history.length === 1 ? ' earlier step' : ' earlier steps') : summarize(history)}</span>
-          {!recapped && failed > 0 && <span className="text-[11.5px] text-bad">{failed} failed</span>}
-          {!recapped && total > 2000 && <span className="tabular text-[11.5px] text-ink-4">{duration(total)}</span>}
+          <span className="flex-1 truncate">{active ? history.length + (history.length === 1 ? ' earlier step' : ' earlier steps') : summarize(history)}</span>
+          {failed > 0 && <span className="text-[11.5px] text-bad">{failed} failed</span>}
+          {total > 2000 && <span className="tabular text-[11.5px] text-ink-4">{duration(total)}</span>}
         </button>
       )}
       {visible.length > 0 && (

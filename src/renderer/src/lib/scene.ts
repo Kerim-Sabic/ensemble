@@ -47,6 +47,8 @@ export interface SceneFrom {
   hidden?: { id: string; name: string }
   /** What a teammate is called, for the words around a brief. */
   nameOf?(id: string): string
+  /** Only things made, run or read in the present piece of work: no words, briefs or notes. For a window under a chat that already shows those. */
+  steps?: boolean
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -57,8 +59,8 @@ const CUT = /\n… \d+ more characters$/
 const REACH = 400
 
 export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
-  const { at, live = () => undefined, hidden, nameOf = (x) => x } = from
-  if (hidden && at === undefined) {
+  const { at, live = () => undefined, hidden, nameOf = (x) => x, steps } = from
+  if (hidden && at === undefined && !steps) {
     const w = live(hidden.id)
     if (w?.kind === 'input' && (w.text || w.title)) {
       const ask = /(?:__|^)ask$/.test(hidden.name)
@@ -70,6 +72,10 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
   let words: Scene | null = null
   for (let i = end - 1; i >= Math.max(0, end - REACH); i--) {
     const it = items[i]
+    if (steps && !/^(?:tool|screen|image)$/.test(it.kind)) {
+      if (it.kind === 'peer' || (it.kind === 'user' && !it.withdrawn && !it.queued && !it.steered)) return null
+      continue
+    }
     switch (it.kind) {
       case 'permission':
       case 'question':

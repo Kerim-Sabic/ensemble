@@ -2,15 +2,14 @@ import { requestScope, scopeLabel } from '@shared/request-scope'
 import { ActivityLabel } from '../ActivityLabel'
 import { ParallelCard } from './ParallelCard'
 import { memo, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldCheck, ShieldQuestion, Undo2, UserPlus, X } from 'lucide-react'
-import { compactNumber } from '@/lib/derive'
+import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, CircleCheck, Hand, Repeat, Square, Target, CircleAlert, Clock, CornerDownRight, FileText, Folder, FolderOpen, Gauge, Hourglass, Info, MessageCircleQuestion, MousePointerClick, Pause, Play, RotateCcw, Globe, KeyRound, ShieldQuestion, UserPlus, X } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn } from '@shared/tools'
 import { closedNoticeText } from '@shared/asks'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
 import { agentKey, useStore } from '@/store'
-import { accentVars, api, baseName, cn, duration, effortLabel, runLabel } from '@/lib/util'
+import { accentVars, api, baseName, cn, duration, runLabel } from '@/lib/util'
 import { Button, Spinner, Tip, inputClass } from '../ui'
 import { Orb, OrbStack } from '../Orb'
 import { CopyButton, EditButton } from './MessageActions'
@@ -30,6 +29,7 @@ import { SocialReviewCard } from './SocialReviewCard'
 import { CutAskList } from './CutAsk'
 import { ReviewCheckpoint } from './ReviewCheckpoint'
 import { olderReceipt, olderWords, reviewProgress } from '@shared/review-progress'
+import './rows.css'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 
@@ -285,22 +285,20 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
   const msg = useMessage(item.tag === 'result' ? item : { ...item, taskId: undefined }, item.tag === 'result' ? item.from : undefined)
   if (item.tag === 'result' && item.status === 'done' && item.title) {
     return (
-      <div className="my-1 text-[12.5px]" style={accentVars(from?.accent)}>
-        <div className="flex items-center gap-2">
-          <button className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-2 text-left text-ink-2 hover:bg-hover"
-            aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.3} />
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.title}</span>
-            {item.queued && <Tip label="The lead will read this report next"><span className="text-ink-3">Awaiting lead</span></Tip>}
-            <ChevronDown className={cn('size-3.5 shrink-0 text-ink-3', expanded && 'rotate-180')} />
-          </button>
-          <button className="flex max-w-[30%] items-center gap-1.5 text-ink-2 hover:underline" disabled={!from}
-            onClick={() => from && onOpen(from.id)} aria-label={'Open ' + name}>
-            <Orb account={from} size={14} />
+      <div className="report" style={accentVars(from?.accent)}>
+        <div className="report-line">
+          <button type="button" className="report-who" disabled={!from} onClick={() => from && onOpen(from.id)} aria-label={'Open ' + name}>
+            <Orb account={from} size={15} />
             <span className="truncate">{name}</span>
           </button>
+          <button type="button" className="report-what" aria-expanded={expanded} title={expanded ? 'Fold the report' : 'Read the report'} onClick={() => setExpanded(!expanded)}>
+            <span className="min-w-0 flex-1 truncate">{item.title}</span>
+            {/* Not read yet by whoever asked: a dot until it is, then the tick. */}
+            {item.queued ? <Tip label="In, and read next"><span className="report-new" /></Tip> : <Check aria-hidden className="size-3.5 shrink-0 text-ok" strokeWidth={2.3} />}
+            <ChevronDown aria-hidden className={cn('report-more', expanded && 'rotate-180')} />
+          </button>
         </div>
-        {expanded && <div className="mt-1 mb-3 ml-1.5 border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={msg} /></div>}
+        {expanded && <div className="mt-1 mb-3 ml-[7px] animate-fade-in border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={msg} /></div>}
       </div>
     )
   }
@@ -630,23 +628,12 @@ export const SpawnCard = memo(function SpawnCard({ item, onOpen }: { item: Of<'s
   const base = useAccountOf(item.base)
   const gone = !!agent?.spawned?.gone
   return (
-    <div className="my-2.5 animate-rise" style={accentVars(agent?.accent)}>
-      <button
-        onClick={() => agent && !gone && onOpen(agent.id)}
-        className="group/s flex w-full items-center gap-3 rounded-[14px] bg-[var(--a-soft)] px-3.5 py-2.5 text-left shadow-[inset_0_0_0_1px_var(--a-line)] transition-shadow duration-200 hover:shadow-[inset_0_0_0_1px_var(--a2)]"
-      >
-        <Orb account={agent} size={26} off={gone} />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-1.5 text-[13px]">
-            <span className="font-semibold">{agent?.name || item.name}</span>
-            <span className="text-ink-3">{gone ? 'was sent home' : 'joined the chat'}</span>
-          </span>
-          <span className="block truncate text-[12px] text-ink-2">{item.role}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-ink-3">
-          <UserPlus className="size-3.5" strokeWidth={1.75} />
-          New agent{base ? ` on ${base.name}` : ''}
-        </span>
+    <div className="report animate-rise" style={accentVars(agent?.accent)}>
+      <button type="button" className="report-line report-joined" disabled={!agent || gone} title={base ? `A new agent, on ${base.name}'s account` : 'A new agent'} onClick={() => agent && !gone && onOpen(agent.id)}>
+        <Orb account={agent} size={15} off={gone} />
+        <span className="shrink-0 font-medium text-ink">{agent?.name || item.name}</span>
+        <span className="shrink-0 text-ink-3">{gone ? 'joined, and was sent home' : 'joined'}</span>
+        <span className="min-w-0 truncate text-ink-3">· {item.role}</span>
       </button>
     </div>
   )
@@ -1247,134 +1234,6 @@ const PictureCard = memo(function PictureCard({ item }: { item: Of<'image'> }) {
           <FolderOpen className="size-3" /> Show in folder
         </button>
       </div>
-    </div>
-  )
-})
-
-/** Asks what an undo would touch, then offers it. */
-function UndoButton({ item, chatId, accountId }: { item: Of<'turn'>; chatId: string; accountId: string }) {
-  const setModal = useStore((s) => s.setModal)
-  const toast = useStore((s) => s.toast)
-  const [busy, setBusy] = useState(false)
-  const start = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      const p = await api.rewind(chatId, accountId, item.id, false)
-      if (!p.ok) {
-        toast(p.error || 'Those changes can no longer be undone.', 'warn')
-        return
-      }
-      if (!p.files.length) {
-        toast('The files already match how they were before this reply.')
-        return
-      }
-      const names = p.files.slice(0, 6).map((f) => baseName(f))
-      const more = p.files.length > names.length ? ` and ${p.files.length - names.length} more` : ''
-      setModal({
-        kind: 'confirm',
-        title: p.files.length === 1 ? 'Put this file back?' : `Put ${p.files.length} files back?`,
-        body: `${names.join(', ')}${more} will go back to how ${p.files.length === 1 ? 'it was' : 'they were'} before this reply. Changes made after it are undone too. The conversation itself stays.`,
-        action: 'Undo changes',
-        run: () =>
-          void api.rewind(chatId, accountId, item.id, true, p.previewId).then(
-            (r) => !r.ok && toast(r.error || 'The changes could not be undone.', 'error'),
-            () => toast('The changes could not be undone.', 'error'),
-          ),
-      })
-    } catch {
-      toast('Those changes can no longer be undone.', 'warn')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <button onClick={() => void start()} disabled={busy} className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-medium text-ink-3 opacity-0 transition-opacity group-hover/turn:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100">
-      <Undo2 className="size-3" /> Undo file changes
-    </button>
-  )
-}
-
-/** What the lead is asked when you want its last answer checked by someone who did not write it. */
-const CHECK =
-  'Have your last answer checked by someone who has not seen your reasoning: start a fresh agent (or give it to a free teammate) to verify its claims against their sources, run whatever can be run, and look for what is missing or wrong. Then tell me what holds up and what does not, and fix what is wrong.'
-
-/** Offers an independent check of the lead's latest answer, the thing a single chat with one model cannot give you. */
-function CheckButton({ chatId, accountId }: { chatId: string; accountId: string }) {
-  const send = useStore((s) => s.send)
-  const [sent, setSent] = useState(false)
-  return (
-    <button
-      disabled={sent}
-      onClick={() => {
-        setSent(true)
-        void send(CHECK, undefined, accountId)
-      }}
-      title={chatId ? 'A fresh agent checks the answer, without seeing how it was reached' : undefined}
-      className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-medium text-ink-3 opacity-0 transition-opacity group-hover/turn:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 disabled:opacity-60"
-    >
-      <ShieldCheck className="size-3" /> {sent ? 'Checking…' : 'Have it checked'}
-    </button>
-  )
-}
-
-/** Under a quick reply: the same words again, with the usual effort and nothing left out. */
-function ThinkLonger({ words, accountId }: { words: string; accountId: string }) {
-  const send = useStore((s) => s.send)
-  const [sent, setSent] = useState(false)
-  return (
-    <button
-      disabled={sent}
-      onClick={() => {
-        setSent(true)
-        void send(words, undefined, accountId, { thorough: true }).then((ok) => { if (!ok) setSent(false) })
-      }}
-      className="rounded-[6px] px-1.5 py-0.5 font-medium text-ink-3 underline-offset-2 hover:bg-hover hover:text-ink focus-visible:bg-hover disabled:opacity-60"
-    >
-      Think longer
-    </button>
-  )
-}
-
-export const TurnFooter = memo(function TurnFooter({ item, chatId, accountId }: { item: Of<'turn'>; chatId: string; accountId: string }) {
-  rendered('TurnFooter')
-  // Offered under the lead's latest finished reply, when there is anyone to do the checking.
-  const canCheck = useStore((s) => {
-    if (item.status !== 'done' || item.durationMs < 1500) return false
-    const lead = s.chats.find((c) => c.id === chatId)?.leadId || s.settings.leadId
-    const isLead = accountId === lead || (!lead && s.accounts.find((a) => a.enabled)?.id === accountId)
-    if (!isLead || (s.settings.maxAgents === 0 && s.accounts.filter((a) => a.enabled).length < 2)) return false
-    const list = s.items[agentKey(chatId, accountId)]
-    return !!list && [...list].reverse().find((i) => i.kind === 'turn')?.id === item.id
-  })
-  // The words a quick reply answered, offered again only under the latest reply. A greeting has nothing to think about.
-  const again = useStore((s) => {
-    if (!item.eased || item.eased === 'talk') return ''
-    const list = s.items[agentKey(chatId, accountId)]
-    if (!list || [...list].reverse().find((i) => i.kind === 'turn')?.id !== item.id) return ''
-    const asked = list.findLast((i) => i.kind === 'user' && !!item.inputIds?.includes(i.id))
-    return asked?.kind === 'user' ? asked.text : ''
-  })
-  if (item.status === 'error') return <div className="h-2" />
-  const parts: string[] = []
-  if (item.status === 'interrupted') parts.push('Stopped')
-  else if (item.durationMs >= 1500) parts.push(`Worked for ${duration(item.durationMs)}`)
-  // Use the request recorded with this reply, never today's account preferences.
-  const astra = /^gpt-(\d+(?:\.\d+)?)-astra$/i.exec(item.model || '')
-  const receipt = astra && item.requestedEffort ? 'Astra ' + astra[1] + ' · ' + effortLabel(item.requestedEffort) : ''
-  if (receipt) parts.push(receipt)
-  const usage = item.tokens ? compactNumber(item.tokens) + ' tokens' : ''
-  if (item.undone) parts.push('file changes undone')
-  const canUndo = !!item.checkpoint && !item.undone
-  if (item.eased) parts.unshift('Quick reply')
-  if (!parts.length && !canUndo && !canCheck) return <div className="h-3" />
-  return (
-    <div className="group/turn tabular mt-1 mb-3 flex min-h-[20px] flex-wrap items-center gap-2 text-[11.5px] text-ink-4">
-      {(usage || receipt) && parts.length ? (
-        <Tip label={[receipt && 'Requested for this reply: ' + receipt, usage].filter(Boolean).join(' · ')} side="top"><span tabIndex={0} className="cursor-help hover:text-ink-2">{parts.join(' · ')}</span></Tip>
-      ) : <span>{parts.join(' · ')}</span>}
-      {again && <ThinkLonger words={again} accountId={accountId} />}
-      {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} />}
-      {canCheck && <CheckButton chatId={chatId} accountId={accountId} />}
     </div>
   )
 })

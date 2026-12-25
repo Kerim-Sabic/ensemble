@@ -22,16 +22,16 @@ export function useNames(): (id: string) => string {
   return useCallback((id: string) => members[id]?.name || 'a teammate', [members])
 }
 
-/** What an agent's window shows, now or at a moment. */
-export function useScene(chatId: string, id: string, at: number | null, small?: boolean): { scene: Scene | null; items: Item[]; v: number } {
+/** What an agent's window shows, now or at a moment. `steps`: only what it makes, runs and reads. */
+export function useScene(chatId: string, id: string, at: number | null, small?: boolean, steps?: boolean): { scene: Scene | null; items: Item[]; v: number } {
   const key = agentKey(chatId, id)
   const items = useStore((s) => s.items[key]) || EMPTY
   const v = useLiveVersion(key, small ? 220 : 0)
   const nameOf = useNames()
   const scene = useMemo(
-    () => sceneOf(items, at === null ? { live: liveOf, hidden: hiddenOf(key), nameOf } : { at, nameOf }),
+    () => sceneOf(items, at === null ? { live: liveOf, hidden: hiddenOf(key), nameOf, steps } : { at, nameOf }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, v, at, nameOf, key],
+    [items, v, at, nameOf, key, steps],
   )
   return { scene, items, v }
 }

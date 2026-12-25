@@ -66,6 +66,17 @@ function useBeat(chatId: string, team: Account[]): number {
   return n
 }
 
+/** The piece of work a moment belongs to, by its id. */
+export function runAt(chatId: string, ts: number): string | null {
+  const s = useStore.getState()
+  const rows: Work['rows'] = {}
+  const states: Work['states'] = {}
+  const pre = agentKey(chatId, '')
+  for (const [k, items] of Object.entries(s.items)) if (k.startsWith(pre)) rows[k.slice(pre.length)] = items
+  for (const st of Object.values(s.agents)) if (st.chatId === chatId) states[st.accountId] = st
+  return runsOf(rows, states, s.tasks[chatId] || NO_TASKS, Date.now()).find((r) => r.from <= ts && ts <= r.to + 1500)?.id ?? null
+}
+
 export function useWork(chatId: string, runId: string | null): Work {
   const team = useTeam(true)
   const leadId = useStore((s) => leadOf(s)?.id)

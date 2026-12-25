@@ -1,9 +1,9 @@
-import { memo, useEffect, useState } from 'react'
-import { Activity, ArrowUpRight, Check, ChevronUp, Clock3, Hourglass, MessageCircleQuestion, Monitor, RefreshCw, X } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { ArrowUpRight, Check, Monitor, RefreshCw, X } from 'lucide-react'
 import { Popover } from 'radix-ui'
 import type { AgentState } from '@shared/types'
-import { activeRuns, canRefreshActivity, compareActivity, runActivity, runClock, sinceEvent, type LocalCheck } from '@shared/run-activity'
-import { agentKey, focusOf, useChatAgents, useStore } from '@/store'
+import { canRefreshActivity, compareActivity, runActivity, runClock, sinceEvent, type LocalCheck } from '@shared/run-activity'
+import { agentKey, useStore } from '@/store'
 import { api, cn, effortLabel, prettyModel } from '@/lib/util'
 import { Orb } from '../Orb'
 import { revealItem } from './Transcript'
@@ -153,73 +153,36 @@ function Details({ selected, all, now, choose, show }: {
   )
 }
 
-function ActivityBar({ runs }: { runs: AgentState[] }) {
+/** How everyone at work is getting on: who, what, since when, and a check of this computer. Opens from `children`. */
+export function RunDetails({ runs, children }: { runs: AgentState[]; children: ReactNode }) {
   const [now, setNow] = useState(Date.now)
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState<string>()
-  const first = runs[0]
-  const person = useStore(s => s.members[first.accountId])
-  const queuedId = useStore(s => first.queued ? (s.items[agentKey(first.chatId, first.accountId)] || []).find(i => i.kind === 'user' && i.queued)?.id : undefined)
   const setFocus = useStore(s => s.setFocus)
+  // Only a panel that is open needs the time.
   useEffect(() => {
+    if (!open) return
     const tick = (): void => setNow(Date.now())
+    tick()
     const timer = setInterval(tick, 1000)
-    document.addEventListener('visibilitychange', tick)
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
-  }, [])
-  const info = runActivity(first, now)
-  const quiet = info.quiet && !info.toolAlive
-  const needs = runs.filter(st => st.phase === 'waiting').length
+    return () => clearInterval(timer)
+  }, [open])
   const show = (st: AgentState): void => {
     setOpen(false)
     setFocus(st.accountId)
     if (st.pendingItemId) revealItem(st.chatId, st.accountId, st.pendingItemId)
   }
-  const selected = runs.find(st => st.accountId === choice) || first
-  const Icon = info.waiting ? MessageCircleQuestion : quiet ? Hourglass : !first.lastSignalAt ? Clock3 : Activity
-  const who = person?.name || 'Teammate'
-  const others = runs.length - 1
+  const selected = runs.find(st => st.accountId === choice) || runs[0]
+  if (!selected) return null
   return (
-    <div className="run-wrap mx-auto flex w-full max-w-[820px] shrink-0 items-center gap-1 px-7 pb-1.5" data-run-status={info.waiting ? 'waiting' : quiet ? 'quiet' : 'active'}>
-      <span role="status" className="sr-only">{who}{info.waiting ? ' needs your attention' : quiet ? ' has had no updates for a minute' : ' has an active run'}</span>
-      <Popover.Root open={open} onOpenChange={value => { setOpen(value); setChoice(undefined) }}>
-        <Popover.Trigger asChild>
-          <button type="button" aria-label={'Run details for ' + who + (others ? ' and ' + others + ' more' : '')} className="run-trigger" title="See run details and check this computer">
-            <Icon aria-hidden className={cn('size-4 shrink-0', info.waiting ? 'text-warn' : quiet ? 'text-ink-2' : 'text-link')} />
-            <span className="run-person truncate font-medium text-ink">{who}</span>
-            {others > 0 && <span className="run-count">+{others}</span>}
-            <span className="min-w-0 flex-1 truncate text-ink-2" title={info.label}>{first.reviewActivity && !info.waiting && <span data-review-step>Clip {first.reviewActivity.clip}/{first.reviewActivity.total} &middot; </span>}{info.label}</span>
-            {!!first.queued && <span className="run-queue shrink-0">{first.queued} queued</span>}
-            <span className={cn('run-freshness shrink-0', info.waiting ? 'font-medium text-warn' : quiet && 'font-medium text-ink-2')}>
-              {needs > 1 ? needs + ' need you' : info.summary}
-            </span>
-            <span role="timer" aria-label="Total elapsed time" className="run-clock shrink-0 font-medium tabular-nums text-ink-2">{info.clock}</span>
-            <ChevronUp aria-hidden className={cn('size-3.5 shrink-0', open && 'rotate-180')} />
-          </button>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content aria-label="Run details" side="top" align="end" sideOffset={6} collisionPadding={14}
-            className="run-details no-drag z-[70] w-[386px] max-w-[92vw] overflow-y-auto rounded-[16px] bg-raised p-4 text-[13px] text-ink shadow-pop outline-none">
-            <Details selected={selected} all={runs} now={now} choose={setChoice} show={show} />
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
-      {info.waiting && <button type="button" className="run-action shrink-0 text-warn" onClick={() => show(first)}>Review <ArrowUpRight className="size-3.5" /></button>}
-      {/* A message waiting behind a quiet run: straight to it, where Send now, Edit and Take back are. */}
-      {!info.waiting && queuedId && (
-        <button type="button" className="run-action shrink-0" title="Your waiting message: send it now, change it or take it back"
-          onClick={() => { setFocus(first.accountId); revealItem(first.chatId, first.accountId, queuedId) }}>
-          Waiting message <ArrowUpRight className="size-3.5" />
-        </button>
-      )}
-    </div>
+    <Popover.Root open={open} onOpenChange={value => { setOpen(value); setChoice(undefined) }}>
+      <Popover.Trigger asChild>{children}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content aria-label="Run details" side="top" align="end" sideOffset={10} collisionPadding={14}
+          className="run-details no-drag z-[70] w-[386px] max-w-[92vw] overflow-y-auto rounded-[16px] bg-raised p-4 text-[13px] text-ink shadow-pop outline-none">
+          <Details selected={selected} all={runs} now={now} choose={setChoice} show={show} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }
-
-/** Kept out of the scrolling transcript. Even long replies and quiet tools retain a visible clock. */
-export const RunStatus = memo(function RunStatus({ chatId }: { chatId: string }) {
-  const states = useChatAgents(chatId)
-  const focus = useStore(focusOf)
-  const runs = activeRuns(states, focus)
-  return runs.length ? <ActivityBar key={chatId} runs={runs} /> : null
-})
