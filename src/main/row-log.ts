@@ -8,11 +8,11 @@ import fs from 'node:fs'
 // or changed since, one save per line. A save is on disk exactly when it was before: only what is written differs.
 //
 //   {"v":1,"base":<SHA-256 of the whole file these lines belong to>,"from":<that of the one before it>}
-//   <16 hex of the line's own SHA-256> {"seq":4,"add":[rows],"set":[rows],"del":[ids],"more":[rows]}
+//   <16 hex of the SHA-256 of base and line> {"seq":4,"add":[rows],"set":[rows],"del":[ids],"more":[rows]}
 //
 // Every line holds whole rows, so it can be applied twice or over an older file without harm. A line that was cut
-// off by a crash fails its checksum and is passed over. Lines that belong to another whole file are never
-// applied. When the whole file is replaced, its log becomes `x.json.bak.log`: with `x.json.bak` it is still the
+// off by a crash fails its checksum and is passed over, and so is one from a save that was overtaken and landed in
+// the log of the next whole file. Lines that belong to another whole file are never applied. When the whole file is replaced, its log becomes `x.json.bak.log`: with `x.json.bak` it is still the
 // complete state, should the new file turn out damaged.
 
 export interface Row { id: string }
@@ -22,10 +22,10 @@ interface Log { base: string; from?: string; lines: Line[] }
 export const logOf = (file: string): string => `${file}.log`
 export const oldLogOf = (file: string): string => `${file}.bak.log`
 
-const mark = (json: string): string => createHash('sha256').update(json).digest('hex').slice(0, 16)
+const mark = (base: string, json: string): string => createHash('sha256').update(base).update(json).digest('hex').slice(0, 16)
 const head = (base: string, from?: string): string => JSON.stringify({ v: 1, base, from })
 /** A line of its own even when the one before it was cut off. */
-const pack = (json: string): string => `\n${mark(json)} ${json}\n`
+const pack = (base: string, json: string): string => `\n${mark(base, json)} ${json}\n`
 
 function read(p: string): Log | null {
   let text: string
@@ -42,7 +42,7 @@ function read(p: string): Log | null {
     let last = 0
     for (const l of rest) {
       const json = l.slice(17)
-      if (!json || l.slice(0, 16) !== mark(json)) continue
+      if (!json || l.slice(0, 16) !== mark(h.base, json)) continue
       const line = JSON.parse(json) as Line
       // A save that was overtaken by a newer one, which holds its rows too.
       if (line.seq <= last) continue
@@ -120,7 +120,7 @@ export class RowLog {
   private changed = new Set<Row>()
   private gone = new Set<string>()
   /** On its way to disk. A save that overtakes it writes these again. */
-  private flight: { fresh: Set<Row>; changed: Set<Row>; gone: Set<string> } | null = null
+  private flight: { fresh: Set<Row>; changed: Set<Row>; gone: Set<string>; extra: string[] } | null = null
   private extra: string[] = []
   private seq = 0
   private count = 0
@@ -166,7 +166,9 @@ export class RowLog {
   take(): string | null {
     if (!this.base) return null
     if (this.flight) {
-      const { fresh, changed, gone } = this.flight
+      const { fresh, changed, gone, extra } = this.flight
+      // Checkpoints it was to take out are still there if it never lands.
+      this.extra = [...new Set([...extra, ...this.extra])]
       this.fresh = new Set([...fresh, ...this.fresh])
       for (const r of changed) if (!this.gone.has(r.id)) this.changed.add(r)
       for (const id of gone) this.gone.add(id)
@@ -176,7 +178,7 @@ export class RowLog {
     }
     const more = this.rows.more()
     const wrote = this.flight
-    this.flight = { fresh: this.fresh, changed: this.changed, gone: this.gone }
+    this.flight = { fresh: this.fresh, changed: this.changed, gone: this.gone, extra: this.extra }
     const { fresh, changed, gone } = this.flight
     this.fresh = new Set()
     this.changed = new Set()
@@ -196,7 +198,7 @@ export class RowLog {
     if (gone.size || this.extra.length) line.del = [...gone, ...this.extra]
     if (more.length) line.more = more
     this.extra = more.map((r) => r.id)
-    return pack(JSON.stringify(line))
+    return pack(this.base.hash, JSON.stringify(line))
   }
   /** Makes sure there is a log for this whole file. Done at once, so a save that overtakes another only ever adds to it. */
   open(file: string): void {
