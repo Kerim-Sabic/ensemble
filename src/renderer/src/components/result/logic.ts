@@ -97,14 +97,15 @@ export function placeBubble(anchor: Box, size: Area, stage: Area, keep = { top: 
   const maxY = Math.max(keep.top, stage.h - size.h - keep.bottom)
   const cx = (v: number): number => Math.round(Math.max(m, Math.min(maxX, v)))
   const cy = (v: number): number => Math.round(Math.max(keep.top, Math.min(maxY, v)))
+  // Each side is taken only when the bubble fits there whole: an element scrolled out of view never drags it outside.
   const right = anchor.x + anchor.w + gap
-  if (right + size.w + m <= stage.w) return { x: Math.round(right), y: cy(anchor.y), side: 'right' }
+  if (right >= m && right + size.w + m <= stage.w) return { x: Math.round(right), y: cy(anchor.y), side: 'right' }
   const left = anchor.x - gap - size.w
-  if (left >= m) return { x: Math.round(left), y: cy(anchor.y), side: 'left' }
+  if (left >= m && left + size.w + m <= stage.w) return { x: Math.round(left), y: cy(anchor.y), side: 'left' }
   const below = anchor.y + anchor.h + gap
-  if (below + size.h + keep.bottom <= stage.h) return { x: cx(anchor.x), y: Math.round(below), side: 'below' }
+  if (below >= keep.top && below + size.h + keep.bottom <= stage.h) return { x: cx(anchor.x), y: Math.round(below), side: 'below' }
   const above = anchor.y - gap - size.h
-  if (above >= keep.top) return { x: cx(anchor.x), y: Math.round(above), side: 'above' }
+  if (above >= keep.top && above + size.h + keep.bottom <= stage.h) return { x: cx(anchor.x), y: Math.round(above), side: 'above' }
   return { x: cx(anchor.x + anchor.w - size.w - gap), y: cy(anchor.y + gap), side: 'over' }
 }
 
@@ -211,6 +212,8 @@ export function toMarks(shown: Pick<Shown, 'id' | 'title' | 'path' | 'url' | 'fu
 /** The words that go with the marks: short, so the row in the chat reads well even where marks are not drawn. */
 export const sayMarks = (m: Pick<PageMarks, 'title' | 'marks'>): string => `${changes(m.marks.length)} to ${m.title}`
 export const changes = (n: number): string => (n === 1 ? '1 change' : `${n} changes`)
+/** The message says nothing beyond its marks: the words are the ones put there for it, by the window or by the app. */
+export const onlyMarks = (text: string, m: Pick<PageMarks, 'title' | 'marks'>): boolean => text === sayMarks(m) || /^Change (this|these \d+ things) in ".*"\.$/.test(text)
 
 /** Sent pins are done once a newer version of their page is on show. */
 export function settle(pins: Pin[], shownId: string, version: number): Pin[] {
@@ -403,7 +406,9 @@ export function parseTable(text: string, maxRows = 400, maxCols = 40): { rows: s
 /** Why a start failed, in one line: the last line that names an error, else the last line it printed. */
 export function whyFailed(tail: string | undefined): string {
   const lines = (tail || '').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  const hit = [...lines].reverse().find((l) => /error|cannot|not found|failed|missing|denied|EADDRINUSE|ENOENT/i.test(l)) || lines[lines.length - 1]
+  // Lines of a stack trace ("at Server.onError (…)") name a place, not the trouble.
+  const said = lines.filter((l) => !/^at\s+\S/.test(l))
+  const hit = [...said].reverse().find((l) => /error|cannot|not found|failed|missing|denied|EADDRINUSE|ENOENT/i.test(l)) || said[said.length - 1] || lines[lines.length - 1]
   return hit ? cut(hit, 180) : 'It stopped without saying why.'
 }
 

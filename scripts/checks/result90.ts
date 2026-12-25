@@ -1,7 +1,7 @@
 // The result beside the chat: the parts that are arithmetic and words (src/renderer/src/components/result/logic.ts).
 import type { PointedAt, Shown } from '../../src/shared/preview'
 import {
-  ago, areaNow, arrival, boxOf, changes, dragged, empty, fit, fixRequest, labelSpot, lineOf, palette, parseColor, parseTable, pick, pinLine, pinSpot,
+  ago, areaNow, arrival, boxOf, changes, dragged, empty, fit, fixRequest, labelSpot, lineOf, onlyMarks, palette, parseColor, parseTable, pick, pinLine, pinSpot,
   placeBubble, px, renumber, sayMarks, seen, settle, shortValue, step, toHex, toMarks, toPage, toStage, triedLine, triedOf, versionLine, whyFailed, type Pin,
 } from '../../src/renderer/src/components/result/logic'
 import type { Ctx } from './ctx'
@@ -86,6 +86,7 @@ export default async function result90({ check, same }: Ctx) {
   same('result90: a running program is named by its address', toMarks(shown({ url: 'http://localhost:5173/' }), { w: 10, h: 10 }, []).target, 'http://localhost:5173/')
   same('result90: twenty marks at most go with one message', toMarks(shown(), { w: 1, h: 1 }, Array.from({ length: 30 }, (_, i) => pin({ id: `p${i}`, text: 'x' }))).marks.length, 20)
   same('result90: the words of the message', [sayMarks(marks), sayMarks({ title: 'Home', marks: marks.marks.slice(0, 1) }), changes(0)], ['2 changes to Pricing page', '1 change to Home', '0 changes'])
+  check('result90: a message that is only its marks is not shown twice', onlyMarks('2 changes to Pricing page', marks) && onlyMarks('Change these 2 things in "Pricing page".', marks) && onlyMarks('Change this in "Home".', marks) && !onlyMarks('2 changes to Pricing page, and make it quick', marks))
   const sent = [pin({ id: 'a', state: 'sent', sentVersion: 2 }), pin({ id: 'b', state: 'sent', sentVersion: 2, shownId: 'other' }), pin({ id: 'c' })]
   check('result90: sent pins wait while the same version is on show', settle(sent, 's1', 2) === sent)
   same('result90: and are ticked off when a newer one comes, on their own page only', settle(sent, 's1', 3).map((p) => p.state), ['done', 'sent', 'draft'])

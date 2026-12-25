@@ -17,7 +17,7 @@ import { CopyButton, EditButton } from './MessageActions'
 import { MoveButton, MoveHint, MovedRow, useCanMove } from './MoveMessage'
 import { reuseFiles, seedComposer, seedReview } from './Composer'
 import { MarksRow } from '../result/MarksRow'
-import { sayMarks } from '../result/logic'
+import { onlyMarks } from '../result/logic'
 import { nativeClip } from '@shared/astra'
 import { describe } from '../ultra/groups'
 import { FanMark, StateDot } from '../ultra/neural/Marks'
@@ -128,7 +128,7 @@ export const UserBubble = memo(function UserBubble({ item, chatId, accountId }: 
       )}
       {chatId && accountId && !waiting && <ReuseClips item={item} chatId={chatId} accountId={accountId} />}
       {item.marks && <MarksRow marks={item.marks} chatId={chatId} />}
-      {item.text && !(item.marks?.marks.length && item.text === sayMarks(item.marks)) && (
+      {item.text && !(item.marks?.marks.length && onlyMarks(item.text, item.marks)) && (
         <div className="group/u relative max-w-[82%]">
           {/* Beside the bubble, on hover: they take no room, so nothing moves. */}
           <div className="pointer-events-none absolute right-full bottom-0.5 flex gap-0.5 pr-1 opacity-0 transition-opacity duration-150 group-hover/u:pointer-events-auto group-hover/u:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
