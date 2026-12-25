@@ -25,7 +25,10 @@ export function useHomeFacts(cwd: string | null, recent: string[], stamp: string
     let asked = 0
     const had = kept.get(key) || null
     setState((s) => (s.key === key && s.facts === had ? s : { key, facts: had, settled: !!had }))
-    const settle = setTimeout(() => live && setState((s) => (s.key === key && !s.settled ? { ...s, settled: true } : s)), SETTLE_MS)
+    // Git that has not answered yet on a folder's first look: what the engine found for the place under the steps
+    // waits for it a little longer, so the steps still come in and nothing has to move for them.
+    let holding = false
+    const settle = setTimeout(() => live && !holding && setState((s) => (s.key === key && !s.settled ? { ...s, settled: true } : s)), SETTLE_MS)
     const ask = (): void => {
       asked++
       const call = (api as Partial<typeof api>).homeFacts
@@ -37,11 +40,22 @@ export function useHomeFacts(cwd: string | null, recent: string[], stamp: string
           const f = got.late && before ? { ...got, steps: [...got.steps, ...before.steps.filter((s) => !s.chatId && !got.steps.some((x) => x.id === s.id))].sort((a, b) => b.score - a.score).slice(0, NEXT_MAX) } : got
           kept.set(key, f)
           if (!live) return
-          setState((s) => (s.key === key && s.settled && s.facts && asked > 1 && f.steps.length > s.facts.steps.length && !grow.current ? s : { key, facts: f, settled: true }))
-          // Git had not answered in time: one more look, once it has.
-          if (f.late && asked < 3) again = setTimeout(ask, 1500)
+          // Only the first late answer is waited for: about a second at most, then the rest of the page is drawn.
+          holding = !!f.late && asked === 1
+          setState((s) => {
+            const same = s.key === key
+            const settled = (same && s.settled) || !holding
+            // A later answer with more steps is drawn only while nothing is drawn under them.
+            if (same && s.facts && asked > 1 && f.steps.length > s.facts.steps.length && !grow.current) return s.settled === settled ? s : { ...s, settled }
+            return { key, facts: f, settled }
+          })
+          // Git had not answered in time: another look, once it has.
+          if (f.late && asked < 3) again = setTimeout(ask, asked === 1 ? 500 : 1500)
         },
-        () => live && setState((s) => ({ ...s, settled: true })),
+        () => {
+          holding = false
+          if (live) setState((s) => ({ ...s, settled: true }))
+        },
       )
     }
     ask()

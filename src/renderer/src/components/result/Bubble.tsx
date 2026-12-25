@@ -1,11 +1,11 @@
 // The small bubble at a pin: what should change, in words, and a few controls that change the page at once so the
 // person sees it before asking for it. It holds no state of its own: every keystroke goes to the pins it is about.
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Plus, Trash2, X } from 'lucide-react'
 import type { Box } from '@shared/preview'
 import { cn } from '@/lib/util'
 import { Kbd, Tip } from '../ui'
-import { isLight, kindOf, parseColor, placeBubble, shortValue, step, toHex, wordsOf, type Area, type Pin, type Quick } from './logic'
+import { empty, isLight, kindOf, parseColor, placeBubble, shortValue, step, toHex, wordsOf, type Area, type Pin, type Quick } from './logic'
 
 const TEXTY = /^(button|link|heading|text|label|badge|list item|cell|caption|quote|text box)$/
 const WIDTH = 304
@@ -56,6 +56,9 @@ export function Bubble({
   const swatches = [...new Set([...colors, '#ffffff', '#111111'])].slice(0, 9)
   const words = first.words ?? at?.text ?? ''
   const anyTried = Object.keys(first.tried).length > 0 || (first.words !== undefined && first.words !== at?.text)
+  // Opened again to change what it says, not to add it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const again = useMemo(() => !empty(first), [first.id])
 
   return (
     <div
@@ -162,11 +165,11 @@ export function Bubble({
               Put it back
             </button>
           ) : (
-            <span className="flex items-center gap-1"><Kbd>Enter</Kbd> keeps <Kbd className="ml-1">Ctrl Enter</Kbd> sends</span>
+            <span className="flex items-center gap-1"><Kbd>Enter</Kbd> {again ? 'keeps' : 'adds'} <Kbd className="ml-1">Ctrl Enter</Kbd> sends</span>
           )}
         </span>
         <button onClick={onKeep} className="rv-focus h-7 rounded-[8px] bg-ink px-3 text-[12.5px] font-medium text-inverse hover:opacity-90">
-          Keep
+          {again ? 'Done' : 'Add'}
         </button>
       </div>
     </div>

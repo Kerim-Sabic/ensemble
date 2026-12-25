@@ -79,8 +79,7 @@ export function ResultView({ chatId }: { chatId: string }) {
     let live = true
     seen.current = { list: null, id: null, version: 0, busy: false, open: null }
     setResult(null); setWanted(null); setAim(null); setChip(null); setLine(null); setPointing(false); setCompare(false)
-    void engine().result(chatId).then((r) => { if (live) take(r) }, () => { if (live) setResult({ chatId, shown: [], scripts: [] }) })
-    const off = engine().onResult((r) => { if (live && r.chatId === chatId) take(r) })
+    const off = engine().watch(chatId, (r) => { if (live && r.chatId === chatId) take(r) })
     return () => { live = false; off() }
   }, [chatId, take])
 

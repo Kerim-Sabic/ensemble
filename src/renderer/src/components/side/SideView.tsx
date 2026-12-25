@@ -57,7 +57,7 @@ function TellForm({ chatId, turn, lead, onClose }: { chatId: string; turn: SideT
         className="selectable field-sizing-content block max-h-40 min-h-8 w-full resize-none bg-transparent px-2 py-1.5 text-[13.5px] leading-[1.5] text-ink outline-none placeholder:text-ink-3"
       />
       <div className="mt-1 flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 truncate px-2 text-[12px] text-ink-3">The answer goes with it</span>
+        <span className="min-w-0 flex-1 truncate px-2 text-[12px] text-ink-3">The answer is attached</span>
         <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button size="sm" variant="primary" disabled={sending} onClick={go}>Send to {lead.name}</Button>
       </div>

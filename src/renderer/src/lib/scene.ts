@@ -29,7 +29,7 @@ export type Scene =
   | { kind: 'code'; id: string; path: string; change: 'write' | 'edit' | 'patch'; text: string; lines: number; old: string; oldLines: number; rows?: EditRow[]; writing: boolean; failed?: string }
   /** A file being read. */
   | { kind: 'file'; id: string; path: string; text: string; first: number }
-  | { kind: 'terminal'; id: string; command: string; about: string; output: string; state: 'writing' | 'running' | 'done' | 'failed'; since: number; ms?: number; sum?: string }
+  | { kind: 'terminal'; id: string; command: string; about: string; output: string; state: 'writing' | 'running' | 'done' | 'failed'; since: number; ms?: number; sum?: string; usual?: { mid: number; hi: number; atLeast?: boolean; from: number } }
   | { kind: 'web'; id: string; asks: WebAsk[] }
   /** A list of things found: files, matches, a helper's steps. */
   | { kind: 'found'; id: string; icon: ToolIcon; title: string; about: string; rows: string[]; running: boolean }
@@ -183,7 +183,8 @@ function stepScene(items: Item[], i: number, at: number | undefined, live: (id: 
     const sum = !running && what ? runSummary(it.output || '') : undefined
     return {
       kind: 'terminal', id: it.id, command: p ? part(command, p.wrote) || command.slice(0, 1) : command, about: str(input.description) || draft?.title || '', output: writing ? '' : out,
-      state: writing ? 'writing' : running ? 'running' : failed ? 'failed' : 'done', since: it.ts + (it.wroteMs || 0),
+      state: writing ? 'writing' : running ? 'running' : failed ? 'failed' : 'done', since: (running && it.usual?.from) || it.ts + (it.wroteMs || 0),
+      ...(running && !writing && it.usual ? { usual: it.usual } : {}),
       ...(it.durationMs !== undefined && !running ? { ms: Math.max(0, it.durationMs - (it.wroteMs || 0)) } : {}), ...(sum ? { sum } : {}),
     }
   }
