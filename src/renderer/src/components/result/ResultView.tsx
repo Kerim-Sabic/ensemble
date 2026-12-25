@@ -8,6 +8,7 @@ import { focusOf, isBusy, useStore } from '@/store'
 import { IconButton, Kbd, Menu, MenuItem, MenuSeparator, Spinner, Tip } from '../ui'
 import { NONE, engine, usePins } from './engine'
 import { arrival, fit, pick, settle, versionLine, type SizeKey } from './logic'
+import { LookChip } from './LookChip'
 import { PageStage, useArea, type Reveal } from './PageStage'
 import { Empty, FileStage, KIND_ICON, Waiting } from './Views'
 import './result.css'
@@ -183,6 +184,7 @@ export function ResultView({ chatId }: { chatId: string }) {
               </div>
             )
           )}
+          {pageish(current) && <LookChip key={current.id} chatId={chatId} shown={current} short={narrow} onPhone={() => { setCompare(false); setSize('phone') }} />}
           {pageish(current) && !narrow && f.scale < 0.995 && page && <span className="tabular w-9 shrink-0 text-center text-[11.5px] text-ink-3" title={`${f.w} px wide, shown at ${Math.round(f.scale * 100)}%`}>{Math.round(f.scale * 100)}%</span>}
           {pageish(current) && (
             <Tip label={pointing ? 'Stop pointing' : 'Point at what should change'} kbd="P">

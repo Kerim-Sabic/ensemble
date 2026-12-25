@@ -3,8 +3,7 @@
 import { useEffect, useMemo } from 'react'
 import { address, checkRequest, cited, collect, isWebStep, type AgentRows, type ChatSources, type Cited } from '@shared/sources'
 import type { Account, Item } from '@shared/types'
-import { drafts } from '@/components/chat/drafts'
-import { NO_EXTRAS } from '@/components/chat/composer/extras'
+import { intoMessage } from '@/components/chat/into'
 import { useStage } from '@/components/stage/state'
 import { agentKey, leadOf, useStore, type State } from '@/store'
 
@@ -128,17 +127,5 @@ export const uiEvents = new EventTarget()
 
 /** Puts the request to have pages checked in the message box, after what is already there. Nothing is sent. */
 export async function haveChecked(chatId: string, list: { url: string; claim: string }[]): Promise<void> {
-  // Only fetched when pressed: the message box brings much of the window with it.
-  const { composerBus } = await import('@/components/chat/Composer')
-  const text = checkRequest(list)
-  // The box is there beside the sources on a wide window: it takes the words itself.
-  const taken = !composerBus.dispatchEvent(new CustomEvent('studio-review', { cancelable: true, detail: { chatId, text } }))
-  const s = useStore.getState()
-  if (!taken) {
-    const have = drafts.get(chatId)
-    drafts.set(chatId, { attachments: have?.attachments || [], extras: have?.extras || NO_EXTRAS, undo: have?.undo ?? null, text: have?.text ? have.text + '\n\n' + text : text })
-    // No box on screen: go to it. Beside the sources it stays where it is, and so do they.
-    s.setView('chat')
-  }
-  s.toast('Added to your message. Send it when you are ready.')
+  await intoMessage(chatId, checkRequest(list))
 }

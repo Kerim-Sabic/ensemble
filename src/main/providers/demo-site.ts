@@ -105,6 +105,9 @@ const page = (v: number): string => `<!doctype html>
 </html>
 `
 
+/** The first version has room for three plans side by side and nothing else: a phone shows one and a half. The app finds that. */
+const COLUMNS = ['repeat(3, minmax(230px, 1fr))', 'repeat(auto-fit, minmax(230px, 1fr))'] as const
+
 const css = (v: number): string => `:root {
   --ink: #1c2b30;
   --soft: #5d6b6e;
@@ -135,7 +138,7 @@ header p { margin: 0; color: var(--soft); font-size: 17px; }
 .period button[aria-pressed='true'] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgb(28 43 48 / 0.16); }
 .period span { color: #2b7a55; font-weight: 600; }
 
-.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; max-width: 1080px; margin: 34px auto 0; padding: 0 28px; }
+.plans { display: grid; grid-template-columns: ${COLUMNS[v > 1 ? 1 : 0]}; gap: 18px; max-width: 1080px; margin: 34px auto 0; padding: 0 28px; }
 .plan { position: relative; display: flex; flex-direction: column; padding: 26px; border: 1px solid var(--line); border-radius: 18px; background: #fff; }
 .plan h2 { margin: 0; font-size: 18px; }
 .plan .for { margin: 2px 0 16px; color: var(--soft); font-size: 14.5px; }
@@ -196,6 +199,16 @@ export function writeDemoSite(cwd: string, version: 1 | 2): SiteFile[] {
   // The page last: what it links to is there when it is read again.
   for (const f of [...files].reverse()) fs.writeFileSync(f.file, f.content, 'utf8')
   return files
+}
+
+/** Lets the plans stand below each other where there is no room beside. Null when they do already. */
+export function fitDemoSite(cwd: string): { file: string; old: string; new: string } | null {
+  const file = path.join(demoSiteDir(cwd), 'pricing.css')
+  const style = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  const [old, fits] = COLUMNS.map((c) => `grid-template-columns: ${c};`)
+  if (!style.includes(old)) return null
+  fs.writeFileSync(file, style.replace(old, () => fits), 'utf8')
+  return { file, old, new: fits }
 }
 
 export const demoSitePage = (cwd: string): string => path.join(demoSiteDir(cwd), 'pricing.html')

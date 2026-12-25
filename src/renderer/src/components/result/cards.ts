@@ -1,4 +1,5 @@
 // What one answer put on show, for the card under it. Plain rules, checked in scripts/checks/made90.ts.
+import type { Finding } from '@shared/look'
 import type { Shown, ShownVersion } from '@shared/preview'
 
 export interface MadeThing {
@@ -33,6 +34,9 @@ export function madeIn(shown: Shown[], from: number, to: number, by?: string): M
   const rank = (m: MadeThing): number => (m.shown.from === 'shown' ? 2 : 0) + (WHOLE.has(m.shown.kind) ? 1 : 0)
   return out.filter((m) => !whole || WHOLE.has(m.shown.kind) || m.shown.from === 'shown').sort((a, b) => rank(b) - rank(a) || b.at.at - a.at.at)
 }
+
+/** What was found when the app opened it. An older version says nothing: a newer one took its place, and is the one to fix. */
+export const lookOf = (m: MadeThing): Finding[] | undefined => (m.newest ? m.at.found : undefined)
 
 /** "Version 2 · Main". An older one says what opening it leads to. */
 export function madeLine(m: MadeThing): string {

@@ -7,7 +7,7 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
-import { applyMarks, demoSitePage, planMarks, writeDemoSite } from './demo-site'
+import { applyMarks, demoSitePage, fitDemoSite, planMarks, writeDemoSite } from './demo-site'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
 import { PartialInput } from '@shared/partial-input'
@@ -1655,7 +1655,15 @@ export class DemoRuntime implements AgentRuntime {
     if (isTask && /title="[^"]*pricing page/i.test(input.text) && this.o.tools.some((t) => t.name === 'show_result')) {
       const files = writeDemoSite(this.o.cwd, 1)
       for (const f of files.slice(0, 2)) await this.tool('Write', { file_path: f.file, content: f.content }, 'File created', 500)
-      await this.call('show_result', { title: 'Pricing page', path: files[0].file, note: 'A first look: the three plans. The picture and yearly prices come next' })
+      const show = { title: 'Pricing page', path: files[0].file, note: 'A first look: the three plans. The picture and yearly prices come next' }
+      const seen = await this.call('show_result', show)
+      // The app opened the page itself and says what is wrong with it. That is really so, and really fixed.
+      const fix = /too wide because of/.test(seen) ? fitDemoSite(this.o.cwd) : null
+      if (fix) {
+        await this.think('On a phone the plans run past the edge: the grid always wants three columns. They should stand below each other there.', 500)
+        await this.tool('Edit', { file_path: fix.file, old_string: fix.old, new_string: fix.new }, 'Applied 1 edit', 400)
+        await this.call('show_result', { ...show, note: 'The three plans, on a phone too. The picture and yearly prices come next' })
+      }
     }
     await this.tool('Bash', { command: `npx vitest run ${api ? 'src/api' : 'src/pages'}`, description: api ? 'Run the API tests' : 'Run the page tests' }, testRun(api ? 'src/api' : 'src/pages', 'Test Files  3 passed (3)\n     Tests  14 passed (14)'), 1100)
     const text = isTask

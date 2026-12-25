@@ -13,6 +13,7 @@ import { PREVIEW_SANDBOX, SITE_PRIVILEGES, SITE_SCHEME, startPreviews } from '..
 import { guardFrames } from '../src/main/iui'
 import { drawLook, type Look } from '../src/main/preview/look'
 import { findingWords } from '../src/shared/look'
+import { fitDemoSite, writeDemoSite } from '../src/main/providers/demo-site'
 import type { HubEvent } from '../src/shared/types'
 import type { OpenPreview } from '../src/shared/preview'
 
@@ -310,6 +311,17 @@ async function looks(): Promise<void> {
   is('a loop a moment later', await at('loop2', '', `${some}<script>setTimeout(()=>{for(;;);},150)</script>`), 'late')
   check('look: neither costs more than a few seconds', loop < 6_000 && performance.now() - t < 6_000, `${loop.toFixed(0)} and ${(performance.now() - t).toFixed(0)} ms`)
   is('a very big page', await at('big', '', `${some}${'<div class="row"><span>word</span></div>'.repeat(60_000)}`), /^(clean|nothing said|late)$/)
+  if (!only || only.includes('demo')) {
+    const shop = path.join(work, 'shop')
+    put('shop/.git/HEAD', 'x')
+    const demo = async (): Promise<Look | null | 'late'> => { const t = performance.now(); const l = await drawLook('page', path.join(shop, 'site/pricing.html'), shop).catch(() => 'late' as const); note('demo', t); return l }
+    writeDemoSite(shop, 1)
+    is('the first page of the demo really is too wide on a phone', await demo(), /^on a phone it is \d+ px too wide because of #plans \("Starter For trying things out/)
+    fitDemoSite(shop)
+    is('and fits once its agent changed it', await demo(), 'clean')
+    writeDemoSite(shop, 2)
+    is('as does the finished one', await demo(), 'clean')
+  }
   is('and the next one after all that', await at('after', '', some), 'clean')
   check('look: nothing reached another program or the web', !hits.length && !knocks.length, `${hits.join()} ${knocks.length} connections`)
 
