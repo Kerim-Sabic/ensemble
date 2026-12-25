@@ -90,7 +90,7 @@ function AnswerHere({ want }: { want: Want }) {
 function NeedsPart({ wants, show }: { wants: Want[]; show: number }) {
   return (
     <section className="home-part continue-needs" data-part="needs" aria-label="Needs you">
-      <h2 className="continue-label continue-static">Needs you <span className="tabular font-normal text-ink-4">{wants.length}</span></h2>
+      <h2 className="home-label">Needs you <span className="tabular font-normal text-ink-4">{wants.length}</span></h2>
       <ul className="home-card home-needs" aria-label="Waiting for you">
         {wants.slice(0, show).map((w, i) => (
           <li key={wantKey(w)}>
@@ -165,7 +165,7 @@ function WorkPart({ chats, live, show }: { chats: Chat[]; live: Map<string, { li
   const setView = useStore((s) => s.setView)
   return (
     <section className="home-part" data-part="work" aria-label="At work now">
-      <h2 className="continue-label continue-static">At work now {chats.length > 1 && <span className="tabular font-normal text-ink-4">{chats.length}</span>}</h2>
+      <h2 className="home-label">At work now {chats.length > 1 && <span className="tabular font-normal text-ink-4">{chats.length}</span>}</h2>
       <div className="home-works" data-n={Math.min(show, chats.length)}>
         {chats.slice(0, show).map((c) => <WorkCard key={c.id} chat={c} live={live.get(c.id)!.live} />)}
       </div>
@@ -197,7 +197,7 @@ function NextPart({ steps, show, where, onDismiss }: { steps: NextStep[]; show: 
   const list = all ? steps : steps.slice(0, show)
   return (
     <section className="home-part home-in" data-part="next" aria-label="Good next steps">
-      <h2 className="continue-label continue-static">Next steps{where ? <> in <span className="text-ink-2">{where}</span></> : ''}</h2>
+      <h2 className="home-label">Next steps{where ? <> in <span className="text-ink-2">{where}</span></> : ''}</h2>
       <ul className="home-card home-next">
         {list.map((s) => {
           const Icon = STEP_ICON[s.kind]
@@ -257,7 +257,7 @@ function DoneCard({ chat, done }: { chat: Chat; done: Finished }) {
 function FirstPart() {
   return (
     <section className="home-part" data-part="first" aria-label="Ways to start">
-      <h2 className="continue-label continue-static">Three good ways to start</h2>
+      <h2 className="home-label">Three good ways to start</h2>
       <div className="home-first">
         {FIRST.map((f) => (
           <button key={f.title} type="button" onClick={() => seedComposer(f.says)} aria-label={`${f.title}. Puts this in the message box: ${f.says}`}>
@@ -324,7 +324,9 @@ function Parts() {
   // Without anything to show for them, the recent chats as plain rows, and only while the sidebar that lists them is folded away.
   const recent = useMemo(() => recentWork(chats.filter((c) => !wanted.has(c.id) && !busy.has(c.id)), cwd, folder, windows).slice(0, 3), [chats, wanted, busy, cwd, folder, windows])
   const rows = done.length || sidebar ? [] : recent
-  grow.current = !(done.length || rows.length || elsewhere.length)
+  // What is drawn under the steps. An unsent message for another folder is there at once: it comes from this window, not from the engine.
+  const below = (settled && (done.length > 0 || rows.length > 0)) || elsewhere.length > 0
+  grow.current = !below
 
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const dismiss = useCallback((s: NextStep) => {
@@ -337,7 +339,6 @@ function Parts() {
 
   const page = pageOf({ needs: wants.length, work: working.length, next: steps.length, done: done.length || rows.length })
   const slot = (p: Part): number => page.find((x) => x.part === p)?.show || 0
-  const below = settled && (done.length > 0 || rows.length > 0 || elsewhere.length > 0)
   if (!page.length && !elsewhere.length) return null
   return (
     <div className="home-parts" data-settled={settled || undefined}>
@@ -361,12 +362,12 @@ function Parts() {
               <ArrowUpRight size={14} />
             </button>
           ))}
-          {!collapsed && done.length > 0 && (
+          {!collapsed && settled && done.length > 0 && (
             <div className="home-dones" data-n={Math.min(slot('done'), done.length)}>
               {done.slice(0, slot('done')).map((d) => <DoneCard key={d.chatId} chat={byId.get(d.chatId)!} done={d} />)}
             </div>
           )}
-          {!collapsed && rows.slice(0, slot('done')).map((c) => {
+          {!collapsed && settled && rows.slice(0, slot('done')).map((c) => {
             const status = c.recovery ? 'Interrupted' : chatDrafts.has(c.id) ? 'Unsent draft' : ''
             return (
               <button key={c.id} className="continue-row" title={c.title + '\n' + tildify(c.cwd, env.home)} onClick={() => void open(c.id)}>
