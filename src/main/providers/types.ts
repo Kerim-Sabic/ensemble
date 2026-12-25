@@ -24,7 +24,10 @@ export interface TurnInput {
   audioFor?: { accountId: string; model: string }
   /** Who is speaking. Agents treat a person and a teammate differently. */
   origin: { kind: 'human' } | { kind: 'peer'; name: string }
-  /** For a message steered into a turn under way: the transcript row it belongs to. */
+  /**
+   * For words steered into a turn under way: the transcript row they belong to, or the name the session gave them. A runtime
+   * that can tell says `steered` with it once the turn has taken them in, and lists it in turn-end's `missed` when it never did.
+   */
   ref?: string
   /** The person opted into holding ambiguous work for confirmation. */
   holdOnLoss?: true
@@ -107,7 +110,7 @@ export type RuntimeEvent =
       /** Why it failed, when we can tell. */
       reason?: 'limit' | 'auth' | 'other'
       error?: string
-      /** Unconfirmed follow-ups. The server may have seen them before the connection broke. */
+      /** Steered words this turn is not known to have read. The server may have seen a follow-up before the connection broke. */
       missed?: string[]
       /** A reply may already have taken effect. Never send a second copy automatically. */
       noReplay?: boolean

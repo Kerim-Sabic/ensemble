@@ -1,0 +1,383 @@
+// Nobody waits for something that is already there (9.0): reports and notes join the turn under way, an idle reader is
+// woken at once, an agent's own background command keeps its task open, and work keeps to the time it was given.
+// Scripted programs and invented names only: each step, ending and crash happens exactly when the check says so.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Hub } from '../../src/main/hub'
+import type { AgentSession, RunSpec } from '../../src/main/session'
+import { ClaudeRuntime } from '../../src/main/providers/claude'
+import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
+import type { Account, Chat, Item, Task } from '../../src/shared/types'
+import type { Ctx } from './ctx'
+
+type Peer = Extract<Item, { kind: 'peer' }>
+type Turn = Extract<Item, { kind: 'turn' }>
+
+/** What each agent has really read, by agent: what a turn began with, and what a turn took in on the way. */
+const read = new Map<string, string[]>()
+const programs = new Map<string, Fake>()
+const opts = { atStep: true }
+
+class Fake implements AgentRuntime {
+  readonly host: RuntimeHost
+  readonly steersAtStep: boolean
+  turns = 0
+  open = false
+  given: TurnInput[] = []
+  step: string | null = null
+  gone = false
+  constructor(readonly s: AgentSession) {
+    this.host = s.runtimeHost()
+    this.steersAtStep = opts.atStep
+    programs.set(s.key, this)
+  }
+  say(ev: RuntimeEvent): void { if (!this.gone) this.host.emit(ev) }
+  private reads(text: string): void { read.set(this.s.key, [...(read.get(this.s.key) || []), text]) }
+  send(i: TurnInput): void {
+    this.turns++
+    this.open = true
+    this.reads(i.text)
+    this.say({ type: 'session', sessionId: 'demo', model: this.s.account.model || undefined })
+    this.say({ type: 'progress', kind: 'thinking' })
+  }
+  steer(i: TurnInput): boolean {
+    if (!this.open) return false
+    this.given.push(i)
+    return true
+  }
+  /** The step ends, and the program reads what it was given meanwhile. */
+  begin(): void { this.say({ type: 'tool-start', id: (this.step = `t${Math.random()}`), name: 'Bash', input: { command: 'npm test' } }) }
+  end(takes = true): void {
+    if (this.step) this.say({ type: 'tool-end', id: this.step, output: 'ok', isError: false })
+    this.step = null
+    if (takes) this.take()
+  }
+  take(): void {
+    for (const i of this.given.splice(0)) {
+      this.reads(i.text)
+      if (i.ref) this.say({ type: 'steered', ref: i.ref })
+    }
+  }
+  /** The reply ends. `unread`: what it was given last came too late to be read. */
+  finish(text = 'Done.', unread = false): void {
+    const missed = unread ? this.given.flatMap((i) => i.ref || []) : undefined
+    if (!unread) for (const i of this.given) this.reads(i.text)
+    this.given = []
+    this.open = false
+    this.say({ type: 'turn-end', status: 'done', resultText: text, durationMs: 1, missed })
+  }
+  fail(reason: 'limit' | 'other', error: string): void {
+    this.given = []
+    this.open = false
+    this.say({ type: 'turn-end', status: 'error', resultText: '', durationMs: 1, reason, error })
+  }
+  async interrupt(): Promise<void> {
+    this.given = []
+    this.open = false
+    this.say({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 1 })
+  }
+  async setPermission(): Promise<void> {}
+  dispose(): void { this.gone = true; this.open = false }
+}
+
+interface Bench {
+  hub: Hub
+  dataDir: string
+  chat: Chat
+  lead: Account
+  mates: Account[]
+  s(a: Account): AgentSession
+  run(a: Account): Fake
+  /** The lead hands `title` to someone; the task it made. */
+  give(from: Account, to: Account, title: string, more?: Record<string, unknown>): Task
+  row(a: Account, words: string): Peer | undefined
+  turns(a: Account): Turn[]
+  /** How often an agent has read these words. */
+  times(a: Account, words: string): number
+}
+
+let made = 0
+async function bench(c: Ctx, name: string): Promise<Bench> {
+  const { hub, dataDir } = await c.freshHub(`nowait90-${name}`)
+  return on(c, hub, dataDir, hub.createChat({ cwd: c.work, title: `Northwind ${++made}` }))
+}
+function on(c: Ctx, hub: Hub, dataDir: string, chat: Chat): Bench {
+  hub.buildRuntime = (s: AgentSession, _run?: RunSpec) => new Fake(s)
+  const team = hub.accounts.accounts.filter((a) => a.enabled && !a.spawned && a.provider !== 'gemini')
+  const lead = hub.accounts.get(chat.leadId || '') || hub['lead'](chat)!
+  const s = (a: Account): AgentSession => hub['session'](chat, a)
+  return {
+    hub, dataDir, chat, lead, mates: team.filter((a) => a.id !== lead.id), s,
+    run: (a) => programs.get(`${chat.id}:${a.id}`)!,
+    give(from, to, title, more = {}) {
+      const said = String(hub['assign'](chat, from, { to: to.name, title, brief: `${title}. Report what you find.`, worktree: false, ...more }))
+      const t = hub.tasksOf(chat.id).find((x) => x.title === title)
+      if (!t) throw new Error(`not handed out: ${said}`)
+      return t
+    },
+    row: (a, words) => s(a).items.find((i): i is Peer => i.kind === 'peer' && i.text.includes(words)),
+    turns: (a) => s(a).items.filter((i): i is Turn => i.kind === 'turn'),
+    times: (a, words) => (read.get(`${chat.id}:${a.id}`) || []).reduce((n, t) => n + t.split(words).length - 1, 0),
+  }
+}
+const ask = (b: Bench, text: string, to = b.lead): string => {
+  b.hub.send({ chatId: b.chat.id, to: to.id, text })
+  return b.s(to).items.filter((i) => i.kind === 'user').at(-1)!.id
+}
+
+export default async function nowait90(c: Ctx): Promise<void> {
+  const only = process.env.NOWAIT90_PART // one part on its own while working on it
+  if (!only || only === '1') { await joining(c); await claudeWords(c) }
+}
+
+// ───────────── 1. reports and notes join the turn under way ─────────────
+
+async function joining(c: Ctx): Promise<void> {
+  const { check, same } = c
+  opts.atStep = true
+  const b = await bench(c, 'join')
+  const { lead, mates: [x, y, z] } = b
+  const first = ask(b, 'Build the Northwind price list and check every figure in it.')
+  b.give(lead, x, 'Collect the prices')
+  b.give(lead, y, 'Check the totals')
+  b.run(lead).begin()
+  b.run(x).finish('Outcome: done. PRICES-1 collected.')
+  same('nowait: a report goes to its reader while a step of theirs still runs, and shows as waiting until it is read',
+    [b.run(lead).given.length, b.row(lead, 'PRICES-1')?.queued, b.times(lead, 'PRICES-1')], [1, true, 0])
+  check('nowait: words put into a turn say who they are from, and that they can be passed over', /From Ensemble, not from the person/.test(b.run(lead).given[0].text) && b.run(lead).given[0].origin.kind === 'peer')
+  b.run(lead).end()
+  same('nowait: read at the end of that step, and the row says so', [b.times(lead, 'PRICES-1'), b.row(lead, 'PRICES-1')?.queued], [1, false])
+  b.hub['deliver'](b.chat, y, { to: lead.name, text: 'NOTE-1: two totals look odd.' })
+  b.run(y).finish('Outcome: done. TOTALS-1 checked.')
+  b.run(lead).take()
+  same('nowait: the reply still counts for the one message it is for', b.s(lead).cause, [first])
+  b.run(lead).finish('All of it is in.')
+  same('nowait: everything was read in the one reply, once each, and nothing wakes the lead again',
+    [b.run(lead).turns, b.times(lead, 'PRICES-1'), b.times(lead, 'TOTALS-1'), b.times(lead, 'NOTE-1'), b.s(lead).busy, b.s(lead).state.queued], [1, 1, 1, 1, false, 0])
+  const last = b.turns(lead).at(-1)
+  same('nowait: the reply’s record names what it read', [b.row(lead, 'PRICES-1')?.id, b.row(lead, 'TOTALS-1')?.id].every((id) => !!id && !!last?.inputIds?.includes(id)), true)
+
+  // What a report was handed out for decides what the reply is for.
+  const early = ask(b, 'Write the Northwind launch notes and check them twice.')
+  b.give(lead, x, 'Draft the launch notes')
+  b.run(lead).finish('It is with a teammate.')
+  const later = ask(b, 'Plan the Harbor Audio budget for the next quarter.')
+  b.run(lead).begin()
+  b.run(x).finish('Outcome: done. LAUNCH-1 drafted.')
+  same('nowait: until it is read, the reply is for its own message only', b.s(lead).cause, [later])
+  b.run(lead).end()
+  same('nowait: once it is, for the message the work was handed out for as well', b.s(lead).cause, [later, early])
+  b.hub['deliver'](b.chat, y, { to: lead.name, text: 'NOTE-2: nothing to do with it.' })
+  b.run(lead).take()
+  same('nowait: a note changes nothing about that', b.s(lead).cause, [later, early])
+  b.run(lead).finish()
+
+  // Too late: the reply was over before it was read.
+  ask(b, 'Compare the three Northwind suppliers and pick one.')
+  b.give(lead, x, 'Read the supplier terms')
+  b.run(lead).begin()
+  b.run(x).finish('Outcome: done. TERMS-1 read.')
+  b.run(lead).end(false)
+  b.run(lead).finish('My first view.', true)
+  same('nowait: a reply that ended before reading it is followed by one that does, once', [b.run(lead).turns, b.times(lead, 'TERMS-1'), b.row(lead, 'TERMS-1')?.queued, b.s(lead).busy], [4 + 1, 1, false, true])
+  b.run(lead).finish()
+
+  // Stop.
+  ask(b, 'Check the Northwind stock list against the warehouse.')
+  b.give(lead, x, 'Count the stock')
+  b.run(lead).begin()
+  b.run(x).finish('Outcome: done. STOCK-1 counted.')
+  await b.hub.stop(b.chat.id)
+  same('nowait: Stop before it was read leaves it unread, and starts nothing', [b.times(lead, 'STOCK-1'), b.row(lead, 'STOCK-1')?.queued, b.s(lead).busy], [0, true, false])
+  ask(b, 'Now go on with the stock list, please, and finish it.')
+  same('nowait: and it comes with the next message, once', [b.times(lead, 'STOCK-1'), b.row(lead, 'STOCK-1')?.queued], [1, false])
+  b.run(lead).finish()
+  same('nowait: once', b.times(lead, 'STOCK-1'), 1)
+
+  // The program dies.
+  ask(b, 'Work out the Northwind delivery routes for the week.')
+  b.give(lead, x, 'List the addresses')
+  b.run(lead).begin()
+  b.run(x).finish('Outcome: done. ROUTES-1 listed.')
+  b.run(lead).say({ type: 'exit', error: 'gone' })
+  b.run(lead).finish()
+  if (b.run(lead).open) b.run(lead).finish()
+  same('nowait: a program that dies before reading it: started again, and it is read once', [b.times(lead, 'ROUTES-1'), b.row(lead, 'ROUTES-1')?.queued, b.s(lead).busy], [1, false, false])
+  // …and after reading it: the words belong to the reply, so its second go has them too, in the same conversation.
+  ask(b, 'Work out the Northwind returns for the week as well.')
+  b.give(lead, x, 'List the returns')
+  b.run(x).finish('Outcome: done. RETURNS-1 listed.')
+  b.run(lead).take()
+  b.run(lead).say({ type: 'exit', error: 'gone' })
+  check('nowait: a reply that read a report and then died goes again with the report', b.s(lead).busy && (read.get(b.s(lead).key) || []).at(-1)!.includes('RETURNS-1'))
+  b.run(lead).finish()
+
+  // Another lead takes over.
+  ask(b, 'Prepare the Northwind board pack with all the charts.')
+  b.give(lead, x, 'Draw the charts')
+  b.run(lead).begin()
+  b.run(x).finish('Outcome: done. CHARTS-1 drawn.')
+  await b.hub.setChatLead(b.chat.id, z.id)
+  same('nowait: a new lead gets what the old one had not read, once, and the old one never does', [b.times(z, 'CHARTS-1') >= 1, (read.get(b.s(z).key) || []).filter((t) => t.includes('<task-result') && t.includes('CHARTS-1')).length, b.times(lead, 'CHARTS-1'), b.row(lead, 'CHARTS-1')?.queued], [true, 1, 0, false])
+  b.run(z).finish()
+  await b.hub.setChatLead(b.chat.id, lead.id)
+  if (b.s(lead).busy) b.run(lead).finish()
+
+  // Not every turn: a question is answered on its own, and work on one task is not mixed with another's.
+  void b.hub['consult'](b.chat, lead, { to: x.name, question: 'Is the Northwind total right?' })
+  b.hub['deliver'](b.chat, y, { to: x.name, text: 'NOTE-3: the file moved.' })
+  same('nowait: a teammate answering a question is not given notes in the middle of it', [b.run(x).given.length, b.row(x, 'NOTE-3')?.queued], [0, true])
+  b.run(x).finish('Yes.')
+  if (b.s(x).busy) b.run(x).finish()
+  ask(b, 'Look over the Northwind packaging for me, all of it.', x)
+  const helperSaid = String(b.hub['spawn'](b.chat, x, { name: 'Ada', role: 'measures boxes', title: 'Measure the boxes', brief: 'Measure every box.' }))
+  const ada = b.hub.accounts.get(b.hub.tasksOf(b.chat.id).find((t) => t.title === 'Measure the boxes')?.to || '')
+  check('nowait: a helper is at work', !!ada, helperSaid)
+  b.run(x).finish('Ada measures.')
+  b.give(lead, x, 'Proofread the leaflet')
+  if (ada) b.run(ada).finish('Outcome: done. BOXES-1 measured.')
+  same('nowait: a report from other work waits for its own turn, so this task is not credited with it', [b.run(x).given.length, b.row(x, 'BOXES-1')?.queued], [0, true])
+  b.run(x).finish('Outcome: done. LEAFLET-1.')
+  same('nowait: which comes straight after', [b.times(x, 'BOXES-1'), b.s(x).currentTaskId], [1, undefined])
+  b.run(x).finish()
+  if (b.s(lead).busy) b.run(lead).finish()
+
+  // The allowance runs out under the reader.
+  ask(b, 'Finish the Northwind survey and write it up properly.')
+  b.give(lead, x, 'Count the survey')
+  b.run(lead).begin()
+  b.run(x).finish('Outcome: done. SURVEY-1 counted.')
+  b.hub.onUsage(lead.id, { session: { utilization: 1, resetsAt: Date.now() + 3600e3, status: 'rejected' } })
+  b.run(lead).fail('limit', 'Usage limit reached.')
+  await c.until('someone to go on', () => b.hub['lead'](b.chat)?.id !== lead.id || b.s(lead).busy || !!b.row(lead, 'SURVEY-1')?.queued, 4000)
+  const now = b.hub['lead'](b.chat)!
+  if (now.id !== lead.id) b.run(now).finish()
+  same('nowait: an account that runs out before reading it: it is read by whoever goes on, or waits, never both or twice',
+    [b.times(lead, 'SURVEY-1') + (now.id === lead.id ? 0 : (read.get(b.s(now).key) || []).filter((t) => t.includes('<task-result') && t.includes('SURVEY-1')).length) + ((b.hub['waiting'].get(b.s(lead).key) || []).some((w) => w.text.includes('SURVEY-1')) ? 1 : 0)], [1])
+
+  // The receipt of a protected assignment is given when the report is saved, however it is read.
+  const h = await bench(c, 'receipt')
+  h.hub.updateSettings({ protectedHandoffs: true })
+  ask(h, 'Send the Northwind order again if it is missing, carefully.')
+  const kept = h.give(h.lead, h.mates[0], 'Look for the order', { requestKey: 'order-1' })
+  h.run(h.lead).begin()
+  h.run(h.mates[0]).finish('Outcome: done. ORDER-1 is there.')
+  h.s(h.lead).flush()
+  await c.until('the receipt', () => !kept.handoff?.pendingReport, 4000)
+  h.run(h.lead).end()
+  h.run(h.lead).finish()
+  same('nowait: a protected assignment’s report joins too, once, and its receipt is given', [h.times(h.lead, 'ORDER-1'), kept.status, kept.handoff?.pendingReport], [1, 'done', undefined])
+
+  // A program that cannot take words while a step runs.
+  opts.atStep = false
+  const d = await bench(c, 'between')
+  ask(d, 'Build the Northwind stand and check that it is safe.')
+  d.give(d.lead, d.mates[0], 'Read the safety rules')
+  d.run(d.lead).begin()
+  d.run(d.mates[0]).finish('Outcome: done. SAFETY-1 read.')
+  same('nowait: where a running step would be cut short, nothing is given while it runs', [d.run(d.lead).given.length, d.row(d.lead, 'SAFETY-1')?.queued], [0, true])
+  d.run(d.lead).end(false)
+  same('nowait: only when it has ended', d.run(d.lead).given.length, 1)
+  d.run(d.lead).take()
+  d.run(d.lead).finish()
+  same('nowait: and it is read once', [d.times(d.lead, 'SAFETY-1'), d.run(d.lead).turns], [1, 1])
+  opts.atStep = true
+
+  // The app closes, by itself or not, with something unread.
+  const e = await bench(c, 'crash')
+  ask(e, 'Collect the Northwind reviews and sort them by star.')
+  e.give(e.lead, e.mates[0], 'Collect the reviews')
+  e.run(e.lead).begin()
+  e.run(e.mates[0]).finish('Outcome: done. REVIEWS-1 collected.')
+  await e.hub.stop(e.chat.id)
+  e.hub['deliver'](e.chat, e.mates[0], { to: e.lead.name, text: 'NOTE-4: one star is a typo.' })
+  for (const s of e.hub['sessionsOf'](e.chat.id)) s.flush()
+  e.hub['saveChats'].flush()
+  await c.pause(150)
+  const copy = path.join(os.tmpdir(), 'ensemble-auto-nowait90-crash-copy')
+  fs.rmSync(copy, { recursive: true, force: true })
+  fs.cpSync(e.dataDir, copy, { recursive: true })
+  const again = new Hub({ dataDir: copy, version: 'test', demo: true, mica: false, isFocused: () => false, notify: () => {}, emit: () => {} })
+  try {
+    await again.start()
+    await again.accounts.refresh()
+    read.clear()
+    const f = on(c, again, copy, again['need'](e.chat.id))
+    again.openChat(f.chat.id)
+    same('nowait: after a crash what nobody read is still there, marked unread', [f.row(f.lead, 'REVIEWS-1')?.queued, f.row(f.lead, 'NOTE-4')?.queued], [true, true])
+    ask(f, 'Go on with sorting the Northwind reviews by star now.')
+    same('nowait: and the next message brings it, once', [f.times(f.lead, 'REVIEWS-1'), f.times(f.lead, 'NOTE-4'), f.row(f.lead, 'REVIEWS-1')?.queued], [1, 1, false])
+    f.run(f.lead).finish()
+  } finally {
+    await again.dispose()
+    fs.rmSync(copy, { recursive: true, force: true })
+  }
+}
+
+/** The real Claude adapter, handed the messages its program sends. No program is started and no model asked. */
+interface Claude { send(i: TurnInput): void; steer(i: TurnInput): boolean; onMessage(m: unknown): void; dispose(): void; said: RuntimeEvent[]; closed: number; pushed: { uuid: string }[] }
+function claude(c: Ctx): Claude {
+  const said: RuntimeEvent[] = []
+  const pushed: { uuid: string }[] = []
+  class Scripted extends (ClaudeRuntime as unknown as new (o: unknown) => object) {
+    said = said
+    pushed = pushed
+    closed = 0
+    start(): void {
+      const self = this as unknown as { q: unknown; input: { push(m: { uuid: string }): void } }
+      self.q = { interrupt: async () => {}, close: () => { this.closed++ }, getContextUsage: async () => ({ totalTokens: 0, maxTokens: 0 }), stopTask: async () => {} }
+      self.input.push = (m) => { pushed.push(m) }
+    }
+  }
+  return new Scripted({ account: c.lead, configDir: null, cwd: c.work, permission: 'full', tools: [], briefing: '', host: { emit: (e: RuntimeEvent) => said.push(e) } }) as unknown as Claude
+}
+const result = (text: string, more: object = {}): object => ({ type: 'result', subtype: 'success', is_error: false, result: text, num_turns: 2, duration_ms: 5, usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, ...more })
+const words = (text: string, more: object = {}): object => ({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'text', text }] }, ...more })
+
+async function claudeWords(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const human = { kind: 'human' } as const
+  const team = { kind: 'peer', name: 'Ensemble' } as const
+  const ends = (r: Claude): Extract<RuntimeEvent, { type: 'turn-end' }>[] => r.said.filter((e): e is Extract<RuntimeEvent, { type: 'turn-end' }> => e.type === 'turn-end')
+  const steered = (r: Claude): string[] => r.said.flatMap((e) => (e.type === 'steered' ? [e.ref] : []))
+  const a = claude(c)
+  a.send({ text: 'Go', origin: human })
+  a.onMessage(words('Looking.'))
+  a.steer({ text: 'A report', origin: team, ref: 'j1' })
+  same('nowait claude: given is not read', steered(a), [])
+  a.onMessage(words('I see it.', { user_message_uuid: a.pushed[1].uuid, user_message_uuids: [a.pushed[0].uuid, a.pushed[1].uuid] }))
+  same('nowait claude: read once the program says the reply has taken it in', steered(a), ['j1'])
+  a.onMessage(result('All done.'))
+  same('nowait claude: and the reply ends as always', [ends(a).length, ends(a)[0]?.resultText, ends(a)[0]?.missed], [1, 'All done.', undefined])
+
+  // It came in when the answer was already written: the program goes on with it, and the answer is not lost.
+  a.send({ text: 'Next', origin: human })
+  a.onMessage(words('Outcome: done. The full report.'))
+  a.steer({ text: 'A note', origin: team, ref: 'j2' })
+  a.onMessage(result('Outcome: done. The full report.'))
+  same('nowait claude: an answer that was complete is not the end while words are still unread', ends(a).length, 1)
+  a.onMessage(words('The note changes nothing.', { user_message_uuids: [a.pushed[3].uuid] }))
+  a.onMessage(result('The note changes nothing.'))
+  same('nowait claude: the answer keeps its place, with what the note added, and all its tokens', [ends(a).length, ends(a)[1]?.resultText, ends(a)[1]?.tokens, ends(a)[1]?.usage?.output, steered(a)],
+    [2, 'Outcome: done. The full report.\n\nThe note changes nothing.', 40, 40, ['j1', 'j2']])
+  a.dispose()
+
+  // A program that never gets to them: the reply ends, they are named as unread, and the program that still holds them is let go.
+  const wait = ClaudeRuntime.steerWaitMs
+  ClaudeRuntime.steerWaitMs = 30
+  try {
+    const b = claude(c)
+    b.send({ text: 'Go', origin: human })
+    b.onMessage(words('Done.'))
+    b.steer({ text: 'A report', origin: team, ref: 'j3' })
+    b.onMessage(result('Done.'))
+    await c.until('the reply to end', () => ends(b).length === 1, 3000)
+    same('nowait claude: words the program never read are named, and cannot be read twice', [ends(b)[0].missed, ends(b)[0].resultText, b.closed, steered(b)], [['j3'], 'Done.', 1, []])
+    b.send({ text: 'Again', origin: human })
+    check('nowait claude: the next message starts a program again', b.pushed.length === 3)
+    b.dispose()
+  } finally {
+    ClaudeRuntime.steerWaitMs = wait
+  }
+}

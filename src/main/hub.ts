@@ -1588,8 +1588,18 @@ export class Hub implements SessionHost {
     if (!s) {
       s = new AgentSession(this, chat, account)
       this.sessions.set(key, s)
+      // Reports and notes nobody had read when the app closed: they come with whatever reaches this agent next.
+      for (const row of s.unread) this.hold(chat, account, { text: this.unreadText(row), itemIds: [row.id] }, false)
     }
     return s
+  }
+
+  /** A report or a note as its reader gets it. */
+  private unreadText(row: Extract<Item, { kind: 'peer' }>): string {
+    const name = esc(this.accounts.get(row.from)?.name || 'a teammate')
+    return row.tag === 'result'
+      ? `<task-result id="${row.taskId || ''}" from="${name}" title="${esc(row.title || '')}" status="${row.status || 'done'}">\n${row.text}\n</task-result>`
+      : `<team-message from="${name}">\n${row.text}\n</team-message>`
   }
 
   private sessionsOf(chatId: string): AgentSession[] {
@@ -5051,8 +5061,7 @@ ${task.brief}`.slice(0, 3000)
           const scope = requestScope(it.scope)
           unanswered.push(scopeNote(scope) + videoContext(it.attachments || [], it.text, undefined, false, scopeFilm(scope)) + it.text + (files.length ? '\n\nAttached files:\n' + files.join('\n') : ''))
           inputIds.push(it.id)
-        } else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
-        else if (it.kind === 'peer' && it.tag === 'message') parts.push(`<team-message from="${esc(name(it.from))}">\n${it.text}\n</team-message>`)
+        } else if (it.kind === 'peer' && (it.tag === 'result' || it.tag === 'message')) parts.push(this.unreadText(it))
       }
       // A teammate that was only on a task is picked up through that task, and told there what it had asked.
       const onTask = restarted.some((t) => t.to === x.account.id && !t.waitingOn)
@@ -5070,12 +5079,16 @@ ${task.brief}`.slice(0, 3000)
       // replace them, nor should pressing the button replay a withdrawn row.
       const tail = (unanswered.length ? "\n\nUser messages from the interrupted work, in order. Check what is already done before continuing.\n" + unanswered.join('\n\n') : '') +
         (said ? `\n\n${said.text}` : '')
+      // What was still unread comes along; what is put in front of it here is not said twice.
+      const left = this.takeEntries(chat, x.account).filter((w) => !w.itemIds.some((id) => about.includes(id)))
+      for (const id of about) x.patch(id, { queued: false })
+      const pre = { text: left.map((w) => w.text + '\n\n').join(''), itemIds: left.flatMap((w) => w.itemIds) }
       x.enqueue({
         kind: said ? 'user' : 'team',
-        text: `${this.recoveryNote(chat, true, extra)}${parts.length ? `\n\n${parts.join('\n\n')}` : ''}${tail}`,
+        text: `${this.recoveryNote(chat, true, extra)}\n\n${pre.text}${parts.join('\n\n')}`.trimEnd() + tail,
         images: [...images, ...(said?.images || [])],
         origin: said ? { kind: 'human' } : { kind: 'peer', name: 'Ensemble' },
-        itemIds: said ? [...inputIds, said.item.id] : inputIds,
+        itemIds: [...pre.itemIds, ...inputIds, ...(said ? [said.item.id] : [])],
         about,
       })
       if (isLead) leadTold = true
@@ -6008,6 +6021,8 @@ ${task.brief}`.slice(0, 3000)
       taskId: held?.id,
       // The turn belongs to that task, so it runs on the model and effort the task was given, not on the agent's default.
       run: held ? this.runOfTask(from, held) : undefined,
+      // In the middle of the very work this was handed out from: read there, at the next step, rather than after it.
+      joins: held ? undefined : { work: task.parentTaskId },
     })
   }
 
@@ -6537,7 +6552,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const ahead = this.session(chat, to).busy ? ' They are busy, so it starts when their current work ends.' : ''
     this.begin(task)
-    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, handed to you once your turn has ended. Do not wait, sleep or poll for it inside this turn: carry on with other work, or end your turn now.`
+    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.`
   }
 
   // ----- starting agents inside a chat -----
@@ -7380,13 +7395,15 @@ ${task.brief}`.slice(0, 3000)
       return `Left for ${to.name}. They are not in the middle of anything, so they will read it with the next thing that reaches them.`
     }
     target.add(item)
+    const wasBusy = target.busy
     target.enqueue({
       kind: 'team',
       text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`,
       origin: { kind: 'peer', name: from.name },
       itemIds: [item.id],
+      joins: { note: true },
     })
-    return `Delivered to ${to.name}.${target.busy ? ' They will read it when their current work ends.' : ''}`
+    return `Delivered to ${to.name}.${!wasBusy ? '' : target.joining(item.id) ? ' They read it at their next step.' : ' They will read it when their current work ends.'}`
   }
 
   /** Puts a question to a teammate and waits for their answer, which comes back as the tool's result. */
