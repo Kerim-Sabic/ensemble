@@ -201,6 +201,7 @@ export default async function (c: Ctx): Promise<void> {
   const waiting = await call(port, 'GET', `/api/chat/${chat.id}`, { token })
   const card = waiting.json.rows.find((r: { k: string; st: string }) => r.k === 'approval' && r.st === 'pending')
   check('an approval shows up on the phone as a card', !!card && waiting.json.chat.needs === 1 && /"k":"approval"/.test(live.text()))
+  same('and shows the exact command, so nobody says yes to something they cannot see', card?.call, { text: 'npm test' })
   same('"always" cannot be given from a phone, and a made-up request is refused', [(await call(port, 'POST', `/api/chat/${chat.id}/answer`, { token, body: { requestId: card?.requestId, decision: 'always' } })).status, (await call(port, 'POST', `/api/chat/${chat.id}/answer`, { token, body: { requestId: 'p-nope', allow: true } })).status], [400, 409])
   const allowed = await call(port, 'POST', `/api/chat/${chat.id}/answer`, { token, body: { requestId: card?.requestId, allow: true } })
   await settle('the approval to be taken', () => decided !== '', 3000)

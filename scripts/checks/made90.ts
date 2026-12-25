@@ -8,7 +8,7 @@ import type { HubEvent, Item } from '../../src/shared/types'
 import type { Shown, ShownVersion } from '../../src/shared/preview'
 import { Results } from '../../src/main/preview/results'
 import { ShownStore } from '../../src/main/preview/shown'
-import { CARDS, madeIn, madeLine } from '../../src/renderer/src/components/result/cards'
+import { CARDS, madeIn, madeLine, pictureOf } from '../../src/renderer/src/components/result/cards'
 
 const made90: Checks = async (c) => {
   const { check } = c
@@ -66,6 +66,8 @@ const made90: Checks = async (c) => {
     const mix = [thing({ title: 'photo', kind: 'picture', from: 'found' }), thing({ title: 'plan', kind: 'document', from: 'found' }), thing({ title: 'chart', kind: 'picture' }), thing({ title: 'found page', from: 'found', at: 120 }), thing({ title: 'shown page', at: 90 })]
     same('made90: what an agent put there comes first, then pages; generated pictures have a row of their own already', madeIn(mix, 0, 200).map((m) => m.shown.title), ['shown page', 'chart', 'found page'])
     same('made90: a paper on its own is what was made', madeIn([mix[1]], 0, 200).map((m) => m.shown.title), ['plan'])
+    const looks = { ...page, title: 'Prices', path: 'site/a.html', versions: [{ v: 1, at: 100, look: 'one.png' }, { v: 2, at: 200 }, { v: 3, at: 300, look: 'three.png' }] } as typeof page
+    same('made90: how a thing put on show looked: that version, or the next one with a picture', [{ ts: 90, input: { path: 'site\\a.html' } }, { ts: 150, input: { title: 'Prices' } }, { ts: 90, input: { title: 'Other' } }].map((it) => pictureOf([looks], it)), ['one.png', 'three.png', undefined])
     same('made90: the words', [madeLine(madeIn([thing({ by: 'Ada' })], 0, 200)[0]), madeLine(madeIn([thing({})], 0, 200)[0]), madeLine(madeIn([page], 50_000, 150_000)[0]), CARDS], ['First version · Ada', 'First version', 'Version 1 · Ada', 3])
 
     // ───────────── pictures, one after another, once it is still ─────────────

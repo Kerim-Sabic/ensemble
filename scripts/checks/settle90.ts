@@ -60,6 +60,10 @@ export default async function settle90(c: Ctx): Promise<void> {
   const may = new Set<string>()
   const seen = [show(job.slice(0, -1), { busy: true, may }), show(job, { may, fresh: false })]
   same('when: work that ended while it was watched stays as it was', kinds(seen[1].blocks).includes('fold'), false)
+  const sent = new Set<string>()
+  show(team.slice(0, 1), { may: sent })
+  const later = show([...team.slice(0, 7), say('Still waiting for the other.'), turn()], { may: sent, going: new Set(['t2']), fresh: false })
+  same('when: a message just sent is not finished work, so the first words stay when the first report comes in', [sent.size, kinds(later.blocks).includes('fold'), later.blocks.filter((b) => b.type === 'item' && b.item.kind === 'assistant').length], [0, false, 2])
   const u3 = user('And now this')
   const moved = show([...job, u3, say('On it.')], { busy: true, may, fresh: false })
   same('when: it folds once something new begins', kinds(moved.blocks), 'user label fold assistant turn user label assistant')

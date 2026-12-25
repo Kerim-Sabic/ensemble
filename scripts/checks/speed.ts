@@ -1,6 +1,6 @@
 import type { Ctx } from './ctx'
 import type { Item } from '../../src/shared/types'
-import { guessHeight, sameRows, windowOf } from '../../src/renderer/src/lib/windowing'
+import { followAfter, guessHeight, sameRows, windowOf } from '../../src/renderer/src/lib/windowing'
 import { build, keepSame, withCounts, type Block } from '../../src/renderer/src/components/chat/blocks'
 
 // A responsive window: the sums behind the windowed transcript. The timings themselves come from
@@ -18,6 +18,9 @@ export default async function checks(c: Ctx): Promise<void> {
   c.check('speed: at the top the first rows are drawn', first.start === 0 && first.top === 0 && first.end <= 24, JSON.stringify(first))
   const past = windowOf(even, 10_000_000, 900, 1400)
   c.check('speed: scrolled past the end counts as the end', past.end === 3000 && past.bottom === 0, JSON.stringify(past))
+  const at = { following: true, near: false, up: false, same: false, hand: false }
+  c.same('follow: a card that grows under the last line, or everything getting narrower, does not stop the chat from following', [followAfter(at), followAfter({ ...at, up: true })], [true, 'again'])
+  c.same('follow: the wheel, a key or the scroll bar does, and the end takes it up again', [followAfter({ ...at, up: true, hand: true }), followAfter({ ...at, up: true, same: true }), followAfter({ ...at, following: false }), followAfter({ ...at, following: false, near: true })], [false, false, false, true])
   c.same('speed: nothing to draw', windowOf([], 0, 900, 1400), { start: 0, end: 0, top: 0, bottom: 0, total: 0 })
   const tall = windowOf([100, 20000, 100], 5000, 900, 100)
   c.check('speed: one row taller than the view is still drawn', tall.start === 1 && tall.end === 2, JSON.stringify(tall))

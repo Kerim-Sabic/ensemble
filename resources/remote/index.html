@@ -164,6 +164,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .sect { margin: 6px 2px 8px; font-size: 13px; font-weight: 650; color: var(--ink-3); letter-spacing: 0.01em; }
 .sect + .card, .card + .card { margin-top: 8px; }
 #inbox .card { margin-bottom: 8px; }
+.opblock.call { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
 .opblock { margin: 8px 0 2px; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 #inbox:not(:empty) { margin-bottom: 14px; }
 .row-chat { display: flex; align-items: stretch; gap: 8px; margin-bottom: 8px; }
@@ -431,6 +432,15 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 
   const until = (ts) => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
+  // What it would do, exactly: nobody says yes to something this page does not show. False when it does not all fit here.
+  function exact(card, call) {
+    if (!call || !call.text) return true
+    card.append(el('div', 'opblock call', call.text))
+    if (!call.cut) return true
+    card.append(el('div', 'done', 'It is longer than fits here. Open it at the computer to allow it.'))
+    return false
+  }
+
   function inboxCard(it) {
     const card = el('div', 'card')
     card.append(el('div', 'what', it.title))
@@ -449,8 +459,9 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
     const acts = el('div', 'acts')
     const finish = () => api('POST', `/inbox/${it.id}`, { done: true }).then((r) => { if (r.items) { inbox = r.items; drawInbox() } })
     if (ap && !lapsed) {
-      const deny = el('button', '', 'Deny')
-      const allow = el('button', 'go', 'Allow once')
+      const whole = exact(card, ap.call)
+      const deny = el('button', '', 'Don’t allow')
+      const allow = el('button', 'go', 'Allow')
       const answer = async (ok) => {
         deny.disabled = allow.disabled = true
         try {
@@ -460,7 +471,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       }
       deny.addEventListener('click', () => answer(false))
       allow.addEventListener('click', () => answer(true))
-      acts.append(deny, allow)
+      acts.append(deny, ...(whole ? [allow] : []))
     } else {
       if (it.chatId) {
         const openIt = el('button', '', 'Open')
@@ -710,16 +721,17 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
       return card
     }
     if (r.exp) card.append(el('div', 'done', `Waits for your answer until ${until(r.exp)}. Asked while nobody was watching, so it covers this one step only.`))
+    const whole = exact(card, r.call)
     const acts = el('div', 'acts')
-    const deny = el('button', '', 'Deny')
-    const allow = el('button', 'go', 'Allow once')
+    const deny = el('button', '', 'Don’t allow')
+    const allow = el('button', 'go', 'Allow')
     const answer = async (ok) => {
       deny.disabled = allow.disabled = true
       try { await api('POST', `/chat/${current}/answer`, { requestId: r.requestId, allow: ok }) } catch (e) { deny.disabled = allow.disabled = false; fail(e) }
     }
     deny.addEventListener('click', () => answer(false))
     allow.addEventListener('click', () => answer(true))
-    acts.append(deny, allow)
+    acts.append(deny, ...(whole ? [allow] : []))
     card.append(acts)
     return card
   }

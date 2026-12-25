@@ -235,7 +235,8 @@ export function settle(
     }
     if (end) ends.set(end, { interim: !over, from, ...due })
     if (p.begin) out.push(blocks[p.start - 1])
-    if (over && (o.fresh || (o.free && !latest))) o.may.add(p.key)
+    // A message whose first reply has not even ended is not finished work, though nobody is at it for a moment.
+    if (over && (o.fresh ? !latest || closed > p.start : o.free && !latest)) o.may.add(p.key)
     if (!o.may.has(p.key)) {
       for (let i = p.start; i < p.end; i++) out.push(blocks[i])
       return

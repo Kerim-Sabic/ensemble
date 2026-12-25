@@ -17,6 +17,7 @@
 //    (daily runs, accounts running low), a hard time limit per run, and a bounded team chat.
 
 import { OPERATOR_TOOL } from '../shared/operator-ui'
+import { purposeOf } from '../shared/tools'
 import { operatorInboxWords } from './operator/inbox'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -698,7 +699,7 @@ export class Watches {
           chatId: ev.chatId,
           approval: { chatId: ev.chatId, requestId: ev.item.requestId, ...(ev.item.expiresAt ? { expiresAt: ev.item.expiresAt } : {}), ...(call ? { call } : {}) },
           title: ev.item.unattended ? oneLine(ev.item.title, 120) : ASKS_OK,
-          body: ev.item.unattended ? oneLine(ev.item.detail || 'A run nobody is watching asks before it goes on.', 300) : oneLine(`${ev.item.title}${ev.item.detail ? `: ${ev.item.detail}` : ''}`, 240),
+          body: ev.item.unattended ? oneLine(ev.item.detail || 'A run nobody is watching asks before it goes on.', 300) : oneLine([ev.item.title, purposeOf(ev.item.input) || ev.item.detail].filter(Boolean).join(': '), 240),
         })
       else this.done(ref)
     } else if (ev.type === 'item-patch' && 'status' in ev.patch && ev.patch.status !== 'pending') {

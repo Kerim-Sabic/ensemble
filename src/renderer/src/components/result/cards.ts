@@ -35,6 +35,18 @@ export function madeIn(shown: Shown[], from: number, to: number, by?: string): M
   return out.filter((m) => !whole || WHOLE.has(m.shown.kind) || m.shown.from === 'shown').sort((a, b) => rank(b) - rank(a) || b.at.at - a.at.at)
 }
 
+/** How the thing one show_result step put on show looked, as a picture's path: the version it left, or a later one while that has none. */
+export function pictureOf(shown: Shown[], it: { ts: number; input?: unknown }): string | undefined {
+  const input = (it.input && typeof it.input === 'object' ? it.input : {}) as { title?: unknown; path?: unknown; url?: unknown }
+  const at = typeof input.path === 'string' ? input.path.replace(/\\/g, '/').toLowerCase() : ''
+  const s = shown.find((x) => (at ? [x.path, x.full].some((p) => p && p.replace(/\\/g, '/').toLowerCase() === at) : !!input.url && x.url === input.url)) || shown.find((x) => x.title === input.title)
+  if (!s) return undefined
+  if (s.kind === 'picture') return s.full
+  const versions = s.versions || []
+  const from = Math.max(0, versions.findIndex((v) => v.at >= it.ts))
+  return versions.slice(from).find((v) => v.look)?.look
+}
+
 /** What was found when the app opened it. An older version says nothing: a newer one took its place, and is the one to fix. */
 export const lookOf = (m: MadeThing): Finding[] | undefined => (m.newest ? m.at.found : undefined)
 
