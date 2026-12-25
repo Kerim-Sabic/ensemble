@@ -452,8 +452,8 @@ export default async function (c: Ctx): Promise<void> {
   }
 
   // 4. A Verified run whose reviewer names a gap: the review is its own line, the gap is uncertain.
-  const report = 'Reviewed, and I found nothing that should block it.\n\n- `src/api/checkout.ts:18` the webhook checks the event type before it activates a plan\n- One gap: no test covers a webhook that arrives twice. It is harmless today, but worth a test\n\nChecked with `npx vitest run src/api --coverage`: 14 tests pass.'
-  same('the gaps a review names', gapsIn(report), ['no test covers a webhook that arrives twice'])
+  const report = 'Reviewed, and I found nothing that should block it.\n\n- `src/api/checkout.ts:18` the webhook checks the event type before it activates a plan\n- One gap: nobody tested what happens when a payment arrives twice. It is harmless today, but worth a test\n\nChecked with `npx vitest run src/api --coverage`: 14 tests pass.'
+  same('the gaps a review names', gapsIn(report), ['nobody tested what happens when a payment arrives twice'])
   same('a review with nothing open names no gap', gapsIn('Reviewed it end to end. No problems found, and nothing blocks it.'), [])
   const verified: TraceRecord[] = [
     { t: 'turn-start', ts: 10, agent: 'lead', name: 'Main', depth: 0, kind: 'user', permission: 'auto', provider: 'claude' },

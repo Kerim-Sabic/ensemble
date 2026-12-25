@@ -1,6 +1,10 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { build, keepSame, withCounts, type Block } from '../../src/renderer/src/components/chat/blocks'
 import { inOrder, settle, type FoldBlock, type Settled, type ViewBlock } from '../../src/renderer/src/components/chat/settle'
-import type { Item } from '../../src/shared/types'
+import { offersOf, placeFiles, placeWords, reviewLabel } from '../../src/renderer/src/components/chat/finish'
+import { restingWords } from '../../src/renderer/src/components/team/model'
+import type { Item, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
 // What a transcript looks like once work is over (src/renderer/src/components/chat/settle.ts): what folds, what
@@ -27,6 +31,31 @@ export default async function settle90(c: Ctx): Promise<void> {
   const show = (items: Item[], o: Opt = {}): Settled => settle(blocksOf(items), opt(o))
   const kinds = (v: ViewBlock[]): string => v.map((b) => (b.type === 'item' ? b.item.kind : b.type)).join(' ')
   const long = 'A long answer. '.repeat(60)
+
+  // ───────────── the card at the end: one first step, and what its number of files means ─────────────
+  const offer = (o: Partial<Parameters<typeof offersOf>[0]>): (string | null)[] => Object.values(offersOf({ waiting: 0, canCheck: true, known: true, reviewed: false, ...o }))
+  same('card: a review comes first, and a check by someone else is on the card only while nobody made one', [offer({ waiting: 3, reviewed: true }), offer({ waiting: 3 }), offer({}), offer({ reviewed: true })], [['review', 'details'], ['review', 'card'], ['check', 'card'], [null, 'details']])
+  same('card: nothing is said of a check until the record is read, or when nobody could make it', [offer({ known: false }), offer({ canCheck: false }), offer({ waiting: 1, known: false })], [[null, null], [null, null], ['review', null]])
+  same('card: one change and several', [reviewLabel(1), reviewLabel(3)], ['Review the change', 'Review 3 changes'])
+  const by = (at: string, who = 'Ada'): { path: string; by: string[] } => ({ path: at, by: [who] })
+  const undo = { files: 2, names: ['site/page.html', 'site/page.css'] }
+  const copies = [{ path: 'C:\\w\\shop-t2', by: 'Ada' }]
+  const place = placeFiles([by('C:\\w\\shop\\site\\page.html', 'Lead'), by('C:\\w\\shop-t2\\src\\Page.tsx'), by('C:\\w\\shop-t2\\site\\page.html')], undo, copies, 'C:\\w\\shop')
+  same('card: the files in the project are the ones an undo takes back, the rest is in the copies, and a file in both counts in both', place, { total: 4, project: 2, waiting: 2 })
+  same('card: said in words', [placeWords(place!), placeWords({ total: 1, project: 0, waiting: 1 })], ['2 in your project, 2 waiting for your review', '1 waiting for your review'])
+  same('card: changed and changed back by someone with no copy is in neither', placeFiles([by('C:\\w\\shop\\notes.md', 'Lead'), by('C:\\w\\shop-t2\\a.ts')], undo, copies, 'C:\\w\\shop'), { total: 3, project: 2, waiting: 1 })
+  same('card: the plain number stands when a file is somewhere else, nothing waits, or no undo knows', [placeFiles([by('D:\\else\\a.txt'), by('C:\\w\\shop-t2\\a.ts')], undo, copies, 'C:\\w\\shop'), placeFiles([by('C:\\w\\shop\\a.ts')], undo, [], 'C:\\w\\shop'), placeFiles([by('C:\\w\\shop-t2\\a.ts')], undefined, copies, 'C:\\w\\shop')], [null, null, null])
+
+  // ───────────── Live: between the last word and the task being marked done ─────────────
+  const mine = { id: 't', status: 'running', createdAt: T, startedAt: T + 1 } as unknown as Task
+  const at = (ts: number, rest: object): Item => ({ id: `r${ts}`, ts, ...rest }) as Item
+  const finished = at(T + 50, { kind: 'turn', status: 'done', durationMs: 40, inputIds: [] })
+  same('live: an agent whose reply is over is done, one that was only handed the task is getting started', [restingWords([at(T + 10, { kind: 'assistant', text: 'Saved.' }), finished], mine), restingWords([], mine), restingWords(undefined, mine)], ['Done', 'Getting started', 'Getting started'])
+  same('live: an earlier task’s end is not this one’s, and a stopped reply is not done', [restingWords([at(T - 50, { kind: 'turn', status: 'done', durationMs: 1, inputIds: [] })], mine), restingWords([{ ...finished, status: 'interrupted' } as Item], mine)], ['Getting started', 'Stopped'])
+
+  const source = (f: string): string => fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components', f), 'utf8')
+  check('live: the tiles take their words from that', /restingWords\(s\.items\[/.test(source('team/facts.ts')) && !/'Getting started'/.test(source('team/facts.ts')))
+  check('card: its buttons follow those rules, a second check only in the details', /offers\.check === 'card' && <CheckButton/.test(source('chat/EndRow.tsx')) && /offers\.check === 'details' && <div[^>]*><CheckButton/.test(source('chat/EndRow.tsx')) && !/canCheck && [^\n]*<CheckButton/.test(source('chat/EndRow.tsx')))
 
   // ───────────── what folds, and what stays ─────────────
   const u1 = user()

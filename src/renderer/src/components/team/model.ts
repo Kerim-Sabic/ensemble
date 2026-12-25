@@ -3,7 +3,7 @@
 // helpers of its own, a group of those helpers. Inside a group the ones that need you come
 // first, then the busy ones; the finished ones fold away at the end.
 
-import type { Account, AgentState, Task } from '@shared/types'
+import type { Account, AgentState, Item, Task } from '@shared/types'
 import { groupAgents } from '../ultra/groups'
 
 export type Status = 'needs' | 'working' | 'problem' | 'queued' | 'free' | 'done' | 'gone' | 'off'
@@ -49,6 +49,20 @@ export function statusOf(a: Account, st: AgentState | undefined, task: Task | un
   // The accounts are never "done": they stay on the team.
   if (task?.status === 'done' && a.spawned) return 'done'
   return 'free'
+}
+
+/**
+ * What to say of an agent that has a task and is not at it. Its last reply ends a moment before the task is marked done:
+ * in between it is done, not about to begin.
+ */
+export function restingWords(items: readonly Item[] | undefined, task: Task | undefined): string {
+  const from = task?.startedAt || task?.createdAt || 0
+  for (let i = (items?.length || 0) - 1; i >= 0; i--) {
+    const it = items![i]
+    if (it.ts < from) break
+    if (it.kind === 'turn') return it.status === 'done' ? 'Done' : 'Stopped'
+  }
+  return 'Getting started'
 }
 
 /** Names in a short phrase: "Scout 1", "Scout 1 and Scout 2", "Scout 1, Scout 2 and Judge", or "5 agents". */

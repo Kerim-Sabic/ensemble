@@ -22,6 +22,9 @@
 .fin-facts { display: flex; flex: 1; flex-wrap: wrap; min-width: 0; column-gap: 14px; row-gap: 1px; line-height: 18px; }
 .fin-fact { position: relative; white-space: nowrap; }
 .fin-fact + .fin-fact::before { content: ''; position: absolute; top: 8px; left: -8.5px; width: 3px; height: 3px; border-radius: 50%; background: var(--ink-4); opacity: 0.7; }
+/* How many files, and on a press which ones and where they are. */
+.fin-files { margin: 0 -3px; padding: 0 3px; border-radius: 5px; color: inherit; transition: background 0.15s, color 0.15s; }
+.fin-files:hover { background: var(--hover); color: var(--ink); }
 .fin-more { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: auto; border-radius: 8px; color: var(--ink-3); transition: background 0.15s, color 0.15s; }
 .fin-more:hover { background: var(--hover); color: var(--ink); }
 .fin-more svg { width: 15px; height: 15px; transition: rotate 0.2s, transform 0.2s; }
@@ -46,6 +49,9 @@
 .fin-act-first:hover:enabled { background: var(--ink); opacity: 0.88; }
 .fin-act-quiet { padding: 0 8px; color: var(--ink-2); background: transparent; box-shadow: none; }
 .fin-note { padding: 0 4px; font-size: 12px; color: var(--ink-3); }
+/* Said before the list: which of the files an undo reaches. */
+.fin-where { padding: 10px 16px 0; line-height: 18px; color: var(--ink-2); }
+.fin-more-acts { display: flex; padding: 2px 12px 12px; }
 .fin-detail { border-top: 1px solid var(--line); background: var(--surface-2); }
 .fin button:focus-visible { outline: 2px solid color-mix(in oklab, var(--link) 70%, transparent); outline-offset: -1px; }
 /* What can be done with an older one shows when it is pointed at. */
@@ -60,6 +66,10 @@
   .fin-facts { order: 3; flex: 1 1 100%; padding-left: 26px; }
   .fin-body { padding: 8px 10px 10px 12px; }
   .fin-act { padding: 0 10px; }
+  /* Three of them still make one row: without their pictures. */
+  .fin-acts:has(> :nth-child(3)) { gap: 4px; }
+  .fin-acts:has(> :nth-child(3)) .fin-act { padding: 0 9px; }
+  .fin-acts:has(> :nth-child(3)) .fin-act svg { display: none; }
 }
 
 /* It ended a moment ago: the tick is drawn, and what is known about it comes in under what was made. */
