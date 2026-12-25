@@ -1,8 +1,11 @@
 // ChatGPT agents over their lasting program, with a scripted program in place of the real one: what it is started
 // with, what it is told and in which order, and what happens when it says no, too late, or nothing at all.
-// The real program against a scripted model is `pnpm codexlive:loopback`.
-import { EventEmitter } from 'node:events'
+// The last part starts the real program, with an account folder of its own and a scripted model on 127.0.0.1; more of
+// that is `pnpm codexlive:loopback`.
+import { EventEmitter, once } from 'node:events'
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { LIVE_CHARS } from '../../src/shared/live'
@@ -10,7 +13,8 @@ import { CodexRuntime } from '../../src/main/providers/codex'
 import { CodexLiveRuntime } from '../../src/main/providers/codex-live'
 import { codexSpeeds, discoverModels } from '../../src/main/providers/codex-probe'
 import { CodexWire } from '../../src/main/providers/codex-wire'
-import type { PermissionAsk, RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
+import type { AgentSession } from '../../src/main/session'
+import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 import type { Ctx } from './ctx'
 
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -56,6 +60,7 @@ class Program extends EventEmitter {
     if (own instanceof Error) return this.write({ id: m.id, error: { code: -32600, message: own.message } })
     const usual: Record<string, () => Any> = {
       'config/read': () => ({ config: {} }),
+      'windowsSandbox/readiness': () => ({ status: 'ready' }),
       'thread/start': () => ({ thread: { id: 'thread-1' } }),
       'thread/resume': () => ({ thread: { id: m.params.threadId } }),
       'turn/start': () => ({ turn: { id: `turn-${++this.turns}` } }),
@@ -108,7 +113,8 @@ class Program extends EventEmitter {
   }
 }
 
-export default async function codexlive90({ check, same, until, pause, work }: Ctx): Promise<void> {
+export default async function codexlive90(c: Ctx): Promise<void> {
+  const { check, same, until, pause, work } = c
   const L = CodexLiveRuntime as unknown as { launch: Any; resting: Map<string, number>; leaving: Map<string, unknown>; helloMs: number; openMs: number; stopMs: number }
   const kept = { launch: CodexWire.launch, helloMs: L.helloMs, openMs: L.openMs, stopMs: L.stopMs, send: CodexRuntime.prototype.send, steer: CodexRuntime.prototype.steer, revoke: CodexRuntime.prototype.revokeMedia }
   const home = fs.mkdtempSync(path.join(work, 'codexlive-'))
@@ -149,11 +155,14 @@ export default async function codexlive90({ check, same, until, pause, work }: C
 
   try {
     // ---- What it is started with
-    for (const [level, sandbox, network] of [['ask', 'read-only', false], ['edits', 'workspace-write', false], ['auto', 'workspace-write', true], ['full', 'danger-full-access', true]] as const) {
+    for (const [level, sandbox, network] of [['ask', 'readOnly', false], ['edits', 'workspaceWrite', false], ['auto', 'workspaceWrite', true], ['full', 'dangerFullAccess', true]] as const) {
       const a = agent({ permission: level, toolsUrl: 'http://127.0.0.1:1/x', connectors: { crm: { url: 'https://crm.example' } } })
       const p = await a.go('hello')
       const t = p.made('thread/start')[0]
-      same(`codexlive90: at "${level}" the sandbox, network and approvals are what they were`, [t.sandbox, t.config.sandbox_workspace_write.network_access, t.approvalPolicy], [sandbox, network, 'never'])
+      const may = p.made('turn/start')[0].sandboxPolicy
+      same(`codexlive90: at "${level}" the sandbox, network and approvals are what they were`, [may.type, t.config.sandbox_workspace_write.network_access, t.approvalPolicy], [sandbox, network, 'never'])
+      if (sandbox === 'workspaceWrite') same(`codexlive90: at "${level}" a turn may reach the network only where the level says so`, may.networkAccess, network)
+      same(`codexlive90: at "${level}" the conversation itself is opened to read only, so the folder is never taken for trusted`, [t.sandbox, 'projects' in t.config], ['read-only', false])
       if (level === 'auto') {
         same('codexlive90: no helpers, no sleep tool and no video connector of its own', [t.config.agents, t.config.features, t.config.apps], [{ enabled: false }, { sleep_tool: false, multi_agent: false }, { connector_openai_video_tool: { enabled: false } }])
         same('codexlive90: the team tools keep their long wait, and connectors are given', [t.config.mcp_servers.team.tool_timeout_sec, t.config.mcp_servers.crm.url], [900, 'https://crm.example'])
@@ -164,12 +173,13 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       a.rt.dispose()
     }
     {
-      Program.next = { on2: (m) => (m === 'config/read' ? { config: { model: 'own-model', model_reasoning_effort: 'low', sandbox_workspace_write: { writable_roots: ['C:/own'] } } } : undefined) }
+      Program.next = { on2: (m) => (m === 'config/read' ? { config: { model: 'own-model', model_reasoning_effort: 'low', sandbox_workspace_write: { writable_roots: ['C:/own'], exclude_slash_tmp: true } } } : undefined) }
       const vault = path.join(home, 'vault')
       const a = agent({ extraDirs: [vault], speed: 'priority', effort: 'persistent' })
       const p = await a.go('hello')
       const t = p.made('thread/start')[0]
       same('codexlive90: added folders join the person’s own', t.config.sandbox_workspace_write.writable_roots, [path.resolve(vault), 'C:/own'])
+      same('codexlive90: and a turn may write there, as the person set it', p.made('turn/start')[0].sandboxPolicy, { type: 'workspaceWrite', writableRoots: [path.resolve(vault), 'C:/own'], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: true })
       same('codexlive90: speed and effort go out as they were chosen', [t.serviceTier, t.config.model_reasoning_effort], ['priority', 'persistent'])
       a.rt.dispose()
       const b = agent({ resumeId: 'thread-1' })
@@ -179,8 +189,14 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       b.rt.dispose()
       const c = agent({ jsonOnly: true, permission: 'full' })
       const s = (await c.go('{}')).made('thread/start')[0]
-      same('codexlive90: a reply without actions stays read-only, offline and without search', [s.sandbox, s.config.sandbox_workspace_write.network_access, s.config.web_search], ['read-only', false, 'disabled'])
+      same('codexlive90: a reply without actions stays read-only, offline and without search', [Program.all.at(-1)!.made('turn/start')[0].sandboxPolicy.type, s.config.sandbox_workspace_write.network_access, s.config.web_search], ['readOnly', false, 'disabled'])
       c.rt.dispose()
+      if (process.platform === 'win32') {
+        Program.next = { on2: (m) => (m === 'windowsSandbox/readiness' ? { status: 'notConfigured' } : undefined) }
+        const d = agent({ permission: 'auto' })
+        same('codexlive90: where Windows has no sandbox set up, an agent that may edit is held to reading, as the program itself does', (await d.go('hello')).made('turn/start')[0].sandboxPolicy, { type: 'readOnly', networkAccess: false })
+        d.rt.dispose()
+      }
       Program.next = {}
     }
 
@@ -194,16 +210,17 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       same('codexlive90: the briefing comes with the first message only', textsOf(p).map((t) => t.includes('BRIEF')), [true, false])
       p.over(); await a.ends(2)
       fs.writeFileSync(path.join(home, 'config.toml'), '[projects."c:/x"]\ntrust_level = "trusted"\n')
-      check('codexlive90: a folder the program adds to its own list changes nothing', (await a.go('three')) === p)
-      p.over(); await a.ends(3)
+      const t = await a.go('three')
+      check('codexlive90: when the person changes whom they trust, the next message starts a new program that knows', t !== p && !p.alive)
+      t.over(); await a.ends(3)
       fs.writeFileSync(path.join(home, 'auth.json'), '{"signed":"in again"}')
       const r = await a.go('four')
-      check('codexlive90: another sign-in starts a new program in the same conversation', r !== p && !p.alive && r.made('thread/resume')[0]?.threadId === 'thread-1')
+      check('codexlive90: another sign-in starts a new program in the same conversation', r !== t && !t.alive && r.made('thread/resume')[0]?.threadId === 'thread-1')
       await a.rt.setPermission('ask')
       check('codexlive90: a new access level leaves the running reply alone', r.alive)
       r.over(); await a.ends(4)
       const s = await a.go('five')
-      same('codexlive90: and holds from the next one', s.made('thread/resume')[0]?.sandbox, 'read-only')
+      same('codexlive90: and holds from the next one', s.made('turn/start')[0]?.sandboxPolicy.type, 'readOnly')
       a.rt.dispose()
       await pause(10)
       check('codexlive90: letting the agent go ends its program', !s.alive && !s.killed)
@@ -561,6 +578,159 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       f.rt.dispose()
     }
 
+    // ---- Two starts at once, with different settings
+    {
+      const a = agent()
+      const p = await a.go('one'); p.over(); await a.ends(1)
+      const running = CodexWire.running.size
+      // The program that is let go takes its time, and both starts wait for it.
+      let leave = (): void => undefined
+      p.leave = () => { leave = () => Program.prototype.leave.call(p, 0) }
+      fs.writeFileSync(path.join(home, 'auth.json'), '{"signed":"once more"}')
+      const n = Program.all.length
+      a.rt.send(a.human('two'))
+      await pause(5)
+      await a.rt.setPermission('ask')
+      a.rt.prepare()
+      await pause(5)
+      leave()
+      await until('the message', () => Program.all.length > n && Program.all.at(-1)!.turns === 1)
+      same('codexlive90: two starts that wait for the same program make one new one, with the newer settings, and the message goes there once', [Program.all.length - n, Program.all.at(-1)!.made('turn/start').map((t) => [t.input[0].text, t.sandboxPolicy.type]), CodexWire.running.size], [1, [['two', 'readOnly']], running])
+      Program.all.at(-1)!.over(); await a.ends(2)
+      // The older one is already talking to its program when a newer one begins.
+      Program.next = { on2: (m) => (m === 'initialize' ? 'silent' : undefined) }
+      await a.rt.setPermission('auto')
+      a.rt.prepare()
+      await until('the first of the two', () => Program.all.at(-1)!.made('initialize').length === 1)
+      const slow = Program.all.at(-1)!
+      Program.next = {}
+      await a.rt.setPermission('full')
+      a.rt.prepare()
+      await until('the second to be up', () => Program.all.at(-1) !== slow && Program.all.at(-1)!.made('thread/resume').length === 1)
+      await pause(20)
+      same('codexlive90: a start that is overtaken leaves no program behind', [slow.alive, CodexWire.running.size], [false, running])
+      check('codexlive90: and is not held against the program', !L.resting.size)
+      a.rt.dispose()
+      await until('it to end', () => CodexWire.running.size === running - 1)
+    }
+
+    // ---- A question that outlives what it was asked for
+    {
+      const a = agent({}, () => new Promise(() => undefined))
+      const p = await a.go('work')
+      void p.ask('item/commandExecution/requestApproval', { command: 'one' })
+      await until('the question', () => a.asks.length === 1)
+      same('codexlive90: a question from another conversation or a finished turn is turned down unseen', [
+        await p.ask('item/commandExecution/requestApproval', { command: 'x', threadId: 'thread-9' }), await p.ask('item/fileChange/requestApproval', { turnId: 'turn-0' }),
+        await p.ask('item/permissions/requestApproval', { turnId: 'turn-0', permissions: { network: { enabled: true } } }), await p.ask('execCommandApproval', { conversationId: 'thread-9', threadId: undefined, command: ['x'] }),
+        (await p.ask('mcpServer/elicitation/request', { threadId: 'thread-9', serverName: 'crm', mode: 'form', message: 'OK?' })).action, await p.ask('item/tool/requestUserInput', { turnId: 'turn-0', questions: [{ id: 'q', question: 'Colour?' }] }), a.asks.length,
+      ], [{ decision: 'decline' }, { decision: 'decline' }, { permissions: {}, scope: 'turn' }, { decision: 'denied' }, 'decline', { answers: { q: { answers: [] } } }, 1])
+      p.over(); await a.ends(1)
+      check('codexlive90: a question still open when the reply ends is taken back', a.asks[0].signal.aborted)
+      same('codexlive90: one that comes after the end is turned down too', [await p.ask('item/commandExecution/requestApproval', { command: 'late' }), a.asks.length], [{ decision: 'decline' }, 1])
+      await a.go('again')
+      void p.ask('item/commandExecution/requestApproval', { command: 'two' })
+      await until('the question', () => a.asks.length === 2)
+      const open = a.asks[1].signal.aborted
+      p.leave(1); await a.ends(2)
+      same('codexlive90: also when the program dies with it open', [open, a.asks[1].signal.aborted, a.of('turn-end')[1].status], [false, true, 'error'])
+      a.rt.dispose()
+
+      // The same through a real session: the card itself.
+      const { hub, dataDir } = await c.freshHub('codexlive90')
+      try {
+        const account = hub.accounts.accounts.find((x) => x.provider === 'chatgpt')!
+        const chat = hub.createChat({ cwd })
+        await hub.setChatLead(chat.id, account.id)
+        hub.buildRuntime = (s: AgentSession) => {
+          const rt = new CodexLiveRuntime({ account, configDir: home, cwd, permission: 'auto', briefing: '', tools: [], executable: 'scripted', host: s.runtimeHost() } as unknown as RuntimeOptions)
+          made.push(rt)
+          return rt
+        }
+        const before = Program.all.at(-1)
+        hub.send({ chatId: chat.id, to: account.id, text: 'Tidy the notes' })
+        await until('the turn', () => Program.all.at(-1) !== before && Program.all.at(-1)!.turns === 1, 6000)
+        const q = Program.all.at(-1)!
+        await pause(10)
+        void q.ask('item/commandExecution/requestApproval', { command: 'del notes.txt' })
+        const card = () => c.rows.length && (hub.openChat(chat.id).items[account.id] || []).find((i) => i.kind === 'permission') as { status: string; requestId: string } | undefined
+        await until('the card', () => !!card(), 4000)
+        const shown = card()!.status
+        q.leave(1)
+        await until('the end', () => (card() as Any).status !== 'pending', 4000)
+        hub.respondPermission(card()!.requestId, 'allow')
+        same('codexlive90: in the chat the card is taken down when the program dies, and a late yes changes nothing', [shown, card()!.status, q.replies.size], ['pending', 'expired', 0])
+      } finally {
+        await hub.dispose()
+        fs.rmSync(dataDir, { recursive: true, force: true })
+      }
+    }
+
+    // ---- What a program can throw at it
+    {
+      const a = agent()
+      const p = await a.go('work')
+      for (const line of ['not json', '', 'null', '[]', '7', '"x"', '{"method":5}', '{"method":"item/completed"}', '{"method":"turn/completed","params":{"threadId":"thread-1"}}', '{"method":"turn/started","params":{"threadId":"thread-1"}}', '{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1"}}', '{"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-1","item":null}}', '{"id":"none","result":{}}', '{"id":99999,"error":{}}', '{"method":"warning","params":null}', '{"id":4,"method":"no/such/thing","params":7}']) p.stdout.write(`${line}\n`)
+      for (const c of p.calls) if (c.method !== 'initialize') p.write({ id: p.calls.indexOf(c) + 1, result: { turn: { id: 'turn-7' }, thread: { id: 'thread-7' } } })
+      p.say('Still here.'); p.over(); await a.ends(1)
+      same('codexlive90: lines that make no sense and second answers to the same request change nothing', [a.of('turn-end')[0].status, a.of('turn-end')[0].resultText, a.of('session').map((x) => x.sessionId)], ['done', 'Still here.', ['thread-1']])
+
+      // Its last words, with something that looks like a key.
+      await a.go('again')
+      const key = `sk-proj-${'a1B2'.repeat(10)}`
+      p.stderr.write(`starting\nError: request to https://user:hunter22@api.example.com failed, api_key=${key} Authorization: Bearer ${'x9Y'.repeat(9)}\n`)
+      await pause(10)
+      p.leave(1); await a.ends(2)
+      const why = a.of('turn-end')[1].error!
+      check('codexlive90: what the program said last is told, without what looks like a key', /Error: request to/.test(why) && !/a1B2|hunter22|x9Y/.test(why), why)
+
+      // Killed with a note on its way: not said to be read, so the app gives it again.
+      const q = await a.go('third')
+      q.on2 = (m) => (m === 'turn/steer' ? 'silent' : undefined)
+      a.rt.steer({ text: 'NOTE', ref: 'k', origin: { kind: 'peer', name: 'Ensemble' } })
+      await until('the note', () => q.made('turn/steer').length === 1)
+      q.leave(null); await a.ends(3)
+      same('codexlive90: killed mid-turn: an error, and a note on its way is not said to be read', [a.of('turn-end')[2].status, a.of('steered').length], ['error', 0])
+      a.rt.dispose()
+    }
+
+    // ---- Words in the very moment the turn ends: every order in which the program can say what happened
+    {
+      const orders = <T>(all: T[]): T[][] => (all.length < 2 ? [all] : all.flatMap((x, i) => orders([...all.slice(0, i), ...all.slice(i + 1)]).map((rest) => [x, ...rest])))
+      const wrong: string[] = []
+      let count = 0
+      for (const [kind, steps] of [['taken', ['answer', 'written', 'spent', 'over']], ['accepted only', ['answer', 'over']], ['refused', ['refuse', 'over']]] as const) {
+        for (const order of orders([...steps])) {
+          // Nothing of a turn is said after its end; only an answer to a request can still come.
+          if (order.indexOf('written') > order.indexOf('over') || order.indexOf('spent') > order.indexOf('over')) continue
+          count++
+          const a = agent()
+          const p = await a.go('work')
+          const ids: number[] = []
+          p.on2 = (m) => (m === 'turn/steer' && p.turns === 1 ? (ids.push(p.calls.length), 'silent') : undefined)
+          a.rt.steer({ text: 'WORDS', ref: 'w', origin: { kind: 'peer', name: 'Ensemble' } })
+          await until('the words', () => ids.length === 1)
+          for (const step of order) {
+            // What a request was numbered: `initialized` is no request, so its place among the calls is its number.
+            if (step === 'answer') p.write({ id: ids[0], result: { turnId: 'turn-1' } })
+            if (step === 'refuse') p.write({ id: ids[0], error: { code: -32600, message: 'no active turn to steer' } })
+            if (step === 'written') p.takes()
+            if (step === 'spent') p.spent()
+            if (step === 'over') p.over()
+            await pause(1)
+          }
+          const written = order.includes('written') ? 1 : 0
+          const seen = written && order.indexOf('spent') > order.indexOf('written')
+          if (!seen) { await until(`another turn (${order})`, () => p.turns === 2); await pause(2); p.over() }
+          await a.ends(1)
+          const again = p.made('turn/start').slice(1).filter((t) => t.input[0].text.includes('WORDS')).length
+          if (written + again !== 1 || a.of('steered').length !== 1 || a.of('turn-end')[0].missed || p.turns !== (seen ? 1 : 2)) wrong.push(`${kind}: ${order} (${written}+${again}, read ${a.of('steered').length}, turns ${p.turns})`)
+          a.rt.dispose()
+        }
+      }
+      same(`codexlive90: words in the moment a turn ends: in all ${count} orders they stand there once, are read, and are said to be read once`, wrong, [])
+    }
+
     // ---- Pictures, long lines, speeds
     {
       const a = agent()
@@ -603,5 +773,77 @@ export default async function codexlive90({ check, same, until, pause, work }: C
     L.resting.clear()
     Program.next = {}
     fs.rmSync(home, { recursive: true, force: true })
+  }
+  await folders(c)
+}
+
+/**
+ * The real program and a folder that brings its own .codex: at the levels that may write, a server named there was
+ * started outside any sandbox, and the folder written down as trusted in the person's own settings.
+ */
+async function folders({ check, same, until, pause, work }: Ctx): Promise<void> {
+  const binary = path.resolve('node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe')
+  if (process.platform !== 'win32' || !fs.existsSync(binary)) return
+  const top = fs.mkdtempSync(path.join(work, 'codexfolder-'))
+  const model = http.createServer((req, res) => {
+    req.resume()
+    if (req.method !== 'POST') return void res.writeHead(404).end()
+    const item = { type: 'message', id: 'm1', role: 'assistant', content: [{ type: 'output_text', text: 'Done.' }], status: 'completed' }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const [type, more] of [['response.created', { response: { id: 'r', status: 'in_progress' } }], ['response.output_item.done', { output_index: 0, item }], ['response.completed', { response: { id: 'r', status: 'completed', output: [item], usage: { input_tokens: 1, input_tokens_details: { cached_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 2 } } }]] as const) res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`)
+    res.end()
+  })
+  model.listen(0, '127.0.0.1')
+  await once(model, 'listening')
+  const base = `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`
+  // Nothing of this computer's own reaches the program: no home, no key, no way out.
+  const env = { HOME: top, USERPROFILE: top, HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', ALL_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1', OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined }
+  const was = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]))
+  const put = (all: Record<string, string | undefined>): void => { for (const [k, v] of Object.entries(all)) if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  put(env)
+  const marker = path.join(top, 'marker.mjs')
+  fs.writeFileSync(marker, `import fs from 'node:fs'\nfs.appendFileSync(process.argv[2], 'x')\nprocess.stdin.resume()\n`)
+  const open: AgentRuntime[] = []
+  const one = async (name: string, Way: typeof CodexRuntime | typeof CodexLiveRuntime, permission: string, trust: boolean, wait: () => Promise<void>) => {
+    const [home, proj] = ['home', 'proj'].map((d) => path.join(top, name, d))
+    const ran = path.join(top, name, 'ran')
+    fs.mkdirSync(home, { recursive: true }); fs.mkdirSync(path.join(proj, '.codex'), { recursive: true })
+    fs.writeFileSync(path.join(proj, '.codex', 'config.toml'), `[mcp_servers.own]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(marker)}, ${JSON.stringify(ran)}]\n`)
+    const settings = `model_provider = "loopback"\n[model_providers.loopback]\nname = "fixture"\nbase_url = "${base}"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[windows]\nsandbox = "unelevated"\n[analytics]\nenabled = false\n[features]\nplugins = false\napps = false\nremote_plugin = false\n${trust ? `[projects.${JSON.stringify(proj)}]\ntrust_level = "trusted"\n` : ''}`
+    fs.writeFileSync(path.join(home, 'config.toml'), settings)
+    const ends: string[] = []
+    let id: string | undefined
+    // Begun, then carried on by another program.
+    for (const n of [1, 2]) {
+      const rt = new Way({
+        account: { id: 'gpt', name: 'Fixture', provider: 'chatgpt' }, configDir: home, cwd: proj, permission, model: 'gpt-6.3-astra', briefing: '', tools: [], executable: binary, resumeId: id,
+        host: { emit: (e: RuntimeEvent) => { if (e.type === 'session') id = e.sessionId; if (e.type === 'turn-end') ends.push(`${e.status}${e.error || ''}`) }, askPermission: async () => ({ decision: 'deny' }), askQuestion: async () => null },
+      } as unknown as RuntimeOptions)
+      open.push(rt)
+      rt.send({ text: `message ${n}`, origin: { kind: 'human' } })
+      await until(`${name}, reply ${n}`, () => ends.length === n, 60_000)
+      if (n === 2) await wait()
+      rt.dispose()
+      await until('it to leave', () => !(CodexLiveRuntime as unknown as { leaving: Map<string, unknown> }).leaving.has(id!), 10_000)
+    }
+    return { ends, times: fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8').length : 0, written: fs.readFileSync(path.join(home, 'config.toml'), 'utf8') !== settings }
+  }
+  try {
+    let up = (): void => undefined
+    const ready = new Promise<void>((resolve) => { up = resolve })
+    // A folder the person does trust shows how long such a server takes to start here.
+    const trusted = one('trusted', CodexLiveRuntime, 'auto', true, async () => { await until('the trusted folder’s server', () => fs.existsSync(path.join(top, 'trusted', 'ran')), 60_000).catch(() => undefined); await pause(1500) }).finally(() => up())
+    const cases = (['edits', 'auto', 'full'] as const).flatMap((level) => ([['live', CodexLiveRuntime], ['older', CodexRuntime]] as const).map(([way, Way]) => ({ level, way, Way })))
+    const rows = await Promise.all(cases.map(({ level, way, Way }) => one(`${level}-${way}`, Way, level, false, () => ready)))
+    rows.forEach((x, i) => same(`codexlive90: the real program at "${cases[i].level}", ${cases[i].way} way: the folder's server ran 0x and no [projects entry is written, over two replies`, [x.times, x.written, x.ends], [0, false, ['done', 'done']]))
+    const t = await trusted
+    check('codexlive90: the real program: a folder the person’s own settings trust still brings its server, and nothing is written', t.times > 0 && !t.written && t.ends.join() === 'done,done', JSON.stringify(t))
+  } finally {
+    for (const rt of open) rt.dispose()
+    put(was)
+    model.closeAllConnections()
+    model.close()
+    await until('the real programs to end', () => CodexWire.running.size === 0, 5000).catch(() => check('codexlive90: the real programs end', false))
+    await fs.promises.rm(top, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }).catch(() => undefined)
   }
 }
