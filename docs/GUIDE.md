@@ -4,7 +4,7 @@
 
 Some older screenshots show Max mode under its previous name, Ultra.
 
-[Start here](#get-started) · [Ways to work](#ways-to-work) · [Gemini](#using-gemini) · [Astra](#using-astra) · [Run details](#run-details) · [Social & ads](#social-accounts-and-ads) · [Studio](#review-a-cut-in-studio) · [Study a channel](#studying-a-youtube-channel) · [Inbox](#watches-and-the-inbox) · [Phone](#your-phone-from-anywhere) · [Memory](#what-i-learned) · [Cost](#what-it-costs) · [Data](#where-your-data-goes) · [Limits](#honest-limits) · [FAQ](#faq) · [Build](#build-from-source)
+[Start here](#get-started) · [Start page](#the-start-page) · [Ways to work](#ways-to-work) · [Watch it work](#watch-it-work) · [Change a result](#change-the-result-by-pointing) · [Sources](#check-the-sources) · [Ask anytime](#ask-without-stopping-anyone) · [Gemini](#using-gemini) · [Astra](#using-astra) · [Run details](#run-details) · [Social & ads](#social-accounts-and-ads) · [Studio](#review-a-cut-in-studio) · [Study a channel](#studying-a-youtube-channel) · [Inbox](#watches-and-the-inbox) · [Phone](#your-phone-from-anywhere) · [Memory](#what-i-learned) · [Cost](#what-it-costs) · [Data](#where-your-data-goes) · [Limits](#honest-limits) · [FAQ](#faq) · [Build](#build-from-source)
 
 ## What it does
 
@@ -15,7 +15,7 @@ Some older screenshots show Max mode under its previous name, Ultra.
 
 **An answer you can check.** In the demo, the lead explains which version won and what the team verified.
 
-**Mission control** shows what waits for you first, then all your active chats, the agents working in each, and the remaining allowance for each account.
+**Mission control** (**Ctrl+0**) holds four tabs. **Now** shows what waits for you, the chats at work and each account's allowance. **Inbox** holds what needs you and what your watches found. **Watches** lists what is being watched, and **Usage** what the team has used.
 
 <p align="center">
   <img width="49%" src="screenshots/voices.png" alt="Choosing between voice samples inside a question" />
@@ -60,13 +60,29 @@ The macOS build is available for Apple silicon and Intel. It has less testing th
 
 1. From the [latest release](https://github.com/Kerim-Sabic/ensemble/releases/latest), download `Ensemble-<version>-arm64.dmg` for Apple silicon (M1 and later) or `Ensemble-<version>-x64.dmg` for an Intel Mac. [Verify the download](#check-a-download).
 2. Open the disk image and drag Ensemble into Applications. The build is ad-hoc signed and lacks Apple notarization. macOS may ask you to approve it.
-3. Sign in and ask, as above. The shortcut is <kbd>Option</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> and Max is <kbd>Option</kbd>+<kbd>U</kbd>.
+3. Sign in and ask, as above. Quick ask is <kbd>Option</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> and Max is <kbd>Option</kbd>+<kbd>U</kbd>.
 
 Computer control is available only on Windows. On a Mac, open **Settings → On this computer → Software updates**. **Mac downloads** opens the latest release. Choose the file ending shown for your Mac, quit Ensemble with **Command+Q**, open the disk image and drag Ensemble into Applications. Choose **Replace**, then reopen Ensemble. In older versions, use **Release notes** to reach the same page.
 
 If the window stays grey, try **Reload window**. If a conversation keeps crashing the view, choose **Open without restoring a chat**. Your conversations stay in the sidebar.
 
 If even the controls are missing, quit Ensemble with **Command+Q**. From Terminal, run `open -a Ensemble --args --disable-gpu` to try software graphics for one launch. If the window still stays blank, include your macOS version, Mac chip and any recent `window` or `child` errors from `~/Library/Application Support/Ensemble/data/ensemble.log` in your report. Remove personal information before sharing.
+
+## The start page
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/start-page-dark.png" />
+  <img src="screenshots/start-page.png" alt="The start page in the demo: the message box, what needs you, a chat at work, next steps for the folder and what was finished lately" width="100%" />
+</picture>
+
+A new chat opens on a page that says where things stand. Each part appears only when there is something in it.
+
+- **Needs you:** approvals and questions, across your projects. You can answer the first one right there.
+- **At work now:** a small live window for each chat that is working.
+- **Next steps:** ideas for the folder you picked, such as a check that still fails, a plan with steps left or changes not saved to Git. They come from facts on your computer. A step opens a chat or puts words in the message box, and you decide whether to send them.
+- **Finished lately:** what came of recent chats, with a picture when there is one.
+
+If you have no chats yet, it offers **Three good ways to start**: get shown around, find what is unfinished, or get a second opinion. Each fills the message box with a request that changes nothing in your folder.
 
 ## Ways to work
 
@@ -88,7 +104,7 @@ If even the controls are missing, quit Ensemble with **Command+Q**. From Termina
 
 **Plan first** shows the proposed work and assignments for approval before the team carries them out.
 
-**Steer while it works.** You don't have to wait for a reply to change course. A message you send while an agent is working reaches that work at its next step, and the agent carries on with it in mind. To wait for the reply instead, press <kbd>Alt</kbd>+<kbd>Enter</kbd>.
+**Steer while it works.** You don't have to wait for a reply to change course. A message you send while an agent is working reaches that work at its next step, and the agent carries on with it in mind. To wait for the reply instead, press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd>. To ask something without changing the work, press <kbd>Alt</kbd>+<kbd>Enter</kbd> to [ask on the side](#ask-without-stopping-anyone).
 
 **A message that is waiting.** Under a queued message, **Send now** puts it into the work under way, with its files. If that work cannot take it, Ensemble asks first. This happens when the work runs another model, or when the agent cannot read messages mid-reply. Then **Stop the reply and send** stops that work and starts your message at once. Files already written are kept. If you stop an agent while a message waits, the message is marked **Not sent**. It is never sent again on its own: choose **Send now**, **Edit** (its files come back too) or **Remove**.
 
@@ -177,12 +193,16 @@ When a chat runs Go crazy with a goal, the chat shows it as a brain. The lead si
 
 ## Watch it work
 
+On a wide window your chat stays on the left and the work opens on the right. **Live** appears while the team writes, plans or hands work out. When there is something to look at it turns to the [**Result**](#change-the-result-by-pointing), and when research ends, to [**Sources**](#check-the-sources). It never moves away from something you are using, and if you close it, it stays closed until your next request.
+
+Choose **Chat**, **Live**, **Result** or **Team** at the top, or press **Ctrl+1** to **Ctrl+4**. The same key again closes what it opened. Drag the edge to make the chat wider or narrower, or give the right side the whole window. On a narrow window they take turns. To open it only yourself, turn off **Settings → General → Open the work beside the chat**.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-view-dark.png" />
-  <img src="screenshots/live-view.png" alt="The Live tab with the demo team: one agent changes a file in the large window, the others work in smaller windows beside it, and a timeline below shows who did what" width="100%" />
+  <img src="screenshots/live-view.png" alt="The Live view with the demo team: one agent changes a file in the large window, the others work in smaller windows beside it, and a timeline below shows who did what" width="100%" />
 </picture>
 
-Open **Live** at the top of a chat, or press **Ctrl+2**. Each window shows what one agent is doing at this moment: a file as it is written, an edit in place, a command and what it prints, the pages it opens or a picture in the making. The large window follows whoever has the most going on. Click a small window to stay with that agent, or make all windows the same size.
+In **Live**, each window shows what one agent is doing at this moment: a file as it is written, an edit in place, a command and what it prints, the pages it opens or a picture in the making. The large window follows whoever has the most going on. Click a small window to stay with that agent, or make all windows the same size.
 
 **Go back to any moment.** The timeline has a line for each agent, and threads show who handed work to whom. Click it to see what everyone was doing then, or press **Space** to play the job again. **Back to live** returns to now. A long stretch in which nobody worked is folded into a narrow strip with its length under it.
 
@@ -193,7 +213,7 @@ Open **Live** at the top of a chat, or press **Ctrl+2**. Each window shows what 
   <img src="screenshots/live-summary.png" alt="The Summary of a demo job: a picture, 87 tests passed and four changed files on the left, and on the right how long the team spent writing, running commands, looking things up and thinking" width="100%" />
 </picture>
 
-**Side by side** (**Ctrl+4**) puts the agents' conversations next to each other, so you can write to any of them. **Team** (**Ctrl+3**) shows who works for whom.
+In **Live**, **Side by side** puts the agents' conversations next to each other, so you can write to any of them. **Team** (**Ctrl+4**) shows who works for whom.
 
 ### The strip above your message
 
@@ -207,6 +227,18 @@ Open **Auto** in the message box and choose a time under **Ready in**. The team 
 
 The strip shows the time left. Click it to add time or to take the limit off. To give work a time when it is already under way, click the clock and choose one under **Need it sooner?**
 
+### How long it usually takes
+
+Before you send, a line under the message box can say **Usually** followed by a range. While the work runs, it says about how much is left. Both are estimates from similar work you have done, and they appear only after a few such jobs. Time spent waiting for you is not counted.
+
+### When an agent goes in circles
+
+If an agent repeats the same failing step with nothing changed, Ensemble tells it once to step back. If it goes on, whoever gave it the work hears of it, or a teammate takes a second look. Waiting for a deploy or trying again after a network error does not count. The switch is **Settings → Team → Notice when an agent goes in circles**.
+
+### Know my projects
+
+Agents start with the files your request is most likely about, so they spend less time looking around. For this Ensemble makes a map of the project's files. The map is made and kept on your computer. The files and names it points to go to your providers with the request, like anything else an agent reads. Turn it off in **Settings → Team → Know my projects**.
+
 ### Choose the speed
 
 If a connected ChatGPT plan includes a faster mode, the same menu shows **Speed**. Your choice stays with the chat and uses more of your allowance. Ensemble never turns on a speed that costs extra money.
@@ -214,6 +246,52 @@ If a connected ChatGPT plan includes a faster mode, the same menu shows **Speed*
 ### Finished work in one line
 
 When a reply ends, its steps fold into one line above the answer, and a line below says what came of it: how long it took, the files that changed, whether tests passed and what nobody checked. Click either to see the details. Everything is still there.
+
+## Change the result by pointing
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/result-beside-dark.png" />
+  <img src="screenshots/result-beside.png" alt="The demo team's landing page beside the chat, with two numbered pins on it and a box asking what should change" width="100%" />
+</picture>
+
+When the team makes a page, a program that runs on your computer, a picture or a document, it opens beside the chat, and a card with a picture of it sits under the answer. Agents are asked to put a first version on show early, so you can steer while they work.
+
+- **Try the sizes.** Pages can be shown at phone, tablet or desktop width, or fill the space.
+- **Point.** Choose **Point at what should change**, click a spot or drag over an area, and say what should be different. You can change size, weight, spacing, corners, colour or words on the page to try a look first. **Keep** holds the change, and **Send** (**Ctrl+Enter**) sends all your marks to the lead in one message.
+- **Compare.** **Before and now** shows both versions. Hold **B** to look at the one before.
+- **Offline by default.** A page loads only its own files. If it needs something from the web, choose **Allow the web for this page** in its menu.
+- **Take it elsewhere.** The same menu can open the page in your browser or show the file in its folder.
+
+TODO-LOOK: Before it answers, Ensemble opens every page the team makes at desktop and phone width and tells the team what is broken.
+
+## Check the sources
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/sources-dark.png" />
+  <img src="screenshots/sources.png" alt="A demo answer with numbered links and one marked not opened, and beside it the Sources view with the pages behind the answer" width="100%" />
+</picture>
+
+A link in an answer that someone on the team opened gets a number. Point at the number for the site, who opened it and when, and the words from the page when Ensemble kept them. A link nobody opened says **not opened**: treat it as unchecked, or choose **Have it checked**. A number means the page was opened. It does not mean the page is right.
+
+With two or more sources, a line under the answer opens **Sources**. While research runs it shows each line of inquiry. Afterwards it lists the sources the answer uses, what each backs, and the pages that were opened or found and not used. **Copy as references** puts the list on your clipboard.
+
+## Ask without stopping anyone
+
+**On the side.** While the team works, type a question and press **Alt+Enter**, or type `/side`. The lead answers from what it knows about this chat. The work goes on and never sees the question, though the answer uses allowance. If the answer should change the work, send it to the lead from there.
+
+**From any program.** Press **Alt+Shift+Space** and a small bar opens over whatever you are doing. **Esc** or the same keys close it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/quick-ask-dark.png" />
+  <img src="screenshots/quick-ask.png" alt="The quick ask bar over the desktop, with a short question and its answer" width="100%" />
+</picture>
+
+- **Enter** sends, **Shift+Enter** starts a new line. You can also speak, paste or drop files.
+- Choose the folder and who answers.
+- **Use what you copied** and **Show it my screen** attach them only when you choose.
+- **Copy** takes the answer. **Go on in Ensemble** (**Ctrl+Enter** with an empty box) opens the chat in the app. **Arrow down** in an empty box brings back recent quick questions.
+
+You can turn the shortcut off in **Settings** with **Ask from anywhere**. The bar is also in the tray menu as **Quick ask**.
 
 ## Live answers
 
@@ -457,7 +535,7 @@ Turn it off in Settings (*Hand over when an account runs out*) and you are offer
 
 ## Watches and the Inbox
 
-Ensemble can keep an eye on things for you while you do something else: a schedule ("every weekday at 8"), failed CI runs, new issues or pull requests, a web page, a folder. Make one by asking in plain words, from the Inbox, or with `/watch`.
+Ensemble can keep an eye on things for you while you do something else: a schedule ("every weekday at 8"), failed CI runs, new issues or pull requests, a web page, a folder. Make one by asking in plain words, from **Watches** or the **Inbox** in Mission control, or with `/watch`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/inbox-dark.png" />
@@ -583,7 +661,7 @@ Each chat counts once, as it stood when you came back. Work that was stopped is 
 
 ### Find what needs you
 
-**Waiting for you** on the new-chat screen brings together decisions, interrupted work and unread replies across projects. Click a row to review it. You decide whether to approve a request, resume work or send a reply. **See all in Mission control** opens the full list on **Now** and preserves your usual tab. Press **Alt+J** to move through the list.
+**Needs you** on the [start page](#the-start-page) brings together decisions, interrupted work and unread replies across projects. Click a row to review it. You decide whether to approve a request, resume work or send a reply. When there are more than fit, **See all in Mission control** opens the full list on **Now**. Press **Alt+J** to move through what is waiting.
 
 **After a crash.** A request that was waiting for your OK is still in the chat, marked as closed. Nothing was approved. Choose **Continue where they left off** to resume the work, and the agent asks again if it still needs your OK.
 
@@ -682,7 +760,7 @@ Tell us about the workflow you want in [Issues](https://github.com/Kerim-Sabic/e
 - **Bring your history.** Import your Claude Code conversations, with their sidebar sections as folders.
 - **A browser for every agent**, shown live with every step recorded. When a site needs your sign-in, the agent asks and waits.
 - **Computer control, with your OK**, for things that only exist in an app's window. Esc stops it.
-- **Small things:** undo any reply's file changes · "Have it checked" by a fresh agent · approvals as cards with the exact command · tray and global shortcut (Alt+Shift+Space) · notifications · light and dark · updates itself.
+- **Small things:** undo any reply's file changes · "Have it checked" by a fresh agent · approvals as cards with the exact command · tray and [quick ask](#ask-without-stopping-anyone) (Alt+Shift+Space) · notifications · light and dark · updates itself.
 
 ## Contributing
 
