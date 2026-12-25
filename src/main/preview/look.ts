@@ -281,7 +281,7 @@ if(e&&e!==b&&best.w<=W&&e.parentElement!==b&&/flex|grid|table/.test(css(e.parent
 if(!e)e=seen.reverse().find(c=>c.scrollWidth-c.clientWidth>1&&c.clientWidth>0&&c.getBoundingClientRect().left+x0+c.scrollWidth>R&&[...c.childNodes].some(n=>n.nodeType===3&&n.data.trim()))||null;
 if(!e)return out;
 const ok=/^[A-Za-z_][\\w-]{0,30}$/,name=e=>{if(e===b)return'body';if(ok.test(e.id))return'#'+e.id;const c=[...e.classList].filter(x=>ok.test(x));if(!c.length)return'';const one='.'+c[0];return c.length>1&&document.querySelectorAll(one).length>1?one+'.'+c[1]:one};
-const p=e.parentElement;out.selector=name(e)||(p&&p!==b&&name(p)?name(p)+' > ':'')+e.localName;out.text=(e.innerText||'').trim().split(/\\s+/).slice(0,6).join(' ').slice(0,80);
+const p=e.parentElement;out.selector=name(e)||(p&&p!==b?(name(p)||p.localName)+' > ':'')+e.localName;out.text=(e.innerText||'').trim().split(/\\s+/).slice(0,6).join(' ').slice(0,80);
 return out})()`
 
 interface Measure { view: string; width: number; over: number; selector: string; text: string }

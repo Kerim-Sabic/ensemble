@@ -123,8 +123,10 @@ export function lookLine(found: Finding[]): string {
     n('blank') ? 'nothing to see' : '',
     n('viewport') ? 'tiny on a phone' : '',
     n('wide') ? 'too wide on a phone' : '',
-  ].filter(Boolean).join(', ')
-  return said[0].toUpperCase() + said.slice(1)
+  ].filter(Boolean)
+  // More than two kinds do not fit a card: the worst, and how much else there is.
+  const line = said.length > 2 ? `${said[0]} and ${found.length - (errors || missing || 1)} more` : said.join(', ')
+  return line[0].toUpperCase() + line.slice(1)
 }
 
 /** One finding for the list a person opens: what it is, and where. */

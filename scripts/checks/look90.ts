@@ -34,8 +34,8 @@ const look90: Checks = async (c) => {
   same('look90: the rest of the words', [{ kind: 'error' }, { kind: 'blank' }, { kind: 'viewport' }, { kind: 'wide', over: 9 }].map((f) => findingWords(f as Finding)), [
     'script error', 'there is nothing to see on it',
     'it has no viewport line (meta name="viewport" content="width=device-width, initial-scale=1"), so a phone shows it tiny', 'on a phone it is 9 px too wide'])
-  same('look90: the line on the card', [[], [error], [error, { ...error, line: 13 }, wide], [missing, { kind: 'missing', file: 'a.css' }], [{ kind: 'blank' }], [{ kind: 'viewport' }]].map((f) => lookLine(f as Finding[])),
-    ['Opens cleanly, fits a phone', '1 script error', '2 script errors, too wide on a phone', '2 missing files', 'Nothing to see', 'Tiny on a phone'])
+  same('look90: the line on the card', [[], [error], [error, { ...error, line: 13 }, wide], [missing, { kind: 'missing', file: 'a.css' }], [{ kind: 'blank' }], [{ kind: 'viewport' }], [error, missing, wide], [missing, { kind: 'blank' }, wide]].map((f) => lookLine(f as Finding[])),
+    ['Opens cleanly, fits a phone', '1 script error', '2 script errors, too wide on a phone', '2 missing files', 'Nothing to see', 'Tiny on a phone', '1 script error and 2 more', '1 missing file and 2 more'])
   same('look90: the list says what and where', [error, missing, wide].map((f) => findingRow(f)), [
     { what: 'Script error', where: 'pricing.js, line 12', said: 'x is not defined' }, { what: 'A file is missing', where: 'img/team.png' }, { what: '84 px too wide on a phone', where: '.plans', said: 'Starter For trying things out' }])
   same('look90: the request for one', fixRequest('Pricing page', 'site/pricing.html', [missing]), 'Please fix this in “Pricing page” (site/pricing.html): it asks for img/team.png, which is not there. Then open it again at desktop and phone width.')
