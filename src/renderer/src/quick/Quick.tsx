@@ -434,6 +434,12 @@ export function Quick() {
             </>
           )}
           {problem && <p role="alert" className="shrink-0 bg-warn-soft px-4 py-1.5 text-[12.5px] text-warn">{problem}</p>}
+          {ready && !lead && (
+            <div className="flex shrink-0 items-center gap-3 px-4 py-2 text-[12.5px] text-ink-2">
+              <span className="flex-1">Add an account in Ensemble to start asking.</span>
+              <Button size="sm" variant="soft" onClick={() => void api.quickMain('')}>Open Ensemble</Button>
+            </div>
+          )}
           {composer}
         </>
       )}

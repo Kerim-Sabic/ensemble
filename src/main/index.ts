@@ -1,5 +1,5 @@
 import { cannotOpen, closedEarly, opening, START_CHECK } from './first-start'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { clipSizes } from './clip-sizes'
 import { ReviewEstimator } from './review-estimator'
@@ -159,6 +159,8 @@ function toWindow(channel: string, payload: unknown): void {
 
 // Quick ask (quick.ts): a small window of its own, made the first time it is opened.
 const quick: QuickBar = new QuickBar({
+  electron: { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, nativeImage, nativeTheme, screen, shell },
+  guard: guardFrames,
   preload: path.join(__dirname, '../preload/index.cjs'),
   icon: ICON,
   load: (w) => QuickBar.load(w, __dirname, isDev ? process.env.ELECTRON_RENDERER_URL : undefined),
@@ -521,7 +523,7 @@ function createWindow(): void {
  * the page, wait, save a screenshot) so the interface can be checked unattended.
  */
 async function runScript(w: BrowserWindow, file: string): Promise<void> {
-  const steps = readJson<{ quick?: boolean; js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
+  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
   const outDir = path.dirname(file)
   // A step script can check that a key press did not close the window (Ctrl+W in the default menu).
@@ -529,6 +531,8 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
   w.on('close', () => !ending && console.log('[script]', 'window: close asked'))
   for (const s of steps) {
     try {
+      // As if the person clicked elsewhere while the quick bar was open.
+      if (s.blurQuick) quick.window?.emit('blur')
       if (s.size) w.setContentSize(s.size[0], s.size[1])
       if (s.theme) applyTheme(s.theme)
       // Exercise an isolated page without granting the renderer access to its document.
