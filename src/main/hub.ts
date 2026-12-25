@@ -164,6 +164,7 @@ import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
+import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
@@ -316,12 +317,15 @@ const DEFAULTS: Settings = {
   goalRounds: 12,
   goalCheck: 'fresh',
   handover: true,
+  noticeCircles: true,
   worktrees: true,
   remote: false,
   memoryReview: true,
   memoryReviewsPerDay: 12,
 }
 
+/** Told that it goes in circles, an agent gets this many more repeats of a step before the app stops its turn. */
+const TOLD_SPARE = 4
 /** How many times one task may move on because its owner ran out of usage. */
 const MAX_MOVES = 3
 /** An agent that worked in another chat this recently still counts as a load on its sign-in. */
@@ -1407,6 +1411,7 @@ export class Hub implements SessionHost {
       // Settles the reply under way and what was lined up, so loops and those waiting hear that it ended.
       s.end()
       this.sessions.delete(s.key)
+      this.watching.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
       this.own.forget(s.key)
@@ -1588,6 +1593,7 @@ export class Hub implements SessionHost {
       await s.stop()
       s.dispose()
       this.sessions.delete(s.key)
+      this.watching.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
       this.own.forget(s.key)
@@ -2516,6 +2522,74 @@ export class Hub implements SessionHost {
     task.nearLimit = { to: session.account.id, at: Date.now(), what, steps: this.usedOf(task, session).steps, ...(past ? { past } : {}) }
     this.commitTask(task)
     session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: past ? `Past its limit: ${what}. ${session.account.name} was told to report with what it has.` : `Close to its limit: ${what}. ${session.account.name} was told to save its work and report.` })
+  }
+
+  /** One for each agent's turn under way. */
+  private readonly watching = new Map<string, { pending: Pending; watch: CircleWatch; told: number }>()
+
+  /**
+   * An agent finished a step: is it going in circles? It is told once for each pattern, between two of its steps.
+   * If it goes on, whoever handed it the task hears of it, and a lead is asked to get a second look from a teammate
+   * that runs a different model. Returns how many more repeats it gets before the app stops the turn (LoopWatch).
+   */
+  circles(session: AgentSession, pending: Pending, step: Item): number {
+    if (this.settings.noticeCircles === false) return 0
+    let w = this.watching.get(session.key)
+    if (w?.pending !== pending) this.watching.set(session.key, (w = { pending, watch: new CircleWatch(), told: 0 }))
+    w.watch.read(session.items)
+    w.watch.feed(step)
+    const c = w.watch.now()
+    if (!c) return w.told ? TOLD_SPARE : 0
+    const { note, other } = this.circleWords(session, pending.taskId, c)
+    // A step still runs beside this one: the words would cut it short, so they go in after the next.
+    if (!session.nudge(note)) return session.takesNotes ? 2 : w.told ? TOLD_SPARE : 0
+    this.toldCircle(session, pending.taskId, w, c, other)
+    return TOLD_SPARE
+  }
+
+  /** What a circle calls for: a step back first, then someone else. */
+  private circleWords(session: AgentSession, taskId: string | undefined, c: Circle): { note: string; other?: Account } {
+    if (!c.still || this.askerOf(session, taskId)) return { note: circleNote(c) }
+    const other = this.secondPair(session)
+    return { note: secondLookNote(c, other && { name: other.name, model: this.modelLabel(other) || PROVIDER_NAMES[other.provider] }), other }
+  }
+
+  /** Who handed out the task a turn works on, when that is an agent. */
+  private askerOf(session: AgentSession, taskId?: string): { task: Task; asker: Account } | null {
+    const task = taskId ? this.findTask(session.chat.id, taskId) : undefined
+    const asker = task && task.from !== session.account.id ? this.accounts.get(task.from) : undefined
+    return task && asker ? { task, asker } : null
+  }
+
+  /** A teammate that can look at it with other eyes: one of another maker first, one on another model otherwise. */
+  private secondPair(session: AgentSession): Account | undefined {
+    const free = this.teamOf(session.chat).filter((a) => a.id !== session.account.id && a.provider !== 'operator' && this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
+    const mine = this.modelLabel(session.account)
+    const idle = (list: Account[]): Account | undefined => list.find((a) => !this.sessions.get(`${session.chat.id}:${a.id}`)?.busy) || list[0]
+    return idle(free.filter((a) => a.provider !== session.account.provider)) || idle(free.filter((a) => mine && this.modelLabel(a) && this.modelLabel(a) !== mine))
+  }
+
+  private toldCircle(session: AgentSession, taskId: string | undefined, w: { watch: CircleWatch; told: number }, c: Circle, other?: Account): void {
+    w.watch.marked(c)
+    w.told++
+    const from = c.still ? this.askerOf(session, taskId) : null
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: circleLine(c, session.account.name, { asker: from?.asker.name, other: other?.name }) })
+    if (!from) return
+    const asker = this.session(session.chat, from.asker)
+    const text = `<team-message from="Ensemble">\n${askerNote(c, session.account.name, from.task.title)}\n</team-message>`
+    // At work: read at its next step. Otherwise with whatever reaches it next, or in a minute: it may know the cause.
+    if (asker.busy) asker.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], joins: { note: true } })
+    else this.hold(session.chat, from.asker, { text, itemIds: [] }, NOTE_MS)
+  }
+
+  /** The words about a circle with a team tool's answer, for a turn that cannot be given them directly (Gemini). */
+  private lateCircle(session: AgentSession): string {
+    const w = session.busy && !session.takesNotes ? this.watching.get(session.key) : undefined
+    const c = w?.watch.now()
+    if (!w || !c) return ''
+    const { note, other } = this.circleWords(session, w.pending.taskId, c)
+    this.toldCircle(session, w.pending.taskId, w, c, other)
+    return `\n\n${note}`
   }
 
   /** The same words with a team tool's answer, for a turn that cannot be given them directly. */
@@ -8386,7 +8460,7 @@ ${task.brief}`.slice(0, 3000)
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
     const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
       const out = await tool.run(...args)
-      return typeof out === 'string' ? out + this.lateNote(session) + this.clockwork.late(session) : out
+      return typeof out === 'string' ? out + this.lateNote(session) + this.lateCircle(session) + this.clockwork.late(session) : out
     } })
     return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)

@@ -678,6 +678,10 @@ export function SettingsDialog() {
             hint="Saves each task before it starts, and asks you before it retries one that was cut off. Adds a small delay.">
             <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Protect handoffs" />
           </SRow>
+          <SRow label="Notice when an agent goes in circles" keywords="loop stuck repeat same error failing test step back second look"
+            hint="When an agent repeats the same failing step, Ensemble asks it to step back. If it goes on, whoever gave it the work hears of it, or a teammate takes a second look.">
+            <Toggle checked={settings.noticeCircles !== false} onChange={(noticeCircles) => set({ noticeCircles })} label="Notice when an agent goes in circles" />
+          </SRow>
           <SRow label="Review parallel work" keywords="swarm plan group approval tasks sign-ins branches worktrees"
             hint="The lead proposes coding tasks that can run side by side, and you approve the accounts and files before they start.">
             <Toggle checked={settings.parallelWork === true} onChange={(parallelWork) => set({ parallelWork })} label="Review parallel work" />

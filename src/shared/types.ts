@@ -303,6 +303,8 @@ export interface Settings {
    * Off: the lead is only offered a switch, as before.
    */
   handover: boolean
+  /** Tell an agent that goes in circles to step back, and get someone else in when it goes on (src/shared/circles.ts). Unset: on. */
+  noticeCircles?: boolean
   /** Each coding task in a git repository gets a worktree and branch of its own, reviewed before it is merged. Unset: on. */
   worktrees?: boolean
   /** Where task worktrees go. Unset: next to the project folder. */

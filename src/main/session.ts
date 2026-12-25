@@ -214,6 +214,8 @@ export interface SessionHost {
   onHalt?(session: AgentSession, pending: Pending, why: string, limit: boolean): void
   /** Between two steps, with no limit reached: the moment to tell the agent that one is close. */
   nearLimit?(session: AgentSession, pending: Pending): void
+  /** A step of its own ended: notices when the agent goes in circles and tells it (src/shared/circles.ts). How many more repeats it gets before the app stops it. */
+  circles?(session: AgentSession, pending: Pending, step: Item): number
   /**
    * At Full access: the decision made at once for a permission card, so nothing waits for the
    * person (src/main/fullaccess.ts). Null when this one still goes to them (a level below Full, or
@@ -1732,7 +1734,8 @@ export class AgentSession implements RuntimeHost {
         if (it?.kind === 'tool' && !it.parentId) this.toolDone(ev.id)
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
         if (it?.kind === 'tool' && this.current && !this.haltWhy) {
-          const loop = this.loops.record(it.name, it.input, ev.isError)
+          const spare = it.parentId ? 0 : this.host.circles?.(this, this.current, this.byId.get(ev.id) || it) || 0
+          const loop = this.loops.record(it.name, it.input, ev.isError, spare)
           const over = loop ? null : this.host.overLimit?.(this, this.current, !!it.parentId) || null
           if (loop || over) void this.halt((loop || over)!, !loop)
           else if (!this.stopping) this.host.nearLimit?.(this, this.current)
