@@ -124,7 +124,8 @@ async function main(): Promise<void> {
 
   // ----- trying -----
   await frames.attempt(o.id, 'h1', { styles: { 'font-size': '50px', color: 'red', background: 'url(http://x/y)' }, words: 'Fair prices' })
-  check('styles and words are tried on the page', (await inPage("(()=>{const h=document.querySelector('h1'),s=getComputedStyle(h);return s.fontSize+'|'+s.color+'|'+/Fair prices/.test(h.textContent)+'|'+s.backgroundImage})()")) === '50px|rgb(255, 0, 0)|true|none')
+  const tried = await inPage("(()=>{const h=document.querySelector('h1'),s=getComputedStyle(h);return s.fontSize+'|'+s.color+'|'+/Fair prices/.test(h.textContent)+'|'+s.backgroundImage})()")
+  check('styles and words are tried on the page', tried === '50px|rgb(255, 0, 0)|true|none', String(tried))
   await frames.attempt(o.id, 'h1', null)
   check('and put back exactly', (await inPage("document.querySelector('h1').outerHTML")) === '<h1>Simple <span>pricing</span></h1>', String(await inPage("document.querySelector('h1').outerHTML")))
 
@@ -156,8 +157,13 @@ async function main(): Promise<void> {
   await pause(300)
   check('a link elsewhere does nothing without a click', outside.length === 0 && (await inPage('document.title')) === 'Pricing', outside.join())
   const at = await inPage<{ x: number; y: number }>("(()=>{scrollTo(0,0);const r=document.getElementById('out').getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()")
-  for (const type of ['mouseDown', 'mouseUp'] as const) wc.sendInputEvent({ type, x: at!.x, y: at!.y + 50, button: 'left', clickCount: 1 })
-  check('after a click it opens in the browser, and the page stays', await until(() => outside.includes('https://example.com/x'), 2000) && (await inPage('document.title')) === 'Pricing', outside.join())
+  const inputs: string[] = []
+  wc.on('input-event', (_e, i) => { inputs.push(i.type) })
+  wc.focus()
+  await inPage("addEventListener('click',e=>{window.hit=e.target.id+e.defaultPrevented+e.isTrusted})")
+  await pause(400)
+  for (const type of ['mouseMove', 'mouseDown', 'mouseUp'] as const) wc.sendInputEvent({ type, x: at!.x, y: at!.y + 50, button: 'left', clickCount: 1 })
+  check('after a click it opens in the browser, and the page stays', await until(() => outside.includes('https://example.com/x'), 2000) && (await inPage('document.title')) === 'Pricing', `${outside.join()} ${await inPage('document.title')} ${JSON.stringify(at)} ${inputs.join()} ${await inPage('window.hit')}`)
   outside.length = 0
 
   // ----- a hostile page -----

@@ -6,11 +6,12 @@ import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { OpenPreview, ResultState, Shown } from '@shared/preview'
-import type { HubEvent, Item } from '@shared/types'
+import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
 import { SITE_SCHEME, siteFolder, siteUrl, type Site } from './site'
 import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore, shownKind, titleOf, worthShowing } from './shown'
 import { DevRuns } from './dev'
+import { cleanMarks, lookupOf, marksNote, markWords, searchPlaces, type Places } from './marks'
 import { watchSite } from './watch'
 
 export interface ResultsHost {
@@ -47,6 +48,9 @@ export class Results {
   readonly dev: DevRuns
   readonly open = new Map<string, Open>()
   frames: FrameSide | null = null
+  /** Where an element likely is in the project's files. A better way to find it can be put in its place. */
+  places: Places = searchPlaces
+  private notes = new WeakMap<object, string>()
   private secret = randomBytes(16).toString('hex')
   private closing = new Map<string, NodeJS.Timeout>()
   private queued = new Map<string, Map<string, { by: string; at: number }>>()
@@ -200,7 +204,7 @@ export class Results {
       const kind = shownKind(full)!
       const head = kind === 'page' ? await start(full) : ''
       if (kind === 'page' && (!head.trim() || needsBuilding(head))) continue
-      this.store.put(chatId, { kind, title: titleOf(full, head), full, path: base === folders[0] ? rel : undefined, by, at, from: 'found' })
+      this.store.put(chatId, { kind, title: titleOf(full, head), full, path: within(folders[0], full) ? path.relative(folders[0], full) : undefined, by, at, from: 'found' })
       news = true
     }
     return news
@@ -247,10 +251,32 @@ export class Results {
       if (!(await reals(folders)).some((f) => within(f, real))) return "Not shown. The file has to be inside this chat's folder or a work copy of this chat."
       const head = kind === 'page' ? await start(full) : ''
       if (kind === 'page' && needsBuilding(head)) return 'Not shown. This page needs its project built or running before it shows anything. Start the project and give the url, or give the built page.'
-      shown = this.store.put(chatId, { kind, title: a.title || titleOf(full, head), full, path: base === folders[0] ? path.relative(base, full) : undefined, note: a.note, by, from: 'shown' })
+      shown = this.store.put(chatId, { kind, title: a.title || titleOf(full, head), full, path: within(folders[0], full) ? path.relative(folders[0], full) : undefined, note: a.note, by, from: 'shown' })
     }
     this.tell(chatId)
     return `On show beside the chat: "${shown.title}", version ${shown.version}.${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
+  }
+
+  // ----- what the person pointed at -----
+
+  /** A message with marks, before it goes: they are cleaned, and the files are searched for what was pointed at. */
+  async marked(req: SendRequest): Promise<SendRequest> {
+    if (!req?.marks) return req
+    const chatId = String(req.chatId)
+    const folders = this.host.folders(chatId)
+    const marks = folders && !req.fromControl ? cleanMarks(req.marks, this.shotDir(chatId)) : null
+    if (!marks) return { ...req, marks: undefined }
+    const shown = this.store.list(chatId).find((s) => s.id === marks.shownId)
+    // A page is looked for in the copy it is in, a program in the project.
+    const base = shown?.full && holder(folders!, shown.full)
+    const places = await this.places([base || folders![0]], shown?.full, marks.marks.map(lookupOf)).catch(() => [])
+    this.notes.set(marks, marksNote(marks, shown, places))
+    return { ...req, marks, text: String(req.text || '').trim() || markWords(marks) }
+  }
+
+  /** What goes to the agent with a message's marks. Empty for marks that did not come through marked(). */
+  noteOf(marks: SendRequest['marks']): string {
+    return (marks && this.notes.get(marks)) || ''
   }
 
   // ----- open pages -----

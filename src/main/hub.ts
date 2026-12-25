@@ -164,6 +164,7 @@ import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { Results } from './preview/results'
+import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
@@ -707,7 +708,7 @@ export class Hub implements SessionHost {
       rows: (id) => { this.openChat(id); return this.sessionsOf(id).flatMap((s) => s.items) },
       folders: (id) => {
         const chat = this.chats.get(id)
-        return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path)] : null
+        return chat ? [chat.cwd, ...this.tasksOf(id).filter((t) => t.worktree?.state === 'active').map((t) => t.worktree!.path), ...(host.demo ? [demoSiteDir(chat.cwd)] : [])] : null
       },
     })
     this.away = new Away({
@@ -3621,9 +3622,10 @@ ${task.brief}`.slice(0, 3000)
       this.send(req)
       return 'sent'
     }
-    const files = attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : ''
-    const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
-    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
+    const spots = this.results.noteOf(req.marks)
+    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
+    const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? req.marks!.marks.flatMap((m) => m.shot || []) : [])]
+    const item: Item = { id: uid('u'), kind: 'user', ts: Date.now(), text, attachments: attachments.length ? attachments.map(plainFile) : undefined, ...(spots ? { marks: req.marks } : {}), steered: true, ...(req.moves?.length ? { movedIn: req.moves } : {}) }
     const extra = session.coding ? codingSupplement(this.briefingContext(chat, session.account, this.sessionTools.get(session.key) ?? false), text, !!attachments.length) : ''
     const recipient = session.mediaOff ? undefined : target ? account.id : account.provider === 'chatgpt' && videoModel(selectedModel(this.choices(account), account.model)) ? account.id : undefined
     const channel = !chat.watchId ? channelIntent(text) : undefined
@@ -4025,7 +4027,9 @@ ${task.brief}`.slice(0, 3000)
     // A goal that runs in Ultra or Go crazy keeps that way of working for what is said while it is open, unless another was chosen.
     const goalWay = !goalIn && !loopIn ? this.goalMode(chat) : null
     if (goalWay && (!mode || mode === 'ultra')) mode = goalWay
-    const files = attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : ''
+    // What the person pointed at in the page beside the chat goes with their words (src/main/preview/marks.ts).
+    const spots = control ? '' : this.results.noteOf(req.marks)
+    const files = (attachments.length ? `\n\nAttached files:\n${attachments.map((a) => `- ${a.path}`).join('\n')}` : '') + (spots && `\n\n${spots}`)
     if (loopIn) {
       const prompt = videoContext(attachments, text) + (loopIn.prompt?.trim() || text) + files
       this.auto.addLoop(chat, { ...loopIn, prompt, to: loopIn.to || account.id })
@@ -4051,7 +4055,7 @@ ${task.brief}`.slice(0, 3000)
         this.warmed = null
       }
     }
-    const eligible = soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
+    const eligible = !spots && soloText(req) && !channel && !studying && !goalIn && !loopIn && !chat.watchId && !chat.shared &&
       !chat.goal && !chat.recovery && !chat.imported && !this.guard.gateFor(chat.id, account.id) &&
       account.provider !== 'operator' && account.effort !== 'persistent' && !text.startsWith('/')
     const simple = eligible && conversational(text)
@@ -4074,6 +4078,7 @@ ${task.brief}`.slice(0, 3000)
       direct: mode === 'direct' || quick || answer || scope?.solo || undefined,
       ...(scope ? { scope } : {}),
       attachments: attachments.length ? attachments.map(plainFile) : undefined,
+      ...(spots ? { marks: req.marks } : {}),
       ...(req.moves?.length ? { movedIn: req.moves } : {}),
       queued: session.busy,
       control: control || undefined,
@@ -4085,7 +4090,7 @@ ${task.brief}`.slice(0, 3000)
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel, scopeFilm(scope))
     let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + this.timeFor(chat, account, control ? undefined : req.readyIn, item) + text + files
-    const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
+    const images = [...attachments.filter((a) => a.kind === 'image').map((a) => a.path), ...(spots ? req.marks!.marks.flatMap((m) => m.shot || []) : [])]
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
     // Signal the accepted explicit send before recovery or provider startup.
@@ -4233,7 +4238,7 @@ ${task.brief}`.slice(0, 3000)
       (!chat.sessions[account.id]?.providerSessionId || keepsCacheAcrossEffort(session.state.model || account.model))
       ? replyEffort(selectedModel(this.choices(account), account.model), undefined) : undefined
     const projectRoot = this.host.projectSignals && !control && !leadIn && !jsonOnly && !cut && !media.review &&
-      !attachments.length && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
+      !attachments.length && !spots && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
       account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
       path.resolve(chat.cwd) !== path.resolve(os.homedir()) && projectRequest(fit, text) ? chat.cwd : undefined
     session.enqueue({

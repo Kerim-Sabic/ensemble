@@ -754,7 +754,7 @@ function registerIpc(): void {
     evidence: (chatId: string, ref: Parameters<typeof hub.evidence>[1]) => hub.evidence(String(chatId), ref),
     unattendedToday: () => hub.guard.today(),
     tracePath: async (chatId: string) => hub.tracePath(String(chatId)),
-    steer: async (req: Parameters<typeof hub.steer>[0]) => hub.steer(req),
+    steer: async (req: Parameters<typeof hub.steer>[0]) => hub.steer(req?.marks ? await hub.results.marked(req) : req),
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
@@ -838,7 +838,7 @@ function registerIpc(): void {
       return r.filePath
     },
 
-    send: (req: Parameters<typeof hub.send>[0]) => hub.send(req),
+    send: async (req: Parameters<typeof hub.send>[0]) => hub.send(req?.marks ? await hub.results.marked(req) : req),
     // No chat yet: the program is started for the one Send will make (hub prepareNew).
     prepareChat: (chatId: string, to: string, draft: string, fresh?: { cwd?: string | null; folderId?: string | null }) =>
       chatId ? hub.prepare(String(chatId), String(to), String(draft || ''))

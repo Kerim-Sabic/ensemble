@@ -56,7 +56,7 @@ if(n)n.scrollBy({left:x,top:y,behavior:'instant'})}`
 /** Styles and words tried on the page only. Each call starts from how the element was; null leaves it that way. */
 export const TRY = String.raw`function(q,c){const K=Symbol.for('ensemble.tried');let m=window[K];if(!m){m=new Map();Object.defineProperty(window,K,{value:m,configurable:true})}
 let e;try{e=document.querySelector(q)}catch(x){return false}
-const back=k=>{const o=m.get(k);if(!o)return;if(o.style===null){k.getAttribute('style');k.removeAttribute('style')};else k.setAttribute('style',o.style);if(o.node&&o.node.data!==undefined)o.node.data=o.text;else if(o.text!==undefined&&o.attr)k.setAttribute(o.attr,o.text);m.delete(k)};
+const back=k=>{const o=m.get(k);if(!o)return;if(o.style===null){k.getAttribute('style');k.removeAttribute('style')}else k.setAttribute('style',o.style);if(o.node&&o.node.data!==undefined)o.node.data=o.text;else if(o.text!==undefined&&o.attr)k.setAttribute(o.attr,o.text);m.delete(k)};
 if(!e){for(const k of[...m.keys()])if(!k.isConnected)m.delete(k);return false}
 back(e);if(!c)return true;const o={style:e.getAttribute('style')};m.set(e,o);
 for(const[p,v]of Object.entries(c.styles||{}))e.style.setProperty(p,v,'important');

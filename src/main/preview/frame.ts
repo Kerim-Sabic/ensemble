@@ -87,7 +87,8 @@ export class PreviewFrames implements FrameSide {
     let t: NodeJS.Timeout | undefined
     try {
       return (await Promise.race([frame.executeJavaScript(code), new Promise((r) => { t = setTimeout(() => r(null), ms) })])) as T | null
-    } catch {
+    } catch (e) {
+      if (process.env.PREVIEW_ERRORS) console.log('page script', String(e).slice(0, 300))
       return null
     } finally {
       clearTimeout(t)
