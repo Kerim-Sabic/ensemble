@@ -17,7 +17,8 @@ import './live.css'
 
 type Tab = LiveTab | 'transcripts'
 
-export function LiveHub() {
+/** `beside`: the chat stands next to it. Told, not looked up: a draw too late there would be two message boxes, and the second takes the cursor with it. */
+export function LiveHub({ beside }: { beside: boolean }) {
   rendered('LiveHub')
   const chatId = useStore((s) => s.chatId)
   const view = useStore((s) => s.view)
@@ -29,7 +30,6 @@ export function LiveHub() {
   const active = useStore((s) => Object.values(s.screens).some((x) => x.chatId === s.chatId && x.active))
   const operator = !!useOperatorErrand(chatId)
   // With no chat beside it, the message box stands under Live: there is only ever one on screen.
-  const beside = useStage((s) => s.both)
   const screens = hands || operator || open > 0
   const tabs = useCallback(
     (now: Tab): ReactNode => (

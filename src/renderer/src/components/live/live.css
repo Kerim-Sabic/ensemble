@@ -368,6 +368,12 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .ld[data-needs] { box-shadow: 0 0 0 1px color-mix(in oklab, var(--warn) 45%, var(--line)); background: color-mix(in oklab, var(--warn-soft) 45%, var(--lv-card)); }
 .ld-head { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 8px 0 13px; font-size: 12.5px; color: var(--ink-3); }
 .ld-now { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 20px; flex: 1; min-width: 0; height: 18px; overflow: hidden; line-height: 18px; }
+/* The last line of a lone agent's reply under way. As tall as a row, so nothing shifts when it says more or less. */
+.ld-lone { display: flex; align-items: center; gap: 8px; height: 28px; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+.ld-lone > svg, .ld-lone-time { animation: fade-in 0.3s var(--ease-out) both; }
+.ld-lone-time { display: inline-flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.ld-lone .ld-clock { min-width: 0; margin-inline: -6px; color: var(--ink-3); text-align: left; }
+.ld-lone .ld-clock:hover, .ld-lone .ld-clock[data-state='open'] { color: var(--ink); }
 .ld-quiet { flex-shrink: 0; color: var(--ink-3); }
 .ld-progress { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--ink-3); }
 .ld-track { display: block; width: 58px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }

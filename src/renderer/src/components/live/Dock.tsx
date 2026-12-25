@@ -2,30 +2,30 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ChevronDown, Clock3, Hand, Hourglass } from 'lucide-react'
 import type { AgentState, Item, Task } from '@shared/types'
-import { activeRuns, runActivity } from '@shared/run-activity'
+import { activeRuns } from '@shared/run-activity'
 import { jobWords } from '@shared/own-work'
 import { agentKey, focusOf, isBusy, isWaiting, leadOf, useChatAgents, useStore } from '@/store'
 import { cn } from '@/lib/util'
 import { askWords } from '@/lib/stage'
 import { useLazyStore } from '@/lib/lazy'
-import { usePaceLeft } from '@/lib/pace'
 import { rendered } from '@/lib/perf'
 import { Orb, OrbStack } from '../Orb'
 import { IconButton, Tip } from '../ui'
 import { Since } from '../team/parts'
 import { activityFor, requestStart, taskLabel } from '../ultra/activity'
-import { RunDetails } from '../chat/RunStatus'
 import { revealItem } from '../chat/Transcript'
 import { Tile } from './AgentWindow'
 import { AnswerCard } from './Answer'
 import { askLine, goToAsk, useAsk, useAskPlace } from './asks'
 import { Alone, planLine, Together } from './Status'
-import { TimeLeft } from './TimeLeft'
+import { Clock, useQuiet } from './LoneLine'
+import { useAlone } from './lone'
 import { openWork } from './open'
 import './live.css'
 
-// The one status line of a chat while the stage beside it shows something else, or nothing: who is on what, how far it
-// is, and one time. While Live is on the stage its heading says all this, and nothing is left here but the card of an
+// The one status line of a chat while several are at work, or someone waits for the person, and the stage beside it shows
+// something else, or nothing: who is on what, how far it is, and one time. One agent alone says it in its own reply
+// (LoneLine.tsx). While Live is on the stage its heading says all this, and nothing is left here but the card of an
 // agent whose conversation is not the one on screen.
 
 const NO_TASKS: Task[] = []
@@ -55,45 +55,12 @@ function useHeld(on: boolean, ms: number): boolean {
   return on || (!!ms && held)
 }
 
-/** A run that has gone quiet, in a few words. Redraws only when the words change. */
-function useQuiet(run: AgentState | undefined): string {
-  const [text, setText] = useState('')
-  useEffect(() => {
-    if (!run) return setText('')
-    const look = (): void => {
-      const info = runActivity(run, Date.now())
-      setText(info.quiet && !info.toolAlive ? info.summary : '')
-    }
-    look()
-    const t = setInterval(look, 1000)
-    return () => clearInterval(t)
-  }, [run])
-  return text
-}
-
 function Progress({ done, total, of, what }: { done: number; total: number; of: 'tasks' | 'steps'; what: string }) {
   return (
     <span className="ld-progress" title={what}>
       <span className="ld-track" aria-hidden><i style={{ width: `${(100 * done) / Math.max(1, total)}%` }} /></span>
       <span className="tabular">{done} of {total} {of}</span>
     </span>
-  )
-}
-
-/** The one time, which opens how everyone is getting on. */
-function Clock({ chatId, runs, begin }: { chatId: string; runs: AgentState[]; begin: number }) {
-  const boxed = useStore((s) => {
-    const box = s.chats.find((c) => c.id === chatId)?.timeBox
-    return !!box && !box.ended
-  })
-  const left = usePaceLeft(chatId)
-  if (boxed) return <TimeLeft chatId={chatId} />
-  return (
-    <RunDetails runs={runs}>
-      <button type="button" className="ld-clock" aria-label="Run details" title={left ? left.tip : 'How each of them is getting on'}>
-        {left ? left.text : <Since at={begin} />}
-      </button>
-    </RunDetails>
   )
 }
 
@@ -253,7 +220,8 @@ export const LiveDock = memo(function LiveDock({ chatId, slim, seen }: { chatId:
   if (now.length) last.current = now
   const ask = useAsk(chatId)
   const place = useAskPlace(ask?.accountId)
-  const on = seen ? !!ask && place === 'chat' : now.length > 0 || rests.length > 0 || out
+  const { who: alone } = useAlone(chatId)
+  const on = seen ? !!ask && place === 'chat' : !alone && (now.length > 0 || rests.length > 0 || out)
   // The line stays a moment between one agent and the next; beside Live it goes the moment Live opens.
   const held = useHeld(on, seen ? 0 : 700)
   return (

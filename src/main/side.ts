@@ -119,7 +119,8 @@ export class Side {
 
   private keyOf(chat: Chat, lead: Account): { key: string; copy: boolean } {
     const from = this.host.copyOf(chat, lead)
-    return { key: `${lead.id}|${from || ''}`, copy: !!from }
+    // One made before the person chose another model, effort or pace is not the one that answers.
+    return { key: [lead.id, from || '', lead.model || '', lead.effort || '', chat.pace || ''].join('|'), copy: !!from }
   }
 
   private start(chat: Chat, lead: Account, copy: boolean, key: string): Program {

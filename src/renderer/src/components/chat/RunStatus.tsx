@@ -169,7 +169,7 @@ function Details({ selected, all, now, choose, show }: {
 }
 
 /** How everyone at work is getting on: who, what, since when, and a check of this computer. Opens from `children`. */
-export function RunDetails({ runs, children }: { runs: AgentState[]; children: ReactNode }) {
+export function RunDetails({ runs, children, align = 'end' }: { runs: AgentState[]; children: ReactNode; align?: 'start' | 'end' }) {
   const [now, setNow] = useState(Date.now)
   const [open, setOpen] = useState(false)
   const [choice, setChoice] = useState<string>()
@@ -193,7 +193,7 @@ export function RunDetails({ runs, children }: { runs: AgentState[]; children: R
     <Popover.Root open={open} onOpenChange={value => { setOpen(value); setChoice(undefined) }}>
       <Popover.Trigger asChild>{children}</Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content aria-label="Run details" side="top" align="end" sideOffset={10} collisionPadding={14}
+        <Popover.Content aria-label="Run details" side="top" align={align} sideOffset={10} collisionPadding={14}
           className="run-details no-drag z-[70] w-[386px] max-w-[92vw] overflow-y-auto rounded-[16px] bg-raised p-4 text-[13px] text-ink shadow-pop outline-none">
           <Details selected={selected} all={runs} now={now} choose={setChoice} show={show} />
         </Popover.Content>

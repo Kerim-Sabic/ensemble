@@ -1,6 +1,7 @@
 // What Claude Code and the ChatGPT program take from a folder as they start. Project settings (hooks) and MCP
 // servers there run commands before any message, so a program is started ahead of Send only where there are none,
-// or where the person has already sent a message with this account and they have not changed since.
+// or where the person has already sent a message with this account and they have not changed since. The same goes for
+// the folder's git settings: a program looks at git as it starts, and git runs what they name.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -45,10 +46,13 @@ function folders(cwd: string, stops: string[] = []): string[] {
     let link = ''
     try { link = fs.readFileSync(path.join(dir, '.git'), 'utf8') } catch { continue } // a folder, or none
     const main = /^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]/m.exec(link)?.[1]
-    if (main) add(path.resolve(dir, main))
+    if (main && !elsewhere(path.resolve(dir, main), dir)) add(path.resolve(dir, main))
   }
   return out
 }
+
+/** On another computer than this folder: looking there already says who asks. */
+const elsewhere = (at: string, dir: string): boolean => /^[\\/]{2}/.test(at) && !same(path.parse(at).root, path.parse(path.resolve(dir)).root)
 
 const absent = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')
 
@@ -89,6 +93,63 @@ function plugins(dir: string): (string | null)[] {
   })
 }
 
+/** What a project's own git settings may say without naming a program or another place: a plain clone says nothing else. */
+const GIT_PLAIN = new RegExp('^(?:' + [
+  'core\\.(?:repositoryformatversion|filemode|bare|logallrefupdates|symlinks|ignorecase|precomposeunicode|autocrlf|eol|safecrlf|longpaths|quotepath|compression|abbrev|sparsecheckout|sparsecheckoutcone)',
+  'extensions\\.(?:worktreeconfig|objectformat|partialclone|refstorage)', 'user\\.(?:name|email)', 'init\\.defaultbranch', 'index\\.\\w+', 'gui\\..*',
+  'remote\\.(?:url|pushurl|fetch|push|tagopt|prune|promisor|partialclonefilter|gh-resolved|pushdefault)', 'branch\\.[\\w-]+', 'submodule\\.(?:active|url|branch|recurse|ignore)',
+  'pull\\.(?:rebase|ff)', 'push\\.(?:default|autosetupremote|followtags)', 'fetch\\.(?:prune|prunetags)', 'rebase\\.(?:autostash|autosquash)', 'merge\\.(?:ff|conflictstyle)',
+  'gc\\.\\w+', 'maintenance\\.(?:auto|strategy)', 'color\\.\\w+', 'status\\.\\w+', 'commit\\.gpgsign', 'lfs\\.(?:repositoryformatversion|access|locksverify)',
+].join('|') + ')$')
+
+/** The lines of a git settings file that a plain clone does not have; null when they bring in another file, or cannot be read for sure. */
+export function gitBeyond(text: string): string[] | null {
+  const out: string[] = []
+  let section = ''
+  for (const raw of text.replace(/^\uFEFF/, '').split('\n')) {
+    let line = raw.trim()
+    const head = /^\[([\w.-]+)(?:\s+"(?:[^"\\]|\\.)*")?\]\s*(.*)$/.exec(line)
+    if (head) { section = head[1].toLowerCase(); line = head[2] }
+    if (!line || line[0] === '#' || line[0] === ';') continue
+    const key = /^([a-z][\w-]*)\s*(?:=.*)?$/i.exec(line)?.[1].toLowerCase()
+    // A value may go on in the next line: what is on it is then not what it looks like.
+    if (!key || !section || line.endsWith('\\') || section.startsWith('include')) return null
+    if (!GIT_PLAIN.test(`${section}.${key}`)) out.push(`${section}.${line}`)
+  }
+  return out
+}
+
+/** The git settings of the project a folder is in, where they go beyond a plain clone's. Nothing is asked of git, and no link is followed. */
+function gitSettings(dir: string): (string | null)[] {
+  const dot = path.join(dir, '.git')
+  const settings = (file: string): string | null => {
+    try {
+      const beyond = gitBeyond(fs.readFileSync(file, 'utf8'))
+      if (!beyond) return `${file}\n${UNREADABLE}`
+      return beyond.length ? `${file}\n${beyond.length}\n${createHash('sha1').update(beyond.join('\n')).digest('hex')}` : null
+    } catch (error) {
+      return absent(error) ? null : `${file}\n${UNREADABLE}`
+    }
+  }
+  const all = (at: string): (string | null)[] => [settings(path.join(at, 'config')), settings(path.join(at, 'config.worktree')), entry(path.join(at, 'objects', 'info', 'alternates'))]
+  try {
+    const st = fs.lstatSync(dot)
+    if (st.isDirectory()) return all(dot)
+    // A worktree or a submodule: the file says where its settings are.
+    const to = st.isFile() ? /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dot, 'utf8'))?.[1] : ''
+    const at = to ? path.resolve(dir, to) : ''
+    if (!at || elsewhere(at, dir)) return [`${dot}\n${UNREADABLE}`]
+    let common = ''
+    try { common = fs.readFileSync(path.join(at, 'commondir'), 'utf8').trim() } catch { /* its own project */ }
+    const main = common && path.resolve(at, common)
+    return main && elsewhere(main, dir) ? [`${dot}\n${UNREADABLE}`] : [...all(at), ...(main ? all(main) : [])]
+  } catch (error) {
+    if (!absent(error)) return [`${dot}\n${UNREADABLE}`]
+    // Git also takes a folder for a project of its own when it only looks like the inside of one.
+    return fs.existsSync(path.join(dir, 'HEAD')) && fs.existsSync(path.join(dir, 'objects')) ? all(dir) : []
+  }
+}
+
 const mark = (entries: (string | null)[]): string => {
   const found = entries.filter((x): x is string => !!x)
   if (!found.length) return ''
@@ -100,13 +161,14 @@ const mark = (entries: (string | null)[]): string => {
 export function startupMark(cwd: string, home = os.homedir(), provider: Provider = 'claude'): string {
   // The home folder by both its names, or a home reached through a link would count the person's own settings.
   const homes = [path.resolve(home), real(home)]
-  return mark(folders(cwd, homes).flatMap((dir) => {
+  const around = folders(cwd, homes)
+  return mark([...around.flatMap(gitSettings), ...around.flatMap((dir) => {
     // The .codex folder at home is the person's own too: every program they start reads it.
     if (provider === 'chatgpt') return homes.some((h) => same(dir, h)) ? [] : CODEX_RUNS.map((name) => entry(path.join(dir, name)))
     // In the home folder itself, .claude/ is the person's own, not a folder's.
     if (homes.some((h) => same(dir, h))) return [entry(path.join(dir, '.mcp.json'))]
     return [...RUNS.map((name) => entry(path.join(dir, name), name !== '.mcp.json')), ...plugins(dir)]
-  }))
+  })])
 }
 
 /** The instruction files in a rules folder and the folders in it. */

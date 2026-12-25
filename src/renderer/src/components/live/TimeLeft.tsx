@@ -7,12 +7,12 @@ import { Menu, MenuItem, MenuLabel } from '../ui'
 import { useEachSecond } from '../team/parts'
 
 /** How much of the time the person gave is left, and a way to change it while the work runs. */
-export function TimeLeft({ chatId }: { chatId: string }) {
+export function TimeLeft({ chatId, align = 'end' }: { chatId: string; align?: 'start' | 'end' }) {
   const box = useStore((s) => s.chats.find((c) => c.id === chatId)?.timeBox)
-  return box && !box.ended ? <Chip chatId={chatId} box={box} /> : null
+  return box && !box.ended ? <Chip chatId={chatId} box={box} align={align} /> : null
 }
 
-function Chip({ chatId, box }: { chatId: string; box: TimeBox }) {
+function Chip({ chatId, box, align }: { chatId: string; box: TimeBox; align: 'start' | 'end' }) {
   const run = useStore((s) => s.run)
   const [tone, text] = useEachSecond(() => {
     const l = leftOf(box, Date.now())
@@ -22,7 +22,7 @@ function Chip({ chatId, box }: { chatId: string; box: TimeBox }) {
   return (
     <Menu
       side="top"
-      align="end"
+      align={align}
       width={220}
       trigger={
         <button type="button" className="ld-left" data-tone={tone} title="The time you gave for this. Nothing is cut off when it is over.">

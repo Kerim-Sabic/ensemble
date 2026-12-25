@@ -6,7 +6,7 @@ import { agentKey, useStore } from '@/store'
 import { accentVars, api, cn, duration } from '@/lib/util'
 import { outcomeOf } from '@/lib/outcome'
 import { within } from '@/lib/scene'
-import { ENDINGS, plainPaths, replyOf } from '@/lib/stage'
+import { ENDINGS, plainPaths, replyOf, replyRows } from '@/lib/stage'
 import { saidFor } from '@/lib/pace'
 import { estimateLine } from '@shared/pace'
 import { Orb, OrbStack } from '../Orb'
@@ -79,7 +79,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onA
   // Beside the chat the answer is already on screen, a hand's width away.
   const beside = useStage((s) => s.both)
   // The same word and the same time as the card under the answer.
-  const reply = useMemo(() => replyOf((leadId && rows[leadId]) || [], work.tasks, from, to), [rows, leadId, work.tasks, from, to])
+  const reply = useMemo(() => replyOf(replyRows(rows, leadId, from, to), work.tasks, from, to), [rows, leadId, work.tasks, from, to])
   if (!run) return null
   const estimated = run.live ? undefined : saidFor(chatId, run.from, run.to)
   // Waiting for the person is no work, and was no part of what was estimated.

@@ -6,7 +6,7 @@ import { agentKey, focusOf, isBusy, useStore } from '@/store'
 import { cn, duration } from '@/lib/util'
 import { columnsFor, interestOf, pickStage, sceneOf } from '@/lib/scene'
 import { teamBeats } from '@/lib/teamflow'
-import { askWords, ENDINGS, offersResult, readyWords, replyOf, worthShowing } from '@/lib/stage'
+import { replyRows, askWords, ENDINGS, offersResult, readyWords, replyOf, worthShowing } from '@/lib/stage'
 import { useLazyStore } from '@/lib/lazy'
 import { clockOf } from '@/lib/timescale'
 import { Button, IconButton } from '../ui'
@@ -116,7 +116,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   }, [ui.run, ui.tab, runId, live, set])
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
-  const reply = useMemo(() => (run && !run.live ? replyOf((leadId && rows[leadId]) || [], work.tasks, run.from, run.to) : null), [run, rows, leadId, work.tasks])
+  const reply = useMemo(() => (run && !run.live ? replyOf(replyRows(rows, leadId, run.from, run.to), work.tasks, run.from, run.to) : null), [run, rows, leadId, work.tasks])
   const leadKey = leadId ? agentKey(chatId, leadId) : ''
   const plan = useLazyStore((s) => planLine(s.items[leadKey] ?? []), leadKey)
   const result = useStore((s) => worthShowing(s.results[chatId], run ? run.from - 2000 : 0))

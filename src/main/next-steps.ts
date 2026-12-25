@@ -13,7 +13,8 @@
 //
 // Nothing asks a model and nothing is sent anywhere. Files and git are read without holding the app: every read is
 // asynchronous and bounded (a few chats, the end of each record, small transcripts only, a time limit on git), and
-// what is worked out on the app's own thread is measured in `cost.thread`. Git is given its arguments as a list, never
+// what is worked out on the app's own thread is measured in `cost.thread`. Git is asked only about projects the person
+// has a chat in: a folder that was only picked runs and opens nothing. It is given its arguments as a list, never
 // through a shell, and a branch is only ever named to it as refs/heads/<name>: a name cannot become a command or
 // an option.
 
@@ -71,21 +72,35 @@ const norm = (p: string): string => {
 export const runGit = (cwd: string, args: string[]): Promise<string | null> => quietGit(cwd, args, GIT_MS, 2 * 1024 * 1024)
 
 /**
- * A filter in the folder's own settings is a program git starts to compare a file with what was committed. The page is
- * drawn for folders the person has only just picked, so there nothing is compared. Filters in the person's own
- * settings are theirs.
+ * A filter in the folder's own settings is a program git starts to compare a file with what was committed, and so is an
+ * extension of git-lfs: the page is drawn without anyone asking for it, so there nothing is compared. Filters in the
+ * person's own settings are theirs.
  */
-const OWN_FILTER = /^(?!system\t|global\t)\w+\tfilter\./im
+const OWN_FILTER = /^(?!system\t|global\t)\w+\t(?:filter|lfs\.(?:extension|customtransfer))\./im
 
-/** The folder is inside a git project: a .git in it or above it. Nothing is started to find out. */
-async function inGit(cwd: string): Promise<boolean> {
+/** The git project a folder is in: the nearest .git in it or above it. Nothing is started to find out. */
+async function projectOf(cwd: string): Promise<string | null> {
   let dir = path.resolve(cwd)
   for (let i = 0; i < 16; i++) {
-    if (await fs.promises.stat(path.join(dir, '.git')).then(() => true, () => false)) return true
+    if (await fs.promises.lstat(path.join(dir, '.git')).then(() => true, () => false)) return norm(dir)
     const up = path.dirname(dir)
-    if (up === dir) return false
+    if (up === dir) return null
     dir = up
   }
+  return null
+}
+
+/**
+ * Has the person worked here: a chat in this folder, or in the same git project? Merely reading a project's git settings
+ * opens whatever they name, on other computers too, so for a folder that was only picked git is not asked at all.
+ */
+async function known(cwd: string, chats: Chat[]): Promise<boolean> {
+  const here = norm(cwd)
+  const used = new Set(chats.filter((c) => c.updatedAt > c.createdAt || c.snippet || Object.keys(c.sessions || {}).length).map((c) => norm(c.cwd)))
+  if (used.has(here)) return true
+  const project = await projectOf(cwd)
+  if (!project) return false
+  for (const at of used) if ((at === project || at.startsWith(project + path.sep)) && (await projectOf(at)) === project) return true
   return false
 }
 
@@ -158,7 +173,7 @@ export class NextSteps {
     const wanted = recent.filter((id) => typeof id === 'string').slice(0, DONE_MAX)
     const others = wanted.filter((id) => !ids.has(id)).map((id) => all.find((c) => c.id === id)).filter((c): c is Chat => !!c)
 
-    const git = here ? this.git(cwd, cost) : Promise.resolve(null)
+    const git = here ? known(cwd, all).then((yes) => (yes ? this.git(cwd, cost) : null)) : Promise.resolve(null)
     const t = performance.now()
     const read = await Promise.all([...mine, ...others].map((c) => this.chat(c, now, cost).catch(() => null)))
     cost.chats = performance.now() - t
@@ -276,7 +291,7 @@ export class NextSteps {
   /** What git says about the folder; null when it is no git project, undefined when git did not answer. */
   private async readGit(cwd: string, cost: Record<string, number>): Promise<GitFacts | null | undefined> {
     const t0 = performance.now()
-    if (!(await inGit(cwd))) return null
+    if (!(await projectOf(cwd))) return null
     const git = this.host.git || runGit
     const timed = async (name: string, args: string[]): Promise<string | null> => {
       const t = performance.now()

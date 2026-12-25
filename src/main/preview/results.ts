@@ -7,12 +7,14 @@ import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { lookAnswer } from '@shared/look'
+import { untagged } from '@shared/tags'
 import { pointedWords, type BackResult, type OpenPreview, type ResultState, type Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
 import { SITE_SCHEME, siteFolder, siteUrl, type Site } from './site'
 import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore, shownKind, titleOf, worthShowing } from './shown'
 import { DevRuns } from './dev'
+import { listening } from './who'
 import { cleanMarks, lookupOf, marksNote, plainName, searchPlaces, type Places } from './marks'
 import { Kept, placeOf, planBack, putBack, within } from './keep'
 import { watchSite } from './watch'
@@ -82,6 +84,8 @@ export class Results {
   private first = new Map<string, Promise<void>>()
   /** Chats in which a command ran in the turn under way, since when: commands make files without saying which. */
   private ran = new Map<string, number>()
+  /** Who waited at which port when the first command of a chat began: those programs are none of its work. */
+  private before = new Map<string, ReturnType<typeof listening>>()
   private over = false
   /** Opens a page, a program or a picture file out of sight: its small picture, and what is wrong with it (look.ts). Null in checks. */
   draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string) => Promise<Look | null>) | null = null
@@ -101,7 +105,10 @@ export class Results {
         this.tell(chatId)
       },
       answers: (chatId, url, script) => void this.found(chatId, url, '', script),
+      file: path.join(host.dataDir, 'dev-runs.json'),
     })
+    // What a crash left running is found again, once the window can hear of it.
+    setTimeout(() => { if (!this.over) void this.dev.recall((id) => !!this.host.folders(id)).catch(() => undefined) }, 1_500).unref?.()
   }
 
   // ----- what there is to show -----
@@ -334,7 +341,7 @@ export class Results {
       const last = s.versions?.findLast((x) => x.back && x.at > since)
       if (last) said.push(`${plainName(s.full || '') || 'The page on show'}: the files are as they were in version ${last.back} again: ${(last.files || []).map((f) => plainName(f.p)).filter(Boolean).slice(0, 12).join(', ') || 'all it was made of'}.`)
     }
-    return said.length ? `<brought-back>\nThe person put an older version of what is on show back. Go on from there, and read these files again before you change them.\n${said.join('\n')}\n</brought-back>` : ''
+    return said.length ? `<brought-back>\nThe person put an older version of what is on show back. Go on from there, and read these files again before you change them.\n${untagged(said.join('\n'))}\n</brought-back>` : ''
   }
 
   /** A picture of the newest page the chat made since a moment, for the places that list chats. */
@@ -359,6 +366,7 @@ export class Results {
       if (it.kind === 'turn') return void this.madeByCommands(ev.chatId, ev.accountId).then(() => this.ended(ev.chatId, ev.accountId))
       if (it.kind !== 'tool') return
       if (COMMAND.test(it.name) && !this.ran.has(ev.chatId)) this.ran.set(ev.chatId, it.ts)
+      if (COMMAND.test(it.name) && !this.before.has(ev.chatId)) this.before.set(ev.chatId, listening())
       if (it.status !== 'done') return
       const files = filesWritten(it.name, it.input)
       if (files.length) {
@@ -423,7 +431,13 @@ export class Results {
 
   private heard(chatId: string, text: string, accountId: string): void {
     const url = localAddress(text)
-    if (url) void this.found(chatId, url, this.host.name(accountId))
+    if (!url) return
+    // A command may print any address: a manual's, or another program's of the person. Only one that came up since
+    // the chat began to run commands is its work, and what follows "?" is never asked for.
+    void Promise.resolve(this.before.get(chatId)).then((before) => {
+      const u = new URL(url)
+      if (!before?.has(Number(u.port) || 80)) return this.found(chatId, u.origin + u.pathname, this.host.name(accountId))
+    })
   }
 
   private opened(chatId: string, url: string, accountId: string): void {
@@ -451,9 +465,11 @@ export class Results {
     for (const wait of [0, 700, 2_000, 5_000]) {
       if (wait) await new Promise((r) => setTimeout(r, wait).unref?.())
       if (this.over || !this.host.folders(chatId)) return
-      const page = await answers(url)
+      // Its front first, which asks nothing of it. The page it named only when that says nothing.
+      let page = await answers(script ? url : new URL(url).origin + '/')
       if (!page) continue
-      if (!page.html) return
+      if (!page.html && !script && new URL(url).pathname !== '/') page = await answers(url)
+      if (!page?.html) return
       await this.fill(chatId)
       this.store.put(chatId, { kind: 'app', url: old?.url || url, title: titleOf(script || 'Running program', page.html), by, from: 'found' })
       this.up.add(key)
@@ -718,6 +734,7 @@ export class Results {
     }
     this.queued.delete(chatId)
     this.ran.delete(chatId)
+    this.before.delete(chatId)
     for (const k of this.up) if (k.startsWith(`${chatId}|`)) this.up.delete(k)
     for (const o of [...this.open.values()]) if (o.chatId === chatId) this.end(o.id)
     this.store.forget(chatId)
