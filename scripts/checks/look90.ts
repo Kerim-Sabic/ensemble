@@ -174,6 +174,14 @@ const look90: Checks = async (c) => {
     put('a.html', '<p>changed by hand</p>')
     for (let i = 0; i < 80 && !(await of('a.html'))?.found?.length; i++) await c.pause(50)
     same('look90: a page changed by hand while it is open is opened again, and is still that version', [(await of('a.html'))?.found, (await of('a.html'))?.v, opened.length], [[missing], 4, before + 1])
+    // An agent's change is a new version, and the one before keeps what was found.
+    put('a.html', '<p>changed by an agent</p>')
+    r.observe({ type: 'item', chatId: 'c1', accountId: 'a', item: { id: 's3', kind: 'tool', name: 'Edit', status: 'done', ts: Date.now(), input: { file_path: path.join(work, 'a.html') } } } as unknown as HubEvent)
+    seen['a.html'] = []
+    for (let i = 0; i < 80 && (await of('a.html'))?.v !== 5; i++) await c.pause(50)
+    for (let i = 0; i < 80 && !(await of('a.html'))?.found; i++) await c.pause(50)
+    await c.pause(1_100)
+    same('look90: changed by an agent it is the next version, and the one before keeps what was found', (await r.state('c1')).shown.find((x) => x.path === 'a.html')!.versions!.slice(-2).map((v) => [v.v, v.found]), [[4, [missing]], [5, []]])
     if ('id' in open) r.closePreview(open.id)
     server.close()
     await r.dispose()

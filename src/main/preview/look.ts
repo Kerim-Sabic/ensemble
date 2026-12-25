@@ -135,6 +135,8 @@ async function hidden(kind: Kind): Promise<BrowserWindow> {
   } catch {
     /* then there is a picture, and nothing is said about errors */
   }
+  // The last real window closing ends the app: this one must not hold it back.
+  for (const o of BrowserWindow.getAllWindows()) if (o !== w) o.once('closed', () => { if (win === w && BrowserWindow.getAllWindows().every((x) => x === w)) drop() })
   kindOf = kind
   return (win = w)
 }

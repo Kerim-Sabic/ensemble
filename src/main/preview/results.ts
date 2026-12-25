@@ -72,6 +72,7 @@ export class Results {
   private asking = new Map<string, number>()
   /** Chats whose agents changed files since their running programs were last looked at. */
   private touched = new Set<string>()
+  private changing = new Map<string, NodeJS.Timeout>()
   /** Programs on the list that are known to be up, by chat and address: hearing of one again is not news. */
   private up = new Set<string>()
   private first = new Map<string, Promise<void>>()
@@ -309,6 +310,26 @@ export class Results {
     if (!this.over) this.queue(chatId, files.slice(0, 60), accountId, Date.now())
   }
 
+  /**
+   * The files of a page that is open changed. An agent's change is a version of its own a moment later. When none comes,
+   * somebody else changed them, and what is said about the page has to be about what stands there now.
+   */
+  private byHand(chatId: string, id: string): void {
+    const now = (): Shown | undefined => this.store.list(chatId).find((s) => s.id === id)
+    const was = now()
+    clearTimeout(this.changing.get(id))
+    if (!was || !this.draw) return
+    const t = setTimeout(() => {
+      this.changing.delete(id)
+      const s = now()
+      if (this.over || s?.version !== was.version || s.at !== was.at) return
+      if (this.store.stale(chatId, id, true)) this.tell(chatId)
+      else this.picture(chatId)
+    }, 1_000)
+    t.unref?.()
+    this.changing.set(id, t)
+  }
+
   /** An agent changed files: a running program is not what it was. It is opened again once the agent is done, not at every step. */
   private touch(chatId: string): void {
     if (!this.draw || this.touched.has(chatId)) return
@@ -442,7 +463,7 @@ export class Results {
     return {
       name: 'show_result',
       description:
-        "Put what you made on the person's screen, right beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better: the same place then shows the newer version. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. A page that needs a build or a server is shown by the address where it runs.",
+        "Put what you made on the person's screen, right beside the chat: a page, a program running on this computer, a picture, a video, sound, a document or a table. Call it as soon as a first version can be looked at, and again with the same path or url each time it is clearly better: the same place then shows the newer version. The person can point at anything in it and say what should change, and that reaches you as a message with the exact element. A page opens with its own css, scripts and pictures, and reloads by itself when you change its files, so small edits need no new call. The answer names what is broken at desktop or phone size, if anything is: fix that first. A page that needs a build or a server is shown by the address where it runs.",
       schema: {
         title: z.string().describe('What it is, in a few plain words: "Pricing page"'),
         path: z.string().optional().describe("The file, inside this chat's folder or your work copy. One of path or url"),
@@ -536,9 +557,7 @@ export class Results {
     const o: Open = { id, chatId, shownId, src: siteUrl(site), kind: 'page', asked: [], online: false, site }
     o.stop = watchSite(site.root, (files) => {
       this.frames?.changed(id, files)
-      // Whoever changed them: what is said about the page has to be about what stands there now.
-      if (this.store.stale(chatId, shownId, true)) this.tell(chatId)
-      else this.picture(chatId)
+      this.byHand(chatId, shownId)
     })
     this.open.get(id)?.stop?.()
     this.open.set(id, o)
