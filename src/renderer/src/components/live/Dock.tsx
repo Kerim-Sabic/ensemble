@@ -19,6 +19,7 @@ import { revealItem } from '../chat/Transcript'
 import { Counts, Tile, useScene } from './AgentWindow'
 import { SceneView } from './SceneView'
 import { TimeLeft } from './TimeLeft'
+import { PaceLeft } from '../pace/PaceLeft'
 import { openWork } from './open'
 import './live.css'
 
@@ -239,6 +240,7 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
         {/* While someone waits for an answer, how far and how long can wait too. */}
         {asks ? null : work.count > 1 ? <Progress of="tasks" done={work.done} total={work.count} what={`${work.summary} · tasks handed out`} /> : steps > 1 ? <Progress of="steps" done={Number(done) || 0} total={steps} what="Steps of the plan" /> : null}
         {!asks && <TimeLeft chatId={chatId} />}
+        {!asks && <PaceLeft chatId={chatId} />}
         {asks ? null : first && begin ? (
           <RunDetails runs={runs}>
             <button type="button" className="ld-clock" aria-label="Run details" title="How each of them is getting on">

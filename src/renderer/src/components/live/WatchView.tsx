@@ -11,6 +11,7 @@ import { Button, IconButton } from '../ui'
 import { useMeasured } from '../ultra/fit'
 import { useFacts } from '../team/facts'
 import { Since } from '../team/parts'
+import { PaceLeft } from '../pace/PaceLeft'
 import { revealItem } from '../chat/Transcript'
 import { wroteOf } from '@/lib/streams'
 import { hiddenOf, liveOf } from './feed'
@@ -152,6 +153,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
             <span className="truncate">
               {n > 1 ? `${n} at work` : n === 1 ? `${working[0].name} is at work` : rests ? `${rests.name} is waiting for ${jobWords(states[rests.id]?.waitsFor || [])}` : 'Getting started'}
               <span className="text-ink-3"> · <Since at={begin} /></span>
+              <PaceLeft chatId={chatId} dot />
             </span>
           </>
         ) : (

@@ -412,6 +412,8 @@ export interface Chat {
   pace?: Pace
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
+  /** The request under way: since when, and how long ones like it usually take when enough is known (src/shared/pace.ts). Set by the app; gone when it ends. */
+  expect?: import('./pace').Expect
   /** Finished work that waits for the person's review in copies of its own: how many, and when the last of it finished. Set by the app. */
   toReview?: { n: number; at: number }
   /**
@@ -1547,6 +1549,10 @@ export interface EnsembleApi extends OperatorBridge {
   /** What the team has learned about its models, and forgetting it. */
   learning(): Promise<ModelRecord[]>
   resetLearning(): Promise<void>
+  /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
+  paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
+  /** How many finished jobs the time estimates rest on. */
+  paceKnown(): Promise<number>
 
   /** Sends home an agent that was started inside a chat. What it did stays readable. */
   removeAgent(chatId: string, agentId: string): Promise<void>

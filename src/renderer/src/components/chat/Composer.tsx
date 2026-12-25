@@ -18,6 +18,7 @@ import { IconButton, Kbd, Menu, MenuItem, MenuLabel, Spinner, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { ModelPill } from './composer/ModelPill'
 import { AddMenu, HowPill, ReadyChip, useSpeeds } from './composer/How'
+import { TightLine, UsualTime, useUsual } from './composer/Usual'
 import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, popupFor } from './composer/Popup'
@@ -936,6 +937,7 @@ export function Composer() {
   }, [fit, text, tall, placeholder, extras.kind])
 
   // One quiet thing at a time beside the buttons: what is happening, or what could.
+  const usual = useUsual({ text, files: attachments, way: ultra && extras.mode === 'chat' ? 'ultra' : extras.mode, readyIn: extras.readyIn, chatId, to: focusId ?? undefined, cwd: chatId ? null : draftCwd, off: working > 0 || !!extras.kind || hasGoal || enhancing })
   const status = recalled && text ? (
     <Tip label="Taken back before it started. Change it and send it again" side="top">
       <span className="flex h-6 min-w-0 animate-fade-in items-center gap-1.5 rounded-full bg-hover px-2 text-[11.5px] font-medium whitespace-nowrap text-ink-2">
@@ -1362,7 +1364,8 @@ export function Composer() {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
+        <TightLine guess={usual} readyIn={extras.readyIn} />
+        <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
           <AddMenu
             onFiles={() => void api.pickFiles().then(attach)}
             onImprove={() => void enhance()}
@@ -1420,6 +1423,7 @@ export function Composer() {
             onReadyIn={(readyIn) => patch({ readyIn })}
           />
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
+          <UsualTime guess={usual} readyIn={extras.readyIn} />
 
           {/* The model pill gives way first (down to its icon and a few letters), then this. */}
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>

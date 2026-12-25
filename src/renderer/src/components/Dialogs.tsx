@@ -82,8 +82,10 @@ function LearnedRow() {
   const open = useStore((s) => s.modal?.kind === 'settings')
   const run = useStore((s) => s.run)
   const [list, setList] = useState<ModelRecord[]>([])
+  const [timed, setTimed] = useState(0)
   useEffect(() => {
     if (open) void api.learning().then(setList, () => undefined)
+    if (open) void api.paceKnown().then(setTimed, () => undefined)
   }, [open])
   const rows = list.filter((r) => r.done + r.failed + r.enough + r.weak + r.more > 0)
   return (
@@ -91,13 +93,13 @@ function LearnedRow() {
       <div className="flex items-baseline gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium">What it has learned</div>
-          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one.</div>
+          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one. How long work takes is kept too, as numbers and never its words, so a new request can say how long it will take{timed ? ` (${timed} ${timed === 1 ? 'job' : 'jobs'} so far)` : ''}.</div>
         </div>
-        {rows.length > 0 && (
+        {(rows.length > 0 || timed > 0) && (
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void run(api.resetLearning()).then(() => setList([]))}
+            onClick={() => void run(api.resetLearning()).then(() => { setList([]); setTimed(0) })}
           >
             Start over
           </Button>
