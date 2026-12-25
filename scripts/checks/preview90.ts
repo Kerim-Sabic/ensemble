@@ -15,6 +15,8 @@ import { cleanMarks, lookupOf, marksNote, searchPlaces } from '../../src/main/pr
 import { Results } from '../../src/main/preview/results'
 import { demoSiteDir, planMarks, writeDemoSite } from '../../src/main/providers/demo-site'
 import { cleanPoint, type PageMark, type PageMarks, type ResultState } from '../../src/shared/preview'
+import type { AgentRuntime, TurnInput } from '../../src/main/providers/types'
+import type { AgentSession } from '../../src/main/session'
 import type { HubEvent, Item } from '../../src/shared/types'
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
@@ -319,6 +321,27 @@ export default async (c: Ctx): Promise<void> => {
     const row = hub.openChat(chat.id).items[lead.id].find((i) => i.kind === 'user')
     check('preview90: the message keeps its marks, and has words when none were typed', row?.kind === 'user' && row.marks?.marks.length === 1 && row.text === 'Change this in "Front page".')
     check('preview90: and the agent is told the likely line', /Likely in: index\.html:2/.test(hub.results.noteOf(row?.kind === 'user' ? row.marks : undefined)))
+    // While the lead is at work, the same message joins the reply under way.
+    const busy = hub.createChat({ cwd: home, title: 'At work' })
+    const at2 = hub['session'](busy, lead) as AgentSession
+    const heard: { text: string; images?: string[] }[] = []
+    const build = hub.buildRuntime
+    hub.buildRuntime = (s: AgentSession) => ({ send() { /* works until it is stopped */ }, steer: (i: TurnInput) => !!heard.push(i), async interrupt() { s.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 1 }) }, async setPermission() { /* nothing to set */ }, dispose() { /* nothing runs */ } }) as AgentRuntime
+    try {
+      hub.send({ chatId: busy.id, to: lead.id, text: 'Build the page' })
+      await until('the reply is under way', () => at2.busy)
+      const shot = path.join(hub.results.shotDir(busy.id), 'spot-1.png')
+      fs.mkdirSync(path.dirname(shot), { recursive: true })
+      fs.writeFileSync(shot, 'png')
+      const how = hub.steer(await hub.results.marked({ chatId: busy.id, to: lead.id, text: 'Look here', marks: { ...m, marks: [{ ...m.marks[0], shot }] } }))
+      const said = heard[0]
+      check('preview90: pointing while the lead works reaches the reply under way, with its picture', how === 'steered' && heard.length === 1 && /Look here[^]*<page-marks[^]*Warmer words[^]*<\/page-marks>/.test(said.text) && said.images?.join() === shot, JSON.stringify([how, heard]))
+      const mid = hub.openChat(busy.id).items[lead.id].filter((i) => i.kind === 'user').at(-1)
+      check('preview90: and its row keeps the marks', mid?.kind === 'user' && mid.steered === true && mid.marks?.marks[0].text === 'Warmer words')
+    } finally {
+      await hub.stop(busy.id)
+      hub.buildRuntime = build
+    }
     hub.results.store.flush()
     const kept = path.join(dataDir, 'chats', chat.id, 'result', 'shown.json')
     check('preview90: the list is kept with the chat', fs.existsSync(kept))
