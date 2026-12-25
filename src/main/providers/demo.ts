@@ -7,7 +7,7 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
-import { applyMarks, demoSitePage, fitDemoSite, planMarks, writeDemoSite } from './demo-site'
+import { applyMarks, demoPictures, demoSitePage, fitDemoSite, planMarks, writeDemoSite } from './demo-site'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
 import { PartialInput } from '@shared/partial-input'
@@ -147,7 +147,7 @@ const DEMO_FILES: ChangedFile[] = [
   { path: 'src/api/checkout.ts', status: 'untracked', added: linesOf(CHECKOUT).length, removed: 0 },
   { path: 'src/api/checkout.test.ts', status: 'untracked', added: linesOf(TESTS).length, removed: 0 },
   { path: 'src/routes.tsx', status: 'modified', added: 3, removed: 1 },
-  { path: 'public/hero.png', status: 'untracked' },
+  { path: 'site/hero.svg', status: 'untracked' },
 ]
 
 /**
@@ -1418,7 +1418,7 @@ export class DemoRuntime implements AgentRuntime {
         '**What changed**\n\n' +
         '- `src/pages/Pricing.tsx` has the new three-tier layout, with the annual toggle wired to `usePlan()`\n' +
         '- `src/api/checkout.ts` creates the session and handles the webhook\n' +
-        '- A hero illustration was generated and saved to `public/hero.png`\n\n' +
+        '- The picture at the top, a paper boat on still water, is in `site/hero.svg`\n\n' +
         "```ts\nexport async function createCheckout(plan: Plan) {\n  return post<Session>('/api/checkout', { plan })\n}\n```\n\n" +
         'One thing to decide: the annual discount is set to 20%. Say the word if you want a different number.'
       await this.say(text)
@@ -1523,7 +1523,7 @@ export class DemoRuntime implements AgentRuntime {
       await this.call('assign_task', {
         to: gpt.name,
         title: 'Hero illustration',
-        brief: 'A minimal flat illustration for the top of a pricing page: a small paper boat on calm blue water, lots of empty space for a headline. Save it as `public/hero.png` and report the full path.',
+        brief: 'A minimal flat illustration for the top of a pricing page: a small paper boat on calm blue water, lots of empty space for a headline. Save it as `site/hero.svg` and report the full path.',
       })
     }
     const text = names.length
@@ -1613,11 +1613,11 @@ export class DemoRuntime implements AgentRuntime {
     this.wrote = this.o.account.provider === 'claude'
     if (this.o.account.provider === 'chatgpt') {
       await this.think('A calm, minimal composition will sit well behind the headline.', 600)
-      await this.tool('ImageGen', {}, 'Generated 1 image', 1600)
-      const sample = process.env.ENSEMBLE_DEMO_IMAGE
-      if (sample && fs.existsSync(sample)) this.emit({ type: 'image', path: sample })
-      await this.tool('Shell', { command: 'Copy-Item hero.png public/hero.png' }, '', 400)
-      const text = 'Done. Saved the illustration to `public/hero.png` (1536×1024, flat style, blue background).'
+      await this.tool('ImageGen', {}, 'Generated 2 images', 1600)
+      // The drawing the page puts at its top a moment later, so the picture in the chat and the page tell one story.
+      for (const file of demoPictures(this.o.cwd)) this.emit({ type: 'image', path: file })
+      await this.tool('Shell', { command: 'Copy-Item paper-boat.svg site/hero.svg' }, '', 400)
+      const text = 'Done. Saved the illustration to `site/hero.svg`: a paper boat on still water at dusk, flat colours, with room for the headline below it. The same boat at night is there to swap it for.'
       await this.say(text)
       return text
     }

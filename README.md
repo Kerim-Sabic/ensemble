@@ -38,9 +38,9 @@ Ensemble is a free, open-source desktop app. Start with one account or bring sev
 
 1. [Download the Windows installer](https://github.com/Kerim-Sabic/ensemble/releases/latest) and [check it](docs/GUIDE.md#check-a-download) before you run it. It has no verified Windows publisher yet.
 2. Choose **Try the demo team** on the welcome screen. Ensemble restarts with scripted agents. No sign-in or model allowance needed.
-3. Open **Team** at the **bottom left**. Choose **ChatGPT**, scroll to **Team lead** and select **Make lead**. When you see **Leading**, press <kbd>Esc</kbd>.
-4. Start a **New chat**. Click the model name beside the message box. It may still say **GPT-6.1-Sol**. Under **Astra 6.3**, choose **Persistent reasoning**.
-5. If you don’t see **Max · pinned**, press <kbd>Alt</kbd> + <kbd>U</kbd>. Check that **GPT-6.3-Astra · Persistent** is still beside it. Send this prompt.
+3. Under **Accounts** at the **bottom left**, choose **ChatGPT**, scroll to **Team lead** and select **Make lead**. When you see **Leading**, press <kbd>Esc</kbd>.
+4. Start a **New chat**. Press **+** beside the message box and open **Model**. It may still say **GPT-6.1-Sol**. Under **Astra 6.3**, choose **Persistent reasoning**.
+5. If you don’t see **Max · pinned**, press <kbd>Alt</kbd> + <kbd>U</kbd>. Check under **+** then **Model** that it still says **GPT-6.3-Astra · Persistent**. Send this prompt.
 
 ```text
 /gocrazy Design a landing
@@ -69,7 +69,7 @@ Try asking, “Open example.com in a new tab in my browser, read the heading, th
 
 **[Which Astra setting? · 16s](docs/media/astra-max-persistent.md)** For one hard question, try **Max reasoning**. For a longer job with checks, try **Persistent reasoning** if offered. Both can use more allowance. [Max mode](docs/GUIDE.md#using-astra) is a separate choice about how the lead uses the team.
 
-**[Is it still working? · 14s](docs/media/run-details.md)** The strip above your message shows who is at work and for how long. Click the clock for [Run details](docs/GUIDE.md#run-details) to check this computer without a model call. The check can tell you if the run is open locally. It can’t tell what the remote model is doing.
+**[Is it still working? · 14s](docs/media/run-details.md)** The line above your message shows who is at work and for how long. Click the time for [Run details](docs/GUIDE.md#run-details) to check this computer without a model call. The check can tell you if the run is open locally. It can’t tell what the remote model is doing.
 
 ## Review the film in Studio
 
@@ -104,10 +104,12 @@ The work opens beside your chat. **Live** shows each agent as it goes: the file 
   <img width="100%" src="docs/screenshots/result-beside.png" alt="The demo team's landing page beside the chat, with two numbered pins on it and a box asking what should change" />
 </picture>
 
-- **Start where you left off.** A new chat shows what needs you, what is at work and sensible next steps for your folder. [The start page](docs/GUIDE.md#the-start-page)
+- **Take it back.** **Undo changes** under the answer takes back what agents and commands changed in your folder. [Undo and its limits](docs/GUIDE.md#take-back-what-a-request-changed)
+- **Start where you left off.** A new chat says what matters most now, then what needs you, what is at work and next steps for your folder. [The start page](docs/GUIDE.md#the-start-page)
 - **Check the sources.** Links the team opened are numbered. Links nobody opened say so. [Sources](docs/GUIDE.md#check-the-sources)
 - **Ask without stopping anyone.** Ask on the side while the team works, or press <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> over any program. [Ask anytime](docs/GUIDE.md#ask-without-stopping-anyone)
 - **Less waiting.** Agents start with the files your request is likely about, and reports reach whoever asked at once.
+- **One card at the end.** What was made, what passed or failed, and what nobody has verified yet.
 
 ## Bring a real project
 

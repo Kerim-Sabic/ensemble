@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Finding } from '@shared/look'
-import type { Shown, ShownKind, ShownVersion } from '@shared/preview'
+import type { KeptFile, Shown, ShownKind, ShownVersion } from '@shared/preview'
 import { mediaKind } from '@shared/tools'
 
 const MAX = 60
@@ -245,7 +245,7 @@ export class ShownStore {
   }
 
   /** The picture of one version, once it is made, and what was found wrong while it was open (absent: nothing certain). */
-  drawn(chatId: string, id: string, v: number, look: string, at: number, found?: Finding[]): boolean {
+  drawn(chatId: string, id: string, v: number, look: string, at: number, found?: Finding[], kept?: { files: KeptFile[]; left: number }): boolean {
     const was = this.list(chatId).find((x) => x.id === id)?.versions?.find((x) => x.v === v)
     if (!was) return false
     if (look) was.look = look
@@ -255,9 +255,38 @@ export class ShownStore {
       was.looked = at
       if (found) was.found = found
       else delete was.found
+      if (kept?.files.length) {
+        was.files = kept.files
+        if (kept.left) was.left = kept.left
+        else delete was.left
+      }
     }
     this.save(chatId)
     return true
+  }
+
+  /** The person brought a version back: it stands there as the newest, with what is known of it. */
+  back(chatId: string, id: string, v: number, by: string, files: KeptFile[]): Shown | null {
+    const s = this.list(chatId).find((x) => x.id === id)
+    const old = s?.versions?.find((x) => x.v === v)
+    if (!s || !old) return null
+    this.going.get(chatId)?.delete(id)
+    s.at = Math.max(Date.now(), s.at + 1)
+    s.version++
+    s.by = by
+    s.note = `Version ${v} again`
+    s.versions = withVersion(s, { v: s.version, at: s.at, by, note: s.note, back: v, files, ...(old.look ? { look: old.look } : {}) })
+    this.save(chatId)
+    return s
+  }
+
+  /** The copies of what stands there now, made just before something else takes its place. */
+  keep(chatId: string, id: string, files: KeptFile[]): void {
+    const now = this.list(chatId).find((x) => x.id === id)?.versions?.at(-1)
+    if (!now) return
+    const fresh = new Map(files.map((f) => [f.p, f]))
+    now.files = [...(now.files || []).filter((f) => !fresh.has(f.p)), ...files]
+    this.save(chatId)
   }
 
   /**
