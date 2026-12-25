@@ -3,14 +3,14 @@
 import { useState } from 'react'
 import { Popover } from 'radix-ui'
 import { TriangleAlert } from 'lucide-react'
-import type { Shown } from '@shared/preview'
+import { quoted, type Shown } from '@shared/preview'
 import { findingRow, fixRequest, lookLine } from '@shared/look'
 import { Button } from '../ui'
 import { intoMessage } from '../chat/into'
 import { ago } from './logic'
 
 /** Puts what is wrong with this version in the message box, as a request. */
-export const askToFix = (chatId: string, shown: Shown): Promise<void> => intoMessage(chatId, fixRequest(shown.title, shown.path || shown.url, shown.versions?.at(-1)?.found || []))
+export const askToFix = (chatId: string, shown: Shown): Promise<void> => intoMessage(chatId, fixRequest(quoted(shown.title), shown.path || shown.url, shown.versions?.at(-1)?.found || []))
 
 export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; shown: Shown; short: boolean; onPhone(): void }) {
   const [open, setOpen] = useState(false)
@@ -55,7 +55,7 @@ export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; sh
           </ul>
           <div className="mt-3 flex items-center gap-3">
             <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-ink-3">Puts a request in your message. You send it.</span>
-            <Button size="sm" variant="primary" data-rv-fix onClick={() => { setOpen(false); void askToFix(chatId, shown) }}>Fix</Button>
+            <Button size="sm" variant="primary" data-rv-fix onClick={() => { setOpen(false); void askToFix(chatId, shown) }}>Fix it</Button>
           </div>
         </Popover.Content>
       </Popover.Portal>

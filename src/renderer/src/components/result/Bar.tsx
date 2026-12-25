@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import { DropdownMenu } from 'radix-ui'
 import { Check, ChevronDown, Columns2, Copy, ExternalLink, FolderOpen, Globe, GlobeLock, MessageSquarePlus, Monitor, MoreHorizontal, MousePointer2, MoveHorizontal, RotateCw, Smartphone, Square, Tablet, TriangleAlert } from 'lucide-react'
-import type { OpenPreview, ResultState, Shown, ShownVersion } from '@shared/preview'
+import { quoted, type OpenPreview, type ResultState, type Shown, type ShownVersion } from '@shared/preview'
 import { lookLine } from '@shared/look'
 import { api, cn } from '@/lib/util'
 import { intoMessage } from '../chat/into'
@@ -82,7 +82,7 @@ export function Bar({
           </Tip>
         ) : (
           <Tip label="Puts it in your message, for you to say what should change">
-            <button data-rv-ask onClick={() => void intoMessage(current.chatId, `About "${current.title}"${current.path ? ` (${current.path})` : ''}: `)} className="rv-focus no-drag ml-1 flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-ink px-2.5 text-[12.5px] font-medium text-inverse hover:opacity-90">
+            <button data-rv-ask onClick={() => void intoMessage(current.chatId, `About "${quoted(current.title)}"${current.path ? ` (${current.path})` : ''}: `)} className="rv-focus no-drag ml-1 flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-ink px-2.5 text-[12.5px] font-medium text-inverse hover:opacity-90">
               <MessageSquarePlus className="size-3.5" strokeWidth={2.2} />
               {tiny ? 'Change' : 'Ask for a change'}
             </button>

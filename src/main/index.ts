@@ -503,8 +503,8 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e, url) => {
-    // Asked by a page beside the chat: never here, at most in the person's browser (src/main/preview/frame.ts).
-    if (previews?.leaves(e.initiator, url)) return e.preventDefault()
+    // Asked by a page beside the chat: never, neither here nor in the person's browser (src/main/preview/frame.ts).
+    if (previews?.leaves(e.initiator)) return e.preventDefault()
     if (url !== win?.webContents.getURL()) {
       e.preventDefault()
       if (/^https?:/.test(url)) void shell.openExternal(url)
@@ -1287,7 +1287,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       },
     })
     applyTheme(hub.settings.theme)
-    previews = startPreviews(() => hub.results, { window: () => win, openExternal: (url) => void shell.openExternal(url) })
+    previews = startPreviews(() => hub.results, { window: () => win })
     hub.results.draw = drawLook
     registerIpc()
     quick.register((e) => !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame)

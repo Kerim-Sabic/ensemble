@@ -3,18 +3,20 @@
 // page once per frame at most, and drawn without a new pass of the whole view.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Equal, RotateCw } from 'lucide-react'
-import { MARK_LIMITS, type Box, type OpenPreview, type PointedAt, type Shown } from '@shared/preview'
+import { MARK_LIMITS, pointedWords, type Box, type OpenPreview, type PointedAt, type Shown } from '@shared/preview'
 import { api, cn } from '@/lib/util'
 import { useStore } from '@/store'
 import { Button, Spinner } from '../ui'
 import { Bubble } from './Bubble'
 import { CropBox } from './CropBox'
+import { LinkCard } from './LinkCard'
 import { Tray } from './Tray'
 import { Divider, Sides } from './Views'
 import { NONE, engine, onPage, usePins } from './engine'
+import { guardPages } from './guard'
 import {
-  PIN, areaNow, boxOf, cap, cropOf, cropStyle, cropped, gathered, dragged, empty, fit, labelSpot, noteOf, outlineOf, palette, pinSpot, renumber, sameBox, sayMarks, seen, toMarks, toStage, whatChanged,
-  type Area, type Pin, type SizeKey,
+  PIN, areaNow, boxOf, cap, cropOf, cropStyle, cropped, gathered, dragged, empty, fit, labelSpot, linkParts, noteOf, outlineOf, palette, pinSpot, renumber, sameBox, seen, toMarks, toStage, whatChanged,
+  type Area, type LinkParts, type Pin, type SizeKey,
 } from './logic'
 
 export interface Reveal { n: number; selector: string; area?: Box }
@@ -205,6 +207,29 @@ export function PageStage({
     queueHover()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [ready, track, follow])
+
+  // ───────────── the keyboard, and links to elsewhere ─────────────
+
+  // The page has the keyboard only after a press in it, and a link to another website shows its address first.
+  const [link, setLink] = useState<{ to: LinkParts; at: { x: number; y: number }; frame: HTMLIFrameElement; n: number } | null>(null)
+  const linkRef = useRef(link)
+  linkRef.current = link
+  const guard = useRef<ReturnType<typeof guardPages> | null>(null)
+  useEffect(() => {
+    const g = guardPages({
+      press: () => setLink(null),
+      link: (l) => {
+        const to = linkParts(l.url)
+        const fit = fRef.current
+        // What is being read is never swapped for something else.
+        if (!to || linkRef.current) return
+        setLink({ to, frame: l.frame, n: ++seq, at: { x: fit.x + Math.max(0, Math.min(fit.w, l.x)) * fit.scale, y: fit.y + Math.max(0, Math.min(fit.h, l.y)) * fit.scale } })
+      },
+    })
+    guard.current = g
+    return () => { g.off(); guard.current = null }
+  }, [])
+  useEffect(() => setLink(null), [key, pointing, thenId, f])
 
   // ───────────── what is under the mouse ─────────────
 
@@ -411,7 +436,7 @@ export function PageStage({
     await shoot(mineNow().filter((p) => !p.shot).map((p) => p.id))
     const going = mineNow()
     const marks = toMarks(shown, { w: fRef.current.w, h: fRef.current.h }, going)
-    const ok = await useStore.getState().send(sayMarks(marks), undefined, undefined, { marks, ...(teamBusy ? { steer: true } : {}) })
+    const ok = await useStore.getState().send(pointedWords(marks.marks.length), undefined, undefined, { marks, ...(teamBusy ? { steer: true } : {}) })
     setSending(false)
     if (!ok) return
     const ids = new Set(going.map((p) => p.id))
@@ -504,7 +529,7 @@ export function PageStage({
       if (useStore.getState().modal || e.defaultPrevented) return
       const typing = !!t?.closest?.('input, textarea, select, [contenteditable="true"]')
       if (e.key === 'Escape') {
-        if (cropRef.current) { e.preventDefault(); const p = (usePins.getState().pins[chatId] || NONE).find((x) => x.id === cropRef.current); if (p) crop(p) } else if (selRef.current.length) { e.preventDefault(); k.closeBubble() } else if (k.pointing && !typing) { e.preventDefault(); setPointing(false) }
+        if (linkRef.current) { e.preventDefault(); setLink(null) } else if (cropRef.current) { e.preventDefault(); const p = (usePins.getState().pins[chatId] || NONE).find((x) => x.id === cropRef.current); if (p) crop(p) } else if (selRef.current.length) { e.preventDefault(); k.closeBubble() } else if (k.pointing && !typing) { e.preventDefault(); setPointing(false) }
         return
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && k.hasDrafts && (!typing || !!t?.closest('[data-rv-bubble]'))) { e.preventDefault(); void k.send(); return }
@@ -774,6 +799,8 @@ export function PageStage({
             onClose={() => closeBubble()}
           />
         )}
+
+        {link && <LinkCard key={link.n} to={link.to} at={link.at} stage={stage} keepBottom={8} onClose={() => { setLink(null); if (link.frame.isConnected) guard.current?.lend(link.frame) }} />}
 
         {dock > 0 && (
           <Tray
