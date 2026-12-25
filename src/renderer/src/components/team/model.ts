@@ -17,7 +17,7 @@ export const LABEL: Record<Status, string> = {
   needs: 'Needs you',
   working: 'Working',
   problem: 'Problem',
-  queued: 'Queued',
+  queued: 'Lined up',
   free: 'Idle',
   off: 'Signed out',
   done: 'Done',
