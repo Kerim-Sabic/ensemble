@@ -110,6 +110,15 @@
   .onb .onb-steps { margin-top: 9px; }
   .onb main > .mt-8 { margin-top: 14px; }
 }
+/* The smallest window: the mark steps aside for the three cards. */
+@media (max-height: 760px) {
+  .onb main { padding-top: 30px; }
+  .onb main > div:first-child { display: none; }
+  .onb main > .mt-8 { margin-top: 12px; }
+  .onb main > .mt-8 > * + * { margin-top: 6px; }
+  .onb .onb-card { padding: 10px 16px; }
+  .onb .onb-next { padding: 14px 0 8px; margin-top: 4px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .onb-steps i, .onb-task .onb-go { transition: none; }
 }
