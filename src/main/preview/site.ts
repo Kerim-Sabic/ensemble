@@ -7,6 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { pageStart } from '@shared/page-start'
 
 export const SITE_SCHEME = 'ensemble-site'
 
@@ -103,7 +104,16 @@ export function siteCsp(online: boolean): string {
   ].join('; ')
 }
 
+/**
+ * What a page may open a connection to, held by the browser itself and by every frame and worker the page makes. It also
+ * covers what a content policy does not: calls between browsers (WebRTC, over UDP and TCP) and looking a name up.
+ * Chromium ends the process of a page that gets around the script below and tries; the window stays.
+ */
+const REACH = '(response-origin);webrtc=block'
+const REACH_ONLINE = '(response-origin "https://*:*" "wss://*:*");webrtc=block;redirects=allow'
+
 const HEADERS = {
+  'Connection-Allowlist': REACH,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   // A page that changed on disk is never shown as it was.
@@ -113,20 +123,24 @@ const HEADERS = {
 }
 
 const ASKED = '/.ensemble/asked'
+const ASKED_BYTES = 200
+/** Where a page says that it would have sent itself elsewhere. */
+const LEFT = '/.ensemble/left'
 
 // Runs before anything of the page's own and takes itself out again. It tells which hosts the policy kept away (the
-// person can then allow the web for this page) and takes away WebRTC, the one way out no content policy covers. On one
-// line, so a line number in an error of the page is the one in its file.
+// person can then allow the web for this page) and takes away WebRTC, so a page that only looks for it goes on without
+// it. What really keeps WebRTC in is REACH: a page can get at it again through a frame of its own. And a page that sends
+// itself elsewhere stays as it is: what REACH stops would leave an error page in its place. On one line, so a line
+// number in an error of the page is the one in its file.
 const PRELUDE = `<script>(()=>{const f=window.fetch,seen=new Set();for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceTransport'])try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})}catch(e){}
 document.addEventListener('securitypolicyviolation',e=>{try{const u=new URL(e.blockedURI);if(!/^(https?|wss?):$/.test(u.protocol)||seen.has(u.host)||seen.size>${SITE_LIMITS.asked})return;seen.add(u.host);f('${ASKED}',{method:'POST',body:u.host}).catch(()=>{})}catch(x){}},true);
+try{navigation.addEventListener('navigate',e=>{try{const u=new URL(e.destination.url);if(u.protocol!=='about:'&&(u.protocol!==location.protocol||u.host!==location.host)){e.preventDefault();if(/^https?:$/.test(u.protocol))f('${LEFT}',{method:'POST'}).catch(()=>{})}}catch(x){}})}catch(e){}
 document.currentScript.remove()})()</script>`.replace(/\n/g, '')
 
-/** Our script goes first in the page's head, after its doctype so the page keeps its layout mode. */
+/** Our script goes first in the page, after its doctype so the page keeps its layout mode (shared/page-start.ts). */
 export function withPrelude(html: string): string {
-  const at = /<head(\s[^>]*)?>/i.exec(html) || /<html(\s[^>]*)?>/i.exec(html) || /^\uFEFF?\s*(<!--[^]*?-->\s*)*<!doctype[^>]*>/i.exec(html)
-  if (!at) return PRELUDE + html
-  const end = at.index + at[0].length
-  return html.slice(0, end) + PRELUDE + html.slice(end)
+  const { at } = pageStart(html)
+  return html.slice(0, at) + PRELUDE + html.slice(at)
 }
 
 const words = (status: number, text: string): Response =>
@@ -134,7 +148,24 @@ const words = (status: number, text: string): Response =>
     status, headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" },
   })
 
-export interface SiteRequest { url: string; method: string; range?: string | null; body?: () => Promise<string>; onAsked?: (host: string) => void; /** This file went to the page. */ onServed?: (file: string) => void }
+export interface SiteRequest { url: string; method: string; range?: string | null; body?: (most: number) => Promise<string>; onAsked?: (host: string) => void; onLeft?: () => void; /** This file went to the page. */ onServed?: (file: string) => void }
+
+/** The first bytes of what a page posted, as text. The rest is never read: a page may send as much as it likes. */
+export async function firstBytes(req: Request, most: number): Promise<string> {
+  const reader = req.body?.getReader()
+  if (!reader) return ''
+  let got = Buffer.alloc(0)
+  try {
+    while (got.length < most) {
+      const { done, value } = await reader.read()
+      if (done) break
+      got = Buffer.concat([got, value.subarray(0, most - got.length)])
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined)
+  }
+  return got.toString('utf8')
+}
 
 /** Answers one request of a page. */
 export async function serveSite(site: Site, req: SiteRequest): Promise<Response> {
@@ -145,11 +176,15 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
     return words(404, 'Not found')
   }
   if (u.pathname === ASKED && req.method === 'POST') {
-    const host = ((await req.body?.()) || '').slice(0, 200).toLowerCase()
+    const host = ((await req.body?.(ASKED_BYTES)) || '').slice(0, ASKED_BYTES).toLowerCase()
     if (/^[a-z0-9](?:[a-z0-9.-]{0,98}[a-z0-9])?(:\d{1,5})?$/.test(host) && !site.asked.has(host) && site.asked.size < SITE_LIMITS.asked) {
       site.asked.add(host)
       req.onAsked?.(host)
     }
+    return new Response(null, { status: 204, headers: HEADERS })
+  }
+  if (u.pathname === LEFT && req.method === 'POST') {
+    req.onLeft?.()
     return new Response(null, { status: 204, headers: HEADERS })
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return words(405, 'Not available here')
@@ -177,7 +212,7 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
   if (!hit || hit.dir) return words(404, 'This page is not in the folder')
   req.onServed?.(hit.file)
   const ext = extOf(hit.file)
-  const headers: Record<string, string> = { ...HEADERS, 'Content-Type': TYPES[ext], 'Content-Security-Policy': siteCsp(site.online) }
+  const headers: Record<string, string> = { ...HEADERS, 'Content-Type': TYPES[ext], 'Content-Security-Policy': siteCsp(site.online), 'Connection-Allowlist': site.online ? REACH_ONLINE : REACH }
   if (/^x?html?$/.test(ext) && hit.size <= SITE_LIMITS.page) {
     const text = await fs.promises.readFile(hit.file, 'utf8').catch(() => null)
     if (text === null) return words(404, 'This page could not be read')

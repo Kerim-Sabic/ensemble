@@ -2,7 +2,7 @@
 // The window's calls, tied to the hub's list (results.ts) and to the frame (frame.ts).
 import { protocol } from 'electron'
 import type { Results } from './results'
-import { SITE_PRIVILEGES, SITE_SCHEME, serveSite } from './site'
+import { firstBytes, serveSite, SITE_PRIVILEGES, SITE_SCHEME } from './site'
 import { PreviewFrames, type FrameHost } from './frame'
 
 export { SITE_PRIVILEGES, SITE_SCHEME }
@@ -19,7 +19,7 @@ export function startPreviews(results: () => Results | undefined, host: FrameHos
     const id = new URL(req.url).hostname
     const open = results()?.open.get(id)
     if (!open?.site) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain', 'Content-Security-Policy': "default-src 'none'" } })
-    return serveSite(open.site, { url: req.url, method: req.method, range: req.headers.get('range'), body: () => req.text(), onAsked: () => results()?.asked(id) })
+    return serveSite(open.site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onAsked: () => results()?.asked(id) })
   })
   return frames
 }

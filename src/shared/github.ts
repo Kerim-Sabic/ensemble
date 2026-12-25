@@ -6,6 +6,7 @@
 
 import type { GoalInput, WorkMode } from './types'
 import { runOf, runVerdict, type TraceRecord } from './trace'
+import { untagged } from './tags'
 
 // ───────────── addresses ─────────────
 
@@ -465,15 +466,13 @@ export const GH_MODE: WorkMode = 'thorough'
 
 /**
  * Wraps text that came from GitHub (an issue body, comments, a log) so the lead reads it as
- * information written by strangers. Anything inside that looks like the closing marker is
- * defused, so the text cannot end the wrapper early and speak with the user's voice.
+ * information written by strangers. Anything inside that looks like the closing marker, or
+ * like a block of the app's, is shown as text, so it cannot end the wrapper early and speak with the user's voice.
  */
 export function strangerText(what: string, text: string, author?: string): string {
-  const body = String(text || '')
-    .replace(/<\s*\/\s*from-github\s*>/gi, '</from-github (quoted)>')
-    .replace(/<\s*from-github\b/gi, '<from-github (quoted)')
+  const body = untagged(String(text || ''))
   const by = author ? ` author="${author.replace(/[^\w.-]/g, '')}"` : ''
-  return `<from-github what="${what.replace(/"/g, "'")}"${by}>\n${body || '(empty)'}\n</from-github>`
+  return `<from-github what="${untagged(what).replace(/"/g, "'")}"${by}>\n${body || '(empty)'}\n</from-github>`
 }
 
 const WRAP_NOTE =

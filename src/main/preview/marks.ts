@@ -2,6 +2,7 @@
 // lives in the project. What the page says about itself is a description, and is marked as one.
 import fs from 'node:fs'
 import path from 'node:path'
+import { untagged } from '@shared/tags'
 import { cleanBox, cleanPoint, MARK_LIMITS, PICTURE, type PageMark, type PageMarks, type Shown } from '@shared/preview'
 
 const clip = (v: unknown, n: number): string => {
@@ -50,8 +51,8 @@ export function plainName(name: string): string {
   return name.includes(' ') ? `"${name}"` : name
 }
 
-/** A value the page wrote can never look like the end of the block it stands in. */
-const said = (s: string): string => s.replace(/<(?=\/?page-marks)/gi, '‹')
+/** A value the page wrote can never look like the end of the block it stands in, or like the beginning of another. */
+const said = untagged
 const attr = (s: string): string => line(said(s).replace(/"/g, "'"), 1_000)
 
 /** The block that goes to the agent after the person's words. `places`: for each mark, where its element likely is in the project. */

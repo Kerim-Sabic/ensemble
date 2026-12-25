@@ -42,13 +42,30 @@ export function worthShowing(rel: string): boolean {
 
 /** A page that needs its project running first, or is a template: opened as a file it would be blank. */
 export function needsBuilding(html: string): boolean {
-  return /<script[^>]+src\s*=\s*["'][^"']+\.(tsx?|jsx|vue|svelte)["']/i.test(html) || /%(PUBLIC_URL|BASE_URL|sveltekit\.\w+|VITE_\w+)%/.test(html) ||
-    /<script[^>]+src\s*=\s*["']\/?src\/main\.(m?js)["']/i.test(html) || /\{%-?\s*(extends|block|include|if|for)\b|<%[=-]?|\{\{>?\s*[\w.$|\s]+\}\}/.test(html.replace(/<script[^]*?<\/script>/gi, ''))
+  // Every count has an end: a page made of beginnings alone is read in the same time as any other.
+  return /<script\b[^>]{0,600}?\ssrc\s{0,9}=\s{0,9}["'][^"'>]{1,400}\.(?:tsx?|jsx|vue|svelte)["']/i.test(html) || /%(PUBLIC_URL|BASE_URL|sveltekit\.\w+|VITE_\w+)%/.test(html) ||
+    /<script\b[^>]{0,600}?\ssrc\s{0,9}=\s{0,9}["']\/?src\/main\.(m?js)["']/i.test(html) || /\{%-?\s{0,99}(extends|block|include|if|for)\b|<%[=-]?|\{\{>?[\w.$|\s]{1,200}\}\}/.test(withoutScripts(html))
+}
+
+function withoutScripts(html: string): string {
+  const opens = /<script/gi
+  const ends = /<\/script>/gi
+  let out = ''
+  let at = 0
+  for (;;) {
+    opens.lastIndex = at
+    const from = opens.exec(html)
+    ends.lastIndex = from?.index ?? 0
+    const to = from && ends.exec(html)
+    if (!from || !to) return out + html.slice(at)
+    out += html.slice(at, from.index)
+    at = to.index + to[0].length
+  }
 }
 
 /** A name a person would use: the page's own title, or its file name made readable. */
 export function titleOf(file: string, html?: string): string {
-  const own = html && clip(/<title[^>]*>([^<]{1,300})/i.exec(html)?.[1]?.replace(/&amp;/g, '&').replace(/&[a-z#0-9]+;/gi, ' '), 80)
+  const own = html && clip(/<title(?:\s[^>]{0,200})?>([^<]{1,300})/i.exec(html)?.[1]?.replace(/&amp;/g, '&').replace(/&[a-z#0-9]+;/gi, ' '), 80)
   if (own) return own
   const name = path.posix.basename(slash(file)).replace(/\.[^.]+$/, '')
   const base = /^index$/i.test(name) ? path.posix.basename(path.posix.dirname(slash(file))) || name : name

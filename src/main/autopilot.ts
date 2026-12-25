@@ -13,6 +13,7 @@
 
 import type { Account, Chat, Goal, GoalAction, GoalInput, Item, Loop, LoopInput, Settings } from '@shared/types'
 import { everyLabel, MIN_EVERY, span } from '@shared/auto'
+import { untagged } from '@shared/tags'
 import { toolLine } from '@shared/tools'
 import type { AgentSession, Pending, TurnEnd } from './session'
 import { demoTime, truncate, uid } from './util'
@@ -348,7 +349,7 @@ export class Autopilot {
     const check = goal.check === 'fresh' ? 'someone who did none of the work checks whether it is met' : 'the app looks at whether you have said it is met'
     return `<goal id="${goal.id}" rounds="${goal.maxRounds}">
 This chat has a goal in play, set by the user, and it is now yours to finish: ${goal.text}${goal.doneWhen ? `\nIt is done when: ${goal.doneWhen}` : ''}
-${last ? `The last check (round ${last.round + 1} of ${goal.maxRounds}) found: ${last.note}` : 'It has not been checked yet.'}
+${last ? `The last check (round ${last.round + 1} of ${goal.maxRounds}) found: ${untagged(last.note)}` : 'It has not been checked yet.'}
 Once the team's work is in and you have replied, ${check}; if it is not met you are sent back with what is missing. So keep going until it is done, do not end on a plan or a question, end every reply with what is done, the evidence, and what is left, and call \`goal_report\` with state "met" (with the evidence) when it is, or "blocked" if only the user can unblock it.
 </goal>
 
@@ -386,7 +387,7 @@ After each of your replies ${check}. If it is not, you are sent back with what i
     return `<goal-check round="${goal.round + 1}" of="${goal.maxRounds}">
 The goal is not met yet, so you are back on it.
 Goal: ${goal.text}${goal.doneWhen ? `\nDone when: ${goal.doneWhen}` : ''}
-What is missing: ${v.why}${v.next ? `\nSuggested next step: ${v.next}` : ''}
+What is missing: ${untagged(v.why)}${v.next ? `\nSuggested next step: ${untagged(v.next)}` : ''}
 Carry on from where things stand: do the work, check it, and end with what is now done and the evidence. If you are sure it is met and the check missed the evidence, show that evidence plainly and call \`goal_report\` with state "met". If only the user can unblock it, call \`goal_report\` with state "blocked".
 </goal-check>`
   }

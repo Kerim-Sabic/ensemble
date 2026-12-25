@@ -41,6 +41,7 @@ async function main(): Promise<void> {
     if (req.url === '/go') { res.setHeader('content-type', 'text/html'); return res.end('<title>Elsewhere</title>elsewhere') }
     res.setHeader('content-type', 'text/html')
     res.setHeader('x-frame-options', 'DENY')
+    res.setHeader('connection-allowlist', '(response-origin)')
     res.setHeader('content-security-policy', "default-src * 'unsafe-inline'; frame-ancestors 'none'")
     if (req.url === '/') res.setHeader('set-cookie', ['session=abc; Path=/; HttpOnly; SameSite=Lax'])
     if (req.url === '/who') return res.end(req.headers.cookie || 'nobody')
@@ -262,6 +263,23 @@ async function main(): Promise<void> {
   wc.debugger.detach()
   await load(o)
   outside.length = 0
+  await inPage("window.mark=2;location.href='https://example.com/z'")
+  await pause(700)
+  check('a page that sends itself to the web is there afterwards', (await inPage('document.title')) === 'Pricing' && !outside.length, `${await inPage('document.title+window.mark')} ${child().url.slice(0, 60)}`)
+
+  // One with a press to its name: at worst its own frame, never the window. (A Connection-Allowlist has Chromium answer a
+  // stopped call with an error page before will-navigate is asked, so only the sandbox keeps the window.)
+  for (const [how, js] of Object.entries({
+    'the window by its address': "top.location.href='https://example.com/top'",
+    'the window by a form': "(()=>{const f=document.createElement('form');f.action='https://example.com/form';f.target='_top';document.body.append(f);HTMLFormElement.prototype.submit.call(f)})()",
+    'the window by a link in a frame of its own': "(()=>{const f=document.createElement('iframe');document.body.append(f);const a=f.contentDocument.createElement('a');a.href='https://example.com/a';a.target='_top';f.contentDocument.body.append(a);a.click()})()",
+    'its own frame at most, with the script gone around': "window.URL=null;location.href='https://example.com/own'",
+  })) {
+    void child()?.executeJavaScript(js, true).catch(() => undefined)
+    await pause(900)
+    check(`a hostile page with a press takes ${how.startsWith('its own') ? how : `neither the app nor ${how}`}`, wc.getURL().startsWith('file:') && (how.startsWith('its own') || !!child()?.url.startsWith(`${SITE_SCHEME}://`)) && !outside.length, `${wc.getURL().slice(0, 50)} ${child()?.url.slice(0, 50)} ${outside.join()}`)
+  }
+  await load(o)
 
   // ----- allowing the web -----
   await inPage('window.mark=2')
@@ -293,6 +311,9 @@ async function main(): Promise<void> {
   const buy = await frames.point(prog.id, await inPage<{ x: number; y: number }>("(()=>{const r=document.getElementById('buy').getBoundingClientRect();return{x:r.x+4,y:r.y+4}})()") as { x: number; y: number })
   check('and can be pointed at', buy?.selector === '#buy', JSON.stringify(buy))
   check('its sign-in works in the frame', (await inPage("fetch('/who').then(r=>r.text())")) === 'session=abc', String(await inPage("fetch('/who').then(r=>r.text())")))
+  void child().executeJavaScript("top.location.href='https://example.com/prog'", true).catch(() => undefined)
+  await pause(500)
+  check('nor does a program with a press take the window, whatever it says of its connections', wc.getURL().startsWith('file:') && (await inPage('document.title')) === 'Shop' && !outside.length, `${outside.join()} ${wc.getURL().slice(0, 40)}`)
   await inApp(`document.getElementById('f').src='${away}/other'`)
   await pause(400)
   check('another port of this computer is not loaded', !reached.includes('other/other'), reached.join())

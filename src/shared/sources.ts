@@ -2,14 +2,18 @@
 // that came back, and the words that were read. Nothing here fetches anything or asks a model. A page is
 // "opened" only when a step shows it, and a quote is only ever words that are really in what an agent read.
 import { hostOf, pageAt, pageCameBack, pageRefused, plain, resultPairs, searchPage } from './live-study'
+import { door, gets, nothingRead, pageCameByCommand, withoutOwnWords } from './page-got'
 import type { Item, Provider, Task } from './types'
 
 export interface Who { id: string; name: string; provider: Provider }
 export interface AgentRows { who: Who; rows: readonly Item[] }
 
 export type How = 'page' | 'browser' | 'own' | 'video' | 'command' | 'connector'
-/** `confirmed`: the program showed that the page came back. ChatGPT only says it went there. */
-export interface Visit { by: string; at: number; how: How; confirmed: boolean }
+/**
+ * `confirmed`: the program showed that the page came back. ChatGPT only says it went there. `unsure`: why it is not known
+ * otherwise: a command asked for it and printed something else, or what came back was another page or nothing to read.
+ */
+export interface Visit { by: string; at: number; how: How; confirmed: boolean; unsure?: 'command' | 'other' }
 export interface Listing { by: string; at: number; query?: string; via?: string }
 export interface WebSource {
   /** One per page: http and https, www and tracking words make no difference. */
@@ -47,6 +51,14 @@ const addresses = (text: string, most = 60): string[] => [...new Set((text.slice
 
 // The same address comes up again and again; working it out means parsing and checking it for keys.
 const known = new Map<string, { key: string; url: string; site: string } | null>()
+const WORDING = '~as '
+function wording(raw: string): string {
+  if (!/[?&](?:lang|locale|hl|ref)=/i.test(raw)) return ''
+  const said = [...new URL(raw.trim()).searchParams].flatMap(([k, v]) => (/^(?:lang|locale|hl)$/i.test(k) && /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(v) ? [v.toLowerCase().replace('_', '-')] : /^ref$/i.test(k) && /^v?\d+(?:\.\d+)+$/i.test(v) ? [v.toLowerCase()] : []))
+  return said.length ? WORDING + said.join(' ') : ''
+}
+/** The page whatever its language or version: what a link that names neither stands for. */
+const anyWording = (key: string): string => key.split(WORDING)[0]
 export function address(raw: unknown): { key: string; url: string; site: string } | null {
   if (typeof raw !== 'string' || !raw) return null
   let out = known.get(raw)
@@ -57,7 +69,8 @@ export function address(raw: unknown): { key: string; url: string; site: string 
     const u = new URL(page.url)
     const site = u.hostname.replace(/^www\./, '')
     const path = u.pathname.replace(/\/(?:index\.(?:html?|php))?$/i, '')
-    out = { key: site + path + u.search + (page.mark ? '~' + page.mark : ''), url: page.url, site }
+    // Another port is another server, and the page in another language or version says something else.
+    out = { key: site + (u.port ? `:${u.port}` : '') + path + u.search + (page.mark ? '~' + page.mark : '') + wording(raw), url: page.url, site }
   }
   if (known.size > 4000) known.clear()
   known.set(raw, out)
@@ -72,10 +85,8 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const SEARCH = /^(?:WebSearch|web_search|google_web_search|search_web)$/i
 const FETCH = /^(?:WebFetch|web_fetch|url_context)$/i
 const SHELL = /^(?:Bash|PowerShell|Shell)$/
-const GETS = /(?:^|[\s;&|(])(?:curl|curl\.exe|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)(?=\s)/i
-/** Sending something is not reading a page. */
-const SENDS = /\s(?:-X\s*(?:POST|PUT|PATCH|DELETE)|--data(?:-\w+)?|-d\s|-Method\s+(?:Post|Put|Patch|Delete)|-F\s|--form|-I\b|--head)/i
-const REDIRECT = /(?:Original URL:\s*(\S+)[\s\S]{0,200}?)?Redirect(?:ed)? URL:\s*(\S+)/i
+/** The program's own words for "it is at another address". A page may explain redirects too. */
+const REDIRECT = /^\s*REDIRECT DETECTED:[\s\S]{0,400}?Redirect(?:ed)? URL:\s*(\S+)|^\s*(?:The (?:URL|page)[^\n]{0,80}\n\s*)?Original URL:\s*\S+\s+Redirect(?:ed)? URL:\s*(\S+)/i
 
 export function collect(agents: readonly AgentRows[]): ChatSources {
   const out: ChatSources = { sources: new Map(), alias: new Map(), elsewhere: new Set(), steps: [], unnamed: new Set() }
@@ -101,6 +112,9 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
     const s = source(at)
     named(s, title)
     s.visits.push(v)
+    // A link that names no language means this page as well.
+    const any = anyWording(at.key)
+    if (any !== at.key && v.confirmed && !out.alias.has(any)) out.alias.set(any, at.key)
     const words = (text || '').slice(0, READ_MAX).trim()
     if (words) {
       // The fuller account is the one quoted from.
@@ -170,13 +184,19 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
         }
         step('read', { key: at.key })
         if (running || failed) continue
-        const moved = REDIRECT.exec(output.slice(0, 600))
-        if (moved && /^\s*REDIRECT|redirect/i.test(output.slice(0, 80))) {
-          const to = address(trimAddress(moved[2]))
-          if (to && to.key !== at.key) out.alias.set(at.key, to.key)
+        const moved = output.length < 2000 ? REDIRECT.exec(output) : null
+        if (moved) {
+          const to = address(trimAddress(moved[1] || moved[2]))
+          if (to && to.key !== at.key) {
+            if (door('', to.url, at.url)) visit(at, { by, at: row.ts, how: 'page', confirmed: false, unsure: 'other' })
+            else out.alias.set(at.key, to.key)
+          }
           continue
         }
-        if (pageCameBack(output)) visit(at, { by, at: row.ts, how: 'page', confirmed: true }, output)
+        if (pageCameBack(output)) {
+          if (nothingRead(output)) visit(at, { by, at: row.ts, how: 'page', confirmed: false, unsure: 'other' })
+          else visit(at, { by, at: row.ts, how: 'page', confirmed: true }, withoutOwnWords(output.slice(0, READ_MAX)))
+        }
         else step('read', { key: at.key, failed: true })
         continue
       }
@@ -205,7 +225,17 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
         }
         const at = address(addr)
         if (!at || failed || pageRefused(title, addr)) continue
-        if (asked && asked.key !== at.key && /^(?:open|new_tab)$/.test(str(input.action))) out.alias.set(asked.key, at.key)
+        const sent = /^(?:open|new_tab)$/.test(str(input.action))
+        if (sent && door(title, addr, str(input.url))) {
+          // It was sent there, and what stood in the way is not the page.
+          if (asked) {
+            step('read', { key: asked.key, failed: true })
+            visit(asked, { by, at: row.ts, how: team === 'browser' ? 'browser' : 'own', confirmed: false, unsure: 'other' })
+          }
+          page = addr
+          continue
+        }
+        if (sent && asked && asked.key !== at.key) out.alias.set(asked.key, at.key)
         // In the person's own browser only what an agent opened itself counts: the rest is their own business.
         if (team === 'your_browser' && !/^(?:open|new_tab)$/.test(str(input.action))) continue
         const again = page === addr
@@ -224,13 +254,16 @@ export function collect(agents: readonly AgentRows[]): ChatSources {
 
       if (SHELL.test(name)) {
         const command = str(input.command)
-        const urls = addresses(command, 4)
-        if (urls.length && GETS.test(command) && !SENDS.test(command)) {
+        const { urls, pure, whole } = gets(command, (text) => addresses(text, 4))
+        if (urls.length) {
           for (const a of urls) {
             const at = address(a)
             if (!at) continue
             step('read', { key: at.key })
-            if (!running && !failed && output.trim()) visit(at, { by, at: row.ts, how: 'command', confirmed: urls.length === 1 }, urls.length === 1 ? output : '')
+            if (running || failed || !output.trim()) continue
+            // A command can print anything. Only one that did nothing but get this page, and got it, has opened it.
+            const came = pure && pageCameByCommand(output, whole, (title) => pageRefused(title, at.url))
+            visit(at, { by, at: row.ts, how: 'command', confirmed: came, ...(came ? {} : { unsure: 'command' as const }) }, came ? output : '')
           }
         } else mentioned(command + '\n' + output)
         continue
@@ -278,8 +311,13 @@ function merge(out: ChatSources): void {
 
 export function find(index: ChatSources, key: string): WebSource | undefined {
   let at = key
-  for (let n = 0; n < 4 && !index.sources.get(at)?.visits.length && index.alias.has(at); n++) at = index.alias.get(at)!
-  return index.sources.get(at)
+  const seen = (k: string): boolean => !!index.sources.get(k)?.visits.some((v) => v.confirmed)
+  // Asked for in one language and met in none: the page without a language is it, one in another language is not.
+  if (!index.sources.has(at) && !index.alias.has(at) && index.sources.get(anyWording(at))?.visits.length) at = anyWording(at)
+  const first = at
+  for (let n = 0; n < 4 && !seen(at) && index.alias.has(at); n++) at = index.alias.get(at)!
+  // Where it led says nothing more than the address itself: that one stands.
+  return index.sources.get(at)?.visits.length ? index.sources.get(at) : index.sources.get(first) || index.sources.get(at)
 }
 
 // ───────────── what an answer cites ─────────────
@@ -495,6 +533,14 @@ export const sourcesLine = (list: Cited[]): string => {
 }
 
 export const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** Why it is not said that a requested page was opened. */
+export const requestedNote = (s: WebSource | undefined): string => {
+  const why = s?.visits.at(-1)?.unsure
+  return why === 'command' ? 'A command asked for it. Whether the page itself came back is not certain, so nothing is quoted from it.'
+    : why === 'other' ? 'Something else came back instead: a sign-in, another page, or nothing that could be read.'
+      : 'ChatGPT does not say whether the page came back, or what was on it.'
+}
 
 /** The state of a source in plain words. */
 export function standingText(s: WebSource | undefined, names: (id: string) => string, unnamed = false): string {

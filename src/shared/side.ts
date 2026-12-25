@@ -3,6 +3,7 @@
 // question as facts from the app's records, so "what is left?" is never answered from memory. Pure: the engine is
 // src/main/side.ts.
 import { planFrom, type PlanStep } from './plan'
+import { untagged } from './tags'
 import { toolLine } from './tools'
 import { runOf, runSummary, runVerdict } from './trace'
 import type { Item, TaskStatus } from './types'
@@ -230,9 +231,9 @@ export function sideMessage(o: { lead: string; question: string; facts: SideFact
     `Give the answer in the first sentence, in plain words for someone who may not code, and keep it to a few sentences unless more is asked for. For what is done, what is left, who does what and what passed, go by the facts below: they are newer than your conversation. Say so when something is not known. If the person asks for something to be done or changed, say what it would mean, and that "Tell ${o.lead}" under your answer passes it on.`,
     '</on-the-side>',
   )
-  if (o.record !== undefined) parts.push(`<record-of-the-chat>\n${o.record || '(Nothing has been said in this chat yet.)'}\n</record-of-the-chat>`)
-  parts.push(`<right-now source="the app's own records">\n${factsText(o.facts)}\n</right-now>`)
-  if (o.earlier.length) parts.push(`<asked-earlier-on-the-side>\n${o.earlier.map((t) => `Question: ${cut(t.question, 600)}\nAnswer: ${cut(t.answer, 1600)}`).join('\n\n')}\n</asked-earlier-on-the-side>`)
+  if (o.record !== undefined) parts.push(`<record-of-the-chat>\n${untagged(o.record) || '(Nothing has been said in this chat yet.)'}\n</record-of-the-chat>`)
+  parts.push(`<right-now source="the app's own records">\n${untagged(factsText(o.facts))}\n</right-now>`)
+  if (o.earlier.length) parts.push(`<asked-earlier-on-the-side>\n${untagged(o.earlier.map((t) => `Question: ${cut(t.question, 600)}\nAnswer: ${cut(t.answer, 1600)}`).join('\n\n'))}\n</asked-earlier-on-the-side>`)
   parts.push(`<question>\n${o.question}\n</question>`)
   return parts.join('\n\n')
 }

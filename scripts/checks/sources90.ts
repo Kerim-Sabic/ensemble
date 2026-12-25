@@ -1,5 +1,6 @@
 import type { Ctx } from './ctx'
 import { address, angles, checkRequest, citations, cited, collect, dateSaid, find, quoteFor, references, requests, sourcesLine, standing, standingText, type AgentRows } from '../../src/shared/sources'
+import { door, gets, pageCameByCommand } from '../../src/shared/page-got'
 import type { Item, Provider } from '../../src/shared/types'
 
 // Where an answer comes from. The rows below have the shapes the three programs really record; no account,
@@ -140,6 +141,39 @@ And \`https://example.com/also-code\`.`
   c.check('sources: a title is one plain line, cut to size', t1.length <= 140 && t2.length <= 140 && !/[\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(t1 + t2), t1)
   c.check('sources: no key comes through in a title or a quote', !/sk-abcdefghij/.test(t1) && !/sk-abcdefghij/.test(quoteFor('The key costs $5 per month.', find(bad, 'example.com/b2')!.read!.text) || ''))
   c.check('sources: a query is plain too', bad.steps.every((s) => !/[\u0000\u202e]/.test(s.query || '')))
+
+  // ---- "opened", and a quote, only when it is true ----
+  const U = 'https://example.com/prices'
+  const cites = `The plan costs $12 a month per person ([Prices](${U})).`
+  const how = (rows: Item[], answer = cites): (string | undefined)[] => { const x = cited(collect([agent('a', 'Scout', 'claude', rows)]), answer)[0]; return x ? [x.standing, x.quote] : [] }
+  const sh = (command: string, output: string): (string | undefined)[] => how([tool('Bash', { command }, output)])
+  const says = 'The plan costs $12 a month per person.'
+  const PAGE = `<!doctype html><html><head><title>Prices</title></head><body><p>${says}</p></body></html>`
+  c.same('sources: a command that got something else than the page only asked for it', [
+    sh(`curl -sS ${U} 2>&1 | head -40`, 'curl: (6) Could not resolve host: example.com'),
+    sh(`curl -s ${U}`, '<html><head><title>404 Not Found</title></head><body><h1>404 Not Found</h1></body></html>'),
+    sh(`curl -s ${U}`, '<html><head><title>Sign in to Example</title></head><body>The plan costs $12 a month per person</body></html>'),
+    sh(`curl -s ${U}`, '{"message":"Not Found","documentation_url":"https://example.com/docs"}'),
+    sh(`curl -s -o /dev/null -w "%{http_code}" ${U}`, '404'), sh(`curl -sI ${U}`, 'HTTP/2 200\ncontent-type: text/html'), sh(`wget ${U}`, 'saved prices.html'),
+    sh(`curl -s ${U} | grep plan`, says), sh(`curl -s ${U} | python3 sum.py`, says), sh(`echo "$(curl -s ${U})"`, says),
+  ].map((x) => x.join()), Array(10).fill('requested,'))
+  c.same('sources: what the same command read from a file is not the page speaking', [sh(`curl -s ${U} | head -c 200; cat notes/plan.md`, `<title>Prices</title>\n${says}`), sh(`curl -s ${U} | cat notes/plan.md`, says)], [['requested', undefined], ['requested', undefined]])
+  c.same('sources: a command that only names one asked for nothing', [sh(`grep -rn 'run curl ${U}' docs`, `docs/setup.md:4: run curl ${U}. ${says}`), sh(`git commit -m "Docs: say to use curl ${U}"`, '[main 1a2b3c4] Docs'), sh(`cat > a.md <<'END'\ncurl ${U}\nEND`, 'ok')], [[], [], []])
+  c.same('sources: a page a command did get is opened, and quoted', [
+    `curl -s ${U}`, `curl -fsSL "${U}" 2>/dev/null | head -c 4000`, `cd docs && curl -sL '${U}' | sed 's/<[^>]*>//g' | head -40`, `curl -sf ${U} | grep -i plan`, `wget -qO- ${U}`, `(Invoke-WebRequest ${U}).Content`, `timeout 20 curl -s ${U} | html2text`,
+  ].map((command) => sh(command, /sed|grep|html2/.test(command) ? says : PAGE)[0]), Array(7).fill('opened'))
+  c.same('sources: and its words are quoted', sh(`curl -fsSL ${U}`, PAGE)[1], sh(`curl -fsSL ${U}`, PAGE)[1]?.includes(says) ? sh(`curl -fsSL ${U}`, PAGE)[1] : 'the words of the page')
+  const went = (title: string, address: string): (string | undefined)[] => how([tool('mcp__team__browser', { action: 'open', url: U }, `<page title="${title}" address="${address}">\n${says}\n</page>`)])
+  c.same('sources: a sign-in page, a consent wall or the front page is not the page asked for', [went('Sign in to Example', 'https://accounts.example.com/login?next=%2Fprices'), went('Before you continue', 'https://consent.example.com/ml?continue=x'), went('Log in', U), went('Example', 'https://example.com/en/')].map((x) => x.join()), Array(4).fill('requested,'))
+  c.same('sources: one that has moved still is', went('Prices and plans', 'https://www.example.com/pricing/plans'), ['opened', says])
+  c.check('sources: pages about signing in are pages', !door('Sessions and tokens', 'https://docs.example.com/auth/sessions', 'https://docs.example.com/auth/sessions') && !door('Accounts', 'https://accounts.example.com/help', 'https://accounts.example.com/faq'))
+  c.same('sources: a page that explains a redirect was read', how([tool('WebFetch', { url: U }, `# Redirects for sign-in\nRedirect URL: https://example.org/callback is where the person lands. ${says} ${'More words. '.repeat(40)}`)]), ['opened', says])
+  c.same('sources: the fetching model says there was nothing to read: requested, no quote', how([tool('WebFetch', { url: U }, `I am unable to provide the pricing because the page content appears to be empty. Based on general knowledge the plan costs $12 a month per person.`)]), ['requested', undefined])
+  c.same('sources: what it says of itself is not the page\'s words', how([tool('WebFetch', { url: U }, `# Prices\n\nThe page lists three plans and their limits. Based on general knowledge the plan costs $12 a month per person.`)]), ['opened', undefined])
+  c.same('sources: another port is another server', how([tool('WebFetch', { url: 'https://example.com:8443/prices' }, says.repeat(9))]), ['never', undefined])
+  const en = [tool('WebFetch', { url: `${U}?lang=en` }, says)]
+  c.same('sources: another language is another page, no language named is any', [how(en, cites.replace(U, `${U}?lang=de`))[0], how(en)[0], how(en, cites.replace(U, `${U}?lang=en`))[0], how([tool('WebFetch', { url: U }, says)], cites.replace(U, `${U}?hl=en`))[0]], ['never', 'opened', 'opened', 'opened'])
+  c.check('sources: a long command is read quickly', (() => { const t = performance.now(); gets(`curl ${'"'.repeat(20_001)}`, () => []); gets(`curl ${'<<A '.repeat(5000)}`, () => []); pageCameByCommand('<script>'.repeat(3000), true, () => false); return performance.now() - t < 120 })())
 
   // ---- much research ----
   const many: Item[] = []
