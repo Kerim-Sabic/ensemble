@@ -90,15 +90,14 @@ function Greeting() {
     if (act?.watch) return void s.openChat(act.watch).then(() => useStore.getState().setView('live'))
     if (act?.open) void s.openChat(act.open)
   }
-  // The time left stands beside the one chat it is about.
-  const only = working.length === 1 && said.sub.includes('at work') ? working[0] : said.act?.watch && working.length === 1 ? working[0] : null
   return (
     <div className="welcome hello" data-says={said.kind} data-needs={needCount(needs)}>
       <div className="hello-row">
         <Overture />
         <div className="min-w-0 flex-1">
           <h1 title={said.title}>{said.title}</h1>
-          <p>{only ? said.sub.replace(/\.$/, '') : said.sub}{only && <PaceLeft chatId={only} dot />}</p>
+          {/* How long is left stands once on this page: on the tile of the chat it is about. */}
+          <p>{said.sub}</p>
         </div>
         {act && (
           <button type="button" className="hello-act" onClick={go}>
