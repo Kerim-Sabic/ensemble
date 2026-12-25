@@ -146,6 +146,7 @@ import stress189 from './stress189'
 import keep82 from './keep82'
 import light90 from './light90'
 import home90 from './home90'
+import undo90 from './undo90'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -318,4 +319,5 @@ export const CHECKS: [string, Checks][] = [
   ['code90: the project map: which files a request is about, find_code, and a project that means harm', code90],
   ['code90 in a chat: places with a request and with a task, the setting, and how long it takes here', code90chat],
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
+  ['undo90: what a whole request changed is taken back, byte for byte', undo90],
 ]

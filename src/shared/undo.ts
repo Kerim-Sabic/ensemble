@@ -1,0 +1,81 @@
+// Taking back what one request changed in the chat's folder, whoever changed it. The app keeps its own copy of
+// the folder's files from before and after each request (src/main/undo/), so it covers every agent on every model,
+// commands, new files and deleted ones.
+
+/** Why a file cannot simply be put back. `ready` can. */
+export type UndoState =
+  | 'ready'
+  /** Its bytes are no longer what the request left. Left alone. */
+  | 'changed-since'
+  /** It changed before a copy of how it was could be made. */
+  | 'unsure'
+  /** Too large to keep, or it could not be read. */
+  | 'not-kept'
+  /** It is already as it was before. */
+  | 'back'
+
+export interface UndoFile {
+  /** Relative to the chat's folder, with forward slashes. */
+  path: string
+  kind: 'new' | 'changed' | 'deleted'
+  /** Lines; null for a file that is not text, or not kept. */
+  added: number | null
+  removed: number | null
+  /** Who the record says changed it. Empty: a command, or you. */
+  by: string[]
+  via: 'edit' | 'command' | null
+  state: UndoState
+  /** Ticked when the list opens. */
+  ticked: boolean
+}
+
+export interface UndoRequest {
+  id: string
+  chatId: string
+  title: string
+  startedAt: number
+  endedAt: number
+  /** The closing row the one quiet button sits under. */
+  turnId?: string
+  /** Every closing row this request covers: their own per-reply undo gives way to this one. */
+  turnIds: string[]
+  files: number
+  /** `undone`: the files were taken back (some or all); they can be brought back. */
+  state: 'done' | 'undone'
+  /** How many files the last undo put back. */
+  undone?: number
+}
+
+export interface UndoPreview {
+  ok: boolean
+  error?: string
+  request?: UndoRequest
+  files: UndoFile[]
+}
+
+export interface UndoResult {
+  ok: boolean
+  error?: string
+  /** Files put back (or brought back). */
+  done: string[]
+  /** Those left as they are, each with why. */
+  left: { path: string; why: string }[]
+}
+
+export interface UndoDiff {
+  ok: boolean
+  error?: string
+  before: string
+  after: string
+  /** One of them is not text, or is too long to show. */
+  binary?: boolean
+}
+
+/** The words the next message to an agent starts with, so its picture of the files is not stale. */
+export function undoneNote(title: string, files: string[], back: boolean): string {
+  const list = files.slice(0, 40).join(', ') + (files.length > 40 ? ` and ${files.length - 40} more` : '')
+  const said = title.length > 120 ? `${title.slice(0, 119).trimEnd()}…` : title
+  return back
+    ? `(From Ensemble, not from the person.) The person brought back the file changes of "${said}": ${list}. They are as that request left them. Read a file again before you edit it.`
+    : `(From Ensemble, not from the person.) The person took back the file changes of "${said}": ${list}. They are as they were before it. Read a file again before you edit it.`
+}
