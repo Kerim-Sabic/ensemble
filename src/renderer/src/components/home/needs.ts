@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
-import { isBusy, useStore, type State } from '@/store'
+import { useStore, type State } from '@/store'
 import { useWants } from '@/lib/goto'
-import { needCount, needsPerson, type Want } from '@/lib/travel'
+import { atWorkIn, needCount, needsPerson, type Want } from '@/lib/travel'
 import { readyToRead } from './order'
 
 // What needs the person, and what is ready to be read: the one answer for the start page, the sidebar, Mission
@@ -11,9 +11,7 @@ let seen: { agents: State['agents']; sig: string } | undefined
 /** The chats in which somebody is at work and not merely waiting for an answer, as text that changes only when the set does. */
 const atWork = ({ agents }: State): string => {
   if (seen?.agents === agents) return seen.sig
-  const ids = new Set<string>()
-  for (const a of Object.values(agents)) if (isBusy(a) && a.phase !== 'waiting') ids.add(a.chatId)
-  seen = { agents, sig: [...ids].sort().join('\u0001') }
+  seen = { agents, sig: [...atWorkIn(agents)].sort().join('\u0001') }
   return seen.sig
 }
 

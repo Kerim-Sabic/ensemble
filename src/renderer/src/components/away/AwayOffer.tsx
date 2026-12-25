@@ -4,6 +4,7 @@ import { awayFor, countsOf, headline } from '@shared/away'
 import { useStore } from '@/store'
 import { useWants } from '@/lib/goto'
 import { api } from '@/lib/util'
+import { useAtWork } from '../home/needs'
 import { Button } from '../ui'
 import './away.css'
 import { dismissAway, openAway, useAway } from './state'
@@ -70,10 +71,11 @@ export function AwayOffer() {
   }, [id, shown])
 
   const wants = useWants()
+  const on = useAtWork()
   if (!offer || shown !== offer.id || modal || view === 'away') return null
   // The same sums as on the page, with what waits right now.
   const known = new Set(offer.chats.map((c) => c.chatId))
-  const waiting = new Set(offer.chats.filter((c) => c.review).map((c) => c.chatId))
+  const waiting = new Set(offer.chats.filter((c) => c.review && !on.includes(c.chatId)).map((c) => c.chatId))
   for (const w of wants) {
     if (w.kind === 'chat' && w.why !== 'reply' && w.why !== 'failed' && (w.why === 'ok' || known.has(w.chatId) || (w.at ?? 0) >= offer.from)) waiting.add(w.chatId)
   }

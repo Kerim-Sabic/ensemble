@@ -3,15 +3,17 @@
 // then what the watches found, then watches that keep failing. A question is answered right here where it can be; a
 // row that cannot be leads to its place. Each says what it is in a line or two; nothing about machinery.
 import { memo, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowUpRight, Check, CheckCheck, ChevronRight, Eye, Inbox as InboxIcon, ShieldQuestion, Target } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, CheckCheck, ChevronRight, Inbox as InboxIcon } from 'lucide-react'
 import type { InboxItem, Watch } from '@shared/watches'
 import { useStore } from '@/store'
 import { api, cn, relative } from '@/lib/util'
+import { goWant } from '@/lib/goto'
 import { needCount } from '@/lib/travel'
 import { useNeeds, useReady } from '../home/needs'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
-import { Button, Tip } from '../ui'
-import { groupInbox, lapseLine, needRows, tooLate } from './words'
+import { Button } from '../ui'
+import { AskRow, DoneButton, Meta, type AskActs } from './AskRow'
+import { groupInbox, needRows, tooLate } from './words'
 import { confirmWatch, openWatchEditor, useWatches, watchApi } from './state'
 import { plain } from '../auto/plain'
 
@@ -29,130 +31,29 @@ function Group({ title, count, hint, name, children }: { title: string; count: n
   )
 }
 
-const Meta = ({ parts }: { parts: React.ReactNode[] }) => (
-  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-ink-3">
-    {parts.filter(Boolean).map((p, i) => (
-      <span key={i} className="flex items-center gap-1.5">
-        {i > 0 && <span className="text-ink-4">·</span>}
-        {p}
-      </span>
-    ))}
-  </div>
-)
-
-/** Opens what an item is about: its chat when it has one, otherwise the watch that made it. */
-function useOpen(item: InboxItem, watch: Watch | undefined): (() => void) | null {
-  const openChat = useStore((s) => s.openChat)
-  const setView = useStore((s) => s.setView)
+/** Opens what an item is about: the request in its chat, its chat, otherwise the watch that made it. */
+function openerOf(item: InboxItem, watch?: Watch): (() => void) | null {
+  if (item.approval) return () => openRequest(item)
+  const { openChat, setView } = useStore.getState()
   if (item.chatId) return () => void openChat(item.chatId as string).then(() => setView('chat'))
   if (watch?.trigger.kind === 'url') return () => void api.openExternal(watch.trigger.kind === 'url' ? watch.trigger.url : '')
   if (watch?.trigger.kind === 'github') return () => void api.openExternal(`https://github.com/${watch.trigger.kind === 'github' ? watch.trigger.repo : ''}`)
   return null
 }
 
-const NeedsYou = memo(function NeedsYou({ item, watch, now }: { item: InboxItem; watch?: Watch; now: number }) {
-  const [busy, setBusy] = useState<string | null>(null)
-  const open = useOpen(item, watch)
-  const lapse = lapseLine(item.approval?.expiresAt, now)
-  const lapsed = lapse === 'Lapsed'
-  const proposed = item.confirmWatch ? watch : undefined
-  const act = async (what: string, f: () => Promise<unknown>): Promise<void> => {
-    setBusy(what)
-    try {
-      await f()
-      await watchApi.mark(item.id, { read: true, done: true })
-    } finally {
-      setBusy(null)
-    }
-  }
-  const answer = (d: 'allow' | 'deny'): Promise<void> => act(d, () => api.respondPermission(item.approval!.requestId, d))
-  // An approval leads with what will happen; its own title is what the icon says.
-  const op = item.operator
-  const head = item.approval && item.body && !op ? item.body : item.title
-  const body = item.approval && item.body ? '' : item.body
-  const Icon = item.approval ? ShieldQuestion : item.confirmWatch ? Eye : item.ref?.startsWith('goal:') || /goal/i.test(item.title) ? Target : AlertTriangle
-  const kind = item.approval ? 'Needs your OK' : item.confirmWatch ? 'Suggested watch' : item.ref?.startsWith('goal:') ? 'Goal' : null
-  return (
-    <div className="flex gap-3 px-4 py-3.5">
-      <Icon className={cn('mt-[2px] size-4 shrink-0', lapsed ? 'text-ink-4' : 'text-warn')} strokeWidth={1.9} aria-hidden />
-      <div className="min-w-0 flex-1">
-        <div className="text-[13.5px] leading-snug font-medium text-ink select-text">{head}</div>
-        {op ? (
-          <>
-            {(op.site || op.errand) && (
-              <p className="m-0 mt-0.5 truncate text-[12.5px] leading-snug text-ink-2 select-text">
-                {op.site}
-                {op.site && op.errand && <span className="mx-1.5 text-ink-4">·</span>}
-                {op.errand && <>for “{op.errand}”</>}
-              </p>
-            )}
-            {op.action.length > 0 && (
-              <div className="selectable mt-2 max-h-36 overflow-auto rounded-[9px] bg-surface-2 px-3 py-2 font-mono text-[12px] leading-[1.6] text-ink shadow-[inset_0_0_0_1px_var(--line)]">
-                {op.action.map((l, i) => (
-                  <div key={i} className="break-words">
-                    {l}
-                  </div>
-                ))}
-              </div>
-            )}
-            <Meta parts={[op.lapses, relative(item.at)]} />
-          </>
-        ) : (
-          <>
-            {body && <p className="m-0 mt-0.5 line-clamp-3 text-[12.5px] leading-snug whitespace-pre-line text-ink-2 select-text">{body}</p>}
-            <Meta parts={[kind, lapse && <span className={cn(lapsed ? 'text-ink-4' : 'font-medium text-warn')}>{lapse}</span>, !proposed && watch?.name, relative(item.at)]} />
-          </>
-        )}
-      </div>
-      <div className="flex shrink-0 items-start gap-1.5">
-        {item.approval && !lapsed ? (
-          <>
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void answer('deny')}>
-              Deny
-            </Button>
-            <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void answer('allow')}>
-              {busy === 'allow' ? 'Approving' : 'Approve'}
-            </Button>
-          </>
-        ) : proposed ? (
-          <>
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act('no', () => confirmWatch(proposed, false))}>
-              No
-            </Button>
-            <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => openWatchEditor(proposed)}>
-              Change
-            </Button>
-            <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void act('yes', () => confirmWatch(proposed, true))}>
-              Turn on
-            </Button>
-          </>
-        ) : (
-          <>
-            {open && (
-              <Button size="sm" variant="secondary" onClick={open}>
-                Open
-              </Button>
-            )}
-            <DoneButton id={item.id} />
-          </>
-        )}
-      </div>
-    </div>
-  )
-})
-
-function DoneButton({ id }: { id: string }) {
-  return (
-    <Tip label="Done">
-      <button onClick={() => void watchApi.mark(id, { read: true, done: true })} aria-label="Done" className="flex size-7 items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-hover hover:text-ink">
-        <Check className="size-4" strokeWidth={2} />
-      </button>
-    </Tip>
-  )
+/** Opens the request in its chat, on whoever asks, with its card in view. */
+function openRequest(item: InboxItem): void {
+  const chatId = item.approval!.chatId
+  const itemId = item.ref?.startsWith('perm:') ? item.ref.slice(5) : undefined
+  const asks = Object.values(useStore.getState().agents).find((a) => a.chatId === chatId && !!itemId && a.pendingItemId === itemId)
+  goWant({ kind: 'chat', chatId, why: 'ok', ...(asks ? { accountId: asks.accountId } : {}), ...(itemId ? { itemId } : {}) })
 }
 
+const done = (id: string): Promise<unknown> => watchApi.mark(id, { read: true, done: true })
+const ACTS: AskActs = { openerOf, done, confirm: confirmWatch, change: openWatchEditor }
+
 const Found = memo(function Found({ item, watch }: { item: InboxItem; watch?: Watch }) {
-  const open = useOpen(item, watch)
+  const open = openerOf(item, watch)
   const read = (): void => {
     if (!item.read) void watchApi.mark(item.id, { read: true })
   }
@@ -175,7 +76,7 @@ const Found = memo(function Found({ item, watch }: { item: InboxItem; watch?: Wa
             Open <ArrowUpRight className="size-3.5" />
           </Button>
         )}
-        <DoneButton id={item.id} />
+        <DoneButton onClick={() => void done(item.id)} />
       </div>
     </li>
   )
@@ -196,7 +97,7 @@ const Failed = memo(function Failed({ item, watch }: { item: InboxItem; watch?: 
             Check the watch
           </Button>
         )}
-        <DoneButton id={item.id} />
+        <DoneButton onClick={() => void done(item.id)} />
       </div>
     </li>
   )
@@ -209,6 +110,7 @@ export function InboxList({ now }: { now: number }) {
   const ready = useReady()
   const chats = useStore((s) => s.chats)
   const known = useMemo(() => new Set(chats.map((c) => c.id)), [chats])
+  const nameOf = (i: InboxItem): string | undefined => chats.find((c) => c.id === (i.approval?.chatId || i.chatId))?.title
   const [showDone, setShowDone] = useState(false)
   const byId = new Map((watches || []).map((w) => [w.id, w]))
   const g = groupInbox(items || [])
@@ -238,7 +140,7 @@ export function InboxList({ now }: { now: number }) {
           <li key={r.key} data-need={r.key}>
             {r.want && <div className="px-1.5 py-1"><NeedsYouRow want={r.want} dense /></div>}
             {r.items.map((i) => (
-              <NeedsYou key={i.id} item={i} watch={i.watchId ? byId.get(i.watchId) : undefined} now={now} />
+              <AskRow key={i.id} item={i} chat={nameOf(i)} watch={i.watchId ? byId.get(i.watchId) : undefined} now={now} acts={ACTS} />
             ))}
           </li>
         ))}
@@ -260,7 +162,7 @@ export function InboxList({ now }: { now: number }) {
       </Group>
       <Group title="Too late to answer" count={late.length}>
         {late.map((i) => (
-          <li key={i.id}><NeedsYou item={i} watch={i.watchId ? byId.get(i.watchId) : undefined} now={now} /></li>
+          <li key={i.id}><AskRow item={i} chat={nameOf(i)} watch={i.watchId ? byId.get(i.watchId) : undefined} now={now} acts={ACTS} /></li>
         ))}
       </Group>
       {g.done.length > 0 && (

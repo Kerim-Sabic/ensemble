@@ -20,11 +20,13 @@ export function operatorInboxWords(item: PermissionLike): Pick<InboxItem, 'title
   const site = text(input.site, 80)
   const errand = text(input.errand, 90)
   const what = text(input.what, 200)
-  const action = Array.isArray(input.action) ? input.action.map((x) => text(x, 200)).filter(Boolean).slice(0, 8) : []
+  const said = Array.isArray(input.action) ? input.action.map((x) => text(x, Infinity)).filter(Boolean) : []
+  const action = said.slice(0, 8).map((x) => text(x, 200))
+  const cut = said.length > 8 || said.some((x) => x.length > 200) || text(input.what, Infinity).length > 200
   // What the action is: the exact lines, with the one-line summary first so the block says everything that will happen.
   const lines = [...(what ? [`what · ${what}`] : []), ...action]
   const lapses = text(input.lapses, 160)
   // The body is the short fallback for anything that shows one line (a notification, an older phone page).
   const body = [site && `On ${site}`, errand && `for “${errand}”`].filter(Boolean).join(' ')
-  return { title: text(item.title, 120), body: body ? `${body}.` : '', operator: { ...(site ? { site } : {}), ...(errand ? { errand } : {}), action: lines, lapses } }
+  return { title: text(item.title, 120), body: body ? `${body}.` : '', operator: { ...(site ? { site } : {}), ...(errand ? { errand } : {}), action: lines, lapses, ...(cut ? { cut } : {}) } }
 }
