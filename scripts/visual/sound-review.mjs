@@ -78,7 +78,7 @@ async function busy() {
   await show('gpt-6.3-astra')
   if (!document.querySelector('.send-task[data-steers]')) throw Error('A matching turn should take this message now')
   await show('gpt-6.1-sol')
-  if (!document.querySelector('button[aria-label^="Queue"]')) throw Error('A different model should queue this message')
+  if (!document.querySelector('.send-task[aria-label^="Send: the approved audio"]')) throw Error('A different model should queue this message')
   return 'The label matches the model already working.'
 }
 
@@ -86,7 +86,7 @@ async function checkSend() {
   let sent
   window.__ensemble.setState({ send: async (_, files, to, opts) => { sent = { files, to, opts }; return true } })
   await pauseDemo(300)
-  document.querySelector('button[aria-label^="Queue"]').click()
+  document.querySelector('.send-task[aria-label^="Send: the approved audio"]').click()
   await pauseDemo(400)
   if (sent?.opts?.steer || sent?.files?.length !== 2 || sent.files[0].nativeAudioFor !== demoLead ||
       sent.files[0].nativeAudioModel !== 'gpt-6.3-astra' || sent.files[1].nativeAudioFor) throw Error('Unexpected send or approval')
