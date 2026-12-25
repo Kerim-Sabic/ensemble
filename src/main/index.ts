@@ -743,7 +743,11 @@ function registerIpc(): void {
     paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
     paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
-    openChat: (id: string, first?: string) => parts.begin(hub.aboutChat(id), first),
+    openChat: (id: string, first?: string) => {
+      const about = hub.aboutChat(id)
+      hub.knowProject(about.chat, hub.lead(about.chat))
+      return parts.begin(about, first)
+    },
     openChatPart: (key: string) => parts.next(key),
     checkActivity: (chatId: string, accountId: string, includeSettled?: boolean) => hub.checkActivity(chatId, accountId, includeSettled === true),
     updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
@@ -1227,6 +1231,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     hub = new Hub({
       geminiRelay: !TESTING && exists(relay) ? relay : undefined,
       projectSignals: DEMO ? undefined : projectSignals,
+      projectMap: !DEMO,
       dataDir,
       version: app.getVersion(),
       demo: DEMO,

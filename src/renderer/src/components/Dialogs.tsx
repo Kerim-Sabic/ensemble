@@ -675,6 +675,10 @@ export function SettingsDialog() {
             hint="In Auto, greetings, short questions and small follow-ups get a quick, light answer. An effort you chose stays.">
             <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
           </SRow>
+          <SRow label="Know my projects" keywords="code index search files map find context faster start"
+            hint="Agents start with the files a request is most likely about. The map is made and kept on this computer.">
+            <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
+          </SRow>
           <SRow wide label="Use idle accounts" keywords="automatic routing balance spare worker Google sign in provider"
             hint="Shares automatic work among accounts that are free, which saves the lead’s allowance. Gemini only joins chats you are in.">
             <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />

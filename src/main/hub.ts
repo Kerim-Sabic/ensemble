@@ -160,6 +160,8 @@ import { WorkCopies } from './copies'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
 import { asideWords, reviewsIn } from '@shared/work-copies'
+import { ProjectMap } from './code/map'
+import { findCodeTool } from './code/tool'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
@@ -179,6 +181,8 @@ export interface HubHost {
   geminiRelay?: string
   /** Bounded local marker inspection. Off for scripted and terminal runs by default. */
   projectSignals?: ReadProject
+  /** Know the files of a chat's project (src/main/code). Off for scripted and terminal runs by default. */
+  projectMap?: boolean
   dataDir: string
   version: string
   demo: boolean
@@ -551,6 +555,8 @@ export class Hub implements SessionHost {
   readonly away: Away
   /** What each chat has to show beside the conversation (src/main/preview). */
   readonly results: Results
+  /** Which files of a project a request is about (src/main/code). */
+  readonly map: ProjectMap
   private vault: Vault | null = null
   private saveChats: ReturnType<typeof debounce<[]>>
   private chatIndexSaved = false
@@ -836,6 +842,12 @@ export class Hub implements SessionHost {
     }
     this.folders = readJson<Folder[]>(this.file('folders.json'), []).sort((a, b) => a.order - b.order)
     this.startup = new StartupSeen(this.file('startup-seen.json'))
+    this.map = new ProjectMap({
+      dataDir: this.dataDir,
+      enabled: () => !!this.host.projectMap && this.settings.projectMap !== false,
+      state: (map) => this.emit({ type: 'project-map', map }),
+      log: (line) => console.error(line),
+    })
     this.saveChats = debounce(() => { this.chatIndexSaved = writeJson(this.file('chats.json'), [...this.chats.values()]) }, 400)
     this.auto = new Autopilot({
       demo: host.demo,
@@ -1132,6 +1144,7 @@ export class Hub implements SessionHost {
       this.copies.show(true)
     }
     if (before.idleAccounts && !this.settings.idleAccounts) this.awaitingBrief.clear()
+    if (before.projectMap !== false && this.settings.projectMap === false) this.map.forget()
     if (before.parallelWork && !this.settings.parallelWork) {
       for (const offer of this.parallelOffers.values()) offer.abort()
     }
@@ -1151,7 +1164,7 @@ export class Hub implements SessionHost {
       this.emit({ type: 'vault', vault: this.vaultInfo() })
     }
     // Anything that changes what agents are told or which tools they hold means a fresh start for them.
-    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'holdReports', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
+    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'holdReports', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k]) || (this.settings.projectMap === false) !== (before.projectMap === false)
     // The person's own browser: only switching it off or back on changes the tools ("ask" and "on" hold the same one).
     const yours = (this.settings.yourBrowser === 'off') !== (before.yourBrowser === 'off')
     if (yours || (before.yourBrowser === 'on' && this.settings.yourBrowser === 'ask')) this.hands.revokeBrowser()
@@ -4002,6 +4015,26 @@ ${task.brief}`.slice(0, 3000)
   private adopted: string | null = null
 
   /**
+   * The person opened a chat or is typing in one: its project is read ahead, so that the likely places are there with
+   * the message. Under the same rule as starting a program early: not in a folder that would run something of its own
+   * before the person has sent a message there.
+   */
+  knowProject(chat: Pick<Chat, 'id' | 'cwd' | 'shared'>, account: Account | null | undefined, text = ''): void {
+    if (!this.host.projectMap || !account || chat.shared || !this.startup.early(account.id, chat.cwd, account.provider)) return
+    this.map.warm(chat.cwd, text)
+  }
+
+  /** Looks up the likely places for a request or a task as it starts, and tells the window what was given. */
+  private placesFor(chat: Chat, to: Account, ref: string, text: string, task = false): Pending['places'] {
+    if (!this.host.projectMap || this.settings.projectMap === false || chat.shared || chat.imported || to.provider === 'operator') return
+    return async () => {
+      const found = await this.map.pack(chat.cwd, text, { checks: task, coding: !task || !!taskProfile(text).coding })
+      if (found) this.emit({ type: 'project-map', given: { chatId: chat.id, accountId: to.id, ref, places: found.files.length, ms: found.ms, files: found.files } })
+      return found
+    }
+  }
+
+  /**
    * The person is typing: the program their message will go to is started now, so Send does not wait
    * for it. Claude and ChatGPT, whose programs stay for the whole chat. Nothing reaches a model. True when ready.
    */
@@ -4009,6 +4042,7 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(chatId)
     const account = this.accounts.get(to)
     const text = draft.trim()
+    if (chat && text) this.knowProject(chat, account, text)
     if (!chat || !account || !this.mayPrepare(chat, account, text) || !this.spare.room) return false
     const session = this.session(chat, account)
     if (session.busy) return false
@@ -4029,6 +4063,7 @@ ${task.brief}`.slice(0, 3000)
     const text = draft.trim()
     if (!text || !account || !this.spare.room) return false
     const at = this.draftChat(input)
+    this.knowProject(at, account, text)
     let held = this.spare.value
     if (held && !(held.session.account.id === to && this.sameNewChat(held, at))) {
       this.spare.drop()
@@ -4484,10 +4519,14 @@ ${task.brief}`.slice(0, 3000)
       !attachments.length && !spots && !chat.shared && !chat.watchId && !chat.imported && !chat.goal &&
       account.provider !== 'operator' && !this.guard.gateFor(chat.id, account.id) &&
       path.resolve(chat.cwd) !== path.resolve(os.homedir()) && projectRequest(fit, text) ? chat.cwd : undefined
+    // The likely places go with the same requests, and with those that come with a picture of the screen.
+    const mapped = !control && !leadIn && !jsonOnly && !cut && !media.review && !chat.watchId &&
+      attachments.every((a) => /\.(?:png|jpe?g|webp|gif|bmp)$/i.test(a.path)) && !this.guard.gateFor(chat.id, account.id) && projectRequest(fit, text)
     session.enqueue({
       kind: 'user',
       study: studying ? this.studies.start({ chatId: chat.id, itemId: item.id, topic: topicLine(studying), lead: { id: account.id, name: account.name, provider: account.provider } }) : undefined,
       project: projectRoot ? { root: projectRoot, read: this.host.projectSignals! } : undefined,
+      places: mapped ? this.placesFor(chat, account, item.id, text) : undefined,
       text: (plan?.hint || '') + leadIn + body,
       nativeVideoFor: reviewModel ? account.id : undefined,
       nativeVideoNote: reviewModel ? reviewNote : undefined,
@@ -5612,6 +5651,8 @@ ${task.brief}`.slice(0, 3000)
       itemIds: [...pre.itemIds, item.id],
       taskId: task.id,
       run: run && (run.model || run.effort) ? run : undefined,
+      // A reviewed group works from exactly the words the person approved.
+      places: task.parallel || note ? undefined : this.placesFor(chat, to, task.id, `${task.title}\n${task.brief}`, true),
     })
   }
 
@@ -8410,6 +8451,10 @@ ${task.brief}`.slice(0, 3000)
         run: async (a) => this.skills.propose({ name: String(a.name || ''), description: String(a.description || ''), body: String(a.body || ''), sources: Array.isArray(a.sources) ? a.sources.map(String) : [], lesson: !!a.lesson }, this.studies.proposing(session.key, chat.id, { id: me.id, name: me.name, provider: me.provider }, String(a.name || '').trim())),
       },
     )
+    if (this.host.projectMap && this.settings.projectMap !== false) {
+      // On a task with a work copy of its own, the code is the one there.
+      tools.push(findCodeTool(this.map, () => (session.currentTaskId && this.findTask(chat.id, session.currentTaskId)?.worktree?.state === 'active' && this.findTask(chat.id, session.currentTaskId)?.worktree?.path) || chat.cwd))
+    }
     const vault = this.vault?.exists ? this.vault : null
     if (vault) {
       tools.push(
@@ -9290,6 +9335,7 @@ ${task.brief}`.slice(0, 3000)
     this.clockwork.dispose()
     this.resources.dispose()
     this.failover.dispose()
+    this.map.close()
     if (this.renewTimer) clearInterval(this.renewTimer)
     this.connectors.cancelSignIn()
     void this.connectors.colab.close()

@@ -275,6 +275,8 @@ export interface Settings {
   idleAccounts?: boolean
   /** A lighter reply for simple messages in Auto (on unless false), and, when true, activity questions answered without a provider. */
   quickReplies?: boolean
+  /** Know which files a request is about, and give them along with it (on unless false). src/main/code. */
+  projectMap?: boolean
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
@@ -1384,6 +1386,8 @@ export type HubEvent =
   | { type: 'result'; result: import('./preview').ResultState }
   /** A question on the side, its answer as it is written, or its thread cleared (src/shared/side.ts). */
   | import('./side').SideEvent
+  /** What the app knows of a project's files moved on, or likely places went along with a request (src/shared/code-map.ts). */
+  | import('./code-map').ProjectMapEvent
 
 export interface SendRequest {
   /** What the person pointed at in a page of this chat, and what should change there. The words of the message may be empty. */
