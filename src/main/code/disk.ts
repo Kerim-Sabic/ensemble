@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Commit } from './rank'
+import { hush } from './hush'
 import { fits, wanted } from './skip'
 
 /** More than this and only names and what changed lately are kept. */
@@ -154,6 +155,6 @@ export async function history(root: string, since: string | null, max = 1500): P
   return out.split('\x01').slice(1).map((c) => {
     const [first = '', rest = ''] = c.split('\x03')
     const [id = '', at = '0', subject = ''] = first.split('\x02')
-    return { id, at: Number(at), subject: subject.slice(0, 300), files: rest.split('\0').map((f) => f.replace(/^\n/, '')).filter(Boolean).slice(0, 200) }
+    return { id, at: Number(at), subject: hush(subject.slice(0, 300), true), files: rest.split('\0').map((f) => f.replace(/^\n/, '')).filter(Boolean).slice(0, 200) }
   })
 }

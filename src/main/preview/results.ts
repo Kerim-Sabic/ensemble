@@ -107,17 +107,24 @@ export class Results {
     await this.fill(chatId)
     const list = this.store.list(chatId)
     const gone = new Set<string>()
+    const away = new Set<string>()
     await Promise.all(list.map(async (s) => {
-      if (!s.full || (await isFile(s.full))) return
-      gone.add(s.id)
+      if (!s.full) return
+      const there = await isFile(s.full)
+      // A build that empties its folder, another branch, a drive that is off: it comes back with all its versions.
+      if (this.store.seen(chatId, s, there, there || (await isFolder(holder(folders, s.full) || path.parse(s.full).root)))) gone.add(s.id)
+      if (there) return
+      away.add(s.id)
       // The work copy it was in is merged: the same page stands in the project now.
       const now = this.host.settled?.(chatId, s.full)
       if (now && holder(folders, now) && (await isFile(now)))
         this.store.put(chatId, { kind: s.kind, title: s.title, full: now, path: within(folders[0], now) ? path.relative(folders[0], now) : undefined, by: s.by, note: s.note, from: s.from, at: s.at, was: s })
+      else return
+      gone.add(s.id)
     }))
     if (gone.size) this.store.drop(chatId, gone)
     const run = this.dev.get(chatId)
-    return { chatId, shown: order(this.store.list(chatId)), scripts: await this.dev.scripts(folders[0]), ...(run ? { run } : {}) }
+    return { chatId, shown: order(this.store.list(chatId).filter((s) => !away.has(s.id))), scripts: await this.dev.scripts(folders[0]), ...(run ? { run } : {}) }
   }
 
   /** A chat from before 9.0: what its agents wrote is read from its rows, once. */
@@ -133,7 +140,9 @@ export class Results {
           for (const f of filesWritten(it.name, it.input)) files.set(f, { by: '', at: it.ts })
         }
         await this.take(chatId, files)
-        this.store.save(chatId)
+        // Its folder is not there now (a drive that is off): asked again next time.
+        const home = this.host.folders(chatId)?.[0]
+        if (home && (await isFolder(home))) this.store.filled(chatId)
       })().finally(() => this.first.delete(chatId))
       this.first.set(chatId, going)
     }
@@ -211,7 +220,7 @@ export class Results {
     const s = this.store.list(chatId).find((x) => x.id === id)
     const folders = this.host.folders(chatId)
     const now = s?.versions?.at(-1)
-    if (this.over || !this.draw || !folders || !s || (now?.drawn || 0) >= s.at) return false
+    if (this.over || !this.draw || !folders || !s || s.away || (now?.drawn || 0) >= s.at) return false
     const app = s.kind === 'app' && !!s.url
     if (!app && (!s.full || (s.kind !== 'page' && s.kind !== 'picture'))) return false
     // A program that is not known to run has nothing to show, and is not asked.
@@ -271,7 +280,7 @@ export class Results {
     if (!/^[\w-]+$/.test(chatId)) return undefined
     for (const s of order(this.store.list(chatId))) {
       const v = s.versions?.at(-1)
-      if (s.kind === 'page' && v?.look && v.at >= since && fs.existsSync(v.look)) return v.look
+      if (s.kind === 'page' && !s.away && v?.look && v.at >= since && fs.existsSync(v.look)) return v.look
     }
     return undefined
   }
@@ -383,6 +392,7 @@ export class Results {
       const page = await answers(url)
       if (!page) continue
       if (!page.html) return
+      await this.fill(chatId)
       this.store.put(chatId, { kind: 'app', url: old?.url || url, title: titleOf(script || 'Running program', page.html), by, from: 'found' })
       this.up.add(key)
       return this.tell(chatId)
@@ -650,6 +660,7 @@ const holder = (folders: string[], file: string): string | undefined => folders.
 const reals = async (folders: string[]): Promise<string[]> => (await Promise.all(folders.map((f) => fs.promises.realpath(f).catch(() => '')))).filter(Boolean)
 
 const isFile = (f: string): Promise<boolean> => fs.promises.stat(f).then((s) => s.isFile(), () => false)
+const isFolder = (f: string): Promise<boolean> => fs.promises.stat(f).then((s) => s.isDirectory(), () => false)
 
 /** The app's own window while it is being developed: a frame with it would be the app itself. */
 const own = (url: string): boolean => {
