@@ -152,7 +152,7 @@ export default async function (c: Ctx): Promise<void> {
     same('record: what the request left behind', r.done, { at: t + 5, status: 'done', files: 2, checks: [{ what: 'Tests', passed: false, summary: 'Tests  2 failed | 12 passed (14)' }] })
     same('record: a check that passed afterwards is no longer failing', fromRecord([...failing, tool(t + 6, { run: { what: 'Tests', passed: true, summary: '14 passed' } })], 'm').failed, undefined)
     same('record: another check passing does not clear it', fromRecord([...failing, tool(t + 6, { run: { what: 'Build', passed: true } })], 'm').failed?.what, 'Tests')
-    same('record: no record, nothing', fromRecord([], 'm'), { pictures: [] })
+    same('record: no record, nothing', fromRecord([], 'm'), { pictures: [], began: 0 })
     same('record: pictures it made, the newest first, sound and video left out', fromRecord([start, { t: 'made', ts: t + 1, agent: 'm', path: 'C:\\p\\one.png' }, { t: 'made', ts: t + 2, agent: 'm', path: 'C:\\p\\clip.mp4', media: 'video' }, { t: 'made', ts: t + 3, agent: 'm', path: 'C:\\p\\two.webp' }, end(t + 4)] as TraceRecord[], 'm').pictures, ['C:\\p\\two.webp', 'C:\\p\\one.png'])
     same('finished: said as counted', [finishedLine({ files: 4, checks: [{ what: 'Tests', passed: true, summary: 'Tests  87 passed (87)' }], status: 'done' }), finishedLine({ files: 1, checks: [{ what: 'Build', passed: true }], status: 'done' }), finishedLine({ files: 0, checks: [{ what: 'Tests', passed: false, summary: '2 failed | 12 passed' }], status: 'interrupted' }), finishedLine({ files: 0, checks: [], status: 'done' })], ['4 files changed, 87 tests passed', '1 file changed, build passed', '2 tests failed, stopped early', ''])
     same('git: changed files, a rename counted once', changedIn(' M src/a.ts\0?? new file.txt\0R  b.ts\0old.ts\0D  gone.ts\0'), ['src/a.ts', 'new file.txt', 'b.ts', 'gone.ts'])
@@ -258,6 +258,15 @@ export default async function (c: Ctx): Promise<void> {
     records.set('made', [{ t: 'turn-start', ts: t, agent: 'main', name: 'Main', depth: 0, kind: 'user', permission: 'ask', provider: 'claude' }, { t: 'tool', ts: t + 1, agent: 'main', id: 'a', name: 'Write', input: '', ok: true, paths: [path.join(root, 'a.ts'), path.join(root, 'b.ts')] }, { t: 'tool', ts: t + 2, agent: 'main', id: 'b', name: 'Bash', input: 'npm test', ok: true, run: { what: 'Tests', passed: true, summary: 'Tests  87 passed (87)' } }, { t: 'made', ts: t + 3, agent: 'main', path: path.join(root, 'gone.png') }, { t: 'made', ts: t + 3, agent: 'main', path: pic }, { t: 'turn-end', ts: t + 4, agent: 'main', item: 'i', status: 'done' }] as TraceRecord[])
     const fin = await next.home(plain, ['made', 'fail', 'nobody', 'plan'])
     same('finished: what a chat left behind, with the picture that is still there', fin.done.map((d) => [d.chatId, finishedLine(d), d.picture ? path.basename(d.picture) : null]), [['made', '2 files changed, 87 tests passed', 'hero.png'], ['fail', '3 tests failed', null]])
+
+    // A page's own picture says more than a picture that was made for it, and is there only a moment after the work ended.
+    const looks: Record<string, number> = {}
+    let drawn = false
+    const paged = new NextSteps(host({ look: (chatId, since) => { looks[chatId] = since; return drawn && chatId === 'made' ? path.join(root, 'look.jpg') : undefined } }))
+    const shotOf = async (): Promise<string | null> => { const d = (await paged.home(plain, ['made'])).done[0]; return d?.picture ? path.basename(d.picture) : null }
+    const before = await shotOf()
+    drawn = true
+    same('finished: the picture of the page takes its place as soon as there is one, for the last request only', [before, await shotOf(), looks.made], ['hero.png', 'look.jpg', t])
 
     // ───── a real git project, made here ─────
     let hasGit = true
@@ -376,8 +385,8 @@ export default async function (c: Ctx): Promise<void> {
       const began = Date.now()
       const quick = await slow.home(repo)
       check('slow git: the answer does not wait for it', quick.late === true && Date.now() - began < 300 && !quick.steps.some((s) => s.kind === 'unpushed'), `${Date.now() - began} ms`)
-      await c.pause(1400)
-      const later = await slow.home(repo)
+      let later = quick
+      for (let i = 0; i < 40 && later.late; i++) { await c.pause(200); later = await slow.home(repo) }
       check('slow git: and the next answer has it', !later.late && later.steps.some((s) => s.kind === 'unpushed'))
       const dead = new NextSteps(host({ git: async () => null }))
       same('broken git: a git that fails says nothing and breaks nothing', (await dead.home(repo)).steps, [])

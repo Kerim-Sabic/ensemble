@@ -204,6 +204,16 @@ export class Results {
       if (/^look-[0-9a-f]+-\d+-[a-z0-9]+\.jpg$/.test(f) && !kept.has(f)) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined)
   }
 
+  /** A picture of the newest page the chat made since a moment, for the places that list chats. */
+  lookSince(chatId: string, since: number): string | undefined {
+    if (!/^[\w-]+$/.test(chatId)) return undefined
+    for (const s of order(this.store.list(chatId))) {
+      const v = s.versions?.at(-1)
+      if (s.kind === 'page' && v?.look && v.at >= since && fs.existsSync(v.look)) return v.look
+    }
+    return undefined
+  }
+
   /** Every event of the hub passes here: a look at its kind, and nothing more unless a step ended or a command printed an address. */
   observe(ev: HubEvent): void {
     if (this.over) return

@@ -36,6 +36,8 @@ export interface NextHost {
   rows(chatId: string, accountId: string): Item[] | undefined
   /** The newest part of a chat's record since a moment, never more than `budget` bytes. */
   records(chatId: string, from: number, budget: number): Promise<TraceRecord[]>
+  /** A picture of the page a chat made since a moment (src/main/preview): it says more than any other picture of the work. */
+  look?(chatId: string, since: number): string | undefined
   /** Runs git in a folder and gives what it printed, or null when it failed. Replaced in checks. */
   git?: (cwd: string, args: string[]) => Promise<string | null>
   /** How long an answer waits for git before it goes without (ms). */
@@ -89,7 +91,7 @@ async function inGit(cwd: string): Promise<boolean> {
 
 export class NextSteps {
   private dismissed: Dismissed | null = null
-  private chatCache = new Map<string, { key: string; facts: ChatFacts; done: Finished | null }>()
+  private chatCache = new Map<string, { key: string; facts: ChatFacts; done: Finished | null; began: number }>()
   private gitCache = new Map<string, { at: number; facts: GitFacts | null; run?: Promise<GitFacts | null> }>()
   /** The longest unbroken piece of work on the app's thread in the last answer, in ms. */
   private thread = 0
@@ -185,16 +187,23 @@ export class NextSteps {
 
   // ───────────── one chat ─────────────
 
+  /** The page's picture is drawn a moment after the work has ended, so it is asked for each time and not kept. */
+  private pictured<T extends { done: Finished | null; began: number }>(chatId: string, x: T): T {
+    const look = x.done && this.host.look?.(chatId, x.began)
+    return look ? { ...x, done: { ...x.done!, picture: look } } : x
+  }
+
   private async chat(chat: Chat, now: number, cost: Record<string, number>): Promise<{ facts: ChatFacts; done: Finished | null }> {
     const busy = this.host.busy(chat.id)
     const key = `${chat.updatedAt}:${busy ? 1 : 0}:${chat.recovery?.at || 0}:${chat.toReview?.n || 0}`
     const had = this.chatCache.get(chat.id)
-    if (had && had.key === key) return had
+    if (had && had.key === key) return this.pictured(chat.id, had)
     const facts: ChatFacts = { id: chat.id, title: chat.title, updatedAt: chat.updatedAt, busy }
     if (chat.recovery) facts.recovery = { at: chat.recovery.at, tasks: chat.recovery.tasks.length, agents: chat.recovery.agents.length }
     if (chat.toReview && chat.toReview.n > 0) facts.reviews = { n: chat.toReview.n, at: chat.toReview.at }
     const lead = this.host.lead(chat)
     let done: Finished | null = null
+    let began = 0
     if (!busy) {
       const [rows, recs] = await Promise.all([
         lead ? this.rows(chat.id, lead.id, cost) : Promise.resolve(null),
@@ -209,14 +218,15 @@ export class NextSteps {
       const read = this.slice(cost, 'check', () => fromRecord(recs, lead?.id))
       if (read.failed) facts.failed = read.failed
       if (read.done) {
+        began = read.began
         const picture = await firstThere(read.pictures)
         done = { chatId: chat.id, ...read.done, ...(picture ? { picture } : {}) }
       }
     }
-    const out = { key, facts, done }
+    const out = { key, facts, done, began }
     this.chatCache.set(chat.id, out)
     if (this.chatCache.size > 200) this.chatCache.delete(this.chatCache.keys().next().value as string)
-    return out
+    return this.pictured(chat.id, out)
   }
 
   /** The lead's rows: from the engine when the chat is open in it, otherwise from its file when that is small and whole. */
@@ -399,7 +409,7 @@ export function addedIn(patch: string, at: number): { file: string; text: string
  * From a chat's record: the check whose last run failed (a suite that passed later is not one), and what the last
  * request left behind: files changed, each check as it last ran, pictures made, and how the lead's reply ended.
  */
-export function fromRecord(recs: TraceRecord[], leadId?: string): { failed?: ChatFacts['failed']; done?: Omit<Finished, 'chatId' | 'picture'>; pictures: string[] } {
+export function fromRecord(recs: TraceRecord[], leadId?: string): { failed?: ChatFacts['failed']; done?: Omit<Finished, 'chatId' | 'picture'>; pictures: string[]; began: number } {
   let from = 0
   for (let i = recs.length - 1; i >= 0; i--) {
     const r = recs[i]
@@ -427,6 +437,7 @@ export function fromRecord(recs: TraceRecord[], leadId?: string): { failed?: Cha
     ...(bad ? { failed: { what: bad[0], summary: bad[1].summary, at: bad[1].at } } : {}),
     ...(end ? { done: { at: end.at, status: end.status, files: files.size, checks: [...checks].map(([what, v]) => ({ what, ...v })) } } : {}),
     pictures: pictures.reverse().slice(0, 4),
+    began: recs[from]?.ts || 0,
   }
 }
 
