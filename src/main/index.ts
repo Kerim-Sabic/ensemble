@@ -11,7 +11,6 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
-import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
@@ -41,6 +40,7 @@ import { QuickBar } from './quick'
 import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
+import { updaterSdk } from './lazy'
 import { roomShort, startUpdateChecks, type UpdateRoom } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
@@ -1091,8 +1091,8 @@ function startUpdates(): void {
     }))
     return roomShort(size, drives)
   }
-  updates = startUpdateChecks(electronUpdater.autoUpdater, {
-    createToken: () => new electronUpdater.CancellationToken(),
+  updates = startUpdateChecks(updaterSdk().autoUpdater, {
+    createToken: () => new (updaterSdk().CancellationToken)(),
     prepareInstall: async () => {
       await stopOperator()
       if (operatorRunning()) throw new Error('Operator shutdown is still in progress')

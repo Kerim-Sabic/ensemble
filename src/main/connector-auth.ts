@@ -2,7 +2,7 @@ import { googleConsent, googleGrant, type googleClient } from './google-youtube'
 import http from 'node:http'
 import crypto from 'node:crypto'
 import type { AddressInfo } from 'node:net'
-import { auth, type OAuthClientProvider, type OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js'
+import type { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js'
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js'
 
 /**
@@ -134,6 +134,7 @@ export async function renew(url: string, s: OAuthState, save: (s: OAuthState) =>
   const p = new Provider(s, save, s.redirect, null)
   // The shared rotation has its own deadline, independent of a cancelled turn.
   const timeout = AbortSignal.timeout(60_000)
+  const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
   const r = await auth(p, {
     serverUrl: url,
     fetchFn: (endpoint, init) => fetch(endpoint, { ...init, signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout }),
@@ -244,6 +245,7 @@ export async function signIn(
       save(next)
       return
     }
+    const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
     const first = await auth(provider, { serverUrl: url, fetchFn })
     signal.throwIfAborted()
     if (first !== 'AUTHORIZED') {

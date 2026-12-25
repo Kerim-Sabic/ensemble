@@ -1,18 +1,8 @@
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { isLimitNotice, isLimitText } from '@shared/limits'
-import {
-  query,
-  createSdkMcpServer,
-  tool,
-  type McpServerConfig,
-  type ModelInfo,
-  type Options,
-  type PermissionMode,
-  type Query,
-  type SDKMessage,
-  type SDKUserMessage,
-} from '@anthropic-ai/claude-agent-sdk'
+import type { McpServerConfig, ModelInfo, Options, PermissionMode, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { claudeSdk } from '../lazy'
 import type { AccountUsage, CommandInfo, ModelOption, PermissionLevel, QuestionSpec, RewindPreview, UsageWindow } from '@shared/types'
 import type { TurnUsage } from '@shared/usage'
 import { AsyncQueue, cleanEnv, clip, mimeOf, uid } from '../util'
@@ -79,6 +69,7 @@ export function claudeUsage(
 }
 
 function teamServer(tools: TeamTool[]) {
+  const { createSdkMcpServer, tool } = claudeSdk()
   return createSdkMcpServer({
     name: 'team',
     version: '1.0.0',
@@ -363,7 +354,7 @@ export class ClaudeRuntime implements AgentRuntime {
     if (o.model) options.model = o.model
     if (o.effort) options.effort = o.effort as Options['effort']
 
-    this.q = query({ prompt: this.input, options })
+    this.q = claudeSdk().query({ prompt: this.input, options })
     void this.consume(this.q)
   }
 
@@ -980,7 +971,7 @@ const pct = (w: { utilization: number | null; resets_at: string | null } | null 
  */
 export async function probeClaude(configDir: string | null, cwd: string, executable?: string | null, modelsOnly = false): Promise<ClaudeProbe> {
   const input = new AsyncQueue<SDKUserMessage>()
-  const q = query({
+  const q = claudeSdk().query({
     prompt: input,
     options: {
       cwd,
@@ -1072,7 +1063,7 @@ export async function askClaudeOnce(o: {
   if (o.signal?.aborted) throw new Error('Cancelled.')
   o.signal?.addEventListener('abort', stop)
   const timer = o.timeoutMs ? setTimeout(stop, o.timeoutMs) : null
-  const q = query({
+  const q = claudeSdk().query({
     prompt: o.prompt,
     options: {
       cwd: o.cwd,
