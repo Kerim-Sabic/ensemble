@@ -236,6 +236,8 @@ export interface SendOptions {
   work?: { requestId: string }
   /** "Think longer" on a quick reply (SendRequest.thorough). */
   thorough?: boolean
+  /** Spots in a page of this chat that the message is about (SendRequest.marks). */
+  marks?: SendRequest['marks']
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`
@@ -904,6 +906,7 @@ export const useStore = create<State>((set, get) => {
         if (stage.held[chatId] === 'picked') stage.set({ held: Object.fromEntries(Object.entries(stage.held).filter(([id]) => id !== chatId)) })
         const req: SendRequest = { chatId, to: target, text, attachments }
         if (opts?.moves?.length) req.moves = opts.moves
+        if (opts?.marks?.marks.length) req.marks = opts.marks
         if (opts?.mode && opts.mode !== 'chat') req.mode = opts.mode
         if (opts?.goal) req.goal = opts.goal
         else if (opts?.loop) req.loop = opts.loop
