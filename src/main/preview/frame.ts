@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { BrowserWindow, WebContents, WebFrameMain } from 'electron'
 import { cleanBox, cleanPoint, type Box, type PointedAt } from '@shared/preview'
-import type { FrameSide, Results } from './results'
+import { alike, type FrameSide, type Results } from './results'
 import { SITE_SCHEME } from './site'
 import { KEEP_SCROLL, LINKS, POINT, RESTYLE, SCROLL, TRY } from './point'
 
@@ -64,7 +64,7 @@ export class PreviewFrames implements FrameSide {
     } catch {
       return null
     }
-    for (const o of this.results()?.open.values() || []) if (o.origin === origin) return o.id
+    for (const o of this.results()?.open.values() || []) if (o.origin && alike(o.origin) === alike(origin)) return o.id
     return null
   }
 
@@ -218,6 +218,20 @@ export class PreviewFrames implements FrameSide {
         this.keep.delete(id)
         if (at) void this.run(frame, `(${KEEP_SCROLL})(${at.x},${at.y})`)
       })
+    })
+    // A program may refuse to stand in any frame, and its sign-in cookies stay home there. In the person's own
+    // window, for a program they opened, both rules only keep them from seeing it: they are relaxed for that alone.
+    contents.session.webRequest.onHeadersReceived({ urls: ['http://localhost:*/*', 'http://127.0.0.1:*/*'] }, (d, done) => {
+      if (d.webContentsId !== contents.id || !this.results()?.open.size || !this.holds(d.url)) return done({})
+      const headers: Record<string, string[]> = {}
+      for (const [k, v] of Object.entries(d.responseHeaders || {})) {
+        const name = k.toLowerCase()
+        if (name === 'x-frame-options' && d.resourceType === 'subFrame') continue
+        if (name === 'content-security-policy' && d.resourceType === 'subFrame') headers[k] = v.map((x) => x.replace(/(^|;)\s*frame-ancestors[^;]*/gi, '$1'))
+        else if (name === 'set-cookie') headers[k] = v.map((x) => `${x.replace(/;\s*(samesite=[^;]*|secure)(?=;|$)/gi, '')}; SameSite=None; Secure`)
+        else headers[k] = v
+      }
+      done({ responseHeaders: headers })
     })
     contents.session.on('will-download', (e, item, wc) => {
       if (wc === contents && (this.holds(item.getURL()) || this.holds(item.getURLChain()[0] || '') || /^(blob|data):/i.test(item.getURL()) && this.results()?.open.size)) e.preventDefault()

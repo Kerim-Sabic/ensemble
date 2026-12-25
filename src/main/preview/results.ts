@@ -2,6 +2,7 @@
 // No Electron here: the frame's side (pointing, pictures, reloading) is in frame.ts and is handed in.
 import fs from 'node:fs'
 import http from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
@@ -22,6 +23,8 @@ export interface ResultsHost {
   /** Every row of the chat, for a chat from before it had a list. */
   rows(chatId: string): Item[]
   name(accountId: string): string
+  /** Where a file of a work copy is once that copy was merged or cleaned up, when it is anywhere. */
+  settled?(chatId: string, file: string): string | null
 }
 
 /** What the window does for an open page; absent in checks. */
@@ -42,6 +45,7 @@ export interface Open extends OpenPreview {
 }
 
 const CLOSE_AFTER = 1_000
+const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
   readonly store: ShownStore
@@ -58,6 +62,8 @@ export class Results {
   private telling = new Map<string, NodeJS.Timeout>()
   private asking = new Map<string, number>()
   private first = new Map<string, Promise<void>>()
+  /** Chats in which a command ran in the turn under way, since when: commands make files without saying which. */
+  private ran = new Map<string, number>()
   private over = false
 
   constructor(private host: ResultsHost) {
@@ -77,7 +83,12 @@ export class Results {
     const list = this.store.list(chatId)
     const gone = new Set<string>()
     await Promise.all(list.map(async (s) => {
-      if (s.full && !(await fs.promises.stat(s.full).then((f) => f.isFile(), () => false))) gone.add(s.id)
+      if (!s.full || (await isFile(s.full))) return
+      gone.add(s.id)
+      // The work copy it was in is merged: the same page stands in the project now.
+      const now = this.host.settled?.(chatId, s.full)
+      if (now && holder(folders, now) && (await isFile(now)))
+        this.store.put(chatId, { kind: s.kind, title: s.title, full: now, path: within(folders[0], now) ? path.relative(folders[0], now) : undefined, by: s.by, note: s.note, from: s.from, at: s.at })
     }))
     if (gone.size) this.store.drop(chatId, gone)
     const run = this.dev.get(chatId)
@@ -110,7 +121,7 @@ export class Results {
     const t = setTimeout(() => {
       this.telling.delete(chatId)
       void this.state(chatId).then((result) => { if (!this.over && this.host.folders(chatId)) this.host.emit({ type: 'result', result }) })
-    }, 120)
+    }, 200)
     this.telling.set(chatId, t)
   }
 
@@ -121,11 +132,26 @@ export class Results {
       const it = ev.item
       if (it.kind === 'image') return this.queue(ev.chatId, [it.path], ev.accountId, it.ts)
       if (it.kind === 'screen' && it.status === 'done' && it.surface === 'browser' && it.action === 'open' && it.url) return void this.opened(ev.chatId, it.url, ev.accountId)
-      if (it.kind !== 'tool' || it.status !== 'done') return
+      if (it.kind === 'turn') return void this.madeByCommands(ev.chatId, ev.accountId)
+      if (it.kind !== 'tool') return
+      if (COMMAND.test(it.name) && !this.ran.has(ev.chatId)) this.ran.set(ev.chatId, it.ts)
+      if (it.status !== 'done') return
       const files = filesWritten(it.name, it.input)
       if (files.length) this.queue(ev.chatId, files, ev.accountId, Date.now())
-      else if (it.output && /^(Bash|Shell|PowerShell|BashOutput|Command)$/i.test(it.name)) this.heard(ev.chatId, it.output.slice(-8_000), ev.accountId)
+      else if (it.output && COMMAND.test(it.name)) this.heard(ev.chatId, it.output.slice(-8_000), ev.accountId)
     } else if (ev.type === 'step-live' && ev.live?.kind === 'output') this.heard(ev.chatId, ev.live.text.slice(-4_000), ev.accountId)
+  }
+
+  /** At the end of a turn in which commands ran: what they left in the chat's folder that is worth looking at. */
+  private async madeByCommands(chatId: string, accountId: string): Promise<void> {
+    const since = this.ran.get(chatId)
+    const folders = this.host.folders(chatId)
+    if (since === undefined || !folders) return
+    this.ran.delete(chatId)
+    const files: string[] = []
+    for (const f of folders) files.push(...(await freshFiles(f, since)))
+    const known = new Set(this.store.list(chatId).map((s) => s.full))
+    if (!this.over) this.queue(chatId, files.filter((f) => !known.has(f)).slice(0, 30), accountId, Date.now())
   }
 
   private heard(chatId: string, text: string, accountId: string): void {
@@ -147,6 +173,7 @@ export class Results {
 
   /** A program named an address. It is put on show once it answers with a page. */
   private async found(chatId: string, url: string, by: string, script?: string): Promise<void> {
+    if (own(url)) return
     const key = `${chatId}|${new URL(url).host}`
     // One address is tried once in a while, however often a program prints it.
     if ((this.asking.get(key) || 0) > Date.now()) return
@@ -235,7 +262,7 @@ export class Results {
     let shown: Shown
     if (a.url) {
       const url = localUrl(a.url)
-      if (!url) return 'Not shown. The address has to be on this computer, for example http://localhost:5173. For a page on the web, give its link in your reply.'
+      if (!url || own(url)) return 'Not shown. The address has to be on this computer, for example http://localhost:5173. For a page on the web, give its link in your reply.'
       const page = await answers(url)
       if (!page) return `Not shown. Nothing answers at ${url}. Start the program first, wait until it says it is ready, then call this again.`
       shown = this.store.put(chatId, { kind: 'app', url, title: a.title || titleOf('Running program', page.html), note: a.note, by, from: 'shown' })
@@ -289,7 +316,7 @@ export class Results {
     clearTimeout(this.closing.get(id))
     this.closing.delete(id)
     const now = this.open.get(id)
-    if (shown.kind === 'app' && shown.url) {
+    if (shown.kind === 'app' && shown.url && !own(shown.url)) {
       if (!(await answers(shown.url))) return { error: 'The program is not running any more. Start it again, or ask the team to.' }
       const o: Open = now || { id, chatId, shownId, src: shown.url, kind: 'app', asked: [], online: true, origin: new URL(shown.url).origin }
       this.open.set(id, o)
@@ -365,6 +392,7 @@ export class Results {
       m.delete(chatId)
     }
     this.queued.delete(chatId)
+    this.ran.delete(chatId)
     for (const o of [...this.open.values()]) if (o.chatId === chatId) this.end(o.id)
     this.store.forget(chatId)
     await this.dev.stop(chatId, true)
@@ -388,6 +416,38 @@ export const within = (folder: string, file: string): boolean => {
 }
 const holder = (folders: string[], file: string): string | undefined => folders.filter((f) => within(f, file)).sort((a, b) => b.length - a.length)[0]
 const reals = async (folders: string[]): Promise<string[]> => (await Promise.all(folders.map((f) => fs.promises.realpath(f).catch(() => '')))).filter(Boolean)
+
+const isFile = (f: string): Promise<boolean> => fs.promises.stat(f).then((s) => s.isFile(), () => false)
+
+/** The app's own window while it is being developed: a frame with it would be the app itself. */
+const own = (url: string): boolean => {
+  const dev = process.env.ELECTRON_RENDERER_URL
+  try {
+    return !!dev && alike(new URL(dev).origin) === alike(new URL(url).origin)
+  } catch {
+    return false
+  }
+}
+export const alike = (origin: string): string => origin.replace('//127.0.0.1', '//localhost')
+
+/** Files to look at that changed since a moment, a few folders deep. A home folder or a whole drive is not gone through. */
+async function freshFiles(root: string, since: number): Promise<string[]> {
+  if (path.dirname(root) === root || !path.relative(root, os.homedir()).startsWith('..') && !path.isAbsolute(path.relative(root, os.homedir()))) return []
+  const out: string[] = []
+  let seen = 0
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    const list = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])
+    const files = list.filter((d) => d.isFile() && worthShowing(path.relative(root, path.join(dir, d.name)))).slice(0, 200)
+    await Promise.all(files.map(async (d) => {
+      const f = path.join(dir, d.name)
+      const st = await fs.promises.stat(f).catch(() => null)
+      if (st && Math.max(st.mtimeMs, st.birthtimeMs) >= since) out.push(f)
+    }))
+    if (depth < 3) for (const d of list) if (d.isDirectory() && seen++ < 400 && !/^(\..*|node_modules|bower_components|vendor|venv|target|coverage|__pycache__)$/i.test(d.name)) await walk(path.join(dir, d.name), depth + 1)
+  }
+  await walk(root, 0)
+  return out
+}
 
 async function start(file: string): Promise<string> {
   try {

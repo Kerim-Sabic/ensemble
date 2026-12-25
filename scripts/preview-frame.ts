@@ -33,6 +33,10 @@ async function main(): Promise<void> {
     reached.push(req.url || '')
     if (req.url === '/go') { res.setHeader('content-type', 'text/html'); return res.end('<title>Elsewhere</title>elsewhere') }
     res.setHeader('content-type', 'text/html')
+    res.setHeader('x-frame-options', 'DENY')
+    res.setHeader('content-security-policy', "default-src * 'unsafe-inline'; frame-ancestors 'none'")
+    if (req.url === '/') res.setHeader('set-cookie', ['session=abc; Path=/; HttpOnly; SameSite=Lax'])
+    if (req.url === '/who') return res.end(req.headers.cookie || 'nobody')
     res.end('<!doctype html><title>Shop</title><main><h1>Shop</h1><button id="buy" onclick="this.textContent=\'Bought\'">Buy</button></main>')
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -75,12 +79,14 @@ async function main(): Promise<void> {
   const outside: string[] = []
   let win: BrowserWindow | null = null
   const frames = startPreviews(() => results, { window: () => win, openExternal: (u) => { outside.push(u) } })
-  win = new BrowserWindow({ show: false, width: 1000, height: 800, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  const real = process.argv.includes('--real')
+  win = new BrowserWindow({ show: false, x: -6000, y: 0, skipTaskbar: true, focusable: !real, width: 1000, height: 800, webPreferences: { offscreen: !real, backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false } })
   guardFrames(win.webContents)
   frames.guard(win.webContents)
   win.webContents.setWindowOpenHandler(({ url }) => { outside.push(`popup ${url}`); return { action: 'deny' } })
   const host = path.join(base, 'host.html')
   fs.writeFileSync(host, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")}"></head><body style="margin:0"><div style="height:50px">bar</div><iframe id="f" sandbox="allow-scripts allow-same-origin allow-forms" style="width:800px;height:600px;border:0"></iframe></body></html>`)
+  if (real) win.showInactive()
   await win.loadFile(host)
   const wc = win.webContents
   const inApp = <T>(js: string): Promise<T> => wc.executeJavaScript(js) as Promise<T>
@@ -166,6 +172,13 @@ async function main(): Promise<void> {
   check('after a click it opens in the browser, and the page stays', await until(() => outside.includes('https://example.com/x'), 2000) && (await inPage('document.title')) === 'Pricing', `${outside.join()} ${await inPage('document.title')} ${JSON.stringify(at)} ${inputs.join()} ${await inPage('window.hit')}`)
   outside.length = 0
 
+  // ----- allowing the web -----
+  await inPage('window.mark=2')
+  results.online(o.id, true)
+  check('allowing the web reads the page again', await until(async () => (await inPage('document.title+window.mark')) === 'Pricingundefined'))
+  results.online(o.id, false)
+  await until(async () => (await inPage('document.readyState')) === 'complete')
+
   // ----- a hostile page -----
   const bads = await show({ path: 'hostile/index.html' })
   await load(bads)
@@ -188,6 +201,7 @@ async function main(): Promise<void> {
   check('a running program is shown', (await until(async () => (await inPage('document.title')) === 'Shop')), String(await inPage('document.title')))
   const buy = await frames.point(prog.id, await inPage<{ x: number; y: number }>("(()=>{const r=document.getElementById('buy').getBoundingClientRect();return{x:r.x+4,y:r.y+4}})()") as { x: number; y: number })
   check('and can be pointed at', buy?.selector === '#buy', JSON.stringify(buy))
+  check('its sign-in works in the frame', (await inPage("fetch('/who').then(r=>r.text())")) === 'session=abc', String(await inPage("fetch('/who').then(r=>r.text())")))
   await inApp(`document.getElementById('f').src='${away}/other'`)
   await pause(400)
   check('another port of this computer is not loaded', !reached.includes('other/other'), reached.join())

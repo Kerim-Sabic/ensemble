@@ -101,7 +101,7 @@ export default async (c: Ctx): Promise<void> => {
   const events: HubEvent[] = []
   let rows: Item[] = []
   const folders: string[] = [work]
-  const make = (): Results => new Results({ dataDir: data, emit: (e) => events.push(e), folders: (id) => (id === 'gone' ? null : folders), rows: () => rows, name: (id) => (id === 'a1' ? 'Ada' : '') })
+  const make = (): Results => new Results({ dataDir: data, emit: (e) => events.push(e), folders: (id) => (id === 'gone' ? null : folders), rows: () => rows, settled: (_id, f) => (f.startsWith(path.join(base, 'copy')) ? path.join(work, path.basename(f)) : null), name: (id) => (id === 'a1' ? 'Ada' : '') })
   let r = make()
   const step = (name: string, input: unknown, more: Partial<Extract<Item, { kind: 'tool' }>> = {}): HubEvent => ({ type: 'item', chatId: 'c1', accountId: 'a1', item: { id: 't', kind: 'tool', ts: Date.now(), name, input, status: 'done', ...more } as Item })
   const latest = (): ResultState | undefined => events.flatMap((e) => (e.type === 'result' ? [e.result] : [])).pop()
@@ -129,6 +129,24 @@ export default async (c: Ctx): Promise<void> => {
     check('preview90: nor through a link out of the folder', /^Not shown/.test(await say({ title: 'x', path: 'way-out/outside.html' })))
     fs.rmdirSync(path.join(work, 'way-out'))
   }
+
+  // ----- files that commands make, and a work copy that was merged -----
+  r.observe(step('Bash', { command: 'python make.py' }, { status: 'running', ts: Date.now() - 50 }))
+  put('charts/sales.png', Buffer.from('x'))
+  put('charts/data.db', 'x')
+  r.observe({ type: 'item', chatId: 'c1', accountId: 'a1', item: { id: 'e', kind: 'turn', ts: Date.now(), status: 'done', durationMs: 1 } as Item })
+  await until('preview90: a picture a command made is found', () => !!latest()?.shown.some((s) => s.path === 'charts/sales.png'))
+  check('preview90: files that commands made are found when the turn ends, and nothing older', latest()!.shown.length === 2, latest()!.shown.map((s) => s.path).join())
+  const copy = path.join(base, 'copy')
+  fs.mkdirSync(copy)
+  fs.writeFileSync(path.join(copy, 'moved-in.html'), '<title>Moved in</title><p>x</p>')
+  folders.push(copy)
+  await say({ title: 'Moved in', path: path.join(copy, 'moved-in.html') })
+  folders.pop()
+  fs.rmSync(path.join(copy, 'moved-in.html'))
+  put('moved-in.html', '<title>Moved in</title><p>x</p>')
+  same('preview90: a page of a merged work copy is found in the project', (await r.state('c1')).shown.filter((s) => s.title === 'Moved in').map((s) => s.path), ['moved-in.html'])
+  r.store.drop('c1', new Set((await r.state('c1')).shown.filter((s) => s.id !== found.id).map((s) => s.id)))
 
   // ----- a program that answers -----
   const server = http.createServer((q, s) => { s.setHeader('content-type', q.url === '/api' ? 'application/json' : 'text/html'); s.end(q.url === '/api' ? '{}' : '<title>My shop</title>') })

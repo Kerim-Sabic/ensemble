@@ -705,6 +705,10 @@ export class Hub implements SessionHost {
       dataDir: this.dataDir,
       emit: (ev) => this.emit(ev),
       name: (id) => this.accounts.get(id)?.name || '',
+      settled: (id, file) => {
+        const wt = this.tasksOf(id).map((t) => t.worktree).find((w) => !!w && w.state !== 'active' && !path.relative(w.path, file).startsWith('..') && !path.isAbsolute(path.relative(w.path, file)))
+        return wt ? path.join(wt.repo, path.relative(wt.path, file)) : null
+      },
       rows: (id) => { this.openChat(id); return this.sessionsOf(id).flatMap((s) => s.items) },
       folders: (id) => {
         const chat = this.chats.get(id)
