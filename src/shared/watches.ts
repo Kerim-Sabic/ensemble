@@ -81,8 +81,8 @@ export interface InboxItem {
   watchId?: string
   /** The chat to open for the whole story. */
   chatId?: string
-  /** A permission request that waits for an answer, and when it lapses. */
-  approval?: { chatId: string; requestId: string; expiresAt?: number }
+  /** A permission request that waits for an answer, and when it lapses. `call`: what it would do, exactly (callOf). */
+  approval?: { chatId: string; requestId: string; expiresAt?: number; call?: ApprovalCall }
   read: boolean
   done: boolean
 }
@@ -132,7 +132,41 @@ export interface InboxItem {
   /** Confirming this item (the user turns the watch on) is what it asks for. */
   confirmWatch?: string
   /** An approval the Operator asks for, in parts, so the Inbox and the phone page can lay it out (title is the first line). */
-  operator?: { site?: string; errand?: string; action: string[]; lapses: string }
+  operator?: { site?: string; errand?: string; action: string[]; lapses: string; /** Something of the action is left out here. */ cut?: boolean }
+}
+
+/** What a request would do, word for word. `cut`: how many characters are left out. */
+export interface ApprovalCall {
+  text: string
+  cut?: number
+}
+
+/** The title of a request that has no line of its own: what it asks is in the body. */
+export const ASKS_OK = 'Waiting for your OK'
+/** The most of a command an inbox item carries. A longer one says so, and is answered in its chat. */
+export const CALL_KEPT = 4000
+
+/**
+ * The command, the file or, for a run nobody watched, the whole call: what the request's own card shows. Nothing when
+ * the card has more to it (a plan, a post, the mouse, a browser): that is answered there.
+ */
+export function callOf(item: { input?: unknown; social?: unknown; unattended?: boolean }): ApprovalCall | undefined {
+  const input = (item.input && typeof item.input === 'object' ? item.input : {}) as Record<string, unknown>
+  if (item.social || typeof input.plan === 'string') return undefined
+  const words = (v: unknown): string => (typeof v === 'string' && v.trim() ? v : '')
+  let text = words(input.command) || words(input.file_path)
+  if (!text && item.unattended && Object.keys(input).length) {
+    try {
+      text = JSON.stringify(input, null, 2) || ''
+    } catch {
+      return undefined
+    }
+  }
+  if (!text) return undefined
+  // The transcript keeps a very long input shortened, and says so in these words.
+  const before = [...text.matchAll(/… (\d+) more characters/g)].reduce((n, m) => n + Number(m[1]), 0)
+  const cut = before + Math.max(0, text.length - CALL_KEPT)
+  return { text: text.slice(0, CALL_KEPT), ...(cut ? { cut } : {}) }
 }
 
 export const MIN_EVERY_MINUTES = 5

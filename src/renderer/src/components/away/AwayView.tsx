@@ -14,6 +14,7 @@ import { PermissionCard, QuestionCard } from '../chat/Cards'
 import { CutAskList } from '../chat/CutAsk'
 import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
+import { useAtWork } from '../home/needs'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { Orb } from '../Orb'
 import { Button, Segmented } from '../ui'
@@ -45,9 +46,10 @@ function day(ts: number): string {
 const AT_ONCE = 12
 
 /** What waits for the person now: what is new since they left first, and how many older ones there are besides. */
-function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string>; loose: number; older: number } {
+function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string>; loose: number; older: number; /** The chats somebody is at work in. */ on: string[] } {
   useEffect(() => startWatches(), [])
   const all = useWants()
+  const on = useAtWork()
   const inbox = useWatches((w) => w.inbox)
   return useMemo(() => {
     const from = digest?.from ?? Infinity
@@ -56,10 +58,10 @@ function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string
     const loose = (inbox || []).filter((x) => !x.done && x.kind === 'needs-you' && !(x.approval?.chatId || x.chatId) && x.at >= from).length
     const fresh = open.filter((w) => (w.kind === 'inbox' ? loose > 0 : w.why === 'ok' || known.has(w.chatId) || (w.at ?? 0) >= from))
     const chats = new Set(fresh.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])))
-    // Changes that wait for a review hold their chat too, though nobody stands still over them.
-    for (const s of digest?.stories || []) if (s.tasks.some((t) => t.review)) chats.add(s.chatId)
-    return { fresh, chats, loose, older: open.length - fresh.length }
-  }, [all, inbox, digest])
+    // Changes that wait for a review hold their chat too, once nobody is at work in it.
+    for (const s of digest?.stories || []) if (!on.includes(s.chatId) && s.tasks.some((t) => t.review)) chats.add(s.chatId)
+    return { fresh, chats, loose, older: open.length - fresh.length, on }
+  }, [all, on, inbox, digest])
 }
 
 export function AwayView() {
@@ -172,7 +174,7 @@ export function AwayView() {
                   <div className="space-y-8">
                     {needs.fresh.filter((w) => w.kind === 'inbox').map((w) => <Need key={wantKey(w)} want={w} first />)}
                     {[...needs.chats].map((id, k) => (
-                      <Waiting key={id} first={!k && !needs.loose} wants={needs.fresh.filter((w) => w.kind === 'chat' && w.chatId === id)} story={stories.find((s) => s.chatId === id)} names={names} />
+                      <Waiting key={id} first={!k && !needs.loose} wants={needs.fresh.filter((w) => w.kind === 'chat' && w.chatId === id)} story={stories.find((s) => s.chatId === id)} names={names} atWork={needs.on.includes(id)} />
                     ))}
                   </div>
                 </Section>
@@ -299,8 +301,8 @@ function useProject(cwd: string): string {
 // ───────────── what needs the person ─────────────
 
 /** One chat that waits for the person: what it asks first, then what it had finished, so nothing of it is told twice or lost. */
-function Waiting({ wants: all, story, names, first }: { wants: Want[]; story?: AwayStory; names: Names; /** The first of them has the one button in black. */ first: boolean }) {
-  const reviews = story?.tasks.filter((t) => t.review) || []
+function Waiting({ wants: all, story, names, atWork, first }: { wants: Want[]; story?: AwayStory; names: Names; /** Its changes are asked about when the work has ended. */ atWork: boolean; /** The first of them has the one button in black. */ first: boolean }) {
+  const reviews = (!atWork && story?.tasks.filter((t) => t.review)) || []
   // Changes to review have a card of their own here, with what each of them is.
   const wants = reviews.length ? all.filter((w) => w.kind === 'inbox' || w.why !== 'review') : all
   return (

@@ -25,6 +25,7 @@ import type { HubEvent } from '@shared/types'
 import type { GhList } from '@shared/github'
 import { parseAddress } from '@shared/github'
 import {
+  ASKS_OK,
   DEFAULT_CAPS,
   LOCAL_ZONE,
   MIN_EVERY_MINUTES,
@@ -33,6 +34,7 @@ import {
   WATCH_RUN_MS,
   WATCH_RUNS_KEPT,
   WATCH_SYSTEM,
+  callOf,
   dueTimes,
   fingerprint,
   inHours,
@@ -216,7 +218,8 @@ export class Watches {
       const cut = new Set(done.slice(INBOX_KEPT / 2).map((i) => i.id))
       this.inboxItems = this.inboxItems.filter((i) => !cut.has(i.id)).slice(0, INBOX_KEPT)
     }
-    writeJson(this.file('inbox.json'), { items: this.inboxItems })
+    // What a request would do is in the chat's own transcript: a second copy of it is not kept on disk.
+    writeJson(this.file('inbox.json'), { items: this.inboxItems.map((i) => (i.approval?.call ? { ...i, approval: { ...i.approval, call: undefined } } : i)) })
   }
   private changed(): void {
     this.save()
@@ -682,17 +685,19 @@ export class Watches {
     if (!this.started) return
     if (ev.type === 'item' && ev.item.kind === 'permission') {
       const ref = `perm:${ev.item.id}`
+      const call = callOf(ev.item)
       if (ev.item.status === 'pending' && ev.item.toolName === OPERATOR_TOOL)
         // An Operator approval: what will happen, where, the exact action, and when it lapses.
         this.add({ kind: 'needs-you', ref, chatId: ev.chatId, approval: { chatId: ev.chatId, requestId: ev.item.requestId }, ...operatorInboxWords(ev.item) })
       else if (ev.item.status === 'pending')
-        // An approval the guard asked for in an unattended run has its own one-line summary and a time it lapses.
+        // An approval the guard asked for in an unattended run has its own one-line summary and a time it lapses. The
+        // command itself goes along, so that nobody has to say yes to a line that does not show it.
         this.add({
           kind: 'needs-you',
           ref,
           chatId: ev.chatId,
-          approval: { chatId: ev.chatId, requestId: ev.item.requestId, ...(ev.item.expiresAt ? { expiresAt: ev.item.expiresAt } : {}) },
-          title: ev.item.unattended ? oneLine(ev.item.title, 120) : 'Waiting for your OK',
+          approval: { chatId: ev.chatId, requestId: ev.item.requestId, ...(ev.item.expiresAt ? { expiresAt: ev.item.expiresAt } : {}), ...(call ? { call } : {}) },
+          title: ev.item.unattended ? oneLine(ev.item.title, 120) : ASKS_OK,
           body: ev.item.unattended ? oneLine(ev.item.detail || 'A run nobody is watching asks before it goes on.', 300) : oneLine(`${ev.item.title}${ev.item.detail ? `: ${ev.item.detail}` : ''}`, 240),
         })
       else this.done(ref)

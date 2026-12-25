@@ -2,12 +2,13 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { addedIn, branchesIn, changedIn, fromRecord, NextSteps, runGit, type NextHost } from '../../src/main/next-steps'
+import { addedIn, branchesIn, changedIn, emptyFolder, fromRecord, NextSteps, runGit, type NextHost } from '../../src/main/next-steps'
 import { ago, askedOf, branchWords, chatStep, CHAT_FRESH, dismiss, DISMISSED_MAX, finishedLine, gitSteps, NEXT_MAX, planOf, plainName, rankSteps, readDismissed, type ChatFacts, type GitFacts } from '../../src/shared/next-steps'
 import { firstTime, MOST, ORDER, pageOf, readyToRead, ROOM } from '../../src/renderer/src/components/home/order'
-import { heldUp, sayNow, shortName } from '../../src/renderer/src/components/home/say'
+import { sayNow, shortName } from '../../src/renderer/src/components/home/say'
+import { FIRST, FIRST_EMPTY } from '../../src/renderer/src/components/home/starters'
 import { needRows } from '../../src/renderer/src/components/watches/words'
-import { needCount, needsPerson, needWords, wantChip, wants as wantsOf, wantSentence, type Want, type WantInput } from '../../src/renderer/src/lib/travel'
+import { needCount, needsPerson, needWords, wantChip, wants as wantsOf, wantSentence, wantSignature, type Want, type WantInput } from '../../src/renderer/src/lib/travel'
 import type { InboxItem } from '../../src/shared/watches'
 import type { TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
@@ -217,6 +218,22 @@ export default async function (c: Ctx): Promise<void> {
     check('finder: a chat of another folder is not this folder’s business', !first.steps.some((s) => s.chatId === 'elsewhere'))
     same('finder: a folder nobody has worked in says nothing', (await next.home(path.join(root, 'nowhere'))).steps, [])
     same('finder: no folder, nothing', (await next.home('')).steps, [])
+
+    // The first day: whether a request about "this folder" would be about anything.
+    const day1 = new NextSteps(host({ chats: () => [] }))
+    const put = (name: string, files: string[]): string => {
+      const dir = path.join(root, name)
+      fs.mkdirSync(dir)
+      for (const f of files) f.endsWith('/') ? fs.mkdirSync(path.join(dir, f)) : fs.writeFileSync(path.join(dir, f), 'x')
+      return dir
+    }
+    same('first day: a folder with a file or a folder in it holds something; an empty one, one with only what a system leaves there, and one that is not there do not', await Promise.all([put('one', ['notes.md']), put('sub', ['src/']), put('none', []), put('left', ['.git/', 'desktop.ini', 'Thumbs.db', '.DS_Store']), path.join(root, 'never-made')].map(async (d) => (await day1.home(d)).empty)), [false, false, true, true, true])
+    same('first day: no folder is an empty one, and with chats nobody asks', [(await day1.home('')).empty, 'empty' in first], [true, false])
+    check('first day: a folder with very many files is known from the first of them', await (async () => {
+      const dir = put('many', Array.from({ length: 1500 }, (_, i) => `f${i}.txt`))
+      const t0 = performance.now()
+      return !(await emptyFolder(dir)) && performance.now() - t0 < 100
+    })())
 
     // The lead's rows from disk: read when the file is small and whole, never otherwise.
     const disk = (id: string, items: Item[], extra = ''): void => {
@@ -477,7 +494,8 @@ export default async function (c: Ctx): Promise<void> {
       const on = KINDS.filter((_, i) => bits & (1 << i))
       const input = build(on, together)
       const list = wantsOf(input)
-      const calls = on.filter((k) => CALLS.has(k))
+      // Changes to review wait for the end of the work they belong to: here only when nobody is at work in their chat.
+      const calls = on.filter((k) => CALLS.has(k) && !(k === 'review' && together && on.includes('busy')))
       const truth = (together ? Math.min(1, calls.length) : calls.length) + (on.includes('watch') ? 1 : 0)
       const needs = list.filter(needsPerson)
       const known = new Set(input.order)
@@ -498,8 +516,22 @@ export default async function (c: Ctx): Promise<void> {
     }
     check(`one number: the start page, the sidebar, Mission control and the Inbox agree in all ${mixes} mixes of what can wait`, wrong.length === 0, wrong.slice(0, 4).join(' | '))
 
+    // Half-ready changes are not asked about; an OK, a question, a stopped goal and a failure are, work or no work.
+    const only = (...on: Kind[]): string[] => wantsOf(build(on, true)).filter(needsPerson).map((w) => (w.kind === 'chat' ? w.why : w.kind))
+    same('review: while anybody is at work in the chat its changes need nobody, and when the work ends they do', [only('review', 'busy'), only('review')], [[], ['review']])
+    same('review: what cannot wait is asked while the work goes on', [only('approval', 'review', 'busy'), only('question', 'busy'), only('goal', 'review', 'busy'), only('failed', 'review', 'busy')], [['ok'], ['ok'], ['goal'], ['failed']])
+    const signed = (...on: Kind[]): string => {
+      const i = build(on, true)
+      return wantSignature({ agents: i.agents, unread: {}, chats: i.chats! }, () => 'lead')
+    }
+    check('review: the list is made again when the work ends, not before', signed('review', 'busy') !== signed('review') && signed('review', 'busy') === signed('busy'))
+
     // The parts of the window take it from the one place and never count for themselves.
     const src = (f: string): string => fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components', f), 'utf8')
+    // On the first day the page asks about "this folder" only where there is something in it.
+    const asks = (f: { title: string; says: string }): boolean => /\bthis folder\b/.test(f.says)
+    check('first requests: the ones about this folder are for a folder with something in it, the others need nothing', FIRST.length === 3 && FIRST.every(asks) && FIRST_EMPTY.length === 3 && !FIRST_EMPTY.some(asks) && /\(empty === false \? FIRST : FIRST_EMPTY\)\.map/.test(src('home/Home.tsx')))
+    same('first requests: whole sentences, short enough to be read whole on their card, without words only a programmer knows', [...FIRST, ...FIRST_EMPTY].filter((f) => !/^[A-Z].*\.$/.test(f.says) || f.says.length > 182 || /\bTODO\b|\btests?\b|\bbugs?\b|\brepo|\bcode\b|\bcommit/i.test(f.says)).map((f) => f.title), [])
     const own = ['Sidebar.tsx', 'NowView.tsx', 'home/Home.tsx', 'watches/InboxList.tsx'].filter((f) => !/home\/needs'|'\.\/needs'/.test(src(f)) || /\buseWants\b|\.needsYou\.length|reviewsDue\(/.test(src(f)))
     same('one number: every place that says it reads it from home/needs.ts', own, [])
     same('one number: a question and an approval are called by their names, from the words the engine writes', [/'Waiting for your answer'/, /'Waiting for your OK'/].map((re) => re.test(fs.readFileSync(path.join(process.cwd(), 'src/main/session.ts'), 'utf8'))), [true, true])
@@ -520,11 +552,7 @@ export default async function (c: Ctx): Promise<void> {
     same('sentence: then what is ready to read', say({ ready: [chatWant('Report', 'reply')] }), ['“Report” is ready to read', 'Nothing needs you.', 'Read it'])
     same('sentence: then who is at work', say({ working: ['Search', 'Docs'] }), ['2 chats are at work', 'Nothing needs you.', 'Watch'])
     same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['“Checkout” needs your OK', '', 'Decide'])
-    same('sentence: changes to review hold nobody up, so the work beside them is still said', [
-      say({ needs: [chatWant('Checkout', 'review', 1)], working: ['Checkout'] }),
-      say({ needs: [chatWant('Checkout', 'review', 1), chatWant('Search', 'ok')], working: ['Checkout', 'Search', 'Docs'] })[1],
-      [...heldUp([chatWant('Checkout', 'review', 1), chatWant('Search', 'ok')])],
-    ], [['“Checkout” has 1 change to review', 'It is still at work.', 'Review'], 'First: “Checkout” has 1 change to review. 2 chats are at work.', ['Search']])
+    same('sentence: whatever it needs, no chat is said as needing the person and as at work', say({ needs: [chatWant('Search', 'ok'), chatWant('Checkout', 'review', 1)], working: ['Checkout', 'Search', 'Docs'] })[1], 'First: “Search” needs your OK. “Docs” is at work.')
     same('sentence: otherwise a quiet greeting, by the hour', [say({ hour: 9 })[0], say({ hour: 14 })[0], say({ hour: 23 })[0], say({ hour: 3 })[0]], ['Good morning', 'Good afternoon', 'Good evening', 'Good evening'])
     same('sentence: with the way back to the last chat', say({ last: 'Docs' }), ['Good morning', 'Nothing needs you. You were last in “Docs”.', 'Go back to it'])
     same('sentence: a long name is cut between words', [shortName('Rewrite the onboarding emails so that each one says a single thing'), shortName('Build the checkout: a cart, a payment form and the tests')], ['Rewrite the onboarding emails…', 'Build the checkout: a cart…'])

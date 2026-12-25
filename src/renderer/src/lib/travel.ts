@@ -35,7 +35,7 @@ export function stepChat(order: string[], chatId: string | null, dir: 1 | -1): s
  * 'ok' a teammate waits for an OK or an answer · 'asked' the Inbox holds a question tied to this chat ·
  * 'goal' the chat's goal stopped and asks for a decision · 'resume' work was cut short and waits for Continue ·
  * 'failed' the lead's last reply ended with a problem not yet seen · 'review' finished changes wait to be merged or
- * thrown away · 'reply' the lead replied while the user was elsewhere.
+ * thrown away, in a chat where the work has ended · 'reply' the lead replied while the user was elsewhere.
  */
 export type WantWhy = 'ok' | 'asked' | 'goal' | 'resume' | 'failed' | 'review' | 'reply'
 
@@ -72,10 +72,18 @@ export interface WantInput {
 
 const ORDER: WantWhy[] = ['ok', 'asked', 'goal', 'resume', 'failed', 'review', 'reply']
 
+/** The chats somebody is at work in, whoever it is. An agent that waits for an answer is not at work: it is asked about by itself. */
+export function atWorkIn(agents: WantInput['agents']): Set<string> {
+  const on = new Set<string>()
+  for (const a of Object.values(agents)) if (a.phase !== 'idle' && a.phase !== 'error' && a.phase !== 'waiting') on.add(a.chatId)
+  return on
+}
+
 /**
  * Everywhere the user is wanted, most pressing first: a teammate waiting for an OK, what the Inbox holds for a chat,
  * a goal that stopped to ask, then (the Inbox's other questions), work cut short, a failed reply, finished changes to
- * look at, and a reply not yet seen. One entry per chat, for its most pressing reason.
+ * look at, and a reply not yet seen. One entry per chat, for its most pressing reason. While a chat's team is still at
+ * work its changes are half of something: they are asked about when the work has ended.
  */
 export function wants(i: WantInput): Want[] {
   const now = i.now ?? Date.now()
@@ -106,10 +114,11 @@ export function wants(i: WantInput): Want[] {
     if (chatId && (!known || known.has(chatId))) add({ kind: 'chat', chatId, why: 'asked', text: x.title })
     else loose++
   }
+  const atWork = atWorkIn(i.agents)
   for (const c of i.chats ?? []) {
     if (c.goal?.status === 'blocked') add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'goal', text: c.goal.note || c.goal.text })
     if (c.recovery) add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'resume', at: c.recovery.at })
-    const due = reviewsDue(c, now)
+    const due = atWork.has(c.id) ? 0 : reviewsDue(c, now)
     if (due) add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'review', at: c.toReview!.at, more: due })
   }
   const updated = new Map(i.chats?.map((c) => [c.id, c.updatedAt]) ?? [])
@@ -259,7 +268,8 @@ const ROW = '\u0002'
 
 /**
  * What the attention list depends on, as text that changes only when one of its parts does: who waits and on what,
- * which lead replied or failed unseen, which chats were cut short or have a stopped goal. The agents' map changes with
+ * which lead replied or failed unseen, which chats were cut short or have a stopped goal, and whose changes to review
+ * have nobody at work beside them. The agents' map changes with
  * every word an agent writes; this does not, so nothing that lists wants redraws while text streams in.
  */
 export function wantSignature(
@@ -271,11 +281,13 @@ export function wantSignature(
     if (st.phase === 'waiting') out.push(['w', st.chatId, st.accountId, st.pendingItemId || '', st.activity || ''].join(SEP))
     else if (st.phase === 'error') out.push(['e', st.chatId, st.accountId].join(SEP))
   }
+  const atWork = atWorkIn(s.agents)
   for (const c of s.chats) {
     const lead = leadOf(c.id) || ''
+    const review = c.toReview && !atWork.has(c.id) ? `${c.toReview.n}:${c.toReview.at}` : ''
     const unseen = lead && (s.unread[`${c.id}:${lead}`] || 0) > 0 ? 1 : 0
     const goal = c.goal?.status === 'blocked' ? c.goal.note || c.goal.text : ''
-    if (unseen || goal || c.recovery || c.toReview) out.push(['c', c.id, lead, unseen, goal, c.recovery?.at || '', c.toReview ? `${c.toReview.n}:${c.toReview.at}` : '', c.updatedAt].join(SEP))
+    if (unseen || goal || c.recovery || review) out.push(['c', c.id, lead, unseen, goal, c.recovery?.at || '', review, c.updatedAt].join(SEP))
   }
   return out.join(ROW)
 }

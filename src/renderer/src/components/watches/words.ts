@@ -1,7 +1,7 @@
 // Watches and Inbox in plain words: what a watch looks at, when it looks next, what its last look
 // found and what it cost, and how the inbox groups and counts. Pure functions, no DOM and no store,
 // so the window and scripts/checks/inboxui.ts share them. No text here ever counts agents.
-import type { InboxItem, UnattendedCaps, Watch, WatchInput, WatchOutcome, WatchRun, WatchTrigger } from '@shared/watches'
+import { ASKS_OK, type InboxItem, type UnattendedCaps, type Watch, type WatchInput, type WatchOutcome, type WatchRun, type WatchTrigger } from '@shared/watches'
 import type { Want } from '@/lib/travel'
 
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -183,6 +183,19 @@ export function needRows(needs: Want[], inbox: InboxItem[] | null, chats: Readon
 
 /** Questions that can no longer be answered. They need nobody, and are not counted. */
 export const tooLate = (inbox: InboxItem[], now = Date.now()): InboxItem[] => groupInbox(inbox).needsYou.filter((i) => lapsed(i, now))
+
+/**
+ * The two answers a request may be given in the Inbox, in the words its card in the chat has on its buttons. Null when
+ * the Inbox does not hold everything it would do: nobody says yes to what they cannot see, so it is answered in the chat.
+ */
+export function answersOf(i: InboxItem): { yes: string; no: string } | null {
+  if (!i.approval) return null
+  if (i.operator) return i.operator.action.length > 0 && !i.operator.cut ? { yes: 'Approve', no: 'Deny' } : null
+  return i.approval.call && !i.approval.call.cut ? { yes: 'Allow', no: "Don't allow" } : null
+}
+
+/** What an item says first, and what under it. A request without a line of its own says what it asks, not that it asks. */
+export const headOf = (i: InboxItem): { head: string; body: string } => (i.title === ASKS_OK && i.body ? { head: i.body, body: '' } : { head: i.title, body: i.body })
 
 /** When an approval lapses: "Lapses in 38 min", "Lapses at 18:30", "Lapsed". */
 export function lapseLine(expiresAt: number | undefined, now = Date.now()): string | null {
