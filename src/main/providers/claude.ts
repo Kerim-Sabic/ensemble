@@ -21,7 +21,7 @@ import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
 import { PartialInput } from '@shared/partial-input'
 import { CommandOutput } from './claude-output'
-import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
+import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeHost, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
   ask: 'default',
@@ -192,6 +192,33 @@ export function guarded(options: Options, gate: NonNullable<RuntimeOptions['guar
   }
 }
 
+/**
+ * A foreground command that usually takes longer than the call will wait (Claude Code: 2 minutes unless the
+ * agent sets `timeout`, 10 at most) is refused once, with the reason, before it runs. The host decides which.
+ */
+export function warnSlow(options: Options, slow: NonNullable<RuntimeHost['slowCommand']>, env: Record<string, string | undefined> = {}): void {
+  const standard = Number(env.BASH_DEFAULT_TIMEOUT_MS) || 120_000
+  const most = Math.max(Number(env.BASH_MAX_TIMEOUT_MS) || 600_000, standard)
+  options.hooks = {
+    ...options.hooks,
+    PreToolUse: [
+      ...(options.hooks?.PreToolUse || []),
+      {
+        matcher: 'Bash|PowerShell',
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name !== 'PreToolUse') return {}
+            const i = (input.tool_input || {}) as { command?: unknown; timeout?: unknown; run_in_background?: unknown }
+            if (typeof i.command !== 'string' || i.run_in_background) return {}
+            const words = slow(i.command, Math.min(Number(i.timeout) || standard, most))
+            return words ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: words } } : {}
+          },
+        ],
+      },
+    ],
+  }
+}
+
 /** What a question on the side may use of the program's own tools. */
 const SIDE_READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch'])
 const SIDE_WEB = new Set(['WebSearch', 'WebFetch'])
@@ -346,6 +373,7 @@ export class ClaudeRuntime implements AgentRuntime {
     }
     if (o.guard) guarded(options, o.guard)
     if (o.side) sideOnly(options, o.side)
+    if (!o.guard && !o.side && !o.jsonOnly && o.host.slowCommand) warnSlow(options, o.host.slowCommand, options.env)
     if (o.jsonOnly) {
       options.tools = []
       options.allowedTools = []
@@ -666,6 +694,7 @@ export class ClaudeRuntime implements AgentRuntime {
 
   private background(m: Record<string, unknown>): void {
     const id = String(m.task_id || '')
+    let over: { by: string; how: 'ok' | 'fail' | 'cut' } | undefined
     if (m.subtype === 'task_started' && typeof m.tool_use_id === 'string') {
       this.terminal.known(m.tool_use_id, id)
       this.starters.set(id, m.tool_use_id)
@@ -686,11 +715,12 @@ export class ClaudeRuntime implements AgentRuntime {
       this.jobs = this.jobs.filter((j) => j.id !== id)
       if (m.reason !== 'unfinished_at_resume') {
         this.ended = id
+        over = { by, how: m.status === 'completed' ? 'ok' : m.status === 'failed' ? 'fail' : 'cut' }
         // Inside a reply the report joins it. Between replies the program answers it in a turn of its own, which ends with a result.
         if (!this.inTurn && helper) this.waking = by
       }
     } else return
-    this.emit({ type: 'background', helpers: this.helpersOpen(), waking: this.waking, jobs: this.jobs.map((j) => ({ ...j })) })
+    this.emit({ type: 'background', helpers: this.helpersOpen(), waking: this.waking, jobs: this.jobs.map((j) => ({ ...j })), ...(over ? { over } : {}) })
   }
 
   /** The program started a reply nobody sent it a message for: something of the agent's own ended, and it acts on that. */

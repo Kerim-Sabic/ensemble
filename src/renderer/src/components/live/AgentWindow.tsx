@@ -10,7 +10,8 @@ import { Orb } from '../Orb'
 import { IconButton, Tip } from '../ui'
 import { ICONS } from '../chat/ToolRows'
 import { revealItem } from '../chat/Transcript'
-import { Since } from '../team/parts'
+import { Since, useEachSecond } from '../team/parts'
+import { roughTime } from '@shared/command-times'
 import type { Fact } from '../team/facts'
 import { hiddenOf, liveOf, useLiveVersion } from './feed'
 import { Blank, SceneView } from './SceneView'
@@ -59,8 +60,28 @@ export function Counts({ plus, minus, className }: { plus?: number; minus?: numb
   )
 }
 
-/** How it stands, in a word: a turning dot while it goes on, a tick when it worked. */
-function State({ label, scene, at }: { label: Label; scene: Scene; at: number | null }) {
+/**
+ * Beside a running command's time: what it usually takes here, and a thin line under the bar that fills towards
+ * it. The line is one animation from where it stands to full; nothing is drawn again until the words change.
+ */
+function Usual({ usual, at }: { usual: { mid: number; hi: number; atLeast?: boolean; from: number }; at: number | null }) {
+  const over = useEachSecond(() => ((at ?? Date.now()) - usual.from > usual.hi ? 1 : 0))
+  const start = useMemo(() => {
+    const gone = Math.max(0, (at ?? Date.now()) - usual.from)
+    return { done: Math.min(1, gone / usual.hi), left: Math.max(0, usual.hi - gone) }
+  }, [at, usual.from, usual.hi])
+  return (
+    <>
+      <span className="lv-usual-words">{over ? 'longer than usual' : `usually ${usual.atLeast ? 'at least ' : ''}${roughTime(usual.mid)}`}</span>
+      <span className="lv-usual" aria-hidden>
+        <span key={usual.from} data-over={over ? '' : undefined} data-still={at !== null ? '' : undefined} style={{ '--done': start.done, animationDuration: `${start.left}ms` } as React.CSSProperties} />
+      </span>
+    </>
+  )
+}
+
+/** How it stands, in a word: a turning dot while it goes on, a tick when it worked. `full`: there is room for what a command usually takes. */
+function State({ label, scene, at, full }: { label: Label; scene: Scene; at: number | null; full?: boolean }) {
   const time =
     scene.kind !== 'terminal' ? null : scene.state === 'running' ? at === null ? <Since at={scene.since} /> : <span className="tabular">{duration(at - scene.since)}</span> : scene.ms !== undefined && scene.ms >= 1000 ? <span className="tabular">{duration(scene.ms)}</span> : null
   if (!label.word && !time) return null
@@ -69,6 +90,7 @@ function State({ label, scene, at }: { label: Label; scene: Scene; at: number | 
       {label.state === 'live' ? <i /> : label.state === 'done' ? scene.kind === 'terminal' && <Check className="size-3" strokeWidth={2.6} /> : label.state === 'failed' ? <X className="size-3" strokeWidth={2.6} /> : <Hand className="size-3" strokeWidth={2.2} />}
       {label.word}
       {time}
+      {full && scene.kind === 'terminal' && scene.state === 'running' && scene.usual && <Usual usual={scene.usual} at={at} />}
     </span>
   )
 }
@@ -83,7 +105,7 @@ function Bar({ label, scene, at }: { label: Label; scene: Scene; at: number | nu
         {scene.kind === 'terminal' ? 'Terminal' : label.title}
       </span>
       <Counts plus={label.plus} minus={label.minus} className="font-mono text-[12px]" />
-      <State label={label} scene={scene} at={at} />
+      <State label={label} scene={scene} at={at} full />
     </div>
   )
 }
