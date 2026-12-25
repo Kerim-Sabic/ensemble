@@ -1113,6 +1113,8 @@ export interface RewindPreview {
 
 export interface LibraryImage {
   path: string
+  /** What its file is called, when that says something. */
+  title?: string
   chatId: string
   chatTitle: string
   accountId: string

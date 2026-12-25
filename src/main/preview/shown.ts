@@ -73,6 +73,13 @@ export function titleOf(file: string, html?: string): string {
   return clip(said ? said[0].toUpperCase() + said.slice(1) : name, 80) || 'Page'
 }
 
+/** A picture's name, when its file was given one a person would use. Empty for one a program made up ("ig_0c1f…", "image-3"). */
+export function pictureName(file: string): string {
+  const said = titleOf(file).replace(/\s+\d{1,3}$/, '')
+  const made = /^(?:ig|img|image|picture|output|generated|download|untitled|pasted|screenshot|call|exec)\b/i.test(said) || said.split(' ').some((w) => w.length > 5 && (/\d/.test(w) || !/[aeiouy]/i.test(w)))
+  return made || !/\p{L}{3}/u.test(said) ? '' : said
+}
+
 /** The files a finished step wrote. */
 export function filesWritten(name: string, input: unknown): string[] {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>

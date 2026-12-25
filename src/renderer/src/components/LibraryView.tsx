@@ -20,9 +20,9 @@ function Tile({ image }: { image: LibraryImage }) {
       <figcaption className="flex items-center gap-2 px-3 py-2.5">
         <Orb account={account} size={15} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12.5px] font-medium">{image.chatTitle}</span>
-          <span className="block truncate text-[11.5px] text-ink-3">
-            {account?.name || 'A teammate'} · {relative(image.ts)}
+          <span className="block truncate text-[12.5px] font-medium">{image.title || image.chatTitle}</span>
+          <span className="block truncate text-[11.5px] text-ink-3" title={image.chatTitle}>
+            {account?.name || 'A teammate'} · {relative(image.ts)}{image.title ? ` · ${image.chatTitle}` : ''}
           </span>
         </span>
       </figcaption>

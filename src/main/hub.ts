@@ -179,6 +179,7 @@ import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
 import { markPictures } from './preview/marks'
 import { Results } from './preview/results'
+import { pictureName } from './preview/shown'
 import { demoSiteDir } from './providers/demo-site'
 import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
@@ -9188,7 +9189,7 @@ ${task.brief}`.slice(0, 3000)
         const live = this.sessions.get(`${chat.id}:${accountId}`)
         const items = live ? live.items : await this.readTranscript(path.join(dir, f))
         for (const it of items) {
-          if (it.kind === 'image' && !it.media && exists(it.path)) out.push({ path: it.path, chatId: chat.id, chatTitle: chat.title, accountId, ts: it.ts })
+          if (it.kind === 'image' && !it.media && exists(it.path)) out.push({ path: it.path, chatId: chat.id, chatTitle: chat.title, accountId, ts: it.ts, title: pictureName(it.path) || undefined })
         }
       }
     }

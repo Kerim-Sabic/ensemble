@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
 import { firstBytes, serveSite, siteCsp, siteFolder, siteParts, siteUrl, withPrelude, type Site } from '../../src/main/preview/site'
-import { filesWritten, localAddress, localUrl, needsBuilding, order, shownKind, ShownStore, titleOf, worthShowing } from '../../src/main/preview/shown'
+import { filesWritten, localAddress, localUrl, needsBuilding, order, pictureName, shownKind, ShownStore, titleOf, worthShowing } from '../../src/main/preview/shown'
 import { DevRuns, managerOf, surelyOurs, whyFailed } from '../../src/main/preview/dev'
 import { listening } from '../../src/main/preview/who'
 import { programsFromPathOnly } from '../../src/main/util'
@@ -109,6 +109,7 @@ export default async (c: Ctx): Promise<void> => {
   same('preview90: things people look at are found, parts and checks are not', ['index.html', 'out/report.pdf', 'data/sales.csv', 'art/hero.png', 'song.mp3', 'docs/plan-2026.md', 'src/App.tsx', 'package.json', 'tests/page.html', 'src/Button.test.html', 'button.stories.html', 'README.md', 'CLAUDE.md', '.next/index.html', 'node_modules/x/a.html', 'templates/mail.html', 'coverage/index.html', 'favicon.png', 'icons/a.svg', 'style.css'].filter(worthShowing), ['index.html', 'out/report.pdf', 'data/sales.csv', 'art/hero.png', 'song.mp3', 'docs/plan-2026.md'])
   same('preview90: each has its kind', ['a.HTML', 'a.webp', 'a.webm', 'a.wav', 'a.docx', 'a.xlsx', 'a.ts'].map(shownKind), ['page', 'picture', 'video', 'audio', 'document', 'table', null])
   same('preview90: a page that needs building first is not a page yet', ['<script type="module" src="/src/main.tsx"></script>', '<link href="%PUBLIC_URL%/x">', '{% extends "base" %}', '<p>{{ user.name }}</p>', '<h1>Fine</h1><script>const a = {{}}</script>', '<script src="app.js"></script>'].map(needsBuilding), [true, true, true, true, false, false])
+  same('preview90: a picture goes by its own name, but not by one a program made up', ['a/hero-night.svg', 'a/paper-boat 2.png', 'ig_0c1f9e77aa.png', 'image-3.png', '7f3c2b1a-90aa-4c11-8d2e.png', 'exec-22.png'].map(pictureName), ['Hero night', 'Paper boat', '', '', '', ''])
   same('preview90: titles a person would use', [titleOf('x.html', '<title> Pricing &amp; plans\n</title>'), titleOf('shop/index.html', ''), titleOf('sales-report_2026.pdf')], ['Pricing & plans', 'Shop', 'Sales report 2026'])
   same('preview90: an address in what a command printed', [localAddress('\u001b[32m➜\u001b[0m  Local:   \u001b[36mhttp://localhost:\u001b[1m5173\u001b[22m/\u001b[39m\n  Network: http://192.168.1.4:5173/'), localAddress('listening on http://0.0.0.0:3000'), localAddress('see http://example.com:80/'), localAddress('ready on http://127.0.0.1:8080/app.')], ['http://localhost:5173/', 'http://localhost:3000/', null, 'http://127.0.0.1:8080/app.'])
   same('preview90: only this computer', ['http://localhost:3000', 'https://localhost:3000', 'http://127.0.0.1.example.com', 'http://user:pw@localhost:3000', 'http://10.0.0.1', 'file:///C:/x.html', 'javascript:1', 7].map(localUrl), ['http://localhost:3000/', null, null, null, null, null, null, null])
