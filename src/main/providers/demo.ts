@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { ChangedFile, FolderChanges, PermissionLevel, RewindPreview } from '@shared/types'
 import { DONE_WHEN } from '@shared/github'
+import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
@@ -254,11 +255,40 @@ export class DemoRuntime implements AgentRuntime {
     void this.play(input)
   }
 
+  /** The scripted Claude agents let a running step finish before words join it; the ChatGPT ones have to stop it. */
+  get steersAtStep(): boolean {
+    return this.o.account.provider === 'claude'
+  }
+
+  /** Reports and notes given to the turn under way, read when its step ends (`joinedIn`), and those already read in it. */
+  private notesIn: TurnInput[] = []
+  private read: TurnInput[] = []
+
   /** Like Claude, the scripted team takes words sent mid-turn in at its next step. */
   steer(input: TurnInput): boolean {
     if (!this.running || this.stopped || this.disposed) return false
-    this.steerIn.push(input)
+    if (input.ref && input.origin.kind === 'peer') this.notesIn.push(input)
+    else this.steerIn.push(input)
     return true
+  }
+
+  private joinedIn(): void {
+    for (const x of this.notesIn.splice(0)) {
+      this.read.push(x)
+      this.emit({ type: 'steered', ref: x.ref! })
+    }
+  }
+
+  /** A report read inside a turn is dealt with before that turn ends, as it would be in a turn of its own. */
+  private async react(last: string): Promise<string> {
+    for (;;) {
+      this.joinedIn()
+      const text = this.read.splice(0).map((x) => x.text.slice(JOIN_NOTE.length).trim()).join('\n\n')
+      if (!text) return last
+      if (!text.includes('<task-result')) continue
+      const input: TurnInput = { text, origin: { kind: 'peer', name: 'the team' } }
+      last = this.isLead ? await this.leadTurn(input) : await this.memberTurn(input)
+    }
   }
 
   /** Reads what was steered in and changes course: "just say X" is honoured to the word. */
@@ -382,6 +412,7 @@ export class DemoRuntime implements AgentRuntime {
       }
     }
     this.emit({ type: 'tool-end', id, output, isError })
+    this.joinedIn()
     if (!isError && (name === 'Write' || name === 'Edit')) {
       const file = (input as { file_path?: string })?.file_path
       if (file) this.editedPaths.add(file)
@@ -421,6 +452,7 @@ export class DemoRuntime implements AgentRuntime {
     const out = toolText(answer)
     await this.pause(250)
     this.emit({ type: 'tool-end', id, output: out, isError: typeof answer !== 'string' && answer.isError === true })
+    this.joinedIn()
     return out
   }
 
@@ -438,6 +470,8 @@ export class DemoRuntime implements AgentRuntime {
     } finally {
       this.running = false
       this.steerIn = []
+      this.notesIn = []
+      this.read = []
     }
   }
 
@@ -534,6 +568,7 @@ export class DemoRuntime implements AgentRuntime {
       }
       // Words that came in after the last step are still read before the turn ends.
       if (this.steerIn.length) last = await this.afterSteer()
+      last = await this.react(last)
     } catch (e) {
       if (e instanceof Stopped || this.stopped) this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: Date.now() - started })
       else if (e instanceof OutOfUsage) this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: Date.now() - started, reason: 'limit', error: 'Usage limit reached.' })

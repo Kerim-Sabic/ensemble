@@ -194,6 +194,7 @@ export function guarded(options: Options, gate: NonNullable<RuntimeOptions['guar
 
 export class ClaudeRuntime implements AgentRuntime {
   static effortWaitMs = 1500
+  static steerWaitMs = 20_000
   /** The lighter effort the running program was last given, or null at its own. */
   private lighter: string | null = null
   /** A message waits for that change, so nothing may go to the program ahead of it. */
@@ -227,7 +228,9 @@ export class ClaudeRuntime implements AgentRuntime {
    * message a turn has consumed in `user_message_uuids` on its frames; one it did not get to runs
    * as a turn of its own straight after, which the app counts as part of the same turn.
    */
-  private steered = new Set<string>()
+  private steered = new Map<string, { ref?: string; note: boolean }>()
+  /** What a reply had said, and used, when words it had not read yet kept it going. */
+  private sofar: { text: string; usage?: ReturnType<typeof claudeUsage>; steps: number; tokens: number } | null = null
   /** A steered message the person stopped before it was taken in: its turn is let go unseen. */
   private swallow = 0
   private swallowUntil = 0
@@ -355,7 +358,12 @@ export class ClaudeRuntime implements AgentRuntime {
   private onMessage(m: SDKMessage): void {
     // Steered messages a frame says the turn has taken in.
     const took = (m as { user_message_uuids?: string[]; user_message_uuid?: string }).user_message_uuids || [(m as { user_message_uuid?: string }).user_message_uuid]
-    for (const u of took) if (u) this.steered.delete(u)
+    for (const u of took) {
+      if (u) this.stamps = true
+      if (u && u === this.turnId) this.turnSeen = true
+      const ref = u && this.steered.get(u)?.ref
+      if (u && this.steered.delete(u) && ref) this.emit({ type: 'steered', ref })
+    }
     if (this.steerWait && m.type !== 'result') {
       // The turn that carries a steered message has started: it ends with its own result.
       clearTimeout(this.steerWait)
@@ -368,6 +376,7 @@ export class ClaudeRuntime implements AgentRuntime {
       else if ((m.type === 'stream_event' || m.type === 'assistant') && this.q) void this.q.interrupt().catch(() => {})
       if (m.type !== 'system') return
     }
+    this.actsAlone(m)
     // Anything the model itself produces means the reply we are waiting for is under way.
     if (this.inTurn && (m.type === 'stream_event' || m.type === 'assistant')) {
       this.moved = true
@@ -495,6 +504,14 @@ export class ClaudeRuntime implements AgentRuntime {
         if (!this.inTurn) return
         // A steered message the turn did not get to runs next, as part of this same piece of work.
         if (this.steered.size && !this.interrupted) {
+          // An answer that was complete when only the app's own words came in still counts: what follows is added to it.
+          const said = [...this.steered.values()].every((x) => x.note) && m.subtype === 'success' && !m.is_error ? m.result || '' : ''
+          this.sofar = {
+            text: [this.sofar?.text, said].filter(Boolean).join('\n\n'),
+            usage: sumUsage(this.sofar?.usage, claudeUsage(m.usage as Parameters<typeof claudeUsage>[0])),
+            steps: (this.sofar?.steps || 0) + (m.num_turns || 0),
+            tokens: (this.sofar?.tokens || 0) + (m.usage?.output_tokens || 0),
+          }
           this.awaitSteered()
           return
         }
@@ -503,7 +520,12 @@ export class ClaudeRuntime implements AgentRuntime {
         // reporting in, a session picking up again). Taken as ours, it closed a task with "left no
         // report" while the agent went on working (seen 2026-11-20). The real one is still to come;
         // if nothing follows, the reply ends after a wait rather than hanging.
-        if (!this.moved && !this.typed && !this.interrupted && !m.is_error && m.subtype === 'success' && !(m.num_turns || 0) && !(m.result || '').trim()) {
+        // So is the end of what it did by itself with something that ended just before our message reached it: a program that
+        // names the messages a reply has read has not named ours yet.
+        const other = !!this.ended && !!this.turnId && this.stamps && !this.turnSeen && !this.interrupted && !m.is_error
+        this.ended = undefined
+        if (other) this.moved = false
+        if (other || (!this.moved && !this.typed && !this.interrupted && !m.is_error && m.subtype === 'success' && !(m.num_turns || 0) && !(m.result || '').trim())) {
           if (!this.strayWait) {
             this.strayWait = setTimeout(() => {
               this.strayWait = null
@@ -524,17 +546,19 @@ export class ClaudeRuntime implements AgentRuntime {
         const failed = m.is_error || m.subtype !== 'success' || noticed
         const text = m.subtype === 'success' ? m.result : (m.errors || []).join('\n')
         const limit = this.lastError === 'rate_limit' || (failed && isLimitText(text))
+        const before = this.sofar
+        this.sofar = null
         const auth =
           this.lastError === 'authentication_failed' || (failed && /not logged in|please run \/login|authentication|invalid api key/i.test(text))
         this.emit({
           type: 'turn-end',
           status: this.interrupted ? 'interrupted' : failed ? 'error' : 'done',
-          resultText: text || '',
-          durationMs: m.duration_ms || Date.now() - this.turnStart,
-          steps: m.num_turns,
-          tokens: m.usage?.output_tokens || undefined,
+          resultText: [before?.text, text].filter(Boolean).join('\n\n'),
+          durationMs: before ? Date.now() - this.turnStart : m.duration_ms || Date.now() - this.turnStart,
+          steps: (before?.steps || 0) + m.num_turns,
+          tokens: (before?.tokens || 0) + (m.usage?.output_tokens || 0) || undefined,
           // The main loop's tokens for this turn (the SDK reports them per turn), and the running cost total for the conversation.
-          usage: paidExtra(claudeUsage(m.usage as Parameters<typeof claudeUsage>[0]), this.extra),
+          usage: paidExtra(sumUsage(before?.usage, claudeUsage(m.usage as Parameters<typeof claudeUsage>[0])), this.extra),
           costTotal: typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined,
           checkpoint: this.edited ? m.user_message_uuid || this.turnId || undefined : undefined,
           reason: failed ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
@@ -594,6 +618,13 @@ export class ClaudeRuntime implements AgentRuntime {
   private helpers = new Map<string, string>()
   private starters = new Map<string, string>()
   private waking: string | null = null
+  /** Everything of the agent's own that still runs in the background: commands and watches too. */
+  private jobs: { id: string; by?: string; type?: string; what?: string }[] = []
+  /** The last of them that ended, and whether the program could have acted on it by itself since. */
+  private ended: string | undefined
+  /** The program has shown that it names the messages a reply has read, and has named the one it was last sent. */
+  private stamps = false
+  private turnSeen = false
   private helpersOpen(): string[] {
     return [...this.helpers.values()].filter(Boolean)
   }
@@ -603,20 +634,43 @@ export class ClaudeRuntime implements AgentRuntime {
     if (m.subtype === 'task_started' && typeof m.tool_use_id === 'string') {
       this.terminal.known(m.tool_use_id, id)
       this.starters.set(id, m.tool_use_id)
-      if (!this.helpers.has(id)) return
-      this.helpers.set(id, m.tool_use_id)
+      const job = this.jobs.find((j) => j.id === id)
+      if (job) job.by = m.tool_use_id
+      if (this.helpers.has(id)) this.helpers.set(id, m.tool_use_id)
+      else if (!job) return
     } else if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
-      const now = (m.tasks as { task_id?: string; task_type?: string; ambient?: boolean }[]).filter((t) => t.task_id && !t.ambient && /agent|workflow/.test(t.task_type || ''))
+      const now = (m.tasks as { task_id?: string; task_type?: string; description?: string; parent_task_id?: string; ambient?: boolean }[]).filter((t) => t.task_id && !t.ambient)
       // The whole list each time, as the program documents it.
-      this.helpers = new Map(now.map((t) => [t.task_id!, this.starters.get(t.task_id!) || '']))
+      this.helpers = new Map(now.filter((t) => /agent|workflow/.test(t.task_type || '')).map((t) => [t.task_id!, this.starters.get(t.task_id!) || '']))
+      // What a helper started is the helper's to wait for.
+      this.jobs = now.filter((t) => !t.parent_task_id).map((t) => ({ id: t.task_id!, by: this.starters.get(t.task_id!), type: t.task_type, what: t.description }))
     } else if (m.subtype === 'task_notification') {
       const by = typeof m.tool_use_id === 'string' ? m.tool_use_id : this.starters.get(id)
       if (!by || !this.starters.has(id)) return
-      this.helpers.delete(id)
-      // Inside a reply the report joins it. Between replies the program answers it in a turn of its own, which ends with a result.
-      if (!this.inTurn && m.reason !== 'unfinished_at_resume') this.waking = by
+      const helper = this.helpers.delete(id)
+      this.jobs = this.jobs.filter((j) => j.id !== id)
+      if (m.reason !== 'unfinished_at_resume') {
+        this.ended = id
+        // Inside a reply the report joins it. Between replies the program answers it in a turn of its own, which ends with a result.
+        if (!this.inTurn && helper) this.waking = by
+      }
     } else return
-    this.emit({ type: 'background', helpers: this.helpersOpen(), waking: this.waking })
+    this.emit({ type: 'background', helpers: this.helpersOpen(), waking: this.waking, jobs: this.jobs.map((j) => ({ ...j })) })
+  }
+
+  /** The program started a reply nobody sent it a message for: something of the agent's own ended, and it acts on that. */
+  private actsAlone(m: SDKMessage): void {
+    if (this.inTurn || !this.starters.size || (m.type !== 'assistant' && m.type !== 'stream_event') || m.parent_tool_use_id) return
+    if (m.type === 'stream_event' && m.event.type !== 'message_start') return
+    this.inTurn = true
+    this.moved = true
+    this.interrupted = this.edited = this.typed = false
+    this.sofar = null
+    this.turnId = null
+    this.turnStart = Date.now()
+    const job = this.ended
+    this.ended = undefined
+    this.emit({ type: 'woke', job })
   }
 
   /** Reads how full the context window is. Answered locally, so it costs nothing. */
@@ -662,6 +716,8 @@ export class ClaudeRuntime implements AgentRuntime {
     }
     content.push({ type: 'text', text: input.text })
     this.inTurn = true
+    this.sofar = null
+    this.turnSeen = false
     this.interrupted = false
     this.edited = false
     this.moved = false
@@ -722,7 +778,7 @@ export class ClaudeRuntime implements AgentRuntime {
     }
     content.push({ type: 'text', text: input.text })
     const id = randomUUID()
-    this.steered.add(id)
+    this.steered.set(id, { ref: input.ref, note: input.origin.kind === 'peer' })
     this.input.push({
       type: 'user',
       uuid: id,
@@ -745,10 +801,23 @@ export class ClaudeRuntime implements AgentRuntime {
     this.steerWait = setTimeout(() => {
       this.steerWait = null
       if (!this.inTurn) return
+      const missed = [...this.steered.values()].flatMap((x) => x.ref || [])
+      const before = this.sofar
+      this.sofar = null
       this.steered.clear()
       this.inTurn = false
-      this.emit({ type: 'turn-end', status: 'done', resultText: '', durationMs: Date.now() - this.turnStart })
-    }, 20_000)
+      // The app gives those words again with the next turn. This program still has them too, so it is let go: they are read once.
+      if (missed.length) this.letGo()
+      this.emit({ type: 'turn-end', status: 'done', resultText: before?.text || '', durationMs: Date.now() - this.turnStart, steps: before?.steps, usage: paidExtra(before?.usage, this.extra), ...(missed.length ? { missed } : {}) })
+    }, ClaudeRuntime.steerWaitMs)
+  }
+
+  /** Closes the program; the next message starts one that carries the conversation on. */
+  private letGo(): void {
+    const q = this.q
+    this.q = null
+    this.input.close()
+    q?.close()
   }
 
   private restart(): void {
@@ -794,10 +863,7 @@ export class ClaudeRuntime implements AgentRuntime {
         if (wasFull && level !== 'full') await this.q.setPermissionMode(MODE[level]).catch(() => {})
         return
       }
-      const q = this.q
-      this.q = null
-      this.input.close()
-      q.close()
+      this.letGo()
       return
     }
     try {
@@ -827,6 +893,11 @@ export class ClaudeRuntime implements AgentRuntime {
       /* already closed */
     }
   }
+}
+
+/** The tokens of a reply that went on after its first ending. */
+function sumUsage(a: ReturnType<typeof claudeUsage>, b: ReturnType<typeof claudeUsage>): ReturnType<typeof claudeUsage> {
+  return a && b ? { ...b, input: a.input + b.input, cacheWrite: a.cacheWrite + b.cacheWrite, cacheRead: a.cacheRead + b.cacheRead, output: a.output + b.output } : b || a
 }
 
 /** A turn that ran past the plan's allowance says so (src/shared/billing.ts). */

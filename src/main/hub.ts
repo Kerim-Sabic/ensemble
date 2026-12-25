@@ -103,6 +103,10 @@ import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
+import { OwnWork } from './own-work'
+import { Clock } from './timebox'
+import { boxLine } from '@shared/timebox'
+import { jobWords } from '@shared/own-work'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
 import { previewFile } from './deliverable-preview'
@@ -191,6 +195,10 @@ const OPERATOR_ROSTER_LINE =
 const ASK_WAIT_MS = 8 * 60 * 1000
 /** How long a report or a note may wait to be read with the reader's next piece of work before they are woken for it. */
 const HOLD_MS = 12 * 60 * 1000
+/** Reports that finish this close together reach an idle reader as one, where a later one could not join the reply the first set off. */
+const GATHER_MS = 20_000
+/** A note that asks nothing waits for the reader's next turn at most this long while they are idle. */
+const NOTE_MS = 60_000
 /** How long a task may be marked as under way with nobody working on it before it is closed as not finished. */
 const STALE_TASK_MS = 2 * 60 * 1000
 /** In Ultra, an agent the lead started that has sat this long with nothing to do is sent home. */
@@ -433,6 +441,8 @@ export class Hub implements SessionHost {
   /** Reports and notes waiting to be read with the reader's next piece of work, by session key. */
   private waiting = new Map<string, Waiting[]>()
   private waitTimers = new Map<string, NodeJS.Timeout>()
+  /** When each of those goes off. */
+  private waitDue = new Map<string, number>()
   /** Chats whose lead ran out of allowance and was already offered a switch: the lead's id. One offer per dry spell. */
   private dryOffer = new Map<string, string>()
   /** Chats in Ultra due a look for agents that have sat idle. */
@@ -881,6 +891,7 @@ export class Hub implements SessionHost {
       console.error('[recover]', (e as Error).message)
     }
     this.finishMoves()
+    this.clockwork.resume(this.chats.values())
     this.auto.start()
     if (this.settings.remote) void this.remote.setOn(true)
     ;(this.rooms as unknown as { host: { dataDir: string } }).host.dataDir = this.dataDir
@@ -1091,7 +1102,7 @@ export class Hub implements SessionHost {
       this.emit({ type: 'vault', vault: this.vaultInfo() })
     }
     // Anything that changes what agents are told or which tools they hold means a fresh start for them.
-    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
+    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'holdReports', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
     // The person's own browser: only switching it off or back on changes the tools ("ask" and "on" hold the same one).
     const yours = (this.settings.yourBrowser === 'off') !== (before.yourBrowser === 'off')
     if (yours || (before.yourBrowser === 'on' && this.settings.yourBrowser === 'ask')) this.hands.revokeBrowser()
@@ -1391,6 +1402,7 @@ export class Hub implements SessionHost {
       this.sessions.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
+      this.own.forget(s.key)
     }
     this.accounts.remove(id)
     if (this.settings.leadId === id) this.updateSettings({ leadId: null })
@@ -1547,8 +1559,10 @@ export class Hub implements SessionHost {
       this.sessions.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
+      this.own.forget(s.key)
     }
     this.quiet.delete(id)
+    this.clockwork.forget(id)
     this.colabOk.delete(id)
     this.dryOffer.delete(id)
     clearTimeout(this.sweeps.get(id))
@@ -1589,8 +1603,18 @@ export class Hub implements SessionHost {
     if (!s) {
       s = new AgentSession(this, chat, account)
       this.sessions.set(key, s)
+      // Reports and notes nobody had read when the app closed: they come with whatever reaches this agent next.
+      for (const row of s.unread) this.hold(chat, account, { text: this.unreadText(row), itemIds: [row.id] }, false)
     }
     return s
+  }
+
+  /** A report or a note as its reader gets it. */
+  private unreadText(row: Extract<Item, { kind: 'peer' }>): string {
+    const name = esc(this.accounts.get(row.from)?.name || 'a teammate')
+    return row.tag === 'result'
+      ? `<task-result id="${row.taskId || ''}" from="${name}" title="${esc(row.title || '')}" status="${row.status || 'done'}">\n${row.text}\n</task-result>`
+      : `<team-message from="${name}">\n${row.text}\n</team-message>`
   }
 
   private sessionsOf(chatId: string): AgentSession[] {
@@ -2314,6 +2338,7 @@ export class Hub implements SessionHost {
    * at the start of its next turn, whichever comes first.
    */
   nearLimit(session: AgentSession, pending: Pending): void {
+    this.clockwork.step(session)
     const task = pending.taskId ? this.findTask(session.chat.id, pending.taskId) : undefined
     if (!task || task.status !== 'running' || task.nearLimit?.to === session.account.id) return
     const near = nearLimits(this.usedOf(task, session), this.taskLimits())
@@ -3152,6 +3177,7 @@ export class Hub implements SessionHost {
         if (waits?.length && waits.every((w) => onlyFor(this.causeOf(s, { kind: 'team', text: '', origin: { kind: 'human' }, itemIds: w.itemIds }), root, gone))) {
           clearTimeout(this.waitTimers.get(s.key))
           this.waitTimers.delete(s.key)
+          this.waitDue.delete(s.key)
         }
       }
       await Promise.all(sessions.map((s) => s.cut((p) => mine(s, p))))
@@ -3982,7 +4008,7 @@ ${task.brief}`.slice(0, 3000)
     // A greeting, a short general question or a small follow-up in Auto needs no long thinking
     // (src/shared/simple.ts). It takes the short briefing, or stays with the program that is already
     // there, only lighter. Anything chosen by hand (a way of working, a model, an effort, Max) stays.
-    const ease = !scope && !req.thorough && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
+    const ease = !scope && !req.thorough && !req.readyIn && eligible && !cmd && !mode && !session.busy && this.lead(chat)?.id === account.id &&
       !this.ultraOf(chat) && this.settings.quickReplies !== false ? lightTurn(text, this.said(session, session.hasProgram)) : null
     const automatic = ease === 'brief'
     const followUp = ease === 'follow'
@@ -4008,7 +4034,7 @@ ${task.brief}`.slice(0, 3000)
     const reviewModel = !control && !goalIn ? this.reviewFor(chat, account, chatFiles, text) : undefined
     const heard = this.hearing(chat, account, chatFiles, text, { control, goal: !!goalIn, runModel: reviewModel?.value })
     const reviewNote = videoContext(chatFiles, text, reviewModel ? account.id : undefined, !!channel, scopeFilm(scope))
-    let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + text + files
+    let body = scopeNote(scope) + (reviewModel ? '' : reviewNote) + heard.note + (noFilm || channel || control || media.refused ? '' : this.videoLinkNote(chat, text, media.review)) + this.timeFor(chat, account, control ? undefined : req.readyIn, item.id) + text + files
     const images = attachments.filter((a) => a.kind === 'image').map((a) => a.path)
     const cut = chat.recovery
     const toLead = this.lead(chat)?.id === account.id
@@ -4535,6 +4561,7 @@ ${task.brief}`.slice(0, 3000)
       await Promise.all(targets.map((s) => s.stop()))
     } finally {
       this.studies.stopped(chatId)
+      if (!accountId) this.clockwork.stopped(chatId)
       // Late reports from the stopped work stay muted a little longer; a later Stop all keeps its own time.
       if (!accountId) setTimeout(() => {
         if (this.quiet.get(chatId) === quiet) this.quiet.delete(chatId)
@@ -4551,6 +4578,7 @@ ${task.brief}`.slice(0, 3000)
   private quietWaiting(s: AgentSession): void {
     clearTimeout(this.waitTimers.get(s.key))
     this.waitTimers.delete(s.key)
+    this.waitDue.delete(s.key)
     const list = this.waiting.get(s.key)
     if (!list?.length) return
     const keep = list.filter((w) => !w.user)
@@ -5052,8 +5080,7 @@ ${task.brief}`.slice(0, 3000)
           const scope = requestScope(it.scope)
           unanswered.push(scopeNote(scope) + videoContext(it.attachments || [], it.text, undefined, false, scopeFilm(scope)) + it.text + (files.length ? '\n\nAttached files:\n' + files.join('\n') : ''))
           inputIds.push(it.id)
-        } else if (it.kind === 'peer' && it.tag === 'result') parts.push(`<task-result id="${it.taskId || ''}" from="${esc(name(it.from))}" title="${esc(it.title || '')}" status="${it.status || 'done'}">\n${it.text}\n</task-result>`)
-        else if (it.kind === 'peer' && it.tag === 'message') parts.push(`<team-message from="${esc(name(it.from))}">\n${it.text}\n</team-message>`)
+        } else if (it.kind === 'peer' && (it.tag === 'result' || it.tag === 'message')) parts.push(this.unreadText(it))
       }
       // A teammate that was only on a task is picked up through that task, and told there what it had asked.
       const onTask = restarted.some((t) => t.to === x.account.id && !t.waitingOn)
@@ -5071,12 +5098,16 @@ ${task.brief}`.slice(0, 3000)
       // replace them, nor should pressing the button replay a withdrawn row.
       const tail = (unanswered.length ? "\n\nUser messages from the interrupted work, in order. Check what is already done before continuing.\n" + unanswered.join('\n\n') : '') +
         (said ? `\n\n${said.text}` : '')
+      // What was still unread comes along; what is put in front of it here is not said twice.
+      const left = this.takeEntries(chat, x.account).filter((w) => !w.itemIds.some((id) => about.includes(id)))
+      for (const id of about) x.patch(id, { queued: false })
+      const pre = { text: left.map((w) => w.text + '\n\n').join(''), itemIds: left.flatMap((w) => w.itemIds) }
       x.enqueue({
         kind: said ? 'user' : 'team',
-        text: `${this.recoveryNote(chat, true, extra)}${parts.length ? `\n\n${parts.join('\n\n')}` : ''}${tail}`,
+        text: `${this.recoveryNote(chat, true, extra)}\n\n${pre.text}${parts.join('\n\n')}`.trimEnd() + tail,
         images: [...images, ...(said?.images || [])],
         origin: said ? { kind: 'human' } : { kind: 'peer', name: 'Ensemble' },
-        itemIds: said ? [...inputIds, said.item.id] : inputIds,
+        itemIds: [...pre.itemIds, ...inputIds, ...(said ? [said.item.id] : [])],
         about,
       })
       if (isLead) leadTold = true
@@ -5147,7 +5178,15 @@ ${task.brief}`.slice(0, 3000)
   private setTask(task: Task, status: TaskStatus, result?: string): boolean {
     this.awaitingBrief.delete(task.to)
     task.status = status
-    if (status !== 'running') task.holding = undefined
+    if (status !== 'running') {
+      task.holding = undefined
+      // Over, however it ended: nothing its agent left running is waited for on its account any more.
+      const s = this.sessions.get(`${task.chatId}:${task.to}`)
+      const ran = !!s && this.own.waits(s.key, task.id)
+      if (s) this.own.drop(s, task.id)
+      // Called off: the command it was waiting for goes too, with the program it runs in.
+      if (s && ran && status === 'cancelled' && !s.busy && !s.state.queued && !this.own.waits(s.key)) s.recycle(true)
+    }
     if (status === 'running') task.startedAt = Date.now()
     if (status === 'done' || status === 'failed' || status === 'cancelled') task.finishedAt = Date.now()
     // How long work of this kind takes, for the record of what agents cost (resources.ts).
@@ -5260,7 +5299,7 @@ ${task.brief}`.slice(0, 3000)
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
+      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
@@ -5315,25 +5354,27 @@ ${task.brief}`.slice(0, 3000)
 
   /**
    * Leaves something to be read with the reader's next piece of work instead of waking them for it.
-   * Nothing waits for ever: unless `wake` is false, they are woken for it after a while if no work comes along.
+   * Nothing waits for ever: unless `ms` is false, they are woken for it after that long if no work comes along.
    */
-  private hold(chat: Chat, account: Account, entry: Waiting, wake = true): void {
+  private hold(chat: Chat, account: Account, entry: Waiting, ms: number | false = GATHER_MS): void {
     const key = `${chat.id}:${account.id}`
     const list = this.waiting.get(key) || []
     list.push(entry)
     this.waiting.set(key, list)
-    if (wake && !this.waitTimers.has(key)) this.wakeIn(chat, account, this.wait(HOLD_MS))
+    if (ms !== false && (this.waitDue.get(key) ?? Infinity) > Date.now() + this.wait(ms)) this.wakeIn(chat, account, this.wait(ms))
   }
 
   /** Delivers what is waiting for an agent after `ms`, or once its allowance refills if it has none left by then. */
   private wakeIn(chat: Chat, account: Account, ms: number): void {
     const key = `${chat.id}:${account.id}`
     clearTimeout(this.waitTimers.get(key))
+    this.waitDue.set(key, Date.now() + ms)
     this.waitTimers.set(
       key,
       setTimeout(
         () => {
           this.waitTimers.delete(key)
+          this.waitDue.delete(key)
           if (!this.chats.has(chat.id) || !this.accounts.get(account.id)) return
           // Waking an agent with no allowance left only turns the reports into an error: wait for the refill.
           const until = this.accounts.limitedUntil(account.id)
@@ -5395,10 +5436,8 @@ ${task.brief}`.slice(0, 3000)
   /** Takes what was left for an agent to read, as it was left. */
   private takeEntries(chat: Chat, account: Account): Waiting[] {
     const key = `${chat.id}:${account.id}`
-    clearTimeout(this.waitTimers.get(key))
-    this.waitTimers.delete(key)
     const list = this.waiting.get(key) || []
-    this.waiting.delete(key)
+    this.dropWaiting(key)
     return list
   }
 
@@ -5406,6 +5445,7 @@ ${task.brief}`.slice(0, 3000)
   private dropWaiting(key: string): void {
     clearTimeout(this.waitTimers.get(key))
     this.waitTimers.delete(key)
+    this.waitDue.delete(key)
     this.waiting.delete(key)
   }
 
@@ -5577,10 +5617,66 @@ ${task.brief}`.slice(0, 3000)
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.studies.step(session.key, ev)
+    // Stopped by the person: nothing is waited for any more. Otherwise what still runs decides.
+    if (ev.type === 'background' && ev.stopped) this.own.forget(session.key)
+    else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session)
   }
 
   waits(session: AgentSession): boolean {
-    return this.studies.waits(session.key)
+    return this.studies.waits(session.key) || this.own.waits(session.key)
+  }
+
+  /** Work that goes on while something an agent started itself still runs. */
+  private readonly own = new OwnWork({
+    wait: (ms) => this.wait(ms),
+    open: (s, taskId) => {
+      if (!this.chats.has(s.chat.id) || !this.accounts.get(s.account.id) || this.quiet.has(s.chat.id)) return false
+      const task = taskId ? this.findTask(s.chat.id, taskId) : undefined
+      return !taskId || (task?.status === 'running' && !!task.holding && task.to === s.account.id)
+    },
+    wake: (s, text, taskId) => {
+      const task = taskId ? this.findTask(s.chat.id, taskId) : undefined
+      s.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: task?.cause ?? s.lastCause, taskId, run: task ? this.runOfTask(s.account, task) : undefined })
+    },
+  })
+
+  /** Keeps work to the time the person gave it (Chat.timeBox). */
+  private readonly clockwork = new Clock({
+    lead: (chat) => this.lead(chat),
+    session: (chat, id) => this.sessions.get(`${chat.id}:${id}`),
+    tasks: (id) => this.tasksOf(id),
+    name: (id) => this.accounts.get(id)?.name || 'a teammate',
+    out: (chat, lead) => {
+      const { tasks, agents } = this.underWay(chat, lead)
+      const key = `${chat.id}:${lead.id}`
+      return tasks + agents > 0 || !!this.sessions.get(key)?.state.queued || !!this.waiting.get(key)?.length || chat.goal?.status === 'active'
+    },
+    mute: (chat, lead) => this.quiet.has(chat.id) || !!this.unavailable(lead),
+    wake: (chat, lead, text) => this.session(chat, lead).enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: this.session(chat, lead).lastCause }),
+    changed: (chat) => {
+      this.saveChats()
+      this.emit({ type: 'chat', chat })
+    },
+  })
+
+  /** "Ready in 20 minutes" with a message: the line that goes ahead of its words. The clock is the lead's; a teammate asked directly only gets the line. */
+  private timeFor(chat: Chat, account: Account, minutes: number | undefined, itemId: string): string {
+    if (!minutes || !Number.isFinite(minutes) || minutes <= 0) return ''
+    const now = this.clockwork.now()
+    const box = this.lead(chat)?.id === account.id ? this.setTimeBox(chat.id, minutes, itemId).timeBox! : { from: now, at: now + minutes * 60_000 }
+    return `${boxLine(box, now)}\n\n`
+  }
+
+  /** The turn an agent's program began by itself, when something of its own ended: it belongs to the task that waited for that. */
+  ownTurn(session: AgentSession, taskId?: string): Pending | null {
+    const task = taskId ? this.findTask(session.chat.id, taskId) : undefined
+    // Nobody wants it any more.
+    if (task?.status === 'cancelled' || this.quiet.has(session.chat.id)) return null
+    const held = task?.status === 'running' && task.holding && task.to === session.account.id ? task : undefined
+    return {
+      kind: 'team', text: '(Something you had left running ended, and you went on with your work.)', origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [],
+      cause: held?.cause ?? session.lastCause, taskId: held?.id, study: session.lastStudy, run: held ? this.runOfTask(session.account, held) : undefined,
+    }
   }
 
   private studyFacts(session: AgentSession, p: Pending): TurnFacts {
@@ -5613,6 +5709,7 @@ ${task.brief}`.slice(0, 3000)
 
   onTurnStart(session: AgentSession, pending: Pending): false | void {
     const goes = this.beginTurn(session, pending)
+    if (goes !== false) this.clockwork.turnStart(session, pending)
     if (goes !== false) this.studies.turnStart(session.key, this.studyFacts(session, pending), pending)
     return goes
   }
@@ -5654,6 +5751,7 @@ ${task.brief}`.slice(0, 3000)
       if (from && to) pending.text = `<recovery>\n${this.movedNote({ from, to, memory: this.memoryOf(session.chat, a) }, 'even')}\n</recovery>\n\n${pending.text}`
     }
     // Written once the agent is where this turn really runs: an agent that just moved shows its new account.
+    this.own.drop(session, pending.taskId)
     this.tracer.turnStart({ chatId: session.chat.id, agent: session.account, depth: this.depthOf(session.chat, session.account), kind: pending.kind, taskId: pending.taskId, cause: pending.cause, model: pending.run?.model, effort: pending.run?.effort })
     if (!task) return
     if (task.handoff) {
@@ -5679,7 +5777,7 @@ ${task.brief}`.slice(0, 3000)
   private underWay(chat: Chat, account: Account): { tasks: number; agents: number } {
     const tasks = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued').length
     let agents = 0
-    for (const s of this.sessionsOf(chat.id)) if (s.account.id !== account.id && (s.busy || s.state.queued > 0)) agents++
+    for (const s of this.sessionsOf(chat.id)) if ((s.account.id !== account.id && (s.busy || s.state.queued > 0)) || this.own.waits(s.key)) agents++
     return { tasks, agents }
   }
 
@@ -5702,7 +5800,7 @@ ${task.brief}`.slice(0, 3000)
       }
       const to = this.accounts.get(t.to)
       const s = this.sessions.get(`${chat.id}:${t.to}`)
-      const alive = !!to && (!!s?.busy || (s?.state.queued || 0) > 0 || (this.waiting.get(`${chat.id}:${t.to}`) || []).length > 0 || this.outFrom(chat, to).some((x) => x.id !== t.id))
+      const alive = !!to && (!!s?.busy || (s?.state.queued || 0) > 0 || (this.waiting.get(`${chat.id}:${t.to}`) || []).length > 0 || this.outFrom(chat, to).some((x) => x.id !== t.id) || this.own.waits(`${chat.id}:${t.to}`, t.id))
       if (alive) {
         this.staleSince.delete(key)
         continue
@@ -5753,6 +5851,7 @@ ${task.brief}`.slice(0, 3000)
 
   private settleTurn(session: AgentSession, pending: Pending, ev: TurnEnd): void {
     const chat = session.chat
+    this.clockwork.turnOver(session, ev.status === 'done')
     const assignment = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (assignment?.handoff && (assignment.to !== session.account.id || assignment.handoff.attempt !== pending.handoffAttempt)) return
     this.hands.release(session)
@@ -5853,12 +5952,15 @@ ${task.brief}`.slice(0, 3000)
     const handed = ev.reason === 'limit' && this.lead(chat)?.id !== session.account.id && chat.cover?.from === session.account.id
     pending.onDone?.(ev)
     if (!this.chats.has(chat.id)) return
+    // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
+    const goesOn = this.own.turnEnded(session, pending, ev)
+    if (goesOn) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
     if (pending.taskId) {
       const task = this.findTask(chat.id, pending.taskId)
       if (task && session.state.model) task.ranOn = session.state.model
       if (task && (task.status === 'running' || task.status === 'queued')) {
         // A finished task, or one that failed at its work, says something about the model. A stop or a limit does not.
-        const waiting = ev.status === 'done' && this.outFrom(chat, session.account).length > 0
+        const waiting = goesOn || (ev.status === 'done' && this.outFrom(chat, session.account).length > 0)
         const unsaid = ev.status === 'done' && !incompleteReport(ev.resultText) && !!task.nearLimit?.past && task.nearLimit.to === session.account.id && !saysDone(ev.resultText)
         const incomplete = ev.status === 'done' && (unsaid || incompleteReport(ev.resultText))
         if (ev.status === 'done' && !waiting && !incomplete) {
@@ -5933,10 +6035,11 @@ ${task.brief}`.slice(0, 3000)
     this.crazyFloor(session, pending, ev)
     // Memory with receipts: once the chat goes quiet, one look back (the lead's turns only; never a watch's chat).
     if (ev.status === 'done' && !session.account.spawned) this.reviewer.soon(chat, session.account.id)
-    if (session.account.id === lead?.id && ev.status === 'done' && this.ultraRun.has(chat.id) && !session.busy && !session.state.queued && !this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')) this.markUltra(chat, null)
+    if (session.account.id === lead?.id && ev.status === 'done' && this.ultraRun.has(chat.id) && !goesOn && !session.busy && !session.state.queued && !this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')) this.markUltra(chat, null)
     // A goal in play, or a loop's run, brings its own news: the check's verdict, the loop ending.
     const ownNews = this.auto.afterTurn(session, pending, ev) || pending.auto?.of === 'loop'
-    const worthTelling = !ownNews && !handed && (pending.kind === 'user' || session.account.id === lead?.id)
+    this.clockwork.turnEnd(session, ev.status === 'done' && !goesOn && pending.kind !== 'ask' && pending.auto?.of !== 'loop')
+    const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(
         ev.status === 'done' ? `${session.account.name} finished` : `${session.account.name} stopped with a problem`,
@@ -5984,13 +6087,14 @@ ${task.brief}`.slice(0, 3000)
       this.holdDry(chat, from, { text: block, itemIds: [item.id] }, dry)
       return
     }
-    // A good report with other work still out needs nothing from the lead yet. Waking it would
-    // cost a full reply on its model just to say "noted", so the report waits for the others.
-    // A report of trouble is never held back.
-    if (this.settings.lightTalk && task.status === 'done' && open.length > 0 && !s.busy) {
+    // An idle reader is woken at once: a report that follows joins the reply this one sets off. Where it could not,
+    // the ones that finish close together are waited for. Only a person who chose to have reports held until all of
+    // them are in (settings.holdReports) saves the replies in between. The last one, and trouble, never wait.
+    const gather = task.status !== 'done' || !open.length || s.busy ? 0 : this.settings.holdReports ? HOLD_MS : s.readsAtStep ? 0 : GATHER_MS
+    if (gather) {
       item.queued = true
       recordReport()
-      this.hold(chat, from, { text: block, itemIds: [item.id] })
+      this.hold(chat, from, { text: block, itemIds: [item.id] }, gather)
       return
     }
     recordReport()
@@ -6009,6 +6113,8 @@ ${task.brief}`.slice(0, 3000)
       taskId: held?.id,
       // The turn belongs to that task, so it runs on the model and effort the task was given, not on the agent's default.
       run: held ? this.runOfTask(from, held) : undefined,
+      // In the middle of the very work this was handed out from: read there, at the next step, rather than after it.
+      joins: held ? undefined : { work: task.parentTaskId },
     })
   }
 
@@ -6069,7 +6175,7 @@ ${task.brief}`.slice(0, 3000)
     target.add(item)
     target.enqueue({
       kind: 'task',
-      text: `<task id="${task.id}" from="${esc(assigner.name)}" title="${esc(task.title)}">\n${task.brief}\n\nNote from the app: ${from.name} started this task and ran out of usage allowance partway. Some of it may already be done on disk. Check what exists before redoing anything.${memory.replace('What you had done so far', `What ${from.name} had done so far`)}\n</task>`,
+      text: `<task id="${task.id}" from="${esc(assigner.name)}" title="${esc(task.title)}">\n${task.brief}\n\nNote from the app: ${from.name} started this task and ran out of usage allowance partway. Some of it may already be done on disk. Check what exists before redoing anything.${memory.replace('What you had done so far', `What ${from.name} had done so far`)}${this.clockwork.forTask(task)}\n</task>`,
       origin: { kind: 'peer', name: assigner.name },
       itemIds: [item.id],
       taskId: task.id,
@@ -6538,7 +6644,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const ahead = this.session(chat, to).busy ? ' They are busy, so it starts when their current work ends.' : ''
     this.begin(task)
-    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, handed to you once your turn has ended. Do not wait, sleep or poll for it inside this turn: carry on with other work, or end your turn now.`
+    return `Task ${task.id} is with ${who}.${ahead} Their report will arrive on its own as a <task-result> message, handed to you the moment it is in: between two of your steps if you are still at work, or in a new turn. Do not wait, sleep or poll for it: carry on with other work, or end your turn now.`
   }
 
   // ----- starting agents inside a chat -----
@@ -6741,6 +6847,7 @@ ${task.brief}`.slice(0, 3000)
       s.recycle()
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
+      this.own.forget(s.key)
     }
     agent.spawned.gone = true
     this.awaitingBrief.delete(agent.id)
@@ -7253,6 +7360,8 @@ ${task.brief}`.slice(0, 3000)
       this.auto.leadChanged(chat, next, auto ? prev : undefined)
       const old = this.sessions.get(`${id}:${prev.id}`)
       if (old?.busy) await old.stop()
+      // A command it still waited for is no reason to start it again: the work is the new lead's.
+      this.own.forget(`${id}:${prev.id}`)
       moved = this.takeEntries(chat, prev)
       for (const w of moved) for (const itemId of w.itemIds) old?.patch(itemId, { queued: false })
       // Offers to switch that were on screen have been taken.
@@ -7377,17 +7486,19 @@ ${task.brief}`.slice(0, 3000)
       // Reading a note is not work. It waits for whatever reaches them next rather than costing a reply of its own.
       item.queued = true
       target.add(item)
-      this.hold(chat, to, { text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`, itemIds: [item.id] })
-      return `Left for ${to.name}. They are not in the middle of anything, so they will read it with the next thing that reaches them.`
+      this.hold(chat, to, { text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`, itemIds: [item.id] }, NOTE_MS)
+      return `Left for ${to.name}. They are not in the middle of anything: they read it with the next thing that reaches them, or in a minute at the latest.`
     }
     target.add(item)
+    const wasBusy = target.busy
     target.enqueue({
       kind: 'team',
       text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`,
       origin: { kind: 'peer', name: from.name },
       itemIds: [item.id],
+      joins: { note: true },
     })
-    return `Delivered to ${to.name}.${target.busy ? ' They will read it when their current work ends.' : ''}`
+    return `Delivered to ${to.name}.${!wasBusy ? '' : target.joining(item.id) ? ' They read it at their next step.' : ' They will read it when their current work ends.'}`
   }
 
   /** Puts a question to a teammate and waits for their answer, which comes back as the tool's result. */
@@ -8074,7 +8185,7 @@ ${task.brief}`.slice(0, 3000)
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
     const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
       const out = await tool.run(...args)
-      return typeof out === 'string' ? out + this.lateNote(session) : out
+      return typeof out === 'string' ? out + this.lateNote(session) + this.clockwork.late(session) : out
     } })
     return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
@@ -8266,9 +8377,13 @@ ${task.brief}`.slice(0, 3000)
   /** The time the person gives the work in hand, counted from now; null takes the limit off. */
   setTimeBox(chatId: string, minutes: number | null, itemId?: string): Chat {
     const chat = this.need(chatId)
-    const now = Date.now()
-    if (minutes && Number.isFinite(minutes) && minutes > 0) chat.timeBox = { from: now, at: now + Math.min(minutes, 24 * 60) * 60_000, itemId }
-    else if (chat.timeBox && !chat.timeBox.ended) chat.timeBox = { ...chat.timeBox, ended: 'cleared', endedAt: now }
+    const now = this.clockwork.now()
+    const running = chat.timeBox && !chat.timeBox.ended ? chat.timeBox : undefined
+    if (minutes && Number.isFinite(minutes) && minutes > 0) chat.timeBox = { from: now, at: now + Math.min(minutes, 24 * 60) * 60_000, itemId: itemId ?? running?.itemId }
+    else if (running) chat.timeBox = { ...running, ended: 'cleared', endedAt: now }
+    else return chat
+    // With a message it is said there. Changed by itself, the lead is told once.
+    this.clockwork.set(chat, !!itemId)
     this.saveChats()
     this.emit({ type: 'chat', chat })
     return chat
@@ -8798,6 +8913,8 @@ ${task.brief}`.slice(0, 3000)
     this.fullAccess.flush()
     this.reviewer.dispose()
     this.watches.dispose()
+    this.own.dispose()
+    this.clockwork.dispose()
     this.resources.dispose()
     this.failover.dispose()
     if (this.renewTimer) clearInterval(this.renewTimer)

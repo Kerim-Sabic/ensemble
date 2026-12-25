@@ -254,11 +254,15 @@ export interface Settings {
   /** Obsidian vaults the user asked not to be asked about again (their paths, lowercased). */
   cortexImportDismissed?: string[]
   /**
-   * Spend as little allowance as possible on the team talking among itself: notes wait for
-   * the reader's next piece of work, reports are read together, quick questions go to the
-   * teammate's lightest model.
+   * Spend as little allowance as possible on the team talking among itself: a note waits a moment for
+   * the reader's next piece of work, quick questions go to the teammate's lightest model.
    */
   lightTalk: boolean
+  /**
+   * Finished reports wait until everything handed out is back, or for 12 minutes, so the reader is woken fewer times.
+   * Only when the person chose it. Absent, an idle reader is woken the moment a report is in.
+   */
+  holdReports?: boolean
   /**
    * Choose each agent's model from what its account can afford: the strongest model while
    * there is allowance to spare before it resets, a step down when it is running short.
@@ -589,6 +593,8 @@ export interface AgentState {
   steps?: number
   /** Why the app chose the model this agent is running, when it chose one. */
   modelWhy?: string
+  /** Its reply has ended, but the work goes on: what it started itself (a command, a watch, a helper) and waits for. */
+  waitsFor?: { what: string; since: number }[]
 }
 
 export interface Attachment {

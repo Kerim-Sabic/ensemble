@@ -2,6 +2,7 @@
 // Do not edit this list to add checks: put them in your own file.
 import type { Checks } from './ctx'
 import integrity from './integrity'
+import nowait90 from './nowait90'
 import away85 from './away85'
 import resources from './resources'
 import routing from './routing'
@@ -285,4 +286,5 @@ export const CHECKS: [string, Checks][] = [
   ['Cleaning up old work copies, no room: a full disk and a second drive, everything stays where it is', fullDisk],
   ['Cleaning up old work copies, back again: staged work, a cut-off return, the same answer twice, a renamed project', backAgain],
   ['away85: while you were away, and a message moved to another chat', away85],
+  ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
 ]

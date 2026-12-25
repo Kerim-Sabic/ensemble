@@ -24,7 +24,10 @@ export interface TurnInput {
   audioFor?: { accountId: string; model: string }
   /** Who is speaking. Agents treat a person and a teammate differently. */
   origin: { kind: 'human' } | { kind: 'peer'; name: string }
-  /** For a message steered into a turn under way: the transcript row it belongs to. */
+  /**
+   * For words steered into a turn under way: the transcript row they belong to, or the name the session gave them. A runtime
+   * that can tell says `steered` with it once the turn has taken them in, and lists it in turn-end's `missed` when it never did.
+   */
   ref?: string
   /** The person opted into holding ambiguous work for confirmation. */
   holdOnLoss?: true
@@ -73,7 +76,11 @@ export type RuntimeEvent =
    * lets them work on after the reply has ended). `waking`: the step whose helper just reported back between replies,
    * while the program acts on it by itself. `gone`: the program was let go, and them with it (`stopped`: by the person).
    */
-  | { type: 'background'; helpers: string[]; waking?: string | null; gone?: boolean; stopped?: boolean }
+  | { type: 'background'; helpers: string[]; waking?: string | null; gone?: boolean; stopped?: boolean
+      /** Everything the agent itself left running in its program, the whole list each time: `by` is the step that started it. */
+      jobs?: { id: string; by?: string; type?: string; what?: string }[] }
+  /** The program set the agent going again by itself, because something of its own (`job`) ended. It ends with a turn-end like any turn. */
+  | { type: 'woke'; job?: string }
   | { type: 'usage'; usage: Omit<AccountUsage, 'accountId' | 'updatedAt'> }
   /** review: a native review's checkpoint as typed numbers (src/shared/review-progress.ts), beside the text older readers show. */
   | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; review?: import('@shared/review-progress').ReviewProgress }
@@ -107,7 +114,7 @@ export type RuntimeEvent =
       /** Why it failed, when we can tell. */
       reason?: 'limit' | 'auth' | 'other'
       error?: string
-      /** Unconfirmed follow-ups. The server may have seen them before the connection broke. */
+      /** Steered words this turn is not known to have read. The server may have seen a follow-up before the connection broke. */
       missed?: string[]
       /** A reply may already have taken effect. Never send a second copy automatically. */
       noReplay?: boolean

@@ -18,6 +18,8 @@ import { AskJournal } from './ask-journal'
 import { readJson, Saver, uid } from './util'
 import { cannotRestore, RestoreGuard } from './restore'
 import { readProject, type ReadProject } from './project-context'
+import { JOIN_NOTE, mayJoin, type Joins } from '@shared/join'
+import { ownJob, type OwnJob } from '@shared/own-work'
 import type { AgentRuntime, PermissionAsk, RuntimeEvent, RuntimeHost, TurnInput } from './providers/types'
 
 /** A turn waiting to run (or running). */
@@ -90,6 +92,17 @@ export interface Pending {
   stepped?: boolean
   /** The model the hub is about to give this another go on. */
   stepTo?: string
+  /**
+   * A report or a note that may be read inside the turn under way instead of after it (src/shared/join.ts). `work`: the
+   * task it belongs to, or none: a report joins only a turn on that same work. Absent work with `note`: it joins any.
+   */
+  joins?: Joins
+  /** The program began this turn by itself (RuntimeEvent 'woke'): there is nothing to send. */
+  own?: boolean
+  /** Stopped or taken back after it was given: whatever the turn has not read when it ends waits for the next one. */
+  held?: boolean
+  /** It was given to the turn under way under this name and is not yet known to be read. It stays in the line until it is. */
+  joined?: string
 }
 
 /** One piece of a turn that bundles several. `user` marks the user's own message. */
@@ -171,6 +184,8 @@ export interface SessionHost {
   dropAsk(requestId: string): void
   /** Reports and notes that were waiting when the agent was stopped: kept unread for its next turn, not lost. */
   keepUnread(session: AgentSession, pending: Pending): void
+  /** The program woke the agent by itself: the turn that is now under way (own-work.ts), or null when it is not to go on. `taskId`: the task that was for. */
+  ownTurn?(session: AgentSession, taskId?: string): Pending | null
   /** What a turn is there for (Pending.cause). */
   causeOf?(session: AgentSession, pending: Pending): string[]
   /** True for an unattended run the user stopped (src/main/guard.ts): it is handed nothing but the user's own words. */
@@ -309,7 +324,7 @@ export class AgentSession implements RuntimeHost {
   private restoring = false
   private openAsks = new Map<string, { itemId: string; activity: string }>()
   private underAsk?: Pick<AgentState, 'phase' | 'activity'>
-  private liveTools = new Map<string, { activity: string; heartbeat?: number }>()
+  private liveTools = new Map<string, { activity: string; heartbeat?: number; plan?: boolean }>()
   private signalTimer?: NodeJS.Timeout
   /** Media already put on show, by path and when it was written, so a file is shown once per version. */
   private shown = new Set<string>()
@@ -347,6 +362,8 @@ export class AgentSession implements RuntimeHost {
   private beforeLight: Pick<AgentState, 'requestedEffort' | 'modelWhy'> | null = null
   /** Ended for good (its account or chat is gone): nothing more starts here. */
   private ended = false
+  /** Reports and notes from before the app closed that no reply had read, for the hub to put in front of the next one. */
+  readonly unread: Extract<Item, { kind: 'peer' }>[] = []
   /** When the agent last finished a reply (or was set up), for sending idle agents home. */
   idleSince = Date.now()
 
@@ -368,6 +385,7 @@ export class AgentSession implements RuntimeHost {
     }
     const wasOpen = new Set<string>()
     const lost = new Set<string>()
+    const waited = new Set<string>()
     // Anything that was mid-flight when the app last closed is over now.
     for (const it of this.items) {
       if ('streaming' in it && it.streaming) it.streaming = false
@@ -375,6 +393,7 @@ export class AgentSession implements RuntimeHost {
       // Queued input may be above the previous reply's closing row. Keep
       // that fact across another restart, even though the live queue is gone.
       if (it.kind === 'user' && it.queued && !it.withdrawn) it.awaitingReply = true
+      if (it.kind === 'peer' && it.queued && (it.tag === 'result' || it.tag === 'message')) waited.add(it.id)
       if ('queued' in it && it.queued) it.queued = false
       // Native video calls saved before their names were read right kept the clip's reference, cursor and folder: shown no more.
       if (it.kind === 'tool') {
@@ -427,6 +446,10 @@ export class AgentSession implements RuntimeHost {
         !(it.kind === 'permission' && tail.slice(0, n).some((x) => x.kind === 'tool' && x.name === it.toolName && !lost.has(x.id) && JSON.stringify(x.input) === JSON.stringify(it.input)))) it.cut = { when: 'answered' }
     })
     const asks = tail.filter(isCut)
+    for (const it of this.items) if (it.kind === 'peer' && waited.has(it.id)) {
+      it.queued = true
+      this.unread.push(it)
+    }
     const worked = asks.length > 0 || tail.some((i) => i.kind === 'assistant' || i.kind === 'thinking' || i.kind === 'tool' || i.kind === 'screen' || i.kind === 'delegate' || i.kind === 'ask' || i.kind === 'outgoing')
     const inputs = this.items.filter((i, index) => i.kind === 'user'
       ? !i.withdrawn && !i.delivery && (index > last || i.awaitingReply)
@@ -602,7 +625,9 @@ export class AgentSession implements RuntimeHost {
   }
 
   /** What the last reply was there for: helpers it started may still be at work. */
-  private lastCause?: string[]
+  lastCause?: string[]
+  /** The study the last reply was part of, for the same reason. */
+  lastStudy?: string
 
   private setState(patch: Partial<AgentState>): void {
     clearTimeout(this.signalTimer)
@@ -638,6 +663,7 @@ export class AgentSession implements RuntimeHost {
     this.setState(latest
       ? { phase: 'tool', activity: latest.activity, toolHeartbeatAt }
       : { phase: 'thinking', activity: 'Thinking', toolHeartbeatAt: undefined })
+    this.joinWaiting()
   }
 
   // ----- turns -----
@@ -654,6 +680,7 @@ export class AgentSession implements RuntimeHost {
     }
     if (front) this.queue.unshift(p)
     else this.queue.push(p)
+    this.joinWaiting()
     this.setState({})
     this.pump()
   }
@@ -688,6 +715,51 @@ export class AgentSession implements RuntimeHost {
     return { back }
   }
 
+  /**
+   * Gives the turn under way what is lined up for it to read, between two steps (or while one runs, where that cuts nothing
+   * short). Each stays in the line, shown as waiting, until the program says it was read or the turn ends well: a turn that
+   * is stopped, fails or dies before that leaves it exactly where it was, for the next one.
+   */
+  private joinWaiting(): void {
+    const cur = this.current
+    if (!cur || this.haltWhy || !this.canSteer || !this.takesNotes || this.jsonOnly || this.direct) return
+    const atStep = this.runtime!.steersAtStep === true
+    if (!atStep && (this.stepRunning || this.state.phase === 'responding')) return
+    const all = this.queue.filter((p) => p.kind === 'team' && p.joins && !p.joined && mayJoin(p.joins, cur))
+    // Each addition restarts a program that cannot take words while it runs: what is there goes in as one.
+    for (const group of atStep ? all.map((p) => [p]) : all.length ? [all] : []) {
+      const ref = uid('j')
+      const text = `${JOIN_NOTE}\n\n${group.map((p) => p.text).join('\n\n')}`
+      if (!this.runtime!.steer!({ text, ref, origin: { kind: 'peer', name: 'Ensemble' } })) return
+      for (const p of group) p.joined = ref
+    }
+  }
+
+  /** This row was given to the turn under way, which reads it at its next step (or has read it by now). */
+  joining(itemId: string): boolean {
+    return this.queue.some((p) => p.joined && p.itemIds.includes(itemId)) || !!this.current?.itemIds.includes(itemId)
+  }
+
+  /** What was given to the turn under way has been read (`ref`, or all of it): it is part of that turn from here on. */
+  private readIn(ref?: string): void {
+    const cur = this.current
+    const took = this.queue.filter((p) => p.joined && (!ref || p.joined === ref))
+    if (!cur || !took.length) return
+    this.queue = this.queue.filter((p) => !took.includes(p))
+    for (const p of took) {
+      // A report is work of its own: the turn is now there for what it was handed out for as well. A note only comes along.
+      if (!p.joins?.note) cur.cause = [...new Set([...(cur.cause || []), ...(this.host.causeOf?.(this, p) || [])])]
+      // Another go at this turn carries the words with it, as it does the person's.
+      cur.parts ??= [{ text: cur.text, itemIds: [...cur.itemIds], user: cur.kind === 'user', images: cur.images }]
+      cur.parts.push(...(p.parts || [{ text: p.text, itemIds: p.itemIds }]))
+      cur.text += `\n\n${p.text}`
+      cur.itemIds.push(...p.itemIds)
+      for (const id of p.itemIds) this.patch(id, { queued: false })
+    }
+    this.lastCause = cur.cause
+    this.setState({})
+  }
+
   /** Whether something lined up behind the turn under way is what `test` looks for. */
   linedUp(test: (p: Pending) => boolean): boolean {
     return this.queue.some(test)
@@ -719,6 +791,38 @@ export class AgentSession implements RuntimeHost {
         next.itemIds.push(...more.itemIds)
       }
     }
+    this.begin(next)
+  }
+
+  /** What still runs in this agent's program that it started itself. */
+  jobs: OwnJob[] = []
+  /** The task each was started for, also once it has ended. */
+  private jobTasks = new Map<string, string | undefined>()
+  /** Those whose step is known, and with it the command and its time. The list can name one before that. */
+  private jobSteps = new Set<string>()
+
+  private trackJobs(ev: Extract<RuntimeEvent, { type: 'background' }>): void {
+    if (ev.gone) this.jobs = []
+    if (ev.gone || !ev.jobs) return
+    this.jobs = ev.jobs.map((j) => {
+      const before = this.jobs.find((x) => x.id === j.id)
+      const step = j.by ? this.byId.get(j.by) : undefined
+      if (before && (this.jobSteps.has(j.id) || step?.kind !== 'tool')) return before
+      if (step?.kind === 'tool') this.jobSteps.add(j.id)
+      if (!this.jobTasks.has(j.id)) this.jobTasks.set(j.id, this.current?.taskId)
+      return ownJob(j, step?.kind === 'tool' ? step.input : undefined, before?.since ?? Date.now(), this.jobTasks.get(j.id))
+    })
+  }
+
+  /** The program is at work by itself: a turn like any other from here on, except that nothing is sent. */
+  private woke(job?: string): void {
+    if (this.ended || this.current || this.restoring || !this.runtime || !this.host.ownTurn) return
+    const turn = this.host.ownTurn(this, job ? this.jobTasks.get(job) : undefined)
+    if (turn) this.begin({ ...turn, own: true })
+    else void this.runtime.interrupt().catch(() => {})
+  }
+
+  private begin(next: Pending): void {
     for (const id of next.itemIds) {
       const item = this.byId.get(id)
       if (item?.kind === 'user' && !item.withdrawn) item.awaitingReply = true
@@ -726,6 +830,7 @@ export class AgentSession implements RuntimeHost {
     }
     next.cause ??= this.host.causeOf?.(this, next)
     this.lastCause = next.cause
+    this.lastStudy = next.study
     this.current = next
     this.recordReview = next.kind === 'user' && next.origin.kind === 'human' && this.account.provider === 'chatgpt' &&
       !this.chat.shared && !this.chat.watchId && this.host.reviewCheckpoints?.() === true
@@ -736,9 +841,11 @@ export class AgentSession implements RuntimeHost {
     this.setState({ phase: 'starting', activity: 'Starting', turnStartedAt: Date.now(), runId: uid('run'),
       error: undefined, suggestion: undefined, steps: 0 })
     if (this.host.onTurnStart(this, next) === false) {
+      if (next.own) void this.runtime?.interrupt().catch(() => {})
       this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
       return
     }
+    if (next.own) return this.joinWaiting()
     if (next.mediaReview) {
       const review = next.mediaReview
       next.mediaReview = undefined
@@ -790,10 +897,7 @@ export class AgentSession implements RuntimeHost {
       // A new task on another model starts a fresh conversation with a short handover, rather than
       // the whole history being read again, uncached, by the new model (hub freshStart).
       const handover = this.host.freshStart?.(this, next)
-      if (typeof handover === 'string') {
-        this.runtime?.dispose()
-        this.runtime = null
-      }
+      if (typeof handover === 'string') this.dropProgram()
       // A task can ask for its own model and effort; otherwise the conversation carries over.
       // Direct and team turns expose different tools even on the same model.
       const spec = this.shapeKey(next.run)
@@ -804,8 +908,7 @@ export class AgentSession implements RuntimeHost {
       }
       if (this.stale || (this.runtime && this.spec !== spec)) {
         this.stale = false
-        this.runtime?.dispose()
-        this.runtime = null
+        this.dropProgram()
       }
       if (!this.runtime) {
         this.setState({ phase: 'starting', activity: 'Waking up', model: undefined, requestedModel: undefined, requestedEffort: undefined })
@@ -860,9 +963,19 @@ export class AgentSession implements RuntimeHost {
         // A message can wait its turn: what is on record for its clips is read now, not when it was sent.
         nativeClips: video ? clips : undefined,
         audio: sound?.paths, audioFor: sound && { accountId: sound.accountId, model: sound.model } })
+      this.joinWaiting()
     } catch (e) {
       this.emit({ type: 'turn-end', status: 'error', resultText: '', durationMs: 0, reason: 'other', error: (e as Error).message })
     }
+  }
+
+  /** Puts the program away. What the agent left running in it goes too, and whoever counted on that is told. */
+  private dropProgram(): void {
+    this.runtime?.dispose()
+    this.runtime = null
+    if (!this.jobs.length) return
+    this.jobs = []
+    this.host.onStep?.(this, { type: 'background', helpers: [], gone: true })
   }
 
   private shapeKey(run?: RunSpec): string {
@@ -969,17 +1082,23 @@ export class AgentSession implements RuntimeHost {
     return this.account.provider !== 'gemini' && !!this.runtime?.steer && !this.runtime.confirmsSteers
   }
 
-  /** A step is under way: words put in now would cut it short. */
+  /** Whether a report that comes while this agent works can be read in that same reply without cutting anything short. */
+  get readsAtStep(): boolean {
+    return this.runtime ? this.takesNotes && this.runtime.steersAtStep === true : this.account.provider === 'claude'
+  }
+
+  /** A step is under way: words put in now may cut it short. */
   get stepRunning(): boolean {
-    return this.liveTools.size > 0
+    // A plan's row stays open until the reply ends (ChatGPT): no work is cut short by words that come meanwhile.
+    return [...this.liveTools.values()].some((t) => !t.plan)
   }
 
   /**
    * Words from the app itself for the turn under way, put in between two steps. Nothing of theirs is shown as
-   * the person's. False while a step is still running (a ChatGPT run would cut it short), or where it cannot be done.
+   * the person's. False while a running step would be cut short by them, or where it cannot be done.
    */
   nudge(text: string): boolean {
-    if (!this.canSteer || !this.takesNotes || this.haltWhy || this.liveTools.size) return false
+    if (!this.canSteer || !this.takesNotes || this.haltWhy || (this.stepRunning && !this.runtime!.steersAtStep)) return false
     return this.runtime!.steer!({ text, origin: { kind: 'peer', name: 'Ensemble' } })
   }
 
@@ -1192,7 +1311,7 @@ export class AgentSession implements RuntimeHost {
   }
 
   /** Something about this agent that the hub worked out, such as why it runs the model it runs. */
-  inform(patch: Pick<AgentState, 'modelWhy' | 'requestedModel' | 'requestedEffort'>): void {
+  inform(patch: Pick<AgentState, 'modelWhy' | 'requestedModel' | 'requestedEffort' | 'waitsFor'>): void {
     this.setState(patch)
   }
 
@@ -1222,6 +1341,7 @@ export class AgentSession implements RuntimeHost {
    */
   async cut(mine: (p: Pending) => boolean): Promise<void> {
     for (const p of this.queue.filter(mine)) {
+      if (this.given(p)) continue
       this.queue.splice(this.queue.indexOf(p), 1)
       if (p.kind === 'team') {
         this.host.keepUnread(this, p)
@@ -1241,10 +1361,20 @@ export class AgentSession implements RuntimeHost {
     }
   }
 
+  /** The turn under way has these words already: only its end tells whether it read them. */
+  private given(p: Pending): boolean {
+    if (!this.current || !p.joined) return false
+    return (p.held = true)
+  }
+
   async stop(): Promise<void> {
     const queue = this.queue
     this.queue = []
     for (const p of queue) {
+      if (this.given(p)) {
+        this.queue.push(p)
+        continue
+      }
       if (p.kind === 'team') {
         this.host.keepUnread(this, p)
         continue
@@ -1302,15 +1432,16 @@ export class AgentSession implements RuntimeHost {
     else this.recycle()
   }
 
-  /** Drop the process so the next turn starts fresh (new model, new role). */
-  recycle(): void {
+  /** Drop the process so the next turn starts fresh (new model, new role), or because what it still ran was stopped. */
+  recycle(stopped?: boolean): void {
     if (this.current || this.restoring) {
       this.stale = true
       return
     }
     this.stale = false
     this.warm = null
-    if (this.runtime) this.host.onStep?.(this, { type: 'background', helpers: [], gone: true })
+    this.jobs = []
+    if (this.runtime) this.host.onStep?.(this, { type: 'background', helpers: [], gone: true, stopped })
     this.runtime?.dispose()
     this.runtime = null
     this.builtAt = null
@@ -1413,6 +1544,9 @@ export class AgentSession implements RuntimeHost {
     // Activity with no turn under way is from a program that already ended (or was stopped): it is not
     // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
     // A study still hears what its helpers do after the reply that started them (src/main/live-study.ts).
+    if (ev.type === 'background') this.trackJobs(ev)
+    if (ev.type === 'exit') this.jobs = []
+    if (ev.type === 'woke') return this.woke(ev.job)
     if (!this.current && LIVE_EVENTS.has(ev.type)) {
       this.host.onStep?.(this, ev)
       return
@@ -1424,6 +1558,7 @@ export class AgentSession implements RuntimeHost {
           this.patch(ev.ref, { delivery: 'unconfirmed', awaitingReply: false })
         return
       case 'steered':
+        if (!this.followUps.has(ev.ref)) return this.readIn(ev.ref)
         if (this.followUps.get(ev.ref) === false && !this.stopping) {
           this.followUps.set(ev.ref, true)
           this.patch(ev.ref, { delivery: 'confirmed' })
@@ -1502,7 +1637,7 @@ export class AgentSession implements RuntimeHost {
       case 'tool-start': {
         this.signal('tool')
         if (!ev.parentId || HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name))
-          this.liveTools.set(ev.id, { activity: toolLine(ev.name, ev.input) })
+          this.liveTools.set(ev.id, { activity: toolLine(ev.name, ev.input), plan: ev.name === 'Todo' || undefined })
         // These show up as their own cards (a handoff, a step on a screen), not as a tool row.
         if (HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name)) {
           this.hidden.set(ev.id, ev.name)
@@ -1600,6 +1735,12 @@ export class AgentSession implements RuntimeHost {
           }
         }
         this.followUps.clear()
+        // A turn ends well only once what it was given is read. Anything else stays in the line, for the next turn.
+        if (ev.status === 'done') for (const ref of new Set(this.queue.map((p) => p.joined))) if (ref && !ev.missed?.includes(ref)) this.readIn(ref)
+        for (const p of this.queue) p.joined = undefined
+        const held = this.queue.filter((p) => p.held)
+        if (held.length) this.queue = this.queue.filter((p) => !p.held)
+        for (const p of held) this.host.keepUnread(this, p)
         const stopped = !!this.stopping && this.stopping === this.current
         this.stoppingDone?.()
         this.stopping = null
@@ -1668,6 +1809,7 @@ export class AgentSession implements RuntimeHost {
         if (stopped) {
           const runtime = this.runtime
           this.runtime = null
+          this.jobs = []
           try { runtime?.dispose() } catch { /* the provider may already have exited */ }
           this.host.letGo?.(this)
           // Old callbacks keep their aborted signal. A new tool set can be built even

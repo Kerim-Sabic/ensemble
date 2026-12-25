@@ -407,7 +407,7 @@ async function limits(c: Ctx): Promise<void> {
       emit({ type: 'tool-start', id: `in-${steps}`, name: 'Read', input: { file_path: `C:/x/${steps}.md` }, parentId: 'helper' })
       emit({ type: 'tool-end', id: `in-${steps}`, isError: false, output: 'ok' })
     }
-    check(`a helper’s steps past the limit are bounded (${told ? 'told before' : 'never told'})`, halted() && steps === 11, `${steps} steps, stopped ${halted()}`)
+    check(`a helper’s steps past the limit are bounded (${told ? 'told before' : 'never told'})`, halted() && steps === (told ? 11 : 12), `${steps} steps, stopped ${halted()}`)
     await c.until('the task to end', over(x.task), 20_000)
     check(`and the task ends with the app’s report (${told ? 'told before' : 'never told'})`, x.task().stopped === 'limit' && /The app stopped this task because it ran for 12\d minutes/.test(x.task().result || ''), `${x.task().status} ${x.task().result?.slice(0, 200)}`)
   }
