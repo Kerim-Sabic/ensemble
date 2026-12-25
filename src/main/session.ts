@@ -1668,9 +1668,12 @@ export class AgentSession implements RuntimeHost {
           this.setState({ phase: 'tool', activity: toolLine(ev.name, ev.input), steps: (this.state.steps || 0) + 1 })
           return
         }
-        this.started.set(ev.id, Date.now())
+        // One reading of the clock for both: a step dated later than it began would end after the next one started,
+        // and a passing test right behind a change would then read as older than the change.
+        const began = Date.now()
+        this.started.set(ev.id, began)
         const video = videoToolKind(ev.name)
-        this.add({ id: ev.id, kind: 'tool', ts: Date.now(), name: ev.name, input: video ? videoToolInput(video, ev.input) : listenInput(ev.name, trimInput(ev.input)), status: 'running', parentId: ev.parentId })
+        this.add({ id: ev.id, kind: 'tool', ts: began, name: ev.name, input: video ? videoToolInput(video, ev.input) : listenInput(ev.name, trimInput(ev.input)), status: 'running', parentId: ev.parentId })
         if (!ev.parentId) this.setState({ phase: 'tool', activity: toolLine(ev.name, ev.input), steps: (this.state.steps || 0) + 1 })
         return
       }

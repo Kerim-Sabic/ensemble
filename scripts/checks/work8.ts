@@ -300,6 +300,17 @@ export default async function work8(c: Ctx): Promise<void> {
     await live(sa).work(dir, true)
     hub.send({ chatId: b.id, to: lead.id, text: 'Draft the Harbor Audio release notes' })
     await c.until('chat b runs', () => sb.busy)
+    // A clock that moves on every time it is read: a step dated later than it began would seem to end after the test behind it started.
+    const clock = Date.now
+    let tick = clock()
+    Date.now = () => ++tick
+    try {
+      live(sb)['say']({ type: 'tool-start', id: 'clock', name: 'Read', input: { file_path: 'README.md' } })
+    } finally {
+      Date.now = clock
+    }
+    same('a step is dated from the moment it began, by one reading of the clock', sb.items.find((i) => i.id === 'clock')?.ts, sb['started'].get('clock'))
+    live(sb)['say']({ type: 'tool-end', id: 'clock', output: 'ok', isError: false })
     await live(sb).work(dir, false)
     await hub['tracer'].flush()
     await pause(50)
