@@ -283,7 +283,7 @@ With two or more sources, a line under the answer opens **Sources**. While resea
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/quick-ask-dark.png" />
-  <img src="screenshots/quick-ask.png" alt="The quick ask bar over the desktop, with a short question and its answer" width="100%" />
+  <img src="screenshots/quick-ask.png" alt="The quick ask bar, with a short question and its answer" width="680" />
 </picture>
 
 - **Enter** sends, **Shift+Enter** starts a new line. You can also speak, paste or drop files.
