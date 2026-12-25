@@ -1,17 +1,17 @@
 import { spawn } from 'node:child_process'
 import { Readable, Writable } from 'node:stream'
-import {
-  ClientApp, ndJsonStream, PROTOCOL_VERSION, RequestError,
-  type ClientConnection, type ClientContext, type InitializeResponse,
-  type SessionConfigOption, type SessionConfigSelectOption,
+import type {
+  ClientApp, ClientConnection, ClientContext, InitializeResponse,
+  SessionConfigOption, SessionConfigSelectOption,
 } from '@agentclientprotocol/sdk'
 import type { ModelOption } from '@shared/types'
+import { acpSdk } from '../lazy'
 import { geminiEnv, googleAccount, googleLogin } from './gemini-cli'
 
 /** One Google CLI per connection. The session, never the renderer, owns its stdio. */
 export function connectGemini(exe: string, cwd: string, app: ClientApp): ClientConnection {
   const child = spawn(exe, ['acp', '--disable-telemetry'], { cwd, env: geminiEnv(), windowsHide: true })
-  const stream = ndJsonStream(
+  const stream = acpSdk().ndJsonStream(
     Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
     Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
     { maxMessageBytes: 32 * 1024 * 1024 },
@@ -43,9 +43,9 @@ export const geminiTeamTools = (exe: string | null | undefined): boolean | undef
 
 export async function initializeGemini(agent: ClientContext, exe?: string): Promise<InitializeResponse> {
   const hello = await agent.request('initialize', {
-    protocolVersion: PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: 'Ensemble', version: '1' },
+    protocolVersion: acpSdk().PROTOCOL_VERSION, clientCapabilities: {}, clientInfo: { name: 'Ensemble', version: '1' },
   })
-  if (hello.protocolVersion !== PROTOCOL_VERSION || !hello.authMethods?.some(m => m.id === 'oauth-personal')) {
+  if (hello.protocolVersion !== acpSdk().PROTOCOL_VERSION || !hello.authMethods?.some(m => m.id === 'oauth-personal')) {
     throw new Error('Update Google Antigravity CLI to a version that supports Google sign-in and try again.')
   }
   if (exe) teamTools.set(exe, !!hello.agentCapabilities?.mcpCapabilities?.http)
@@ -87,7 +87,7 @@ export async function selectGemini(agent: ClientContext, sessionId: string, conf
 }
 
 export function geminiAuthError(e: unknown): boolean {
-  return e instanceof RequestError && e.code === -32000
+  return e instanceof acpSdk().RequestError && e.code === -32000
 }
 
 /** Probe with an empty workspace, no MCP servers and no prompt. Only a deliberate
@@ -106,7 +106,7 @@ export async function probeGemini(
   signal.throwIfAborted()
   /** One CLI process. 'command': signing in over the protocol gave no session. */
   const look = async (trySession: boolean, mayAsk: boolean): Promise<ModelOption[] | null | 'command'> => {
-    const conn = connect(exe, cwd, new ClientApp())
+    const conn = connect(exe, cwd, new (acpSdk().ClientApp)())
     const abort = (): void => conn.close(new Error('Google sign-in was cancelled or timed out. Try again.'))
     signal.addEventListener('abort', abort, { once: true })
     try {
@@ -182,7 +182,7 @@ export async function askGeminiUsage(exe: string, cwd: string, signal: AbortSign
   let astray = (): void => {}
   let listed: (has: boolean) => void = () => {}
   const offered = new Promise<boolean>((resolve) => { listed = resolve })
-  const app = new ClientApp()
+  const app = new (acpSdk().ClientApp)()
     .onNotification('session/update', ({ params: { update: u } }) => {
       if (u.sessionUpdate === 'available_commands_update') listed(u.availableCommands.some((c) => c.name.replace(/^\//, '').toLowerCase() === 'usage'))
       else if (!asked) return

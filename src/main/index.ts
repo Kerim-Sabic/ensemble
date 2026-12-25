@@ -11,7 +11,6 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Attachment, BraveStatus, HubEvent, UpdateStatus, RemoteReachPatch, ScreenInput, Settings } from '@shared/types'
 import { IMAGE_EXT, MEDIA_EXT } from '@shared/tools'
-import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
@@ -41,6 +40,7 @@ import { QuickBar } from './quick'
 import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
+import { updaterSdk } from './lazy'
 import { roomShort, startUpdateChecks, type UpdateRoom } from './updates'
 import { checkDownloaded, updatePolicy } from './updatesig'
 import { MAC_SELF_UPDATE, UPDATE_PUBLIC_KEY } from './release-key'
@@ -682,7 +682,7 @@ function registerIpc(): void {
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
     bootstrap: () => ({ ...hub.bootstrap(), update: updateStatus }),
-    checkUpdates: () => updates?.check(),
+    checkUpdates: () => beginUpdates?.()?.check(),
     switchDemo: (on: boolean) => switchDemo(!!on),
     updateSettings: (patch: Partial<Settings>) => {
       if (patch.theme) applyTheme(patch.theme)
@@ -1057,6 +1057,8 @@ function mimeOfMedia(p: string): string {
  * of the team's work; the window offers a restart for whoever wants it sooner.
  */
 let updates: ReturnType<typeof startUpdateChecks> | undefined
+/** Starts the checks, once. They begin a moment after the window: their library takes a while to read, and the first look for a new version is 20 seconds away anyway. */
+let beginUpdates: (() => typeof updates) | undefined
 let updateStatus: UpdateStatus | undefined
 /** Whether this start has told the installer that it opened. */
 let settled = false
@@ -1091,8 +1093,8 @@ function startUpdates(): void {
     }))
     return roomShort(size, drives)
   }
-  updates = startUpdateChecks(electronUpdater.autoUpdater, {
-    createToken: () => new electronUpdater.CancellationToken(),
+  beginUpdates = () => updates ??= startUpdateChecks(updaterSdk().autoUpdater, {
+    createToken: () => new (updaterSdk().CancellationToken)(),
     prepareInstall: async () => {
       await stopOperator()
       if (operatorRunning()) throw new Error('Operator shutdown is still in progress')
@@ -1116,6 +1118,8 @@ function startUpdates(): void {
       send({ type: 'update', ...status })
     },
   })
+  // On a clock of its own, whatever becomes of the window: a version whose window is broken must still find the next one.
+  setTimeout(() => { if (!quitting) beginUpdates?.() }, 1500)
 }
 
 function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {

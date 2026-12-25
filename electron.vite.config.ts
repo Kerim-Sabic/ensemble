@@ -40,6 +40,9 @@ export default defineConfig({
     root: 'src/renderer',
     resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': shared } },
     plugins: [react(), tailwindcss(), csp],
-    build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), quick: resolve('src/renderer/quick.html') } } },
+    build: {
+      // Half as much to read at every start. Names of functions stay, so that a report of an error still says where it was.
+      rollupOptions: { input: { index: resolve('src/renderer/index.html'), quick: resolve('src/renderer/quick.html') }, output: { minify: { compress: { keepNames: { function: true, class: true } }, mangle: { keepNames: true }, codegen: true } } },
+    },
   },
 })

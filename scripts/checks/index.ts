@@ -5,6 +5,7 @@ import integrity from './integrity'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
 import side90 from './side90'
+import speed90 from './speed90'
 import circles90 from './circles90'
 import away85 from './away85'
 import codexlive90 from './codexlive90'
@@ -314,6 +315,7 @@ export const CHECKS: [string, Checks][] = [
   ['away85: while you were away, and a message moved to another chat', away85],
   ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
   ['pace90: how long it usually takes and about how much is left: what is kept, the estimate, the words', pace90],
+  ['speed90: large libraries are read when they are needed, not before the window opens', speed90],
   ['side90: a question on the side knows the chat and leaves the work alone', side90],
   ['circles90: an agent that goes in circles is told once, then someone else hears of it', circles90],
   ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
