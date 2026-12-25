@@ -795,16 +795,19 @@ export class AgentSession implements RuntimeHost {
   jobs: OwnJob[] = []
   /** The task each was started for, also once it has ended. */
   private jobTasks = new Map<string, string | undefined>()
+  /** Those whose step is known, and with it the command and its time. The list can name one before that. */
+  private jobSteps = new Set<string>()
 
   private trackJobs(ev: Extract<RuntimeEvent, { type: 'background' }>): void {
     if (ev.gone) this.jobs = []
     if (ev.gone || !ev.jobs) return
     this.jobs = ev.jobs.map((j) => {
       const before = this.jobs.find((x) => x.id === j.id)
-      if (before) return before
       const step = j.by ? this.byId.get(j.by) : undefined
+      if (before && (this.jobSteps.has(j.id) || step?.kind !== 'tool')) return before
+      if (step?.kind === 'tool') this.jobSteps.add(j.id)
       if (!this.jobTasks.has(j.id)) this.jobTasks.set(j.id, this.current?.taskId)
-      return ownJob(j, step?.kind === 'tool' ? step.input : undefined, Date.now(), this.jobTasks.get(j.id))
+      return ownJob(j, step?.kind === 'tool' ? step.input : undefined, before?.since ?? Date.now(), this.jobTasks.get(j.id))
     })
   }
 
