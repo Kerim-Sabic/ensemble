@@ -13,10 +13,10 @@ export interface Chapter {
 }
 
 export const CHAPTERS: Chapter[] = [
-  { id: 'watch', title: 'Watch it work', text: 'Code appears beside your chat as it is written. Drag the line back to see any moment again.', scene: 'A page is written line by line beside the chat. Then the line in the replay is dragged back, and the page is as it was at that moment.' },
+  { id: 'watch', title: 'Watch it work', text: 'Code appears beside your chat as it is written. Drag the line back to any earlier moment.', scene: 'A page is written line by line beside the chat. Then the line in the replay is dragged back, and the page is as it was at that moment.' },
   { id: 'point', title: 'Point at what to change', text: 'Click it on the page and say how. Try a colour or a size first, right there.', scene: 'A button on a page is clicked, a small box takes the words, and the button turns green at once.' },
   { id: 'card', title: 'One card when it is done', text: 'What was made, what was tested, and what nobody has verified yet, with the next step beside it.', scene: 'Under the answer a card shows the page that was made, that the tests passed, and one thing not verified with a button to fix it.' },
-  { id: 'side', title: 'Ask on the side', text: 'Alt+Enter asks a question while the team goes on. The work never sees it.', scene: 'A question is asked and answered in a small sheet, while code goes on being written behind it.' },
+  { id: 'side', title: 'Ask on the side', text: 'Alt+Enter asks a question while the team goes on with its work.', scene: 'A question is asked and answered in a small sheet, while code goes on being written behind it.' },
   { id: 'undo', title: 'Take it back', text: 'Undo changes puts the files back the way they were before your request, whichever agent changed them.', scene: 'A page was made dark. Undo changes lists the three files, and the page is light again.' },
   { id: 'quick', title: 'Ask from any program', text: 'Alt+Shift+Space opens a small bar over whatever you are doing.', scene: 'Over a letter in another program a small bar opens, takes a question and answers it.' },
   { id: 'less', title: 'Less waiting', text: 'Agents start with the files your request is most likely about, and a finished report is read at once.', scene: 'An agent starts with three files. Its report is read as soon as it is finished. A message reaches a ChatGPT agent in 0.05 seconds instead of 0.57 in a local test.' },

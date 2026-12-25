@@ -45,7 +45,7 @@ const Watch: Scene = () => (
         </div>
       </div>
     </div>
-    <Pointer x={478} y={266} legs={[{ at: BACK, for: 1, x: 136, y: 0 }, { at: 3.5, for: 0.7, x: -120, y: -70 }]} press={[BACK - 0.1]} />
+    <Pointer x={514} y={276} legs={[{ at: BACK, for: 1, x: 136, y: 0 }, { at: 3.5, for: 0.7, x: -120, y: -70 }]} press={[BACK - 0.1]} />
   </>
 )
 
@@ -65,14 +65,14 @@ const Point: Scene = () => (
         )} />
       </div>
     </div>
-    <On at={1.9} className="wn-bubble" style={{ left: 372, top: 128 }}>
+    <On at={1.9} className="wn-bubble" style={{ left: 388, top: 128 }}>
       <div className="wn-bubble-head"><b>1</b><strong>Button</strong><span>“Place order”</span><X /></div>
       <div className="wn-field"><Typed at={2.4} text="Green, like our shop door" /></div>
       <div className="wn-row"><span className="wn-step">Size<Minus /><b>16</b><Plus /></span><span className="wn-step">Corners<Minus /><b>8</b><Plus /></span></div>
       <div className="wn-row wn-fill"><span>Fill</span>{['#7a3f1d', '#2f6b4a', '#e9b44c', '#ffffff', '#1f1a16'].map((c) => <i key={c} style={{ background: c }} />)}<On at={5.5} still className="wn-ring" /></div>
       <div className="wn-row"><kbd>Enter</kbd> keeps<span className="wn-small">Keep</span></div>
     </On>
-    <Pointer x={446} y={253} legs={[{ at: 4.4, for: 0.9, x: -258, y: 34 }, { at: 0.4, for: 0.9, x: 190, y: -130 }]} press={[1.45, 5.35]} />
+    <Pointer x={473} y={254} legs={[{ at: 4.4, for: 0.9, x: -350, y: 34 }, { at: 0.4, for: 0.9, x: 190, y: -130 }]} press={[1.45, 5.35]} />
   </>
 )
 
@@ -80,7 +80,7 @@ const Point: Scene = () => (
 
 const Card: Scene = () => (
   <>
-    <div className="wn-app wn-col wn-pad" style={{ inset: '30px 92px 28px' }}>
+    <div className="wn-app wn-col wn-pad" style={{ inset: '40px 92px 38px' }}>
       <Who name="Main" accent="clay" note="Lead" />
       <p>The order page is ready: three breads, a total and one button.</p>
       <On at={0.5} className="wn-card">
@@ -93,7 +93,7 @@ const Card: Scene = () => (
         <On at={3.9} className="wn-acts"><span className="wn-btn wn-btn-first">Review 3 changes</span><span className="wn-btn"><ShieldCheck />Have it checked</span></On>
       </On>
     </div>
-    <Pointer x={574} y={254} legs={[{ at: 4.6, for: 0.9, x: 100, y: 70 }]} />
+    <Pointer x={568} y={242} legs={[{ at: 4.6, for: 0.9, x: 100, y: 70 }]} />
   </>
 )
 
@@ -104,7 +104,7 @@ const Side: Scene = ({ mac }) => (
     <div className="wn-app wn-col" style={{ inset: '36px 36px 34px' }}>
       <div className="wn-bar"><Who name="Main" accent="clay" size={16} /><span>order.html</span><span className="wn-state ml-auto"><i />Writing</span></div>
       <div className="wn-code">
-        {PAGE.map((l, i) => {
+        {PAGE.slice(0, 8).map((l, i) => {
           const at = i < 4 ? undefined : 4.5 + (i - 4) * 0.42
           return <On key={i} at={at} still><Line no={i + 1}>{at ? <Typed at={at} per={0.015} text={l} /> : l}</Line></On>
         })}
@@ -112,7 +112,7 @@ const Side: Scene = ({ mac }) => (
     </div>
     <Keys keys={[alt(mac), 'Enter']} at={0.7} style={{ left: 60, bottom: 54 }} />
     <On at={1.1} className="wn-sheet">
-      <div className="wn-sheet-head"><b>On the side</b><span>The work never sees it</span><X /></div>
+      <div className="wn-sheet-head"><b>On the side</b><span>The work goes on</span><X /></div>
       <div className="wn-sheet-body">
         <On at={2.9} still><b>Can people pick a time?</b></On>
         <On at={3.5}><p>Not yet. The page takes orders for Saturday as a whole. A choice of hours would fit above the button.</p></On>
@@ -128,12 +128,12 @@ const FILES: [string, string, 'clay' | 'violet' | 'green', string, string][] = [
 const Undo: Scene = () => (
   <>
     <div className="wn-app" style={{ inset: '36px 36px 34px' }}>
-      <div className="wn-chat" style={{ width: 238 }}>
+      <div className="wn-chat" style={{ width: 256 }}>
         <Ask>Make the whole page dark.</Ask>
         <Who name="Main" accent="clay" note="Lead" />
         <p>The page is dark now.</p>
         <div className="wn-card wn-card-flat">
-          <div className="wn-fact"><CircleCheck className="wn-ok" /><b>Done in 2m 8s</b><span>3 files changed</span></div>
+          <div className="wn-fact"><CircleCheck className="wn-ok" /><b>Done in 48s</b><span>3 files changed</span></div>
           <div className="wn-acts"><Swap at={4.4} from={<span className="wn-btn wn-btn-quiet"><Undo2 />Undo changes</span>} to={<span className="wn-btn wn-btn-quiet"><Redo2 />Bring changes back</span>} /></div>
         </div>
       </div>
@@ -146,7 +146,7 @@ const Undo: Scene = () => (
       <div><span className="wn-btn wn-btn-quiet">Cancel</span><span className="wn-btn wn-btn-first"><Undo2 />Undo 3 files</span></div>
     </On>
     <On at={5.4} className="wn-toast"><Check />3 files are as they were before.<b>Bring them back</b></On>
-    <Pointer x={508} y={281} legs={[{ at: 2.8, for: 0.9, x: -380, y: -22 }, { at: 0.4, for: 0.8, x: 150, y: 60 }]} press={[1.3, 3.85]} />
+    <Pointer x={508} y={281} legs={[{ at: 2.8, for: 0.9, x: -366, y: -80 }, { at: 0.4, for: 0.8, x: 150, y: 60 }]} press={[1.3, 3.85]} />
   </>
 )
 
@@ -158,8 +158,7 @@ const Quick: Scene = ({ mac }) => (
       <div><i /><i /><i /><span>Letter to the market</span></div>
       <article>
         <p>Dear Ms Novak,</p>
-        <p>Thank you for the stall by the fountain. We will bring rye, seeded rolls and cinnamon buns, and people can order ahead for Saturday.</p>
-        <p>A rye loaf costs</p>
+        <p>Thank you for the stall by the fountain. People can order ahead for Saturday now, on our own page. A rye loaf costs<u /></p>
       </article>
     </div>
     <On at={1.2} className="wn-quick">
@@ -170,7 +169,7 @@ const Quick: Scene = ({ mac }) => (
         <div><span>Ask a follow-up</span><span className="wn-send"><ArrowUp /></span></div>
       </On>
     </On>
-    <Keys keys={[alt(mac), 'Shift', 'Space']} at={0.7} style={{ left: 0, right: 0, bottom: 30, justifyContent: 'center' }} />
+    <Keys keys={[alt(mac), 'Shift', 'Space']} at={0.7} style={{ left: 0, right: 0, bottom: 22, justifyContent: 'center' }} />
   </>
 )
 
@@ -188,14 +187,14 @@ const Less: Scene = () => (
       <div className="wn-hand">
         <On at={2.1} still className="wn-pill"><Who name="Claude 2" accent="violet" size={16} /><Check className="wn-ok" />Finished</On>
         <On at={2.7} still className="wn-arrow"><ArrowRight /></On>
-        <On at={3} still className="wn-pill"><Who name="Main" accent="clay" size={16} />Reads the report</On>
+        <On at={3} still className="wn-pill"><Who name="Main" accent="clay" size={16} />Reads it</On>
       </div>
     </div>
     <div>
       <h5>Your words get there sooner</h5>
       <div className="wn-bars">
-        <span>Before</span><i><b style={{ width: '100%', animationDelay: '4s', animationDuration: '1.14s' }} /></i><em>0.57 s</em>
-        <span>Now</span><i><b data-now style={{ width: '8.8%', animationDelay: '5.4s', animationDuration: '0.1s' }} /></i><em data-now>0.05 s</em>
+        <span>Before</span><i><b style={{ width: '100%', animationDelay: '4s', animationDuration: '1.14s' }} /></i><em className="wn-in wn-still" style={{ animationDelay: '5.1s' }}>0.57 s</em>
+        <span>Now</span><i><b data-now style={{ width: '8.8%', animationDelay: '5.4s', animationDuration: '0.1s' }} /></i><em data-now className="wn-in wn-still" style={{ animationDelay: '5.5s' }}>0.05 s</em>
       </div>
       <p>A second message to a ChatGPT agent, in our local test</p>
     </div>

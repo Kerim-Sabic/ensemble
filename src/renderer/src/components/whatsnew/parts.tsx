@@ -10,9 +10,8 @@ const s = (t: number): string => `${t}s`
 
 /** There from `at` (and until `to`). */
 export function On({ at, to, className, style, children, still }: { at?: number; to?: number; className?: string; style?: CSSProperties; children?: ReactNode; /** Without rising. */ still?: boolean }) {
-  const inner = at === undefined ? children : <div className={cn('wn-in', still && 'wn-still', to === undefined && className)} style={{ animationDelay: s(at), ...(to === undefined ? style : null) }}>{children}</div>
-  if (to === undefined) return at === undefined ? <div className={className} style={style}>{children}</div> : inner
-  return <div className={cn('wn-out', className)} style={{ animationDelay: s(to), ...style }}>{inner}</div>
+  const inner = at === undefined ? <div className={className} style={style}>{children}</div> : <div className={cn('wn-in', still && 'wn-still', className)} style={{ ...style, animationDelay: s(at) }}>{children}</div>
+  return to === undefined ? inner : <div className="wn-out" style={{ animationDelay: s(to) }}>{inner}</div>
 }
 
 /** Words that are typed, on one line. */
