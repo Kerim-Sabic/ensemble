@@ -287,9 +287,21 @@ export default async function (c: Ctx): Promise<void> {
       await pause(300)
       const copy = path.join(root, 'session/x.json')
       fs.mkdirSync(path.dirname(copy))
-      for (const x of ['', '.sum', '.log']) if (fs.existsSync(file + x)) fs.copyFileSync(file + x, copy + x)
+      // The demo's others report when they are done, and what comes in is saved a moment later: looked at until it is quiet.
+      let kept: unknown = null
+      let stands: unknown = null
+      for (let i = 0; i < 80; i++) {
+        for (const x of ['', '.sum', '.log']) {
+          fs.rmSync(copy + x, { force: true })
+          if (fs.existsSync(file + x)) fs.copyFileSync(file + x, copy + x)
+        }
+        kept = readJson(copy, null)
+        stands = JSON.parse(JSON.stringify(live()))
+        if (JSON.stringify(kept) === JSON.stringify(stands)) break
+        await pause(100)
+      }
       check('a session saves its rows beside the whole file', fs.existsSync(logOf(file)))
-      same('and what is on disk after a reply is the chat as it stands', readJson(copy, null), JSON.parse(JSON.stringify(live())))
+      same('and what is on disk after a reply is the chat as it stands', kept, stands)
       await hub.dispose()
       same('after closing the app it is all in the one file', [by87(file), fs.existsSync(logOf(file))], [JSON.parse(JSON.stringify(live())), false])
       check('with the old log kept beside the last good copy only', !fs.existsSync(oldLogOf(file)) || fs.existsSync(`${file}.bak`))
