@@ -130,7 +130,8 @@ function wordsFor(e: unknown): string {
 
 const unlink = (full: string): void => { try { fs.unlinkSync(full) } catch { /* not there */ } }
 
-export interface Applied { done: string[]; left: { path: string; why: string }[] }
+/** `stray`: files set aside that could not be cleared away yet. Their bytes are in the store. */
+export interface Applied { done: string[]; left: { path: string; why: string }[]; stray: string[] }
 
 export function apply(store: Store, journal: Journal): Applied {
   const { root, op, since } = journal
@@ -140,6 +141,7 @@ export function apply(store: Store, journal: Journal): Applied {
   const drops = all.filter((x) => x.s.to === null).sort((a, b) => b.s.path.split('/').length - a.s.path.split('/').length)
   const done = new Set<number>()
   const left = new Map<number, string>()
+  const stray: string[] = []
   const leave = (x: One, why: string): void => { if (!done.has(x.i)) left.set(x.i, why) }
   /** Runs one step's part; the file system saying no is that file's reason, anything else is a stop. */
   const attempt = (x: One, work: () => void): void => {
@@ -279,7 +281,10 @@ export function apply(store: Store, journal: Journal): Applied {
       if (!usedBy(d)) return leave(d, `it is kept as ${path.basename(was)}`)
       // Room was made with it and is taken. Its bytes are in the store.
       if (!store.get(d.s.from!)) return leave(d, 'the kept copy is gone')
-      fs.unlinkSync(was)
+      try { fs.unlinkSync(was) } catch (e) {
+        if (!codeOf(e)) throw e
+        if (codeOf(e) !== 'ENOENT') stray.push(was)
+      }
       done.add(d.i)
       store.hook(`deleted ${d.i}`)
       return
@@ -293,5 +298,5 @@ export function apply(store: Store, journal: Journal): Applied {
     if (now(root, d.s.path).kind === 'file') return leave(d, 'it did not come out as it should')
     done.add(d.i)
   })
-  return { done: all.filter((x) => done.has(x.i)).map((x) => x.s.path), left: all.filter((x) => !done.has(x.i)).map((x) => ({ path: x.s.path, why: left.get(x.i) || 'it changed since' })) }
+  return { done: all.filter((x) => done.has(x.i)).map((x) => x.s.path), left: all.filter((x) => !done.has(x.i)).map((x) => ({ path: x.s.path, why: left.get(x.i) || 'it changed since' })), stray }
 }

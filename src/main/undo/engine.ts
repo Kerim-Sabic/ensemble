@@ -62,6 +62,7 @@ const summary = (r: Rec): UndoRequest => ({
   rest: r.files.filter((f) => !f.unsure && !f.notKept && !r.undone?.paths.includes(f.path)).length,
 })
 const lastUse = (r: Rec): number => Math.max(r.endedAt, r.touched || 0)
+const STRAYS = 'strays.json'
 const FULL = 'The disk is full. Nothing was changed.'
 const isFull = (e: unknown): boolean => ['ENOSPC', 'EDQUOT'].includes((e as NodeJS.ErrnoException).code || '')
 /** What a picture says of a file: its bytes, or that it is there and not kept. */
@@ -274,6 +275,7 @@ export class Engine {
   }
 
   private settle(journal: Journal, result: Applied): void {
+    if (result.stray.length) this.store.write(STRAYS, [...this.store.read<string[]>(STRAYS, []), ...result.stray])
     const found = this.find(journal.chatId, journal.reqId)
     if (found) {
       const { recs, rec } = found
@@ -292,6 +294,11 @@ export class Engine {
 
   /** Finishes a put-back the app did not live to finish. Says which chat's, and what was done. */
   finish(): { chatId: string; note: string } | null {
+    const strays = this.store.read<string[]>(STRAYS, [])
+    if (strays.length) {
+      const rest = strays.filter((f) => { try { fs.rmSync(f, { force: true }); return false } catch { return true } })
+      rest.length ? this.store.write(STRAYS, rest) : this.store.drop(STRAYS)
+    }
     const journal = this.store.read<Journal | null>(JOURNAL, null)
     if (!journal) return null
     const title = this.find(journal.chatId, journal.reqId)?.rec.title || 'an earlier request'
@@ -337,6 +344,7 @@ export class Engine {
   }
 
   sweep(at = Date.now()): void {
+    this.finish()
     // A folder half read in the background has copies nothing names yet.
     if (this.warming.size) {
       this.sweepLater = true

@@ -31,7 +31,14 @@ export class Store {
   private place(file: string, bytes: Buffer | string, sure: boolean): void {
     this.folder(path.dirname(file))
     const tmp = `${file}.${process.pid}.tmp`
-    const fd = fs.openSync(tmp, 'w')
+    let fd: number
+    try { fd = fs.openSync(tmp, 'w') } catch (e) {
+      // Its folder was taken away since it was made.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      this.made.clear()
+      this.folder(path.dirname(file))
+      fd = fs.openSync(tmp, 'w')
+    }
     try {
       fs.writeFileSync(fd, bytes)
       if (sure) fs.fsyncSync(fd)

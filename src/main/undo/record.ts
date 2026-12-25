@@ -149,7 +149,7 @@ export function changes(store: Store, root: string, before: Picture, after: Pict
   const records = found.map((f): RecFile => {
     const a = after.files[f.path]
     const key = f.path.toLowerCase()
-    const unsure = f.unsure || (!f.b && a && !deleted.has(a.id) && (a.born || a.ctime) < since - SLACK_MS) || undefined
+    const unsure = f.unsure || (!f.b && a && !f.notKept && !deleted.has(a.id) && (a.born || a.ctime) < since - SLACK_MS) || undefined
     const chain = steps.get(key) || []
     let by = [...(edits.get(key) || [])]
     let via: RecFile['via'] = by.length ? 'edit' : null

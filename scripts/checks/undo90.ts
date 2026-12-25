@@ -78,7 +78,8 @@ export default async function (c: Ctx): Promise<void> {
       known.set(full, to)
       return { path: full, from, to, sure: true }
     }).filter((s) => s.from !== s.to)
-    return { seen: seen.filter((s) => s.from !== 'folder' && s.to !== 'folder'), gone: seen.filter((s) => s.from === 'folder').map((s) => s.path), names }
+    const file = (x: string | null): string | null => (x === 'folder' ? null : x)
+    return { seen: seen.map((s) => ({ ...s, from: file(s.from), to: file(s.to) })).filter((s) => s.from !== s.to), gone: seen.filter((s) => s.from === 'folder').map((s) => s.path), names }
   }
   const edit = (agent: string, ...paths: string[]): Work => ({ agent, kind: 'edit', paths, start: Date.now(), end: Date.now(), saw: saw(paths) })
   const ran = (agent: string, start: number, command = 'node build.js'): Work => ({ agent, kind: 'command', command, start, end: Date.now(), saw: saw(writesTo(command, here), writesTo(command, here)) })
@@ -554,7 +555,7 @@ export default async function (c: Ctx): Promise<void> {
         const files = engine.preview('t', req).files
         same('own work: what the team surely did alone is ticked: edits, patches, and files a command names', files.filter((f) => !f.ticked).map((f) => `${f.path} ${f.doubt}`), [])
         same('own work: and all of it goes back', [files.length, takeBack(engine, 't', req).left, git(root, 'status', '--porcelain')], [13, [], ''])
-        same('own work: a command’s words', [writesTo('cat a.ts | grep x; npm test b.ts 2>&1 | tee log.txt; cd sub && rm -f c.ts "d e.ts"; prettier --check f.ts; prettier -w g.ts', root).map((p) => path.relative(root, p).replace(/\\/g, '/')), patched('a\nB\nc\n', diff, true)], [['log.txt', 'sub/c.ts', 'sub/d e.ts', 'g.ts'], 'a\nb\nc\n'])
+        same('own work: a command’s words', [writesTo('cat a.ts | grep x; npm test b.ts 2>&1 | tee log.txt; cd sub && rm -f c.ts "d e.ts"; prettier --check f.ts; prettier -w g.ts', root).map((p) => path.relative(root, p).replace(/\\/g, '/')), patched('a\nB\nc\n', diff, true)], [['log.txt', 'sub/c.ts', 'sub/d e.ts', 'sub/g.ts'], 'a\nb\nc\n'])
       })
 
       await part('carried on', async () => {
@@ -671,6 +672,8 @@ export default async function (c: Ctx): Promise<void> {
           }
           let res: ReturnType<Engine['apply']>
           try { res = engine.apply('e', req, paths, 'undo') } finally { box[op] = real }
+          // What could not be cleared away goes with the next look.
+          engine.finish()
           const now = all(root)
           runs++
           for (const p of new Set([...Object.keys(before), ...Object.keys(after), ...Object.keys(now)])) {
