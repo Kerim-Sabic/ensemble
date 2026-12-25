@@ -17,6 +17,7 @@ import { Kbd, Menu, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { ModelPill } from './composer/ModelPill'
 import { AddMenu, SendTo } from './composer/Add'
+import { LeadHint } from './composer/LeadHint'
 import { HowPill, ReadyChip, useSpeeds } from './composer/How'
 import { WhenMenu } from './composer/When'
 import { WhereLine } from './composer/Where'
@@ -144,6 +145,11 @@ export function Composer() {
   const usage = useStore((s) => s.usage)
   const focusId = useStore(focusOf)
   const leadId = useStore((s) => leadOf(s)?.id)
+  // Another lead picked for this new chat only: whose place it takes.
+  const insteadOf = useStore((s) => {
+    const usual = !s.chatId && s.draftLead ? leadOf(s, null, true) : undefined
+    return usual && usual.id !== leadOf(s)?.id ? usual.name : undefined
+  })
   // Only what the box shows of the agent's state, so its every new activity line does not redraw the box.
   const busy = useStore((s) => isBusy(s.chatId && focusId ? s.agents[agentKey(s.chatId, focusId)] : undefined))
   const stateSuggestion = useStore((s) => (s.chatId && focusId ? s.agents[agentKey(s.chatId, focusId)]?.suggestion : undefined))
@@ -1533,19 +1539,20 @@ export function Composer() {
             model={target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined}
           />
 
-          {/* Only when it is not the lead: that is who a message goes to unless you say otherwise. */}
-          {target && target.id !== leadId && (
+          {/* Only when it is not the usual lead: that is who a message goes to unless you say otherwise. */}
+          {target && (target.id !== leadId || insteadOf) && (
             <Menu
               side="top"
               width={264}
               trigger={
-                <button type="button" data-send-to aria-label={`This goes to ${target.name}, not to the lead`} className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink">
+                <button type="button" data-send-to aria-label={target.id !== leadId ? `This goes to ${target.name}, not to the lead` : `${target.name} leads this chat instead of ${insteadOf}`} className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink">
                   <Orb account={target} size={15} />
-                  <span className="truncate">To {target.name}</span>
+                  <span className="truncate">{target.id !== leadId ? `To ${target.name}` : `${target.name} leads`}</span>
                   <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-4" />
                 </button>
               }
             >
+              {!chatId && <LeadHint />}
               <SendTo team={team} focusId={focusId} leadId={leadId} statuses={statuses} onPick={setFocus} />
             </Menu>
           )}

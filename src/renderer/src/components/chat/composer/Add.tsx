@@ -74,8 +74,9 @@ export function AddMenu({ onFiles, onType, onImprove, canImprove, onSpeak, kind,
       <MenuItem icon={<Target className={cls} strokeWidth={1.75} />} checked={kind === 'goal'} onSelect={() => onKind('goal')}>{line('Keep going until it is done', 'Alt+G')}</MenuItem>
       <MenuItem icon={<Repeat className={cls} strokeWidth={1.75} />} checked={kind === 'loop'} onSelect={() => onKind('loop')}>{line('Repeat it by itself', 'Alt+L')}</MenuItem>
       <MenuSeparator />
+      {/* Only when another account has more left of the strongest model: then it is one click, not two. */}
+      {people.fresh && <LeadHint />}
       <SubMenu icon={<Crown className={cls} strokeWidth={1.75} />} label="Send to" value={people.to} aria={`Send to, ${people.to || 'nobody'} now`}>
-        {people.fresh && <LeadHint />}
         <SendTo {...people} />
       </SubMenu>
       {model && <ModelPill row account={model.account} strongest={model.strongest} />}

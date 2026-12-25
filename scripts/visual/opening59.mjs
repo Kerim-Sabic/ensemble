@@ -68,7 +68,10 @@ async function resume() {
 
 async function changeLead() {
   for (const label of ['Let Hello lead', 'Keep Main']) {
-    const target = [...document.querySelectorAll('.composer button')].find(b => /^(Main|Hello)$/.test(b.textContent.trim()))
+    // From "+", and back from the pill that says another account leads.
+    const picked = $('.composer [data-send-to]')
+    expect(label === 'Keep Main' ? picked?.textContent.trim() === 'Hello leads' : !picked, 'Wrong lead said: ' + picked?.textContent)
+    const target = picked || $('.composer button[aria-label^="Add files, people"]')
     target.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, button:0, pointerType:'mouse'}))
     await sl(400)
     const item = [...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes(label))
@@ -77,6 +80,7 @@ async function changeLead() {
     await sl(400)
     expect(label === 'Keep Main' ? !S().draftLead : S().accounts.find(a => a.id === S().draftLead)?.name === 'Hello', 'Lead did not change')
   }
+  expect(!$('.composer [data-send-to]'), 'The usual lead needs no word')
   return 'Lead changed and restored without sending'
 }
 
