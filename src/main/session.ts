@@ -1790,7 +1790,7 @@ export class AgentSession implements RuntimeHost {
         if (it?.kind === 'tool' && !it.parentId) this.toolDone(ev.id)
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
         // A command held back with a warning did not run: asking again is no circle.
-        if (it?.kind === 'tool' && this.current && !this.haltWhy && !heldStep(ev.output)) {
+        if (it?.kind === 'tool' && this.current && !this.haltWhy && !(ev.isError && heldStep(ev.output))) {
           const spare = it.parentId ? 0 : this.host.circles?.(this, this.current, this.byId.get(ev.id) || it) || 0
           const loop = this.loops.record(it.name, it.input, ev.isError, spare)
           const over = loop ? null : this.host.overLimit?.(this, this.current, !!it.parentId) || null

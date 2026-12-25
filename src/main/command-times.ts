@@ -276,7 +276,7 @@ export class StepClock {
     if (!step) return
     this.open.delete(id)
     const said = output || ''
-    if (heldStep(said)) return
+    if (isError && heldStep(said)) return
     if (background || MOVED.test(said.slice(0, 400))) {
       if (!isError) this.behind.set(id, step)
       return

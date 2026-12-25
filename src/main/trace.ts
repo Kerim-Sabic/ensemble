@@ -460,7 +460,7 @@ export class Tracer {
       if (ok) rec.hashes = paths.map((p) => this.hash(chatId, p))
     }
     // A command held back with a warning did not run: it is no failed check.
-    if (what && command && !heldStep(output)) {
+    if (what && command && !(!ok && heldStep(output))) {
       const summary = output ? runSummary(output) : undefined
       rec.run = { what, passed: runPassed(ok, summary, command), summary }
     }
