@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
+import { lookAnswer } from '@shared/look'
 import type { OpenPreview, ResultState, Shown } from '@shared/preview'
 import type { HubEvent, Item, SendRequest } from '@shared/types'
 import type { TeamTool } from '../providers/types'
@@ -14,6 +15,7 @@ import { filesWritten, localAddress, localUrl, needsBuilding, order, ShownStore,
 import { DevRuns } from './dev'
 import { cleanMarks, lookupOf, marksNote, markWords, searchPlaces, type Places } from './marks'
 import { watchSite } from './watch'
+import type { Look } from './look'
 
 export interface ResultsHost {
   dataDir: string
@@ -50,6 +52,8 @@ export interface Open extends OpenPreview {
 const CLOSE_AFTER = 1_000
 /** How many of a chat's things get a picture. */
 const DRAWN = 6
+/** How long show_result waits to hear what is wrong with the page. */
+const LOOK_WAIT = 3_500
 const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
@@ -72,12 +76,13 @@ export class Results {
   /** Chats in which a command ran in the turn under way, since when: commands make files without saying which. */
   private ran = new Map<string, number>()
   private over = false
-  /** Draws a small picture of a page or a picture file (look.ts). Null in checks. */
-  draw: ((kind: 'page' | 'picture', file: string, bound: string) => Promise<Buffer | null>) | null = null
+  /** Opens a page, a program or a picture file out of sight: its small picture, and what is wrong with it (look.ts). Null in checks. */
+  draw: ((kind: 'page' | 'app' | 'picture', target: string, bound: string) => Promise<Look | null>) | null = null
   private drawing = new Map<string, NodeJS.Timeout>()
   private tried = new Set<string>()
-  /** One picture at a time, over all chats. */
-  private pictures: Promise<void> = Promise.resolve()
+  /** What waits to be opened out of sight. One at a time, over all chats. */
+  private line: (() => Promise<void>)[] = []
+  private looking = false
 
   constructor(private host: ResultsHost) {
     this.store = new ShownStore((id) => path.join(host.dataDir, 'chats', id, 'result'))
@@ -152,7 +157,7 @@ export class Results {
     clearTimeout(this.drawing.get(chatId))
     const t = setTimeout(() => {
       this.drawing.delete(chatId)
-      this.pictures = this.pictures.then(() => this.drawAll(chatId)).catch(() => undefined)
+      void this.drawAll(chatId).catch(() => undefined)
     }, wait)
     t.unref?.()
     this.drawing.set(chatId, t)
@@ -162,38 +167,91 @@ export class Results {
     let news = false
     let again = false
     for (const s of order(this.store.list(chatId)).slice(0, DRAWN)) {
-      const folders = this.host.folders(chatId)
-      const now = s.versions?.at(-1)
-      if (this.over || !this.draw || !folders) return
-      if (!s.full || (s.kind !== 'page' && s.kind !== 'picture') || (now?.drawn || 0) >= s.at) continue
-      const begun = Date.now()
-      const base = holder(folders, s.full)
-      if (s.kind === 'page' && !base) continue
-      const jpg = await this.draw(s.kind, s.full, base || path.dirname(s.full)).catch(() => undefined)
       if (this.over || !this.host.folders(chatId)) return
-      if (jpg === undefined) {
+      const was = await this.inLine(() => this.look(chatId, s.id))
+      if (was === 'late') {
         // Not ready in time, on a busy computer or a slow page: a second look later, and that is it.
-        const key = `${s.id}|${s.version}`
-        if (!this.tried.has(key)) {
-          this.tried.add(key)
-          again = true
-          continue
-        }
-      }
-      let file = ''
-      if (jpg) {
-        const dir = this.shotDir(chatId)
-        file = path.join(dir, `look-${s.id}-${s.version}-${begun.toString(36)}.jpg`)
-        await fs.promises.mkdir(dir, { recursive: true })
-        await fs.promises.writeFile(file, jpg)
-      }
-      // A page that shows nothing is written down as looked at, so it is not drawn again until it changes.
-      if (this.store.drawn(chatId, s.id, s.version, file, begun) && file) news = true
+        again = true
+      } else if (was) news = true
     }
     if (again) this.picture(chatId, 6_000)
-    if (!news) return
+    if (!news || this.over || !this.host.folders(chatId)) return
     await this.sweep(chatId)
     this.tell(chatId)
+  }
+
+  /** Runs one look after the other. What an agent waits for goes before pictures that only the person will see. */
+  private inLine<T>(job: () => Promise<T>, first = false): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const go = (): Promise<void> => job().then(resolve, reject)
+      if (first) this.line.unshift(go)
+      else this.line.push(go)
+      void this.next()
+    })
+  }
+
+  private async next(): Promise<void> {
+    if (this.looking) return
+    this.looking = true
+    try {
+      for (let go = this.line.shift(); go; go = this.line.shift()) await go()
+    } finally {
+      this.looking = false
+    }
+  }
+
+  /**
+   * Opens one thing out of sight, unless that was done since it last changed. True when there is something new to show,
+   * 'late' when it was not ready and is to be tried again.
+   */
+  private async look(chatId: string, id: string): Promise<boolean | 'late'> {
+    const s = this.store.list(chatId).find((x) => x.id === id)
+    const folders = this.host.folders(chatId)
+    const now = s?.versions?.at(-1)
+    if (this.over || !this.draw || !folders || !s || (now?.drawn || 0) >= s.at) return false
+    const app = s.kind === 'app' && !!s.url
+    if (!app && (!s.full || (s.kind !== 'page' && s.kind !== 'picture'))) return false
+    // A program that is not known to run has nothing to show, and is not asked.
+    if (app && (own(s.url!) || !this.up.has(programKey(chatId, s.url!)))) return false
+    const begun = Date.now()
+    const base = app ? folders[0] : holder(folders, s.full!)
+    if (s.kind === 'page' && !base) return false
+    const seen = await this.draw(s.kind as 'page' | 'app' | 'picture', app ? s.url! : s.full!, base || path.dirname(s.full!)).catch(() => undefined)
+    if (this.over || !this.host.folders(chatId)) return false
+    if (seen === undefined) {
+      const key = `${s.id}|${s.version}`
+      if (!this.tried.has(key)) {
+        this.tried.add(key)
+        return 'late'
+      }
+    }
+    let file = ''
+    if (seen?.jpg) {
+      const dir = this.shotDir(chatId)
+      file = path.join(dir, `look-${s.id}-${s.version}-${begun.toString(36)}.jpg`)
+      await fs.promises.mkdir(dir, { recursive: true })
+      await fs.promises.writeFile(file, seen.jpg)
+    }
+    // A page that shows nothing is written down as looked at, so it is not opened again until it changes.
+    return this.store.drawn(chatId, s.id, s.version, file, begun, seen?.found) && !!(file || seen?.found)
+  }
+
+  /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
+  private async lookNow(chatId: string, s: Shown): Promise<string> {
+    if (!this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
+    let t: NodeJS.Timeout | undefined
+    const done = this.inLine(() => this.look(chatId, s.id), true).then((news) => {
+      if (news === 'late') this.picture(chatId, 6_000)
+      else if (news) {
+        this.tell(chatId)
+        void this.sweep(chatId)
+      }
+      return true
+    }, () => false)
+    const ready = await Promise.race([done, new Promise<false>((r) => { t = setTimeout(() => r(false), LOOK_WAIT) })]).finally(() => clearTimeout(t))
+    const versions = this.store.list(chatId).find((x) => x.id === s.id)?.versions || []
+    const now = versions.find((v) => v.v === s.version)
+    return ready && now?.looked ? lookAnswer(now.found, versions.findLast((v) => v.v < s.version)?.found) : ''
   }
 
   /** Pictures no version has any more. */
@@ -404,7 +462,8 @@ export class Results {
       shown = this.store.put(chatId, { kind, title: a.title || titleOf(full, head), full, path: within(folders[0], full) ? path.relative(folders[0], full) : undefined, note: a.note, by, from: 'shown' })
     }
     this.tell(chatId)
-    return `On show beside the chat: "${shown.title}", version ${shown.version}.${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
+    const seen = await this.lookNow(chatId, shown)
+    return `On show beside the chat: "${shown.title}", version ${shown.version}.${seen && ` ${seen}`}${shown.kind === 'page' ? ' It is kept offline unless the person allows the web, so use files of its own rather than links to other hosts. It reloads by itself when its files change.' : ''}`
   }
 
   // ----- what the person pointed at -----
