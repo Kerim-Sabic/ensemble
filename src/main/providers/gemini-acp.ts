@@ -1,36 +1,17 @@
 import { spawn } from 'node:child_process'
-import { Readable, Writable } from 'node:stream'
 import type {
   ClientApp, ClientConnection, ClientContext, InitializeResponse,
-  SessionConfigOption, SessionConfigSelectOption,
+  SessionConfigOption,
 } from '@agentclientprotocol/sdk'
 import type { ModelOption } from '@shared/types'
 import { acpSdk } from '../lazy'
+import { authError, selectSetting, setting, speakAcp, values } from './acp-client'
 import { geminiEnv, googleAccount, googleLogin } from './gemini-cli'
 
 /** One Google CLI per connection. The session, never the renderer, owns its stdio. */
 export function connectGemini(exe: string, cwd: string, app: ClientApp): ClientConnection {
-  const child = spawn(exe, ['acp', '--disable-telemetry'], { cwd, env: geminiEnv(), windowsHide: true })
-  const stream = acpSdk().ndJsonStream(
-    Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-    Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-    { maxMessageBytes: 32 * 1024 * 1024 },
-  )
-  const connection = app.connect(stream)
-  // Provider logs can contain authorization URLs and private project data.
-  child.stderr.resume()
-  const stop = (): void => connection.close(new Error('Antigravity CLI stopped. Check your installation and try again.'))
-  child.once('error', stop)
-  child.stdin.on('error', stop)
-  child.once('close', stop)
-  connection.signal.addEventListener('abort', () => {
-    child.stdin.end()
-    // A normal EOF lets the CLI clean up its own servers. Bound a hung shutdown.
-    const kill = setTimeout(() => { if (child.exitCode === null && !child.killed) child.kill() }, 1500)
-    kill.unref()
-    child.once('close', () => clearTimeout(kill))
-  }, { once: true })
-  return connection
+  return speakAcp(spawn(exe, ['acp', '--disable-telemetry'], { cwd, env: geminiEnv(), windowsHide: true }), app,
+    'Antigravity CLI stopped. Check your installation and try again.')
 }
 
 // What each installed CLI said when it last introduced itself: can it reach a tool
@@ -52,15 +33,6 @@ export async function initializeGemini(agent: ClientContext, exe?: string): Prom
   return hello
 }
 
-type Select = Extract<SessionConfigOption, { type: 'select' }>
-export function setting(config: SessionConfigOption[], id: string): Select | undefined {
-  return config.find((c): c is Select => c.type === 'select' && c.id === id)
-}
-
-export function values(s?: Select): SessionConfigSelectOption[] {
-  return s?.options.flatMap(item => 'options' in item ? item.options : [item]) || []
-}
-
 // Antigravity can offer non-Google models too. Keep this account on Gemini even
 // if the CLI's most recent selection was a different provider.
 export function geminiModels(config: SessionConfigOption[]): ModelOption[] {
@@ -77,18 +49,13 @@ export function geminiModels(config: SessionConfigOption[]): ModelOption[] {
   }))
 }
 
-export async function selectGemini(agent: ClientContext, sessionId: string, config: SessionConfigOption[], id: string, value: string): Promise<SessionConfigOption[]> {
-  const option = setting(config, id)
-  if (option?.currentValue === value) return config
-  if (!values(option).some(e => e.value === value)) throw new Error('That Gemini setting is unavailable. Refresh the account and choose again.')
-  const { configOptions } = await agent.request('session/set_config_option', { sessionId, configId: id, value })
-  if (setting(configOptions, id)?.currentValue !== value) throw new Error('Google did not apply the selected Gemini setting. Refresh the account and try again.')
-  return configOptions
-}
+export const selectGemini = (agent: ClientContext, sessionId: string, config: SessionConfigOption[], id: string, value: string): Promise<SessionConfigOption[]> =>
+  selectSetting(agent, sessionId, config, id, value, {
+    missing: 'That Gemini setting is unavailable. Refresh the account and choose again.',
+    refused: 'Google did not apply the selected Gemini setting. Refresh the account and try again.',
+  })
 
-export function geminiAuthError(e: unknown): boolean {
-  return e instanceof acpSdk().RequestError && e.code === -32000
-}
+export const geminiAuthError = authError
 
 /** Probe with an empty workspace, no MCP servers and no prompt. Only a deliberate
  * sign-in action may invoke the Google-owned browser flow.
