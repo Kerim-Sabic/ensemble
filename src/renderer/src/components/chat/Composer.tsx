@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, Navigation2, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, MessageCircleQuestion, Navigation2, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
 import type { Attachment, Pace, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
@@ -26,6 +26,7 @@ import { NudgeChip, PreviewChip, UndoChip } from './composer/Chips'
 import { NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
 import { openGithub } from '../github/FromGithub'
 import { openWatchEditor } from '../watches/state'
+import { askSide, openSide, setSideDraft } from '../side/thread'
 import './composer/ultra'
 import { VoiceButton } from './composer/VoiceButton'
 import { useClipSizes } from './composer/useClipSizes'
@@ -589,6 +590,21 @@ export function Composer() {
   const steerable = busy && !!chatId && !result.value && !activity && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut &&
     !(target?.provider === 'gemini' && (attachments.length || text.trimStart().startsWith('/') || workRef?.slot === slot))
 
+  /** Asks on the side of this chat, or only opens it. The work is not touched. False: it holds files, which only the work can take. */
+  const onTheSide = useCallback((question: string): boolean => {
+    if (!chatId) return false
+    if (attachments.length) {
+      toast('Files cannot go with a question on the side. Your files are still here.', 'warn')
+      return false
+    }
+    // The box is emptied where it is kept too: opening the side can take this one off the screen.
+    drafts.clearBox(slot)
+    openSide(chatId)
+    // One that could not be asked waits in the box there.
+    if (question) void askSide(chatId, question).then((ok) => ok || setSideDraft(chatId, question))
+    return true
+  }, [chatId, attachments.length, toast, slot])
+
   const submit = useCallback(async (wait = false) => {
     // Keep a local activity check local even when the last worker finishes just before Send.
     if (activity && attachments.length) {
@@ -614,6 +630,12 @@ export function Composer() {
     if (gh?.kind === 'watch') {
       openWatchEditor(undefined, gh.text ? { prompt: gh.text } : undefined)
       setText('')
+      return
+    }
+    // "/side" (and a question) opens the questions on the side; nothing reaches the work.
+    if (gh?.kind === 'side') {
+      if (!chatId) toast('Start the chat first. Then you can ask on the side.', 'warn')
+      else if (onTheSide(gh.text)) setText('')
       return
     }
     // "@Name do this" sends straight to that teammate.
@@ -705,7 +727,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows])
+  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows, onTheSide])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -898,6 +920,10 @@ export function Composer() {
       setText('')
       return
     }
+    if (popup.kind === 'command' && popup.items[i].name === 'side' && text.trim().toLowerCase() === '/side' && chatId) {
+      if (onTheSide('')) setText('')
+      return
+    }
     if (popup.kind === 'mention') setText(`@${popup.items[i].name} `)
     else setText(`/${popup.items[i].name} `)
     setAt(0)
@@ -905,6 +931,11 @@ export function Composer() {
   }
 
   const canSend = (!!text.trim() || attachments.length > 0) && !!target && !signedOut && !gone && !enhancing && !preview?.incomplete
+  // While anyone here works, plain words can also be a question on the side.
+  const canAside = working > 0 && canSend && !!chatId && !!text.trim() && !attachments.length && !extras.kind && !activity && !text.trimStart().startsWith('/')
+  const askAside = (): void => {
+    if (onTheSide(text.trim())) setText('')
+  }
   const canEnhance = text.trim().length >= ENHANCE_MIN && !!target && !gone
   const kind = command ? null : extras.kind
   // Max for this message, Max pinned for the chat, or Go crazy: the composer wears Max's ring.
@@ -1048,7 +1079,7 @@ export function Composer() {
           <span className="min-w-0 flex-1 leading-snug text-ink-2">
             {afterReply
               ? <>Enter queues this message. To steer now, click <span className="font-medium text-ink">After the reply</span>, then press Enter.</>
-              : <>Enter sends a correction now. <span className="whitespace-nowrap"><Kbd>Alt</Kbd> <Kbd>Enter</Kbd></span> waits for the reply.</>}
+              : <>Enter sends a correction now. <span className="whitespace-nowrap"><Kbd>Alt</Kbd> <Kbd>Enter</Kbd></span> {canAside ? 'asks on the side.' : 'waits for the reply.'}</>}
           </span>
           <button
             type="button"
@@ -1327,10 +1358,11 @@ export function Composer() {
                 setText(suggestion)
                 return
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && (!e.shiftKey || e.altKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                // Alt+Enter: send it for after the reply, as before steering existed.
-                void submit(e.altKey)
+                // Alt+Enter while the lead works: a question on the side. Alt+Shift+Enter: after the reply, as before steering existed.
+                if (e.altKey && !e.shiftKey && canAside) askAside()
+                else void submit(e.altKey)
               }
             }}
             className={cn(
@@ -1427,8 +1459,13 @@ export function Composer() {
 
           {/* The model pill gives way first (down to its icon and a few letters), then this. */}
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>
+          {canAside && !status && (
+            <IconButton label="Ask on the side. The work goes on and never sees it" kbd="Alt+Enter" side="top" data-aside onClick={askAside} className="ml-1 animate-fade-in text-ink-3">
+              <MessageCircleQuestion className="size-[15px]" strokeWidth={1.75} />
+            </IconButton>
+          )}
           {busy && canSend && !status && steerable && !reviewWaits && (
-            <Tip label={afterReply ? 'Sends when the reply ends. Click to steer the work under way instead' : 'Reaches the work under way at its next step. Click to wait for the reply instead'} kbd={afterReply ? undefined : 'Alt+Enter waits'} side="top">
+            <Tip label={afterReply ? 'Sends when the reply ends. Click to steer the work under way instead' : 'Reaches the work under way at its next step. Click to wait for the reply instead'} kbd={afterReply ? undefined : 'Alt+Shift+Enter waits'} side="top">
               <button
                 type="button"
                 aria-pressed={afterReply}

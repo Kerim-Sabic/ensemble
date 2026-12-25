@@ -1,0 +1,319 @@
+// Noticing when an agent goes in circles (9.0): the same failing step, an edit put back and made again, the same file
+// over and over, a long stretch without a result. Told once, then someone else hears of it. Ordinary work is left alone.
+// Scripted programs, the demo team and invented names only.
+import type { Hub } from '../../src/main/hub'
+import type { AgentSession, RunSpec } from '../../src/main/session'
+import type { AgentRuntime, RuntimeEvent, RuntimeHost, TurnInput } from '../../src/main/providers/types'
+import { askerNote, circleLine, circleNote, circlesIn, CIRCLES, onlyLooks, secondLookNote, waitsOutside, type Circle } from '../../src/shared/circles'
+import { playAt } from '../../src/main/providers/demo'
+import { LoopWatch } from '../../src/shared/runaway'
+import type { Account, Chat, Item, Task } from '../../src/shared/types'
+import type { Ctx } from './ctx'
+
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+export default async function circles90(c: Ctx): Promise<void> {
+  const part = process.env.CIRCLES90_PART
+  if (!part || part === '1') {
+    seen(c)
+    left(c)
+    guard(c)
+    words(c)
+  }
+  if (!part || part === '2') await told(c)
+  if (!part || part === '3') {
+    // What they do is the same at any speed, and that is all that is looked at.
+    const was = playAt(20)
+    try {
+      await demo(c)
+    } finally {
+      playAt(was)
+    }
+  }
+}
+
+// ───────────── rows ─────────────
+
+let n = 0
+const tool = (name: string, input: unknown, output = 'ok', ok = true): Item => ({ id: `r${++n}`, ts: n, kind: 'tool', name, input, output, status: ok ? 'done' : 'error' })
+const run = (command: string, output = '', ok = true): Item => tool('Bash', { command }, output, ok)
+const read = (file: string, output = 'const a = 1', offset?: number): Item => tool('Read', { file_path: file, ...(offset ? { offset } : {}) }, output)
+const edit = (file: string, a: string, b: string): Item => tool('Edit', { file_path: file, old_string: a, new_string: b }, 'Applied 1 edit')
+const says = (text: string): Item => ({ id: `s${++n}`, ts: n, kind: 'assistant', text })
+const asks = (text: string): Item => ({ id: `u${++n}`, ts: n, kind: 'user', text })
+const FAIL = ' FAIL  total.test.ts > adds the discount\nAssertionError: expected 96 to be 80\n Tests  1 failed | 6 passed (7)\n Duration  1.42s'
+const PASS = ' Tests  7 passed (7)\n Duration  1.20s'
+const failing = (ms = '1.42s', got = 96): Item => run('npm test', FAIL.replace('1.42s', ms).replace('96', String(got)), false)
+const times = (k: number, f: (i: number) => Item | Item[]): Item[] => Array.from({ length: k }, (_, i) => f(i)).flat()
+const kinds = (items: Item[]): string[] => circlesIn(items).map((x) => `${x.kind}${x.still ? ' still' : ''}`)
+
+function seen({ check, same }: Ctx): void {
+  const three = circlesIn([failing('1.42s'), read('total.ts'), failing('0.97s'), run('git diff', '+ a'), failing('2.03s')])
+  same('circles90: the same test, the same message, three times', three.map((x) => [x.kind, x.count, x.what, x.still, x.at]), [['fails', 3, 'the same test', false, 4]])
+  check('circles90: and it says what the message is', /^AssertionError: expected 96 to be 80$/.test(three[0]?.error || ''), three[0]?.error)
+  same('circles90: however much of its output was shown', kinds([run('npm test 2>&1 | tail -20', FAIL), run('npm test 2>&1 | tail -5', FAIL), run('npm test', FAIL, false)]).length, 1)
+  same('circles90: a script that fails the same way', kinds(times(3, () => run('python make.py', "Traceback (most recent call last):\nKeyError: 'plan'", false))), ['fails'])
+  same('circles90: two failing commands in turn are one circle', kinds(times(4, () => [run('python a.py', 'KeyError: 1 is missing', false), run('python b.py', 'KeyError: 2 is missing', false)])), ['fails'])
+  same('circles90: an edit that will not go in', kinds(times(3, () => tool('Edit', { file_path: 'a.ts', old_string: 'x', new_string: 'y' }, 'String to replace not found in file.', false))), ['fails'])
+  same('circles90: it goes on after it was told', kinds(times(5, (i) => failing(`${i}.1s`))), ['fails', 'fails still'])
+  same('circles90: and nothing more is said after that', kinds(times(20, (i) => failing(`${i}.1s`))).filter((k) => k !== 'long'), ['fails', 'fails still'])
+
+  const swap = (k: number): Item[] => times(k, (i) => (i % 2 ? edit('pay.ts', 'b()', 'a()') : edit('pay.ts', 'a()', 'b()')))
+  same('circles90: an edit tried, put back, and made again with nothing learned', kinds([edit('pay.ts', 'a()', 'b()'), failing(), edit('pay.ts', 'b()', 'a()'), read('pay.ts'), edit('pay.ts', 'a()', 'b()')]), ['undo'])
+  same('circles90: in and out twice, tests or not', kinds(swap(5).flatMap((e) => [e, failing()])), ['undo'])
+  const change = (hash: string): Item => tool('FileChange', { changes: [{ path: 'pay.ts', kind: 'update' }], after: { 'pay.ts': hash } })
+  same('circles90: the same with ChatGPT, whose file is known by what it holds', kinds([change('v0'), change('v1'), failing(), change('v0'), change('v1')]), ['undo'])
+
+  same('circles90: the same file, the same contents, five times', kinds(times(5, (i) => [read('big.ts'), run(`grep -n total src/${i}.ts`)])), ['reread'])
+  same('circles90: with cat as well', kinds(times(5, () => run('cat big.ts', 'const a = 1'))), ['reread'])
+  same('circles90: two files in turn are one circle', kinds(times(6, () => [read('a.ts'), read('b.ts')])), ['reread'])
+
+  const stretch = times(CIRCLES.long, (i) => run(`grep -rn price src --include=${i % 9}.ts`, `${i}`))
+  same('circles90: a long stretch that keeps coming back to the same things', kinds(stretch).at(-1), 'long')
+  same('circles90: and one with only new things, much later', [kinds(times(CIRCLES.longest - 1, (i) => read(`f${i}.ts`))), kinds(times(CIRCLES.longest, (i) => read(`f${i}.ts`)))], [[], ['long']])
+}
+
+function left({ check, same }: Ctx): void {
+  const none = (what: string, items: Item[]): void => same(`circles90: left alone: ${what}`, kinds(items), [])
+  none('twice is not a circle', [failing(), failing()])
+  none('a change in between', times(6, (i) => [edit('total.ts', `v${i}`, `v${i + 1}`), failing()]))
+  none('a package installed in between', times(4, () => [failing(), run(`npm install zod@${n}`, `added ${n}`)]))
+  none('another message each time', times(6, (i) => failing('1s', 90 + i)))
+  none('fewer failures each time', [run('npm test', ' Tests  5 failed', false), run('npm test', ' Tests  4 failed', false), run('npm test', ' Tests  3 failed', false)])
+  none('a flaky test that passes now and then', times(4, () => [failing(), failing(), run('npm test', PASS)]))
+  none('looking whether a deploy is through', times(12, () => run('gh run list --limit 1', 'in_progress  Deploy storefront  step 3 of 6')))
+  none('waiting for a server to come up', times(8, () => run('curl -sf http://localhost:3000/health', 'curl: (7) Failed to connect', false)))
+  none('a command with a pause in it', times(8, () => run('sleep 20 && cat build.log', 'building')))
+  none('reading what runs in the background', times(12, () => tool('BashOutput', { bash_id: 'b1' }, 'running')))
+  none('a download tried again', times(4, () => run('npm install', 'npm ERR! code ECONNRESET\nnpm ERR! network', false)))
+  none('a git lock that clears by itself', times(4, () => run('git add .', "fatal: Unable to create '.git/index.lock': File exists.", false)))
+  none('a fix taken out once to see its test fail', [failing(), edit('pay.ts', 'a()', 'b()'), run('npm test', PASS), edit('pay.ts', 'b()', 'a()'), failing(), edit('pay.ts', 'a()', 'b()'), run('npm test', PASS)])
+  none('the same words changed in many places', times(6, (i) => edit(`p${i}.tsx`, '<h3>', '<h2>')))
+  none('a long file read part by part', times(12, (i) => read('big.ts', `part ${i}`, i * 200 + 1)))
+  none('a file read again after each change', times(8, (i) => [read('a.ts', `v${i}`), edit('a.ts', `v${i}`, `v${i + 1}`)]))
+  none('a log that grows', times(8, (i) => run('cat out.log', `line ${i}`)))
+  none('a long job with a word now and then', times(200, (i) => (i % 20 ? read(`f${i % 7}.ts`, `${i}`) : says(`Part ${i / 20} is read.`))))
+  none('a long job that keeps passing its check', times(40, () => [run('git status', `${n}`), run('git diff --stat', `${n}`), run('npm test', PASS)]))
+  none('one new file after another', times(90, (i) => tool('Write', { file_path: `page-${i}.tsx`, content: `${i}` })))
+  none('handing work out and hearing back', times(100, (i) => (i % 25 ? run('git status', `${i}`) : tool('mcp__team__message', { to: 'Ada', text: 'hi' }))))
+  none('the list of what to do', times(80, () => tool('TodoWrite', { todos: [] })))
+  none('what a helper of its own does', times(9, () => ({ ...failing(), parentId: 'h1' }) as Item))
+  same('circles90: a new message starts it afresh', kinds([failing(), failing(), asks('Try once more.'), failing(), failing()]), [])
+  check('circles90: what only looks, and what does not', ['ls -la', 'cat a.ts | head -5', 'cd src && grep -n x *.ts 2>/dev/null', 'git log --oneline -5', 'sed -n 1,40p a.ts'].every(onlyLooks) && !['npm install', 'echo x > a.ts', 'sed -i s/a/b/ a.ts', 'git checkout .', 'cat a | tee b', 'find . -delete'].some(onlyLooks))
+  check('circles90: what waits for something outside', ['gh pr checks 4', 'docker ps', 'npm run dev', 'while ! nc -z localhost 1; do sleep 1; done', 'kubectl get pods'].every(waitsOutside) && !['npm test', 'node build.mjs', 'python gather.py'].some(waitsOutside))
+}
+
+// ───────────── the guard that stops a turn ─────────────
+
+function guard({ same }: Ctx): void {
+  const w = new LoopWatch({ repeats: 3, failuresInRow: 8 })
+  const fail = (spare = 0): string | null => w.record('Bash', { command: 'npm test' }, true, spare)
+  const ok = (x: string | null): boolean => x === null
+  same('circles90: told of it, an agent gets a few more tries before it is stopped', [fail(), fail(), fail(4), fail(4), fail(4), fail(4), fail(4)].map(ok), [true, true, true, true, true, true, false])
+  w.reset()
+  same('circles90: untold, it is stopped at the third as before', [fail(), fail(), fail()].map(ok), [true, true, false])
+  w.reset()
+  const between = (): string | null => { w.record('Edit', { file_path: 'a.ts', old_string: `${n++}`, new_string: `${n}` }, false); return fail() }
+  same('circles90: the same check failing after each change is work, up to eight times', Array.from({ length: 8 }, between).map(ok), [true, true, true, true, true, true, true, false])
+}
+
+// ───────────── the words ─────────────
+
+function words({ check }: Ctx): void {
+  const c: Circle = { kind: 'fails', key: 'fails:x', count: 3, what: 'the same test', error: 'expected 96 to be 80', still: false }
+  const all = (['fails', 'undo', 'reread', 'long'] as const).map((kind) => ({ ...c, kind, what: kind === 'long' ? '' : kind === 'fails' ? c.what : 'pay.ts' }))
+  check('circles90: the note asks for what is known, two other causes, and a test of the likelier one', /The same test has failed 3 times with the same message \("expected 96 to be 80"\).*Stop and list what you know, name two other causes, and test the likelier one\./.test(circleNote(c)), circleNote(c))
+  check('circles90: every note says it is from the app, and leaves room for a repeat on purpose', all.every((x) => circleNote(x).startsWith('(From Ensemble, not from the person.) ') && /on purpose/.test(circleNote(x))))
+  check('circles90: one calm line for the person', circleLine(c, 'Main') === 'Ensemble noticed Main repeating the same test and asked it to step back.', circleLine(c, 'Main'))
+  check('circles90: when it goes on, it says who was told', /told Main, who handed out/.test(circleLine({ ...c, still: true }, 'Ada', { asker: 'Main' })) && /a second look from Gee/.test(circleLine({ ...c, still: true }, 'Main', { other: 'Gee' })))
+  check('circles90: a second look goes to a named teammate, or to another way', /`ask`.*Gee.*GPT/.test(secondLookNote(c, { name: 'Gee', model: 'GPT' })) && /Nobody on the team runs a different model/.test(secondLookNote(c)))
+  check('circles90: whoever handed it out hears what repeats', /Ada goes in a circle on "Totals": the same test failed 3 times/.test(askerNote(c, 'Ada', 'Totals')))
+  check('circles90: no dashes or leftovers in any of the words', all.every((x) => [circleNote(x), circleLine(x, 'Main'), circleLine({ ...x, still: true }, 'Main'), secondLookNote(x), askerNote(x, 'Ada', 'T')].every((t) => !/—|undefined|\bnull\b| {2}/.test(t))))
+}
+
+// ───────────── in a chat ─────────────
+
+class Work implements AgentRuntime {
+  static of = new Map<string, Work>()
+  readonly host: RuntimeHost
+  readonly steersAtStep = true
+  steered: string[] = []
+  read: string[] = []
+  open = false
+  gone = false
+  stops = 0
+  private k = 0
+  constructor(readonly s: AgentSession) {
+    this.host = s.runtimeHost()
+    Work.of.set(s.key, this)
+  }
+  say(ev: RuntimeEvent): void { if (!this.gone) this.host.emit(ev) }
+  send(i: TurnInput): void {
+    this.open = true
+    this.read.push(i.text)
+    this.say({ type: 'session', sessionId: `s-${this.s.account.id}`, model: 'claude-opus-5-6' })
+    this.say({ type: 'progress', kind: 'thinking' })
+  }
+  steer(i: TurnInput): boolean { if (this.open) this.steered.push(i.text); return this.open }
+  test(output = FAIL, isError = true): void {
+    const id = `${this.s.key}-${++this.k}`
+    this.say({ type: 'tool-start', id, name: 'Bash', input: { command: 'npm test' } })
+    this.say({ type: 'tool-end', id, output, isError })
+  }
+  look(file = 'big.ts'): void {
+    const id = `${this.s.key}-${++this.k}`
+    this.say({ type: 'tool-start', id, name: 'Read', input: { file_path: file } })
+    this.say({ type: 'tool-end', id, output: 'const a = 1', isError: false })
+  }
+  finish(text = 'Done.'): void { this.open = false; this.say({ type: 'turn-end', status: 'done', resultText: text, durationMs: 1 }) }
+  async interrupt(): Promise<void> { this.stops++; this.open = false; this.say({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 1 }) }
+  async setPermission(): Promise<void> {}
+  dispose(): void { this.gone = true; this.open = false }
+}
+
+const notices = (s: AgentSession): string[] => s.items.flatMap((i) => (i.kind === 'notice' && /Ensemble (?:noticed|told|asked)|still/.test(i.text) ? [i.text] : []))
+
+async function told(c: Ctx): Promise<void> {
+  const { check, same, until } = c
+  const { hub } = await c.freshHub('circles90')
+  hub.buildRuntime = (s: AgentSession, _run?: RunSpec) => new Work(s)
+  const h = hub as Any
+  const open = (): { chat: Chat; lead: Account; s: AgentSession; w: () => Work } => {
+    const chat = hub.createChat({ cwd: c.work, title: 'Northwind totals' })
+    const lead = h.lead(chat) as Account
+    const s = h.session(chat, lead) as AgentSession
+    return { chat, lead, s, w: () => Work.of.get(s.key)! }
+  }
+  const begin = async (b: ReturnType<typeof open>): Promise<void> => {
+    hub.send({ chatId: b.chat.id, to: b.lead.id, text: 'Build the totals module and make every one of its tests pass, then write down how it works.' })
+    await until('the lead is at work', () => !!b.w()?.open, 5000)
+  }
+
+  const a = open()
+  await begin(a)
+  a.w().test()
+  a.w().test()
+  same('circles90: twice, and nobody says a thing', [a.w().steered.length, notices(a.s)], [0, []])
+  a.w().test()
+  check('circles90: at the third the lead is asked to step back, between two steps', a.w().steered.length === 1 && /name two other causes/.test(a.w().steered[0]) && a.w().stops === 0 && a.w().open, a.w().steered.join('\n'))
+  same('circles90: the person sees one calm line', notices(a.s), [`Ensemble noticed ${a.lead.name} repeating the same test and asked it to step back.`])
+  check('circles90: the note itself is not shown as a message', !a.s.items.some((i) => i.kind === 'user' && /From Ensemble/.test(i.text)))
+  a.w().test()
+  same('circles90: once more, and nothing new is said', a.w().steered.length, 1)
+  a.w().test()
+  const other = hub.teamOf(a.chat).filter((x) => x.provider !== a.lead.provider && x.provider !== 'operator')
+  check('circles90: it goes on: the lead is sent to a teammate that runs a different model', a.w().steered.length === 2 && /`ask`/.test(a.w().steered[1]) && other.some((x) => a.w().steered[1].includes(x.name)), a.w().steered[1])
+  same('circles90: which the person reads in a line too', [notices(a.s).length, /is still repeating the same test\. Ensemble asked it to get a second look from /.test(notices(a.s)[1] || '')], [2, true])
+  a.w().test()
+  a.w().test()
+  await until('and at last it is stopped', () => a.w().stops > 0 || !a.w().open, 3000)
+  check('circles90: and if nothing helps, the app still stops it', a.s.items.some((i) => i.kind === 'notice' && /The app stopped this reply because the same command failed 7 times/.test(i.text)), JSON.stringify(a.s.items.filter((i) => i.kind === 'notice')))
+
+  const b = open()
+  await begin(b)
+  b.w().test()
+  b.w().test()
+  b.w().test()
+  b.w().test(PASS, false)
+  b.w().test(PASS, false)
+  same('circles90: told, it finds the cause, and that is all there is to it', [b.w().steered.length, notices(b.s).length, b.w().open], [1, 1, true])
+  b.w().finish()
+  await until('the lead is free again', () => !b.s.busy, 3000)
+  await begin(b)
+  b.w().test()
+  b.w().test()
+  same('circles90: a new message counts from nothing', [b.w().steered.length, notices(b.s).length], [1, 1])
+  b.w().finish()
+
+  // A program that takes no words while it works (Gemini) reads them with the next answer of a team tool.
+  const g = open()
+  await begin(g)
+  Object.defineProperty(g.s, 'takesNotes', { get: () => false })
+  for (let i = 0; i < 5; i++) g.w().look()
+  same('circles90: Gemini is not cut short for it', [g.w().steered.length, notices(g.s).length], [0, 0])
+  const roster = h.toolsFor(g.s).find((t: { name: string }) => t.name === 'roster')
+  const heard = [String(await roster.run({})), String(await roster.run({}))].map((t) => /You have looked at big\.ts 5 times/.test(t))
+  same('circles90: it hears it once with the next team tool it uses, and the person sees the line', [heard, notices(g.s).length], [[true, false], 1])
+  await hub.stop(g.chat.id)
+
+  // A task handed out: its asker hears of it when it goes on.
+  const d = open()
+  await begin(d)
+  const mate = hub.teamOf(d.chat).find((x) => x.id !== d.lead.id && x.provider === 'claude') || hub.teamOf(d.chat).find((x) => x.id !== d.lead.id && x.provider !== 'gemini' && x.provider !== 'operator')!
+  h.assign(d.chat, d.lead, { to: mate.name, title: 'Totals', brief: 'Make the totals tests pass and say what was wrong with them.', worktree: false })
+  const ms = h.session(d.chat, mate) as AgentSession
+  await until('the teammate is at work', () => !!Work.of.get(ms.key)?.open, 8000)
+  const mw = Work.of.get(ms.key)!
+  mw.test(); mw.test(); mw.test()
+  same('circles90: a handed-out task: first only its owner is told', [mw.steered.length, d.w().steered.length], [1, 0])
+  mw.test(); mw.test()
+  await until('the asker is told', () => d.w().steered.length > 0, 3000)
+  check('circles90: then the one who handed it out hears of it at its next step', new RegExp(`${mate.name} goes in a circle on "Totals"`).test(d.w().steered[0]) && /has been told/.test(mw.steered[1]), JSON.stringify([d.w().steered, mw.steered]))
+  same('circles90: and the task goes on', (hub.tasksOf(d.chat.id) as Task[])[0].status, 'running')
+  check('circles90: the line says who was told', /Ensemble told /.test(notices(ms)[1] || ''), notices(ms).join('\n'))
+  await hub.stop(d.chat.id)
+
+  // The asker has ended its reply and waits for the task: it is woken with the word, and nothing is lost.
+  const f = open()
+  await begin(f)
+  h.assign(f.chat, f.lead, { to: mate.name, title: 'Rounding', brief: 'Make the rounding tests pass and say what was wrong with them.', worktree: false })
+  const fs = h.session(f.chat, mate) as AgentSession
+  await until('the teammate is at work on the second one', () => !!Work.of.get(fs.key)?.open, 8000)
+  f.w().finish('Handed out.')
+  await until('the asker waits', () => !f.s.busy, 3000)
+  const fw = Work.of.get(fs.key)!
+  for (let i = 0; i < 5; i++) fw.test()
+  check('circles90: an asker that waits is not started for it at once: the word is kept for it', !f.s.busy && JSON.stringify([...h.waiting.values()]).includes('goes in a circle on'), JSON.stringify([...h.waiting.values()]).slice(0, 300))
+  await hub.stop(f.chat.id)
+
+  // Switched off, everything is as it was.
+  hub.settings.noticeCircles = false
+  const e = open()
+  await begin(e)
+  e.w().test(); e.w().test(); e.w().test()
+  await until('stopped as before', () => e.w().stops > 0 || !e.w().open, 3000)
+  same('circles90: switched off, nothing is said and the third repeat stops it as before', [e.w().steered.length, notices(e.s).length, e.s.items.some((i) => i.kind === 'notice' && /failed 3 times with the same input/.test(i.text))], [0, 0, true])
+  hub.settings.noticeCircles = true
+}
+
+// ───────────── the demo team: no false alarms, and one real circle ─────────────
+
+async function demo(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const { hub } = await c.freshHub('circles90-demo')
+  const h = hub as Any
+  const jobs = [
+    'Add a pricing page with a checkout flow, and a hero image for it.',
+    'Build the pricing page with a monthly and yearly switch.',
+    'Fix the failing test in the pricing toggle and check that everything passes.',
+    'Compare three ways to store the orders and recommend one.',
+    'Watch the deploy and tell me when it is live.',
+  ]
+  const all: Record<string, number> = { steps: 0, agents: 0 }
+  const found: string[] = []
+  await Promise.all(jobs.map(async (text) => {
+    const chat = hub.createChat({ cwd: c.work, title: text.slice(0, 30) }) as Chat
+    hub.send({ chatId: chat.id, to: h.lead(chat).id, text })
+    const sessions = (): AgentSession[] => [...h.sessions.values()].filter((s: AgentSession) => s.chat.id === chat.id)
+    let calm = 0
+    await c.until(`the demo is done with "${text.slice(0, 24)}"`, () => {
+      const busy = sessions().some((s) => s.busy) || hub.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')
+      calm = busy ? 0 : calm + 1
+      return calm > 20
+    }, 60_000)
+    for (const s of sessions()) {
+      const steps = s.items.filter((i) => i.kind === 'tool').length
+      if (steps) all.agents++
+      all.steps += steps
+      found.push(...circlesIn(s.items).map((x) => `${s.account.name}: ${circleLine(x, s.account.name)}`), ...notices(s))
+    }
+  }))
+  console.log(`     the demo team: ${all.agents} agents, ${all.steps} steps, ${found.length} circles`)
+  check(`circles90: the demo team's own work sets off nothing (${all.agents} agents, ${all.steps} steps)`, all.steps > 60 && !found.length, found.join('\n') || JSON.stringify(all))
+
+  const chat = hub.createChat({ cwd: c.work, title: 'Circles' }) as Chat
+  const s = h.session(chat, h.lead(chat)) as AgentSession
+  hub.send({ chatId: chat.id, to: s.account.id, text: 'Show me an agent that goes in circles with a failing test.' })
+  await c.until('the demo steps back', () => s.items.some((i) => i.kind === 'turn'), 30_000)
+  same('circles90: the demo shows one: told once, it finds the cause', [notices(s).length, s.items.some((i) => i.kind === 'assistant' && /all 7 tests pass/.test(i.text))], [1, true])
+}

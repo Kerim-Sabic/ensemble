@@ -305,6 +305,8 @@ export interface Settings {
    * Off: the lead is only offered a switch, as before.
    */
   handover: boolean
+  /** Tell an agent that goes in circles to step back, and get someone else in when it goes on (src/shared/circles.ts). Unset: on. */
+  noticeCircles?: boolean
   /** Each coding task in a git repository gets a worktree and branch of its own, reviewed before it is merged. Unset: on. */
   worktrees?: boolean
   /** Where task worktrees go. Unset: next to the project folder. */
@@ -1380,6 +1382,8 @@ export type HubEvent =
   | { type: 'summon'; fresh?: boolean }
   /** What a chat has to show beside the conversation changed (src/shared/preview.ts). */
   | { type: 'result'; result: import('./preview').ResultState }
+  /** A question on the side, its answer as it is written, or its thread cleared (src/shared/side.ts). */
+  | import('./side').SideEvent
 
 export interface SendRequest {
   /** What the person pointed at in a page of this chat, and what should change there. The words of the message may be empty. */
@@ -1472,6 +1476,17 @@ export interface RemoteInfo {
 export interface EnsembleApi extends OperatorBridge {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
+
+  /** Questions on the side: a thread of its own beside each chat that never touches the work (src/shared/side.ts). */
+  side(chatId: string): Promise<import('./side').SideTurn[]>
+  /** The person is typing one: the copy that answers is made ready. Calls no model. */
+  sidePrepare(chatId: string): Promise<void>
+  sideAsk(chatId: string, question: string): Promise<import('./side').SideTurn>
+  /** Stops the answer being written, or takes back one that waits. All of them without an id. */
+  sideStop(chatId: string, id?: string): Promise<void>
+  sideClear(chatId: string): Promise<void>
+  /** This answer was sent into the work. */
+  sideTold(chatId: string, id: string): Promise<void>
 
   /** What a chat has to show, pages and programs open beside it, and pointing at them (src/shared/preview.ts). */
   result(chatId: string): Promise<import('./preview').ResultState>

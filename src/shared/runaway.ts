@@ -76,6 +76,8 @@ function contentsAfter(input: unknown): string | null {
 /** Watches one turn's tool calls for a loop. */
 export class LoopWatch {
   private seen = new Map<string, number>()
+  /** Failing calls since the last edit that worked: after one, the same check failing again is work, not a loop. */
+  private stuck = new Map<string, number>()
   private inRow = 0
 
   constructor(private limits: Pick<TaskLimits, 'repeats' | 'failuresInRow'> = TASK_LIMITS) {}
@@ -83,12 +85,16 @@ export class LoopWatch {
   /** A new turn starts with a clean slate. */
   reset(limits?: Pick<TaskLimits, 'repeats' | 'failuresInRow'>): void {
     this.seen.clear()
+    this.stuck.clear()
     this.inRow = 0
     if (limits) this.limits = limits
   }
 
-  /** Records a finished tool call. Returns why the turn should stop, in plain words, or null. */
-  record(name: string, input: unknown, failed: boolean): string | null {
+  /**
+   * Records a finished tool call. Returns why the turn should stop, in plain words, or null. `spare`: so many more
+   * repeats are let through, because the agent has just been told of them (src/shared/circles.ts) and gets to act on it.
+   */
+  record(name: string, input: unknown, failed: boolean, spare = 0): string | null {
     this.inRow = failed ? this.inRow + 1 : 0
     const edit = EDIT_TOOLS.has(name)
     // A ChatGPT file change that succeeded is told apart only by what the file held afterwards.
@@ -98,14 +104,17 @@ export class LoopWatch {
       const key = `${name}:${proof ?? stable(input)}`
       const n = (this.seen.get(key) || 0) + 1
       this.seen.set(key, n)
-      if (n >= this.limits.repeats) {
+      const since = failed ? (this.stuck.get(key) || 0) + 1 : n
+      if (failed) this.stuck.set(key, since)
+      if (since >= this.limits.repeats + spare || (failed && n >= Math.max(this.limits.failuresInRow, this.limits.repeats) + spare)) {
         if (failed) return `the same ${callWords(name, input)} failed ${n} times with the same input`
         const files = filesOf(name, input)
         const who = files.length ? list(files) : 'a file'
         return name === 'FileChange' ? `${who} was left with the same contents ${n} times, so the edits were not getting anywhere` : `${who} was given the same edit ${n} times`
       }
     }
-    if (this.inRow >= this.limits.failuresInRow) return `${this.inRow} steps in a row failed`
+    if (edit && !failed) this.stuck.clear()
+    if (this.inRow >= this.limits.failuresInRow + spare) return `${this.inRow} steps in a row failed`
     return null
   }
 }

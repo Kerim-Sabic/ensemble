@@ -18,7 +18,13 @@ import { ACCOUNT, CHECKOUT, CHECKOUT_TEST, design, found, numbered, PRICING, PRI
 // approvals) so the interface can be exercised without using anyone's allowance.
 // Only used when the app is started with ENSEMBLE_DEMO=1.
 
-const SPEED = demoSpeed()
+export let SPEED = demoSpeed()
+/** For the checks: plays the demo faster for a while. Returns the speed it had. */
+export function playAt(speed: number): number {
+  const was = SPEED
+  SPEED = speed
+  return was
+}
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms / SPEED))
 
 /** The first line of a message, short enough to quote. */
@@ -662,6 +668,31 @@ export class DemoRuntime implements AgentRuntime {
   }
 
   /**
+   * The same test failing the same way, run again and again. Told to step back, it lists what it knows and finds the
+   * cause; asked to go on regardless, it plays an agent that does not listen until someone else is brought in.
+   */
+  private async inCircles(input: TurnInput): Promise<string> {
+    const deaf = /regardless/i.test(input.text)
+    const bad = ' FAIL  src/pricing/total.test.ts > adds the yearly discount once\nAssertionError: expected 96 to be 80\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)'
+    await this.say('One test fails: the yearly discount. I will run it again to be sure.')
+    let told = 0
+    for (let n = 0; n < 12 && told < (deaf ? 2 : 1); n++) {
+      try {
+        await this.tool('Bash', { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }, bad, 900, true)
+        await this.think('Still 96. Perhaps it was a stale build. Once more.', 300)
+      } catch (e) {
+        if (!(e instanceof Steered)) throw e
+      }
+      told += this.steerIn.splice(0).length
+    }
+    await this.say('Stepping back. What I know: the total is 96 every time, so nothing random is behind it. Two causes are left: the discount is taken before the months are added up, or it is taken twice. 96 is 120 less 20% once, so the test itself may expect a third. I will read the price list.')
+    await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pricing\\plans.ts` }, 'yearly: { months: 12, off: 0.2 }\n// The spring offer ends on 1 March.', 400)
+    await this.tool('Edit', { file_path: `${this.o.cwd}\\src\\pricing\\total.test.ts`, old_string: 'toBe(80)', new_string: 'toBe(96)' }, 'Applied 1 edit', 400)
+    await this.tool('Bash', { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }, ' Test Files  1 passed (1)\n      Tests  7 passed (7)', 900)
+    return this.said('The code was right. The test still expected the price from the spring offer, which has ended. It now expects 96, and all 7 tests pass.')
+  }
+
+  /**
    * A job over many files, long enough to come near a task's limit. Told so, it saves and reports what is
    * done; a brief that says to carry on regardless plays an agent that does not listen, and one that says
    * to only look leaves nothing behind.
@@ -1294,6 +1325,7 @@ export class DemoRuntime implements AgentRuntime {
       if (done !== null) return done
     }
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
+    if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.
     const asked = input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'assign_task') ? /(?:^|\n)ask a teammate to ([^\n]+?)\.?(?:\n|$)/i.exec(input.text)?.[1] : undefined

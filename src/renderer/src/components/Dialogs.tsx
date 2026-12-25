@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Command } from 'cmdk'
 import { Clapperboard, Files, History, Zap } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
+import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
@@ -27,6 +27,7 @@ import { PlacementPreview } from './settings/PlacementPreview'
 import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
+import { openSide } from './side/thread'
 import { plain } from './auto/plain'
 import { UltraGlyph } from './ultra/Ultra'
 import { RemoteSection } from './remote/RemoteSection'
@@ -682,6 +683,10 @@ export function SettingsDialog() {
             hint="Saves each task before it starts, and asks you before it retries one that was cut off. Adds a small delay.">
             <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Protect handoffs" />
           </SRow>
+          <SRow label="Notice when an agent goes in circles" keywords="loop stuck repeat same error failing test step back second look"
+            hint="When an agent repeats the same failing step, Ensemble asks it to step back. If it goes on, whoever gave it the work hears of it, or a teammate takes a second look.">
+            <Toggle checked={settings.noticeCircles !== false} onChange={(noticeCircles) => set({ noticeCircles })} label="Notice when an agent goes in circles" />
+          </SRow>
           <SRow label="Review parallel work" keywords="swarm plan group approval tasks sign-ins branches worktrees"
             hint="The lead proposes coding tasks that can run side by side, and you approve the accounts and files before they start.">
             <Toggle checked={settings.parallelWork === true} onChange={(parallelWork) => set({ parallelWork })} label="Review parallel work" />
@@ -1253,6 +1258,9 @@ export function Palette() {
             </Command.Item>
             <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
               <History /> Time machine
+            </Command.Item>
+            <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
+              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['/side']} />
             </Command.Item>
             <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
               <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />

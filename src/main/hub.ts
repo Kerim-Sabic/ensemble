@@ -104,6 +104,10 @@ import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
 import { OwnWork } from './own-work'
+import { Side, SIDE_NO, SIDE_TOOLS } from './side'
+import { lastCheck, lastSteps, recordOf, type SideFacts } from '@shared/side'
+import { planFrom } from '@shared/plan'
+import { DemoSide } from './providers/demo-side'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
 import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
@@ -126,7 +130,7 @@ import type { OperatorEngine } from './operator/engine'
 import { Watches, fallbackGate, type GateAccount } from './watches'
 import { Github } from './github'
 import { WATCH_RUN_MS, triggerLine, type UnattendedGate, type Watch } from '@shared/watches'
-import type { AgentRuntime, RuntimeEvent, TeamTool, ToolOutput } from './providers/types'
+import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TeamTool, ToolOutput } from './providers/types'
 import { recoveryPlan } from './recovery-plan'
 import { projectRequest, type ReadProject } from './project-context'
 import { ENHANCE_SYSTEM, directBriefing, codingSupplement, jsonBriefing, jsonOnlyRequest, jsonPlan, leadBriefing, memberBriefing, turnContext, modeNote, autoNote, spareNote, studyNote, modeReminder, crazyFollowUp, branchFollowUp, branchNote, TITLE_SYSTEM, type BriefingContext } from './prompts'
@@ -162,6 +166,7 @@ import type { LedgerRow } from '@shared/usage-report'
 import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
+import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
@@ -316,12 +321,15 @@ const DEFAULTS: Settings = {
   goalRounds: 12,
   goalCheck: 'fresh',
   handover: true,
+  noticeCircles: true,
   worktrees: true,
   remote: false,
   memoryReview: true,
   memoryReviewsPerDay: 12,
 }
 
+/** Told that it goes in circles, an agent gets this many more repeats of a step before the app stops its turn. */
+const TOLD_SPARE = 4
 /** How many times one task may move on because its owner ran out of usage. */
 const MAX_MOVES = 3
 /** An agent that worked in another chat this recently still counts as a load on its sign-in. */
@@ -1441,6 +1449,7 @@ export class Hub implements SessionHost {
       // Settles the reply under way and what was lined up, so loops and those waiting hear that it ended.
       s.end()
       this.sessions.delete(s.key)
+      this.watching.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
       this.own.forget(s.key)
@@ -1613,6 +1622,7 @@ export class Hub implements SessionHost {
 
   async deleteChat(id: string): Promise<void> {
     this.quiet.set(id, Symbol())
+    this.side.forget(id)
     this.history.forget(id)
     this.rooms.forget(id)
     this.guard.forget(id)
@@ -1621,6 +1631,7 @@ export class Hub implements SessionHost {
       await s.stop()
       s.dispose()
       this.sessions.delete(s.key)
+      this.watching.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
       this.own.forget(s.key)
@@ -2330,6 +2341,133 @@ export class Hub implements SessionHost {
     return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
 
+  // ----- a question on the side (src/main/side.ts) -----
+
+  readonly side = new Side({
+    dataDir: () => this.dataDir,
+    chat: (id) => this.chats.get(id),
+    lead: (chat) => this.lead(chat),
+    blocked: (chat, lead) => {
+      if (this.host.demo) return this.accounts.limitedUntil(lead.id) ? `${lead.name} has used up its allowance, so it cannot answer now.` : null
+      const until = this.accounts.limitedUntil(lead.id)
+      if (until) return `${lead.name} has used up its allowance until ${clock(until)}, so it cannot answer now.`
+      return this.accounts.isReady(lead.id) ? null : `${lead.name} is not signed in, so it cannot answer now.`
+    },
+    // A lead that took over and has not been told what happened yet has nothing worth copying; Gemini's program copies nothing.
+    copyOf: (chat, lead) => (lead.provider === 'gemini' || chat.handoff ? null : chat.sessions[lead.id]?.providerSessionId || null),
+    runtime: (chat, lead, host, copy) => this.sideRuntime(chat, lead, host, copy),
+    closed: (chat) => this.toolServer.unregister(`side:${chat.id}`),
+    facts: (chat, lead) => this.sideFacts(chat, lead),
+    record: (chat, question) => recordOf(this.sideRows(chat), question, (id) => this.accounts.get(id)?.name || 'a teammate'),
+    used: (chat, lead, ev, model, copy) => this.sideUsed(chat, lead, ev, model, copy),
+    allowance: (lead, usage) => this.onUsage(lead.id, usage),
+    emit: (ev) => this.emit(ev),
+  })
+
+  /** Everyone's rows in a chat, with who wrote them. */
+  private sideRows(chat: Chat): { by: string; lead: boolean; items: Item[] }[] {
+    const lead = this.lead(chat)?.id
+    return this.inChat(chat).map((a) => ({ by: a.name, lead: a.id === lead, items: this.session(chat, a).items }))
+  }
+
+  /** What is happening in a chat right now, from the app's own records. */
+  private sideFacts(chat: Chat, lead: Account): SideFacts {
+    const now = Date.now()
+    const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
+    const rows = this.sideRows(chat)
+    const tasks = this.tasksOf(chat.id)
+    const title = (id?: string | null): string | undefined => (id ? tasks.find((t) => t.id === id)?.title : undefined)
+    const live = this.sessionsOf(chat.id)
+    const mine = live.find((s) => s.account.id === lead.id)
+    const ended = tasks.filter((t) => t.status !== 'running' && t.status !== 'queued').sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0))
+    const needs: string[] = []
+    for (const s of live) {
+      for (const it of s.items.slice(-300)) {
+        if (it.kind === 'permission' && it.status === 'pending') needs.push(`${s.account.name} asks for permission: ${it.title}`)
+        else if (it.kind === 'question' && it.status === 'pending') needs.push(`${s.account.name} asks: ${it.questions.map((q) => q.question).join(' ')}`)
+        else if (it.kind === 'signin' && it.status === 'pending') needs.push(`${s.account.name} needs a sign-in to ${it.site}`)
+      }
+    }
+    for (const t of ended) if (t.status === 'done' && t.worktree?.state === 'active') needs.push(`"${t.title}" is finished in a copy of the project: look at it and merge it, or leave it`)
+    if (chat.goal?.status === 'blocked') needs.push('The goal is held up and waits for a decision')
+    const box = chat.timeBox
+    return {
+      now,
+      lead: lead.name,
+      atWork: live
+        .filter((s) => s.busy || s.state.waitsFor?.length)
+        .map((s) => ({ name: s.account.name, doing: s.busy ? s.state.activity || '' : `waiting for ${s.state.waitsFor!.map((w) => w.what).join(' and ')}`, since: s.busy ? s.state.turnStartedAt : s.state.waitsFor![0].since, task: title(s.state.taskId), waitsForPerson: s.state.phase === 'waiting' })),
+      plan: mine ? planFrom(mine.items) : [],
+      open: tasks.filter((t) => t.status === 'running' || t.status === 'queued').map((t) => ({ title: t.title, to: name(t.to), status: t.status, after: t.waitingOn })),
+      finished: ended.slice(0, 5).map((t) => ({ title: t.title, to: name(t.to), status: t.status, at: t.finishedAt })),
+      finishedCount: ended.length,
+      check: lastCheck(rows),
+      needsYou: needs,
+      queued: mine ? mine.items.slice(-200).filter((it) => it.kind === 'user' && it.queued && !it.withdrawn).length : 0,
+      goal: chat.goal ? { text: chat.goal.text, status: chat.goal.status } : undefined,
+      minutesLeft: box && !box.ended ? Math.round((box.at - now) / 60_000) : undefined,
+      steps: mine ? lastSteps(mine.items) : [],
+    }
+  }
+
+  /** The program that answers: set up as the lead's own is, so what its conversation has read is read again cheaply, and only reading. */
+  private sideRuntime(chat: Chat, lead: Account, host: RuntimeHost, copy: boolean): AgentRuntime {
+    const session = this.session(chat, lead)
+    const ran = session.items.findLast((it) => it.kind === 'turn' && it.model)
+    const known = this.convModel.get(session.key)
+    // The model its conversation last ran on: another one would read all of it anew.
+    const model = (known && known !== 'default' ? known : undefined) ?? lead.model ?? (ran?.kind === 'turn' && !this.host.demo ? ran.model : undefined)
+    const effective = selectedModel(this.choices(lead), model)
+    const gated = this.guard.unattended(chat)
+    const alone = lead.provider === 'gemini'
+    const tools = alone ? [] : this.toolsFor(session, model || effective?.value).map((t) => (SIDE_TOOLS.has(t.name) ? t : { ...t, run: async () => ({ text: SIDE_NO, isError: true }) }))
+    const base = this.accounts.get(this.accounts.baseId(lead.id)) || lead
+    // Lighter thinking, except on a Claude model where that change alone would have the whole conversation read again.
+    const light = !copy || lead.provider !== 'claude' || keepsCacheAcrossEffort(session.state.model || (ran?.kind === 'turn' ? ran.model : undefined) || model)
+    const options: RuntimeOptions = {
+      account: lead,
+      configDir: lead.configDir,
+      cwd: chat.cwd,
+      permission: 'ask',
+      model,
+      effort: light && effortAvailable(effective, 'low') ? 'low' : lead.effort && effortAvailable(effective, lead.effort) ? lead.effort : undefined,
+      speed: speedFor(effective, chat.pace),
+      defaultModel: this.accounts.statuses.get(lead.id)?.models?.find((m) => m.isDefault)?.value || undefined,
+      resumeId: copy ? chat.sessions[lead.id]?.providerSessionId : undefined,
+      forkSession: copy,
+      // Listed as the conversation knows them, and refused (providers/claude.ts sideOnly). ChatGPT gets none (codex-live.ts).
+      connectors: this.host.demo || lead.provider !== 'claude' || !copy ? {} : this.connectors.forClaude(base, ownConnectors(base)),
+      briefing: copy ? this.brief(chat, lead, true, session.coding) : `You are ${lead.name} in Ensemble, an app where a team of agents works for one person. Answer the person's question about the work in this chat.`,
+      briefed: copy,
+      jsonOnly: alone || undefined,
+      tools,
+      toolsUrl: lead.provider === 'chatgpt' && !this.host.demo ? this.toolServer.register(`side:${chat.id}`, tools) : undefined,
+      side: { tools: SIDE_TOOLS, web: !gated },
+      host,
+    }
+    if (this.host.demo) return new DemoSide(options)
+    if (lead.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
+    if (lead.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
+    return new CodexLiveRuntime({ ...options, executable: findCodex() })
+  }
+
+  /** Counted like any reply: in the chat, and in the usage page's records. */
+  private sideUsed(chat: Chat, lead: Account, ev: TurnEnd, model: string | undefined, copy: boolean): void {
+    const base = this.accounts.baseId(lead.id)
+    if (ev.usage) {
+      // A copy's running cost starts at what the original had cost, which is not known here: its tokens are priced instead.
+      const own: TurnUsage = { ...ev.usage, ...(!copy && typeof ev.costTotal === 'number' ? { usd: ev.costTotal } : {}) }
+      const paid = paidBy(own, this.accounts.statuses.get(base)?.pays, this.accounts.usage.get(base), model, Date.now(), lead.provider)
+      const usage = paid ? { ...own, paid } : own
+      chat.usage = addUsage(chat.usage, usage)
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: lead.id, account: lead.name, model, usage, provider: lead.provider, ...(ev.steps ? { steps: ev.steps } : {}) })
+    } else if (lead.provider === 'gemini' && ev.status !== 'interrupted' && ev.resultText) {
+      this.ledger.add({ ts: Date.now(), chatId: chat.id, chat: chat.title, accountId: lead.id, account: lead.name, model, usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 }, provider: 'gemini', ms: ev.durationMs })
+    } else return
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
+  }
+
   /** This agent has been given the briefing it runs on: a conversation carried on later is not told it a second time. */
   briefed(session: AgentSession): void {
     const { chat, account } = session
@@ -2424,6 +2562,74 @@ export class Hub implements SessionHost {
     task.nearLimit = { to: session.account.id, at: Date.now(), what, steps: this.usedOf(task, session).steps, ...(past ? { past } : {}) }
     this.commitTask(task)
     session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: past ? `Past its limit: ${what}. ${session.account.name} was told to report with what it has.` : `Close to its limit: ${what}. ${session.account.name} was told to save its work and report.` })
+  }
+
+  /** One for each agent's turn under way. */
+  private readonly watching = new Map<string, { pending: Pending; watch: CircleWatch; told: number }>()
+
+  /**
+   * An agent finished a step: is it going in circles? It is told once for each pattern, between two of its steps.
+   * If it goes on, whoever handed it the task hears of it, and a lead is asked to get a second look from a teammate
+   * that runs a different model. Returns how many more repeats it gets before the app stops the turn (LoopWatch).
+   */
+  circles(session: AgentSession, pending: Pending, step: Item): number {
+    if (this.settings.noticeCircles === false) return 0
+    let w = this.watching.get(session.key)
+    if (w?.pending !== pending) this.watching.set(session.key, (w = { pending, watch: new CircleWatch(), told: 0 }))
+    w.watch.read(session.items)
+    w.watch.feed(step)
+    const c = w.watch.now()
+    if (!c) return w.told ? TOLD_SPARE : 0
+    const { note, other } = this.circleWords(session, pending.taskId, c)
+    // A step still runs beside this one: the words would cut it short, so they go in after the next.
+    if (!session.nudge(note)) return session.takesNotes ? 2 : w.told ? TOLD_SPARE : 0
+    this.toldCircle(session, pending.taskId, w, c, other)
+    return TOLD_SPARE
+  }
+
+  /** What a circle calls for: a step back first, then someone else. */
+  private circleWords(session: AgentSession, taskId: string | undefined, c: Circle): { note: string; other?: Account } {
+    if (!c.still || this.askerOf(session, taskId)) return { note: circleNote(c) }
+    const other = this.secondPair(session)
+    return { note: secondLookNote(c, other && { name: other.name, model: this.modelLabel(other) || PROVIDER_NAMES[other.provider] }), other }
+  }
+
+  /** Who handed out the task a turn works on, when that is an agent. */
+  private askerOf(session: AgentSession, taskId?: string): { task: Task; asker: Account } | null {
+    const task = taskId ? this.findTask(session.chat.id, taskId) : undefined
+    const asker = task && task.from !== session.account.id ? this.accounts.get(task.from) : undefined
+    return task && asker ? { task, asker } : null
+  }
+
+  /** A teammate that can look at it with other eyes: one of another maker first, one on another model otherwise. */
+  private secondPair(session: AgentSession): Account | undefined {
+    const free = this.teamOf(session.chat).filter((a) => a.id !== session.account.id && a.provider !== 'operator' && this.accounts.statuses.get(a.id)?.state === 'ready' && !this.accounts.limitedUntil(a.id))
+    const mine = this.modelLabel(session.account)
+    const idle = (list: Account[]): Account | undefined => list.find((a) => !this.sessions.get(`${session.chat.id}:${a.id}`)?.busy) || list[0]
+    return idle(free.filter((a) => a.provider !== session.account.provider)) || idle(free.filter((a) => mine && this.modelLabel(a) && this.modelLabel(a) !== mine))
+  }
+
+  private toldCircle(session: AgentSession, taskId: string | undefined, w: { watch: CircleWatch; told: number }, c: Circle, other?: Account): void {
+    w.watch.marked(c)
+    w.told++
+    const from = c.still ? this.askerOf(session, taskId) : null
+    session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: circleLine(c, session.account.name, { asker: from?.asker.name, other: other?.name }) })
+    if (!from) return
+    const asker = this.session(session.chat, from.asker)
+    const text = `<team-message from="Ensemble">\n${askerNote(c, session.account.name, from.task.title)}\n</team-message>`
+    // At work: read at its next step. Otherwise with whatever reaches it next, or in a minute: it may know the cause.
+    if (asker.busy) asker.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], joins: { note: true } })
+    else this.hold(session.chat, from.asker, { text, itemIds: [] }, NOTE_MS)
+  }
+
+  /** The words about a circle with a team tool's answer, for a turn that cannot be given them directly (Gemini). */
+  private lateCircle(session: AgentSession): string {
+    const w = session.busy && !session.takesNotes ? this.watching.get(session.key) : undefined
+    const c = w?.watch.now()
+    if (!w || !c) return ''
+    const { note, other } = this.circleWords(session, w.pending.taskId, c)
+    this.toldCircle(session, w.pending.taskId, w, c, other)
+    return `\n\n${note}`
   }
 
   /** The same words with a team tool's answer, for a turn that cannot be given them directly. */
@@ -3975,6 +4181,14 @@ ${task.brief}`.slice(0, 3000)
     // The same for "/watch": a watch is made on the make-a-watch screen, never by passing the line to an agent.
     if (/^\/watch(\s|$)/i.test(text) && !attachments.length) {
       this.emit({ type: 'toast', level: 'info', text: 'A watch is made on the computer: type /watch in the message box, or open Inbox, Watches.' })
+      return
+    }
+    // "/side" that came some other way than through the window's own box (a phone, a schedule): asked beside the work, never in it.
+    const aside = words ? null : /^\/side(?:\s+([\s\S]*))?$/i.exec(text)
+    if (aside && !attachments.length) {
+      const question = (aside[1] || '').trim()
+      if (question) this.side.ask(chat.id, question)
+      this.emit({ type: 'toast', level: 'info', text: question ? 'Asked on the side. The answer waits in the chat, under On the side.' : 'Type /side and your question.' })
       return
     }
     // The app's own commands, typed like any other message.
@@ -8338,7 +8552,7 @@ ${task.brief}`.slice(0, 3000)
     const starts = new Set(['assign_task','spawn_agent','resume_work','ask','message'])
     const noted = (tool: TeamTool): TeamTool => ({ ...tool, run: async (...args) => {
       const out = await tool.run(...args)
-      return typeof out === 'string' ? out + this.lateNote(session) + this.clockwork.late(session) : out
+      return typeof out === 'string' ? out + this.lateNote(session) + this.lateCircle(session) + this.clockwork.late(session) : out
     } })
     return this.guard.wrap(session.chat.id, session.account.id, allowed).map(tool => this.studies.watch(session.key, tool)).map(noted).map(tool => {
       if (!isLead || !starts.has(tool.name)) return stoppable(session,tool)
@@ -9057,6 +9271,7 @@ ${task.brief}`.slice(0, 3000)
   private async closeHub(): Promise<void> {
     // First: what is stopped from here on was stopped by closing the app, not by the person.
     this.studies.close()
+    this.side.dispose()
     this.away.dispose()
     this.spare.drop()
     for (const s of this.sessions.values()) s.closeForApp()
