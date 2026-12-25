@@ -376,7 +376,7 @@ export class PaceWatch {
 
 // ───────────── the demo ─────────────
 
-/** What the demo team is made to have done before: the same every time, and only in memory. */
+/** What the demo team is made to have done before: the same every time, and only in memory. As quick as the demo is, so that what it says comes true. */
 export function demoPace(place: string): PaceLine[] {
   const now = Date.now()
   const out: PaceLine[] = []
@@ -389,13 +389,13 @@ export function demoPace(place: string): PaceLine[] {
   for (const way of ['chat', 'ultra'] as const) {
     const x = way === 'ultra' ? 1.4 : 1
     for (const kind of ['build', 'design', 'other', 'research', 'technical'] as const) {
-      add(kind, 'small', way, [4, 6, 5, 9, 7, 5].map((m) => m * x))
-      add(kind, 'medium', way, [8, 6, 11, 9, 14, 7, 10, 12].map((m) => m * x))
-      add(kind, 'large', way, [22, 31, 18, 36, 27, 24, 33].map((m) => m * x))
+      add(kind, 'small', way, [0.6, 1.1, 0.8, 1.4, 1.2, 0.9].map((m) => m * x))
+      add(kind, 'medium', way, [1.1, 0.9, 1.9, 1.3, 2.4, 1, 2.1, 2.2].map((m) => m * x))
+      add(kind, 'large', way, [1.8, 2.6, 1.5, 3.1, 2.3, 2, 2.8].map((m) => m * x))
     }
-    add('bug', 'small', way, [3, 5, 4, 8, 6, 4].map((m) => m * x))
-    add('bug', 'medium', way, [6, 9, 5, 12, 8, 7].map((m) => m * x))
+    add('bug', 'small', way, [0.6, 1, 0.8, 1.4, 1.1, 0.8].map((m) => m * x))
+    add('bug', 'medium', way, [1.1, 1.8, 0.9, 2.3, 1.5, 1.3].map((m) => m * x))
   }
-  add('build', 'medium', 'chat', [4, 6, 3, 5, 7, 5, 4], { of: 'task', out: 0 })
+  add('build', 'medium', 'chat', [0.5, 0.8, 0.4, 0.6, 0.9, 0.7, 0.5], { of: 'task', out: 0 })
   return out.sort((a, b) => a.at - b.at)
 }

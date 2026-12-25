@@ -79,6 +79,13 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   useEffect(() => {
     if (live && runId) set({ watched: beside ? null : runId })
   }, [live, runId, beside, set])
+  // New work begins while the summary of the last one is on show: that one was read, this one is there to be watched.
+  const latest = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (ui.run !== null || !runId) return
+    if (latest.current && latest.current !== runId && live && ui.tab === 'summary') set({ tab: null, who: null })
+    latest.current = runId
+  }, [ui.run, ui.tab, runId, live, set])
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
   const gaps = useMemo(() => restsOf(lanes.map((l) => l.lane), begin, end), [lanes, begin, end])

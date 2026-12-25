@@ -123,11 +123,13 @@ function ThinkLonger({ words, accountId }: { words: string; accountId: string })
 /** Rows whose evidence was asked for or opened, by the turn: scrolling away and back does not close it. */
 const opened = new Set<string>()
 
-/** What the record says, without the counts nobody asked for. */
+/** What the record says, without the counts nobody asked for. Who reviewed it comes last: beside the work there is less room, and what is still open must not be the part that is cut. */
 function partsOf(line: string): string[] {
   const all = line ? line.split(' · ') : []
   const told = all.filter((p) => !/ commands? ran$/.test(p))
-  return told.length ? told : all
+  const parts = told.length ? told : all
+  const review = (p: string): boolean => p.startsWith('reviewed by ')
+  return [...parts.filter((p) => !review(p)), ...parts.filter(review)]
 }
 
 export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, from, due, compact }: { item: Turn; chatId: string; accountId: string; interim: boolean; from: number; due: number; compact?: boolean }) {

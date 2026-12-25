@@ -51,6 +51,9 @@
   .end-line { flex-wrap: wrap; row-gap: 2px; }
   .end-line > .end-sum { order: 3; flex: 1 1 100%; padding-left: 18px; }
 }
+/* Next to what came of the work, what waits says it in fewer words. */
+.end-line:has(.end-sum) .end-long { display: none; }
+.end-line:has(.end-sum) .end-short { display: inline; }
 @container (max-width: 520px) {
   .end-long { display: none; }
   .end-short { display: inline; }

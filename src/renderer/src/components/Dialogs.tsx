@@ -947,39 +947,71 @@ export function SettingsDialog() {
   )
 }
 
-const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = [
-  { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
-  { keys: ['Ctrl', 'N'], what: 'New chat' },
-  { keys: ['Ctrl', 'B'], what: 'Show or hide the sidebar' },
-  { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
-  { keys: ['Ctrl', '1'], what: 'Chat' },
-  { keys: ['Ctrl', '2'], what: 'Live: watch the work, or go back to any moment of it' },
-  { keys: ['Ctrl', '3'], what: 'Result: what the team made, to try and to point at' },
-  { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
-  { keys: ['Ctrl', '0'], what: 'Mission control: every chat being worked on' },
-  { keys: ['Alt', '↓'], what: 'Next chat' },
-  { keys: ['Alt', '↑'], what: 'Previous chat' },
-  { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
-  { keys: ['Space'], what: 'In Live: replay the work, or pause' },
-  { keys: ['1', '…', '9'], what: 'In Live: an agent’s window large' },
-  { keys: ['←', '→'], what: 'In Live: the step before, or the next one' },
-  { keys: ['P'], what: 'In Result: point at what should change' },
-  { keys: ['B'], what: 'In Result: hold to see how it was before' },
-  { keys: ['Ctrl', ','], what: 'Settings' },
-  { keys: ['Enter'], what: 'Send' },
-  { keys: ['Shift', 'Enter'], what: 'New line' },
-  { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
-  { keys: ['Alt', 'Shift', 'Enter'], what: 'Send after the reply that is being written' },
-  { keys: ['Tab'], what: 'Take the suggested message' },
-  { keys: ['Esc'], what: 'Stop the current reply (twice when several agents work)' },
-  { keys: ['Alt', 'G'], what: 'Make the message a goal' },
-  { keys: ['Alt', 'L'], what: 'Make the message a loop' },
-  { keys: ['Alt', 'U'], what: 'Pin or unpin Max for this chat' },
-  { keys: ['Ctrl', 'Shift', 'E'], what: 'Rewrite my message more clearly' },
-  { keys: ['@'], what: 'Message one teammate directly' },
-  { keys: ['/'], what: 'Run a command the teammate knows' },
-  { keys: ['Alt', 'Shift', 'Space'], what: 'Ask from anywhere, in a small bar' },
-  { keys: ['Esc'], what: 'Anywhere on the computer: stop a teammate who has the mouse', desktopControl: true },
+/** Every key there is, by where it works. */
+const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopControl?: boolean }[] }[] = [
+  {
+    where: 'Anywhere in Ensemble',
+    keys: [
+      { keys: ['Ctrl', 'K'], what: 'Search chats and commands' },
+      { keys: ['Ctrl', 'N'], what: 'New chat' },
+      { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
+      { keys: ['Alt', '↓'], what: 'Next chat' },
+      { keys: ['Alt', '↑'], what: 'Previous chat' },
+      { keys: ['Ctrl', '0'], what: 'Mission control' },
+      { keys: ['Ctrl', 'B'], what: 'Show or hide the sidebar' },
+      { keys: ['Ctrl', ','], what: 'Settings' },
+    ],
+  },
+  {
+    where: 'In any program',
+    keys: [
+      { keys: ['Alt', 'Shift', 'Space'], what: 'Ask from a small bar' },
+      { keys: ['Esc'], what: 'Stop a teammate who has the mouse', desktopControl: true },
+    ],
+  },
+  {
+    where: 'In a chat',
+    keys: [
+      { keys: ['Ctrl', '1'], what: 'Chat' },
+      { keys: ['Ctrl', '2'], what: 'Live: watch the work' },
+      { keys: ['Ctrl', '3'], what: 'Result: what the team made' },
+      { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
+      { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
+      { keys: ['Esc'], what: 'Stop the reply (twice when several work)' },
+    ],
+  },
+  {
+    where: 'In the message box',
+    keys: [
+      { keys: ['Enter'], what: 'Send' },
+      { keys: ['Shift', 'Enter'], what: 'New line' },
+      { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
+      { keys: ['Alt', 'Shift', 'Enter'], what: 'Send after this reply' },
+      { keys: ['Tab'], what: 'Take the suggested message' },
+      { keys: ['@'], what: 'Message one teammate' },
+      { keys: ['/'], what: 'Run a command' },
+      { keys: ['Ctrl', 'Shift', 'E'], what: 'Rewrite my message more clearly' },
+      { keys: ['Alt', 'G'], what: 'Make it a goal' },
+      { keys: ['Alt', 'L'], what: 'Make it a loop' },
+      { keys: ['Alt', 'U'], what: 'Pin or unpin Max' },
+    ],
+  },
+  {
+    where: 'In Live',
+    keys: [
+      { keys: ['Space'], what: 'Replay the work, or pause' },
+      { keys: ['←', '→'], what: 'The step before, or the next one' },
+      { keys: ['1', '…', '9'], what: 'An agent’s window large' },
+    ],
+  },
+  {
+    where: 'In Result',
+    keys: [
+      { keys: ['P'], what: 'Point at what should change' },
+      { keys: ['Ctrl', 'Enter'], what: 'Send every change you marked' },
+      { keys: ['B'], what: 'Hold to see how it was before' },
+    ],
+  },
 ]
 
 /** The keys beside a command in the palette. */
@@ -1000,20 +1032,27 @@ export function ShortcutsDialog() {
   const canControl = useStore((s) => s.env.canControl)
   const setModal = useStore((s) => s.setModal)
   return (
-    <Modal open={open} onClose={() => setModal(null)} title="Keyboard shortcuts" width={440}>
-      <div className="overflow-y-auto px-6 pt-2 pb-5">
-        <div className="divide-y divide-line">
-          {SHORTCUTS.filter((s) => !s.desktopControl || canControl).map((s) => (
-            <div key={s.what} className="flex items-center gap-4 py-2 text-[13px]">
-              <span className="flex-1 text-ink-2">{s.what}</span>
-              <span className="flex gap-1">
-                {s.keys.map((k) => (
-                  <Kbd key={k} className="px-2 py-0.5 text-[11.5px]">
-                    {k}
-                  </Kbd>
+    <Modal open={open} onClose={() => setModal(null)} title="Keyboard shortcuts" width={820}>
+      <div className="@container overflow-y-auto px-6 pt-1 pb-6">
+        <div className="gap-10 @2xl:columns-2">
+          {SHORTCUTS.map((g) => (
+            <section key={g.where} className="break-inside-avoid pt-3" aria-label={g.where}>
+              <h3 className="pb-1 text-[12px] font-medium text-ink-3">{g.where}</h3>
+              <ul>
+                {g.keys.filter((s) => !s.desktopControl || canControl).map((s) => (
+                  <li key={s.what} className="flex min-h-[30px] items-center gap-4 text-[13px]">
+                    <span className="min-w-0 flex-1 text-ink-2">{s.what}</span>
+                    <span className="flex shrink-0 gap-1">
+                      {s.keys.map((k) => (
+                        <Kbd key={k} className="px-2 py-0.5 text-[11.5px]">
+                          {k}
+                        </Kbd>
+                      ))}
+                    </span>
+                  </li>
                 ))}
-              </span>
-            </div>
+              </ul>
+            </section>
           ))}
         </div>
       </div>
