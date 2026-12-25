@@ -106,7 +106,7 @@ import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@sha
 import { OwnWork } from './own-work'
 import { Clock } from './timebox'
 import { PaceLog, PaceWatch, demoPace, featuresOf } from './pace-log'
-import { cleanFeatures, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
+import { cleanFeatures, isTight, tightLead, type Guess, type PaceAsk, type PaceFeatures } from '@shared/pace'
 import { boxLine } from '@shared/timebox'
 import { jobWords } from '@shared/own-work'
 import { sameRequest } from '@shared/join'
@@ -4140,7 +4140,9 @@ ${task.brief}`.slice(0, 3000)
     // What the request reads as (shared/taskfit.ts), from its words alone. The scripted team reads its turns word for word, so it gets none.
     const fit = !scope && !followUp && toLead && !words && !goalIn && !studying && !channel && (!mode || mode === 'ultra') && !text.startsWith('/') && (!this.host.demo || this.contextInDemo) ? taskProfile(text) : undefined
     if (!control && !scope && !goalIn && !studying && !chat.watchId && !cmd && !text.startsWith('/') && chat.goal?.status !== 'active') {
-      this.pace.sent(chat, account.id, item.id, this.paceFeatures(chat, account, { text, fit, way: mode, files: attachments, box: !!req.readyIn }))
+      const guess = this.pace.sent(chat, account.id, item.id, this.paceFeatures(chat, account, { text, fit, way: mode, files: attachments, box: !!req.readyIn }))
+      // The person was told the same as they wrote: what matters most comes first.
+      if (guess && toLead && isTight(guess, req.readyIn)) body = body.replace('\n</time-limit>', () => ` ${tightLead(guess)}\n</time-limit>`)
     }
     const plainAuto = !!fit && !mode && !attachments.length && !chat.goal && !cut && !chat.imported && !session.busy && !media.review
     const first = !chat.sessions[account.id]?.providerSessionId && session.items.length === 1

@@ -6,7 +6,7 @@ import { MOST_LINES, PaceLog, PaceWatch, demoPace, type WatchHost } from '../../
 import type { AgentSession } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import {
-  cleanLine, guessFor, isTight, leadLine, leftWords, look, rangeWords, readsAsWork, remaining, tightWords, usualTip, usualWords, worthSaying,
+  cleanLine, guessFor, isTight, leftWords, tightLead, look, rangeWords, readsAsWork, remaining, tightWords, usualTip, usualWords, worthSaying,
   type Expect, type Guess, type PaceFeatures, type PaceLine, type Shown,
 } from '../../src/shared/pace'
 import type { AgentState, Chat, Task } from '../../src/shared/types'
@@ -360,7 +360,7 @@ function words(c: Ctx): void {
   check('pace90: and where that comes from', usualTip(g).startsWith('Half of 14 similar jobs in this project') && usualTip({ ...g, from: 'kind' }).includes('in your projects'))
   same('pace90: much less time given than it takes is said kindly', [isTight(g, 10), isTight(g, 20), isTight(g, null), isTight({ ...g, lo: 11 * MIN, mid: 22 * MIN }, 10), tightWords(g)],
     [true, false, false, true, 'Usually takes 20 to 35 min: the team will do the most important part first'])
-  check('pace90: the lead gets it as a hint, in one line', leadLine(g).startsWith('Requests like this one usually take 20 to 35 minutes here.') && !leadLine(g).includes('\n'))
+  check('pace90: the lead hears of it only with a time that is too short, in one line', tightLead(g).startsWith('Work like this usually takes 20 to 35 minutes here, more than the time given') && !tightLead(g).includes('\n'))
   same('pace90: what takes a moment is not worth saying', [worthSaying({ ...g, lo: 20_000, hi: 90_000 }), worthSaying(g)], [false, true])
   same('pace90: work, and what is not', [readsAsWork('build', 'Build a page'), readsAsWork('talk', 'hi'), readsAsWork('question', 'What is this?'), readsAsWork('other', 'hello team')], [true, false, false, false])
 }

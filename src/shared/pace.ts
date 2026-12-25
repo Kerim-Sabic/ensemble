@@ -440,6 +440,9 @@ export const leftTip = (g: Guess, s: Shown): string =>
     ? `This has taken longer than all ${g.n} similar jobs so far. It is still at work.`
     : `An estimate, from ${g.n} similar jobs and how far this one is. Those usually took ${rangeWords(g.lo, g.hi)}.`
 
-/** For the lead, ahead of the request: a hint for planning. */
-export const leadLine = (g: Guess): string =>
-  `Requests like this one usually take ${rangeWords(g.lo, g.hi, true)} here. Use it to plan, not as a limit: if this will clearly take much longer, say so early and do what matters most first.`
+/**
+ * For the lead, with the time the person gave, when that is much shorter than this usually takes. Only then: told how
+ * long such work took before, an agent takes about as long again, and earlier versions of the app were slower.
+ */
+export const tightLead = (g: Guess): string =>
+  `Work like this usually takes ${rangeWords(g.lo, g.hi, true)} here, more than the time given: get the part that matters most working first, and say what is left.`
