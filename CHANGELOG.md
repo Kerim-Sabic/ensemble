@@ -14,7 +14,7 @@ Faster, calmer, and you can watch it work. Point at a result to change it, and t
 ### Change a result by pointing at it
 - A page or a running program opens beside the chat. Click a spot, say what should change, and send several marks at once.
 - Every version stays within reach: compare an older one, or choose **Bring this version back**. Select words in an answer to ask about them or have them changed.
-- Ensemble opens each page and program the team shows out of sight, at desktop and phone width, and tells the agent what is broken. When it is not certain, it says nothing.
+- Before you look, Ensemble opens each page and program the team made, at desktop and phone width, and tells the agent what is broken. When it is not certain, it says nothing.
 
 ### Take back what a request changed
 - **Undo changes** under the answer shows the files, who changed each, and takes back the ones you tick. It covers agents and commands, and **Bring changes back** reverses it.
