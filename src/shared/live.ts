@@ -7,12 +7,13 @@ export const LIVE_CHARS = 6000
 export const LIVE_GAP_MS = 120
 
 export type StepLive =
-  /** A file being written or changed. `text`: the end of what is written so far. `lines`: how many lines that is in all. */
-  | { kind: 'file'; path?: string; change: 'write' | 'edit' | 'patch'; text: string; lines: number }
+  /** A file being written or changed. `text`: the end of what is written so far. `lines`: how many lines that is in all.
+   *  An edit also says what it takes out: `old` is the end of it, `oldLines` how many lines that is. */
+  | { kind: 'file'; path?: string; change: 'write' | 'edit' | 'patch'; text: string; lines: number; old?: string; oldLines?: number }
   /** What a command has printed so far: the end of it. */
   | { kind: 'output'; text: string }
-  /** The command, search or brief itself, while the model is still writing it. */
-  | { kind: 'input'; text: string }
+  /** The command, search or brief itself, while the model is still writing it: what it is called and who it is for, when it says so. */
+  | { kind: 'input'; text: string; title?: string; to?: string }
 
 /** The end of a text, cut at a line where that costs little. */
 export function liveTail(text: string, max = LIVE_CHARS): string {

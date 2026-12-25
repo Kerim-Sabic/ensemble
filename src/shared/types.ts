@@ -698,6 +698,8 @@ export type Item =
       output?: string
       status: 'running' | 'done' | 'error'
       durationMs?: number
+      /** The part of durationMs in which the model was still writing the step's input. The rest is the step itself. */
+      wroteMs?: number
       images?: string[]
       parentId?: string
     })
@@ -1328,8 +1330,9 @@ export type HubEvent =
   | { type: 'item'; chatId: string; accountId: string; item: Item }
   | { type: 'item-patch'; chatId: string; accountId: string; id: string; patch: Record<string, unknown> }
   | { type: 'item-delta'; chatId: string; accountId: string; id: string; text: string }
-  /** What a running step is writing or printing right now, for the live view; null once it has ended. Never saved. */
-  | { type: 'step-live'; chatId: string; accountId: string; id: string; live: import('./live').StepLive | null }
+  /** What a running step is writing or printing right now, for the live view; null once it has ended. Never saved.
+   *  `name`: the step's tool, for one that has no row of its own (a brief being written). */
+  | { type: 'step-live'; chatId: string; accountId: string; id: string; live: import('./live').StepLive | null; name?: string }
   | { type: 'task'; task: Task }
   | { type: 'memory'; notes: MemoryNote[] }
   | { type: 'skills'; skills: import('./skills').SkillInfo[] }

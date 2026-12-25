@@ -60,7 +60,9 @@ export type TraceRecord =
       /** The input in a line, clipped and with anything secret-looking taken out. */
       input: string
       ok: boolean
+      /** How long the step itself ran, and before that how long the model took to write it (from a second up). */
       ms?: number
+      wrote?: number
       /** For a shell step: the command. */
       command?: string
       /** For a note saved to a library (vault_save): that library's folder, since the input names the note alone. */
@@ -1044,6 +1046,9 @@ export function evidenceLine(e: Evidence): string {
 // ───────────── what the window decides ─────────────
 
 /** How a reply ended, as its row in the transcript says. */
+/** The time a step itself ran: without the time the model took to write its input. */
+export const ran = (ms: number | undefined, wrote: number | undefined): number | undefined => (ms === undefined ? undefined : Math.max(0, ms - (wrote || 0)))
+
 export type ReplyEnd = { status: 'done' | 'interrupted' | 'error'; steps?: number; durationMs: number }
 
 /**

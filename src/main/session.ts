@@ -303,7 +303,7 @@ export class AgentSession implements RuntimeHost {
   private stepLiveShown = new Set<string>()
   private stepLiveTimer: NodeJS.Timeout | null = null
   private started = new Map<string, number>()
-  private hidden = new Set<string>()
+  private hidden = new Map<string, string>()
   private idleTimer: NodeJS.Timeout | null = null
   private readonly restoreGuard = new RestoreGuard()
   private restoring = false
@@ -587,7 +587,8 @@ export class AgentSession implements RuntimeHost {
     this.stepLiveTimer = null
     for (const [id, live] of this.stepLive) {
       this.stepLiveShown.add(id)
-      this.host.emit({ type: 'step-live', chatId: this.chat.id, accountId: this.account.id, id, live })
+      const name = this.hidden.get(id)
+      this.host.emit({ type: 'step-live', chatId: this.chat.id, accountId: this.account.id, id, live, ...(name ? { name } : {}) })
     }
     this.stepLive.clear()
   }
@@ -1504,7 +1505,7 @@ export class AgentSession implements RuntimeHost {
           this.liveTools.set(ev.id, { activity: toolLine(ev.name, ev.input) })
         // These show up as their own cards (a handoff, a step on a screen), not as a tool row.
         if (HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name)) {
-          this.hidden.add(ev.id)
+          this.hidden.set(ev.id, ev.name)
           this.setState({ phase: 'tool', activity: toolLine(ev.name, ev.input), steps: (this.state.steps || 0) + 1 })
           return
         }
@@ -1521,7 +1522,10 @@ export class AgentSession implements RuntimeHost {
         const it = this.byId.get(ev.id)
         if (it?.kind !== 'tool') return
         const video = videoToolKind(it.name)
-        this.patch(ev.id, { input: video ? videoToolInput(video, ev.input) : listenInput(it.name, trimInput(ev.input)) })
+        // Up to here the model was writing the step. From now on it runs.
+        const t0 = this.started.get(ev.id)
+        const wrote = t0 && it.status === 'running' && it.wroteMs === undefined ? { wroteMs: Date.now() - t0 } : {}
+        this.patch(ev.id, { input: video ? videoToolInput(video, ev.input) : listenInput(it.name, trimInput(ev.input)), ...wrote })
         if (!it.parentId && it.status === 'running') {
           const activity = toolLine(it.name, ev.input)
           const tool = this.liveTools.get(ev.id)
@@ -1532,8 +1536,8 @@ export class AgentSession implements RuntimeHost {
       }
 
       case 'tool-live':
-        // Only a step that is under way and has a row of its own: anything later is an echo.
-        if (this.byId.get(ev.id)?.kind === 'tool' && this.started.has(ev.id)) this.showLive(ev.id, ev.live)
+        // Only a step that is under way: anything later is an echo. A step shown as a card (a brief, a question) has no row yet.
+        if ((this.byId.get(ev.id)?.kind === 'tool' && this.started.has(ev.id)) || this.hidden.has(ev.id)) this.showLive(ev.id, ev.live)
         return
 
       case 'tool-end': {

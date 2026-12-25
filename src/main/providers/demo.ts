@@ -8,6 +8,9 @@ import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, ty
 import { runGit } from '../worktrees'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
+import { PartialInput } from '@shared/partial-input'
+import { liveTail } from '@shared/live'
+import { CHECKOUT, CHECKOUT_TEST, design, PRICING, testRun } from './demo-files'
 
 // A scripted stand-in for a real agent. It drives the real hub (tasks, messages,
 // approvals) so the interface can be exercised without using anyone's allowance.
@@ -317,8 +320,29 @@ export class DemoRuntime implements AgentRuntime {
     if (this.o.outUntil?.()) throw new OutOfUsage()
     const id = uid('r')
     this.emit({ type: 'thinking-start', id })
-    await this.pause(ms)
+    await this.inPieces(text, ms, (part) => this.emit({ type: 'thinking-delta', id, text: part }))
     this.emit({ type: 'thinking-end', id, text })
+  }
+
+  /** Hands out a text over a stretch of time, the way a model or a command produces it. Too short to be seen: only the wait. */
+  private async inPieces(text: string, ms: number, give: (part: string) => void): Promise<void> {
+    const n = Math.min(60, Math.floor(ms / SPEED / 90), text.length)
+    if (n < 2) return this.pause(ms)
+    for (let i = 0; i < n; i++) {
+      await this.pause(ms / n)
+      give(text.slice(Math.round((i * text.length) / n), Math.round(((i + 1) * text.length) / n)))
+    }
+  }
+
+  /** A command prints line by line, and is quiet for a moment before the first. */
+  private async inLines(text: string, ms: number, give: (part: string) => void): Promise<void> {
+    const lines = text.split(/(?<=\n)/)
+    if (!text || ms / SPEED < 250) return this.pause(ms)
+    await this.pause(ms * 0.25)
+    for (const line of lines) {
+      give(line)
+      await this.pause((ms * 0.75) / lines.length)
+    }
   }
 
   /** One scripted step. In a run nobody is watching it first passes the guard, as a real one does; false when it was refused. */
@@ -332,8 +356,31 @@ export class DemoRuntime implements AgentRuntime {
       this.emit({ type: 'tool-end', id, output: held.message || 'Not allowed in a run nobody is watching.', isError: true })
       return false
     }
-    this.emit({ type: 'tool-start', id, name, input })
-    await this.pause(ms)
+    const words = JSON.stringify(input) || ''
+    // Writing takes as long as there is to write. A command is short to write and then runs.
+    const file = /^(?:Write|Edit|MultiEdit)$/.test(name)
+    const writes = file ? Math.max(ms, Math.min(5200, words.length * 2.3)) : /^(?:Bash|PowerShell)$/.test(name) ? 380 : 0
+    if (writes / SPEED < 150) {
+      this.emit({ type: 'tool-start', id, name, input })
+      await this.pause(file ? writes : ms)
+    } else {
+      const reader = new PartialInput(name)
+      this.emit({ type: 'tool-start', id, name })
+      await this.inPieces(words, writes, (part) => {
+        reader.push(part)
+        const live = reader.live()
+        if (live) this.emit({ type: 'tool-live', id, live })
+      })
+      this.emit({ type: 'tool-input', id, input })
+      let printed = ''
+      if (file) await this.pause(120)
+      else {
+        await this.inLines(output, Math.max(300, ms), (part) => {
+          printed += part
+          this.emit({ type: 'tool-live', id, live: { kind: 'output', text: liveTail(printed) } })
+        })
+      }
+    }
     this.emit({ type: 'tool-end', id, output, isError })
     if (!isError && (name === 'Write' || name === 'Edit')) {
       const file = (input as { file_path?: string })?.file_path
@@ -636,7 +683,7 @@ export class DemoRuntime implements AgentRuntime {
     if (gh) return this.githubRound(gh, input)
     if (/<goal-check/.test(input.text)) {
       await this.think('The check is right: it was built but never run end to end. Run it and look at the result.', 700)
-      await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s', 900)
+      await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, testRun('all', 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s'), 1400)
       if (this.o.tools.some((t) => t.name === 'browser')) {
         await this.call('browser', { action: 'open', url: demoPage() })
         await this.pause(600)
@@ -654,7 +701,7 @@ export class DemoRuntime implements AgentRuntime {
     }
     await this.think('A goal, so this has to end finished and checked, not merely started.', 800)
     await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pages\\Account.tsx` }, 'export function Account() { /* … */ }', 500)
-    await this.tool('Write', { file_path: `${this.o.cwd}\\src\\pages\\Pricing.tsx`, content: 'export function Pricing() { /* three tiers and an annual toggle */ }' }, 'File created', 700)
+    await this.tool('Write', { file_path: `${this.o.cwd}\\src\\pages\\Pricing.tsx`, content: PRICING }, 'File created', 700)
     await this.tool('Edit', { file_path: `${this.o.cwd}\\src\\routes.tsx`, old_string: '] as const', new_string: "  { path: '/pricing', element: <Pricing /> },\n] as const" }, 'File updated', 500)
     this.wrote = true
     const text = 'The pricing page is built: `src/pages/Pricing.tsx` has the three tiers and the annual toggle, and the route is registered.\n\n**Left:** I have not run the tests or opened the page yet.'
@@ -1219,7 +1266,7 @@ export class DemoRuntime implements AgentRuntime {
       }
       await this.mark(finished, [5])
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
-      await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s', 900)
+      await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, testRun('all', 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s'), 1400)
       // Open the finished page and try the toggle, the way a person would check it.
       const page = await this.call('browser', { action: 'open', url: demoPage() })
       const annual = /\[(\d+)\] button "Annual/.exec(page)?.[1]
@@ -1389,7 +1436,7 @@ export class DemoRuntime implements AgentRuntime {
     if (/^\s*<task-result/.test(input.text)) {
       await this.think('The tests are in. Running everything together before reporting.', 600)
       await this.call('board_read', {})
-      await this.tool('Bash', { command: 'npx vitest run src/api', description: 'Run the API tests' }, 'Test Files  3 passed (3)\n     Tests  14 passed (14)', 1000)
+      await this.tool('Bash', { command: 'npx vitest run src/api', description: 'Run the API tests' }, testRun('src/api', 'Test Files  3 passed (3)\n     Tests  14 passed (14)'), 1100)
       const text = 'Done.\n\n- Created `src/api/checkout.ts` with `createCheckout(plan)` and the webhook handler\n- Tester, a sub-agent I started, added `src/api/checkout.test.ts`; I read it and ran it\n- `npx vitest run src/api` passes (14 tests)\n\nNothing left open.'
       await this.say(text)
       return text
@@ -1410,7 +1457,7 @@ export class DemoRuntime implements AgentRuntime {
       await this.tool('Read', { file_path: `${this.o.cwd}\\src\\api\\checkout.ts` }, 'export async function createCheckout(plan: Plan) { … }', 600)
       await this.tool('Read', { file_path: `${this.o.cwd}\\src\\api\\checkout.test.ts` }, "describe('checkout', () => { … })", 500)
       await this.tool('Grep', { pattern: 'createCheckout' }, 'src/api/checkout.ts\nsrc/pages/Pricing.tsx', 400)
-      await this.tool('Bash', { command: 'npx vitest run src/api --coverage', description: 'Run the API tests with coverage' }, 'Test Files  3 passed (3)\n     Tests  14 passed (14)\n  Coverage  91.4% lines', 1000)
+      await this.tool('Bash', { command: 'npx vitest run src/api --coverage', description: 'Run the API tests with coverage' }, testRun('src/api', 'Test Files  3 passed (3)\n     Tests  14 passed (14)\n  Coverage  91.4% lines'), 1100)
       const text =
         'Reviewed, and I found nothing that should block it.\n\n- `src/api/checkout.ts:18` the webhook checks the event type before it activates a plan, and ignores everything else\n- `src/pages/Pricing.tsx:42` passes the selected plan through unchanged; amounts are never computed in the page\n- One gap: no test covers a webhook that arrives twice. It is harmless today because activation is idempotent, but worth a test\n\nChecked with `npx vitest run src/api --coverage`: 14 tests pass, 91% of lines covered.'
       await this.say(text)
@@ -1429,13 +1476,15 @@ export class DemoRuntime implements AgentRuntime {
     }
     const isTask = /<task id="/.test(input.text)
     const api = /title="[^"]*checkout/i.test(input.text)
-    const file = api ? 'src\\api\\checkout.ts' : 'src\\pages\\Pricing.tsx'
+    // The sub-agent that covers the endpoint writes the tests, not the endpoint again.
+    const tests = api && /title="[^"]*test/i.test(input.text)
+    const file = tests ? 'src\\api\\checkout.test.ts' : api ? 'src\\api\\checkout.ts' : 'src\\pages\\Pricing.tsx'
     await this.think('Reading the existing code first so the new file matches its conventions.', 700)
     await this.call('board_read', {})
     await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pages\\Account.tsx` }, 'export function Account() { … }', 500)
     // The checkout owner writes the endpoint and starts a sub-agent of its own for the tests.
     if (isTask && api && !/title="[^"]*test/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) {
-      await this.tool('Write', { file_path: `${this.o.cwd}\\${file}`, content: "export async function createCheckout(plan: Plan) {\n  return post<Session>('/api/checkout', { plan })\n}" }, 'File created', 900)
+      await this.tool('Write', { file_path: `${this.o.cwd}\\${file}`, content: CHECKOUT }, 'File created', 900)
       const started = await this.call('spawn_agent', {
         name: 'Tester',
         role: 'writes and runs the API tests',
@@ -1449,14 +1498,14 @@ export class DemoRuntime implements AgentRuntime {
         return text
       }
     }
-    await this.tool('Write', { file_path: `${this.o.cwd}\\${file}`, content: 'export function Pricing() {\n  const { plan, setPlan } = usePlan()\n  return <Tiers plan={plan} onChange={setPlan} />\n}' }, 'File created', 900)
+    await this.tool('Write', { file_path: `${this.o.cwd}\\${file}`, content: tests ? CHECKOUT_TEST : api ? CHECKOUT : PRICING }, 'File created', 900)
     await this.tool(
       'Edit',
       { file_path: `${this.o.cwd}\\${api ? 'src\\api\\checkout.test.ts' : 'src\\routes.tsx'}`, old_string: "{ path: '/account', element: <Account /> }", new_string: "{ path: '/account', element: <Account /> },\n  { path: '/pricing', element: <Pricing /> }," },
       'Applied 1 edit',
       600,
     )
-    await this.tool('Bash', { command: `npx vitest run ${api ? 'src/api' : 'src/pages'}`, description: api ? 'Run the API tests' : 'Run the page tests' }, 'Test Files  3 passed (3)\n     Tests  14 passed (14)', 1100)
+    await this.tool('Bash', { command: `npx vitest run ${api ? 'src/api' : 'src/pages'}`, description: api ? 'Run the API tests' : 'Run the page tests' }, testRun(api ? 'src/api' : 'src/pages', 'Test Files  3 passed (3)\n     Tests  14 passed (14)'), 1100)
     const text = isTask
       ? api
         ? 'Done.\n\n- Created `src/api/checkout.ts` with `createCheckout(plan)` and the webhook handler\n- Added `src/api/checkout.test.ts`\n- `npx vitest run src/api` passes (14 tests)\n\nNothing left open.'
@@ -1490,7 +1539,7 @@ export class DemoRuntime implements AgentRuntime {
       await this.think(assets ? 'Working to the rubric on the board, with the scouts\' findings and the generated images. My own version, start to finish.' : 'Working to the rubric on the board, with the scouts\' findings. My own version, start to finish.', assets ? 400 : 700)
       if (assets) await this.tool('Read', { file_path: `${this.o.cwd}\\designs\\assets\\hero-2.png` }, 'Read the image (2560×1097)', 300)
       await this.call('board_read', {})
-      await this.tool('Write', { file_path: `${this.o.cwd}\\designs\\${v}\\index.html`, content: '<section class="hero">…</section>' }, 'File created', 900)
+      await this.tool('Write', { file_path: `${this.o.cwd}\\designs\\${v}\\index.html`, content: design(v) }, 'File created', 900)
       await this.tool('Bash', { command: `npx playwright screenshot designs/${v}/index.html --color-scheme light,dark`, description: 'Render the version in light and dark' }, `2 screenshots saved to designs/${v}/shots/`, 800)
       const sample = process.env.ENSEMBLE_DEMO_IMAGE
       if (sample && fs.existsSync(sample)) this.emit({ type: 'image', path: sample })

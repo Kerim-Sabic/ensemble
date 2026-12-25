@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Account, Chat, HubEvent, Item, Task } from '@shared/types'
-import { commandOf, evidenceOf, inputLine, pathsOf, redact, replySpan, runOf, runPassed, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
+import { commandOf, evidenceOf, inputLine, pathsOf, ran, redact, replySpan, runOf, runPassed, runSummary, urlOf, NO_EVIDENCE, type Evidence, type EvidenceRef, type TraceRecord } from '@shared/trace'
 
 /** A trace file is started afresh past this size; the one before it is kept, so a chat holds at most twice this. */
 export const TRACE_MAX_BYTES = 4 * 1024 * 1024
@@ -231,7 +231,7 @@ export class Tracer {
   /** The link of the last record written for each chat: the next one is chained to it. */
   private tips = new Map<string, string>()
   /** Steps under way: what they were called with, until they end. */
-  private open = new Map<string, { chatId: string; agent: string; name: string; input: unknown; ts: number }>()
+  private open = new Map<string, { chatId: string; agent: string; name: string; input: unknown; ts: number; wrote?: number }>()
   /** The last status written for each task, so only changes are written. */
   private taskSeen = new Map<string, string>()
   /** Writes that failed, for the checks and the log. Tracing never throws. */
@@ -387,7 +387,7 @@ export class Tracer {
     switch (it.kind) {
       case 'tool':
         if (it.status === 'running') this.open.set(it.id, { chatId, agent, name: it.name, input: it.input, ts: it.ts })
-        else this.tool(chatId, agent, it.id, it.name, it.input, it.status === 'done', it.durationMs, it.output, it.ts)
+        else this.tool(chatId, agent, it.id, it.name, it.input, it.status === 'done', it.durationMs, it.output, it.ts, it.wroteMs)
         return
       case 'turn': {
         // What it said last, from the rows of this reply.
@@ -421,13 +421,14 @@ export class Tracer {
     if (patch.input !== undefined) {
       const o = this.open.get(id)
       if (o) o.input = patch.input
+      if (o && typeof patch.wroteMs === 'number') o.wrote = patch.wroteMs
     }
     const status = patch.status
     if (status === 'done' || status === 'error') {
       const o = this.open.get(id)
       if (o) {
         this.open.delete(id)
-        this.tool(chatId, agent, id, o.name, o.input, status === 'done', typeof patch.durationMs === 'number' ? patch.durationMs : undefined, typeof patch.output === 'string' ? patch.output : undefined, o.ts)
+        this.tool(chatId, agent, id, o.name, o.input, status === 'done', typeof patch.durationMs === 'number' ? patch.durationMs : undefined, typeof patch.output === 'string' ? patch.output : undefined, o.ts, o.wrote)
       }
     } else if (status === 'allowed' || status === 'always' || status === 'denied' || status === 'expired') {
       this.write(chatId, { t: 'ask', ts: Date.now(), agent, what: 'permission', title: id, answer: String(status) })
@@ -441,11 +442,12 @@ export class Tracer {
   }
   private libraries = new Map<string, string>()
 
-  private tool(chatId: string, agent: string, id: string, name: string, input: unknown, ok: boolean, ms: number | undefined, output: string | undefined, ts: number): void {
+  private tool(chatId: string, agent: string, id: string, name: string, input: unknown, ok: boolean, ms: number | undefined, output: string | undefined, ts: number, wrote?: number): void {
     const command = commandOf(name, input)
     const paths = pathsOf(name, input)
     const what = command ? runOf(command) : null
-    const rec: Extract<TraceRecord, { t: 'tool' }> = { t: 'tool', ts: ts + (ms || 0), agent, id, name, input: inputLine(name, input), ok, ms }
+    const rec: Extract<TraceRecord, { t: 'tool' }> = { t: 'tool', ts: ts + (ms || 0), agent, id, name, input: inputLine(name, input), ok, ms: ran(ms, wrote) }
+    if (wrote && wrote >= 1000) rec.wrote = wrote
     if (command) rec.command = command
     if (ok && /vault_save$/.test(name)) {
       const key = `${chatId}\u0000${String((input as { path?: unknown } | undefined)?.path || '')}`

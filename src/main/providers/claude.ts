@@ -19,6 +19,8 @@ import { AsyncQueue, cleanEnv, clip, mimeOf, uid } from '../util'
 import { NO_QUESTION_WORDS } from '@shared/fullaccess'
 import { claudePays, type Pays } from '@shared/billing'
 import { nativeSocial } from '../connectors'
+import { PartialInput } from '@shared/partial-input'
+import { CommandOutput } from './claude-output'
 import { toolContent, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TeamTool, type TurnInput } from './types'
 
 const MODE: Record<PermissionLevel, PermissionMode> = {
@@ -38,6 +40,10 @@ export function claudeEnv(configDir: string | null): Record<string, string> {
 
 /** Tools that change files, which is what makes a turn worth an undo point. */
 const EDITING = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+/** Commands, whose output the live view follows while they run. */
+const SHELLS = new Set(['Bash', 'PowerShell'])
+/** What a step's input says so far is worked out at most this often. */
+const WRITING_MS = 90
 /** How long the reply's own result may take to arrive after a result that was not its own (the first words of a long reply can take a while). */
 const STRAY_WAIT_MS = 90_000
 
@@ -205,6 +211,12 @@ export class ClaudeRuntime implements AgentRuntime {
   private pendingThinking: string[] = []
   private blocks = new Map<number, { id: string; kind: 'text' | 'thinking' }>()
   private seenTools = new Set<string>()
+  /** Steps the model is writing right now, by their place in its message. */
+  private writing = new Map<number, { id: string; input: PartialInput; at: number }>()
+  private terminal = new CommandOutput(
+    () => this.o.resumeId || null,
+    (id, text) => this.emit({ type: 'tool-live', id, live: { kind: 'output', text } }),
+  )
   private level: PermissionLevel
   /** True once the current turn has touched a file, so there is something to undo. */
   private edited = false
@@ -367,6 +379,7 @@ export class ClaudeRuntime implements AgentRuntime {
     switch (m.type) {
       case 'tool_progress':
         if (this.inTurn) this.emit({ type: 'tool-heartbeat', id: m.parent_tool_use_id || m.tool_use_id })
+        if (m.task_id) this.terminal.known(m.tool_use_id, m.task_id)
         return
       case 'stream_event': {
         if (m.parent_tool_use_id) return
@@ -374,6 +387,7 @@ export class ClaudeRuntime implements AgentRuntime {
         if (e.type === 'message_start') {
           if (this.inTurn) this.emit({ type: 'progress', kind: 'accepted' })
           this.blocks.clear()
+          this.writing.clear()
         } else if (e.type === 'content_block_start') {
           const b = e.content_block as { type: string; id?: string; name?: string }
           if (b.type === 'text') {
@@ -390,9 +404,16 @@ export class ClaudeRuntime implements AgentRuntime {
             this.seenTools.add(b.id)
             if (EDITING.has(b.name)) this.edited = true
             this.emit({ type: 'tool-start', id: b.id, name: b.name })
+            this.writing.set(e.index, { id: b.id, input: new PartialInput(b.name), at: 0 })
           }
         } else if (e.type === 'content_block_delta') {
-          if (this.inTurn && e.delta.type === 'input_json_delta' && e.delta.partial_json) this.emit({ type: 'progress', kind: 'tool' })
+          if (e.delta.type === 'input_json_delta' && e.delta.partial_json) {
+            if (this.inTurn) this.emit({ type: 'progress', kind: 'tool' })
+            const w = this.writing.get(e.index)
+            if (!w) return
+            w.input.push(e.delta.partial_json)
+            if (Date.now() - w.at >= WRITING_MS) this.wrote(w)
+          }
           const blk = this.blocks.get(e.index)
           if (!blk) return
           const d = e.delta as { type: string; text?: string; thinking?: string }
@@ -401,6 +422,9 @@ export class ClaudeRuntime implements AgentRuntime {
         } else if (e.type === 'content_block_stop') {
           const blk = this.blocks.get(e.index)
           if (blk?.kind === 'thinking') this.emit({ type: 'thinking-end', id: blk.id })
+          const w = this.writing.get(e.index)
+          if (w) this.wrote(w)
+          this.writing.delete(e.index)
         }
         return
       }
@@ -418,6 +442,8 @@ export class ClaudeRuntime implements AgentRuntime {
             } else {
               this.emit({ type: 'tool-input', id, input: b.input })
             }
+            // A command of its own, not one that goes on in the background: that one reports back later.
+            if (!sub && SHELLS.has(b.name as string) && !(b.input as { run_in_background?: boolean } | undefined)?.run_in_background) this.terminal.start(id)
           } else if (sub) {
             continue
           } else if (b.type === 'text') {
@@ -443,6 +469,7 @@ export class ClaudeRuntime implements AgentRuntime {
         if (!Array.isArray(content)) return
         for (const b of content as unknown as Record<string, unknown>[]) {
           if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
+            this.terminal.end(b.tool_use_id)
             this.emit({
               type: 'tool-end',
               id: b.tool_use_id,
@@ -515,6 +542,8 @@ export class ClaudeRuntime implements AgentRuntime {
         })
         this.pendingText = []
         this.pendingThinking = []
+        this.writing.clear()
+        this.terminal.rest()
         this.lastError = null
         this.interrupted = false
         this.edited = false
@@ -572,6 +601,7 @@ export class ClaudeRuntime implements AgentRuntime {
   private background(m: Record<string, unknown>): void {
     const id = String(m.task_id || '')
     if (m.subtype === 'task_started' && typeof m.tool_use_id === 'string') {
+      this.terminal.known(m.tool_use_id, id)
       this.starters.set(id, m.tool_use_id)
       if (!this.helpers.has(id)) return
       this.helpers.set(id, m.tool_use_id)
@@ -777,8 +807,17 @@ export class ClaudeRuntime implements AgentRuntime {
     }
   }
 
+  /** Shows what the model has written of a step so far. */
+  private wrote(w: { id: string; input: PartialInput; at: number }): void {
+    const live = w.input.live()
+    if (!live) return
+    w.at = Date.now()
+    this.emit({ type: 'tool-live', id: w.id, live })
+  }
+
   dispose(): void {
     this.disposed = true
+    this.terminal.close()
     this.input.close()
     const q = this.q
     this.q = null

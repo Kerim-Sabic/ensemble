@@ -2,7 +2,7 @@
 // and the report whoever handed it out gets when the app stops it anyway. The report is put together
 // from what the app itself saw (the transcript's rows), never by asking a model, and never calls
 // unfinished work done.
-import { commandOf, evidenceOf, FILE_TOOLS, inputLine, pathsOf, redact, runOf, runPassed, runSummary, type CheckRun, type TraceRecord } from './trace'
+import { commandOf, evidenceOf, FILE_TOOLS, inputLine, pathsOf, ran, redact, runOf, runPassed, runSummary, type CheckRun, type TraceRecord } from './trace'
 import type { Item } from './types'
 
 /** Tool steps a task may still take when it was already past its limit before it could be told. */
@@ -29,7 +29,7 @@ function recordsOf(agent: string, items: Item[]): TraceRecord[] {
     // Hidden before the line is cut: a key cut through loses the start it is known by.
     const summary = i.output ? runSummary(redact(i.output)) : undefined
     return [{
-      t: 'tool', ts: i.ts + (i.durationMs || 0), agent, id: i.id, name: i.name, input: inputLine(i.name, i.input), ok, ms: i.durationMs,
+      t: 'tool', ts: i.ts + (i.durationMs || 0), agent, id: i.id, name: i.name, input: inputLine(i.name, i.input), ok, ms: ran(i.durationMs, i.wroteMs),
       ...(command ? { command } : {}),
       ...(paths.length ? { paths } : {}),
       ...(what && command ? { run: { what, passed: runPassed(ok, summary, command), summary } } : {}),
