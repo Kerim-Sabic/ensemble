@@ -292,7 +292,7 @@ function ProviderCard({
       </div>
 
       {(connected.length > 0 || (found && found.length > 0)) && (
-        <div className="mt-3 space-y-0.5 pl-[46px]">
+        <div className="onb-found mt-3 space-y-0.5 pl-[46px]">
           {connected.map((a) => (
             <div key={a.id} className="flex items-center gap-2.5 py-1.5">
               <span className="flex size-[16px] items-center justify-center rounded-full bg-ok text-inverse">
@@ -304,19 +304,19 @@ function ProviderCard({
               </span>
             </div>
           ))}
-          {found && found.length > 0 && <div className="pt-1 pb-0.5 text-[11.5px] text-ink-3">Already signed in on this computer</div>}
+          {found && found.length > 0 && <div className="onb-found-head pt-1 pb-0.5 text-[11.5px] text-ink-3">Already signed in on this computer</div>}
           {found?.map((c) => {
             const k = keyOf(c)
             const isOn = !!picked[k]
             return (
-              <button key={k} role="checkbox" aria-checked={isOn} aria-label={`Add ${c.suggestedName}${c.email ? `, ${c.email}` : ''}, already signed in on this computer`} onClick={() => onPick(k)} className="-ml-2 flex w-[calc(100%+8px)] items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left hover:bg-hover focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
+              <button key={k} role="checkbox" aria-checked={isOn} aria-label={`Add ${c.suggestedName}${c.email ? `, ${c.email}` : ''}, already signed in on this computer`} onClick={() => onPick(k)} title={c.email || undefined} className="onb-found-row -ml-2 flex w-[calc(100%+8px)] items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left hover:bg-hover focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
                 <span className={cn('flex size-[16px] shrink-0 items-center justify-center rounded-[5px] border transition-colors', isOn ? 'border-ink bg-ink text-inverse' : 'border-ink-4')}>
                   {isOn && <Check className="size-2.5" strokeWidth={3.5} />}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-[13px]">
                   <span className="font-medium">{c.suggestedName}</span>
                   <span className="text-ink-3">
-                    {c.email ? ` · ${c.email}` : ''}
+                    {c.email ? <span className="onb-email"> · {c.email}</span> : null}
                     {c.plan ? ` · ${c.plan}` : ''}
                   </span>
                 </span>

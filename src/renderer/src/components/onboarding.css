@@ -94,7 +94,15 @@
   margin-top: 0;
 }
 .onb { scroll-padding-bottom: 102px; }
-@media (max-height: 820px) {
+/* A window that is not tall: the accounts found here sit side by side, so all three kinds are in sight above
+   Continue. The address each one is signed in with is on the row you rest on. */
+@media (max-height: 960px) {
+  .onb .onb-card { padding: 12px 16px; }
+  .onb .onb-found { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; margin-top: 8px; }
+  .onb .onb-found > * { margin-top: 0; }
+  .onb .onb-found-head { flex-basis: 100%; }
+  .onb .onb-found-row { width: auto; margin-left: -8px; padding-top: 4px; padding-bottom: 4px; }
+  .onb .onb-found .onb-email { display: none; }
   .onb main { padding-top: 36px; }
   .onb main > div:first-child { flex-direction: row; justify-content: center; margin-bottom: 10px; }
   .onb-mark > * { width: 40px; height: 40px; }

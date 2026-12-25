@@ -34,6 +34,8 @@ async function setup() {
   window.key = ch.id + ':' + lead.id
   window.__settingsAt('Team')
   await sl(600)
+  document.querySelector('[data-st-advanced]').click()
+  await sl(300)
   const toggle = by('[role=switch][aria-label="Quick replies"]')
   const on = () => toggle.getAttribute('aria-checked') === 'true'
   if (!toggle || st().settings.quickReplies !== undefined || !on()) throw Error('Expected the switch on by default')
