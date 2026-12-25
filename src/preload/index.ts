@@ -276,6 +276,18 @@ api.onEvent = (cb: (ev: HubEvent) => void): (() => void) => {
   return () => ipcRenderer.removeListener('hub', listener)
 }
 
+// The quick ask bar (src/main/quick.ts): its window's own calls, and the one that opens it.
+for (const [name, channel] of Object.entries({ quickOpen: 'quick-open', quickReady: 'quick-ready', quickShown: 'quick-shown', quickHide: 'quick-hide', quickSize: 'quick-size', quickWatch: 'quick-watch', quickScreen: 'quick-screen', quickMain: 'quick-main', quickTell: 'quick-tell' })) {
+  api[name] = (...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
+}
+for (const [name, channel] of Object.entries({ onQuickShow: 'quick-show', onQuickHidden: 'quick-hidden', onQuickBlur: 'quick-blur' })) {
+  api[name] = (cb: (v: unknown) => void): (() => void) => {
+    const listener = (_e: unknown, v: unknown): void => cb(v)
+    ipcRenderer.on(channel, listener)
+    return () => ipcRenderer.removeListener(channel, listener)
+  }
+}
+
 api.onFrame = (cb: (f: ScreenFrame) => void): (() => void) => {
   const listener = (_e: unknown, f: ScreenFrame): void => cb(f)
   ipcRenderer.on('frame', listener)

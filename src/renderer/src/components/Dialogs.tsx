@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
-import { Clapperboard, Files, History } from 'lucide-react'
+import { Clapperboard, Files, History, Zap } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
@@ -917,8 +917,8 @@ export function SettingsDialog() {
           <SRow label="Keep working when the window is closed" keywords="background tray menu bar minimize minimise close quit exit keep running hide" hint={mac ? 'Ensemble stays in the menu bar so the team can finish. Press Command+Q to quit.' : 'Ensemble stays in the system tray so the team can finish. Quit from the tray icon.'}>
             <Toggle checked={settings.keepRunning} onChange={(keepRunning) => set({ keepRunning })} label="Keep working when the window is closed" />
           </SRow>
-          <SRow label="Bring Ensemble up from anywhere" keywords="hotkey global keyboard shortcuts keys summon show window quick open" hint={`${mac ? 'Option' : 'Alt'} + Shift + Space shows the window, ready to type.`}>
-            <Toggle checked={settings.globalHotkey} onChange={(globalHotkey) => set({ globalHotkey })} label="Bring Ensemble up from anywhere" />
+          <SRow label="Ask from anywhere" keywords="quick bar ask bring up ensemble hotkey global keyboard shortcuts keys summon show window quick open" hint={`${mac ? 'Option' : 'Alt'} + Shift + Space opens a small ask bar over whatever you are doing. The same keys or Esc close it.`}>
+            <Toggle checked={settings.globalHotkey} onChange={(globalHotkey) => set({ globalHotkey })} label="Ask from anywhere" />
           </SRow>
           <SRow label={loginLabel} keywords="startup start up autostart auto start boot login log in launch at login run at startup" hint="Starts with your computer.">
             <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label={loginLabel} />
@@ -964,7 +964,7 @@ const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = 
   { keys: ['Ctrl', 'Shift', 'E'], what: 'Rewrite my message more clearly' },
   { keys: ['@'], what: 'Message one teammate directly' },
   { keys: ['/'], what: 'Run a command the teammate knows' },
-  { keys: ['Alt', 'Shift', 'Space'], what: 'Bring Ensemble up from anywhere' },
+  { keys: ['Alt', 'Shift', 'Space'], what: 'Ask from anywhere, in a small bar' },
   { keys: ['Esc'], what: 'Anywhere on the computer: stop a teammate who has the mouse', desktopControl: true },
 ]
 
@@ -1159,6 +1159,9 @@ export function Palette() {
         <Command.Group heading="Go to">
           <Command.Item className={itemClass} value="new chat" onSelect={go(() => newChat())}>
             <SquarePen /> <span className="flex-1">New chat</span> <Hint keys={['Ctrl', 'N']} />
+          </Command.Item>
+          <Command.Item className={itemClass} value="quick ask bar small window question anywhere" onSelect={go(() => void api.quickOpen())}>
+            <Zap /> <span className="flex-1">Quick ask, in a small bar</span> <Hint keys={['Alt', 'Shift', 'Space']} />
           </Command.Item>
           <Command.Item className={itemClass} value="needs me waiting for you ok approval inbox jump next" onSelect={go(goNeedsMe)}>
             <ShieldQuestion /> <span className="flex-1">Jump to what is waiting for you</span> <Hint keys={['Alt', 'J']} />

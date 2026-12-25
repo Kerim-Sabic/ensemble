@@ -1,0 +1,13 @@
+/* The window is as tall as what is in it, so the page must not stretch to the window. */
+html, body, #root { height: auto; overflow: hidden; }
+body, html.mica body, html.mica.dark body { background: var(--raised); }
+.q-shell { display: flex; flex-direction: column; min-height: 0; box-shadow: inset 0 0 0 1px var(--line-2); border-radius: 8px; overflow: hidden; }
+.q-drag { -webkit-app-region: drag; }
+.q-shell :is(button, textarea, input, a, .q-answer) { -webkit-app-region: no-drag; }
+.q-answer { min-height: 0; flex: 1 1 auto; overflow-y: auto; user-select: text; cursor: auto; }
+.q-box { resize: none; max-height: 132px; field-sizing: content; }
+.q-chip { display: inline-flex; max-width: 100%; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 7px; font-size: 12px; color: var(--ink-2); background: var(--hover); white-space: nowrap; }
+.q-chip:hover { background: var(--active); color: var(--ink); }
+.q-chip[aria-pressed='true'] { background: var(--active); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); }
+.q-chip svg { width: 13px; height: 13px; flex: none; }
+.q-chip span { overflow: hidden; text-overflow: ellipsis; }
