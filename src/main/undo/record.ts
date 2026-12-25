@@ -38,6 +38,9 @@ export function inFolder(root: string, file: string): string | null {
   return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? null : rel.replace(/\\/g, '/').toLowerCase()
 }
 
+/** A formatter that runs on its own after an edit is done well within this. */
+const AFTER_MS = 5_000
+
 const text = (b: Buffer): boolean => !b.subarray(0, 8000).includes(0)
 
 /** Lines added and removed: what both ends share is set aside, then the longest common run of lines in between. */
@@ -87,6 +90,9 @@ export function changes(store: Store, root: string, before: Picture, after: Pict
       if (rel) edits.set(rel, (edits.get(rel) || new Set()).add(w.agent))
     }
   }
+  /** When the last edit of a file was done: written to well after that, outside any command, and it is someone else's hand. */
+  const edited = (rel: string): number => Math.max(0, ...record.work.filter((w) => w.kind === 'edit' && (w.paths || []).some((p) => inFolder(root, p) === rel)).map((w) => w.end))
+  const commanded = (t: number): boolean => record.work.some((w) => w.kind === 'command' && t >= w.start - 500 && t <= w.end + 1500)
   const others = new Set(record.others.map((p) => inFolder(root, p)).filter(Boolean))
   const between = new Set(record.between)
   const side = (e: { id: string; size: number } | undefined): Side | null => (e ? { id: e.id, size: e.size } : null)
@@ -127,6 +133,7 @@ export function changes(store: Store, root: string, before: Picture, after: Pict
       if (by.length) via = 'command'
     }
     // Somebody else's hands on it too: never ticked for them.
+    if (via === 'edit' && f.a && f.when > edited(key) + AFTER_MS && !commanded(f.when)) via = null
     if (others.has(key) || between.has(f.path)) { via = null; by = between.has(f.path) ? [] : by }
     const was = !!(f.b || before.skipped[f.path] || before.gone.includes(f.path))
     const is = !!(f.a || after.skipped[f.path])

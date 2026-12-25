@@ -276,6 +276,19 @@ export default async function (c: Ctx): Promise<void> {
       same('unignored: it is listed as not sure and cannot be deleted by it', [keys?.state, keys?.ticked, engine.apply('u', reqId, ['keys.txt', '.gitignore'], 'undo').done, fs.existsSync(path.join(root, 'keys.txt'))], ['unsure', false, ['.gitignore'], true])
     }
 
+    // ───────────── a hand on an agent's file, later in the same request ─────────────
+    {
+      const root = repo('hand', { 'a.txt': 'a\n', 'b.txt': 'b\n' })
+      const engine = engineIn('hand')
+      const reqId = await request(engine, 'h', root, () => {
+        put(root, 'a.txt', 'a by an agent, then by hand\n')
+        put(root, 'b.txt', 'b by an agent\n')
+        const long = Date.now() - 20_000
+        return [{ agent: 'Ana', kind: 'edit', paths: ['a.txt'], start: long, end: long }, edit('Ana', 'b.txt')]
+      })
+      same('a hand on it: written well after the agent was done with it, it is not ticked', by(engine.preview('h', reqId).files), { 'a.txt': 'changed/ready/unticked/Ana', 'b.txt': 'changed/ready/ticked/Ana' })
+    }
+
     // ───────────── two chats in one folder ─────────────
     {
       const root = repo('two', { 'a.txt': 'a\n', 'b.txt': 'b\n', 'both.txt': 'both\n', 'gen.txt': 'g\n' })
