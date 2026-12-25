@@ -10,6 +10,19 @@
 
 export type ShownKind = 'app' | 'page' | 'picture' | 'video' | 'audio' | 'document' | 'table'
 
+/** How a thing on show was at one point: what one agent's stretch of work made of it, or what it said is ready to look at. */
+export interface ShownVersion {
+  v: number
+  /** When it was last changed. */
+  at: number
+  by?: string
+  note?: string
+  /** A small picture of it as it was then, kept with the chat. */
+  look?: string
+  /** When that picture was made. */
+  drawn?: number
+}
+
 /** One thing the person can look at. */
 export interface Shown {
   /** Stable for the same target in the same chat, so a newer version takes the place of the older one. */
@@ -32,8 +45,10 @@ export interface Shown {
   note?: string
   /** An agent said so, or the app found it. */
   from: 'shown' | 'found'
-  /** How many times it was put on show or changed: 1 for the first. */
+  /** 1 for the first. It goes up when an agent puts it on show again or starts changing it anew, not with every file it writes. */
   version: number
+  /** The versions there were, oldest first, the last few of them. The last one is what is on show now. */
+  versions?: ShownVersion[]
 }
 
 /** A page or program that is open in the stage. */

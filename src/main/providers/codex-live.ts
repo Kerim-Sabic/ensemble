@@ -63,6 +63,8 @@ interface Work {
   missed: string[]
   steps: number
   total?: TokenCount
+  /** What the conversation had used before this reply, for a copy: its running total starts at the original's. */
+  base?: TokenCount
   stopTimer: ReturnType<typeof setTimeout> | undefined
 }
 
@@ -263,7 +265,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const t = threadOptions(o, this.level)
     const writes = t.sandboxMode === 'workspace-write'
     const [read, held] = await Promise.all([
-      !this.threadId && !t.additionalDirectories?.length && !writes ? undefined : wire.call<{ config?: OwnConfig }>('config/read', { includeLayers: false, cwd: o.cwd }, CodexLiveRuntime.openMs),
+      !this.threadId && !t.additionalDirectories?.length && !writes && !o.side ? undefined : wire.call<{ config?: OwnConfig }>('config/read', { includeLayers: false, cwd: o.cwd }, CodexLiveRuntime.openMs),
       writes && process.platform === 'win32' ? wire.call<{ status?: string }>('windowsSandbox/readiness', undefined, CodexLiveRuntime.openMs) : undefined,
     ])
     const own = read?.config
@@ -278,7 +280,10 @@ export class CodexLiveRuntime implements AgentRuntime {
       : { type: 'workspaceWrite', writableRoots: writable, networkAccess: t.networkAccessEnabled === true, excludeTmpdirEnvVar: !!set?.exclude_tmpdir_env_var, excludeSlashTmp: !!set?.exclude_slash_tmp }
     const config = {
       ...codexConfig({ ...codexSocialBlocks(o), ...codexServers(o) }),
-      web_search: t.webSearchMode,
+      web_search: o.side && !o.side.web ? 'disabled' : t.webSearchMode,
+      // This program runs a tool of an outside service without asking, and cannot tell reading from writing: a question on
+      // the side gets none of them.
+      ...(o.side ? { mcp_servers: { ...Object.fromEntries(Object.keys(own?.mcp_servers || {}).map((name) => [name, { enabled: false }])), ...codexServers({ toolsUrl: o.toolsUrl }) }, apps: { _default: { enabled: false } } } : {}),
       sandbox_workspace_write: { network_access: t.networkAccessEnabled === true, ...(t.additionalDirectories?.length ? { writable_roots: writable } : {}) },
     } as Record<string, unknown>
     // A conversation remembers the model, effort and speed it last ran with. An agent runs what it is set to now, so
@@ -291,8 +296,9 @@ export class CodexLiveRuntime implements AgentRuntime {
       ...(model ? { model } : {}),
       serviceTier: o.speed || own?.service_tier || (this.threadId ? null : undefined),
     }
-    const opened = this.threadId
-      ? await this.resume(wire, { ...params, threadId: this.threadId, excludeTurns: true })
+    // A question on the side: a copy that is never written down, and the original is only read.
+    const opened = o.side ? await wire.call<{ thread: { id: string } }>(this.threadId ? 'thread/fork' : 'thread/start', { ...params, ...(this.threadId ? { threadId: this.threadId, excludeTurns: true } : {}), ephemeral: true }, CodexLiveRuntime.openMs)
+      : this.threadId ? await this.resume(wire, { ...params, threadId: this.threadId, excludeTurns: true })
       : await wire.call<{ thread: { id: string } }>('thread/start', params, CodexLiveRuntime.openMs)
     if (this.wire !== wire) throw new Error('Closed.')
     this.openId = opened.thread.id
@@ -321,6 +327,8 @@ export class CodexLiveRuntime implements AgentRuntime {
       ranCommands: false, shown: new Set(), todo: null, last: '', complete: false, said: [], carried: [], missed: [], steps: 0, stopTimer: undefined,
     }
     this.work = work
+    // A question on the side never goes the older way, which could neither copy a conversation nor leave no trace of one.
+    if (this.o.side && this.resting()) return this.finish(work, { error: 'The ChatGPT program does not start right now. Try again in a few minutes.' })
     if (this.o.guard || allowNativeVideo(this.o, first) || this.resting()) return this.runOld(first, work)
     let input = first
     let over: TurnOver = {}
@@ -338,7 +346,7 @@ export class CodexLiveRuntime implements AgentRuntime {
         if (this.disposed) return
         if (this.interrupted) over = { stopped: true }
         // Nothing has reached the model yet, or the program refused to begin: the older way can do this reply from the start.
-        else if ((!sent || e instanceof WireError) && turn === 0) return this.runOld(this.carry(work, input), work)
+        else if ((!sent || e instanceof WireError) && turn === 0 && !this.o.side) return this.runOld(this.carry(work, input), work)
         else over = { error: (e as Error).message }
       }
       if (this.disposed) return
@@ -440,7 +448,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const info = typeof over.info === 'string' ? over.info : ''
     const limit = !!error && (LIMITS.has(info) || /usage limit|rate limit|quota|too many requests/i.test(error) || isLimitText(error))
     const auth = !!error && (info === 'unauthorized' || /not logged in|login|unauthorized|401/i.test(error))
-    const t = work.total
+    const t = work.total && (work.base ? less(work.total, work.base) : work.total)
     const usage = t && codexUsage({
       input_tokens: t.inputTokens, cached_input_tokens: t.cachedInputTokens, cache_write_input_tokens: t.cacheWriteInputTokens,
       output_tokens: t.outputTokens, reasoning_output_tokens: t.reasoningOutputTokens,
@@ -562,6 +570,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       case 'thread/tokenUsage/updated': {
         const u = p.tokenUsage as { total: TokenCount; last: TokenCount; modelContextWindow?: number | null }
         work.total = u.total
+        if (this.o.side) work.base ??= less(u.total, u.last)
         for (const s of work.steers) if (s.written) s.read = true
         if (u.last?.totalTokens && u.modelContextWindow) this.emit({ type: 'context', used: u.last.totalTokens, max: u.modelContextWindow })
         return
@@ -874,7 +883,10 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 }
 
-interface OwnConfig { model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[]; exclude_tmpdir_env_var?: boolean; exclude_slash_tmp?: boolean } | null }
+interface OwnConfig { mcp_servers?: Record<string, unknown> | null; model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[]; exclude_tmpdir_env_var?: boolean; exclude_slash_tmp?: boolean } | null }
+
+const less = (a: TokenCount, b: TokenCount): TokenCount =>
+  Object.fromEntries((Object.keys(a) as (keyof TokenCount)[]).map((k) => [k, Math.max(0, (a[k] || 0) - (b[k] || 0))]))
 
 /** One message out of several, in the order they were said. */
 function joined([first, ...rest]: TurnInput[]): TurnInput {

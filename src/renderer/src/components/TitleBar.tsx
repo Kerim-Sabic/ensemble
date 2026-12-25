@@ -1,8 +1,11 @@
 import { useMeasured } from './ultra/fit'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Clapperboard, Files, History } from 'lucide-react'
-import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
+import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, Maximize2, Minimize2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
 import { useStore, useTeam, workingIn, type View } from '@/store'
+import { onStage } from '@/lib/stage'
+import { useStage } from './stage/state'
+import { useStagePick } from './stage/Workspace'
 import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { DemoBar } from './DemoBar'
@@ -12,7 +15,12 @@ export function TitleBar() {
   const collapsed = useStore((s) => s.settings.sidebarCollapsed)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
   const view = useStore((s) => s.view)
-  const setView = useStore((s) => s.setView)
+  const pick = useStagePick()
+  const room = useStage((s) => s.room)
+  const full = useStage((s) => s.full)
+  const setStage = useStage((s) => s.set)
+  const shown = useStore((s) => (s.chatId ? s.results[s.chatId]?.shown[0]?.at || 0 : 0))
+  const seen = useStage((s) => (chat ? s.seen[chat.id] || 0 : 0))
   const newChat = useStore((s) => s.newChat)
   const run = useStore((s) => s.run)
   const home = useStore((s) => s.env.home)
@@ -21,7 +29,7 @@ export function TitleBar() {
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const working = useStore((s) => workingIn(s, s.chatId))
-  const inChat = view === 'chat' || view === 'flow' || view === 'team' || view === 'live'
+  const inChat = view === 'chat' || onStage(view)
   const agentCount = chat?.agents?.filter((a) => !a.spawned?.gone).length || 0
   // The same count as the strip, the network and the Inspector: everyone in the chat who has not been
   // sent home, accounts included. Shown once the lead has started agents, when the team is more than usual.
@@ -30,19 +38,25 @@ export function TitleBar() {
 
   // Base the layout on the space left after the sidebar and window controls.
   const [measure, width] = useMeasured<HTMLElement>()
-  const room = width - (collapsed ? 70 : 0) - (chat?.shared ? 65 : 0)
-  const compact = room < 970
-  const narrow = room < 820
+  const space = width - (collapsed ? 70 : 0) - (chat?.shared ? 65 : 0)
+  const compact = space < 970
+  const narrow = space < 820
   // Which view is open, and stopping, stay in sight for as long as there is any room for them.
-  const tiny = room < 600
+  const tiny = space < 640
   const views = [
     { value: 'chat', label: 'Chat' },
     { value: 'live', label: 'Live' },
+    // Only once there is something to look at, or while it is open.
+    ...(shown || view === 'result' ? [{ value: 'result' as const, label: 'Result' }] : []),
     { value: 'flow', label: 'Team', badge: agentCount && !narrow ? teamSize : undefined },
+    ...(view === 'sources' ? [{ value: 'sources' as const, label: 'Sources' }] : []),
+    ...(view === 'side' ? [{ value: 'side' as const, label: 'On the side' }] : []),
   ] satisfies { value: View; label: string; badge?: number }[]
   // Transcripts side by side are one of the live view's pages.
   const shownView: View = view === 'team' ? 'live' : view
   const currentView = views.find(v => v.value === shownView)?.label
+  const newDot = shown > seen && view !== 'result' && <span className="size-1.5 rounded-full bg-link" aria-label="New" />
+  const mark = (v: { value: View; label: string }): ReactNode => (v.value === 'live' ? <>{liveDot}Live</> : v.value === 'result' ? <>{newDot}Result</> : v.label)
   const liveDot = working > 0 && <span className="size-1.5 animate-pulse-soft rounded-full bg-bad" aria-label="At work" />
 
   const permission = chat?.permission || defaultPermission
@@ -69,7 +83,7 @@ export function TitleBar() {
 
       <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5">
         {view === 'memory' || view === 'library' || view === 'now' || view === 'inbox' || view === 'away' ? (
-          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : view === 'inbox' ? 'Inbox' : view === 'away' ? 'While you were away' : 'Mission control'}</span>
+          <span className="pl-1.5 text-[13px] font-semibold">{view === 'memory' ? 'Cortex' : view === 'library' ? 'Library' : view === 'away' ? 'While you were away' : 'Mission control'}</span>
         ) : chat ? (
           <>
             {renaming ? (
@@ -99,7 +113,7 @@ export function TitleBar() {
               trigger={
                 <button aria-label={`Working folder, ${folderLabel(chat.cwd, home)}`} title={folderLabel(chat.cwd, home)} className="no-drag flex h-7 max-w-[28%] shrink-0 items-center gap-1.5 rounded-[7px] px-1.5 text-[12.5px] text-ink-2 hover:bg-hover hover:text-ink">
                   <FolderOpen className="size-3.5 shrink-0" />
-                  {!narrow && (compact || room > 1160 || chat.title.length < 55) && <span className="truncate">{folderLabel(chat.cwd, home)}</span>}
+                  {!narrow && (compact || space > 1160 || chat.title.length < 55) && <span className="truncate">{folderLabel(chat.cwd, home)}</span>}
                 </button>
               }
               width={260}
@@ -198,7 +212,7 @@ export function TitleBar() {
         }>
           <MenuLabel>Conversation views</MenuLabel>
           {views.map(v => (
-            <MenuItem key={v.value} checked={v.value === shownView} onSelect={() => setView(v.value)}>
+            <MenuItem key={v.value} checked={v.value === shownView} onSelect={() => pick(v.value)}>
               {v.label}{v.value === 'flow' && agentCount > 0 ? ` (${teamSize})` : ''}
             </MenuItem>
           ))}
@@ -206,10 +220,16 @@ export function TitleBar() {
       ) : (
         <Segmented<View>
           value={shownView}
-          onChange={setView}
-          options={views.map(v => v.value === 'live' ? { ...v, label: <>{liveDot}Live</> } : v)}
+          onChange={pick}
+          options={views.map(v => ({ ...v, label: mark(v) }))}
         />
       ))}
+
+      {chat && onStage(view) && room && !tiny && (
+        <IconButton label={full ? 'Back beside the chat' : 'Give it the whole window'} onClick={() => setStage({ full: !full })} className="-ml-1">
+          {full ? <Minimize2 className="size-[14px]" /> : <Maximize2 className="size-[14px]" />}
+        </IconButton>
+      )}
 
       {inChat && (
         <Menu

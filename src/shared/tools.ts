@@ -133,6 +133,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'team', doing: 'Sending an agent home', done: 'Sent an agent home', target: oneLine(str(i.name), 40) }
       case 'board_post':
         return { icon: 'note', doing: 'Posting to the team board', done: 'Posted to the team board', target: oneLine(str(i.title), 60) }
+      case 'show_result':
+        return { icon: 'web', doing: 'Putting on show', done: 'Put on show', target: oneLine(str(i.title), 60) }
       case 'board_read':
         return { icon: 'note', doing: 'Reading the team board', done: 'Read the team board', target: '' }
       case 'message':
@@ -159,6 +161,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'memory', doing: 'Recalling', done: 'Recalled', target: oneLine(str(i.query), 60) }
       case 'memory_delete':
         return { icon: 'memory', doing: 'Forgetting', done: 'Forgot', target: '' }
+      case 'find_code':
+        return { icon: 'search', doing: 'Finding the code', done: 'Found the code', target: oneLine(str(i.question) || str(i.about), 60) }
       case 'chat_history_search':
         return { icon: 'memory', doing: 'Searching past chats', done: 'Searched past chats', target: oneLine(str(i.query), 60) }
       case 'channel_study':

@@ -61,6 +61,8 @@ export default async function checks(c: Ctx): Promise<void> {
   const out = 'Web search results for query: "x"\n\nLinks: [{"title":"A \\"good\\" page","url":"https://a.example/1"},{"title":"B","url":"https://b.example"}]\n\nSummary'
   c.same('scene: what a search found', resultsIn(out), [{ title: 'A "good" page', url: 'https://a.example/1' }, { title: 'B', url: 'https://b.example' }])
   const web = sceneOf([task, tool(1, 'WebSearch', { query: 'pricing' }, out), tool(6, 'WebFetch', { url: 'https://a.example/1' })])
+  const paged = sceneOf([{ kind: 'tool', id: 'p1', ts: 1, name: 'WebSearch', input: { query: 'https://b.example/plans', reading: true, opened: 'https://b.example/plans' }, status: 'running' } as never], {})
+  c.same('scene: a page ChatGPT opens with its search tool is a page, not a search for its address', paged?.kind === 'web' ? paged.asks.map((a) => [a.query, a.url]) : paged, [[undefined, 'https://b.example/plans']])
   c.same('scene: searches and pages of one piece of research stand together', web?.kind === 'web' ? web.asks.map((a) => [a.query || a.url, a.running, a.results.length]) : web, [['pricing', false, 2], ['https://a.example/1', true, 0]])
 
   // ---- the team ----

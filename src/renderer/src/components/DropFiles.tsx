@@ -73,7 +73,7 @@ export function DropFiles() {
     }
     const hand = async (list: Attachment[]): Promise<void> => {
       const s = useStore.getState()
-      if (useStore.getState().view !== 'chat') s.setView('chat')
+      s.showChat()
       // The box appears a moment after its page.
       for (let i = 0; i < 40; i++) {
         if (give(list)) return

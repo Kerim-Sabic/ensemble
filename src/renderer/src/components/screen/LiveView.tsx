@@ -362,7 +362,7 @@ function Steps({ entry, stepId, onPick }: { entry: ScreenEntry; stepId: string |
     if (!stepId) list.current?.scrollTo({ top: 0 })
   }, [steps.length, stepId])
   return (
-    <aside className="flex w-[272px] shrink-0 flex-col border-l border-line bg-surface-2/60">
+    <aside className="scr-steps flex w-[272px] shrink-0 flex-col border-l border-line bg-surface-2/60">
       <div className="flex h-11 shrink-0 items-center justify-between pr-3 pl-4 text-[12px]">
         <span className="font-medium text-ink-2">What it did</span>
         <span className="tabular text-ink-3">{steps.length ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : ''}</span>
@@ -441,12 +441,12 @@ function Empty({ chatId }: { chatId: string }) {
   const settings = useStore((s) => s.settings)
   const lead = useTeam()[0]
   const run = useStore((s) => s.run)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
   const setModal = useStore((s) => s.setModal)
   const browser = env.canBrowse && settings.browser
   const computer = env.canControl && settings.computer !== 'off'
   const ask = (text: string): void => {
-    setView('chat')
+    showChat()
     setTimeout(() => seedComposer(text), 60)
   }
   const ideas = [
@@ -628,8 +628,8 @@ export function LiveView() {
   }
 
   return (
-    <div className="flex h-full min-h-0 bg-surface-2">
-      <div className="flex min-w-0 flex-1 flex-col px-4 pt-2 pb-3">
+    <div className="scr flex h-full min-h-0 bg-surface-2">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col px-4 pt-2 pb-3">
         {(entries.length > 1 || (opErrand && opAccount)) && (
           <div className="flex shrink-0 items-center gap-3 pt-1 pb-1.5">
           {toggle}

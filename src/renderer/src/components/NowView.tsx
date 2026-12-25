@@ -715,7 +715,7 @@ export function MissionControl({ at }: { at: Here }) {
 
                 {quiet.length > 0 && (
                   <section aria-labelledby="now-quiet" className="mt-6">
-                    <h2 id="now-quiet" className="mb-2 text-[12px] font-medium text-ink-3">Went quiet lately</h2>
+                    <h2 id="now-quiet" className="mb-2 text-[12px] font-medium text-ink-3">Recent</h2>
                     <ul className="rounded-[14px] bg-surface p-1.5 shadow-card">
                       {quiet.map((c) => (
                         <li key={c.id}>

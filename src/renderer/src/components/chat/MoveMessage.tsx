@@ -233,7 +233,7 @@ function Picker({ chatId, accountId, itemId }: { chatId: string; accountId: stri
       const still = !!there && useStore.getState().chats.some((c) => c.id === there)
       if (!still) s.openDraft(chat.cwd)
       const now = useStore.getState()
-      if (still && now.view !== 'chat') now.setView('chat')
+      if (still) now.showChat()
     } catch (e) {
       toast(errorText(e), 'error')
       setGoing(false)

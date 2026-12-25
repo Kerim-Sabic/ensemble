@@ -3,7 +3,8 @@ import { Check, CornerDownRight, Crown, PanelRight, SlidersHorizontal, UserMinus
 import { LiveDock } from '../live/Dock'
 import { WorkBar } from './WorkBar'
 import { StudyLine } from './StudyLine'
-import { agentKey, focusOf, leadOf, useStore, useTeam } from '@/store'
+import { agentKey, focusOf, leadOf, useStore, useTeam, type View } from '@/store'
+import { showsWork } from '@/lib/stage'
 import { accentVars, api, cn } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../ui'
 import { Orb } from '../Orb'
@@ -65,7 +66,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
 
   if (!team.length) return null
   return (
-    <div className="agent-strip mx-auto flex w-full max-w-[820px] items-center gap-1 px-7 pt-3.5 pb-1">
+    <div className="ws-side agent-strip mx-auto flex w-full max-w-[820px] items-center gap-1 px-7 pt-3.5 pb-1">
       <div ref={rowRef} className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
         {shown.map((a) => {
           const on = a.id === focusId
@@ -172,7 +173,8 @@ const Bar = memo(AutoBar)
 const Box = memo(Composer)
 const Panel = memo(Inspector)
 
-export function ChatView() {
+/** `beside`: what the stage next to the chat shows, when there is one. */
+export function ChatView({ beside = null }: { beside?: View | null }) {
   rendered('ChatView')
   useRenderTime('ChatView')
   const chatId = useStore((s) => s.chatId)
@@ -185,12 +187,13 @@ export function ChatView() {
   const brain = useBrainMode(chatId)
   const inspector = useStore((s) => s.settings.inspector)
   const wide = useWide(1180)
-  const showPanel = !!chatId && inspector && wide
+  // Beside the stage there is no room for a third column, and what the panel says is on the stage.
+  const showPanel = !!chatId && inspector && wide && !beside
   return (
     <div className="flex h-full min-h-0">
       <div className="relative flex h-full min-w-0 flex-1 flex-col">
         {ultra && <UltraEdge />}
-        {chatId && <Tabs canInspect={wide} />}
+        {chatId && <Tabs canInspect={wide && !beside} />}
         {chatId && ultra && <Strip chatId={chatId} onOpen={setFocus} off={brain.on} />}
         <AnimatePresence initial={false}>{chatId && brain.on && <BrainPanel key="brain" chatId={chatId} mode={brain} onOpen={setFocus} />}</AnimatePresence>
         <div className={chatId ? 'contents' : 'launchpad calm'}>
@@ -198,7 +201,7 @@ export function ChatView() {
           {chatId && <Bar chatId={chatId} hideGoal={brain.on} />}
           {chatId && <WorkBar key={chatId} chatId={chatId} />}
           {chatId && <StudyLine key={'study' + chatId} chatId={chatId} />}
-          {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} />}
+          {chatId && <LiveDock key={'dock' + chatId} chatId={chatId} slim={brain.on} seen={showsWork(beside)} />}
           <Box />
           {!chatId && <Shortcuts />}
         </div>

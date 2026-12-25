@@ -334,7 +334,8 @@ function asksUpTo(items: Item[], i: number, at: number | undefined): WebAsk[] {
     const input = obj(it.input)
     const running = at === undefined ? it.status === 'running' : at < it.ts + (it.durationMs || 0)
     const url = str(input.url) || str(input.opened) || undefined
-    const query = str(input.query) || undefined
+    // ChatGPT's program opens pages with its search tool, and repeats the address as what it searched for.
+    const query = input.reading === true || str(input.opened) ? undefined : str(input.query) || undefined
     if (!url && !query) continue
     const text = running || !url || it.status === 'error' ? undefined : (it.output || '').trim().slice(0, 1200) || undefined
     out.unshift({ id: it.id, query, url, running, results: running || !query ? [] : resultsIn(it.output || ''), ...(text ? { text } : {}) })

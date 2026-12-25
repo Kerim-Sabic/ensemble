@@ -312,7 +312,7 @@ export function AutoBar({ chatId, hideGoal }: { chatId: string; hideGoal?: boole
   const now = useNow(show && ticking)
 
   return (
-    <div className="mx-auto w-full max-w-[780px] px-7">
+    <div className="ws-side mx-auto w-full max-w-[780px] px-7">
       <AnimatePresence initial={false}>
         {show && (
           <motion.div

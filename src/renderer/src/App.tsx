@@ -1,33 +1,23 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Tooltip } from 'radix-ui'
-import { isGlobalView, useStore } from './store'
-import { api, cn } from './lib/util'
-import { NowView } from './components/NowView'
+import { useStore, type View } from './store'
+import { api } from './lib/util'
 import { ImportDialog } from './components/ImportDialog'
 import { FolderDialog } from './components/FolderDialog'
 import { BrowserSetupDialog } from './components/BrowserSetup'
 import { ConnectorsDialog } from './components/ConnectorsDialog'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
-import { ChatView } from './components/chat/ChatView'
-import { TeamFlow } from './components/TeamFlow'
-import { CortexView } from './components/cortex/CortexView'
+import { useStagePick, Workspace } from './components/stage/Workspace'
 import { CortexSearch } from './components/cortex/Search'
 import { BringKnowledge } from './components/cortex/BringKnowledge'
 import { useCortex } from './components/cortex/cortexStore'
-import { LiveHub } from './components/live/LiveHub'
-import { ResultView } from './components/result/ResultView'
-import { SourcesView } from './components/sources/SourcesView'
-import { SideView } from './components/side/SideView'
-import { LibraryView } from './components/LibraryView'
-import { InboxView } from './components/watches/InboxView'
 import { WatchEditor } from './components/watches/WatchEditor'
 import { DiffDialog, TaskDialog } from './components/Inspector'
 import { ReviewDialog } from './components/ReviewDialog'
 import { AccountSheet, AddAccountDialog } from './components/Accounts'
 import { MoveDialog } from './components/chat/MoveMessage'
 import { AwayOffer } from './components/away/AwayOffer'
-import { AwayView } from './components/away/AwayView'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
 import { WhatsNewDialog } from './components/WhatsNew'
 import { HistoryDialog } from './components/chat/HistoryDialog'
@@ -48,8 +38,7 @@ export function App() {
   const dark = useStore((s) => s.dark)
   const mica = useStore((s) => s.env.mica)
   const onboarded = useStore((s) => s.settings.onboarded)
-  const view = useStore((s) => s.view)
-  const chatId = useStore((s) => s.chatId)
+  const pick = useStagePick()
 
   // Bootstrap installs window-lifetime subscriptions. StrictMode can re-run effects.
   const started = useRef(false)
@@ -134,17 +123,17 @@ export function App() {
         e.preventDefault()
         s.setView(s.view === 'now' ? 'chat' : 'now')
       } else if (s.chatId && (k === '1' || k === '2' || k === '3' || k === '4')) {
+        // The same key again closes what it opened.
         e.preventDefault()
-        s.setView(k === '1' ? 'chat' : k === '2' ? 'live' : k === '3' ? 'flow' : 'team')
+        const to = ({ 1: 'chat', 2: 'live', 3: 'result', 4: 'flow' } as Record<string, View>)[k]
+        pick(s.view === to ? 'chat' : to)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [pick])
 
   if (!ready) return <div className="drag h-full" />
-
-  const effectiveView = isGlobalView(view) || chatId ? view : 'chat'
 
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
@@ -152,21 +141,7 @@ export function App() {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
-          <main className={cn('relative min-h-0 flex-1 overflow-hidden bg-surface shadow-panel', 'mr-1.5 mb-1.5 rounded-[12px]')}>
-            <div key={effectiveView === 'team' ? 'live' : effectiveView} className="h-full animate-fade-in">
-              {effectiveView === 'chat' && <ChatView />}
-              {effectiveView === 'flow' && <TeamFlow />}
-              {(effectiveView === 'live' || effectiveView === 'team') && <LiveHub />}
-              {effectiveView === 'result' && chatId && <ResultView chatId={chatId} />}
-              {effectiveView === 'sources' && chatId && <SourcesView chatId={chatId} />}
-              {effectiveView === 'side' && chatId && <SideView chatId={chatId} />}
-              {effectiveView === 'memory' && <CortexView />}
-              {effectiveView === 'library' && <LibraryView />}
-              {effectiveView === 'now' && <NowView />}
-              {effectiveView === 'inbox' && <InboxView />}
-              {effectiveView === 'away' && <AwayView />}
-            </div>
-          </main>
+          <Workspace />
         </div>
       </div>
       {!onboarded && <Onboarding />}

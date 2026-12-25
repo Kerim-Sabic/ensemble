@@ -8,7 +8,7 @@ const shared = resolve('src/shared')
 // The built page may only load its own files and local images. The dev server
 // needs inline scripts for hot reload, so the policy is added to builds only.
 const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: media:; media-src 'self' media:; font-src 'self' data:; connect-src 'self'; frame-src ensemble-app:; object-src 'none'; base-uri 'none'"
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: media:; media-src 'self' media:; font-src 'self' data:; connect-src 'self'; frame-src ensemble-app: ensemble-site: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'"
 const csp = {
   name: 'ensemble-csp',
   apply: 'build' as const,
@@ -20,12 +20,13 @@ export default defineConfig({
     resolve: { alias: { '@shared': shared } },
     build: {
       externalizeDeps: true,
-      // Three programs: the app, the thread that does Cortex's slow work (first scan of the notes,
+      // code-worker is the thread that knows the project's files (src/main/code/map.ts looks for it beside itself).
+      // The other three programs: the app, the thread that does Cortex's slow work (first scan of the notes,
       // the embedding model, reading chat transcripts; src/main/vault.ts looks for it beside itself), and
       // the Cortex MCP server that Claude Code and Claude Desktop start with Ensemble's own binary as
       // Node (src/cortex/mcp-main.ts, out/main/cortex-mcp.js; src/main/cortex/connect.ts registers it).
       // Electron's own fs, without its .asar handling: electron-vite does not know the name.
-      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
+      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'code-worker': resolve('src/main/code/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
     },
   },
   preload: {
@@ -39,6 +40,6 @@ export default defineConfig({
     root: 'src/renderer',
     resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': shared } },
     plugins: [react(), tailwindcss(), csp],
-    build: { rollupOptions: { input: resolve('src/renderer/index.html') } },
+    build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), quick: resolve('src/renderer/quick.html') } } },
   },
 })

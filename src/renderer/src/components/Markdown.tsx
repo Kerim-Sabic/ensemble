@@ -12,6 +12,8 @@ import { AppFence, IUI_LANGS, UiFence } from './iui/Block'
 import { IuiContext, PlaceContext } from './iui/kit'
 import { placeOf } from './iui/keep'
 import { MdTable, scopeOf, TaskBox, TaskScope } from './iui/MdTable'
+import { linked, useCites, type Cites } from './sources/cites'
+import { SourceMark, SourcesLine } from './sources/SourceMark'
 
 const ABS_PATH = /^(?:[A-Za-z]:[\\/]|\/)[^\n]*$/
 
@@ -104,7 +106,12 @@ const chatFolder = (): string | null => {
 /** Keeps links to places on this computer, which the renderer's own filter would blank. */
 const keepLinks = (u: string): string => (NOTE.test(u) || isLocalHref(u) ? u : defaultUrlTransform(u))
 
+/** The sources of the answer being drawn. Given only once it has ended, so a streaming answer is never held up. */
+const CiteContext = createContext<Cites | null>(null)
+
 function Link({ href, children, onNote }: { href?: string; children?: ReactNode; onNote?(target: string): void }) {
+  const cites = useContext(CiteContext)
+  const cite = cites && href ? linked(cites, href) : undefined
   const note = !!href && !!onNote && NOTE.test(href)
   const local = href && !note && !/^https?:/i.test(href) ? localTarget(href, chatFolder()) : null
   const view = local && linkAction(local.path) === 'view' ? local.path : undefined
@@ -125,10 +132,21 @@ function Link({ href, children, onNote }: { href?: string; children?: ReactNode;
       (err) => s.toast(errorText(err), 'error'),
     )
   }
-  return (
+  const link = (
     <a onClick={follow} href={href} data-view-path={view} title={note ? decodeURIComponent((href || '').replace(NOTE, '')) : local ? local.path + (local.line ? `, line ${local.line}` : '') : href}>
       {children}
     </a>
+  )
+  if (!cite || !cites) return link
+  return (
+    <>
+      {link}
+      {/* Joined to the link's last word, so that a narrow column never leaves the mark alone on a line. */}
+      <span className="whitespace-nowrap">
+        <span className="select-none" aria-hidden>{'\u2060'}</span>
+        <SourceMark cite={cite} cites={cites} />
+      </span>
+    </>
   )
 }
 
@@ -334,8 +352,17 @@ export const Markdown = memo(function Markdown({
       </div>
     )
   }
+  // Only an agent's own message has sources: not notes, not what the person wrote.
+  const cites = useCites(msg || '', text, !streaming && !!msg && !onNote)
   const said = useMemo(() => ({ replyTo, msg }), [replyTo, msg])
   out = <TaskScope.Provider value={streaming ? '' : scopeOf(text)}><WholeText.Provider value={{ text, from: 0 }}>{out}</WholeText.Provider></TaskScope.Provider>
+  // Always there, so what has been done inside the answer is kept when its sources are found.
+  out = (
+    <CiteContext.Provider value={cites}>
+      {out}
+      {cites && <SourcesLine cites={cites} text={text} />}
+    </CiteContext.Provider>
+  )
   // A tab inside a live answer keeps the message it is in.
   return replyTo || msg ? <IuiContext.Provider value={said}>{out}</IuiContext.Provider> : out
 })

@@ -17,12 +17,12 @@
 // through a shell, and a branch is only ever named to it as refs/heads/<name>: a name cannot become a command or
 // an option.
 
-import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Chat, Item } from '@shared/types'
 import type { TraceRecord } from '@shared/trace'
 import { IMAGE_EXT } from '@shared/tools'
+import { git as quietGit } from './code/disk'
 import { askedOf, CHAT_FRESH, dismiss, planOf, rankSteps, readDismissed, TODO_FOR, type ChatFacts, type Dismissed, type Finished, type GitFacts, type HomeFacts } from '@shared/next-steps'
 
 export interface NextHost {
@@ -36,6 +36,8 @@ export interface NextHost {
   rows(chatId: string, accountId: string): Item[] | undefined
   /** The newest part of a chat's record since a moment, never more than `budget` bytes. */
   records(chatId: string, from: number, budget: number): Promise<TraceRecord[]>
+  /** A picture of the page a chat made since a moment (src/main/preview): it says more than any other picture of the work. */
+  look?(chatId: string, since: number): string | undefined
   /** Runs git in a folder and gives what it printed, or null when it failed. Replaced in checks. */
   git?: (cwd: string, args: string[]) => Promise<string | null>
   /** How long an answer waits for git before it goes without (ms). */
@@ -65,21 +67,15 @@ const norm = (p: string): string => {
   return process.platform === 'win32' ? r.toLowerCase() : r
 }
 
-/** Git, with nothing a project's own settings could start beside it, and nothing asked of the person. */
-export function runGit(cwd: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    try {
-      execFile(
-        'git',
-        ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off', ...args],
-        { cwd, timeout: GIT_MS, windowsHide: true, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } },
-        (err, out) => resolve(err ? null : String(out)),
-      )
-    } catch {
-      resolve(null)
-    }
-  })
-}
+/** Git, with nothing a project's own settings could start beside it (code/disk.ts), and nothing asked of the person. */
+export const runGit = (cwd: string, args: string[]): Promise<string | null> => quietGit(cwd, args, GIT_MS, 2 * 1024 * 1024)
+
+/**
+ * A filter in the folder's own settings is a program git starts to compare a file with what was committed. The page is
+ * drawn for folders the person has only just picked, so there nothing is compared. Filters in the person's own
+ * settings are theirs.
+ */
+const OWN_FILTER = /^(?!system\t|global\t)\w+\tfilter\./im
 
 /** The folder is inside a git project: a .git in it or above it. Nothing is started to find out. */
 async function inGit(cwd: string): Promise<boolean> {
@@ -95,7 +91,7 @@ async function inGit(cwd: string): Promise<boolean> {
 
 export class NextSteps {
   private dismissed: Dismissed | null = null
-  private chatCache = new Map<string, { key: string; facts: ChatFacts; done: Finished | null }>()
+  private chatCache = new Map<string, { key: string; facts: ChatFacts; done: Finished | null; began: number }>()
   private gitCache = new Map<string, { at: number; facts: GitFacts | null; run?: Promise<GitFacts | null> }>()
   /** The longest unbroken piece of work on the app's thread in the last answer, in ms. */
   private thread = 0
@@ -191,16 +187,23 @@ export class NextSteps {
 
   // ───────────── one chat ─────────────
 
+  /** The page's picture is drawn a moment after the work has ended, so it is asked for each time and not kept. */
+  private pictured<T extends { done: Finished | null; began: number }>(chatId: string, x: T): T {
+    const look = x.done && this.host.look?.(chatId, x.began)
+    return look ? { ...x, done: { ...x.done!, picture: look } } : x
+  }
+
   private async chat(chat: Chat, now: number, cost: Record<string, number>): Promise<{ facts: ChatFacts; done: Finished | null }> {
     const busy = this.host.busy(chat.id)
     const key = `${chat.updatedAt}:${busy ? 1 : 0}:${chat.recovery?.at || 0}:${chat.toReview?.n || 0}`
     const had = this.chatCache.get(chat.id)
-    if (had && had.key === key) return had
+    if (had && had.key === key) return this.pictured(chat.id, had)
     const facts: ChatFacts = { id: chat.id, title: chat.title, updatedAt: chat.updatedAt, busy }
     if (chat.recovery) facts.recovery = { at: chat.recovery.at, tasks: chat.recovery.tasks.length, agents: chat.recovery.agents.length }
     if (chat.toReview && chat.toReview.n > 0) facts.reviews = { n: chat.toReview.n, at: chat.toReview.at }
     const lead = this.host.lead(chat)
     let done: Finished | null = null
+    let began = 0
     if (!busy) {
       const [rows, recs] = await Promise.all([
         lead ? this.rows(chat.id, lead.id, cost) : Promise.resolve(null),
@@ -215,14 +218,15 @@ export class NextSteps {
       const read = this.slice(cost, 'check', () => fromRecord(recs, lead?.id))
       if (read.failed) facts.failed = read.failed
       if (read.done) {
+        began = read.began
         const picture = await firstThere(read.pictures)
         done = { chatId: chat.id, ...read.done, ...(picture ? { picture } : {}) }
       }
     }
-    const out = { key, facts, done }
+    const out = { key, facts, done, began }
     this.chatCache.set(chat.id, out)
     if (this.chatCache.size > 200) this.chatCache.delete(this.chatCache.keys().next().value as string)
-    return out
+    return this.pictured(chat.id, out)
   }
 
   /** The lead's rows: from the engine when the chat is open in it, otherwise from its file when that is small and whole. */
@@ -282,12 +286,18 @@ export class NextSteps {
     }
     const now = this.now()
     const since = `--since=${Math.floor((now - TODO_FOR) / 1000)}`
+    const settings = timed('git config', ['config', '--show-scope', '--name-only', '--list'])
+    /** Only where comparing files starts nothing. Not knowing counts as something. */
+    const compared = async (name: string, args: string[]): Promise<string | null> => {
+      const set = await settings
+      return set === null || OWN_FILTER.test(set) ? null : timed(name, args)
+    }
     const [status, refs, remote, log, diff, top] = await Promise.all([
-      timed('git status', ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
+      compared('git status', ['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=all']),
       timed('git branches', ['for-each-ref', '--sort=-committerdate', `--count=${BRANCHES}`, '--format=%(refname)%00%(upstream)%00%(upstream:track)%00%(committerdate:unix)%00%(objectname:short)%00%(HEAD)', 'refs/heads']),
       timed('git remotes', ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']),
       timed('git log', ['log', since, '--no-merges', '-n', '60', '-G(TODO|FIXME)', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--format=%x01%ct']),
-      timed('git diff', ['diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-G(TODO|FIXME)']),
+      compared('git diff', ['diff', 'HEAD', '-U0', '--ignore-submodules=all', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-G(TODO|FIXME)']),
       timed('git root', ['rev-parse', '--show-toplevel']),
     ])
     if (status === null && refs === null) return undefined
@@ -399,7 +409,7 @@ export function addedIn(patch: string, at: number): { file: string; text: string
  * From a chat's record: the check whose last run failed (a suite that passed later is not one), and what the last
  * request left behind: files changed, each check as it last ran, pictures made, and how the lead's reply ended.
  */
-export function fromRecord(recs: TraceRecord[], leadId?: string): { failed?: ChatFacts['failed']; done?: Omit<Finished, 'chatId' | 'picture'>; pictures: string[] } {
+export function fromRecord(recs: TraceRecord[], leadId?: string): { failed?: ChatFacts['failed']; done?: Omit<Finished, 'chatId' | 'picture'>; pictures: string[]; began: number } {
   let from = 0
   for (let i = recs.length - 1; i >= 0; i--) {
     const r = recs[i]
@@ -427,6 +437,7 @@ export function fromRecord(recs: TraceRecord[], leadId?: string): { failed?: Cha
     ...(bad ? { failed: { what: bad[0], summary: bad[1].summary, at: bad[1].at } } : {}),
     ...(end ? { done: { at: end.at, status: end.status, files: files.size, checks: [...checks].map(([what, v]) => ({ what, ...v })) } } : {}),
     pictures: pictures.reverse().slice(0, 4),
+    began: recs[from]?.ts || 0,
   }
 }
 

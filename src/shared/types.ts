@@ -226,6 +226,8 @@ export interface Settings {
   inspector: boolean
   /** Closing the window keeps the team running in the tray. */
   keepRunning: boolean
+  /** Work and its result open beside the chat by themselves when there is room. Absent is on. */
+  autoStage?: boolean
   /** Ctrl+Shift+Space brings the window up from anywhere. */
   globalHotkey: boolean
   launchAtLogin: boolean
@@ -273,6 +275,8 @@ export interface Settings {
   idleAccounts?: boolean
   /** A lighter reply for simple messages in Auto (on unless false), and, when true, activity questions answered without a provider. */
   quickReplies?: boolean
+  /** Know which files a request is about, and give them along with it (on unless false). src/main/code. */
+  projectMap?: boolean
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
@@ -303,6 +307,8 @@ export interface Settings {
    * Off: the lead is only offered a switch, as before.
    */
   handover: boolean
+  /** Tell an agent that goes in circles to step back, and get someone else in when it goes on (src/shared/circles.ts). Unset: on. */
+  noticeCircles?: boolean
   /** Each coding task in a git repository gets a worktree and branch of its own, reviewed before it is merged. Unset: on. */
   worktrees?: boolean
   /** Where task worktrees go. Unset: next to the project folder. */
@@ -410,6 +416,8 @@ export interface Chat {
   pace?: Pace
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
+  /** The request under way: since when, and how long ones like it usually take when enough is known (src/shared/pace.ts). Set by the app; gone when it ends. */
+  expect?: import('./pace').Expect
   /** Finished work that waits for the person's review in copies of its own: how many, and when the last of it finished. Set by the app. */
   toReview?: { n: number; at: number }
   /**
@@ -1376,6 +1384,10 @@ export type HubEvent =
   | { type: 'summon'; fresh?: boolean }
   /** What a chat has to show beside the conversation changed (src/shared/preview.ts). */
   | { type: 'result'; result: import('./preview').ResultState }
+  /** A question on the side, its answer as it is written, or its thread cleared (src/shared/side.ts). */
+  | import('./side').SideEvent
+  /** What the app knows of a project's files moved on, or likely places went along with a request (src/shared/code-map.ts). */
+  | import('./code-map').ProjectMapEvent
 
 export interface SendRequest {
   /** What the person pointed at in a page of this chat, and what should change there. The words of the message may be empty. */
@@ -1469,6 +1481,17 @@ export interface EnsembleApi extends OperatorBridge {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
 
+  /** Questions on the side: a thread of its own beside each chat that never touches the work (src/shared/side.ts). */
+  side(chatId: string): Promise<import('./side').SideTurn[]>
+  /** The person is typing one: the copy that answers is made ready. Calls no model. */
+  sidePrepare(chatId: string): Promise<void>
+  sideAsk(chatId: string, question: string): Promise<import('./side').SideTurn>
+  /** Stops the answer being written, or takes back one that waits. All of them without an id. */
+  sideStop(chatId: string, id?: string): Promise<void>
+  sideClear(chatId: string): Promise<void>
+  /** This answer was sent into the work. */
+  sideTold(chatId: string, id: string): Promise<void>
+
   /** What a chat has to show, pages and programs open beside it, and pointing at them (src/shared/preview.ts). */
   result(chatId: string): Promise<import('./preview').ResultState>
   previewOpen(chatId: string, shownId: string): Promise<import('./preview').OpenPreview | { error: string }>
@@ -1476,7 +1499,9 @@ export interface EnsembleApi extends OperatorBridge {
   /** Lets an open page load things from the web, or keeps it offline again. Reloads it. */
   previewOnline(id: string, on: boolean): Promise<import('./preview').OpenPreview>
   /** The element at a spot in the open page, in the page's own pixels. */
-  previewPoint(id: string, at: { x: number; y: number }): Promise<import('./preview').PointedAt | null>
+  previewPoint(id: string, at: { x: number; y: number; up?: number }): Promise<import('./preview').PointedAt | null>
+  /** Where these elements are now, in the page's own pixels, so pins stay on them. Null for one that is gone. */
+  previewWhere(id: string, selectors: string[]): Promise<(import('./preview').Box | null)[] | null>
   previewScroll(id: string, by: { x: number; y: number }): Promise<void>
   /** Tries styles or words on the page itself. Nothing is saved; null puts the element back. */
   previewTry(id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null): Promise<void>
@@ -1545,6 +1570,10 @@ export interface EnsembleApi extends OperatorBridge {
   /** What the team has learned about its models, and forgetting it. */
   learning(): Promise<ModelRecord[]>
   resetLearning(): Promise<void>
+  /** How long a message like this one usually takes, or null when too little is known. Its words stay in the window. */
+  paceFor(ask: import('./pace').PaceAsk): Promise<import('./pace').Guess | null>
+  /** How many finished jobs the time estimates rest on. */
+  paceKnown(): Promise<number>
 
   /** Sends home an agent that was started inside a chat. What it did stays readable. */
   removeAgent(chatId: string, agentId: string): Promise<void>
@@ -1873,6 +1902,20 @@ export interface EnsembleApi extends OperatorBridge {
   /** While a picture fills the window, the window's own buttons are drawn quietly on the dark. Windows only. */
   dimWindowButtons(on: boolean): Promise<void>
   presentLaunch(active: boolean): Promise<void>
+
+  /** Opens the quick ask bar (src/main/quick.ts). The other quick* calls are answered only to the bar's window. */
+  quickOpen(): Promise<void>
+  onQuickShow(cb: (v: import('./quick').QuickShow) => void): () => void
+  onQuickHidden(cb: () => void): () => void
+  onQuickBlur(cb: () => void): () => void
+  quickReady(): Promise<void>
+  quickShown(seq: number): Promise<void>
+  quickHide(): Promise<void>
+  quickSize(height: number): Promise<void>
+  quickWatch(chatId: string | null, answering: boolean): Promise<void>
+  quickScreen(text: string): Promise<Attachment | null>
+  quickMain(chatId: string): Promise<void>
+  quickTell(chatId: string): Promise<void>
   /** Restarts Ensemble on the downloaded version. */
   installUpdate(): Promise<void>
   /** The person's own browser through the Ensemble extension (src/main/hands/brave). */

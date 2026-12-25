@@ -172,7 +172,7 @@ export const Stage = memo(function Stage({
   const { scene, items, v } = useScene(chatId, account.id, at)
   const label = scene && labelOf(scene, cwd, lead)
   const setFocus = useStore((s) => s.setFocus)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
   const idle = at === null && fact && fact.status !== 'working' && fact.status !== 'needs'
   const waiting = at === null && fact?.status === 'working' && /^Waiting for /.test(fact.now)
   return (
@@ -203,7 +203,7 @@ export const Stage = memo(function Stage({
           label={`Open ${account.name}'s chat`}
           onClick={() => {
             setFocus(account.id)
-            setView('chat')
+            showChat()
             if (scene) revealItem(chatId, account.id, scene.id)
           }}
         >

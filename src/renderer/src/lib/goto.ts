@@ -1,6 +1,6 @@
 // The keyboard's moves between chats, run against the window's live state. The sums are in travel.ts.
 import { useEffect, useMemo } from 'react'
-import { agentKey, isGlobalView, leadOf, useStore, type State } from '@/store'
+import { agentKey, chatShown, isGlobalView, leadOf, useStore, type State } from '@/store'
 import { revealItem } from '@/components/chat/Transcript'
 import { startWatches, useWatches } from '@/components/watches/state'
 import { awaitsReview } from '@shared/work-copies'
@@ -68,7 +68,7 @@ export function goWant(w: Want): void {
   void s.openChat(w.chatId, w.accountId).then(() => {
     const now = useStore.getState()
     if (now.chatId !== w.chatId || isGlobalView(now.view)) return
-    if (now.view !== 'chat') now.setView('chat')
+    now.showChat()
     if (w.why === 'review') return openReviews(w.chatId)
     const who = w.accountId || leadOf(now, w.chatId)?.id
     if (!who) return
@@ -100,7 +100,7 @@ export function goNeedsMe(): void {
   startWatches()
   const s = useStore.getState()
   const list = wants(wantInput(s, useWatches.getState().inbox))
-  const next = s.view === 'chat' && afterRead?.from === s.chatId ? afterRead?.to : undefined
+  const next = chatShown(s) && afterRead?.from === s.chatId ? afterRead?.to : undefined
   const w = (next && list.find((item) => item.kind === 'chat' && item.chatId === next)) || nextWant(list, s)
   afterRead = undefined
   if (!w) {

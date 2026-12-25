@@ -87,7 +87,7 @@ function Detail({ row, cwd, chatId, working, applying, setApplying }: {
   const jump = async (): Promise<void> => {
     const s = useStore.getState()
     s.setModal(null)
-    s.setView('chat')
+    s.showChat()
     await s.openChat(chatId, row.accountId)
     revealItem(chatId, row.accountId, row.at)
   }

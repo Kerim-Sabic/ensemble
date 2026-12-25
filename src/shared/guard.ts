@@ -181,6 +181,7 @@ const TEAM: Record<string, ToolClass> = {
   goal_report: 'team',
   loop_update: 'team',
   shared_project_people: 'team',
+  find_code: 'read',
   chat_history_search: 'private',
   memory_search: 'private',
   vault_search: 'private',
@@ -291,6 +292,8 @@ function sortTeam(name: string, i: Record<string, unknown>): Sorted {
       return { cls, summary: `Set a goal the team keeps working on by itself: "${short(i.text ?? i.goal, 70)}"` }
     case 'loop_start':
       return { cls, summary: `Start a loop that sends itself again: "${short(i.prompt ?? i.text, 70)}"` }
+    case 'find_code':
+      return { cls, summary: `Search the code in the folder for "${short(i.question || i.about, 70)}"` }
     case 'computer':
       return { cls, summary: 'Control the mouse and keyboard of this computer' }
     case 'your_browser':
