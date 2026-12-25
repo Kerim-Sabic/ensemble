@@ -50,7 +50,15 @@ interface Work {
   ranCommands: boolean
   shown: Set<string>
   todo: string | null
+  /** The last thing the agent said, and whether it is an answer rather than a word along the way. */
   last: string
+  complete: boolean
+  /** Answers that were complete when only the app's own words came in after them. What follows is added to them. */
+  said: string[]
+  /** Words with a name of their own (TurnInput.ref) in the message that is about to be sent. */
+  carried: TurnInput[]
+  /** The names of words this reply is not known to have read. */
+  missed: string[]
   steps: number
   total?: TokenCount
   stopTimer: ReturnType<typeof setTimeout> | undefined
@@ -265,7 +273,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.rows.clear()
     const work: Work = {
       startedAt: Date.now(), steers: [], turnId: null, settle: null, stop: new AbortController(), open: new Map(), texts: new Map(), printed: new Map(),
-      ranCommands: false, shown: new Set(), todo: null, last: '', steps: 0, stopTimer: undefined,
+      ranCommands: false, shown: new Set(), todo: null, last: '', complete: false, said: [], carried: [], missed: [], steps: 0, stopTimer: undefined,
     }
     this.work = work
     if (this.o.guard || allowNativeVideo(this.o, first) || this.resting()) return this.runOld(first, work)
@@ -278,14 +286,14 @@ export class CodexLiveRuntime implements AgentRuntime {
         if ((await Promise.race([this.ready(), stopped])) === 'stopped' || this.interrupted) over = { stopped: true }
         else {
           // Words that came while the program was starting go in with the message itself.
-          input = joined(input, work.steers.splice(0))
+          input = this.carry(work, input)
           over = await this.turn(input, work, () => { sent = true })
         }
       } catch (e) {
         if (this.disposed) return
         if (this.interrupted) over = { stopped: true }
         // Nothing has reached the model yet, or the program refused to begin: the older way can do this reply from the start.
-        else if ((!sent || e instanceof WireError) && turn === 0) return this.runOld(joined(input, work.steers.splice(0)), work)
+        else if ((!sent || e instanceof WireError) && turn === 0) return this.runOld(this.carry(work, input), work)
         else over = { error: (e as Error).message }
       }
       if (this.disposed) return
@@ -294,7 +302,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       if (this.disposed) return
       if (this.interrupted) break
       if (late) input = late
-      else if (work.steers.length) input = joined(work.steers.shift()!.input, work.steers.splice(0))
+      else if (work.steers.length) input = this.carry(work)
       else break
     }
     this.finish(work, over)
@@ -337,7 +345,26 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.spoken = true
     this.emit({ type: 'session', sessionId: this.openId!, model: this.o.model || this.o.defaultModel || undefined })
     this.emit({ type: 'progress', kind: 'accepted' })
+    this.takenIn(work, work.carried.splice(0))
     this.passOn(work)
+  }
+
+  /** One message out of what was said meanwhile, behind `first` if there is one. */
+  private carry(work: Work, first?: TurnInput, words = work.steers.splice(0).map((s) => s.input)): TurnInput {
+    work.carried.push(...words)
+    return joined(first ? [first, ...words] : words)
+  }
+
+  /** These words stand in the conversation now. */
+  private takenIn(work: Work, words: TurnInput[]): void {
+    if (!words.length) return
+    // A report that was complete when only a note of the app's came in still counts, whatever is said about the note.
+    if (work.complete && work.last && words.every((w) => w.origin.kind === 'peer')) {
+      work.said.push(work.last)
+      work.last = ''
+    }
+    work.complete = false
+    for (const w of words) if (w.ref) this.emit({ type: 'steered', ref: w.ref })
   }
 
   /**
@@ -376,7 +403,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       type: 'turn-end',
       requestedEffort: this.o.effort || undefined,
       status: stopped ? 'interrupted' : error ? 'error' : 'done',
-      resultText: work.last,
+      resultText: [...work.said, work.last].filter(Boolean).join('\n\n'),
       durationMs: Date.now() - work.startedAt,
       steps: work.steps,
       tokens: t?.outputTokens || undefined,
@@ -384,6 +411,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       usageRunning: usage ? true : undefined,
       reason: error ? (limit ? 'limit' : auth ? 'auth' : 'other') : undefined,
       error,
+      ...(work.missed.length ? { missed: work.missed } : {}),
     })
   }
 
@@ -426,16 +454,24 @@ export class CodexLiveRuntime implements AgentRuntime {
    * model to look again. Neither is ever sent twice.
    */
   private async lateWords(work: Work): Promise<TurnInput | null> {
+    const { wire } = this
     await Promise.all(work.steers.map((s) => s.answered))
     const all = work.steers.splice(0)
-    if (all.some((s) => s.state === 'unclear' && !s.written)) {
+    const unclear = all.filter((s) => s.state === 'unclear' && !s.written)
+    // The app gives its own words again with the next reply. This program may still hold them, so it goes: they are read once.
+    const again = unclear.flatMap((s) => s.input.ref || [])
+    if (again.length) {
+      work.missed.push(...again)
+      if (wire) this.drop(wire)
+    }
+    if (unclear.length > again.length) {
       this.emit({ type: 'notice', level: 'warn', text: 'It is not certain that your last message reached the agent. Send it again if the reply does not take it into account.' })
     }
-    const missed = all.filter((s) => !s.written && s.state !== 'unclear')
+    const missed = all.filter((s) => !s.written && s.state !== 'unclear').map((s) => s.input)
     const unread = all.some((s) => s.written && !s.read)
     if (!missed.length && !unread) return null
     const look: TurnInput = { text: '(The last message above came in just as you were finishing. Read it and take it into account.)', origin: { kind: 'human' } }
-    return missed.length ? joined(unread ? look : missed.shift()!.input, missed) : look
+    return this.carry(work, unread ? look : undefined, missed)
   }
 
   // ---- What the program says ----
@@ -465,6 +501,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     switch (method) {
       case 'turn/completed': {
         const turn = p.turn as { status: string; error?: TurnFailure | null }
+        if (turn.status === 'completed') work.complete = true
         work.settle?.(turn.status === 'completed' ? {}
           : turn.status === 'interrupted' ? (this.interrupted ? { stopped: true } : { error: 'The agent stopped before finishing.' })
           : { error: turn.error?.message || 'The agent stopped before finishing.', info: turn.error?.codexErrorInfo })
@@ -547,6 +584,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       this.emit({ type: 'tool-start', id, name, input })
     }
     work.open.set(id, { name, input })
+    work.complete = false
   }
 
   private end(work: Work, id: string, output: string, isError: boolean): void {
@@ -579,12 +617,16 @@ export class CodexLiveRuntime implements AgentRuntime {
     switch (item.type) {
       case 'userMessage': {
         const s = item.clientId ? work.steers.find((x) => x.id === item.clientId) : undefined
-        if (s) s.written = true
-        return
+        if (!s || s.written) return
+        s.written = true
+        return this.takenIn(work, [s.input])
       }
       case 'agentMessage':
         if (!done) return this.emit({ type: 'progress', kind: 'writing' })
-        if (item.text) work.last = item.text
+        if (item.text) {
+          work.last = item.text
+          work.complete = !item.phase || item.phase === 'final_answer'
+        }
         return this.saidAll(work, 'text', item.id, item.text || '')
       case 'reasoning':
         if (!done) return this.emit({ type: 'progress', kind: 'thinking' })
@@ -697,8 +739,6 @@ export class CodexLiveRuntime implements AgentRuntime {
     const work = this.work
     if (!work || this.interrupted) return
     this.interrupted = true
-    // What was said and not yet read goes with the stopped work.
-    work.steers = []
     work.stop.abort()
     if (work.turnId) await this.stopTurn(work)
   }
@@ -763,6 +803,7 @@ export class CodexLiveRuntime implements AgentRuntime {
         askQuestion: (q, s) => host.askQuestion(q, s),
         emit: (ev) => {
           if (ev.type === 'session') this.threadId = ev.sessionId
+          if (ev.type === 'progress' && ev.kind === 'accepted') for (const w of work.carried.splice(0)) if (w.ref) host.emit({ type: 'steered', ref: w.ref })
           if (ev.type === 'turn-end' && this.old === old) {
             this.old = null
             this.work = null
@@ -772,8 +813,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       } satisfies RuntimeHost,
     })
     this.old = old
-    const words = joined(input, work.steers.splice(0))
-    old.send(words)
+    old.send(this.carry(work, input))
     this.briefed = true
     this.spoken = true
   }
@@ -782,9 +822,8 @@ export class CodexLiveRuntime implements AgentRuntime {
 interface OwnConfig { model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[] } | null }
 
 /** One message out of several, in the order they were said. */
-function joined(first: TurnInput, more: (Steer | TurnInput)[]): TurnInput {
-  if (!more.length) return first
-  const rest = more.map((m) => ('input' in m ? m.input : m))
+function joined([first, ...rest]: TurnInput[]): TurnInput {
+  if (!rest.length) return first
   const images = [first, ...rest].flatMap((m) => m.images || [])
   return {
     ...first,

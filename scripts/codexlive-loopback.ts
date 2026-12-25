@@ -93,6 +93,12 @@ const refusals: Record<string, (res: http.ServerResponse) => void> = {
   limit: (res) => void res.writeHead(429, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { type: 'usage_limit_reached', message: 'The usage limit has been reached', plan_type: 'pro', resets_at: Math.round(Date.now() / 1000) + 3600 } })),
   auth: (res) => void res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'Your sign-in is no longer valid.' } })),
   server: (res) => void res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Something broke.' } })),
+  breaks: (res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const send = (type: string, payload: object): void => void res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`)
+    send('response.created', { response: { id: 'r', status: 'in_progress' } })
+    void slowly(send, Array.from({ length: 20 }, (_, i) => `half${i} `), 50).then(() => res.destroy())
+  },
   cut: (res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.write(`event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: { id: 'r', status: 'in_progress' } })}\n\n`)
@@ -180,7 +186,9 @@ class Agent {
     return this.events.filter((e) => e.type === type) as never
   }
   async end(n = this.of('turn-end').length + 1, ms?: number): Promise<Extract<RuntimeEvent, { type: 'turn-end' }>> {
-    await until(`turn ${n} of an agent to end`, () => this.of('turn-end').length >= n, ms)
+    await until(`turn ${n} of an agent to end`, () => this.of('turn-end').length >= n, ms).catch((e: Error) => {
+      throw new Error(`${e.message}. Last: ${this.events.slice(-6).map((x) => JSON.stringify(x).slice(0, 160)).join(' ')}`)
+    })
     return this.of('turn-end')[n - 1]
   }
   async turn(text: string, images?: string[]): Promise<Extract<RuntimeEvent, { type: 'turn-end' }>> {
@@ -347,6 +355,113 @@ const parts: Record<string, () => Promise<void>> = {
     }
     await Promise.all([0, 1, 2, 3].map(one))
     pass(`Words at the very end of a turn, 56 times: every one read exactly once (${tally.same} in the turn, ${tally.next} in one started for them, ${tally.refused} handed back for the next message).`)
+  },
+
+  async refs() {
+    // The app's own words have a name. What it is told about them (read: `steered`, not read: `missed`, or nothing when the
+    // reply was stopped or failed) is what the model's next request shows, so they are given again exactly when they must be.
+    const note = (a: Agent, ref: string): boolean => a.rt.steer!({ text: `NOTE ${ref} END`, ref, origin: { kind: 'peer', name: 'Ensemble' } })
+    const told = (a: Agent, ref: string): number => a.of('steered').filter((e) => e.ref === ref).length
+    const seen: string[] = []
+    const settled = async (a: Agent, ref: string, what: string): Promise<void> => {
+      const end = a.of('turn-end').at(-1)!
+      const n = told(a, ref)
+      assert.ok(n <= 1, `${what}: said to be read ${n} times`)
+      await a.turn(`after ${ref} [[plain]]`)
+      const stands = users(carrying(`after ${ref} `)!).filter((u) => u.includes(`NOTE ${ref} END`)).length
+      assert.equal(stands, n, `${what}: said to be read ${n} times, and stands there ${stands} times`)
+      if (end.status === 'done') assert.equal(n + (end.missed?.includes(ref) ? 1 : 0), 1, `${what}: neither read nor missed`)
+      seen.push(`${what}: ${n ? 'read' : 'given back'}`)
+    }
+    await Promise.all([
+      async () => {
+        const a = new Agent('new')
+        a.send('refs-command [[command]]')
+        await until('the command to print', () => a.of('tool-live').length > 0)
+        assert.equal(note(a, 'one'), true)
+        assert.equal(told(a, 'one'), 0, 'accepted is not read')
+        const end = await a.end()
+        assert.ok(a.of('steered')[0].at < a.of('turn-end')[0].at)
+        assert.deepEqual([end.status, end.resultText, end.missed], ['done', 'The command is done.', undefined])
+        await settled(a, 'one', 'during a command')
+        a.rt.dispose()
+      },
+      async () => {
+        const a = new Agent('new')
+        a.send('refs-start [[short]]')
+        note(a, 'two')
+        await a.end()
+        await settled(a, 'two', 'while starting')
+        a.rt.dispose()
+      },
+      async () => {
+        const a = new Agent('new')
+        scripts.hold = () => [shell(ticks('hold', 60, 200)), say('Never said.')]
+        a.send('refs-stop [[hold]]')
+        await until('the command to run', () => a.of('tool-live').length > 0)
+        note(a, 'three') // Words during a command are read at once, so Stop comes right behind them.
+        void a.rt.interrupt()
+        assert.equal((await a.end()).status, 'interrupted')
+        await settled(a, 'three', 'Stop during a command')
+        a.send('refs-stop-stream [[stream]]')
+        const n = a.of('text-delta').length
+        await until('words', () => a.of('text-delta').length > n + 3)
+        note(a, 'four')
+        await pause(150)
+        void a.rt.interrupt()
+        assert.equal((await a.end()).status, 'interrupted')
+        await settled(a, 'four', 'Stop while it writes')
+        a.rt.dispose()
+      },
+      async () => {
+        const a = new Agent('new')
+        a.send('refs-breaks [[breaks]]')
+        await until('words', () => a.of('text-delta').length > 3)
+        note(a, 'five')
+        const end = await a.end()
+        assert.equal(end.status, 'error')
+        await settled(a, 'five', 'the connection breaks')
+        a.send('refs-dies [[stream]]')
+        const n = a.of('text-delta').length
+        await until('words', () => a.of('text-delta').length > n + 3)
+        note(a, 'six')
+        await pause(150)
+        ;(a.rt as unknown as { wire: CodexWire }).wire.kill()
+        assert.equal((await a.end()).status, 'error')
+        await settled(a, 'six', 'the program dies')
+        a.rt.dispose()
+      },
+      async () => {
+        // Around the end: a finished answer still counts, whatever is said about the note.
+        const a = new Agent('new')
+        for (let i = 0; i < 12; i++) {
+          const n = a.of('turn-end').length + 1
+          const texts = a.of('text-end').length
+          a.send(`refs-late ${i} [[short]]`)
+          await until('the last words', () => a.of('text-end').length > texts)
+          const wait = performance.now() + ((i * 7) % 12) * 0.9
+          while (performance.now() < wait) await new Promise((r) => setImmediate(r))
+          const took = note(a, `late${i}`)
+          const end = await a.end(n)
+          assert.match(end.resultText, /^a b c/)
+          if (!took) continue
+          assert.equal(end.status, 'done')
+          await settled(a, `late${i}`, 'at the very end')
+        }
+        a.rt.dispose()
+      },
+      async () => {
+        const a = new Agent('old')
+        a.send('refs-old [[command]]')
+        await until('the older one to start its command', () => a.of('tool-start').length > 0)
+        await pause(700)
+        note(a, 'seven')
+        await a.end()
+        await settled(a, 'seven', 'the older way')
+        a.rt.dispose()
+      },
+    ].map((f) => f()))
+    pass(`What is said about the app's own words is what the model's next request shows: ${[...new Set(seen)].join('; ')} (${seen.length} cases).`)
   },
 
   async live() {
@@ -659,6 +774,7 @@ try {
   failures.push('end')
   console.error(`FAIL · ${(e as Error).message}`)
 } finally {
+  for (const w of CodexWire.running) w.kill()
   model.closeAllConnections()
   model.close()
   tools.stop()

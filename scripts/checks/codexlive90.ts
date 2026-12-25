@@ -76,8 +76,14 @@ class Program extends EventEmitter {
   spent(): void {
     this.tell('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens: 100, cachedInputTokens: 60, cacheWriteInputTokens: 0, outputTokens: 9, reasoningOutputTokens: 2, totalTokens: 109 }, last: { totalTokens: 50 }, modelContextWindow: 1000 } })
   }
-  say(text: string): void {
-    this.item('completed', { type: 'agentMessage', id: `m${Math.random()}`, text })
+  say(text: string, phase?: string): void {
+    this.item('completed', { type: 'agentMessage', id: `m${Math.random()}`, text, phase })
+  }
+  /** Puts the words steered in last (or `back` before that) into the conversation. */
+  takes(back = 1): void {
+    const item = { type: 'userMessage', id: `u${Math.random()}`, clientId: this.made('turn/steer').at(-back).clientUserMessageId, content: [] }
+    this.item('started', item)
+    this.item('completed', item)
   }
   over(status = 'completed', error: Any = null): void {
     this.tell('turn/completed', { turn: { id: `turn-${this.turns}`, status, error } })
@@ -318,6 +324,104 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       a.rt.dispose()
     }
 
+    // ---- The app's own words: a report or a note, by name
+    {
+      const a = agent()
+      const note = (ref: string): boolean => a.rt.steer({ text: `NOTE ${ref}`, ref, origin: { kind: 'peer', name: 'Ensemble' } })
+      const read = (): string[] => a.of('steered').map((e) => e.ref)
+      const end = () => a.of('turn-end').at(-1)!
+      const sent = (p: Program, n: number) => until('the steer', () => p.made('turn/steer').length === n)
+      a.rt.send(a.human('one'))
+      note('early')
+      const p = await (async () => { await until('the turn', () => a.of('progress').length > 0, 4000); return Program.all.at(-1)! })()
+      same('codexlive90: a note that came while the program started is in the message, and read with it', [textsOf(p), read()], [['one\n\nNOTE early'], ['early']])
+      note('a')
+      await sent(p, 1)
+      await pause(20)
+      same('codexlive90: a note that was only accepted is not read yet', read(), ['early'])
+      p.takes()
+      await until('the word of it', () => read().length === 2)
+      p.say('Report.', 'final_answer'); p.spent(); p.over(); await a.ends(1)
+      same('codexlive90: it is read, said once, when it stands in the conversation', [read(), end().missed, end().resultText], [['early', 'a'], undefined, 'Report.'])
+
+      // A finished report still counts, whatever is said about a note that came right after it.
+      await a.go('two')
+      p.say('Outcome: done', 'final_answer')
+      note('b'); await sent(p, 2); p.takes()
+      p.say('Nothing to add.', 'final_answer'); p.spent(); p.over(); await a.ends(2)
+      same('codexlive90: a report that was complete is kept when a note comes after it', end().resultText, 'Outcome: done\n\nNothing to add.')
+      await a.go('three')
+      p.say('I will look first.', 'commentary')
+      note('c'); await sent(p, 3); p.takes()
+      p.say('Outcome: done', 'final_answer'); p.spent(); p.over(); await a.ends(3)
+      same('codexlive90: a remark on the way is not taken for the report', end().resultText, 'Outcome: done')
+      await a.go('four')
+      p.say('First answer.', 'final_answer')
+      a.rt.steer(a.human('do it differently')); await sent(p, 4); p.takes()
+      p.say('Second answer.', 'final_answer'); p.spent(); p.over(); await a.ends(4)
+      same('codexlive90: what the person says after an answer gets a new one, as before', end().resultText, 'Second answer.')
+
+      // Refused, because the turn had just ended: a turn of its own inside the same reply.
+      p.on2 = (m) => (m === 'turn/steer' ? new Error('no active turn to steer') : undefined)
+      await a.go('five')
+      const turns = p.turns
+      p.say('Outcome: done', 'final_answer')
+      note('d'); await sent(p, 5)
+      p.over()
+      await until('a turn for it', () => p.turns === turns + 1 && read().includes('d'))
+      p.say('That changes one thing.', 'final_answer'); p.over(); await a.ends(5)
+      same('codexlive90: a note that came too late is read in a turn of its own, and the report kept', [read().filter((x) => x === 'd').length, end().missed, end().resultText], [1, undefined, 'Outcome: done\n\nThat changes one thing.'])
+
+      // Stopped: what the program still wrote down is read, the rest is not.
+      p.on2 = () => undefined
+      await a.go('six')
+      note('e'); note('f'); await sent(p, 7)
+      void a.rt.interrupt()
+      p.takes(2)
+      p.over('interrupted'); await a.ends(6)
+      same('codexlive90: Stop: a note that reached the conversation is said to be read, one that did not is left to be given again', [end().status, read().slice(-1), end().missed], ['interrupted', ['e'], undefined])
+
+      // Never answered: given again by the app, so the program that may still hold it goes.
+      L.openMs = 60
+      p.on2 = (m) => (m === 'turn/steer' ? 'silent' : undefined)
+      await a.go('seven')
+      p.say('Outcome: done', 'final_answer')
+      note('g'); await sent(p, 8)
+      p.over(); await a.ends(7)
+      same('codexlive90: a note nobody can vouch for is listed as missed, without bothering the person', [end().status, end().missed, end().resultText, read().includes('g'), a.of('notice').length], ['done', ['g'], 'Outcome: done', false, 0])
+      L.openMs = kept.openMs
+      const q = await a.go('eight')
+      check('codexlive90: and the program that may still hold it is gone before the next message', q !== p && p.killed && q.made('thread/resume').length === 1)
+      q.over(); await a.ends(8)
+      same('codexlive90: a miss is told once', end().missed, undefined)
+      a.rt.dispose()
+
+      // The older way: a run is stopped to take them in, and the next one says when it has them.
+      const runs: Any[][] = [
+        [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'item.completed', item: { id: 'x', type: 'agent_message', text: 'Outcome: done', phase: 'final_answer' } }, 'wait'],
+        [{ type: 'turn.started' }, { type: 'item.completed', item: { id: 'y', type: 'agent_message', text: 'Nothing to add.', phase: 'final_answer' } }, { type: 'turn.completed', usage: null }],
+      ]
+      const events: RuntimeEvent[] = []
+      const older = new (class extends (CodexRuntime as unknown as new (o: Any) => Any) {
+        makeThread(): Any {
+          return { runStreamed: async (_: Any, { signal }: { signal: AbortSignal }) => ({ events: (async function* () {
+            for (const ev of runs.shift()!) {
+              if (ev !== 'wait') yield ev
+              else if (!signal.aborted) await new Promise((r) => signal.addEventListener('abort', r, { once: true }))
+            }
+          })() }) }
+        }
+      })({ account: { id: 'gpt', name: 'Fixture', provider: 'chatgpt' }, configDir: home, cwd, permission: 'ask', executable: 'scripted', host: { emit: (e: RuntimeEvent) => void events.push(e) } })
+      older.send(a.human('one'))
+      await until('its report', () => events.some((e) => e.type === 'text-end'))
+      older.steer({ text: 'NOTE h', ref: 'h', origin: { kind: 'peer', name: 'Ensemble' } })
+      const early = events.some((e) => e.type === 'steered')
+      await until('its end', () => events.some((e) => e.type === 'turn-end'))
+      const over = events.at(-1) as Extract<RuntimeEvent, { type: 'turn-end' }>
+      same('codexlive90: the older way says the same: read once the run that carries it has begun, and the report is kept', [early, events.filter((e) => e.type === 'steered'), over.status, over.missed, over.resultText], [false, [{ type: 'steered', ref: 'h' }], 'done', undefined, 'Outcome: done\n\nNothing to add.'])
+      older.dispose()
+    }
+
     // ---- Stop
     {
       const a = agent()
@@ -433,8 +537,12 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       f.rt.send(f.human('first'))
       await pause(10)
       f.rt.steer(f.human('and second'))
+      f.rt.steer({ text: 'and a note', ref: 'n1', origin: { kind: 'peer', name: 'Ensemble' } })
       await until('the older way', () => seen.length === 3)
-      same('codexlive90: a silent program: the reply goes the older way with all that was said, unbriefed', [seen[2].text, seen[2].o.briefed, seen[2].o.resumeId], ['first\n\nand second', false, undefined])
+      same('codexlive90: a silent program: the reply goes the older way with all that was said, unbriefed', [seen[2].text, seen[2].o.briefed, seen[2].o.resumeId], ['first\n\nand second\n\nand a note', false, undefined])
+      const before = f.of('steered').length
+      last.o.host.emit({ type: 'progress', kind: 'accepted' })
+      same('codexlive90: a note in it is read once that turn has begun', [before, f.of('steered').map((e) => e.ref)], [0, ['n1']])
       finish('thread-9'); await f.ends(1)
       const m = Program.all.length
       f.rt.send(f.human('next'))

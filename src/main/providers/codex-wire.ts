@@ -14,6 +14,8 @@ export interface LiveItem {
   id: string
   clientId?: string | null
   text?: string
+  /** What a message of the agent's is, where the model says so: commentary, partial_answer or final_answer. */
+  phase?: string | null
   summary?: string[]
   command?: string
   aggregatedOutput?: string | null
