@@ -1327,14 +1327,15 @@ export class DemoRuntime implements AgentRuntime {
       }
       await this.mark(finished, [5])
       await this.think('All the reports are in. Checking the pieces fit together before answering.', 700)
-      await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, testRun('all', 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s'), 1400)
-      // Open the finished page and try the toggle, the way a person would check it.
-      if (this.o.tools.some((t) => t.name === 'show_result')) {
+      // The page gets better first, so the tests cover what is handed over.
+      if (fs.existsSync(demoSitePage(this.o.cwd)) && this.o.tools.some((t) => t.name === 'show_result')) {
         const [site, style] = writeDemoSite(this.o.cwd, 2)
         await this.tool('Edit', { file_path: site.file, old_string: '  <header>\n    <h1>', new_string: '  <header>\n    <img src="hero.svg" alt="A paper boat on still water">\n    <h1>' }, 'Applied 1 edit', 400)
         await this.tool('Edit', { file_path: style.file, old_string: 'font-size: 34px;', new_string: 'font-size: 46px;' }, 'Applied 1 edit', 300)
         await this.call('show_result', { title: 'Pricing page', path: site.file, note: 'Now with the picture, yearly prices and the Team plan standing out' })
       }
+      await this.tool('Bash', { command: 'npm test', description: 'Run the test suite' }, testRun('all', 'Test Files  12 passed (12)\n     Tests  87 passed (87)\n  Duration  3.41s'), 1400)
+      // Open the finished page and try the toggle, the way a person would check it.
       const page = await this.call('browser', { action: 'open', url: fs.existsSync(demoSitePage(this.o.cwd)) ? demoSitePage(this.o.cwd) : demoPage() })
       const annual = /\[(\d+)\] button "Annual/.exec(page)?.[1]
       if (annual) {
@@ -1578,13 +1579,13 @@ export class DemoRuntime implements AgentRuntime {
       'Applied 1 edit',
       600,
     )
-    await this.tool('Bash', { command: `npx vitest run ${api ? 'src/api' : 'src/pages'}`, description: api ? 'Run the API tests' : 'Run the page tests' }, testRun(api ? 'src/api' : 'src/pages', 'Test Files  3 passed (3)\n     Tests  14 passed (14)'), 1100)
     // The page as it will look, on show as soon as there is something to look at.
-    if (isTask && !api && this.o.tools.some((t) => t.name === 'show_result')) {
+    if (isTask && /title="[^"]*pricing page/i.test(input.text) && this.o.tools.some((t) => t.name === 'show_result')) {
       const files = writeDemoSite(this.o.cwd, 1)
       for (const f of files.slice(0, 2)) await this.tool('Write', { file_path: f.file, content: f.content }, 'File created', 500)
       await this.call('show_result', { title: 'Pricing page', path: files[0].file, note: 'A first look: the three plans. The picture and yearly prices come next' })
     }
+    await this.tool('Bash', { command: `npx vitest run ${api ? 'src/api' : 'src/pages'}`, description: api ? 'Run the API tests' : 'Run the page tests' }, testRun(api ? 'src/api' : 'src/pages', 'Test Files  3 passed (3)\n     Tests  14 passed (14)'), 1100)
     const text = isTask
       ? api
         ? 'Done.\n\n- Created `src/api/checkout.ts` with `createCheckout(plan)` and the webhook handler\n- Added `src/api/checkout.test.ts`\n- `npx vitest run src/api` passes (14 tests)\n\nNothing left open.'
