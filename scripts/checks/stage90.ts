@@ -1,12 +1,17 @@
-// The room beside the chat (9.0): how it is shared, what opens there by itself and when it leaves the person alone.
-import { chatWidth, GAP, nextStage, onStage, ROOM_FOR_BOTH, showsWork, worthShowing, type StageFacts } from '../../src/renderer/src/lib/stage'
+// The room beside the chat (9.0): how it is shared, the tabs and their keys, what opens there by itself and when the
+// person is left alone, how finished work is named, and where the buttons for an agent that waits are.
+import {
+  askPlace, askWords, chatWidth, endingOf, ENDINGS, GAP, nextStage, offersResult, onStage, plainPaths, readyWords, ROOM_FOR_BOTH,
+  showsWork, STAGE_TABS, tabForKey, tabOf, worthShowing, type StageFacts,
+} from '../../src/renderer/src/lib/stage'
 import type { ResultState, Shown } from '../../src/shared/preview'
+import type { Item, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
 export default function checks(c: Ctx): void {
   // ---- the room ----
-  c.same('stage: what is about the open chat goes on it, what is about everything does not', (['chat', 'live', 'team', 'flow', 'result', 'sources', 'side', 'memory', 'library', 'now', 'inbox', 'away'] as const).filter(onStage), ['live', 'team', 'flow', 'result', 'sources', 'side'])
-  c.same('stage: these draw who is at work, so the strip above the message box rests', (['live', 'team', 'flow', 'result', 'sources', 'side', null] as const).map(showsWork), [true, true, true, false, false, false, false])
+  c.same('stage: what is about the open chat goes on it, what is about everything does not', (['chat', 'live', 'team', 'flow', 'result', 'sources', 'side', 'memory', 'library', 'now', 'inbox', 'away'] as const).filter(onStage), ['live', 'team', 'flow', 'result', 'sources'])
+  c.same('stage: these draw who is at work, so the strip above the message box rests', (['live', 'team', 'flow', 'result', 'sources', null] as const).map(showsWork), [true, true, true, false, false, false])
   c.same('stage: one at a time where there is no room for both', [chatWidth(ROOM_FOR_BOTH - 1, null), chatWidth(600, 420)], [null, null])
   const widths = [900, 1012, 1172, 1440, 1700, 2560]
   c.check('stage: the chat keeps a readable column and the stage gets the larger part, at every size', widths.every((w) => {
@@ -25,13 +30,45 @@ export default function checks(c: Ctx): void {
   ], ['a', 'b', 'c', undefined, 'e'])
   c.same('stage: the newest one that is worth it, and nothing from before', [worthShowing(state(thing('new', { kind: 'document', at: at + 2 }), thing('page', { at: at + 1 })))?.id, worthShowing(state(thing('old')), at + 1), worthShowing(undefined)], ['page', undefined, undefined])
 
-  // ---- when it opens ----
-  const f = (more: Partial<StageFacts> = {}): StageFacts => ({ view: 'chat', both: true, held: null, working: false, result: undefined, seen: 0, sourced: false, touching: false, ...more })
-  c.same('stage: a quick answer leaves the chat alone, work opens beside it, a result takes its place', [nextStage(f()), nextStage(f({ working: true })), nextStage(f({ view: 'live', working: true, result: thing('a') })), nextStage(f({ result: thing('a') }))], [null, 'live', 'result', 'result'])
+  // ---- the tabs ----
+  c.same('tabs: always these, in this order, each with its key', STAGE_TABS.map((t) => `${t.key} ${t.label} ${t.value}`), ['1 Chat chat', '2 Live live', '3 Result result', '4 Team flow', '5 Sources sources'])
+  c.same('tabs: the keys lead to them, other keys lead nowhere, and side by side lights Live', [['1', '2', '3', '4', '5', '6', 'a'].map((k) => tabForKey(k) ?? '-'), tabOf('team'), tabOf('flow')], [['chat', 'live', 'result', 'flow', 'sources', '-', '-'], 'live', 'flow'])
+
+  // ---- what opens by itself, and what stays still ----
+  const f = (more: Partial<StageFacts> = {}): StageFacts => ({ view: 'chat', both: true, held: null, working: false, worth: false, opened: false, result: undefined, seen: 0, sourced: false, touching: false, looking: false, ...more })
+  const work = (more: Partial<StageFacts> = {}): StageFacts => f({ working: true, worth: true, ...more })
+  c.same('stage: a quick answer leaves the chat alone', [nextStage(f()), nextStage(f({ working: true }))], [null, null])
+  c.same('stage: work of some size opens Live beside the chat, once', [nextStage(work()), nextStage(work({ view: 'sources' })), nextStage(work({ opened: true })), nextStage(work({ view: 'live', opened: true }))], ['live', 'live', null, null])
+  const views = ['chat', 'live', 'team', 'flow', 'result', 'sources', 'memory', 'now'] as const
+  c.same('stage: while the work goes on the view never changes, whatever arrives', views.map((view) => nextStage(work({ view, opened: true, result: thing('a'), sourced: true }))), views.map(() => null))
+  c.same('stage: once it has ended, what was made takes the place of the chat or of Live', [nextStage(f({ result: thing('a') })), nextStage(f({ view: 'live', result: thing('a') })), nextStage(f({ view: 'sources', result: thing('a') }))], ['result', 'result', 'result'])
   c.same('stage: once seen, the same result does not come back', nextStage(f({ view: 'live', result: thing('a'), seen: at })), null)
-  c.same('stage: closed or chosen by the person, it stays as they left it', [nextStage(f({ held: 'closed', working: true, result: thing('a') })), nextStage(f({ view: 'live', held: 'picked', result: thing('a') }))], [null, null])
-  c.same('stage: nothing moves under a mouse or a caret, or where there is no room', [nextStage(f({ touching: true, working: true })), nextStage(f({ both: false, working: true, result: thing('a') }))], [null, null])
-  c.same('stage: research ends on the pages its answer stands on, unless something was made or the person chose', [nextStage(f({ view: 'live', sourced: true })), nextStage(f({ view: 'live', sourced: true, result: thing('a') })), nextStage(f({ sourced: true })), nextStage(f({ view: 'live', sourced: true, held: 'picked' })), nextStage(f({ view: 'live', sourced: true, touching: true }))], ['sources', 'result', null, null, null])
-  c.same('stage: the next request takes the place of the sources, and only then', [nextStage(f({ view: 'sources' })), nextStage(f({ view: 'sources', working: true })), nextStage(f({ view: 'sources', working: true, result: thing('a') })), nextStage(f({ view: 'sources', working: true, held: 'picked' }))], [null, 'live', 'result', null])
-  c.same('stage: from the team or a question on the side it never turns by itself', (['flow', 'team', 'side', 'result', 'now', 'memory'] as const).map((view) => nextStage(f({ view, working: true, result: thing('a') }))), [null, null, null, null, null, null])
+  c.same('stage: from the team or the result it never turns by itself', (['flow', 'team', 'result', 'now', 'memory'] as const).map((view) => nextStage(f({ view, result: thing('a') }))), [null, null, null, null, null])
+  c.same('stage: closed or chosen by the person, it stays as they left it', [nextStage(work({ held: 'closed' })), nextStage(work({ held: 'picked' })), nextStage(f({ view: 'live', held: 'picked', result: thing('a') })), nextStage(f({ held: 'closed', result: thing('a') }))], [null, null, null, null])
+  c.same('stage: whoever is looking at one agent, one moment or one page of Live stays there when the work ends', [nextStage(f({ view: 'live', result: thing('a'), looking: true })), nextStage(f({ view: 'live', sourced: true, looking: true }))], [null, null])
+  c.same('stage: nothing moves under a mouse or a caret, or where there is no room', [nextStage(work({ touching: true })), nextStage(work({ both: false })), nextStage(f({ touching: true, result: thing('a') })), nextStage(f({ both: false, result: thing('a') }))], [null, null, null, null])
+  c.same('stage: research ends on the pages its answer stands on, unless something was made or the person chose', [nextStage(f({ view: 'live', sourced: true })), nextStage(f({ view: 'live', sourced: true, result: thing('a') })), nextStage(f({ sourced: true })), nextStage(f({ view: 'live', sourced: true, held: 'picked' }))], ['sources', 'result', null, null])
+
+  // ---- saying that something is ready ----
+  c.same('stage: a result not yet seen is offered in a line, except where it is already on screen', [offersResult('chat', thing('a'), 0), offersResult('live', thing('a'), 0), offersResult('result', thing('a'), 0), offersResult('live', thing('a'), at), offersResult('live', undefined, 0)], [true, true, false, false, false])
+  c.same('stage: and the line names what it is', (['page', 'app', 'picture', 'video', 'document'] as const).map((kind) => readyWords({ kind })), ['The page is ready', 'The app is ready', 'The picture is ready', 'The video is ready', 'The result is ready'])
+
+  // ---- how a piece of work ended ----
+  const turn = (status: 'done' | 'interrupted' | 'error', ts: number): Item => ({ id: `t${ts}`, kind: 'turn', ts, status } as Item)
+  const task = (status: Task['status'], createdAt: number, finishedAt?: number): Pick<Task, 'status' | 'createdAt' | 'finishedAt'> => ({ status, createdAt, finishedAt })
+  const ended = (rows: Item[], tasks: Pick<Task, 'status' | 'createdAt' | 'finishedAt'>[] = []): string => endingOf(rows, tasks, at, at + 10_000)
+  c.same('ending: stopped work is never called done', [ended([turn('done', at + 9000)]), ended([turn('interrupted', at + 9000)]), ended([turn('error', at + 9000)])], ['done', 'stopped', 'failed'])
+  c.same('ending: a task called off after the lead’s last word, or with none, stopped it; one the lead answered for did not', [ended([], [task('cancelled', at + 10, at + 500)]), ended([turn('done', at + 2000)], [task('cancelled', at + 10, at + 5000)]), ended([turn('done', at + 9000)], [task('cancelled', at + 10, at + 500)])], ['stopped', 'stopped', 'done'])
+  c.same('ending: what happened before this piece of work is not part of it', ended([turn('interrupted', at - 1)], [task('cancelled', at - 5000, at - 1)]), 'done')
+  c.same('ending: the words', [ENDINGS.done, ENDINGS.stopped, ENDINGS.failed], ['Done in', 'Stopped after', 'Ended after'])
+
+  // ---- no disk paths in words ----
+  const cwd = 'C:\\work\\shop'
+  c.same('paths: from the chat’s folder on, whichever way the slashes lean', [plainPaths('Wrote C:\\work\\shop\\src\\a.ts', cwd), plainPaths('see c:/work/shop/site/x.css.', cwd), plainPaths('in C:\\work\\shop only', `${cwd}\\`)], ['Wrote src\\a.ts', 'see site/x.css.', 'in the project folder only'])
+  c.same('paths: elsewhere only the name, and nothing else is touched', [plainPaths('log at D:\\other\\tmp\\run\\out.log', cwd), plainPaths('read /home/ada/notes/todo.md twice', cwd), plainPaths('src/a.ts and https://example.org/home/x stay', cwd)], ['log at out.log', 'read todo.md twice', 'src/a.ts and https://example.org/home/x stay'])
+
+  // ---- an agent that waits ----
+  c.same('ask: said the same way everywhere', [askWords('Main', 'permission'), askWords('Scout', 'question'), askWords('Ada', 'signin')], ['Main waits for your OK', 'Scout has a question', 'Ada needs you to sign in'])
+  const places = [true, false].flatMap((chatShown) => [true, false].flatMap((askerShown) => [true, false].map((liveShown) => askPlace({ chatShown, askerShown, liveShown }))))
+  c.same('ask: the buttons are in the chat that asked, else above the box, else in Live, else in the status line', places, ['transcript', 'transcript', 'chat', 'chat', 'live', 'line', 'live', 'line'])
 }

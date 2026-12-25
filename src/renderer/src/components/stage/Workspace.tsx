@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { isGlobalView, useStore, type View } from '@/store'
 import { chatWidth, onStage } from '@/lib/stage'
 import { rendered } from '@/lib/perf'
@@ -8,7 +8,6 @@ import { LiveHub } from '../live/LiveHub'
 import { TeamFlow } from '../TeamFlow'
 import { ResultView } from '../result/ResultView'
 import { SourcesView } from '../sources/SourcesView'
-import { SideView } from '../side/SideView'
 import { CortexView } from '../cortex/CortexView'
 import { LibraryView } from '../LibraryView'
 import { NowView } from '../NowView'
@@ -16,6 +15,7 @@ import { InboxView } from '../watches/InboxView'
 import { AwayView } from '../away/AwayView'
 import { useStage } from './state'
 import { useOpensItself } from './opens'
+import { NeedLine } from '../live/Answer'
 import './stage.css'
 
 // The room under the title bar: the chat, and beside it the stage, where the work can be watched and its result seen.
@@ -32,8 +32,6 @@ function StageView({ view, chatId }: { view: View; chatId: string }): ReactNode 
       return <ResultView chatId={chatId} />
     case 'sources':
       return <SourcesView chatId={chatId} />
-    case 'side':
-      return <SideView chatId={chatId} />
     default:
       return null
   }
@@ -96,7 +94,8 @@ export function Workspace() {
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
 
-  const now: View = isGlobalView(view) || chatId ? view : 'chat'
+  // "On the side" is a sheet over the work now, not a place of its own.
+  const now: View = view !== 'side' && (isGlobalView(view) || chatId) ? view : 'chat'
   const stage = chatId && onStage(now) ? now : null
   const room = chatWidth(area, picked)
   const width = stage && !full ? room : null
@@ -120,7 +119,9 @@ export function Workspace() {
       {both && <Edge key="edge" width={width} area={area} />}
       {stage && chatId && (
         <section key="stage" className="ws-panel ws-stage" aria-label="Stage" data-view={stage}>
-          <div key={stage === 'team' ? 'live' : stage} className="h-full animate-fade-in">
+          <div key={stage === 'team' ? 'live' : stage} className="ws-view h-full animate-fade-in">
+            {/* Live says who waits in its own heading; the other views would not say it at all. */}
+            {stage !== 'live' && stage !== 'team' && <NeedLine chatId={chatId} />}
             <StageView view={stage} chatId={chatId} />
           </div>
         </section>
@@ -138,16 +139,4 @@ export function Workspace() {
   )
 }
 
-/** Closes the stage, or opens it, as the person: what the app would do by itself then waits. */
-export function useStagePick(): (view: View) => void {
-  const chatId = useStore((s) => s.chatId)
-  const setView = useStore((s) => s.setView)
-  return useCallback(
-    (view) => {
-      const s = useStage.getState()
-      if (chatId) s.set({ held: { ...s.held, [chatId]: onStage(view) ? 'picked' : 'closed' } })
-      setView(view)
-    },
-    [chatId, setView],
-  )
-}
+export { useStagePick } from './pick'

@@ -14,6 +14,10 @@ const REST_MS = 10 * 60_000
 /** A request waits no longer than this for its places. */
 export const PACK_WAIT_MS = 150
 const FIND_WAIT_MS = 25_000
+/** A thread that says nothing for this long is stuck in one of its folders. */
+const STUCK_MS = 30_000
+/** So many falls without a good answer between them, and the map stays off. */
+const FALLS = 3
 
 export interface ProjectMapOptions {
   dataDir: string
@@ -25,6 +29,7 @@ export interface ProjectMapOptions {
   file?: string
   restMs?: number
   many?: number
+  stuckMs?: number
 }
 
 /** The built worker (out/main/code-worker.js), when this program was built with one. */
@@ -52,25 +57,35 @@ export class ProjectMap {
   private states = new Map<string, ProjectMapState>()
   private warmed = new Map<string, number>()
   private falls = 0
+  /** Folders a thread got stuck in. Nobody looks at them again until the app starts anew. */
+  private left = new Set<string>()
+  /** The folder the thread is at, by its number: written by the thread itself, so it can be read when it says nothing. */
+  private at = new Int32Array(new SharedArrayBuffer(4))
+  private folders = new Map<number, string>()
+  private watch: NodeJS.Timeout | undefined
+  private unheard = 0
+  private asked = 0
   private file: string | null
 
   constructor(private opts: ProjectMapOptions) {
     this.file = opts.file ?? mapWorkerFile()
+    // Switched off, and the app closed before all of it was gone.
+    if (!opts.enabled()) this.sweep()
   }
 
   /** Whether there is something to look with, and it is wanted. */
   private get on(): boolean {
-    return !!this.file && this.falls < 3 && this.opts.enabled()
+    return !!this.file && this.falls < FALLS && this.opts.enabled()
   }
 
   /** Whether this folder may be looked at. Not a whole drive, the home folder or a network share. */
   usable(root: string): boolean {
-    return this.on && isUsableRoot(root)
+    return this.on && isUsableRoot(root) && !this.left.has(path.resolve(root))
   }
 
   /** The same, or the words name a folder: the worker looks whether it is a project inside this one. */
   private worth(root: string, text: string): boolean {
-    return this.on && path.isAbsolute(root) && !/^[\\/]{2}/.test(root) && (isUsableRoot(root) || NAMES_FOLDER.test(text))
+    return this.on && path.isAbsolute(root) && !this.left.has(path.resolve(root)) && !/^[\\/]{2}/.test(root) && (isUsableRoot(root) || NAMES_FOLDER.test(text))
   }
 
   stateOf(root: string): ProjectMapState | undefined {
@@ -103,14 +118,18 @@ export class ProjectMap {
     return a?.text || 'find_code has no answer right now. Use your own search.'
   }
 
-  /** Switched off: what was kept of the projects goes too. */
+  /** Switched off: what was kept of the projects goes too, now. */
   forget(): void {
-    this.close()
+    const w = this.letGo()
     this.states.clear()
     this.warmed.clear()
-    const dir = path.join(this.opts.dataDir, 'project-map')
-    // After the thread has written its last copy.
-    setTimeout(() => fs.rm(dir, { recursive: true, force: true }, () => undefined), 4000).unref()
+    this.sweep()
+    // The thread writes no last copy. What it may have been writing just now goes when it has ended, unless the map is on again.
+    if (w) void w.terminate().then(() => { if (!this.opts.enabled()) this.sweep() })
+  }
+
+  private sweep(): void {
+    try { fs.rmSync(path.join(this.opts.dataDir, 'project-map'), { recursive: true, force: true }) } catch { /* in use: at the next start */ }
   }
 
   /** For checks: the folder read, and its history too. */
@@ -119,18 +138,50 @@ export class ProjectMap {
   }
 
   close(): void {
-    clearTimeout(this.rest)
-    const w = this.worker
-    this.worker = null
-    for (const done of this.open.values()) done(null)
-    this.open.clear()
+    const w = this.letGo()
     if (!w) return
-    w.removeAllListeners('exit')
     w.postMessage({ op: 'close' } satisfies ToMap)
     // It writes its copy and goes by itself; a stalled disk does not keep it.
     const late = setTimeout(() => void w.terminate(), 3000)
     late.unref()
     w.once('exit', () => clearTimeout(late))
+  }
+
+  /** Nobody waits for this thread any more, and what becomes of it is no fall. */
+  private letGo(): Worker | null {
+    clearTimeout(this.rest)
+    clearInterval(this.watch)
+    this.watch = undefined
+    const w = this.worker
+    this.worker = null
+    for (const done of [...this.open.values()]) done(null)
+    w?.removeAllListeners('exit')
+    return w
+  }
+
+  /** While there is work, and a while longer, the thread is asked whether it is still there. Counted, not timed: a computer that slept proves nothing. */
+  private mind(): void {
+    this.asked = Date.now()
+    if (this.watch) return
+    const stuck = this.opts.stuckMs ?? STUCK_MS
+    const ping = (): void => { this.unheard++; this.worker?.postMessage({ op: 'ping' } satisfies ToMap) }
+    this.unheard = 0
+    ping()
+    this.watch = setInterval(() => {
+      if (this.unheard >= 3) return this.stuck()
+      if (!this.unheard && Date.now() - this.asked > stuck * 2) { clearInterval(this.watch); this.watch = undefined; return }
+      ping()
+    }, stuck / 3)
+    this.watch.unref()
+  }
+
+  private stuck(): void {
+    const root = this.folders.get(Atomics.load(this.at, 0))
+    const w = this.letGo()
+    if (root) this.left.add(root)
+    else this.falls++
+    this.opts.log?.(`The project map was stuck${root ? ` in ${root}, which it leaves out until the app starts again` : ''}.`)
+    void w?.terminate()
   }
 
   private ask(m: Question, ms: number): Promise<Answer | null> {
@@ -155,34 +206,42 @@ export class ProjectMap {
     this.rest = setTimeout(() => this.close(), this.opts.restMs ?? REST_MS)
     this.rest.unref()
     w.postMessage(m)
+    this.mind()
     return true
   }
 
   private start(): Worker | null {
-    if (!this.file || this.falls >= 3) return null
+    if (!this.file || this.falls >= FALLS) return null
     let w: Worker
+    this.at = new Int32Array(new SharedArrayBuffer(4))
+    this.folders.clear()
     try {
-      w = new Worker(this.file, { workerData: { dir: path.join(this.opts.dataDir, 'project-map'), many: this.opts.many }, resourceLimits: { maxOldGenerationSizeMb: 1024 }, stderr: true, stdout: true })
+      w = new Worker(this.file, { workerData: { dir: path.join(this.opts.dataDir, 'project-map'), many: this.opts.many, at: this.at, out: [...this.left] }, resourceLimits: { maxOldGenerationSizeMb: 1024 }, stderr: true, stdout: true })
     } catch (e) {
-      this.falls = 3
+      this.falls = FALLS
       this.opts.log?.(`The project map could not start: ${(e as Error).message}`)
       return null
     }
     // It never keeps the app from closing.
     w.unref()
     w.on('message', (a: FromMap) => {
-      if ('ev' in a) {
+      if (this.worker !== w) return
+      this.unheard = 0
+      if (!('ev' in a)) {
+        if (a.pack || a.text) this.falls = 0
+        this.open.get(a.id)?.(a)
+      } else if (a.ev === 'folder') this.folders.set(a.n, a.root)
+      else if (a.ev === 'state') {
         this.states.set(a.state.root, a.state)
         this.opts.state?.(a.state)
-      } else this.open.get(a.id)?.(a)
+      }
     })
     w.on('error', (e) => this.opts.log?.(`The project map stopped: ${e.message}`))
     w.on('exit', () => {
       if (this.worker !== w) return
-      // Three falls and it stays down: work goes on as it did without it.
-      this.falls++
-      this.worker = null
-      for (const done of [...this.open.values()]) done(null)
+      // Three falls in a row and it stays down: work goes on as it did without it.
+      this.letGo()
+      if (++this.falls >= FALLS) this.opts.log?.('The project map is off until the app starts again: it stopped three times without an answer in between.')
     })
     return w
   }

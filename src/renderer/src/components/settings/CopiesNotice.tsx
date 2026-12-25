@@ -47,7 +47,7 @@ export function CopiesNotice() {
             Clean up automatically
           </Button>
         )}
-        <Button size="sm" variant={known ? 'ghost' : 'secondary'} className="justify-center" onClick={() => openSettingsAt('On this computer')}>Look first</Button>
+        <Button size="sm" variant={known ? 'ghost' : 'secondary'} className="justify-center" onClick={() => openSettingsAt('On this computer', true)}>Look first</Button>
         <Button size="sm" variant="ghost" className="justify-center" onClick={done}>Not now</Button>
       </div>
     </section>

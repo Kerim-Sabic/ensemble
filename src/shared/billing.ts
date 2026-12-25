@@ -112,16 +112,22 @@ export function splitWords(total: number, s: PaidSplit | undefined, usd: (v: num
   const planNow = Math.min(plan, today?.plan || 0), apiNow = Math.min(api, today?.api || 0)
   const some = (v: number): boolean => v >= 0.005
   if (!some(total)) return ''
+  // One group for each way of paying. Where part of a group was recorded as it ran and part is only
+  // told by today's sign-in, it is said once, with a word at the end on how that part was told: two
+  // near-equal sentences about plans cannot be read apart.
+  const both = (all: number, now: number): boolean => some(now) && some(all - now)
+  const judged = both(plan, planNow) || both(api, apiNow)
   const kinds = [
-    { v: plan - planNow, all: 'All of this ran on accounts with a plan. The dollars show what the same work would cost at API prices.', part: (d: string) => `${d} ran on accounts with a plan` },
-    { v: planNow, all: 'All of this ran on accounts that are on a plan now. The dollars show what the same work would cost at API prices.', part: (d: string) => `${d} ran on accounts that are on a plan now` },
+    { v: some(plan - planNow) ? plan : 0, all: 'All of this ran on accounts with a plan. The dollars show what the same work would cost at API prices.', part: (d: string) => `${d} ran on accounts with a plan` },
+    { v: some(plan - planNow) ? 0 : planNow, all: 'All of this ran on accounts that are on a plan now. The dollars show what the same work would cost at API prices.', part: (d: string) => `${d} ran on accounts that are on a plan now` },
     { v: extra, part: (d: string) => `up to ${d} was extra usage beyond a plan` },
-    { v: api - apiNow, all: 'All of this ran on API accounts, which charge by use.', part: (d: string) => `about ${d} was charged to an API account` },
-    { v: apiNow, all: 'All of this ran on accounts that are charged by use now.', part: (d: string) => `about ${d} ran on accounts that are charged by use now` },
+    { v: some(api - apiNow) ? api : 0, all: 'All of this ran on API accounts, which charge by use.', part: (d: string) => `about ${d} was charged to an API account` },
+    { v: some(api - apiNow) ? 0 : apiNow, all: 'All of this ran on accounts that are charged by use now.', part: (d: string) => `about ${d} ran on accounts that are charged by use now` },
     { v: unknown, all: 'The app was not told who pays for this work.', part: (d: string) => `for ${d} the app was not told who pays` },
   ].filter((k) => some(k.v))
+  const how = judged ? ' Older work is counted by how each account is signed in today.' : ''
   const only = kinds[0]
-  if (kinds.length === 1 && only?.all) return only.all
+  if (kinds.length === 1 && only?.all) return only.all + how
   const parts = kinds.map((k) => k.part(usd(k.v)))
-  return `Of ${usd(total)}, ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]}.`
+  return `Of ${usd(total)}, ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]}.${how}`
 }

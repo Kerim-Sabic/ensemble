@@ -1,10 +1,10 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, CircleAlert, Hourglass, List, ListChecks, MessageCircleQuestion, Orbit, PanelRightClose, PanelRightOpen, Play, Reply, Square, StickyNote, UserPlus } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, Hourglass, List, ListChecks, Map as MapIcon, MessageCircleQuestion, PanelRightClose, PanelRightOpen, Play, Reply, Square, StickyNote, UserPlus } from 'lucide-react'
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { agentKey, leadOf, useStore, useTeam } from '@/store'
 import { useLazyStore } from '@/lib/lazy'
-import { ACCENT, accentVars, cn, duration, runLabel } from '@/lib/util'
-import { YOU, gapLabel, layoutTimeline, teamBeats, turnSpans, type Beat, type BeatKind, type Span } from '@/lib/teamflow'
+import { accentVars, cn, duration, runLabel } from '@/lib/util'
+import { YOU, layoutTimeline, teamBeats, turnSpans, type Beat, type BeatKind, type Span } from '@/lib/teamflow'
 import { Button, Segmented, Tip } from './ui'
 import { Orb } from './Orb'
 import { Stage, type Packet } from './team/Stage'
@@ -13,7 +13,6 @@ import { StatusMark } from './team/parts'
 import { useFacts, type Fact } from './team/facts'
 import { tally, type Tally } from './team/model'
 import { useMeasured } from './ultra/fit'
-import { useDark } from './ultra/neural/Neural'
 import { Markdown } from './Markdown'
 import { plain } from './auto/plain'
 
@@ -77,103 +76,25 @@ function useFlow(chatId: string) {
 
 // ───────────── who worked when ─────────────
 
-/** Everyone's work since the start as thin lines, one above the other: the whole chat in the height of a word. */
-const Trace = memo(function Trace({ rows, spans, now }: { rows: Account[]; spans: Span[]; now: number }) {
-  const tl = useMemo(() => layoutTimeline(spans, 1000), [spans])
-  if (!tl) return null
-  const shown = rows.slice(0, 9)
-  const step = 20 / shown.length
-  return (
-    <svg aria-hidden className="h-5 min-w-0 flex-1" viewBox={`0 0 ${tl.width} 20`} preserveAspectRatio="none">
-      {shown.flatMap((a, i) => spans.filter((s) => s.accountId === a.id).map((s) => {
-        const x = tl.x(s.start)
-        return <rect key={s.id} x={x} y={i * step + step * 0.18} width={Math.max(3, tl.x(s.live ? now : s.end) - x)} height={step * 0.64} rx={1} fill={ACCENT[a.accent].to} opacity={s.live ? 1 : 0.62} />
-      }))}
-    </svg>
-  )
-})
-
-function Lanes({ team, spans, now, replaying, canReplay, onReplay }: { team: Account[]; spans: Span[]; now: number; replaying: boolean; canReplay: boolean; onReplay(): void }) {
-  const scroller = useRef<HTMLDivElement>(null)
-  const [open, setOpen] = useRemembered('ensemble.flow.when', false)
-  const [room, setRoom] = useState(600)
-  useLayoutEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    const fit = (): void => setRoom(el.clientWidth)
-    fit()
-    const ro = new ResizeObserver(fit)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [open])
-  const tl = useMemo(() => layoutTimeline(spans, room), [spans, room])
-  // Keep the newest work in sight.
-  useEffect(() => {
-    const el = scroller.current
-    if (el) el.scrollLeft = el.scrollWidth
-  }, [tl?.width, spans.length, open])
-
-  const rows = useMemo(() => {
-    const ids = new Set(spans.map((s) => s.accountId))
-    return team.filter((a) => ids.has(a.id))
-  }, [team, spans])
-  if (!tl || !rows.length) return null
+/** The work so far in one line. The timeline itself is in Live, the one place that draws time. */
+function When({ spans, replaying, canReplay, onReplay }: { spans: Span[]; replaying: boolean; canReplay: boolean; onReplay(): void }) {
+  const setView = useStore((s) => s.setView)
+  const peak = useMemo(() => layoutTimeline(spans, 1000)?.peak || 0, [spans])
+  if (!spans.length) return null
   const worked = spans.reduce((ms, s) => ms + (s.end - s.start), 0)
   return (
-    <div className="shrink-0 border-t border-line bg-surface">
-      <div className="flex h-10 items-center gap-1 pr-2 pl-2">
-        <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-[8px] px-2.5 text-left text-[12px] hover:bg-hover">
-          <ChevronDown className={cn('size-3.5 shrink-0 text-ink-3 transition-transform duration-200', !open && '-rotate-90')} />
-          <span className="shrink-0 font-medium text-ink-2">Who worked when</span>
-          {!open && <Trace rows={rows} spans={spans} now={now} />}
-          <span className={cn('tabular truncate text-ink-3', open ? 'flex-1' : 'max-w-[60%] shrink-0')}>
-            {duration(worked)} of work{tl.peak > 1 ? `, up to ${tl.peak} at once` : ''}
-          </span>
-        </button>
-        <Button size="sm" variant="ghost" onClick={onReplay} disabled={!canReplay} aria-label={replaying ? 'Stop the replay' : 'Replay everything that passed between them'}>
-          {replaying ? <Square className="size-2.5 fill-current" strokeWidth={0} /> : <Play className="size-3 fill-current" strokeWidth={0} />}
-          {replaying ? 'Stop' : 'Replay'}
-        </Button>
-      </div>
-      {open && (
-        <div className="flex max-h-[min(26vh,220px)] overflow-y-auto pb-3 [scrollbar-width:thin]">
-          <div className="w-[148px] shrink-0 space-y-1 pl-5">
-            {rows.map((a) => (
-              <div key={a.id} className="flex h-6 items-center gap-2 text-[12px]">
-                <Orb account={a} size={14} />
-                <span className="truncate">{a.name}</span>
-              </div>
-            ))}
-          </div>
-          <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]">
-            <div className="relative space-y-1" style={{ width: tl.width > room ? tl.width : '100%' }}>
-              {tl.breaks.map((b, i) => (
-                <Tip key={i} label={`Nobody was working for ${gapLabel(b.gap)}`} side="top">
-                  <span className="absolute top-0 bottom-0 z-[1] w-px border-l border-dashed border-line-2" style={{ left: b.x }} />
-                </Tip>
-              ))}
-              {rows.map((a) => (
-                <div key={a.id} className="relative h-6 rounded-[6px] bg-hover" style={accentVars(a.accent)}>
-                  {spans
-                    .filter((s) => s.accountId === a.id)
-                    .map((s) => {
-                      const left = tl.x(s.start)
-                      const width = Math.max(5, tl.x(s.live ? now : s.end) - left)
-                      return (
-                        <Tip key={s.id} label={`${s.label} · ${duration((s.live ? now : s.end) - s.start)}`} side="top">
-                          <span
-                            className={cn('absolute top-[3px] bottom-[3px] rounded-[5px]', s.kind === 'task' ? 'bg-[var(--a2)]' : s.kind === 'you' ? 'bg-[color-mix(in_oklab,var(--a2)_62%,transparent)]' : 'bg-[color-mix(in_oklab,var(--a2)_34%,transparent)]')}
-                            style={{ left, width }}
-                          />
-                        </Tip>
-                      )
-                    })}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+    <div className="flex h-10 shrink-0 items-center gap-1 border-t border-line pr-2 pl-5">
+      <span className="tabular min-w-0 flex-1 truncate text-[12px] text-ink-3">
+        {duration(worked)} of work{peak > 1 ? `, up to ${peak} at once` : ''}
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => setView('live')} title="See who worked when, on the timeline in Live">
+        <ArrowUpRight className="size-3.5" />
+        Watch who worked when
+      </Button>
+      <Button size="sm" variant="ghost" onClick={onReplay} disabled={!canReplay} aria-label={replaying ? 'Stop the replay' : 'Replay everything that passed between them'}>
+        {replaying ? <Square className="size-2.5 fill-current" strokeWidth={0} /> : <Play className="size-3 fill-current" strokeWidth={0} />}
+        {replaying ? 'Stop' : 'Replay'}
+      </Button>
     </div>
   )
 }
@@ -329,7 +250,7 @@ function Feed({ beats, tasks, accounts, lit, replaying, onHide, over }: { beats:
 
 function Header({ count, view, setView, beats, feedOpen, beside, onFeed }: { count: Tally; view: View; setView(v: View): void; beats: number; feedOpen: boolean; beside: boolean; onFeed(): void }) {
   const all = count.tasks > 0 && count.done === count.tasks
-  const now = ([['working', 'working'], ['queued', 'waiting'], ['problem', 'with a problem']] as const).filter(([k]) => count[k] > 0)
+  const now = ([['working', 'working'], ['queued', 'lined up'], ['problem', 'with a problem']] as const).filter(([k]) => count[k] > 0)
   return (
     <header className="@container shrink-0 border-b border-line">
       <div className="flex h-13 items-center gap-5 pr-3 pl-5">
@@ -356,7 +277,7 @@ function Header({ count, view, setView, beats, feedOpen, beside, onFeed }: { cou
           value={view}
           onChange={setView}
           options={[
-            { value: 'stage', label: <><Orbit className="size-3.5" /> Stage</> },
+            { value: 'stage', label: <><MapIcon className="size-3.5" /> Map</> },
             { value: 'list', label: <><List className="size-3.5" /> List</> },
           ]}
         />
@@ -406,7 +327,6 @@ export function TeamFlow() {
   const chatId = useStore((s) => s.chatId) || ''
   const { team, leadId, tasks, byAccount, beats, live } = useFlow(chatId)
   const facts = useFacts(chatId, team, leadId)
-  const dark = useDark()
   const loaded = useStore((s) => !!s.loaded[chatId])
   const [packets, setPackets] = useState<Packet[]>([])
   const [lit, setLit] = useState<string | null>(null)
@@ -538,8 +458,8 @@ export function TeamFlow() {
       <div className="relative flex min-w-0 flex-1 flex-col">
         <Header count={count} view={listed ? 'list' : 'stage'} setView={(v) => setListed(v === 'list')} beats={beats.length} feedOpen={feedOpen} beside={beside} onFeed={() => setFeedOpen(!feedOpen)} />
         <NeedsYou who={needing} onOpen={openAgent} />
-        {listed ? <TeamList team={team} leadId={leadId} facts={facts} onOpen={openAgent} /> : <Stage chatId={chatId} team={team} leadId={leadId} tasks={tasks} facts={facts} packets={packets} replaying={replaying} latest={latest} dark={dark} onOpen={openAgent} />}
-        <Lanes team={team} spans={spans} now={now} replaying={replaying} canReplay={beats.length > 0} onReplay={replay} />
+        {listed ? <TeamList team={team} leadId={leadId} facts={facts} onOpen={openAgent} /> : <Stage chatId={chatId} team={team} leadId={leadId} tasks={tasks} facts={facts} packets={packets} replaying={replaying} latest={latest} onOpen={openAgent} />}
+        <When spans={spans} replaying={replaying} canReplay={beats.length > 0} onReplay={replay} />
       </div>
       {feedOpen && (beside || narrow) && <Feed over={narrow} beats={beats} tasks={tasks} accounts={team} lit={lit} replaying={replaying} onHide={() => setFeedOpen(false)} />}
     </div>

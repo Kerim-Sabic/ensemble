@@ -277,6 +277,8 @@ export interface Settings {
   quickReplies?: boolean
   /** Know which files a request is about, and give them along with it (on unless false). src/main/code. */
   projectMap?: boolean
+  /** Keep copies of a chat's files, so what a request changed can be taken back (on unless false). src/main/undo. */
+  keepUndo?: boolean
   /** Optionally include a numeric checkpoint in ordinary transcript saves during full native reviews. */
   reviewCheckpoints?: boolean
   /** Opt-in per new assignment. Persist transitions before dispatch and reconcile uncertain results explicitly. */
@@ -1353,6 +1355,7 @@ export type HubEvent =
   | { type: 'login'; progress: LoginProgress }
   | { type: 'chat'; chat: Chat }
   | { type: 'chat-removed'; chatId: string }
+  | { type: 'undo'; chatId: string; requests: import('./undo').UndoRequest[] }
   | { type: 'folders'; folders: Folder[] }
   | { type: 'agent'; state: AgentState }
   | { type: 'item'; chatId: string; accountId: string; item: Item }
@@ -1685,6 +1688,12 @@ export interface EnsembleApi extends OperatorBridge {
   /** Puts files back to how they were before a reply. `apply: false` only previews. */
   rewind(chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string): Promise<RewindPreview>
   listImages(): Promise<LibraryImage[]>
+  /** What can still be taken back in a chat, newest request first (src/shared/undo.ts). */
+  undoList(chatId: string): Promise<import('./undo').UndoRequest[]>
+  undoPreview(chatId: string, reqId: string): Promise<import('./undo').UndoPreview>
+  undoDiff(chatId: string, reqId: string, file: string): Promise<import('./undo').UndoDiff>
+  undoApply(chatId: string, reqId: string, paths: string[]): Promise<import('./undo').UndoResult>
+  undoRedo(chatId: string, reqId: string): Promise<import('./undo').UndoResult>
 
   /** Ask for (or stop asking for) pictures of a screen while it is on show. `full` is every frame; otherwise an occasional one. */
   screenWatch(key: string, on: boolean, full?: boolean): Promise<void>
@@ -1916,6 +1925,8 @@ export interface EnsembleApi extends OperatorBridge {
   quickSize(height: number): Promise<void>
   quickWatch(chatId: string | null, answering: boolean): Promise<void>
   quickScreen(text: string): Promise<Attachment | null>
+  /** What was copied, read only when the person asks for it. */
+  quickClip(): Promise<string>
   quickMain(chatId: string): Promise<void>
   quickTell(chatId: string): Promise<void>
   /** Restarts Ensemble on the downloaded version. */
@@ -1935,6 +1946,10 @@ export interface EnsembleApi extends OperatorBridge {
   saveFilmProject(idea: import('./director').FilmIdea): Promise<string | null>
   /** Saves a pasted picture so it can be attached. */
   saveImage(bytes: ArrayBuffer, mime: string): Promise<Attachment | null>
+  /** Saves a long pasted text so it can be attached. */
+  saveText(text: string): Promise<Attachment | null>
+  /** The names of the files in a folder, for "@" in the message box. Never those that hold keys or passwords. */
+  fileNames(cwd: string): Promise<string[]>
   openPath(path: string): Promise<void>
   /**
    * A link in a reply that points at something on this computer: opens it with its usual app,

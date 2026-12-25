@@ -1,5 +1,5 @@
 // The keyboard's moves between chats, run against the window's live state. The sums are in travel.ts.
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { agentKey, chatShown, isGlobalView, leadOf, useStore, type State } from '@/store'
 import { revealItem } from '@/components/chat/Transcript'
 import { startWatches, useWatches } from '@/components/watches/state'
@@ -24,10 +24,48 @@ export function leadsOf(s: Pick<State, 'accounts' | 'settings' | 'chats' | 'chat
   return new Map(s.chats.map((c) => [c.id, c.leadId && usable.has(c.leadId) ? c.leadId : usual]))
 }
 
+// Several places say what needs the person. They ask for the same state one after the other, so it is worked out once
+// for all of them, and not at all while only words stream in.
+const PARTS = ['agents', 'chats', 'unread', 'accounts', 'settings', 'chatId', 'draftLead'] as const
+let read: { of: unknown[]; sig: string } | undefined
+
 /** What the attention list depends on (travel.ts wantSignature), read from the window's state. */
 export const wantSignatureOf = (s: State): string => {
+  if (read && PARTS.every((k, i) => read!.of[i] === s[k])) return read.sig
   const leads = leadsOf(s)
-  return wantSignature(s, (id) => leads.get(id))
+  const sig = wantSignature(s, (id) => leads.get(id))
+  read = { of: PARTS.map((k) => s[k]), sig }
+  return sig
+}
+
+// A question that can no longer be answered leaves the list at that moment, though nothing else has happened.
+let lapses = 0
+let lapsing: ReturnType<typeof setTimeout> | undefined
+const onLapse = new Set<() => void>()
+const subscribeLapse = (f: () => void): (() => void) => {
+  onLapse.add(f)
+  return () => onLapse.delete(f)
+}
+function waitForLapse(inbox: WantInput['inbox']): void {
+  clearTimeout(lapsing)
+  const now = Date.now()
+  const next = Math.min(...(inbox || []).flatMap((i) => (!i.done && i.approval?.expiresAt && i.approval.expiresAt > now ? [i.approval.expiresAt] : [])))
+  if (!Number.isFinite(next)) return
+  lapsing = setTimeout(() => {
+    lapses++
+    for (const f of onLapse) f()
+  }, Math.min(next - now + 5, 2 ** 31 - 1))
+}
+
+let listed: { sig: string; folders: State['folders']; inbox: WantInput['inbox']; lapses: number; list: Want[] } | undefined
+/** The one list, made once per change however many places show it. */
+function wantsNow(sig: string, folders: State['folders'], inbox: WantInput['inbox']): Want[] {
+  if (listed?.sig === sig && listed.folders === folders && listed.inbox === inbox && listed.lapses === lapses) return listed.list
+  // Every input is read from the store when the signature or the inbox changes, not on every store change.
+  const list = wants(wantInput(useStore.getState(), inbox))
+  listed = { sig, folders, inbox, lapses, list }
+  waitForLapse(inbox)
+  return list
 }
 
 /** The input to `wants` from the window's state. */
@@ -52,17 +90,14 @@ export function useWants(): Want[] {
   const sig = useStore(wantSignatureOf)
   const folders = useStore((s) => s.folders)
   const inbox = useWatches((w) => w.inbox)
-  // Every input is read from the store when the signature or the inbox changes, not on every store change.
-  return useMemo(() => wants(wantInput(useStore.getState(), inbox)), [sig, folders, inbox])
+  const gone = useSyncExternalStore(subscribeLapse, () => lapses)
+  return useMemo(() => wantsNow(sig, folders, inbox), [sig, folders, inbox, gone])
 }
 
 /** Opens where the user is wanted: the chat, on the teammate concerned, with the exact row in view when it is known. Never answers anything. */
 export function goWant(w: Want): void {
   const s = useStore.getState()
-  if (w.kind === 'inbox') {
-    s.setView('inbox')
-    return
-  }
+  if (w.kind === 'inbox') return openInbox()
   // On to the next place: a review left open belongs to the one before.
   if (s.modal?.kind === 'review') s.setModal(null)
   void s.openChat(w.chatId, w.accountId).then(() => {
@@ -104,7 +139,7 @@ export function goNeedsMe(): void {
   const w = (next && list.find((item) => item.kind === 'chat' && item.chatId === next)) || nextWant(list, s)
   afterRead = undefined
   if (!w) {
-    s.toast(list.length ? 'That is the only thing waiting for you.' : 'Nothing is waiting for you right now.')
+    s.toast(list.length ? 'Nothing else needs you.' : 'Nothing needs you right now.')
     return
   }
   if (w.kind === 'chat' && (w.why === 'reply' || w.why === 'failed')) {
@@ -118,23 +153,23 @@ export function goNeedsMe(): void {
 export type { Want }
 
 /**
- * "See all in Mission control": Mission control opens on Now (whatever tab it was left on), with every waiting item
- * shown and scrolled into view. A one-time request: the tab the person chose themselves is not changed or forgotten.
+ * Opens the Inbox, which holds everything that needs the person, whatever tab that page was left on. A one-time
+ * request: the tab the person chose themselves is not changed or forgotten.
  */
-let waitingAsked = 0
-const waitingBus = new EventTarget()
-export function openWaiting(): void {
-  waitingAsked = Date.now()
-  useStore.getState().setView('now')
-  waitingBus.dispatchEvent(new Event('ask'))
+let inboxAsked = 0
+const inboxBus = new EventTarget()
+export function openInbox(): void {
+  inboxAsked = Date.now()
+  useStore.getState().setView('inbox')
+  inboxBus.dispatchEvent(new Event('ask'))
 }
-/** Takes a pending "show everything waiting" request, if one was made in the last few seconds. */
-export function takeWaitingAsk(): boolean {
-  const fresh = waitingAsked > 0 && Date.now() - waitingAsked < 5000
-  waitingAsked = 0
+/** Takes a pending request for the Inbox, if one was made in the last few seconds. */
+export function takeInboxAsk(): boolean {
+  const fresh = inboxAsked > 0 && Date.now() - inboxAsked < 5000
+  inboxAsked = 0
   return fresh
 }
-export function onWaitingAsk(fn: () => void): () => void {
-  waitingBus.addEventListener('ask', fn)
-  return () => waitingBus.removeEventListener('ask', fn)
+export function onInboxAsk(fn: () => void): () => void {
+  inboxBus.addEventListener('ask', fn)
+  return () => inboxBus.removeEventListener('ask', fn)
 }

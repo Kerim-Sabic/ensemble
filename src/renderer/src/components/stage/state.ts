@@ -14,6 +14,8 @@ interface StageUi {
   width: number | null
   /** What the person did with the stage in each chat, until they send the next request there. */
   held: Record<string, 'closed' | 'picked'>
+  /** The request (by its start time) for which Live has had its one turn in each chat. */
+  opened: Record<string, number>
   /** Up to when the person has seen each chat's result. */
   seen: Record<string, number>
   /** What stood beside each chat when it was left, so coming back finds it as it was. */
@@ -37,6 +39,7 @@ export const useStage = create<StageUi>((set) => ({
   full: false,
   width: typeof localStorage === 'undefined' ? null : saved(),
   held: {},
+  opened: {},
   seen: {},
   last: {},
   set: (patch) => {

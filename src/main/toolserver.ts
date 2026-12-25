@@ -1,7 +1,6 @@
 import http from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { mcpHttp, mcpServer } from './lazy'
 import { toolContent, type TeamTool } from './providers/types'
 
 /** The limits the tool server holds every request to. All can be set for a check; the defaults are what the app runs with. */
@@ -194,6 +193,7 @@ export class ToolServer {
       }
       // The shape is checked before anything is built for the request.
       if (!validRpc(body, this.limits.maxBatch)) return refuse(400, -32600, 'Invalid request')
+      const [{ McpServer }, { StreamableHTTPServerTransport }] = await Promise.all([mcpServer(), mcpHttp()])
       const mcp = new McpServer({ name: 'team', version: '1.0.0' })
       for (const t of tools) {
         mcp.registerTool(t.name, { description: t.description, inputSchema: t.schema }, async (args: Record<string, unknown>, extra) => {

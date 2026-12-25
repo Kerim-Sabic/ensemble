@@ -24,7 +24,7 @@ export default async function box90(c: Ctx): Promise<void> {
   // ───────────── the draft keeps what was chosen ─────────────
   const draft = (extras: object): boolean => hasBox({ text: '', attachments: [], extras: { ...NO_EXTRAS, ...extras } })
   same('draft: a time or a speed chosen before a word is typed is kept, nothing chosen is not', [draft({ readyIn: 20 }), draft({ pace: 'fast' }), draft({})], [true, true, false])
-  same('draft: each time on offer is said as it is offered, any other in minutes or hours', [...READY_IN.filter((r) => r.minutes).map((r) => readyLabel(r.minutes!)), readyLabel(30), readyLabel(150)], ['10 min', '20 min', '45 min', '1.5 h', '30 min', '2.5 h'])
+  same('draft: each time on offer is said as it is offered, any other in minutes or hours', [...READY_IN.filter((r) => r.minutes).map((r) => readyLabel(r.minutes!)), readyLabel(30), readyLabel(150)], ['10 min', '20 min', '45 min', '30 min', '2.5 h'])
 
   // ───────────── the message says by when, and follows a change ─────────────
   const { hub } = await c.freshHub('box90')

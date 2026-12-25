@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { isBusy, leadOf, agentKey, useChatAgents, useStore } from '@/store'
+import { atWork, leadOf, agentKey, useChatAgents, useStore } from '@/store'
 import { nextStage, ROOM_FOR_BOTH, worthShowing } from '@/lib/stage'
 import { requestStart } from '../ultra/activity'
 import { citesOf, webCount } from '../sources/cites'
+import { useAsk } from '../live/asks'
 import { freshLook, useLiveUi } from '../live/ui'
 import { useStage } from './state'
 
@@ -51,13 +52,33 @@ function useSourced(chatId: string | null, over: boolean): boolean {
   }, [over, chatId, version])
 }
 
-/** Opens the stage when there is work to watch, and turns it to the result when there is one. Never over what the person is doing. */
+/** A moment with nobody at work between two turns is not the end. */
+const SETTLE = 1200
+
+/** Whether anything is under way in this chat, and stays so through the short gaps between one agent and the next. */
+function useWorking(chatId: string | null): boolean {
+  const states = useChatAgents(chatId)
+  const out = useStore((s) => !!(chatId && s.tasks[chatId]?.some((t) => t.status === 'running' || t.status === 'queued')))
+  const ask = useAsk(chatId)
+  const now = out || !!ask || Object.values(states).some(atWork)
+  const [was, setWas] = useState<string | null>(null)
+  useEffect(() => {
+    if (now) return setWas(chatId)
+    const t = setTimeout(() => setWas(null), SETTLE)
+    return () => clearTimeout(t)
+  }, [now, chatId])
+  return now || (!!chatId && was === chatId)
+}
+
+/**
+ * Opens the stage when work starts, and turns it to what came of it when the work has ended. The rules are nextStage's
+ * (lib/stage.ts); this only gathers what they ask about. While the work goes on, nothing here moves the view.
+ */
 export function useOpensItself(chatId: string | null, area: number): void {
   const on = useStore((s) => s.settings.autoStage !== false)
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
-  const states = useChatAgents(chatId)
-  const busy = useMemo(() => Object.values(states).some(isBusy), [states])
+  const working = useWorking(chatId)
   const worth = useWorthWatching(chatId)
   const result = useStore((s) => (chatId ? s.results[chatId] : undefined))
   const since = useStore((s) => {
@@ -66,10 +87,12 @@ export function useOpensItself(chatId: string | null, area: number): void {
   })
   const held = useStage((s) => (chatId ? s.held[chatId] : undefined))
   const seen = useStage((s) => (chatId ? s.seen[chatId] || 0 : 0))
+  const opened = useStage((s) => !!chatId && s.opened[chatId] === since)
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
+  const looking = useLiveUi((s) => s.at !== null || s.who !== null || s.tab !== null)
   const shown = worthShowing(result, since)
-  const sourced = useSourced(chatId, on && !busy && !shown && view === 'live')
+  const sourced = useSourced(chatId, on && !working && !shown && view === 'live')
 
   // Looking at the result is seeing it.
   useEffect(() => {
@@ -80,22 +103,32 @@ export function useOpensItself(chatId: string | null, area: number): void {
   const [free, setFree] = useState(0)
   useEffect(() => {
     if (!on || !chatId) return
-    const touching = (): boolean => !!document.querySelector('.ws-stage:hover, .ws-stage:focus-within')
-    const next = nextStage({
+    const had = (): void => set({ opened: { ...useStage.getState().opened, [chatId]: since } })
+    // Live is on screen while they work, so it has had its turn for this request.
+    if (working && view === 'live' && !opened) return had()
+    const facts = {
       view,
       both: area >= ROOM_FOR_BOTH && !full,
       held: held ?? null,
-      working: busy && worth,
+      working,
+      worth,
+      opened,
       result: shown && shown.at > START ? shown : undefined,
       seen,
       sourced,
-      touching: touching(),
-    })
-    // It opens on what is being done now, not on the page someone last read there.
-    if (next === 'live') useLiveUi.getState().set(freshLook)
+      looking,
+    }
+    const touching = !!document.querySelector('.ws-stage:hover, .ws-stage:focus-within')
+    const next = nextStage({ ...facts, touching })
+    if (next === 'live') {
+      // It opens on what is being done now, not on the page someone last read there.
+      useLiveUi.getState().set(freshLook)
+      had()
+    }
     if (next) return setView(next)
-    if ((!busy && !sourced) || !touching()) return
+    // Held back only by their being on the stage: looked at again in a moment.
+    if (!touching || !nextStage({ ...facts, touching: false })) return
     const t = setTimeout(() => setFree((n) => n + 1), 2500)
     return () => clearTimeout(t)
-  }, [on, chatId, view, area, full, held, busy, worth, since, shown, seen, sourced, setView, free])
+  }, [on, chatId, view, area, full, held, working, worth, opened, looking, since, shown, seen, sourced, setView, set, free])
 }

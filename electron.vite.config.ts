@@ -26,7 +26,7 @@ export default defineConfig({
       // the Cortex MCP server that Claude Code and Claude Desktop start with Ensemble's own binary as
       // Node (src/cortex/mcp-main.ts, out/main/cortex-mcp.js; src/main/cortex/connect.ts registers it).
       // Electron's own fs, without its .asar handling: electron-vite does not know the name.
-      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'code-worker': resolve('src/main/code/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
+      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'code-worker': resolve('src/main/code/worker.ts'), 'undo-worker': resolve('src/main/undo/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
     },
   },
   preload: {
@@ -40,6 +40,9 @@ export default defineConfig({
     root: 'src/renderer',
     resolve: { alias: { '@': resolve('src/renderer/src'), '@shared': shared } },
     plugins: [react(), tailwindcss(), csp],
-    build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), quick: resolve('src/renderer/quick.html') } } },
+    build: {
+      // Half as much to read at every start. Names of functions stay, so that a report of an error still says where it was.
+      rollupOptions: { input: { index: resolve('src/renderer/index.html'), quick: resolve('src/renderer/quick.html') }, output: { minify: { compress: { keepNames: { function: true, class: true } }, mangle: { keepNames: true }, codegen: true } } },
+    },
   },
 })

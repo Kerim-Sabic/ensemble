@@ -115,9 +115,9 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
     try {
       const recs = await api.trace(chatId, { since: ev.from, until: ev.to })
       await navigator.clipboard.writeText(recs.map((r) => JSON.stringify(r)).join('\n'))
-      toast(`Copied ${recs.length} trace records.`)
+      toast(`Copied the record: ${recs.length} ${recs.length === 1 ? 'entry' : 'entries'}.`)
     } catch {
-      toast('The trace could not be copied.', 'warn')
+      toast('The record could not be copied.', 'warn')
     }
   }
   return (
@@ -200,10 +200,10 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
       <div className="flex items-center gap-1 pt-1.5 pb-1 text-[11.5px] text-ink-3">
         <span className="min-w-0 flex-1 truncate" title="A check counts as passed only when it could have failed and did not, on the final code: its exit was its own (or its output counted passes), tests ran, and no code changed after it.">From the record of what was done, not from what was said{ev.models.length ? ` · ${ev.models.length === 1 ? ev.models[0] : `${ev.models.length} models`}` : ''}</span>
         <button onClick={() => void copy()} className="flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1.5 hover:bg-hover hover:text-ink">
-          <ClipboardCopy className="size-3" /> Copy trace
+          <ClipboardCopy className="size-3" /> Copy record
         </button>
         <button onClick={() => void api.tracePath(chatId).then((p) => api.showInFolder(p))} className="flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1.5 hover:bg-hover hover:text-ink">
-          <FolderOpen className="size-3" /> Open trace file
+          <FolderOpen className="size-3" /> Open record file
         </button>
       </div>
     </div>

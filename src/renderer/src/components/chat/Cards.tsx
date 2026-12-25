@@ -711,8 +711,42 @@ export const PermissionCard = memo(function PermissionCard({ item }: { item: Of<
   return <ToolPermissionCard item={item} />
 })
 
-const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of<'permission'> }) {
+/** Whether the command and its two answers say all of it, so a line can hold them. Anything with more to read is answered in its card. */
+export const fitsOneLine = (item: Of<'permission'>): boolean => {
+  const input = item.input && typeof item.input === 'object' ? (item.input as Record<string, unknown>) : {}
+  return !item.social && item.toolName !== OPERATOR_TOOL && !item.unattended && typeof input.plan !== 'string'
+}
+
+/** The answers to a permission: in its card, and in the status line when no card is on screen. The same words in both. */
+export function PermissionAnswers({ item }: { item: Of<'permission'> }) {
   const [busy, setBusy] = useState(false)
+  // Letting a teammate take the mouse is a bigger yes than one command, and is worded that way.
+  const hands = item.toolName === 'mcp__team__computer'
+  const personalBrowser = item.toolName === 'mcp__team__your_browser'
+  const browserChat = personalBrowser && item.canRemember
+  const colab = item.toolName === 'mcp__team__colab_open'
+  const answer = (d: 'allow' | 'always' | 'deny'): void => {
+    setBusy(true)
+    void api.respondPermission(item.requestId, d)
+  }
+  return (
+    <>
+      <Button variant="primary" size="sm" disabled={busy} onClick={() => answer('allow')}>
+        {hands || browserChat || colab ? 'Allow in this chat' : personalBrowser ? 'Allow this site' : 'Allow'}
+      </Button>
+      {item.canRemember && (
+        <Button size="sm" disabled={busy} onClick={() => answer('always')}>
+          {hands || browserChat ? 'Always allow' : 'Always allow this'}
+        </Button>
+      )}
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => answer('deny')}>
+        Don't allow
+      </Button>
+    </>
+  )
+}
+
+const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of<'permission'> }) {
   const s = describeTool(item.toolName, item.input)
   const input = (item.input && typeof item.input === 'object' ? item.input : {}) as Record<string, unknown>
   const command = typeof input.command === 'string' ? input.command : ''
@@ -723,10 +757,6 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
   const personalBrowser = item.toolName === 'mcp__team__your_browser'
   const browserChat = personalBrowser && item.canRemember
   const colab = item.toolName === 'mcp__team__colab_open'
-  const answer = (d: 'allow' | 'always' | 'deny'): void => {
-    setBusy(true)
-    void api.respondPermission(item.requestId, d)
-  }
   // Asked by the guard in a run nobody was watching: the user comes back to it later, so the card
   // says why it asks, what the run has read, when it lapses and exactly what would be sent.
   const away = !!item.unattended
@@ -804,17 +834,7 @@ const ToolPermissionCard = memo(function ToolPermissionCard({ item }: { item: Of
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" disabled={busy} onClick={() => answer('allow')}>
-              {hands || browserChat || colab ? 'Allow in this chat' : personalBrowser ? 'Allow this site' : 'Allow'}
-            </Button>
-            {item.canRemember && (
-              <Button size="sm" disabled={busy} onClick={() => answer('always')}>
-                {hands || browserChat ? 'Always allow' : 'Always allow this'}
-              </Button>
-            )}
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => answer('deny')}>
-              Don't allow
-            </Button>
+            <PermissionAnswers item={item} />
           </div>
         </div>
       </div>

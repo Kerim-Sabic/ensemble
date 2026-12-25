@@ -1,7 +1,7 @@
 // The quick ask bar (9.0): what it is told, what it may look at, and how its window opens, closes and goes away.
 // Electron is stood in for; nothing is put on screen and the real clipboard and screen are never read.
 import { QuickBar, type QuickDeps } from '../../src/main/quick'
-import { addRecent, barHeight, clipPreview, concerns, placement, progressLine, readRecent, screenAllowed, walk, withClip } from '../../src/shared/quick'
+import { addRecent, barHeight, clipInline, clipName, concerns, placement, progressLine, quickWay, readRecent, screenAllowed, walk, withClip } from '../../src/shared/quick'
 import type { Chat, HubEvent } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -91,7 +91,8 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ---- what may be looked at, and what is offered ----
   c.same('quick: no picture of the screen for an offline chat or offline words', [screenAllowed(null, 'what is this'), screenAllowed({ videoOffline: true }, 'what is this'), screenAllowed(null, 'keep it offline, no internet')], [true, false, false])
-  c.same('quick: the chip shows the first words, nothing for blank', [clipPreview('  two\n lines  '), clipPreview('   '), clipPreview('a'.repeat(80)).length], ['two lines', '', 35])
+  c.same('quick: what was copied is named, never quoted, and only a short piece goes into the box', [clipName('my secret words here'), clipName('one'), clipInline('a line'), clipInline('x'.repeat(300)), clipInline('a\nb\nc\nd\ne')], ['What you copied, 4 words', 'What you copied, 1 word', true, false, false])
+  c.same('quick: a question goes the quick way, a piece of work, files or a command the usual one', [quickWay('What is the capital of Norway?', 0), quickWay('Build a checkout page with tests and deploy it', 0), quickWay('What is this?', 1), quickWay('/goal ship it', 0), quickWay('', 0)], ['quick', undefined, undefined, undefined, undefined])
   c.same('quick: copied words go along only when asked, fenced past their own fences', [withClip('why', ''), withClip('why', 'x ``` y').includes('````text')], ['why', true])
   c.same('quick: upper third, inside the screen, never past about 60%', [placement({ x: 100, y: 0, width: 600, height: 1000 }, 100), barHeight(5000, 1000)], [{ x: 112, y: 180, width: 576, height: 100 }, 620])
   let list = readRecent('not json')
@@ -109,8 +110,9 @@ export default async function checks(c: Ctx): Promise<void> {
   const w = s.windows[0]
   c.same('quick: not shown before its page is ready', w.shown, false)
   s.call('quick-ready')
-  c.same('quick: then shown, with what was copied offered', [w.shown, w.sent.map((x) => x[0]), (w.sent[0][1] as { clip: string }).clip.length > 0], [true, ['quick-show'], true])
-  c.same('quick: a test run never reads the real clipboard', s.read.clipboard, 0)
+  c.same('quick: then shown, and nothing of what was copied comes with it', [w.shown, w.sent.map((x) => x[0]), Object.keys(w.sent[0][1] as object).sort()], [true, ['quick-show'], ['away', 'max', 'seq']])
+  const clip = await (s.call('quick-clip') as Promise<string>)
+  c.same('quick: what was copied is given only when asked, and a test run never reads the real clipboard', [clip.length > 0, s.read.clipboard], [true, 0])
   s.bar.toggle()
   c.same('quick: the same keys close it', [w.shown, s.bar.open], [false, false])
   s.bar.show()

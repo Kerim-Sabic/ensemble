@@ -8,6 +8,7 @@ import { PERSISTENT, api, effortChoices, effortLabel, prettyModel } from '@/lib/
 import { Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from '../../ui'
 import { ModelRefresh } from '../../ModelRefresh'
 import { EffortStrip, effortSays, useEffortForAll } from '../../EffortStrip'
+import { SubMenu } from './bits'
 
 /** A hint that wraps at the menu's width instead of widening it. */
 const Hint = ({ children }: { children: string }) => <span className="block max-w-[300px] whitespace-normal">{children}</span>
@@ -17,7 +18,7 @@ const Hint = ({ children }: { children: string }) => <span className="block max-
  * with Max pinned, where the lead runs its strongest model unless one was picked by hand, so that is what
  * it names instead of "Default model".
  */
-export function ModelPill({ account, strongest }: { account: Account; strongest?: boolean }) {
+export function ModelPill({ account, strongest, row }: { account: Account; strongest?: boolean; /** As a row of the + menu, not as a button of its own. */ row?: boolean }) {
   const status = useStore((s) => s.statuses[account.id])
   const live = useStore((s) => (s.chatId ? s.agents[agentKey(s.chatId, account.id)]?.model : undefined))
   // Why the app chose the model it is running, when nobody picked one by hand.
@@ -29,6 +30,7 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
   // An agent started inside a chat has no settings of its own: it shows what it runs, and why.
   if (account.spawned) {
     const label = prettyModel(live) || 'Picked when it starts'
+    if (row) return <MenuItem disabled icon={<Gauge className="size-[15px]" strokeWidth={1.75} />} hint={why || 'The strongest its account can afford'}>{`Model: ${label}`}</MenuItem>
     return (
       <Tip side="top" label={why || 'The app picks the strongest model its account can afford each time it starts.'}>
         <span className="flex h-7 min-w-[68px] shrink-[20] items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] text-ink-3">
@@ -57,26 +59,8 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
   const set = (patch: { model?: string | null; effort?: string | null }): void => void run(api.updateAccount(account.id, patch))
 
   const effortPatch = (effort: string) => set({ effort, ...(top && effort === PERSISTENT ? { model: top.value } : {}) })
-  return (
-    <Menu
-      side="top"
-      width={336}
-      trigger={
-        <button
-          aria-label={['Model for ' + account.name, name, effortNow].join(', ')}
-          title={missing ? `${effortLabel(missing)} is kept as you set it, but ${modelName} does not offer it` : undefined}
-          className="flex h-7 min-w-[68px] shrink-[20] items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-        >
-          {account.effort === PERSISTENT && !missing ? <Endless aria-hidden className="size-[14px] shrink-0 text-[var(--a2)]" strokeWidth={1.9} /> : <Gauge className="size-[14px] shrink-0" strokeWidth={1.75} />}
-          <span className="truncate">
-            {name}
-            {/* An effort this model does not offer is kept, but what runs is the default: the pill says what runs. */}
-            {account.effort ? <span className="text-ink-4"> · {missing ? 'default effort' : effortLabel(account.effort)}</span> : automatic ? <span className="text-ink-3"> · {effortLabel(automatic)}</span> : top && <span className="text-ink-4"> · strongest</span>}
-          </span>
-          <ChevronDown className="size-3 shrink-0 text-ink-4" />
-        </button>
-      }
-    >
+  const body = (
+    <>
       {models.length > 0 && (
         <>
           {astra && (
@@ -152,6 +136,30 @@ export function ModelPill({ account, strongest }: { account: Account; strongest?
         </MenuItem>
       )}
       </div>}
+    </>
+  )
+  if (row) return <SubMenu icon={<Gauge className="size-[15px]" strokeWidth={1.75} />} label="Model" value={name} aria={['Model for ' + account.name, name, effortNow].join(', ')} width={336}>{body}</SubMenu>
+  return (
+    <Menu
+      side="top"
+      width={336}
+      trigger={
+        <button
+          aria-label={['Model for ' + account.name, name, effortNow].join(', ')}
+          title={missing ? `${effortLabel(missing)} is kept as you set it, but ${modelName} does not offer it` : undefined}
+          className="flex h-7 min-w-[68px] shrink-[20] items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+        >
+          {account.effort === PERSISTENT && !missing ? <Endless aria-hidden className="size-[14px] shrink-0 text-[var(--a2)]" strokeWidth={1.9} /> : <Gauge className="size-[14px] shrink-0" strokeWidth={1.75} />}
+          <span className="truncate">
+            {name}
+            {/* An effort this model does not offer is kept, but what runs is the default: the pill says what runs. */}
+            {account.effort ? <span className="text-ink-4"> · {missing ? 'default effort' : effortLabel(account.effort)}</span> : automatic ? <span className="text-ink-3"> · {effortLabel(automatic)}</span> : top && <span className="text-ink-4"> · strongest</span>}
+          </span>
+          <ChevronDown className="size-3 shrink-0 text-ink-4" />
+        </button>
+      }
+    >
+      {body}
     </Menu>
   )
 }
