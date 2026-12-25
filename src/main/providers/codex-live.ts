@@ -595,7 +595,7 @@ export class CodexLiveRuntime implements AgentRuntime {
         return this.emit({ type: 'tool-live', id, live: { kind: 'output', text: liveTail(kept) } })
       }
       case 'item/fileChange/patchUpdated':
-        return this.files(work, this.row(String(p.itemId)), p.changes as FileChangeRow[], 'started')
+        return this.files(work, this.row(String(p.itemId)), p.changes as FileChangeRow[], 'writing')
       case 'item/mcpToolCall/progress':
         return this.emit({ type: 'tool-heartbeat', id: this.row(String(p.itemId)) })
       case 'item/started':
@@ -655,15 +655,16 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.begin(work, work.todo, 'Todo', { todos: (plan || []).map((t) => ({ content: t.step, status: t.status === 'completed' ? 'completed' : 'pending' })) })
   }
 
-  private files(work: Work, id: string, rows: FileChangeRow[], phase: 'started' | 'completed', failed = false): void {
+  private files(work: Work, id: string, rows: FileChangeRow[], phase: 'writing' | 'started' | 'completed', failed = false): void {
     if (!rows?.length) return
     const names = rows.map((c) => path.basename(c.path))
     const summary = names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
     const changes = rows.map((c) => ({ path: c.path, kind: kindOf(c) }))
-    // The patches go along for the look before they are applied (src/main/undo/steps.ts); the hub takes them off again.
-    const input = { summary, changes, ...(rows.some((c) => c.diff) ? { diffs: rows.map((c) => c.diff) } : {}), after: phase === 'completed' ? fingerprints(rows.map((c) => c.path), this.o.cwd) : undefined }
+    // Whole now and about to be applied: the patch goes along for the look at the files (src/main/undo/steps.ts); the hub takes it off again.
+    const diffs = phase === 'started' && rows.some((c) => c.diff) ? { diffs: rows.map((c) => c.diff) } : undefined
+    const input = { summary, changes, ...diffs, after: phase === 'completed' ? fingerprints(rows.map((c) => c.path), this.o.cwd) : undefined }
     const known = work.open.get(id)?.input as { changes?: unknown[] } | undefined
-    if (phase === 'completed' || known?.changes?.length !== changes.length) this.begin(work, id, 'FileChange', input)
+    if (phase === 'completed' || diffs || known?.changes?.length !== changes.length) this.begin(work, id, 'FileChange', input)
     if (phase === 'completed') return this.end(work, id, changes.map((c) => `${c.kind}  ${c.path}`).join('\n'), failed)
     // The file being written now is the last one of the patch.
     const now = rows[rows.length - 1]
