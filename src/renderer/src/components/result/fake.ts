@@ -66,12 +66,13 @@ export function fakeEngine(setup: FakeSetup): Engine {
     })
   const pub = (o: OpenPreview): OpenPreview => ({ ...o, asked: [...o.asked] })
   return {
-    result: async (chatId) => {
+    watch: (chatId, cb) => {
       asked = chatId
       setup.shown.forEach((s) => { s.chatId = chatId })
-      return state(chatId)
+      listeners.add(cb)
+      void Promise.resolve().then(() => cb(state(chatId)))
+      return () => { listeners.delete(cb) }
     },
-    onResult: (cb) => { listeners.add(cb); return () => listeners.delete(cb) },
     open: async (chatId, shownId) => {
       const s = setup.shown.find((x) => x.id === shownId)
       if (!s?.html) return { error: 'This is no longer on show.' }
