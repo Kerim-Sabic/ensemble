@@ -3741,7 +3741,7 @@ export class Hub implements SessionHost {
 
   /**
    * At Full access a permission card is not shown: the step is decided now (src/main/fullaccess.ts).
-   * The Operator's spending and sending still go to the person when they turned that on.
+   * The Operator's spending and sending still go to the person, unless they turned that off.
    */
   decideForYou(session: AgentSession, ask: PermissionAsk): Promise<{ decision: PermissionDecision; note?: string; auto: true }> | null {
     if (session.chat.permission !== 'full') return null

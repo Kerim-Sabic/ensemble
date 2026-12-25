@@ -213,7 +213,7 @@ export interface Settings {
   notifications: boolean
   /** The daily limits on work nobody is watching (watches, memory reviews). Unset: DEFAULT_CAPS in watches.ts. */
   unattended?: import('./watches').UnattendedCaps
-  /** Even at Full access, ask before the Operator spends money or sends messages in the person's name. Both off unless turned on. */
+  /** Even at Full access, ask before the Operator spends money or sends messages in the person's name. Both on unless turned off. */
   fullAccessAsk?: import('./fullaccess').FullAccessAsk
   sidebarCollapsed: boolean
   launchAnimation?: boolean

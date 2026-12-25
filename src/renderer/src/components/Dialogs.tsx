@@ -780,16 +780,16 @@ export function SettingsDialog() {
           <SRow
             label="At full access, ask me before spending money"
             keywords="pay payments purchase buy order card checkout approve approval confirm"
-            hint="Off by default: the Operator then pays by itself, after a second model has checked."
+            hint="On by default. Turned off, the Operator pays by itself, after a second model has checked."
           >
-            <Toggle checked={!!settings.fullAccessAsk?.spend} onChange={(spend) => set({ fullAccessAsk: { ...settings.fullAccessAsk, spend } })} label="At full access, ask me before spending money" />
+            <Toggle checked={settings.fullAccessAsk?.spend !== false} onChange={(spend) => set({ fullAccessAsk: { ...settings.fullAccessAsk, spend } })} label="At full access, ask me before spending money" />
           </SRow>
           <SRow
             label="At full access, ask me before sending messages in my name"
             keywords="email mail post posts sms approve approval confirm"
-            hint="Off by default: emails and posts that fit the errand then go out without asking."
+            hint="On by default. Turned off, emails and posts that fit the errand go out without asking."
           >
-            <Toggle checked={!!settings.fullAccessAsk?.send} onChange={(send) => set({ fullAccessAsk: { ...settings.fullAccessAsk, send } })} label="At full access, ask me before sending messages in my name" />
+            <Toggle checked={settings.fullAccessAsk?.send !== false} onChange={(send) => set({ fullAccessAsk: { ...settings.fullAccessAsk, send } })} label="At full access, ask me before sending messages in my name" />
           </SRow>
         </Section>
         </Page>

@@ -62,7 +62,7 @@ export default async function checks(c: Ctx): Promise<void> {
     null,
   ])
   same('judge: Operator steps are sorted by their words', [operatorStep({ title: 'Pay €37.60 for 2 train tickets' }), operatorStep({ title: 'Send the email to Ana' }), operatorStep({ title: 'Sign in to Harbor Audio' }), operatorStep({ title: 'Delete the draft', action: ['click “Delete”'] }), operatorStep({ title: 'Order 3 cables', what: 'Northwind order' })], ['spend', 'send', 'signin', 'other', 'spend'])
-  same('judge: at Full the Operator asks only for the kinds the person turned on (both off by default)', [operatorStillAsks('spend', undefined), operatorStillAsks('send', {}), operatorStillAsks('spend', { spend: true }), operatorStillAsks('send', { spend: true }), operatorStillAsks('send', { send: true }), operatorStillAsks('signin', { spend: true, send: true })], [false, false, true, false, true, false])
+  same('judge: at Full the Operator asks before it spends or sends, unless the person turned that kind off', [operatorStillAsks('spend', undefined), operatorStillAsks('send', {}), operatorStillAsks('spend', { spend: true }), operatorStillAsks('send', { spend: false }), operatorStillAsks('spend', { spend: false }), operatorStillAsks('send', { send: false }), operatorStillAsks('signin', undefined)], [true, true, true, true, false, false, false])
   const never: Judge = (_i, signal) => new Promise((_r, rej) => signal.addEventListener('abort', () => rej(new Error('aborted'))))
   const t0 = Date.now()
   const late = await askJudge(never, { request: 'x', step: 'y', context: [] }, 250)
@@ -302,7 +302,8 @@ export default async function checks(c: Ctx): Promise<void> {
       hub.respondPermission(card.requestId!, 'deny')
       same('below Full: and the person answers it', (await p).decision, 'deny')
 
-      // The Operator: at Full a payment that fits the errand goes ahead without a card, unless the person opted in.
+      // The Operator: at Full a payment that fits the errand goes ahead without a card only when the person turned the question off.
+      hub.updateSettings({ fullAccessAsk: { spend: false } })
       await hub.operator.setEnabled(true)
       await until('the Operator stand-in is ready', () => hub.operator.view().engine.state === 'ready' && hub.accounts.statuses.get(OPERATOR_ID)?.state === 'ready', 30_000)
       hub.fullAccess.fake = async () => ({ verdict: 'allow', why: 'Two seats within the €40 asked for.' })
@@ -317,15 +318,14 @@ export default async function checks(c: Ctx): Promise<void> {
       check('Operator at Full: the payment is in the Approved for you list', hub.fullAccess.recent(10).some((d) => d.tool === OPERATOR_TOOL && /pay €37\.60/i.test(d.summary) && d.verdict === 'allowed'))
       check('Operator at Full: nothing waits in the Inbox', !hub.watches.inbox().some((i) => i.kind === 'needs-you' && !i.done && i.chatId === op.id))
 
-      hub.updateSettings({ fullAccessAsk: { spend: true } })
+      hub.updateSettings({ fullAccessAsk: undefined })
       const op2 = hub.createChat({ cwd: null, title: 'Zagreb train again' })
       hub.updateChat(op2.id, { permission: 'full' })
       assign.call(hub, op2, lead, { to: 'Operator', title: 'Book the Zagreb train', brief: 'Book 2 train seats Ljubljana to Zagreb on Thu 10 Dec, at most €40.' })
-      await until('with "ask me before spending money" on, the payment waits for the person', () => rows(op2, OPERATOR_ID).some((i) => i.kind === 'permission' && i.status === 'pending'), 40_000)
+      await until('with nothing chosen in Settings, the payment waits for the person', () => rows(op2, OPERATOR_ID).some((i) => i.kind === 'permission' && i.status === 'pending'), 40_000)
       const pay = rows(op2, OPERATOR_ID).find((i) => i.kind === 'permission' && i.status === 'pending')!
       hub.respondPermission(pay.requestId!, 'allow')
       await until('and goes on once they say yes', () => hub.tasksOf(op2.id).some((t) => t.to === OPERATOR_ID && t.status === 'done'), 40_000)
-      hub.updateSettings({ fullAccessAsk: { spend: false } })
       await hub.operator.setEnabled(false)
     } finally {
       hub.fullAccess.fake = null
@@ -335,9 +335,9 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ───────────── the words ─────────────
   const util = fs.readFileSync(path.join(process.cwd(), 'src', 'renderer', 'src', 'lib', 'util.ts'), 'utf8')
-  check('words: the Full access hint is plain and true', util.includes("hint: 'Nothing waits for you. Steps that go beyond what you asked are checked by a second model and logged.'"))
+  check('words: the Full access hint is plain and true', util.includes("hint: 'Only the Operator’s payments and messages wait for you. Steps beyond your request are checked by a second model and logged.'"))
   check('words: the other levels are unchanged', util.includes("hint: 'Agents check with you before changing files or running commands.'") && util.includes("hint: 'File edits go ahead. Commands still need your OK.'") && util.includes("hint: 'Safe actions go ahead. Risky ones are checked with you.'"))
   const dialogs = fs.readFileSync(path.join(process.cwd(), 'src', 'renderer', 'src', 'components', 'Dialogs.tsx'), 'utf8')
-  check('words: Settings › Permissions says both opt-ins are off by default', /<Section title="Permissions">[\s\S]*ask me before spending money[\s\S]*Off by default[\s\S]*ask me before sending messages in my name[\s\S]*Off by default/.test(dialogs))
+  check('words: Settings › Permissions says both questions are on by default', /<Section title="Permissions">[\s\S]*ask me before spending money[\s\S]*On by default[\s\S]*ask me before sending messages in my name[\s\S]*On by default/.test(dialogs))
   fs.rmSync(tmp, { recursive: true, force: true })
 }

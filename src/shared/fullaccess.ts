@@ -145,7 +145,7 @@ export function operatorStep(words: { title?: string; what?: string; action?: st
   return 'other'
 }
 
-/** The person's opt-ins at Full access, both off unless they turn them on. */
+/** What the Operator still asks at Full access. Both are on until the person turns one off. */
 export interface FullAccessAsk {
   /** Ask before the Operator spends money, even at Full access. */
   spend?: boolean
@@ -153,9 +153,9 @@ export interface FullAccessAsk {
   send?: boolean
 }
 
-/** Whether an Operator step still goes to the person at Full access: only when they opted in for its kind. */
+/** Whether an Operator step still goes to the person at Full access: when it spends money or sends in their name, unless they turned that kind off. */
 export function operatorStillAsks(kind: OperatorStepClass, ask: FullAccessAsk | undefined): boolean {
-  return (kind === 'spend' && !!ask?.spend) || (kind === 'send' && !!ask?.send)
+  return (kind === 'spend' && ask?.spend !== false) || (kind === 'send' && ask?.send !== false)
 }
 
 // ----- steps that cannot be undone -----

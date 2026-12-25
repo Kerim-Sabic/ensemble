@@ -27,6 +27,7 @@ Faster, calmer, and you can watch it work. Point at a result to change it, and t
 - **While you were away** is a short note: **Needs you**, **Went wrong**, **Got done**.
 - When finished work is not in your project yet, the card says so. The review is in plain words, and **Add all** takes everything in one go.
 - When an agent wants your OK, you read its reason and the exact command, on your phone too.
+- **The Operator asks before it spends money or sends messages in your name**, also at **Full access**. Turn either question off in **Settings → Permissions**.
 - **What's new** is a tour now, with buttons that open the real thing.
 
 ### Ask without stopping anyone
