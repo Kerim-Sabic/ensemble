@@ -244,7 +244,8 @@ function statement(words: string[]): Seen | typeof NEVER | null {
   if (TOOLS.test(name)) return tool(name, args)
   if (name === 'node' || name === 'tsx' || name === 'ts-node' || name === 'deno') {
     if (name === 'deno' && /^(test|lint|check|task|compile|bundle|bench)$/.test(args[0] || '')) return SERVES.test(args[1] || '') ? NEVER : { words: ['deno', ...args], own: 2, names: args[0] === 'task', check: true, narrow: args[0] === 'test' && narrowed(args.slice(1)) }
-    if (args.some((a) => /^(-e|-p|--eval|--print)$/.test(a))) return null
+    const first = args.findIndex((a) => !a.startsWith('-'))
+    if (args.slice(0, first < 0 ? args.length : first).some((a) => /^(-e|-p|-pe|--eval|--print)(=|$)/.test(a))) return null
     if (args.some((a) => /^--watch(=|$)/.test(a))) return NEVER
     if (args.includes('--test')) return { words: [name, ...args], own: 1, check: true, narrow: narrowed(args.filter((a) => a !== '--test')) }
     const at = args.findIndex((a) => !a.startsWith('-') && !(name === 'deno' && a === 'run'))
@@ -328,6 +329,10 @@ function within(root: string, dir: string): string | null {
 }
 
 const PLAIN = /^(\.[\\/])?[\w@.+-]+([\\/][\w@.+*-]+)*[\\/]?(\.\.\.)?$/
+/** A file by its ending, so a host name ("db.example.com") is not taken for one. */
+const FILE = /\.([cm]?[jt]sx?|py|rs|go|sh|ps1|bat|cmd|json|toml|ya?ml|md|txt|cfg|ini|xml|csproj|fsproj|sln|gradle|kts|rb|php|java|kt|swift|cpp|cc|h|html|css|ipynb|sql|proto|vue|svelte)$/i
+/** Flags that may be written down whole: long words, and the short ones tools really have (not "-psecret"). */
+const FLAG = /^(--[A-Za-z][A-Za-z-]{0,30}|-[A-Za-z]{1,2}|-(race|run|count|short|tags|bench|timeout|cover|release|debug|Command|File|NoProfile))$/
 const NAME = /^[\w:.+@/-]{1,40}$/
 
 /** One word as it may be written down. */
@@ -335,17 +340,19 @@ function shown(word: string, seen: Seen, index: number, rel: (p: string) => stri
   if (index === 0) return base(word)
   if (index < seen.own) return NAME.test(word) ? word : base(word)
   if (word.startsWith('-')) {
-    const m = /^(--?[A-Za-z][\w:.-]{0,30})(=.*)?$/.exec(word)
-    return m ? (m[2] ? `${m[1]}=…` : m[1]) : '…'
+    const [flag, ...value] = word.split('=')
+    return FLAG.test(flag) ? (value.length ? `${flag}=…` : flag) : '…'
   }
   if (absolute(word)) {
     // A file of the project by its place in it; one from elsewhere by its name, when it is a file at all.
     const inside = rel(word)
     if (inside !== null) return inside && PLAIN.test(inside) ? inside : '…'
-    return /\.[A-Za-z0-9]{1,5}$/.test(word) && NAME.test(base(word)) ? base(word) : '…'
+    return FILE.test(word) || /\.(pem|key|env|lock|log)$/i.test(word) ? (NAME.test(base(word)) ? base(word) : '…') : '…'
   }
   if (word === '.' || word === './...') return word
-  if (PLAIN.test(word) && /[./\\]/.test(word) && !/^\.\.(\/|\\|$)/.test(word) && word.length <= 60) return word.replace(/\\/g, '/')
+  const path = word.replace(/\\/g, '/')
+  // A file, or a folder path whose first part is no host name.
+  if (PLAIN.test(word) && word.length <= 60 && !/^\.\.(\/|$)/.test(path) && (FILE.test(path) || (path.includes('/') && !/^[^./][^/]*\.[^/]*\//.test(path)))) return path
   return seen.names && NAME.test(word) ? word : '…'
 }
 
@@ -511,7 +518,7 @@ export function timesLine(known: Known[], provider?: string): string {
   const list = known
     .filter((k) => !k.narrow && k.usual.mid >= 5000 && (k.check || k.usual.mid >= 60_000))
     .sort((a, b) => b.usual.mid * b.uses - a.usual.mid * a.uses)
-    .filter((k) => k.label.length <= 60 && !k.label.includes('…') && !seen.has(k.label) && !!seen.add(k.label))
+    .filter((k) => k.label.length <= 60 && !/(^| && )…|…( && |$)/.test(k.label) && !seen.has(k.label) && !!seen.add(k.label))
   const head = 'How long commands take here: '
   const items: string[] = []
   let advice = ''
