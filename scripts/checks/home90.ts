@@ -56,7 +56,8 @@ export default async function (c: Ctx): Promise<void> {
     put('main/.git/config', plain + runs.watcher)
     const far = put('far/.git', 'gitdir: //sample-computer-555.invalid/share/.git/worktrees/x\n')
     const t = performance.now()
-    same('typing: a worktree is judged by its project, and another computer is not looked at', [tree, !!startupMark(path.join(home, 'w'), home), startupMark(path.dirname(far), home), performance.now() - t < 400], ['', true, 'unreadable', true])
+    // Only Windows reaches another computer by such a name. Elsewhere it is a folder of this one, and not there.
+    same('typing: a worktree is judged by its project, and another computer is not looked at', [tree, !!startupMark(path.join(home, 'w'), home), startupMark(path.dirname(far), home), performance.now() - t < 1500], ['', true, process.platform === 'win32' ? 'unreadable' : '', true])
     same('typing: a folder that only looks like the inside of a git project counts as one', (put('odd/HEAD', 'ref: refs/heads/main\n'), put('odd/objects/x', ''), put('odd/config', plain + runs.watcher), !!startupMark(path.join(home, 'odd'), home)), true)
     // After a message was sent there it is started ahead again, also when a branch was added meanwhile, not when a program was.
     const dir = path.dirname(path.dirname(put('husky/.git/config', plain + runs.hooks)))

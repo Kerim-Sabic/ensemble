@@ -173,7 +173,9 @@ And \`https://example.com/also-code\`.`
   c.same('sources: another port is another server', how([tool('WebFetch', { url: 'https://example.com:8443/prices' }, says.repeat(9))]), ['never', undefined])
   const en = [tool('WebFetch', { url: `${U}?lang=en` }, says)]
   c.same('sources: another language is another page, no language named is any', [how(en, cites.replace(U, `${U}?lang=de`))[0], how(en)[0], how(en, cites.replace(U, `${U}?lang=en`))[0], how([tool('WebFetch', { url: U }, says)], cites.replace(U, `${U}?hl=en`))[0]], ['never', 'opened', 'opened', 'opened'])
-  c.check('sources: a long command is read quickly', (() => { const t = performance.now(); gets(`curl ${'"'.repeat(20_001)}`, () => []); gets(`curl ${'<<A '.repeat(5000)}`, () => []); pageCameByCommand('<script>'.repeat(3000), true, () => false); return performance.now() - t < 120 })())
+  // Eight times what is read of it: without that limit the second one alone takes several seconds.
+  const slow = (() => { const t = performance.now(); gets(`curl ${'"'.repeat(160_001)}`, () => []); gets(`curl ${'<<A '.repeat(40_000)}`, () => []); pageCameByCommand('<script>'.repeat(24_000), true, () => false); return performance.now() - t })()
+  c.check('sources: a long command is read quickly', slow < 800, `${slow.toFixed(0)} ms`)
 
   // ---- much research ----
   const many: Item[] = []

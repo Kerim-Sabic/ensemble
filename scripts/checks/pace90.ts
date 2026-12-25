@@ -244,6 +244,8 @@ async function inTheApp(c: Ctx): Promise<void> {
   same('pace90: a thank-you is no work', read(dataDir), wrote)
 
   say('Build the second Zanzibar list and check every figure in it.')
+  // One over within the same thousandth of a second is no work and not written down.
+  await c.pause(20)
   await hub.stop(chat.id)
   await log.settled()
   const last = (): PaceLine => JSON.parse(read(dataDir).trim().split('\n').at(-1)!) as PaceLine

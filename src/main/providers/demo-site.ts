@@ -8,10 +8,12 @@ import { PICTURE } from '../../shared/preview'
 
 /** In the chat's folder when that is a project made for trying things (a repository in the temp folder), else in temp: the demo never writes into a folder of the person's. */
 export function demoSiteDir(cwd: string): string {
-  const rel = path.relative(os.tmpdir(), cwd)
+  const rel = path.relative(real(os.tmpdir()), real(cwd))
   const ours = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(path.join(cwd, '.git'))
   return ours ? path.join(cwd, 'site') : path.join(besideDir(cwd), 'site')
 }
+/** A folder by its full name: the temp folder can go by a short one, or be reached through a link. */
+const real = (dir: string): string => { try { return fs.realpathSync.native(dir) } catch { return path.resolve(dir) } }
 /** The demo's own place in temp for a folder. */
 const besideDir = (cwd: string): string => path.join(os.tmpdir(), 'ensemble-demo-site', createHash('sha256').update(path.resolve(cwd).toLowerCase()).digest('hex').slice(0, 10))
 

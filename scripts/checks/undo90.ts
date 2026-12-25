@@ -8,7 +8,7 @@ import type { Work } from '../../src/main/undo/record'
 import { lineCounts } from '../../src/main/undo/record'
 import { patched, Steps, writesTo } from '../../src/main/undo/steps'
 import { sha } from '../../src/main/undo/store'
-import { refused } from '../../src/main/undo/take'
+import { refused, SLACK_MS } from '../../src/main/undo/take'
 import { fitDemoSite, writeDemoSite } from '../../src/main/providers/demo-site'
 import { unended, type UndoFile } from '../../src/shared/undo'
 import type { Account, Chat, Item } from '../../src/shared/types'
@@ -39,6 +39,8 @@ export default async function (c: Ctx): Promise<void> {
     for (const [p, body] of Object.entries(files)) put(root, p, body)
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'start')
+    // A file written just before a request starts is "not sure", as it should be. A fast computer is done here that soon.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SLACK_MS * 2)
     return root
   }
   /** Every file below the folder with its bytes, .git and links aside. */

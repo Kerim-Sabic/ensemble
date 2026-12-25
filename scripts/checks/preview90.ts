@@ -146,7 +146,9 @@ export default async (c: Ctx): Promise<void> => {
   if (linked) {
     fs.symlinkSync(base, path.join(work, 'way-out'), 'junction')
     check('preview90: nor through a link out of the folder', /^Not shown/.test(await say({ title: 'x', path: 'way-out/outside.html' })))
-    fs.rmdirSync(path.join(work, 'way-out'))
+    // On Windows it is a folder to the system, elsewhere a file.
+    if (process.platform === 'win32') fs.rmdirSync(path.join(work, 'way-out'))
+    else fs.unlinkSync(path.join(work, 'way-out'))
   }
 
   // ----- a page's own pictures, and pictures with a row of their own -----
