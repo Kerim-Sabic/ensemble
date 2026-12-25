@@ -1057,6 +1057,14 @@ export interface ChatSnapshot {
   states: AgentState[]
 }
 
+/** A piece of a chat on its way to the window: rows by agent, in order, and the agents whose last rows these are. */
+export interface ChatPart {
+  rows: [string, Item[]][]
+  states: AgentState[]
+  done: string[]
+  end: boolean
+}
+
 export interface ChangedFile {
   /** Relative to the chat's folder, forward slashes. */
   path: string
@@ -1473,7 +1481,9 @@ export interface EnsembleApi extends OperatorBridge {
   logout(id: string): Promise<void>
 
   createChat(input: { cwd?: string | null; title?: string; folderId?: string | null }): Promise<Chat>
-  openChat(id: string): Promise<ChatSnapshot>
+  /** `first`: the agent on screen, whose rows come before the others'. */
+  openChat(id: string, first?: string): Promise<{ chat: Chat; tasks: Task[]; key: string; part: ChatPart }>
+  openChatPart(key: string): Promise<ChatPart>
   /** Read only the current local run. Does not create a session or contact an account. */
   checkActivity(chatId: string, accountId: string, includeSettled?: boolean): Promise<AgentState | null>
   updateChat(id: string, patch: Partial<Pick<Chat, 'title' | 'cwd' | 'permission' | 'pinned' | 'folderId'>>): Promise<Chat>

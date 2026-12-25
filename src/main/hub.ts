@@ -162,7 +162,7 @@ import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaw
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
-import { debounce, demoTime, exists, integrityLog, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
+import { debounce, demoTime, exists, foldLogs, integrityLog, readAhead, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
   /** Bundled stdio adapter for a Gemini CLI without HTTP support. */
@@ -583,6 +583,7 @@ export class Hub implements SessionHost {
       onTeammate: (on, st) => this.accounts?.setOperator(on, { ...st, checkedAt: Date.now() }),
     })
     fs.mkdirSync(path.join(this.dataDir, 'chats'), { recursive: true })
+    setTimeout(() => void foldLogs(path.join(this.dataDir, 'chats'), (c, a) => this.sessions.has(`${c}:${a}`)), 8000).unref()
     const saved = readJson<Partial<Settings>>(this.file('settings.json'), {})
     this.settings = { ...DEFAULTS, ...saved }
     // First run: if Obsidian has a vault open on this computer, that is the team's library.
@@ -1505,18 +1506,39 @@ export class Hub implements SessionHost {
   }
 
   openChat(id: string): ChatSnapshot {
-    const chat = this.need(id)
+    const { chat, tasks } = this.aboutChat(id)
     const items: Record<string, Item[]> = {}
     const states: AgentState[] = []
-    // Agents that were sent home are included: what they did stays readable.
-    for (const a of [...this.accounts.accounts, ...(chat.agents || [])]) {
-      const has = this.sessions.has(`${id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', id, `${a.id}.json`)) || hasAsks(this.dataDir, id, a.id)
-      if (!has) continue
+    for (const a of this.inChat(chat)) {
       const s = this.session(chat, a)
       items[a.id] = s.items
       states.push({ ...s.state })
     }
-    return { chat, items, tasks: this.tasksOf(id), states }
+    return { chat, items, tasks, states }
+  }
+
+  /** Whoever has something to show in a chat. Agents that were sent home are included: what they did stays readable. */
+  private inChat(chat: Chat): Account[] {
+    return [...this.accounts.accounts, ...(chat.agents || [])].filter((a) => this.sessions.has(`${chat.id}:${a.id}`) || exists(path.join(this.dataDir, 'chats', chat.id, `${a.id}.json`)) || hasAsks(this.dataDir, chat.id, a.id))
+  }
+
+  // The same for the window, one agent at a time (open-parts.ts).
+  aboutChat(id: string): { chat: Chat; tasks: Task[] } {
+    return { chat: this.need(id), tasks: this.tasksOf(id) }
+  }
+  agentsIn(id: string): string[] {
+    return this.inChat(this.need(id)).map((a) => a.id)
+  }
+  async openAgent(id: string, agentId: string): Promise<Item[] | null> {
+    if (!this.sessions.has(`${id}:${agentId}`)) await readAhead(path.join(this.dataDir, 'chats', id, `${agentId}.json`))
+    // The chat, or the agent, may have gone meanwhile.
+    const chat = this.chats.get(id)
+    const a = chat && this.inChat(chat).find((x) => x.id === agentId)
+    return chat && a ? this.session(chat, a).items : null
+  }
+  stateOf(id: string, agentId: string): AgentState | null {
+    const s = this.sessions.get(`${id}:${agentId}`)
+    return s ? { ...s.state } : null
   }
 
   updateChat(id: string, patch: Partial<Pick<Chat, 'title' | 'cwd' | 'permission' | 'pinned' | 'folderId'>>): Chat {
@@ -6287,7 +6309,7 @@ ${task.brief}`.slice(0, 3000)
 
   // Save pending writes without tearing down live sessions if the installer cannot start.
   flushBeforeUpdate(): void {
-    for (const session of this.sessions.values()) session.flush()
+    for (const session of this.sessions.values()) session.flush(true)
     this.saveRunning.flush()
     this.saveChats.flush()
     this.taskWrites.flush()
@@ -8753,7 +8775,7 @@ ${task.brief}`.slice(0, 3000)
   forgetMemory(id: string): void {
     const gone = this.memory.forget(id)
     if (!gone.length) return
-    for (const s of this.sessions.values()) if (scrubItems(s.items, gone)) s.flush()
+    for (const s of this.sessions.values()) if (scrubItems(s.items, gone)) s.flush(true)
     // The chat list's snippets are held in memory too: scrubbed there and saved, or the next save would write the words back.
     if (scrubItems([...this.chats.values()], gone)) {
       this.saveChats()

@@ -15,6 +15,7 @@ import type {
   Attachment,
   Bootstrap,
   Chat,
+  ChatPart,
   Folder,
   FolderChanges,
   GoalInput,
@@ -38,7 +39,8 @@ import { api, errorText } from './lib/util'
 import { forgetFrames, startFrames } from './lib/frames'
 import { drafts, newSlot } from './components/chat/drafts'
 import { settleMoves } from './components/chat/moves'
-import { appendStream, takeStream } from './lib/streams'
+import { beatNow } from './lib/beat'
+import { appendStream, takeStream, tell } from './lib/streams'
 import { takeLive } from './components/live/feed'
 import { useLiveUi } from './components/live/ui'
 
@@ -312,6 +314,12 @@ const changeTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const loading = new Map<string, Promise<void>>()
 /** Changes to a chat's rows that came while it was being read, to be played over it once it is in. */
 const held = new Map<string, HubEvent[]>()
+/** Agents whose rows are all in, of a chat that is still being read. */
+const arrived = new Set<string>()
+/** Chats in the order they were last looked at, the latest last. */
+let looked: string[] = []
+/** How many chats that nobody works in keep their rows in the window after you leave them. */
+const CHATS_KEPT = 4
 
 /** A message taken back before it started: it is no longer part of the conversation. */
 const withdrawn = (i: Item): boolean => i.kind === 'user' && !!i.withdrawn && !i.moved
@@ -386,7 +394,7 @@ export const useStore = create<State>((set, get) => {
       case 'item-patch':
       case 'item-delta':
         // The chat is being read right now: what happens meanwhile is kept and played over it once it is in.
-        if (!s.loaded[ev.chatId] && loading.has(ev.chatId)) {
+        if (!s.loaded[ev.chatId] && loading.has(ev.chatId) && !arrived.has(key(ev.chatId, ev.accountId))) {
           held.set(ev.chatId, [...(held.get(ev.chatId) || []), ev])
           return null
         }
@@ -462,12 +470,12 @@ export const useStore = create<State>((set, get) => {
     if (ev.type === 'item-delta') {
       // Text being written goes straight to the row that shows it, not through the store:
       // putting it here would redraw the whole chat a dozen times a second per agent.
-      if (s.loaded[ev.chatId]) appendStream(ev.id, ev.text)
+      if (s.loaded[ev.chatId] || arrived.has(k)) appendStream(ev.id, ev.text)
       return null
     }
     if (ev.type === 'item') {
       const patch: Partial<State> = {}
-      if (s.loaded[ev.chatId] && !withdrawn(ev.item)) {
+      if ((s.loaded[ev.chatId] || arrived.has(k)) && !withdrawn(ev.item)) {
         const list = s.items[k] || []
         if (!list.some((i) => i.id === ev.item.id)) patch.items = { ...s.items, [k]: [...list, ev.item] }
       }
@@ -518,7 +526,26 @@ export const useStore = create<State>((set, get) => {
       out = out ? Object.assign(out, p) : { ...p }
     }
     if (out) set(out)
+    // Changes, words and movement go into one picture. Nothing is drawn for a window nobody can see.
+    if (!document.hidden) tell()
+    if (out) beatNow()
     for (const f of later) f()
+  }
+  /** Rows of chats left some time ago go, as they are read again when such a chat is opened. A window that stays open for
+   *  days otherwise ends up holding every chat it ever showed. Chats with somebody at work in them stay. */
+  const forgetOthers = (id: string): void => {
+    const s = get()
+    if (s.chatId !== id || s.view !== 'chat' || s.modal) return
+    const stay = new Set([id, ...looked.slice(-1 - CHATS_KEPT), ...Object.values(s.agents).filter(isBusy).map((a) => a.chatId)])
+    const go = Object.keys(s.loaded).filter((x) => s.loaded[x] && !stay.has(x) && !loading.has(x))
+    if (!go.length) return
+    const items = { ...s.items }
+    const loaded = { ...s.loaded }
+    for (const x of go) {
+      delete loaded[x]
+      for (const k in items) if (k.startsWith(`${x}:`)) delete items[k]
+    }
+    set({ items, loaded })
   }
   const receive = (ev: HubEvent): void => {
     queue.push(ev)
@@ -659,35 +686,58 @@ export const useStore = create<State>((set, get) => {
 
     async ensureLoaded(id) {
       if (get().loaded[id] || loading.has(id)) return loading.get(id)
-      const job = api
-        .openChat(id)
-        .then((snap) => {
+      const read = async (): Promise<void> => {
+        const first = focusOf({ ...get(), chatId: id })
+        const { key: more, tasks, part: begun } = await api.openChat(id, first)
+        const rows: Record<string, Item[]> = {}
+        const take = (part: ChatPart): void => {
           // Whatever arrived before the transcript goes in first, in the order it came.
           flush()
+          set((st) => ({
+            agents: { ...st.agents, ...Object.fromEntries(part.states.map((a) => [key(a.chatId, a.accountId), a])) },
+            ...(part === begun ? { tasks: { ...st.tasks, [id]: tasks } } : null),
+          }))
+          for (const [aid, list] of part.rows) {
+            const have = (rows[aid] ??= [])
+            for (const i of list) if (!withdrawn(i)) have.push(i)
+          }
+        }
+        /** Puts the agents whose rows are complete on screen, and plays over them what happened meanwhile. */
+        const show = (who: string[], all: boolean): void => {
+          flush()
           const seen = new Set<string>()
-          set((st) => {
-            const items = { ...st.items }
-            for (const [aid, list] of Object.entries(snap.items)) {
-              items[key(id, aid)] = list.filter((i) => !withdrawn(i))
-              for (const i of list) seen.add(i.id)
-            }
-            const agents = { ...st.agents }
-            for (const a of snap.states) agents[key(a.chatId, a.accountId)] = a
-            return { items, agents, tasks: { ...st.tasks, [id]: snap.tasks }, loaded: { ...st.loaded, [id]: true } }
-          })
-          // Then what happened while it was being read. New rows and changes are safe to apply
-          // again; text for a row the transcript already has may be in it already, and the row's
-          // final change brings the whole text anyway, so only rows it did not have get theirs.
-          const missed = (held.get(id) || []).filter((ev) => ev.type !== 'item-delta' || !seen.has(ev.id))
-          held.delete(id)
+          for (const aid of who) for (const i of rows[aid]) seen.add(i.id)
+          set((st) => ({
+            items: { ...st.items, ...Object.fromEntries(who.map((aid) => [key(id, aid), rows[aid]])) },
+            ...(all ? { loaded: { ...st.loaded, [id]: true } } : null),
+          }))
+          for (const aid of who) arrived.add(key(id, aid))
+          // New rows and changes are safe to apply again; text for a row the transcript already has may be in it
+          // already, and the row's final change brings the whole text anyway, so only rows it did not have get theirs.
+          const mine = (ev: HubEvent): boolean => all || ('accountId' in ev && who.includes(ev.accountId as string))
+          const waiting = held.get(id) || []
+          const missed = waiting.filter((ev) => mine(ev) && (ev.type !== 'item-delta' || !seen.has(ev.id)))
+          held.set(id, waiting.filter((ev) => !mine(ev)))
           if (missed.length) {
             queue.unshift(...missed)
             flush()
           }
-        })
+        }
+        let part = begun
+        take(part)
+        while (!part.end) {
+          // The agent on screen is complete: draw it now.
+          if (first && part.done.includes(first)) show([first], false)
+          part = await api.openChatPart(more)
+          take(part)
+        }
+        show(Object.keys(rows).filter((aid) => !arrived.has(key(id, aid))), true)
+      }
+      const job = read()
         .finally(() => {
           loading.delete(id)
           held.delete(id)
+          for (const k of [...arrived]) if (k.startsWith(`${id}:`)) arrived.delete(k)
         })
       loading.set(id, job)
       return job
@@ -695,6 +745,8 @@ export const useStore = create<State>((set, get) => {
 
     async openChat(id, accountId) {
       const s = get()
+      looked = [...looked.filter((x) => x !== id), id]
+      setTimeout(() => forgetOthers(id), 5000)
       set({
         chatId: id,
         view: isGlobalView(s.view) ? 'chat' : s.view,

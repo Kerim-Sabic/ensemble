@@ -425,11 +425,12 @@ html[data-modal='true'] * {
 .update-progress::-webkit-progress-value { border-radius: 4px; background: var(--action); }
 
 @keyframes ensemble-working {
-  0%, 100% { transform: scale(1); filter: brightness(1); }
-  50% { transform: scale(1.055); filter: brightness(1.15) drop-shadow(0 0 4px color-mix(in srgb, var(--wave-a) 26%, transparent)); }
+  /* Size alone. A filter here had the whole logo painted again on every frame, all day. */
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.055); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ensemble-working { animation: ensemble-working 3s ease-in-out infinite; }
+  .ensemble-working { animation: ensemble-working 3s ease-in-out infinite; will-change: transform; }
 }
 /* A button, not a place: only the place you are in is tinted. */
 [data-sidebar] .new-chat { height: 38px; background: var(--raised); }

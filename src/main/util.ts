@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
+import { logOf, oldLogOf, RowLog, turnLog, withLog, type Rows } from './row-log'
 
 export const uid = (prefix = ''): string => prefix + randomUUID().replace(/-/g, '').slice(0, 12)
 
@@ -17,6 +18,7 @@ export const uid = (prefix = ''): string => prefix + randomUUID().replace(/-/g, 
 //   x.json.pending  the new state when swapping it in kept failing (a scanner or backup holding the file).
 //                   The live file is never truncated and rewritten in place; the reader prefers a pending
 //                   copy whose checksum is the committed one.
+//   x.json.log      transcripts only: the rows that came or changed since x.json was written whole (row-log.ts).
 // A temp file is `x.json.<pid>.tmp` (`.a<writer>.tmp` for background saves, formerly `.a.tmp`).
 
 /** Files up to this size keep a last-good copy beside them. Larger ones (long transcripts) rely on the checked swap alone. */
@@ -62,8 +64,65 @@ interface Copy {
   value: unknown
   mtime: number
 }
+/** Rows as the text of their file, each on a line of its own. It is the same JSON to every reader, and can be read a line at a time. */
+const LINE = ',\n'
+const linesOf = (rows: unknown[]): string => `[${rows.map((r) => JSON.stringify(r)).join(LINE)}]`
+
+/** Transcripts read ahead of the moment they are needed (readAhead), each handed out once. */
+const ahead = new Map<string, { size: number; hash: string; value: unknown; mtime: number }>()
+/**
+ * Reads a long transcript without holding up the app: the file, its checksum and its rows a slice at a time. The next
+ * readJson of it finds the work done. A file that is not in lines (written before 9.0), or damaged, is left to readJson.
+ */
+export async function readAhead(file: string): Promise<void> {
+  try {
+    const st = await fs.promises.stat(file)
+    if (st.size < 256 * 1024) return
+    const buf = await fs.promises.readFile(file)
+    let began = performance.now()
+    const breathe = async (): Promise<void> => {
+      if (performance.now() - began < 6) return
+      await new Promise((r) => setImmediate(r))
+      began = performance.now()
+    }
+    const hash = createHash('sha256')
+    for (let i = 0; i < buf.length; i += 1 << 20) {
+      hash.update(buf.subarray(i, i + (1 << 20)))
+      await breathe()
+    }
+    const value: unknown[] = []
+    // Cut at line ends, which never stand inside a row.
+    for (let from = 0; from < buf.length; ) {
+      const at = buf.indexOf(10, from)
+      const to = at < 0 ? buf.length : at
+      const line = buf.toString('utf8', from === 0 ? 1 : from, to - 1)
+      if (from === 0 && (at < 0 || buf[0] !== 91)) return
+      if (buf[to - 1] !== (at < 0 ? 93 : 44)) return
+      value.push(JSON.parse(line))
+      from = to + 1
+      await breathe()
+    }
+    if (value.length < 2) return
+    const kept = { size: st.size, hash: hash.digest('hex'), value, mtime: st.mtimeMs }
+    ahead.set(file, kept)
+    setTimeout(() => { if (ahead.get(file) === kept) ahead.delete(file) }, 10_000).unref()
+  } catch {
+    /* readJson says what is wrong with it */
+  }
+}
+
 /** A copy that parses, with its checksum; null when it is missing or not whole JSON. */
 const load = (p: string): Copy | null => {
+  const done = ahead.get(p)
+  if (done) {
+    ahead.delete(p)
+    try {
+      const st = fs.statSync(p)
+      if (st.size === done.size && st.mtimeMs === done.mtime) return { path: p, hash: done.hash, value: done.value, mtime: done.mtime }
+    } catch {
+      /* gone meanwhile */
+    }
+  }
   try {
     const buf = fs.readFileSync(p)
     const value = JSON.parse(buf.toString('utf8').replace(/^﻿/, '')) as unknown
@@ -129,7 +188,13 @@ export function sweepTemps(dir: string, again = false): void {
 export function readJson<T>(file: string, fallback: T): T {
   const live = load(file)
   const sum = readSum(file)
-  if (live && sum && live.hash === sum.cur) return live.value as T
+  if (live && sum && live.hash === sum.cur) {
+    const rows = withLog(file, live.hash, live.value)
+    if (!rows) return live.value as T
+    // The app was closed hard. From here on the file is whole again by itself, for every reader and every version.
+    writeJson(file, rows, linesOf(rows as unknown[]))
+    return rows as T
+  }
   const pending = load(`${file}.pending`)
   // Files from before checksums, or whose sum was lost: a main file that parses is the state, unless a save is waiting beside it.
   if (live && !sum && !pending) return live.value as T
@@ -142,7 +207,7 @@ export function readJson<T>(file: string, fallback: T): T {
     const writing = temps.filter((t) => alive(t.pid))
     if (writing.length) {
       const ahead = writing.map((t) => load(t.path)).find((c) => !!c && c.hash === sum.cur)
-      return (ahead || live).value as T
+      return (ahead ? ahead.value : withLog(file, live.hash, live.value) ?? live.value) as T
     }
   }
   // A temp file of a process that is still running is a save on its way: it will be swapped in by its writer, so it
@@ -180,6 +245,7 @@ export function readJson<T>(file: string, fallback: T): T {
     if (exists(file) || exists(`${file}.sum`) || exists(`${file}.bak`) || exists(`${file}.pending`) || temps.length) report(file, 'lost')
     return fallback
   }
+  const whole = withLog(file, pick.hash, pick.value) ?? pick.value
   // A save that is waiting beside a held file is the state as designed: the next save swaps it in.
   const waiting = !!pending && pick.path === pending.path && !!sum && pick.hash === sum.cur
   if (!waiting) {
@@ -195,15 +261,33 @@ export function readJson<T>(file: string, fallback: T): T {
       }
     }
     // Put it back as the main file with a checksum that fits, so the next read is the plain one.
-    writeJson(file, pick.value)
+    writeJson(file, whole)
   }
   tidy()
-  return pick.value as T
+  return whole as T
+}
+
+/**
+ * After a hard close: every transcript that still has a log beside it is made whole, one at a time and out of the
+ * way, so that a search, another program or an older version finds everything in the one file.
+ */
+export async function foldLogs(chatsDir: string, open: (chatId: string, agentId: string) => boolean): Promise<number> {
+  let n = 0
+  for (const d of await fs.promises.readdir(chatsDir, { withFileTypes: true }).catch(() => [])) {
+    if (!d.isDirectory()) continue
+    for (const f of await fs.promises.readdir(path.join(chatsDir, d.name)).catch(() => [] as string[])) {
+      if (!/^[^.]+\.json\.log$/.test(f) || open(d.name, f.slice(0, -9))) continue
+      readJson<unknown>(path.join(chatsDir, d.name, f.slice(0, -4)), null)
+      n++
+      await new Promise((r) => setTimeout(r, 200))
+    }
+  }
+  return n
 }
 
 /** Removes a state file for good, with its checksum, last-good and waiting copies, so no reader brings it back. */
 export function removeJson(file: string): void {
-  for (const f of [file, `${file}.sum`, `${file}.bak`, `${file}.pending`, ...tempsOf(file).map((t) => t.path)]) fs.rmSync(f, { force: true })
+  for (const f of [file, `${file}.sum`, `${file}.bak`, `${file}.pending`, logOf(file), oldLogOf(file), ...tempsOf(file).map((t) => t.path)]) fs.rmSync(f, { force: true })
 }
 
 const RETRY = new Set(['EPERM', 'EBUSY', 'EACCES'])
@@ -301,13 +385,13 @@ function keepLastGood(file: string, trusted: boolean): void {
  * the swap keeps failing, the new state stays beside the file as `.pending`, which the reader
  * prefers, and the live file is left untouched. A save never takes the app down with it.
  */
-export function writeJson(file: string, data: unknown): boolean {
+export function writeJson(file: string, data: unknown, text?: string): boolean {
   const tmp = `${file}.${process.pid}.tmp`
   try {
     const dir = path.dirname(file)
     fs.mkdirSync(dir, { recursive: true })
     sweepTemps(dir)
-    const json = JSON.stringify(data)
+    const json = text ?? JSON.stringify(data)
     writeSynced(tmp, json)
     const trusted = trustedLive(file)
     writeSynced(`${file}.sum`, nextSum(file, sha(json)))
@@ -316,6 +400,7 @@ export function writeJson(file: string, data: unknown): boolean {
         if (i === 0) keepLastGood(file, trusted)
         saveIo.rename(tmp, file)
         remember(file)
+        turnLog(file)
         fs.rmSync(`${file}.pending`, { force: true })
         return true
       } catch (e) {
@@ -337,6 +422,12 @@ export function writeJson(file: string, data: unknown): boolean {
     return false
   }
 }
+
+/** A transcript is written whole again after this long with changes, or longer when it is large (150 KB a second at most). */
+export const WHOLE_GAP_MS = 120_000
+const WHOLE_BYTES_PER_MS = 150
+/** Its log never grows past this, or half the whole file. */
+const LOG_MAX = 4 * 1024 * 1024
 
 /**
  * Saves a large file (a transcript) without making the app wait for the disk:
@@ -376,11 +467,80 @@ export class Saver {
   /** A save asked for now, to start once the code that asked for it has run to its end (see now()). */
   private queued = false
 
+  /** Off while an installer may still bring the version before back (see main/index.ts): that one reads whole files only. */
+  static logs = true
+  /** With `rows`, a save writes the rows that changed, and the whole file only now and then (row-log.ts). */
+  readonly log: RowLog | null
+  private wholeTimer: NodeJS.Timeout | null = null
+
   constructor(
     private file: string,
     private get: () => unknown,
     private gapMs = 2500,
-  ) {}
+    rows?: Rows,
+  ) {
+    this.log = rows ? new RowLog(rows) : null
+  }
+
+  /** Whether the next save can be a line in the log: the whole file it belongs to is still the one this app wrote. */
+  private canLog(): boolean {
+    if (!this.log || !Saver.logs || this.log.size === null) return false
+    if (this.log.holds(this.file)) return true
+    this.log.lose()
+    return false
+  }
+
+  /** When the whole file is due again: the longer it is, the less often, so it costs the disk little. */
+  private wholeDue(): number {
+    const log = this.log
+    if (!log || log.size === null) return 0
+    if (!log.bytes) return Infinity
+    if (log.bytes > Math.max(LOG_MAX, log.size / 2)) return 0
+    return log.wholeAt + Math.max(WHOLE_GAP_MS, log.size / WHOLE_BYTES_PER_MS)
+  }
+
+  private waitForWhole(): void {
+    if (this.wholeTimer) clearTimeout(this.wholeTimer)
+    this.wholeTimer = null
+    const due = this.wholeDue()
+    if (due === Infinity) return
+    this.wholeTimer = setTimeout(() => {
+      this.wholeTimer = null
+      this.now()
+    }, Math.max(0, due - Date.now()))
+    this.wholeTimer.unref()
+  }
+
+  private atWhole(hash: string): void {
+    if (!this.log) return
+    const mine = ownWrites.get(this.file)
+    if (mine) this.log.whole(hash, readSum(this.file)?.prev, mine.size, mine.mtimeMs)
+    else this.log.lose()
+    this.waitForWhole()
+  }
+
+  /** Makes the whole file's text a slice at a time, so a long transcript never holds up the app while it is saved. */
+  private async slices(fh: fs.promises.FileHandle): Promise<string> {
+    const { rows, text } = this.log!.begin()
+    const hash = createHash('sha256')
+    let part = '['
+    let began = performance.now()
+    const put = async (): Promise<void> => {
+      const buf = Buffer.from(part)
+      part = ''
+      hash.update(buf)
+      await fh.writeFile(buf)
+      await new Promise((r) => setImmediate(r))
+      began = performance.now()
+    }
+    for (let i = 0; i < rows.length; i++) {
+      part += (i ? LINE : '') + text(rows[i])
+      if (part.length > 512 * 1024 || performance.now() - began > 6) await put()
+    }
+    part += ']'
+    await put()
+    return hash.digest('hex')
+  }
 
   /** Something changed; save it soon. */
   touch(): void {
@@ -456,11 +616,38 @@ export class Saver {
     const receipts = [...this.receipts]
     const tmp = `${this.file}.${process.pid}.a${this.writer}.tmp`
     try {
-      const json = JSON.stringify(this.get())
+      const line = this.canLog() ? this.log!.take() : null
+      if (line !== null) {
+        if (line) {
+          this.log!.open(this.file)
+          const fh = await fs.promises.open(logOf(this.file), 'a')
+          try {
+            const buf = Buffer.from(line)
+            const { bytesWritten } = await fh.write(buf)
+            if (bytesWritten !== buf.length) throw new Error('the disk took only a part of it')
+            await saveIo.syncData(fh)
+          } finally {
+            await fh.close()
+          }
+          if (epoch !== this.epoch) return
+          this.log!.landed(line.length)
+        }
+        this.committed(receipts)
+        if (this.wholeDue() > Date.now()) {
+          if (!this.wholeTimer) this.waitForWhole()
+          return
+        }
+      }
       await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
       const fh = await fs.promises.open(tmp, 'w')
+      let hash: string
       try {
-        await fh.writeFile(json)
+        if (this.log) hash = await this.slices(fh)
+        else {
+          const json = JSON.stringify(this.get())
+          hash = sha(json)
+          await fh.writeFile(json)
+        }
         await saveIo.syncData(fh)
       } finally {
         await fh.close()
@@ -468,13 +655,15 @@ export class Saver {
       // A save made while this one was on its way to disk is newer; do not put this one over it.
       if (epoch !== this.epoch) return
       const trusted = trustedLive(this.file)
-      writeSynced(`${this.file}.sum`, nextSum(this.file, sha(json)))
+      writeSynced(`${this.file}.sum`, nextSum(this.file, hash))
       for (let i = 0; ; i++) {
         try {
           if (i === 0) keepLastGood(this.file, trusted)
           await saveIo.renameAsync(tmp, this.file, () => epoch === this.epoch)
           if (epoch !== this.epoch) return
           remember(this.file)
+          turnLog(this.file)
+          this.atWhole(hash)
           fs.rmSync(this.file + '.pending', { force: true })
           this.committed(receipts)
           break
@@ -495,9 +684,11 @@ export class Saver {
     } catch (e) {
       if (epoch !== this.epoch) return
       this.dirty = true
+      this.log?.lose()
       console.error('[save failed]', this.file, (e as Error).message)
     } finally {
       if (epoch !== this.epoch) await fs.promises.rm(tmp, { force: true }).catch(() => undefined)
+      else this.log?.dropped()
       this.writing = false
       if (this.dirty && this.urgent) {
         this.urgent = false
@@ -510,18 +701,56 @@ export class Saver {
     }
   }
 
-  flushSync(): void {
+  /** On disk when this returns. `whole`: as the one file every version reads (the app is closing, or words have to go). */
+  flushSync(whole = false): void {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     // A save queued by now() finds nothing left to write once this one is done.
-    if (!this.dirty && !this.writing) return
+    if (!this.dirty && !this.writing && !(whole && this.log?.bytes)) return
     this.dirty = false
     this.epoch++
     this.urgent = false
     this.soonMs = 0
     const receipts = [...this.receipts]
-    if (!writeJson(this.file, this.get())) this.dirty = true
-    else this.committed(receipts)
+    if (!whole && this.canLog()) {
+      try {
+        const line = this.log!.take()
+        if (line !== null) {
+          if (line) {
+            this.log!.open(this.file)
+            const fd = fs.openSync(logOf(this.file), 'a')
+            try {
+              const buf = Buffer.from(line)
+              if (fs.writeSync(fd, buf) !== buf.length) throw new Error('the disk took only a part of it')
+              fs.fsyncSync(fd)
+            } finally {
+              fs.closeSync(fd)
+            }
+            this.log!.landed(line.length)
+          }
+          this.committed(receipts)
+          if (!this.wholeTimer) this.waitForWhole()
+          return
+        }
+      } catch (e) {
+        console.error('[save failed]', logOf(this.file), (e as Error).message)
+      }
+    }
+    if (this.wholeTimer) clearTimeout(this.wholeTimer)
+    this.wholeTimer = null
+    this.log?.begin()
+    const state = this.get()
+    if (!writeJson(this.file, state, this.log && Array.isArray(state) ? linesOf(state) : undefined)) {
+      this.dirty = true
+      this.log?.lose()
+    } else {
+      const sum = readSum(this.file)
+      // Waiting beside a held file: the next save tries the whole file again.
+      if (sum && !exists(`${this.file}.pending`)) this.atWhole(sum.cur)
+      else this.log?.lose()
+      this.committed(receipts)
+    }
+    this.log?.dropped()
   }
 }
 

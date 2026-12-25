@@ -456,20 +456,20 @@ export class AgentSession implements RuntimeHost {
       : index > last && i.kind === 'peer')
     if (worked || inputs.length) this.unfinished = { worked, inputs, asks }
     this.state = { chatId: chat.id, accountId: account.id, phase: 'idle', queued: 0 }
-    this.saver = new Saver(this.file, () => this.snapshot(), SAVE_GAP_MS)
+    this.saver = new Saver(this.file, () => [...this.items, ...this.checkpoint()], SAVE_GAP_MS, { list: () => this.items, more: () => this.checkpoint() })
     // Their own files go once the transcript holds them as they stand now.
     for (const ask of kept) this.afterSaved(ask.id, () => this.askLog.drop(ask.requestId))
   }
 
-  /** Add a recovery row to this disk snapshot only. The next save replaces it. The
+  /** A recovery row for this save only. The next save replaces it. The
    * live transcript gets the normal final receipt from the adapter exactly once. */
-  private snapshot(): Item[] {
-    if (!this.recordReview || !this.current || !this.state.reviewActivity || !this.state.runId) return this.items
+  private checkpoint(): Item[] {
+    if (!this.recordReview || !this.current || !this.state.reviewActivity || !this.state.runId) return []
     // A broken adapter must never block saving unrelated messages.
     let review: ReturnType<typeof reviewProgress>
-    try { review = reviewProgress(this.runtime?.reviewCheckpoint?.()) } catch { return this.items }
-    if (!review) return this.items
-    return [...this.items, { id: 'nr_' + this.state.runId, kind: 'notice', level: 'warn', ts: Date.now(),
+    try { review = reviewProgress(this.runtime?.reviewCheckpoint?.()) } catch { return [] }
+    if (!review) return []
+    return [{ id: 'nr_' + this.state.runId, kind: 'notice', level: 'warn', ts: Date.now(),
       text: 'Last checkpoint before the review closed. Later pages may be missing. Select the files again to resume.',
       review: { ...review, ended: 'closed' } }]
   }
@@ -490,16 +490,24 @@ export class AgentSession implements RuntimeHost {
   /** Draws a line under work that was cut short, once it has been dealt with. */
   closeTail(): void {
     if (!this.unfinished) return
-    for (const i of this.unfinished.inputs) if (i.kind === 'user') delete i.awaitingReply
+    for (const i of this.unfinished.inputs) if (i.kind === 'user') {
+      this.changing(i)
+      delete i.awaitingReply
+    }
     for (const i of this.unfinished.asks) this.patch(i.id, { cut: { ...i.cut, done: true } })
     this.unfinished = null
     this.add({ id: uid('e'), kind: 'turn', ts: Date.now(), status: 'interrupted', durationMs: 0 })
   }
 
-  /** Puts everything on disk right now. For the moment before the app closes. */
-  flush(): void {
+  /** Puts everything on disk right now. `whole`: in the one file every version reads, for the moment before the app closes. */
+  flush(whole = false): void {
     this.flushDeltas()
-    this.saver.flushSync()
+    this.saver.flushSync(whole)
+  }
+
+  /** Call before a row changes other than through patch(), so the next save has it. */
+  private changing(row: Item): void {
+    this.saver.log?.before(row)
   }
 
   /** Clear a durable delivery only once this particular row was actually saved. */
@@ -565,6 +573,8 @@ export class AgentSession implements RuntimeHost {
 
   add(item: Item): void {
     if (item.kind === 'user' && this.followUps.get(item.id) === false) item.delivery = 'pending'
+    if (this.byId.has(item.id)) this.saver.log?.lose()
+    this.saver.log?.added(item)
     this.items.push(item)
     this.byId.set(item.id, item)
     this.host.emit({ type: 'item', chatId: this.chat.id, accountId: this.account.id, item })
@@ -574,6 +584,7 @@ export class AgentSession implements RuntimeHost {
   patch(id: string, patch: Record<string, unknown>): void {
     const it = this.byId.get(id)
     if (!it) return
+    this.changing(it)
     Object.assign(it, patch)
     this.host.emit({ type: 'item-patch', chatId: this.chat.id, accountId: this.account.id, id, patch })
     // 'queued' flips when a queued message starts: not worth a whole-file write of its own.
@@ -583,6 +594,7 @@ export class AgentSession implements RuntimeHost {
   private delta(id: string, text: string): void {
     const it = this.byId.get(id)
     if (!it || !('text' in it)) return
+    this.changing(it)
     it.text += text
     this.deltas.set(id, (this.deltas.get(id) || '') + text)
     // Twelve updates a second reads as smooth typing and leaves the window time for everything else.
@@ -825,7 +837,10 @@ export class AgentSession implements RuntimeHost {
   private begin(next: Pending): void {
     for (const id of next.itemIds) {
       const item = this.byId.get(id)
-      if (item?.kind === 'user' && !item.withdrawn) item.awaitingReply = true
+      if (item?.kind === 'user' && !item.withdrawn) {
+        this.changing(item)
+        item.awaitingReply = true
+      }
       this.patch(id, { queued: false })
     }
     next.cause ??= this.host.causeOf?.(this, next)
@@ -1510,7 +1525,7 @@ export class AgentSession implements RuntimeHost {
     // The program goes first: what it says on the way out (a native review's checkpoint) is then saved with the rest.
     this.runtime?.dispose()
     this.runtime = null
-    this.flush()
+    this.flush(true)
     this.builtAt = null
   }
 
@@ -1757,7 +1772,10 @@ export class AgentSession implements RuntimeHost {
         if (this.items.some((it) => it.kind === 'assistant' && !it.text.trim())) {
           this.items = this.items.filter((it) => {
             const blank = it.kind === 'assistant' && !it.text.trim()
-            if (blank) this.byId.delete(it.id)
+            if (blank) {
+              this.byId.delete(it.id)
+              this.saver.log?.removed(it)
+            }
             return !blank
           })
         }
@@ -1784,7 +1802,10 @@ export class AgentSession implements RuntimeHost {
         // Commit the closing row and its consumed inputs in the same snapshot.
         for (const id of pending?.itemIds || []) {
           const item = this.byId.get(id)
-          if (item?.kind === 'user') delete item.awaitingReply
+          if (item?.kind === 'user') {
+            this.changing(item)
+            delete item.awaitingReply
+          }
         }
         // A finished reply is the moment to be fully on disk.
         this.unfinished = null

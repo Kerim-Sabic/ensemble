@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { HubEvent, MemoryNote } from '@shared/types'
 import { chooseCore, coreText, rankNotes, scopeKey, type Core, type NoteKind, type NoteSource, type NoteTrust, type NoteVersion } from '@shared/memory'
+import { logOf, oldLogOf } from './row-log'
 import { readJson, truncate, uid, writeJson } from './util'
 
 /** How many earlier states of one note are kept for Undo. */
@@ -300,6 +301,8 @@ export function scrubFiles(dataDir: string, gone: string[]): number {
     for (const f of files) {
       const full = path.join(dir, f)
       if (/^[^.]+\.json$/.test(f)) {
+        // Rows saved since the file was written whole (row-log.ts): reading it makes it whole again.
+        if (fs.existsSync(logOf(full))) readJson<unknown>(full, null)
         let raw = ''
         try {
           raw = fs.readFileSync(full, 'utf8')
@@ -326,12 +329,13 @@ export function scrubFiles(dataDir: string, gone: string[]): number {
         }
         const inLive = esc.some((e) => raw.includes(e))
         const inPending = pending !== null && esc.some((e) => (pending as string).includes(e))
-        if (!inLive && !inPending && holds(`${full}.bak`) === null) continue
+        if (!inLive && !inPending && holds(`${full}.bak`) === null && holds(oldLogOf(full)) === null) continue
         try {
           // writeJson takes the waiting save away once the scrubbed state is in place, or, if the swap is
           // held, leaves the scrubbed state waiting in its stead: either way no copy with the words is left.
           if (inLive || inPending) writeJson(full, scrubValue(JSON.parse(pending ?? raw), words))
           fs.rmSync(`${full}.bak`, { force: true })
+          fs.rmSync(oldLogOf(full), { force: true })
           changed++
         } catch {
           /* unreadable: left as it is */

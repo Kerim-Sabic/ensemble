@@ -4,17 +4,22 @@
 // When the text is finished the whole of it lands in the store as usual.
 
 import { useCallback, useSyncExternalStore } from 'react'
+import { beatNow } from './beat'
 
 const extra = new Map<string, string>()
 const listeners = new Map<string, Set<() => void>>()
 const dirty = new Set<string>()
 let frame = 0
 
-function tell(): void {
+/** Shows the words that arrived. The store calls it at the end of a batch, so they are in the picture drawn for that batch. */
+export function tell(): void {
+  if (frame) cancelAnimationFrame(frame)
   frame = 0
+  if (!dirty.size) return
   const ids = [...dirty]
   dirty.clear()
   for (const id of ids) for (const l of listeners.get(id) || []) l()
+  beatNow()
 }
 
 /** More text for a row that is being written. */
