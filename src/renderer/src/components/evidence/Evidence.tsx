@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, ChevronRight, CircleDot, CircleHelp, ClipboardCopy, FileText, FolderOpen, Minus, ShieldCheck, SquareTerminal, UserCheck, X } from 'lucide-react'
 import type { Item } from '@shared/types'
-import { evidenceLine, evidenceShown, type Evidence, type EvidenceRef, type ReplyEnd, type RunState } from '@shared/trace'
+import { evidenceShown, factsOf, type Evidence, type EvidenceRef, type Fact, type ReplyEnd, type RunState } from '@shared/trace'
 import { useStore } from '@/store'
 import { api, cn, duration } from '@/lib/util'
 
@@ -86,8 +86,8 @@ function runMark(r: { ok: boolean; verdict?: RunState }): { tone: 'ok' | 'bad' |
   return r.ok ? { tone: 'ok', note: '' } : { tone: 'bad', note: 'failed' }
 }
 
-/** Parts of the one line that say something stands against the work. */
-export const WARN_PART = /(unverified|not verified|failed|inconclusive|not rerun after changes|not tested)$/
+/** The colour of a fact: what went wrong, what is open, what was seen to pass. What was only done has none. */
+export const FACT_TONE: Record<Fact['tone'], string | undefined> = { bad: 'font-medium text-bad', warn: 'font-medium text-warn', ok: 'text-ok', plain: undefined }
 
 function Section({ icon, title, count, tone, children }: { icon: React.ReactNode; title: string; count: number; tone?: 'ok' | 'warn'; children: React.ReactNode }) {
   if (!count) return null
@@ -214,8 +214,8 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
 export const EvidenceBlock = memo(function EvidenceBlock({ chatId, evidenceRef, className, defaultOpen, end, stamp }: { chatId: string; evidenceRef: EvidenceRef; className?: string; defaultOpen?: boolean; end?: ReplyEnd; stamp?: string }) {
   const ev = useEvidence(chatId, evidenceRef, true, stamp)
   const [open, setOpen] = useState(!!defaultOpen)
-  const line = ev ? evidenceLine(ev) : ''
-  if (!ev || !line || (end && !evidenceShown(end, ev))) return null
+  const facts = ev ? factsOf(ev) : []
+  if (!ev || !facts.length || (end && !evidenceShown(end, ev))) return null
   const unsure = ev.uncertain.length
   return (
     <div data-evidence className={cn('animate-fade-in overflow-hidden rounded-[12px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
@@ -223,10 +223,10 @@ export const EvidenceBlock = memo(function EvidenceBlock({ chatId, evidenceRef, 
         <ShieldCheck className={cn('size-3.5 shrink-0', unsure ? 'text-ink-3' : 'text-ok')} strokeWidth={1.9} />
         <span className="shrink-0 font-semibold text-ink-2">Evidence</span>
         <span className="min-w-0 flex-1 truncate text-ink-3">
-          {line.split(' · ').map((part, i) => (
-            <span key={i}>
+          {facts.map((f, i) => (
+            <span key={f.text}>
               {i > 0 && <span className="text-ink-4"> · </span>}
-              <span className={cn(WARN_PART.test(part) ? 'font-medium text-warn' : / passed$| is met$|^reviewed by /.test(part) ? 'text-ok' : undefined)}>{part}</span>
+              <span className={FACT_TONE[f.tone]}>{f.text}</span>
             </span>
           ))}
         </span>

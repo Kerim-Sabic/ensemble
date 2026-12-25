@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
 import { TRACE_KEEP_FILES, Tracer } from '../../src/main/trace'
-import { admitted, commandOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, exitOf, gapsIn, goalEvidence, inputLine, pathsOf, proofOf, redact, replySpan, runOf, runPassed, runSummary, runVerdict, type TraceRecord } from '../../src/shared/trace'
+import { admitted, commandOf, doubtsOf, evidenceLine, evidenceOf, evidenceShown, evidenceStamp, evidenceWanted, exitOf, factsOf, gapsIn, goalEvidence, inputLine, pathsOf, proofOf, redact, replySpan, runOf, runPassed, runSummary, runVerdict, type TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
 
 // The execution trace and the evidence drawn from it.
@@ -61,7 +61,8 @@ export default async function (c: Ctx): Promise<void> {
   check('a change after the last passing run is called out', stale.uncertain.some((u) => u.what === 'Files changed after the last tests run'))
   const bare = evidenceOf(rec.slice(0, 2), t0, t0 + 15)
   check('changes with no run at all are called out', bare.uncertain.some((u) => u.what.startsWith('Files changed, and no test')))
-  same('the one-line summary', evidenceLine(ev), '1 file changed · 3 commands ran · tests passed · 4 things unverified')
+  same('the one-line summary', evidenceLine(ev), '1 task not finished · 3 things not verified · tests passed · 1 file changed')
+  same('in words: what was left unfinished first, then what the reply admits, then the steps that failed', doubtsOf(ev).map((d) => `${d.kind}: ${d.text.slice(0, 44)}`), ['unfinished: “Review the checkout flow” (Bob)', 'said: the webhook against the live provider', 'other: A command failed: curl https://api.test/heal', 'other: A step failed: WebFetch (https://docs.test)'])
   same('nothing to show gives an empty line', evidenceLine(evidenceOf([], 0, 1)), '')
   const goal = evidenceOf([{ t: 'auto', ts: 5, agent: 'lead', of: 'goal', event: 'check', title: 'Check 1', text: 'No test run shown.' }, { t: 'auto', ts: 9, agent: 'lead', of: 'goal', event: 'met', title: 'Goal met', text: 'Tests pass.' }], 0, 10)
   check('a goal that is met clears the checker\'s earlier objection', goal.passed.some((p) => p.what === 'The goal was checked and is met') && !goal.uncertain.length, JSON.stringify(goal.uncertain))
@@ -109,6 +110,8 @@ export default async function (c: Ctx): Promise<void> {
   check('a different suite passing does not hide the failed one', two.passed.some((p) => p.what === 'Tests passed' && /test:e2e/.test(p.detail || '')) && two.uncertain.some((u) => u.what === 'Tests failed on the last run' && /test:unit/.test(u.detail || '')), JSON.stringify([two.passed, two.uncertain]))
   same('and the work is not proven', [proofOf(two), /tests failed/.test(evidenceLine(two))], ['fail', true])
   check('a failed suite takes precedence in the headline', !evidenceLine(two).includes('tests passed'))
+  same('what failed comes first, and is not counted again as something not verified', factsOf(two).map((f) => `${f.tone}: ${f.text}`), ['bad: tests failed', 'plain: 1 file changed'])
+  same('and is said in words', doubtsOf(two), [{ kind: 'failed', text: 'Tests failed: pnpm test:unit: 3 failed' }])
   // 2. A retry of the same command that passes is kept as the pass.
   const retry = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test', false, '1 failed'), edit(T + 15, 'src/cart.ts'), tool(T + 20, 'pnpm test', true, '14 passed')])
   same('a same-command retry that passes stands', [retry.passed.map((p) => p.what), retry.uncertain.map((u) => u.what), proofOf(retry)], [['Tests passed'], [], 'pass'])
@@ -133,14 +136,15 @@ export default async function (c: Ctx): Promise<void> {
   // 4. Code changed after the pass: the pass is out of date, and it says so.
   const outdated = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test', true, '14 passed'), edit(T + 20, 'src/pay.ts')])
   check('a pass followed by a code change is not shown as passed', !outdated.passed.length && outdated.runs?.[0]?.state === 'stale' && outdated.uncertain.some((u) => u.what === 'Files changed after the last tests run' && /src\/pay\.ts changed after it passed/.test(u.detail || '')), JSON.stringify(outdated.uncertain))
-  same('it reads "not rerun after changes", and proves nothing', [/tests not rerun after changes/.test(evidenceLine(outdated)), proofOf(outdated)], [true, null])
+  same('it reads "not run again after changes", once and first, and proves nothing', [evidenceLine(outdated), proofOf(outdated)], ['tests not run again after changes · 2 files changed', null])
   // 5. Words and pictures are not code: they neither make a pass stale nor call for a test.
   const docs = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test', true, '14 passed'), edit(T + 20, 'README.md'), edit(T + 21, 'docs/shot.png')])
   same('a doc edit after the pass leaves it standing', [docs.passed.map((p) => p.what), proofOf(docs)], [['Tests passed'], 'pass'])
   const benign = say([edit(T + 1, 'notes/plan.md')])
-  same('changing only a note asks for no test: nothing is held against it', [benign.uncertain, evidenceLine(benign)], [[], '1 file changed'])
+  same('changing only a note asks for no test: nothing is held against it', [benign.uncertain, evidenceLine(benign), doubtsOf(benign)], [[], '1 file changed', []])
   const code = say([edit(T + 1, 'src/cart.ts')])
   check('changing code with nothing run says "not tested"', code.uncertain.some((u) => u.what.startsWith('Files changed, and no test')) && /not tested/.test(evidenceLine(code)))
+  same('it says so once, first, and in words a person would use', [evidenceLine(code), doubtsOf(code)], ['not tested · 1 file changed', [{ kind: 'untested', text: 'no test, build or check ran after the changes' }]])
   // 6. A run whose result was hidden: not a pass, and the Ran list knows it.
   const piped = say([edit(T + 1, 'src/cart.ts'), tool(T + 10, 'pnpm test 2>&1 | tail -5', true)])
   check('a piped run with no count of passes is not a pass', !piped.passed.length && piped.uncertain.some((u) => u.what === 'Tests ran, but did not show a result') && piped.ran[0].verdict === 'unknown' && proofOf(piped) === null, JSON.stringify(piped.uncertain))
@@ -159,6 +163,7 @@ export default async function (c: Ctx): Promise<void> {
   // 9. A benign answer with no work in it has nothing against it.
   const quiet = say([{ t: 'turn-start', ts: T, agent: 'lead', name: 'Main', depth: 0, kind: 'user', permission: 'auto', provider: 'claude' }, { t: 'turn-end', ts: T + 5, agent: 'lead', item: 'q1', status: 'done', said: 'Here is the summary you asked for.' }])
   same('a reply that only talked has an empty line and no doubts', [evidenceLine(quiet), quiet.uncertain], ['', []])
+  same('how many commands ran is said only when there is nothing else to say', [evidenceLine(say([tool(T + 5, 'ls', true), tool(T + 6, 'pwd', true)])), /ran$/.test(evidenceLine(retry))], ['2 commands ran', false])
 
   // ----- 8.0.0: running a check, not naming it; results that tested nothing; changes during a run -----
   {

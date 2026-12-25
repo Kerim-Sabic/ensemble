@@ -1016,31 +1016,79 @@ export function replySpan(records: TraceRecord[], accountId: string, itemId: str
   return { from, to: records[end].ts, own }
 }
 
-/** Evidence in one line, for the collapsed block. Empty when there is nothing to show. */
-export function evidenceLine(e: Evidence): string {
-  const parts: string[] = []
-  if (e.changed.length) parts.push(`${e.changed.length} ${e.changed.length === 1 ? 'file' : 'files'} changed`)
-  if (e.ran.length) parts.push(`${e.ran.length} ${e.ran.length === 1 ? 'command' : 'commands'} ran`)
-  // Lead with problems. A green sub-suite must not give a failing group a green headline.
+/** One thing the record shows. `bad` failed, `warn` nobody has shown to work, `ok` was seen to pass, `plain` is only what was done. */
+export interface Fact { tone: 'bad' | 'warn' | 'ok' | 'plain'; text: string }
+
+/** Doubts a fact of its own already says ("tests failed", "not tested"): they are not counted a second time. */
+const SAID = / failed on the last run$|^Files changed after the last | ran, but did not show a result$|^Files changed, and no test/
+const NEVER_RAN = / were not actually run$/
+/** A task that was called off, stopped or failed, and an agent that was stopped: said together, by what it was. */
+const TASK_OPEN = /^"(.+)" (?:was called off before it started|was stopped before finishing|did not finish) \((.+)\)$/
+const AGENT_OPEN = /^(.+) was stopped before finishing$/
+const isOpen = (what: string): boolean => TASK_OPEN.test(what) || AGENT_OPEN.test(what)
+
+/** What the record shows, whatever stands against the work first: where room runs out, that is not the part that is lost. */
+export function factsOf(e: Evidence): Fact[] {
+  const facts: Fact[] = []
+  const add = (tone: Fact['tone'], text: string): void => void (facts.some((f) => f.text === text) || facts.push({ tone, text }))
+  // A green sub-suite must not give a failing group a green headline.
   const runs = e.runs || []
   const problems = new Set<string>()
-  for (const [state, label] of [['failed', 'failed'], ['stale', 'not rerun after changes'], ['unknown', 'inconclusive']] as const) {
+  for (const [state, tone, label] of [['failed', 'bad', 'failed'], ['stale', 'warn', 'not run again after changes'], ['unknown', 'warn', 'without a clear result']] as const) {
     for (const r of runs) {
       if (r.state !== state || problems.has(r.what)) continue
       problems.add(r.what)
-      parts.push(r.what.toLowerCase() + ' ' + label)
+      add(tone, `${r.what.toLowerCase()} ${label}`)
     }
   }
-  if (e.uncertain.some((u) => u.what.startsWith('Files changed, and no test')) || (runs.length && runs.every(r => r.state === 'not-run'))) parts.push('not tested')
-  for (const p of e.passed) {
-    if (problems.has(p.what.replace(/ passed$/, ''))) continue
-    parts.push(p.what.charAt(0).toLowerCase() + p.what.slice(1))
-  }
+  const untested = e.uncertain.some((u) => u.what.startsWith('Files changed, and no test')) || (runs.length > 0 && runs.every((r) => r.state === 'not-run'))
+  if (untested) add('warn', 'not tested')
+  const undone = e.uncertain.filter((u) => isOpen(u.what)).length
+  if (undone) add('warn', `${undone} ${undone === 1 ? 'task' : 'tasks'} not finished`)
+  const open = e.uncertain.filter((u) => u.what !== 'Stopped before finishing' && !isOpen(u.what) && !SAID.test(u.what) && !(untested && NEVER_RAN.test(u.what))).length
+  if (open) add('warn', `${open} ${open === 1 ? 'thing' : 'things'} not verified`)
+  for (const p of e.passed) if (!problems.has(p.what.replace(/ passed$/, ''))) add('ok', p.what.charAt(0).toLowerCase() + p.what.slice(1))
   // Reviewers by name (the goal's checker is already said by "the goal was checked").
-  const by = [...new Set((e.reviewed || []).filter((r) => r.by !== 'Goal checker').map((r) => r.by))]
-  if (by.length) parts.push(`reviewed by ${by.length > 2 ? `${by.slice(0, 2).join(', ')} and ${by.length - 2} more` : by.join(' and ')}`)
-  if (e.uncertain.length) parts.push(`${e.uncertain.length} ${e.uncertain.length === 1 ? 'thing' : 'things'} unverified`)
-  return [...new Set(parts)].slice(0, 6).join(' · ')
+  const reviews = (e.reviewed || []).filter((r) => r.by !== 'Goal checker')
+  const by = [...new Set(reviews.map((r) => r.by))]
+  if (by.length) add(reviews.every((r) => r.ok || r.earlier) ? 'ok' : 'plain', `reviewed by ${by.length > 2 ? `${by.slice(0, 2).join(', ')} and ${by.length - 2} more` : by.join(' and ')}`)
+  if (e.changed.length) add('plain', `${e.changed.length} ${e.changed.length === 1 ? 'file' : 'files'} changed`)
+  // How many commands ran says something only where there is nothing else to say.
+  if (!facts.length && e.ran.length) add('plain', `${e.ran.length} ${e.ran.length === 1 ? 'command' : 'commands'} ran`)
+  return facts.slice(0, 6)
+}
+
+/** Evidence in one line, for the collapsed block. Empty when there is nothing to show. */
+export const evidenceLine = (e: Evidence): string => factsOf(e).map((f) => f.text).join(' · ')
+
+/** Something nobody has shown to be right, said the way one would say it to a person. `by`: whose review found it. */
+export interface Doubt { kind: 'unfinished' | 'failed' | 'gap' | 'goal' | 'said' | 'untested' | 'other'; text: string; by?: string }
+const FIRST: Doubt['kind'][] = ['unfinished', 'failed', 'gap', 'goal', 'said', 'untested', 'other']
+
+/** What stands open, in words rather than as a number: what failed, what a reviewer found, what the reply itself admits, then the rest. */
+export function doubtsOf(e: Evidence): Doubt[] {
+  const out: Doubt[] = []
+  const end = (s: string): string => s.trim().replace(/[.;,]\s*$/, '')
+  const undone = e.uncertain.map((u) => TASK_OPEN.exec(u.what) || AGENT_OPEN.exec(u.what)).filter((m) => !!m).map((m) => (m[2] ? `“${m[1]}” (${m[2]})` : m[1]))
+  if (undone.length) {
+    const said = undone.slice(0, undone.length === 3 ? 3 : 2)
+    const more = undone.length - said.length
+    out.push({ kind: 'unfinished', text: more ? `${said.join(', ')} and ${more} more` : said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0] })
+  }
+  for (const u of e.uncertain) {
+    const more = u.detail ? end(u.detail) : ''
+    let m: RegExpExecArray | null
+    // The line above already says that it was stopped.
+    if (u.what === 'Stopped before finishing' || isOpen(u.what)) continue
+    if ((m = /^(.+) failed on the last run$/.exec(u.what))) out.push({ kind: 'failed', text: more ? `${m[1]} failed: ${more}` : `${m[1]} failed` })
+    else if ((m = /^(.+)'s review named a gap$/.exec(u.what))) out.push({ kind: 'gap', by: m[1], text: more || 'the review named a gap' })
+    else if (u.what === 'The checker said it is not there yet') out.push({ kind: 'goal', text: more || 'the goal is not met yet' })
+    else if (u.what === 'The reply says') out.push({ kind: 'said', text: more })
+    else if (u.what.startsWith('Files changed, and no test')) out.push({ kind: 'untested', text: 'no test, build or check ran after the changes' })
+    else if ((m = /^Files changed after the last (.+) run$/.exec(u.what))) out.push({ kind: 'untested', text: `files changed after the last ${m[1] === 'tests' ? 'test' : m[1]} run, and it was not run again` })
+    else out.push({ kind: 'other', text: /^A (?:command|step) failed/.test(u.what) || !more ? end(u.what) : `${end(u.what)}: ${more}` })
+  }
+  return out.filter((d) => d.text).sort((a, b) => FIRST.indexOf(a.kind) - FIRST.indexOf(b.kind))
 }
 
 // ───────────── what the window decides ─────────────
