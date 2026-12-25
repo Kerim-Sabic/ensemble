@@ -10,7 +10,9 @@ import path from 'node:path'
 import type { Ctx } from './ctx'
 import { firstBytes, serveSite, siteCsp, siteFolder, siteParts, siteUrl, withPrelude, type Site } from '../../src/main/preview/site'
 import { filesWritten, localAddress, localUrl, needsBuilding, order, shownKind, ShownStore, titleOf, worthShowing } from '../../src/main/preview/shown'
-import { managerOf, whyFailed } from '../../src/main/preview/dev'
+import { DevRuns, managerOf, surelyOurs, whyFailed } from '../../src/main/preview/dev'
+import { listening } from '../../src/main/preview/who'
+import { programsFromPathOnly } from '../../src/main/util'
 import { cleanMarks, lookupOf, marksNote, searchPlaces } from '../../src/main/preview/marks'
 import { Results } from '../../src/main/preview/results'
 import { demoSiteDir, planMarks, writeDemoSite } from '../../src/main/providers/demo-site'
@@ -218,6 +220,23 @@ export default async (c: Ctx): Promise<void> => {
   await until('preview90: started again, it is news', () => program()[0] > was[0])
   await new Promise<void>((ok) => { back.close(() => ok()); back.closeAllConnections() })
 
+  // ----- an address that was only printed -----
+  const wanted: string[] = []
+  const router = http.createServer((q, s) => { wanted.push(`${q.method} ${q.url}`); s.setHeader('content-type', 'text/html'); s.end('<title>Router settings</title>') })
+  await new Promise<void>((ok) => router.listen(0, '127.0.0.1', ok))
+  const other = (router.address() as AddressInfo).port
+  const bash = (command: string, output: string): HubEvent => ({ type: 'item', chatId: 'c9', accountId: 'a1', item: { id: 'x', kind: 'tool', ts: Date.now(), name: 'Bash', input: { command }, output, status: 'done' } as Item })
+  r.observe(bash('cat README.md', `Never open http://127.0.0.1:${other}/admin/reset?confirm=yes while the service runs.`))
+  await c.pause(900)
+  same('preview90: a program that ran before the chat did anything is not asked, whatever a manual says of it', [wanted, (await r.state('c9')).shown.length], [[], 0])
+  const later = http.createServer((q, s) => { wanted.push(`${q.method} ${q.url}`); s.setHeader('content-type', q.url === '/' ? 'text/plain' : 'text/html'); s.end('<title>Shop with a base</title>') })
+  await new Promise<void>((ok) => later.listen(0, '127.0.0.1', ok))
+  const came = (later.address() as AddressInfo).port
+  r.observe(bash('pnpm dev', `Local: http://127.0.0.1:${came}/shop/?reset=yes`))
+  await until('preview90: one that came up since is found', () => r.store.list('c9').length > 0)
+  same('preview90: its front is asked first, then the page it named, never what follows "?"', [wanted, r.store.list('c9').map((s) => new URL(s.url!).pathname + new URL(s.url!).search)], [['GET /', 'GET /shop/'], ['/shop/']])
+  for (const s of [router, later]) await new Promise<void>((ok) => { s.close(() => ok()); s.closeAllConnections() })
+
   // ----- opening, watching, closing -----
   const changed: string[][] = []
   r.frames = { shows: () => false, changed: (_id, f) => { changed.push(f) }, reload: () => undefined, closed: () => undefined }
@@ -289,6 +308,52 @@ export default async (c: Ctx): Promise<void> => {
   check('preview90: nothing is left when the app closes', !more.some(alive))
   await r.forget('c3')
   check('preview90: a deleted chat has no program and no list', !r.dev.get('c3'))
+
+  // ----- what is hard to end -----
+  const SERVES = (page = 'hi'): string => `const s=require('http').createServer((q,r)=>r.end('${page}'));s.listen(0,'127.0.0.1',()=>{require('fs').appendFileSync('ports.txt',process.pid+' ');console.log('Local: http://localhost:'+s.address().port+'/')});setTimeout(()=>process.exit(),60000)`
+  const project = (name: string, dev: string, files: Record<string, string>): string => {
+    const d = path.join(base, name)
+    fs.mkdirSync(d)
+    for (const [f, t] of Object.entries({ ...files, 'package.json': JSON.stringify({ name, scripts: { dev } }) })) fs.writeFileSync(path.join(d, f), t)
+    return d
+  }
+  const pidsOf = (d: string): number[] => { try { return fs.readFileSync(path.join(d, 'ports.txt'), 'utf8').trim().split(' ').map(Number) } catch { return [] } }
+  const kept = path.join(base, 'dev-runs.json')
+  const dev = new DevRuns({ changed: () => undefined, answers: () => undefined, file: kept })
+  const hands = project('hands-on', 'node launch.js', { 'server.js': SERVES(), 'launch.js': "const c=require('child_process').spawn(process.execPath,['server.js'],{detached:true,stdio:'inherit',windowsHide:true});c.unref();setTimeout(()=>process.exit(0),700)" })
+  const both = project('twice', 'node server.js', { 'server.js': SERVES() })
+  const file = process.platform === 'win32' ? project('own-file', 'serve.cmd', { 'server.js': SERVES(), 'serve.cmd': '@node server.js\r\n' }) : project('own-file', 'node server.js', { 'server.js': SERVES() })
+  // As in the app, which looks for programs on the PATH alone.
+  delete process.env.NoDefaultCurrentDirectoryInExePath
+  programsFromPathOnly()
+  await Promise.all([dev.start('hands', hands, 'dev'), dev.start('both', both, 'dev'), dev.start('both', both, 'dev'), dev.start('file', file, 'dev')])
+  await until('preview90: three projects run', () => ['hands', 'both', 'file'].every((id) => dev.get(id)?.state === 'running'), 25_000)
+  check('preview90: a start file that lies in the project is found', dev.get('file')?.state === 'running', dev.get('file')?.tail)
+  await until('preview90: who answers is written down', () => { try { return JSON.parse(fs.readFileSync(kept, 'utf8')).length === 3 } catch { return false } }, 15_000)
+  await dev.stop('file')
+  await c.pause(300)
+  same('preview90: started twice at once it runs once', [pidsOf(both).length, pidsOf(both).every(alive)], [1, true])
+  // Ensemble is killed: the next one finds what goes on, and ends it only when asked to.
+  const next = new DevRuns({ changed: () => undefined, answers: () => undefined, file: kept })
+  const mine = http.createServer((_q, s) => s.end('not of a project'))
+  await new Promise<void>((ok) => mine.listen(0, '127.0.0.1', ok))
+  const all = JSON.parse(fs.readFileSync(kept, 'utf8')) as { chatId: string; owner: { pid: number; at: number } }[]
+  // One whose number belongs to another program by now: this very one, which began long before.
+  fs.writeFileSync(kept, JSON.stringify([...all, { ...all[0], chatId: 'another', startedAt: Date.now(), url: `http://localhost:${(mine.address() as AddressInfo).port}/`, owner: { pid: process.pid, at: Date.now() } }, { ...all[0], chatId: 'deleted' }]))
+  await next.recall((id) => id !== 'deleted')
+  same('preview90: after a crash what still runs is shown as running, and nothing else', [next.get('both')?.state, next.get('hands')?.state, next.get('another'), next.get('deleted'), /still running when Ensemble opened again/.test(next.get('both')?.tail || ''), pidsOf(both).every(alive)], ['running', 'running', undefined, undefined, true, true])
+  await Promise.all([next.stop('both'), dev.stop('hands')])
+  same('preview90: Stop ends it, also what a script only handed on', [next.get('both')?.state, dev.get('hands')?.state, [...pidsOf(both), ...pidsOf(hands)].some(alive)], ['stopped', 'stopped', false])
+  // A script that only starts something that ran before, as Docker does: it is not ours, and it is not said to be stopped.
+  const foreign = project('foreign', 'node say.js', { 'say.js': `console.log('Local: http://localhost:${(mine.address() as AddressInfo).port}/');setTimeout(()=>{},60000)` })
+  await dev.start('foreign', foreign, 'dev')
+  await until('preview90: it names the address', () => !!dev.get('foreign')?.url, 20_000)
+  await dev.stop('foreign')
+  same('preview90: somebody else\'s program is left alone', [dev.get('foreign')?.state, (await listening())?.get((mine.address() as AddressInfo).port)], ['stopped', process.pid])
+  same('preview90: a number that has gone to another program is not ours', [surelyOurs(5_000, 4_000, 6_000), surelyOurs(1_000, 4_000, 6_000), surelyOurs(9_000, 4_000, 6_000), surelyOurs(undefined, 4_000, 6_000)], [true, false, false, false])
+  await new Promise<void>((ok) => { mine.close(() => ok()); mine.closeAllConnections() })
+  await Promise.all([dev.dispose(), next.dispose()])
+  check('preview90: with nothing running nothing is written down', !fs.existsSync(kept))
   fs.writeFileSync(path.join(proj, 'pnpm-lock.yaml'), '')
   fs.mkdirSync(path.join(proj, 'packages', 'web'), { recursive: true })
   const first = await managerOf(path.join(proj, 'packages', 'web'))
