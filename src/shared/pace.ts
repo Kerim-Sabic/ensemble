@@ -361,7 +361,7 @@ export const mayShowLeft = (p: Progress): boolean => (p.steps ? p.steps.done > 0
 
 /** "Estimated 10 min, took 6 min": what was said beside what it came to, once the work has ended. */
 export function estimateLine(estimate: number, took: number): string {
-  const say = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 100 * MIN ? `${Math.round(ms / MIN)} min` : `${hours(ms / MIN)} h`)
+  const say = (ms: number): string => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 100 * MIN ? `${Math.round(ms / MIN)} min` : `${hours(ms / MIN)} h`)
   return `Estimated ${say(estimate)}, took ${say(took)}`
 }
 
