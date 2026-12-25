@@ -17,6 +17,7 @@ const PROVIDER: Record<Provider, { name: string; blurb: string; accent: AccentKe
   claude: { name: 'Claude', blurb: 'Claude Code, on your Claude plan', accent: 'clay' },
   chatgpt: { name: 'ChatGPT', blurb: 'Codex, on your ChatGPT plan. Can make images.', accent: 'green' },
   gemini: { name: 'Gemini', blurb: 'Use the Google account you use with Antigravity CLI', accent: 'blue' },
+  grok: { name: 'Grok', blurb: 'Grok Build, on your SuperGrok or X Premium+ plan', accent: 'slate' },
 }
 
 // ───────────── Gemini ─────────────
@@ -83,6 +84,36 @@ export function GeminiManual({ onRecheck, checking }: { onRecheck(): void; check
   )
 }
 
+// ───────────── Grok ─────────────
+// Any number of Grok accounts, each with a folder of its own. They run through xAI's Grok Build program, which Ensemble
+// can fetch when it is missing: only after a press on a button that says so.
+
+export const GROK_DOCS = 'https://docs.x.ai/build/overview'
+/** Said next to every button that would fetch the program first. */
+export const GROK_DOWNLOAD = 'The first time, Ensemble downloads Grok Build from xAI (about 180 MB), then opens xAI’s sign-in page in your browser.'
+
+export function grokWay(status: SetupStatus | null | undefined): GeminiWay {
+  if (!status || status.grok === undefined || status.grok) return 'ready'
+  return status.grokCanDownload ? 'download' : 'unsupported'
+}
+
+/** Shown where Grok Build cannot be fetched for this computer. */
+export function GrokManual({ onRecheck, checking }: { onRecheck(): void; checking: boolean }) {
+  return (
+    <div role="note" className="flex flex-col gap-2.5 rounded-[11px] bg-surface-2 px-3.5 py-3 text-left text-[12.5px] leading-snug text-ink-2">
+      <span>Ensemble cannot set up Grok Build on this computer. Install it from xAI, then check again.</span>
+      <span className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" onClick={() => void api.openExternal(GROK_DOCS)}>
+          <ExternalLink className="size-3.5" /> Open the install steps
+        </Button>
+        <Button size="sm" variant="ghost" disabled={checking} onClick={onRecheck}>
+          {checking ? <Spinner /> : <RefreshCw className="size-3.5" />} Check again
+        </Button>
+      </span>
+    </div>
+  )
+}
+
 export function Picker<T extends string>({
   value,
   options,
@@ -127,6 +158,7 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
   const [code, setCode] = useState('')
   const state = progress?.state || 'starting'
   const gemini = account.provider === 'gemini'
+  const grok = account.provider === 'grok'
 
   if (state === 'success') {
     return (
@@ -166,15 +198,15 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
     )
   }
 
-  // Gemini first fetches Google's helper when it is missing (a one-time download), then opens Google in the browser.
-  if (gemini && state === 'starting') {
+  // Gemini and Grok first fetch their program when it is missing (a one-time download), then open the browser.
+  if ((gemini || (grok && !demo)) && state === 'starting') {
     const pct = typeof progress?.pct === 'number' ? Math.max(0, Math.min(100, Math.round(progress.pct))) : undefined
     return (
       <div className="flex flex-col items-center px-6 py-7 text-center" style={accentVars(account.accent)} role="status" aria-live="polite">
         <Orb account={account} size={44} live />
-        <div className="mt-4 text-[15px] font-semibold">{pct === undefined ? 'Getting Gemini ready' : 'Downloading Google’s sign-in helper'}</div>
+        <div className="mt-4 text-[15px] font-semibold">{pct === undefined ? `Getting ${PROVIDER[account.provider].name} ready` : grok ? 'Downloading Grok Build' : 'Downloading Google’s sign-in helper'}</div>
         <p className="mt-1.5 max-w-[340px] text-[13px] leading-relaxed text-ink-2">
-          {progress?.message || (pct === undefined ? 'A Google sign-in page opens in your browser next.' : 'A one-time download, about 300 MB. Google’s sign-in page opens in your browser when it finishes.')}
+          {(!grok || pct === undefined) && progress?.message || (grok ? (pct === undefined ? 'An xAI sign-in page opens in your browser next.' : 'A one-time download from xAI, about 180 MB. Its sign-in page opens in your browser when it finishes.') : pct === undefined ? 'A Google sign-in page opens in your browser next.' : 'A one-time download, about 300 MB. Google’s sign-in page opens in your browser when it finishes.')}
         </p>
         {pct !== undefined ? (
           <div className="mt-4 w-full max-w-[300px]">
@@ -183,7 +215,7 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
               <span className="tabular">{pct}%</span>
             </div>
             <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-              <div className="h-full rounded-full bg-[#4d8dff] transition-[width] duration-300" style={{ width: `${pct}%` }} />
+              <div className="h-full rounded-full bg-[var(--a2)] transition-[width] duration-300" style={{ width: `${pct}%` }} />
             </div>
           </div>
         ) : (
@@ -207,10 +239,16 @@ export function SignInPanel({ account, onDone }: { account: Account; onDone?(): 
           demo ? 'Simulating Google sign-in. No browser will open.' : 'Choose your Google account in the browser, then come back here. For Google AI Pro, use the account on your plan.'
         ) : (
           <>
-            A {PROVIDER[account.provider].name} sign-in page just opened. Choose the account you want for <span className="font-medium text-ink">{account.name}</span>, then come back here.
+            {grok ? 'An xAI' : `A ${PROVIDER[account.provider].name}`} sign-in page just opened. Choose the account you want for <span className="font-medium text-ink">{account.name}</span>, then come back here.
           </>
         )}
       </p>
+      {progress?.code && (
+        <div className="mt-4 rounded-[12px] bg-surface-2 px-5 py-3">
+          <div className="text-[12px] text-ink-2">Check that the page shows this code</div>
+          <div className="selectable tabular mt-1 font-mono text-[20px] font-semibold tracking-[0.08em]" data-login-code>{progress.code}</div>
+        </div>
+      )}
       <div className="mt-4 flex items-center gap-2 text-[12.5px] text-ink-3">
         <Spinner /> <span role={gemini ? 'status' : undefined}>{gemini && demo ? 'One moment…' : 'Waiting for you…'}</span>
       </div>
@@ -256,7 +294,7 @@ function CandidateRow({ c, onAdd, busy }: { c: AccountCandidate; onAdd(): void; 
             {c.plan ? ` · ${c.plan}` : ''}
           </span>
         </div>
-        <div className="truncate text-[12px] text-ink-3">{c.signedIn ? c.email || (c.provider === 'gemini' ? 'Google sign-in on this computer' : tildify(c.configDir || (c.provider === 'claude' ? '~/.claude' : '~/.codex'), home)) : 'Signed out'}</div>
+        <div className="truncate text-[12px] text-ink-3">{c.signedIn ? c.email || (c.provider === 'gemini' ? 'Google sign-in on this computer' : tildify(c.configDir || (c.provider === 'claude' ? '~/.claude' : c.provider === 'grok' ? '~/.grok' : '~/.codex'), home)) : 'Signed out'}</div>
       </div>
       <Button size="sm" variant={c.signedIn ? 'primary' : 'secondary'} disabled={busy} onClick={onAdd}>
         {c.signedIn ? 'Add' : 'Sign in'}
@@ -294,6 +332,7 @@ export function AddAccountDialog() {
   const gemini = accounts.find((a) => a.provider === 'gemini')
   const geminiOn = !!gemini && statuses[gemini.id]?.state === 'ready'
   const way = geminiWay(setup)
+  const grok = grokWay(setup)
   // Only one Gemini lives on a computer, so a Google sign-in found on it is offered only while none is on the team.
   const shown = (candidates || []).filter((c) => c.provider !== 'gemini' || !gemini)
 
@@ -422,6 +461,31 @@ export function AddAccountDialog() {
                   </p>
                 )}
               </div>
+              <div className="col-span-2 rounded-[14px] px-4 py-3.5 shadow-[inset_0_0_0_1px_var(--line)]" data-grok>
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-3">
+                  <Orb account={{ accent: PROVIDER.grok.accent }} size={28} />
+                  <div className="min-w-0 flex-1 basis-[200px]">
+                    <span className="text-[14px] font-semibold">Grok</span>
+                    <div className="mt-0.5 text-[12px] leading-snug text-ink-3">{PROVIDER.grok.blurb}</div>
+                  </div>
+                  {grok !== 'unsupported' && (
+                    <Button variant="secondary" disabled={busy} onClick={() => setStep({ kind: 'name', provider: 'grok' })}>
+                      {grok === 'download' ? 'Set up Grok' : 'Sign in with Grok'}
+                    </Button>
+                  )}
+                </div>
+                {grok === 'unsupported' && (
+                  <div className="mt-3">
+                    <GrokManual
+                      checking={checking}
+                      onRecheck={() => {
+                        setChecking(true)
+                        void loadSetup().finally(() => setChecking(false))
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </section>
         </div>
@@ -435,18 +499,18 @@ export function AddAccountDialog() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && !busy && void createNew(step.provider)}
-            placeholder={step.provider === 'claude' ? 'For example: Work, Claude 4' : 'For example: ChatGPT, Images'}
+            placeholder={step.provider === 'claude' ? 'For example: Work, Claude 4' : step.provider === 'grok' ? 'For example: Grok, Second opinion' : 'For example: ChatGPT, Images'}
             className={inputClass}
           />
           <p className="mt-2.5 text-[12px] leading-relaxed text-ink-3">
-            Next, a {PROVIDER[step.provider].name} sign-in page opens in your browser. Sign in with the account you want here. Its sign-in is kept in its own folder, separate from your other accounts.
+            {step.provider !== 'grok' ? `Next, a ${PROVIDER[step.provider].name} sign-in page opens in your browser.` : grok === 'download' ? GROK_DOWNLOAD : 'Next, an xAI sign-in page opens in your browser.'} Sign in with the account you want here. Its sign-in is kept in its own folder, separate from your other accounts.
           </p>
           <div className="mt-5 flex justify-between">
             <Button variant="ghost" onClick={() => setStep({ kind: 'pick' })}>
               <ArrowLeft className="size-3.5" /> Back
             </Button>
             <Button variant="primary" disabled={busy} onClick={() => void createNew(step.provider)}>
-              {busy ? <Spinner className="text-inverse" /> : <LogIn className="size-3.5" />} Continue to sign-in
+              {busy ? <Spinner className="text-inverse" /> : <LogIn className="size-3.5" />} {step.provider === 'grok' && grok === 'download' ? 'Download and sign in' : 'Continue to sign-in'}
             </Button>
           </div>
         </div>
@@ -477,10 +541,12 @@ export function AccountSheet() {
   const smart = useStore((s) => s.settings.smartModels)
   const autoUpdateClaude = useStore(s => s.settings.autoUpdateClaude === true)
   const [canUpdate, setCanUpdate] = useState(false)
+  /** Signing in to Grok would fetch its program first: the button then says so. */
+  const [fetchesGrok, setFetchesGrok] = useState(false)
   useEffect(() => {
-    if (account?.provider !== 'claude') return
+    if (account?.provider !== 'claude' && account?.provider !== 'grok') return
     let active = true
-    void api.setupStatus().then(info => { if (active) setCanUpdate(!!info.claudeCanUpdate) }).catch(() => {})
+    void api.setupStatus().then(info => { if (active) { setCanUpdate(!!info.claudeCanUpdate); setFetchesGrok(grokWay(info) === 'download') } }).catch(() => {})
     return () => { active = false }
   }, [account?.provider, id])
   const setModal = useStore((s) => s.setModal)
@@ -509,10 +575,10 @@ export function AccountSheet() {
     { value: '', label: auto ? 'Best for the allowance' : 'Account default', hint: auto ? 'The strongest model the allowance can afford, chosen each time it starts' : 'Whatever this account is set to use' },
     ...(status?.models || []).filter((m) => m.value).map((m) => ({ value: m.value, label: m.label, hint: m.description })),
   ]
-  // Gemini lists only the efforts its models return: no guessing a set for it.
+  // Gemini and Grok list only the efforts their models return: no guessing a set for it.
   const efforts =
     status?.models?.find(m => account.model && account.model !== 'default' ? m.value === account.model : m.isDefault)?.efforts?.filter((e) => e !== 'ultra') ||
-    (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : account.provider === 'gemini' ? [] : ['low', 'medium', 'high'])
+    (account.provider === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : account.provider === 'gemini' || account.provider === 'grok' ? [] : ['low', 'medium', 'high'])
   // Persistent only when the model lists it; an effort set by hand that this model lacks is kept, and said so.
   const effortsOf = effortChoices(efforts, account.effort)
   const effortOptions = [
@@ -558,7 +624,7 @@ export function AccountSheet() {
               <div className="flex items-center gap-3 rounded-[12px] bg-warn-soft px-3.5 py-3 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_30%,transparent)]">
                 <div className="min-w-0 flex-1 text-[13px]">
                   <div className="font-medium">This account is signed out</div>
-                  <div className="text-[12px] text-ink-2">Sign in to put it back on the team.</div>
+                  <div className="text-[12px] text-ink-2">{account.provider === 'grok' && fetchesGrok ? GROK_DOWNLOAD : 'Sign in to put it back on the team.'}</div>
                 </div>
                 <Button
                   variant="primary"
@@ -568,7 +634,7 @@ export function AccountSheet() {
                     void run(api.login(account.id))
                   }}
                 >
-                  <LogIn className="size-3.5" /> {account.provider === 'gemini' ? 'Sign in with Google' : 'Sign in'}
+                  <LogIn className="size-3.5" /> {account.provider === 'gemini' ? 'Sign in with Google' : account.provider === 'grok' && fetchesGrok ? 'Download and sign in' : 'Sign in'}
                 </Button>
               </div>
             )}
@@ -576,15 +642,16 @@ export function AccountSheet() {
               <div className="selectable rounded-[12px] bg-bad-soft px-3.5 py-3 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]">{status.error}</div>
             )}
 
-            {!out && account.provider !== 'gemini' && (account.provider === 'claude' || usage?.session || usage?.weekly) && (
+            {!out && account.provider !== 'gemini' && (account.provider === 'claude' || usage?.session || usage?.weekly || (account.provider === 'grok' && !!usage?.scoped?.length)) && (
               <Section title="Allowance">
                 <div className="space-y-3.5 rounded-[12px] px-3.5 py-3.5 shadow-[inset_0_0_0_1px_var(--line)]">
-                  <UsageBar label="Current session" window={usage?.session} sub={usage?.session?.resetsAt ? `refills in ${until(usage.session.resetsAt)}` : undefined} />
-                  <UsageBar label="This week" window={usage?.weekly} pace={budget.weekly?.pace} sub={usage?.weekly?.resetsAt ? `refills in ${until(usage.weekly.resetsAt)}` : undefined} />
+                  {/* Grok counts one allowance, by the week or by the month: no empty bars for the others. */}
+                  {(account.provider !== 'grok' || usage?.session) && <UsageBar label="Current session" window={usage?.session} sub={usage?.session?.resetsAt ? `refills in ${until(usage.session.resetsAt)}` : undefined} />}
+                  {(account.provider !== 'grok' || usage?.weekly) && <UsageBar label="This week" window={usage?.weekly} pace={budget.weekly?.pace} sub={usage?.weekly?.resetsAt ? `refills in ${until(usage.weekly.resetsAt)}` : undefined} />}
                   {usage?.scoped?.map((sc) => (
                     <UsageBar
                       key={sc.label}
-                      label={`${sc.label} this week`}
+                      label={sc.label === 'Month' ? 'This month' : `${sc.label} this week`}
                       window={{ utilization: sc.utilization, resetsAt: sc.resetsAt }}
                       pace={budget.top?.label === sc.label ? budget.top.pace : undefined}
                       sub={sc.resetsAt && sc.resetsAt > Date.now() ? `refills in ${until(sc.resetsAt)}` : undefined}
@@ -662,7 +729,7 @@ export function AccountSheet() {
                       footer={account.enabled && status?.state === 'ready' && <ModelRefresh id={account.id} />} />
                   </Row>
                 )}
-                {(account.provider !== 'gemini' || efforts.length > 0 || !!account.effort) && (
+                {((account.provider !== 'gemini' && account.provider !== 'grok') || efforts.length > 0 || !!account.effort) && (
                   <Row label="Effort" hint={<>
                     {effortsOf.persistent ? 'Higher thinks longer and uses more allowance. Persistent keeps reasoning through long tasks.' : 'Higher thinks longer and uses more allowance.'}
                     {effortForAll && <button onClick={effortForAll.set} className="-mx-1 mt-1 block rounded-[6px] px-1 text-left font-medium text-link hover:underline">{effortForAll.label}</button>}
@@ -722,7 +789,7 @@ export function AccountSheet() {
 
             <div className="flex items-center gap-2 border-t border-line pt-4">
               <span className="selectable min-w-0 flex-1 truncate font-mono text-[11px] text-ink-4" title={account.provider === 'gemini' ? 'Gemini uses the Google sign-in of the Antigravity CLI on this computer' : "Where this account's sign-in lives"}>
-                {account.provider === 'gemini' ? 'Google sign-in · Antigravity CLI' : tildify(account.configDir || (account.provider === 'claude' ? `${home}\\.claude` : `${home}\\.codex`), home)}
+                {account.provider === 'gemini' ? 'Google sign-in · Antigravity CLI' : tildify(account.configDir || (account.provider === 'claude' ? `${home}\\.claude` : account.provider === 'grok' ? `${home}\\.grok` : `${home}\\.codex`), home)}
               </span>
               {!out && (
                 <Button
@@ -737,7 +804,7 @@ export function AccountSheet() {
                           ? 'Ensemble uses the one Google sign-in of Google’s Antigravity CLI, so this signs the CLI out too. Gemini stays on the team list until you sign in again.'
                           : account.configDir
                             ? 'It stays on the team list, but cannot work until you sign in again.'
-                            : 'This is the account your regular Claude Code or Codex app uses, so signing out here signs that out too.',
+                            : 'This is the account your regular Claude Code, Codex or Grok Build uses, so signing out here signs that out too.',
                       action: 'Sign out',
                       run: () => void run(api.logout(account.id)),
                     })

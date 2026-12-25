@@ -47,7 +47,7 @@ export function PlacementPreview({ enabled, change }: { enabled: boolean; change
           {preview.rows.map(row => {
             const account = accounts.find(a => a.id === row.id)
             if (!account) return null
-            const provider = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', operator: 'Operator' }[account.provider]
+            const provider = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', grok: 'Grok', operator: 'Operator' }[account.provider]
             return <li key={row.id} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 py-1.5">
               <span className="min-w-0 break-all text-ink-2">{account.name}{account.name !== provider && <span className="text-ink-3"> · {provider}</span>}</span>
               <span className={row.open ? 'text-ok' : 'text-ink-3'}>{row.reason}</span>
