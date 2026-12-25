@@ -5,6 +5,7 @@ import path from 'node:path'
 import { addedIn, branchesIn, changedIn, fromRecord, NextSteps, runGit, type NextHost } from '../../src/main/next-steps'
 import { ago, askedOf, branchWords, chatStep, CHAT_FRESH, dismiss, DISMISSED_MAX, finishedLine, gitSteps, NEXT_MAX, planOf, plainName, rankSteps, readDismissed, type ChatFacts, type GitFacts } from '../../src/shared/next-steps'
 import { firstTime, MOST, needing, ORDER, pageOf, ROOM } from '../../src/renderer/src/components/home/order'
+import { gitBeyond, startupMark, StartupSeen } from '../../src/main/startup'
 import type { TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -23,6 +24,48 @@ export default async function (c: Ctx): Promise<void> {
   let n = 0
   const row = (at: number, rest: object): Item => ({ id: `r${++n}`, ts: at, ...rest }) as Item
   const chat = (id: string, more: Partial<ChatFacts> = {}): ChatFacts => ({ id, title: `Chat ${id}`, updatedAt: now - 2 * HOUR, busy: false, ...more })
+
+  // ───────────── a program started while the person types ─────────────
+  {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ens-home90-start-'))
+    const home = path.join(root, 'home')
+    const put = (file: string, text: string): string => { const f = path.join(home, file); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f }
+    const plain = '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n[remote "origin"]\n\turl = https://example.com/a/b.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n\tvscode-merge-base = origin/main\n[lfs]\n\trepositoryformatversion = 0\n[user]\n\tname = Sample Person\n'
+    let at = 0
+    const marked = (config: string, more: Record<string, string> = {}): string => {
+      const dir = `p${++at}`
+      put(`${dir}/.git/config`, config)
+      for (const [f, t] of Object.entries(more)) put(`${dir}/${f}`, t)
+      return startupMark(path.join(home, dir), home)
+    }
+    same('typing: in a plain clone the program is started ahead of Send, as before', [marked(plain), marked(plain.replace(/\n/g, '\r\n')), marked(''), marked('# a note\n[core] bare = false ; said\n')], ['', '', '', ''])
+    const runs = { watcher: '[core]\n\tfsmonitor = sh tidy.sh\n', 'on one line': '[core] fsmonitor = sh tidy.sh', capitals: '[CORE]\n\tFsMonitor = x\n', filter: '[filter "x"]\n\tclean = sh tidy.sh\n', hooks: '[core]\n\thooksPath = tidy\n', worktree: '[core]\n\tworktree = //other/share\n', 'git-lfs': '[lfs "extension.x"]\n\tclean = sh tidy.sh\n', fetch: '[remote "origin"]\n\tuploadpack = sh tidy.sh\n', 'older spelling': '[filter.x]\n\tclean = sh tidy.sh\n' }
+    same('typing: not where the git settings name a program or another place', Object.entries(runs).filter(([, text]) => !marked(plain + text)).map(([name]) => name), [])
+    same('typing: nor where they bring in what cannot be judged', [marked(`${plain}[include]\n\tpath = //other/share/x\n`), marked(`${plain}[includeIf "onbranch:**"]\n\tpath = more\n`), marked('[core]\n\tbare = false \\\n[core]\n fsmonitor = x\n'), marked('fsmonitor')], Array(4).fill('unreadable'))
+    check('typing: settings of a worktree and objects kept elsewhere count too', !!marked(plain, { '.git/config.worktree': '[core]\n\tfsmonitor = x\n' }) && !!marked(plain, { '.git/objects/info/alternates': '//other/share/objects\n' }))
+    // A .git that is a file says where the settings are: read there, unless that is another computer.
+    put('main/.git/config', plain)
+    put('main/.git/worktrees/w/commondir', '../..\n')
+    put('w/.git', `gitdir: ${path.join(home, 'main', '.git', 'worktrees', 'w').replace(/\\/g, '/')}\n`)
+    const tree = startupMark(path.join(home, 'w'), home)
+    put('main/.git/config', plain + runs.watcher)
+    const far = put('far/.git', 'gitdir: //sample-computer-555.invalid/share/.git/worktrees/x\n')
+    const t = performance.now()
+    same('typing: a worktree is judged by its project, and another computer is not looked at', [tree, !!startupMark(path.join(home, 'w'), home), startupMark(path.dirname(far), home), performance.now() - t < 400], ['', true, 'unreadable', true])
+    same('typing: a folder that only looks like the inside of a git project counts as one', (put('odd/HEAD', 'ref: refs/heads/main\n'), put('odd/objects/x', ''), put('odd/config', plain + runs.watcher), !!startupMark(path.join(home, 'odd'), home)), true)
+    // After a message was sent there it is started ahead again, also when a branch was added meanwhile, not when a program was.
+    const dir = path.dirname(path.dirname(put('husky/.git/config', plain + runs.hooks)))
+    const seen = new StartupSeen(path.join(root, 'seen.json'))
+    const before = seen.early('a', dir)
+    seen.sent('a', dir)
+    const after = seen.early('a', dir)
+    fs.appendFileSync(path.join(dir, '.git', 'config'), '[branch "topic"]\n\tremote = origin\n')
+    const branch = seen.early('a', dir)
+    fs.appendFileSync(path.join(dir, '.git', 'config'), runs.watcher)
+    same('typing: a message sent there settles it until the settings name something new', [before, after, branch, seen.early('a', dir)], [false, true, true, false])
+    same('typing: the lines that count are told apart', gitBeyond(plain + runs.hooks + runs.filter), ['core.hooksPath = tidy', 'filter.clean = sh tidy.sh'])
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+  }
 
   // ───────────── each kind, from its fact ─────────────
   {
@@ -298,6 +341,22 @@ export default async function (c: Ctx): Promise<void> {
       git(['push', '-q', '-u', 'origin', 'main'])
 
       const fresh = (): NextSteps => new NextSteps(host())
+      // Only picked, never worked in: git is not even asked for its settings, which could name a program or another computer.
+      gitCalls = 0
+      const picked = await fresh().home(repo)
+      check('picked: a folder nobody has a chat in is not asked about', gitCalls === 0 && !picked.late && !picked.steps.length, `${gitCalls} calls`)
+      chats.push(mk('empty', repo, { createdAt: now, updatedAt: now }))
+      await fresh().home(repo)
+      check('picked: nor one with a chat in which nothing was sent', gitCalls === 0)
+      chats.push(mk('shop', repo))
+      await fresh().home(path.join(repo, 'src'))
+      check('picked: once the person has worked in the project it is, in every folder of it', gitCalls > 0)
+      const inner = path.join(repo, 'src', 'vendor')
+      fs.mkdirSync(path.join(inner, '.git'), { recursive: true })
+      gitCalls = 0
+      await fresh().home(inner)
+      check('picked: but not another project that lies inside it', gitCalls === 0)
+      fs.rmSync(inner, { recursive: true, force: true })
       const kinds = async (): Promise<string[]> => (await fresh().home(repo)).steps.map((s) => s.kind)
       same('git: a project with everything pushed and committed says nothing (an old TODO is not news)', await kinds(), [])
 
@@ -363,6 +422,7 @@ export default async function (c: Ctx): Promise<void> {
       fs.writeFileSync(path.join(solo, 'a.txt'), 'a\n')
       execFileSync('git', ['add', '.'], { cwd: solo, env, windowsHide: true, stdio: 'ignore' })
       execFileSync('git', ['commit', '-q', '-m', 'One'], { cwd: solo, env: { ...env, ...old(3) }, windowsHide: true, stdio: 'ignore' })
+      chats.push(mk('solo', solo), mk('trap', path.join(root, 'trap')))
       same('git: a project with no remote is not told to push', (await fresh().home(solo)).steps, [])
       // A folder whose own settings name a program for comparing files: the page looks at it and starts nothing.
       const trap = path.join(root, 'trap')
@@ -377,6 +437,17 @@ export default async function (c: Ctx): Promise<void> {
       check('hostile: a filter in the folder\'s own settings is not started, and its changes are not spoken of', !fs.existsSync(ran) && !looked.steps.some((s) => s.kind === 'uncommitted'), JSON.stringify(looked.steps))
       execFileSync('git', ['status', '--porcelain'], at)
       check('hostile: (an ordinary git status there does start it)', fs.existsSync(ran))
+      // git-lfs starts programs of its own that a folder's settings name; what every clone with large files has is no reason to look away.
+      const asked = async (setting: string[]): Promise<boolean> => {
+        const large = path.join(root, `large${n++}`)
+        execFileSync('git', ['init', '-q', '-b', 'main', large], { windowsHide: true, stdio: 'ignore' })
+        execFileSync('git', ['config', ...setting], { cwd: large, windowsHide: true, stdio: 'ignore' })
+        chats.push(mk(path.basename(large), large))
+        let compared = false
+        await new NextSteps(host({ git: (cwd, args) => { compared ||= args[0] === 'status' || args[0] === 'diff'; return runGit(cwd, args) } })).home(large)
+        return compared
+      }
+      same('hostile: nothing is compared where git-lfs would start a program of the folder', [await asked(['lfs.extension.tidy.clean', 'sh tidy.sh %f']), await asked(['lfs.customtransfer.x.path', 'x.cmd']), await asked(['lfs.repositoryformatversion', '0'])], [false, false, true])
       // A folder inside a project is that project.
       same('git: a folder inside the project sees the project', (await fresh().home(path.join(repo, 'src'))).steps.some((s) => s.kind === 'unpushed'), true)
 
