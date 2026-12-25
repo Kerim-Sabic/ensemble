@@ -6040,7 +6040,9 @@ ${task.brief}`.slice(0, 3000)
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.studies.step(session.key, ev)
     if (ev.type === 'tool-start' || ev.type === 'tool-input') {
-      this.undoKept?.stepBegins(session.chat.id, ev.id, session.chat.cwd, ev.type === 'tool-start' ? ev.name : undefined, ev.input)
+      // One that works side by side with others has a copy of its own: the same name there is not the project's file.
+      const own = this.tasksOf(session.chat.id).find((t) => t.parallel?.worker === session.account.id)?.worktree?.path
+      this.undoKept?.stepBegins(session.chat.id, ev.id, own || session.chat.cwd, ev.type === 'tool-start' ? ev.name : undefined, ev.input)
       // Only for that look: a whole patch is not kept with the step.
       if (ev.input && typeof ev.input === 'object' && 'changes' in ev.input && 'diffs' in ev.input) delete ev.input.diffs
     } else if (ev.type === 'tool-end') this.undoKept?.stepEnds(session.chat.id, ev.id)

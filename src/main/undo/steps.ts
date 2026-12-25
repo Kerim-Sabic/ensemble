@@ -111,6 +111,17 @@ const WRITES_IF: [RegExp, RegExp][] = [
   [/^gofmt$/, /^-w$/], [/^black$/, /./], [/^git$/, /^(rm|mv|checkout|restore)$/],
 ]
 
+const COPIES = /^(cp|copy|copy-item|cpi)$/
+
+/** Where a copy goes: the place it names for that, or else the last one. */
+function copiesTo(rest: string[]): string | undefined {
+  const i = rest.findIndex((r) => /^(-t|--target-directory|-dest\w*)$/i.test(r))
+  if (i >= 0) return rest[i + 1]
+  const to = rest.map((r) => /^--target-directory=(.+)$/.exec(r)?.[1]).find(Boolean)
+  const plain = rest.filter((r) => !r.startsWith('-'))
+  return to || (plain.length > 1 ? plain[plain.length - 1] : undefined)
+}
+
 /** The paths a command writes to and says so: `rm a`, `mv a b`, `sed -i … a`, `… > a`. */
 export function writesTo(command: string, cwd: string): string[] {
   const out = new Set<string>()
@@ -136,7 +147,9 @@ export function writesTo(command: string, cwd: string): string[] {
       dir = path.resolve(dir, process.platform === 'win32' ? rest[0].replace(/^\/([a-zA-Z])\//, '$1:/') : rest[0])
       continue
     }
-    if (WRITES.test(program) || WRITES_IF.some(([p, flag]) => p.test(program) && rest.some((r) => flag.test(r)))) rest.forEach(add)
+    // A copy only reads what it copies: the person may be saving that very file meanwhile.
+    if (COPIES.test(program)) add(copiesTo(rest))
+    else if (WRITES.test(program) || WRITES_IF.some(([p, flag]) => p.test(program) && rest.some((r) => flag.test(r)))) rest.forEach(add)
   }
   return [...out]
 }

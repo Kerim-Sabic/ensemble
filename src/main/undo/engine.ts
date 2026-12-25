@@ -110,7 +110,8 @@ export class Engine {
     const epoch = this.wiped
     const reading = take(this.store, root, { data: this.opts.data, home: this.opts.home, budget: WARM_MS, breathe: () => this.breathe(epoch) }).then(() => {}, () => {}).then(() => {
       this.warming.delete(root)
-      if (this.sweepLater && !this.warming.size) this.sweep()
+      // Nobody wants it any more (its chat is gone, or this was switched off): what was read by then goes too.
+      if ((this.sweepLater || this.wiped !== epoch) && !this.warming.size) this.sweep()
     })
     this.warming.set(root, reading)
   }
@@ -370,10 +371,12 @@ export class Engine {
         if (kept.length) chats.set(name, kept)
       } else this.store.drop(`chats/${name}`)
     }
+    // A folder no chat has anything of is not kept: the chat it was read for was deleted, or works elsewhere now.
+    const named = new Set([...[...opens.values()].map((o) => o.root), ...[...chats.values()].flat().map((r) => r.root)].map(folderName))
     const folders = new Map<string, { at: number; files: Record<string, { id: string }> }>()
     for (const name of this.store.names('folders')) {
       const cache = this.store.read<{ at: number; files: Record<string, { id: string }> } | null>(`folders/${name}`, null)
-      if (!cache || cache.at < old) this.store.drop(`folders/${name}`)
+      if (!cache || cache.at < old || !named.has(`folders/${name}`)) this.store.drop(`folders/${name}`)
       else folders.set(`folders/${name}`, cache)
     }
     // How many things name each copy, and what all of them take.
