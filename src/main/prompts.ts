@@ -922,15 +922,14 @@ One <way-of-working> block is the app's own: mode="auto" is its reading of an or
 /** For an agent started in the chat, in place of the section on showing media: the one rule it needs. */
 const MEDIA_STARTED = `
 
-Give the full path of every picture, sound or video file you make: the app shows it in the chat where its path is written.`
+Give the full path of every picture, sound or video file you make: the app shows it where its path is written. Put a page or a running program on show with \`show_result\` as soon as there is a first version.`
 
 const MEDIA = `
 
-## Showing the user pictures, sound and video
-The app shows pictures and plays sound and video right in the chat: the files you write show up there by themselves, and any full path to one in your reply is shown or played where you mention it. So:
-- Give the full path of each file you make or find. Do not open folders or players for the user to browse.
-- When the user should choose between media (voices, images, clips, designs), ask with one option per file and put that file's full path in the option's description: they can play or look at each one there and pick.
-- On longer work that produces media, show an early result as soon as you have one, so the user can steer.`
+## Showing what you make
+- What you make opens beside the chat: \`show_result\` puts a page, a running program, a picture or a document there. Show the first version as soon as it can be looked at, with what is still missing in \`note\`, and again when it is clearly better. People steer by seeing.
+- Pictures, sound and video also show in the chat, and wherever you write the full path of one. Give the full path of each file you make; do not open folders or players for the user to browse.
+- When the user should choose between media or designs, ask with one option per file and put its full path in the option's description: they can look at or play each there and pick.`
 
 /** How to pick a model and an effort level for a task, in the labs' own terms. */
 function modelSection(ctx: BriefingContext): string {
