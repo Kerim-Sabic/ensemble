@@ -1,12 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, Check, Clipboard, Copy, Folder, FileText, MonitorUp, Square, User, X } from 'lucide-react'
+import { ArrowUp, Check, Clipboard, Copy, Folder, FileText, MonitorUp, Square, X } from 'lucide-react'
 import type { Attachment, Item } from '@shared/types'
 import { addRecent, clipPreview, progressLine, readRecent, RESUME_MS, screenAllowed, walk, withClip, type Recent } from '@shared/quick'
 import { Markdown } from '@/components/Markdown'
 import { VoiceButton } from '@/components/chat/composer/VoiceButton'
 import { attachmentsFrom } from '@/components/chat/composer/files'
 import { joinDictation } from '@/components/chat/composer/voice-commands'
-import { Button, IconButton, Spinner } from '@/components/ui'
+import { Orb } from '@/components/Orb'
+import { Button, IconButton, Kbd, Spinner } from '@/components/ui'
 import { planFrom } from '@/lib/derive'
 import { api, baseName, cn, errorText } from '@/lib/util'
 import { focusOf, useStore } from '@/store'
@@ -83,7 +84,9 @@ export function Quick() {
   const home = useStore((s) => s.env.home)
   const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || s.draftCwd || '')
   const lead = useStore((s) => focusOf(s))
-  const leadName = useStore((s) => (lead ? s.members[lead]?.name : undefined))
+  const who = useStore((s) => (lead ? s.members[lead] : undefined))
+  const leadName = who?.name
+  const phase = useStore((s) => (s.chatId && lead ? s.agents[`${s.chatId}:${lead}`]?.phase : undefined))
   const accounts = useStore((s) => s.accounts)
   const chats = useStore((s) => s.chats)
   const items = useStore((s) => s.items)
@@ -298,6 +301,7 @@ export function Quick() {
   const composer = (
     <div className={cn('q-drag shrink-0 px-3', started ? 'border-t border-line pt-2.5 pb-3' : 'pt-3 pb-3')}>
       <div className="flex items-end gap-2">
+        {!started && <Orb account={who} size={24} live={!sending} phase={sending ? 'thinking' : undefined} className="mb-1 ml-0.5" />}
         <textarea
           ref={box}
           rows={1}
@@ -311,6 +315,11 @@ export function Quick() {
           placeholder={started ? 'Ask a follow-up' : 'Ask Ensemble anything'}
           className={cn('q-box min-w-0 flex-1 bg-transparent px-1 py-1 leading-[1.5] outline-none placeholder:text-ink-3', started ? 'text-[14px]' : 'text-[17px]')}
         />
+        {!started && !text && recents().length > 0 && (
+          <span className="mb-1 flex shrink-0 items-center gap-1.5 pr-1 text-[12px] text-ink-4">
+            <Kbd>↓</Kbd> earlier
+          </span>
+        )}
         <VoiceButton onHeard={(h) => h.text && setText((t) => joinDictation(t, h.text))} language={settings.voice?.language || 'english'} commands={false} disabled={!ready} />
         <Button variant="primary" size="sm" aria-label="Send" disabled={sending || !lead || (!text.trim() && !files.length && !useClip)} onClick={() => void send()} className="!w-7 !px-0">
           {sending ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
@@ -338,10 +347,12 @@ export function Quick() {
             <span className="max-w-[170px]">{folderName}</span>
           </button>
         )}
-        <button type="button" className="q-chip" disabled={started} aria-expanded={menu === 'who'} aria-label={`Who answers: ${leadName || 'nobody'}`} onClick={() => setMenu(menu === 'who' ? null : 'who')}>
-          <User />
-          <span className="max-w-[140px]">{leadName || 'No account'}</span>
-        </button>
+        {!started && (
+          <button type="button" className="q-chip" aria-expanded={menu === 'who'} aria-label={`Who answers: ${leadName || 'nobody'}`} onClick={() => setMenu(menu === 'who' ? null : 'who')}>
+            {who && <Orb account={who} size={13} live={false} />}
+            <span className="max-w-[140px]">{leadName || 'No account'}</span>
+          </button>
+        )}
         {clipWords && (
           <button type="button" className="q-chip" aria-pressed={useClip} onClick={() => setUseClip(!useClip)}>
             {useClip ? <Check /> : <Clipboard />}
@@ -378,7 +389,7 @@ export function Quick() {
     <div ref={shell} className="q-shell" style={{ maxHeight: max }} onKeyDown={keys} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
       {compact && started ? (
         <button type="button" className="flex h-16 items-center gap-3 px-4 text-left" onClick={() => setCompact(false)}>
-          {working ? <Spinner className="size-4 shrink-0" /> : <Check className="size-4 shrink-0 text-ok" />}
+          <Orb account={who} size={26} phase={working ? phase : undefined} live={working} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13.5px] font-medium">{chat?.title}</span>
             <span className="block truncate text-[12px] text-ink-3">{progress || (working ? activity || 'Working on it' : 'Your answer is ready')}</span>
@@ -388,7 +399,7 @@ export function Quick() {
         <>
           {started && (
             <>
-              <div ref={scroller} className="q-answer px-4 pt-3 pb-2" onScroll={(e) => (stick.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 30)} aria-live="polite">
+              <div ref={scroller} className="q-answer px-4 pt-3 pb-1" onScroll={(e) => (stick.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 30)} aria-live="polite">
                 {thread.map((i) =>
                   i.kind === 'user' ? (
                     <p key={i.id} className="q-drag mt-1 mb-1.5 line-clamp-2 text-[12.5px] font-medium text-ink-3">{i.text.split('\n\nWhat I copied:')[0]}</p>
@@ -405,17 +416,13 @@ export function Quick() {
                     )}
                   </Suspense>
                 )}
-                {working && !cards.length && !progress && !thread.some((i) => i.kind === 'assistant' && i.streaming) && (
-                  <p className="shimmer-text mb-2 text-[13px] text-ink-3">{activity || 'Thinking'}</p>
-                )}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-2.5">
-                {progress && (
-                  <p className="flex min-w-0 items-center gap-2 text-[12.5px] text-ink-2">
-                    {working ? <Spinner className="size-3.5" /> : <Check className="size-3.5 text-ok" />}
-                    {progress}
-                  </p>
-                )}
+                <Orb account={who} size={18} phase={working ? phase : undefined} live={working} />
+                <p className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-2">
+                  {progress || (working ? activity || 'Thinking' : leadName)}
+                  {progress && !working && <Check className="size-3.5 text-ok" />}
+                </p>
                 {working && (
                   <>
                     {progress && <Button size="sm" variant="soft" onClick={() => void api.quickTell(chatId!)}>Tell me when it is done</Button>}
