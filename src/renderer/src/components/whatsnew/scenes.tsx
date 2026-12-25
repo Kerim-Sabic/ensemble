@@ -93,7 +93,7 @@ const Card: Scene = () => (
         <On at={3.9} className="wn-acts"><span className="wn-btn wn-btn-first">Review 3 changes</span><span className="wn-btn"><ShieldCheck />Have it checked</span></On>
       </On>
     </div>
-    <Pointer x={568} y={242} legs={[{ at: 4.6, for: 0.9, x: 100, y: 70 }]} />
+    <Pointer x={581} y={253} legs={[{ at: 4.6, for: 0.9, x: 100, y: 70 }]} />
   </>
 )
 
