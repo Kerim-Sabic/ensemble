@@ -19,6 +19,7 @@ import { useMade } from '../result/MadeCards'
 import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
 import { WorkMoves } from './WorkBar'
+import { UndoUnder } from '../undo/UndoDialog'
 import './rows.css'
 
 // The end of a piece of work. Work that left something behind (something made, files changed, checks run) closes with
@@ -181,13 +182,19 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   })
   const status = cut ? 'interrupted' : item.status
   const took = (from ? Math.max(item.durationMs, item.ts - from) : item.durationMs) + (cut ? cut - item.ts : 0)
-  const canUndo = !!item.checkpoint && !item.undone
+  // One undo for the whole request, under its closing row; the per-reply one stays for requests from before.
+  const closing = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && (r.files > 0 || !!r.why)))
+  const covered = useStore((s) => !!s.undos[chatId]?.some((r) => r.files > 0 && r.turnIds.includes(item.id)))
+  const canUndo = !covered && !!item.checkpoint && !item.undone
+  // With no copy kept, Claude's own undo of a reply still stands. That there is no way back is said only of files that did change.
+  const undoable = !!closing && closing.files > 0
+  const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
   // Plain talk needs no line of its own; what it took is there when pointed at.
-  const talk = status === 'done' && !item.steps && !canUndo && took < 20_000 && took < item.durationMs + 3000
-  const quiet = interim || (talk && !item.eased)
+  const talk = status === 'done' && !item.steps && !canUndo && !undoable && took < 20_000 && took < item.durationMs + 3000
+  const quiet = !undoable && (interim || (talk && !item.eased))
   // Something was left behind: it closes with a card.
-  const card = !compact && !interim && (things.length > 0 || (!item.eased && (waiting > 0 || (shown && (ev.changed.length > 0 || !!ev.runs?.length || ev.passed.length > 0 || ev.uncertain.length > 0)))))
-  if (item.status === 'error' && !facts.length && !things.length) return <div className="h-2" />
+  const card = !compact && (!interim || undoable) && (undoable || things.length > 0 || (!item.eased && (waiting > 0 || (shown && (ev.changed.length > 0 || !!ev.runs?.length || ev.passed.length > 0 || ev.uncertain.length > 0)))))
+  if (item.status === 'error' && !facts.length && !things.length && !undoable) return <div className="h-2" />
   if (!late && wanted && !ev && !quiet && !things.length) return <div className="end-wait" />
 
   const bad = status === 'done' && facts.some((f) => f.tone === 'bad')
@@ -234,10 +241,11 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
             {canCheck && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
             {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
+            {request && <UndoUnder request={request} className="fin-act fin-act-quiet" />}
             {item.undone && <span className="fin-note">Changes undone</span>}
           </>
         ) : undefined}
-        extra={now ? undefined : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
+        extra={now ? undefined : request ? <span className="fin-extra"><UndoUnder request={request} className="end-act" /></span> : item.undone ? <span className="fin-note">Changes undone</span> : canUndo ? <span className="fin-extra"><UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" /></span> : undefined}
       >
         {detail}
       </FinishCard>
@@ -271,6 +279,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
           <button type="button" className="end-act" title="Puts the request into the message box, for you to read and send" onClick={() => seedWork(chatId, goOn(onlyLooking([asked.text])), asked.id)}><Play aria-hidden /> Go on</button>
         )}
         {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="end-act" />}
+        {request && <UndoUnder request={request} className="end-act" />}
         {canCheck && !talk && <CheckButton accountId={accountId} className="end-act" />}
       </div>
       {detail}

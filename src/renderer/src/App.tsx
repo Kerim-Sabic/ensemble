@@ -23,6 +23,7 @@ import { AwayOffer } from './components/away/AwayOffer'
 import { ConfirmDialog, Palette, SettingsDialog, ShortcutsDialog, Toasts } from './components/Dialogs'
 import { WhatsNewDialog } from './components/WhatsNew'
 import { HistoryDialog } from './components/chat/HistoryDialog'
+import { UndoDialog } from './components/undo/UndoDialog'
 import { DeliverablesDialog } from './components/DeliverablesDialog'
 import { StudioDialog } from './components/studio/StudioDialog'
 import { FilmPlanner } from './components/studio/FilmPlanner'
@@ -166,6 +167,7 @@ export function App() {
       <ConfirmDialog />
       <MoveDialog />
       <HistoryDialog />
+      <UndoDialog />
       <DeliverablesDialog />
       <StudioDialog director={(chatId, path) => useStore.getState().setModal({ kind: 'director', chatId, path })} />
       <FilmPlanner />

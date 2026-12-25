@@ -26,7 +26,7 @@ export default defineConfig({
       // the Cortex MCP server that Claude Code and Claude Desktop start with Ensemble's own binary as
       // Node (src/cortex/mcp-main.ts, out/main/cortex-mcp.js; src/main/cortex/connect.ts registers it).
       // Electron's own fs, without its .asar handling: electron-vite does not know the name.
-      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'code-worker': resolve('src/main/code/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
+      rollupOptions: { external: ['original-fs'], input: { index: resolve('src/main/index.ts'), 'cortex-worker': resolve('src/cortex/worker.ts'), 'code-worker': resolve('src/main/code/worker.ts'), 'undo-worker': resolve('src/main/undo/worker.ts'), 'cortex-mcp': resolve('src/cortex/mcp-main.ts') } },
     },
   },
   preload: {
