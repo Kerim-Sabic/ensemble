@@ -44,6 +44,7 @@ import handoff8 from './handoff8'
 import live90 from './live90'
 import stage90 from './stage90'
 import timeline90 from './timeline90'
+import preview90 from './preview90'
 import scene90 from './scene90'
 import outcome90 from './outcome90'
 import settle90 from './settle90'
@@ -232,6 +233,7 @@ export const CHECKS: [string, Checks][] = [
   ['memory with receipts', recall],
   ['watches and inbox in the window', inboxui],
   ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
+  ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
