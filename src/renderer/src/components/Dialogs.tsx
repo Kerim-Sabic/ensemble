@@ -1016,6 +1016,8 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
       { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
       { keys: ['Ctrl', '5'], what: 'Sources: what the answer stands on' },
       { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
+      { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
+      { keys: ['?'], what: 'The same, when you are not writing' },
       { keys: ['Esc'], what: 'Stop the reply (twice when several work)' },
     ],
   },
@@ -1024,7 +1026,6 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
     keys: [
       { keys: ['Enter'], what: 'Send' },
       { keys: ['Shift', 'Enter'], what: 'New line' },
-      { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
       { keys: ['Alt', 'Shift', 'Enter'], what: 'Send after this reply' },
       { keys: ['Tab'], what: 'Take the suggested message' },
       { keys: ['@'], what: 'Message one teammate' },

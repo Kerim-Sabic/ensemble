@@ -3,6 +3,7 @@ import { Dialog } from 'radix-ui'
 import { ArrowLeft, ArrowLeftRight, CalendarDays, ChevronRight, Columns2, CornerDownLeft, ExternalLink, FilePlus2, FileText, FolderInput, GitFork, House, LayoutTemplate, Lightbulb, Link2, ListChecks, Network, PenLine, Pin, Replace, ScanSearch, SquarePlus, TextSearch, X } from 'lucide-react'
 import type { CortexHit, CortexNoteRow } from '@shared/cortex-types'
 import { api, cn } from '@/lib/util'
+import { useKeysBack } from '@/lib/keys-back'
 import { useStore } from '@/store'
 import { Kbd } from '../ui'
 import { folderOf, openIn, useCortex, type SwitcherMode } from './cortexStore'
@@ -242,11 +243,12 @@ export function Switcher() {
   const crumb = naming ? naming.label : mode === 'commands' ? 'Commands' : mode === 'template' ? 'Templates' : null
   const groupOf = (r: Row): string | null => (r.kind === 'note' ? (r.recent ? 'Recent' : 'Notes') : r.kind === 'inside' ? 'Written inside other notes' : null)
 
+  const keysBack = useKeysBack(open)
   return (
     <Dialog.Root open={open} onOpenChange={(v) => !v && close()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 animate-fade-in bg-black/22 backdrop-blur-[3px] dark:bg-black/50" />
-        <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()} className="no-drag fixed top-[11vh] left-1/2 z-[60] w-[620px] max-w-[92vw] -translate-x-1/2 animate-pop overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none">
+        <Dialog.Content aria-describedby={undefined} onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={keysBack} className="no-drag fixed top-[11vh] left-1/2 z-[60] w-[620px] max-w-[92vw] -translate-x-1/2 animate-pop overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none">
           <Dialog.Title className="sr-only">{mode === 'commands' ? 'Commands' : 'Open a note'}</Dialog.Title>
           <div className="flex h-[52px] items-center gap-2.5 border-b border-line px-4">
             {crumb && (

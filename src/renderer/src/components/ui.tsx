@@ -2,6 +2,7 @@ import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Dialog, DropdownMenu, Switch, Tooltip } from 'radix-ui'
 import { Check, X } from 'lucide-react'
 import { cn } from '@/lib/util'
+import { useKeysBack } from '@/lib/keys-back'
 import { useStore } from '@/store'
 
 // ───────────── buttons ─────────────
@@ -310,6 +311,7 @@ export function Modal({
       delete document.documentElement.dataset.modal
     }
   }, [open])
+  const back = useKeysBack(open)
 
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
@@ -322,6 +324,7 @@ export function Modal({
             e.preventDefault()
             ;(e.currentTarget as HTMLElement).focus()
           }}
+          onCloseAutoFocus={back}
           tabIndex={-1}
           className={cn('no-drag fixed top-1/2 left-1/2 z-[60] flex max-w-[94vw] -translate-x-1/2 -translate-y-1/2 animate-pop flex-col overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none', tall ? 'max-h-[calc(100vh-80px)]' : 'max-h-[86vh]')}
         >

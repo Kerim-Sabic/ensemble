@@ -5,6 +5,7 @@ import { cn } from '@/lib/util'
 import { drafts, hasBox } from '../chat/drafts'
 import { NO_EXTRAS } from '../chat/composer/extras'
 import { useStagePick } from '../stage/pick'
+import { askSide, openSide, setSideDraft, useSide } from '../side/thread'
 
 /**
  * One line at the bottom of Live while the chat is not beside it, so a word can reach the team without leaving what
@@ -18,6 +19,7 @@ export function Say({ chatId }: { chatId: string }) {
   const busy = useStore((s) => !!to && isBusy(s.agents[agentKey(chatId, to)]))
   const send = useStore((s) => s.send)
   const pick = useStagePick()
+  const asking = useSide((s) => s.open === chatId)
   const [text, setText] = useState(() => drafts.get(chatId)?.text || '')
   const [sending, setSending] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -51,8 +53,18 @@ export function Say({ chatId }: { chatId: string }) {
     if (!ok) keep(words)
   }
 
+  /** Alt+Enter, as in the chat's own box: what stands here is asked on the side. */
+  const aside = (): void => {
+    const words = text.trim()
+    if (words) keep('')
+    openSide(chatId)
+    // One that could not be asked waits in the box there.
+    if (words) void askSide(chatId, words).then((ok) => ok || setSideDraft(chatId, words))
+  }
+
   return (
-    <div className="lv-say">
+    // Under the sheet of a question on the side it is out of sight, and its place is kept.
+    <div className={cn('lv-say', asking && 'invisible')}>
       {more ? (
         <button type="button" className="lv-say-more" onClick={() => pick('chat')}>
           Your message has files or options. <b>Send it from the chat</b>
@@ -63,6 +75,7 @@ export function Say({ chatId }: { chatId: string }) {
             ref={box}
             rows={1}
             value={text}
+            data-asks-side
             aria-label={`Write to ${name || 'the team'}`}
             placeholder={busy ? `Tell ${name || 'the team'} something while it works` : `Ask ${name || 'the team'}`}
             onChange={(e) => keep(e.target.value)}
@@ -70,7 +83,8 @@ export function Say({ chatId }: { chatId: string }) {
               if (e.key === 'Escape') e.currentTarget.blur()
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
               e.preventDefault()
-              void go()
+              if (e.altKey) aside()
+              else void go()
             }}
           />
           <button type="button" className="lv-say-send" aria-label="Send" title="Send (Enter)" disabled={!text.trim() || sending} onClick={() => void go()}>

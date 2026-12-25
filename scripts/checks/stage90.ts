@@ -10,7 +10,7 @@ import type { Ctx } from './ctx'
 
 export default function checks(c: Ctx): void {
   // ---- the room ----
-  c.same('stage: what is about the open chat goes on it, what is about everything does not', (['chat', 'live', 'team', 'flow', 'result', 'sources', 'side', 'memory', 'library', 'now', 'inbox', 'away'] as const).filter(onStage), ['live', 'team', 'flow', 'result', 'sources'])
+  c.same('stage: what is about the open chat goes on it, what is about everything does not', (['chat', 'live', 'team', 'flow', 'result', 'sources', 'memory', 'library', 'now', 'inbox', 'away'] as const).filter(onStage), ['live', 'team', 'flow', 'result', 'sources'])
   c.same('stage: these draw who is at work, so the strip above the message box rests', (['live', 'team', 'flow', 'result', 'sources', null] as const).map(showsWork), [true, true, true, false, false, false])
   c.same('stage: one at a time where there is no room for both', [chatWidth(ROOM_FOR_BOTH - 1, null), chatWidth(600, 420)], [null, null])
   const widths = [900, 1012, 1172, 1440, 1700, 2560]

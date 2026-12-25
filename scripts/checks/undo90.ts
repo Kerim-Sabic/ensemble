@@ -6,7 +6,7 @@ import { Engine } from '../../src/main/undo/engine'
 import type { Work } from '../../src/main/undo/record'
 import { lineCounts } from '../../src/main/undo/record'
 import { refused } from '../../src/main/undo/take'
-import type { UndoFile } from '../../src/shared/undo'
+import { unended, type UndoFile } from '../../src/shared/undo'
 import type { Account, Chat, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 

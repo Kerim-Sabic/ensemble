@@ -196,8 +196,8 @@ export function writeDemoSite(cwd: string, version: 1 | 2): SiteFile[] {
     if (asked >= 0) files[1].content = `${files[1].content.trimEnd()}\n\n${old.slice(asked)}`
     for (const [was, now] of reworded.get(dir) || []) files[0].content = files[0].content.replace(was, () => now)
   } else reworded.delete(dir)
-  // The page last: what it links to is there when it is read again.
-  for (const f of [...files].reverse()) fs.writeFileSync(f.file, f.content, 'utf8')
+  // The page last: what it links to is there when it is read again. What did not change is not touched: nobody wrote it.
+  for (const f of [...files].reverse()) if (!fs.existsSync(f.file) || fs.readFileSync(f.file, 'utf8') !== f.content) fs.writeFileSync(f.file, f.content, 'utf8')
   return files
 }
 

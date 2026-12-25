@@ -130,6 +130,9 @@ const sameAsk = (a: Asked | null, b: Asked | null): boolean => a === b || (!!a &
 /** A message needs about this much to it before it is worth improving. */
 const ENHANCE_MIN = 12
 
+/** What Esc is for before the work: anything open over it. */
+const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]'
+
 export function Composer() {
   began('Composer')
   rendered('Composer')
@@ -891,6 +894,10 @@ export function Composer() {
   const keys = useRef({ toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing: result.open })
   keys.current = { toggle, enhance, ultra: () => flipUltra(!ultra), escape, working, choosing: result.open }
   useEffect(() => {
+    let closed = -Infinity
+    const before = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && document.querySelector(OVER)) closed = e.timeStamp
+    }
     const onKey = (e: KeyboardEvent): void => {
       const s = useStore.getState()
       if (s.modal || s.viewer || keys.current.choosing || e.defaultPrevented) return
@@ -904,8 +911,12 @@ export function Composer() {
         if ((e.target as HTMLElement | null)?.closest?.('.ws-stage')) return
         const t = e.target as HTMLElement | null
         if (t && t !== ref.current && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
-        if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return
+        if (document.querySelector(OVER)) return
         e.preventDefault()
+        // The same press, or one right after it, that closed something: not a word about the work.
+        if (e.timeStamp - closed < 700) return
+        // With the keys in the chats' list or the title bar it comes back to the message box first.
+        if (t && t !== document.body && !t.closest('.ws-chat')) return ref.current?.focus()
         // A key held down is one press.
         if (!e.repeat) keys.current.escape()
         return
@@ -921,8 +932,12 @@ export function Composer() {
         void keys.current.enhance()
       }
     }
+    window.addEventListener('keydown', before, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', before, true)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [])
 
   const attach = (next: Attachment[]): void => {
@@ -1139,7 +1154,7 @@ export function Composer() {
     <div className={cn('ws-side prompt-wrap relative mx-auto w-full max-w-[820px] px-7', chatId ? 'pb-2' : 'pb-5')}>
       {sideOpen && (
         <div className="absolute inset-x-7 bottom-2 flex h-[30px] animate-fade-in items-center">
-          <button type="button" data-back-to-box onClick={() => closeSide()} className="lp-quiet"><CornerDownLeft className="size-3.5" strokeWidth={1.8} />{text.trim() || attachments.length ? 'Back to your message' : 'Back to the message box'}</button>
+          <button type="button" data-back-to-box onClick={() => closeSide('box')} className="lp-quiet"><CornerDownLeft className="size-3.5" strokeWidth={1.8} />{text.trim() || attachments.length ? 'Back to your message' : 'Back to the message box'}</button>
         </div>
       )}
       <div inert={sideOpen} className={cn(sideOpen && 'invisible')}>
@@ -1425,6 +1440,7 @@ export function Composer() {
             value={text}
             rows={1}
             autoFocus
+            data-asks-side
             readOnly={enhancing}
             aria-busy={enhancing || undefined}
             disabled={!target || gone}

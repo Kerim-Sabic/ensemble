@@ -1374,6 +1374,8 @@ export type HubEvent =
   | { type: 'crazy-launch'; chatId: string }
   | { type: 'theme'; dark: boolean }
   | { type: 'focus-chat'; chatId: string; accountId?: string }
+  /** One of the app's own keys, pressed while the page shown beside the chat had them. */
+  | { type: 'key'; key: string; ctrl: boolean; alt: boolean }
   | { type: 'screen'; screen: ScreenState }
   | { type: 'screen-closed'; chatId: string; accountId: string; kind: ScreenKind }
   | { type: 'vault'; vault: VaultInfo | null }

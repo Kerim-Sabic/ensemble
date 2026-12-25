@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo } from 'react'
 import { AlarmClock, Check, Hand, MessageCircleQuestion, MessageSquareText, PenLine, Radio, Sparkle, Square, X } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
-import { agentKey, useStore } from '@/store'
+import { agentKey, useStore, workingIn } from '@/store'
 import { accentVars, api, cn, duration } from '@/lib/util'
 import { labelOf, sceneOf, trailOf, type Label, type Mark, type Scene } from '@/lib/scene'
 import { useStreamed, wroteOf } from '@/lib/streams'
@@ -197,6 +197,7 @@ export const Stage = memo(function Stage({
   const label = scene && labelOf(scene, cwd, lead)
   const setFocus = useStore((s) => s.setFocus)
   const showChat = useStore((s) => s.showChat)
+  const others = useStore((s) => workingIn(s, chatId) > 1)
   const idle = at === null && fact && fact.status !== 'working' && fact.status !== 'needs'
   const waiting = at === null && fact?.status === 'working' && /^Waiting for /.test(fact.now)
   return (
@@ -215,7 +216,8 @@ export const Stage = memo(function Stage({
             </button>
           </Tip>
         )}
-        {at === null && fact?.status === 'working' && !waiting && (
+        {/* Alone at work, the box's own Stop, or the title bar's, does the same. */}
+        {at === null && others && fact?.status === 'working' && !waiting && (
           <Tip label={`Stop ${account.name}. The others carry on`}>
             <button type="button" onClick={() => void api.stop(chatId, account.id)} className="lv-stop">
               <Square aria-hidden className="size-2 fill-current" strokeWidth={0} />
