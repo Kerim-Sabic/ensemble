@@ -24,6 +24,7 @@ export interface ProjectMapOptions {
   /** Only for checks. */
   file?: string
   restMs?: number
+  many?: number
 }
 
 /** The built worker (out/main/code-worker.js), when this program was built with one. */
@@ -87,10 +88,10 @@ export class ProjectMap {
   }
 
   /** The likely places for a request, or null: not clear, not known yet, or not in time. */
-  async pack(root: string, text: string, opts: { budget?: number; checks?: boolean; ms?: number } = {}): Promise<(Pack & { ms: number }) | null> {
+  async pack(root: string, text: string, opts: { budget?: number; checks?: boolean; coding?: boolean; ms?: number } = {}): Promise<(Pack & { ms: number }) | null> {
     if (!text.trim() || !this.worth(root, text)) return null
     const start = performance.now()
-    const a = await this.ask({ op: 'pack', root: path.resolve(root), text: text.slice(0, 40_000), budget: opts.budget, checks: opts.checks }, opts.ms ?? PACK_WAIT_MS)
+    const a = await this.ask({ op: 'pack', root: path.resolve(root), text: text.slice(0, 40_000), budget: opts.budget, checks: opts.checks, coding: opts.coding }, opts.ms ?? PACK_WAIT_MS)
     return a?.pack ? { ...a.pack, ms: Math.max(1, Math.round(performance.now() - start)) } : null
   }
 
@@ -161,7 +162,7 @@ export class ProjectMap {
     if (!this.file || this.falls >= 3) return null
     let w: Worker
     try {
-      w = new Worker(this.file, { workerData: { dir: path.join(this.opts.dataDir, 'project-map') }, resourceLimits: { maxOldGenerationSizeMb: 1024 }, stderr: true, stdout: true })
+      w = new Worker(this.file, { workerData: { dir: path.join(this.opts.dataDir, 'project-map'), many: this.opts.many }, resourceLimits: { maxOldGenerationSizeMb: 1024 }, stderr: true, stdout: true })
     } catch (e) {
       this.falls = 3
       this.opts.log?.(`The project map could not start: ${(e as Error).message}`)

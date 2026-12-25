@@ -244,6 +244,11 @@ export class CodeIndex {
     return Math.log(1 + (this.live - df + 0.5) / (df + 0.5))
   }
 
+  /** Works out what the first question would otherwise have to wait for. */
+  prepare(): void {
+    this.links()
+  }
+
   private links(): { uses: number[][]; usedBy: number[][] } {
     if (this.linked) return this.linked
     const uses: number[][] = [], usedBy: number[][] = []

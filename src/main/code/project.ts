@@ -7,7 +7,7 @@ import { deserialize, serialize } from 'node:v8'
 import type { ProjectMapState } from '../../shared/code-map'
 import { clean, head, history, Inside, list, MANY, type Stamp } from './disk'
 import { about, answer } from './find'
-import { pack, type Pack } from './pack'
+import { pack, type Pack, type PackOptions } from './pack'
 import { CodeIndex, type Commit } from './rank'
 import { scan, type Facts } from './scan'
 import { fits, madeByMachine, wanted } from './skip'
@@ -40,7 +40,7 @@ export class Project {
   private closed = false
   used = Date.now()
 
-  constructor(readonly root: string, private dir: string, private tell: (s: ProjectMapState) => void) {
+  constructor(readonly root: string, private dir: string, private tell: (s: ProjectMapState) => void, private many = MANY) {
     this.inside = new Inside(root)
     this.state = { root, state: 'reading', files: 0, at: 0, ms: 0 }
   }
@@ -71,7 +71,7 @@ export class Project {
     const found = await list(this.root)
     if (this.closed) return
     if (!found || !found.files.length) { this.say('none', start); this.looked = Date.now(); return }
-    const many = found.files.length > MANY
+    const many = found.files.length > this.many
     // A very large project: every name, and the contents only of what changed lately.
     const near = many ? new Set(this.commits.slice(0, 300).flatMap((c) => c.files).slice(0, 1500)) : null
     const listed = new Set(found.files)
@@ -88,6 +88,7 @@ export class Project {
       // Others may be waiting for an answer from what is known already.
       if (performance.now() - since > 40) { await breathe(); since = performance.now(); if (this.closed) return }
     }
+    this.index.prepare()
     this.looked = Date.now()
     this.say(many ? 'paths' : 'ready', start)
     if (changed) this.keep()
@@ -118,6 +119,8 @@ export class Project {
     this.head = now
     this.commits = commits
     this.index.setHistory(commits)
+    // Where only what changed lately is read, that is known now.
+    if (this.state.state === 'paths') this.looked = 0
     this.keep()
   }
 
@@ -127,7 +130,7 @@ export class Project {
     await this.learning
   }
 
-  pack(text: string, opts: { budget?: number; checks?: string; within?: string }): Pack | null {
+  pack(text: string, opts: PackOptions): Pack | null {
     this.used = Date.now()
     return this.ready ? pack(this.index, this.index.ask(text, { places: 8, near: 6 }), opts) : null
   }

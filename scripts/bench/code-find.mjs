@@ -1,6 +1,6 @@
 // How often the project map (src/main/code) names the files a piece of work turned out to need, on real past work.
 //
-//   node scripts/bench/code-find.mjs [--repo <folder>]... [--commits 300] [--half tune|test|both] [--grid '{"history":[0,0.6]}']
+//   node scripts/bench/code-find.mjs [--repo <folder>]... [--commits 300] [--half tune|test|both] [--grid '{"history":[0,0.6]}'] [--sure] [--misses]
 //
 // For past commits with 1 to 10 changed source files: the commit's words are the question, with file names taken out,
 // and the project is as it was BEFORE that commit, its history included. Counted is how many of the files it then
@@ -8,7 +8,8 @@
 // everything is read with git from its object store. Offline.
 //   plain   a word search over contents, best first by how many of the question's words a file holds, then by hits
 //   bm25    the usual word weights over contents alone
-//   map     what the app gives: 8 places, then 6 tied to them
+//   map     the project map: 8 places, then 6 tied to them
+//   given   what goes along with a request in the app: the same, or nothing where the map is not sure
 import { build } from 'rolldown'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -142,7 +143,10 @@ async function run(cwd) {
     return w
   })
   const score = () => ({ r8: 0, r14: 0, hit: 0, full: 0, all: 0, all14: 0 })
-  const sum = { plain: score(), bm25: score(), map: weights.map(score) }
+  const sum = { plain: score(), bm25: score(), map: weights.map(score), given: score() }
+  let told = 0
+  /** By how sure the map was, in tenths: questions, and those with one of the files in the first 8. */
+  const bands = Array.from({ length: 10 }, () => [0, 0])
   let files = 0, ms = 0, asks = 0
   const slow = []
   const count = (s, list, want) => {
@@ -215,6 +219,16 @@ async function run(cwd) {
       slow.push(took)
       const got = [...a.places, ...a.near].map((p) => p.path)
       count(sum.map[i], got, want)
+      if (!i) {
+        const step = Math.min(9, Math.floor(a.sure * 10))
+        bands[step][0]++
+        if (want.some((p) => got.slice(0, 8).includes(p))) bands[step][1]++
+        // What a request really gets: nothing when it is not clear, and no place far behind the first.
+        const p = lib.pack(index, a, { coding: true })
+        if (p) told++
+        const files = p?.files || []
+        count(sum.given, [...files, ...Array(8 - files.length).fill(''), ...(p?.tied || [])], want)
+      }
       if (!i && args.includes('--misses') && !want.some((p) => got.includes(p))) misses.push(`${a.sure.toFixed(2)} ${x.question.slice(0, 110).replace(/\n/g, ' ')}\n     wanted ${want.slice(0, 3).join(', ')}\n     gave   ${got.slice(0, 5).join(', ')}`)
     })
   }
@@ -224,7 +238,10 @@ async function run(cwd) {
   const row = (label, s) => console.log(`  ${label.padEnd(9)} ${pct(s.r8 / n)}      ${pct(s.r14 / n)}   ${pct(s.hit / n)}            ${pct(s.all / s.full)} / ${pct(s.all14 / s.full)}`)
   row('plain', sum.plain)
   row('bm25', sum.bm25)
+  row('given', sum.given)
   sum.map.forEach((s, i) => row(grid.length > 1 ? 'map ' + JSON.stringify(grid[i]) : 'map', s))
+  if (args.includes('--sure')) console.log(`  how sure, and how often right: ${bands.map(([a, b], i) => `${i / 10}: ${b}/${a}`).join('  ')}`)
+  console.log(`  places are given for ${Math.round(100 * told / n)} of 100 questions`)
   console.log(`  a question took ${(ms / asks).toFixed(1)} ms on average, ${slow[Math.floor(slow.length * 0.95)].toFixed(1)} ms at most in 95 of 100`)
   if (misses.length) console.log(misses.slice(0, 25).join('\n'))
 }

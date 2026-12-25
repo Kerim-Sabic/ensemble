@@ -132,6 +132,15 @@ export default async function code90(c: Ctx): Promise<void> {
       await c.pause(150)
     }
 
+    // More files than can be read: names, and the contents of what changed lately.
+    const vast = new ProjectMap({ dataDir: path.join(tmp, 'data-vast'), enabled: () => true, many: 20 })
+    maps.push(vast)
+    await vast.settled(shop)
+    const v = await vast.settled(shop)
+    const byName = await vast.find(shop, 'the checkout in the cart', '')
+    same('code90: a project too large to read is known by its names, and by what changed lately', [v?.state, v?.files, byName.includes('src/cart/Checkout.tsx'), /src\/mail\/send\.ts/.test(await vast.find(shop, '', 'sendReceipt'))], ['paths', 41, true, true])
+    vast.close()
+
     // ───────────── find_code ─────────────
     const search = newMap('find')
     const tool = findCodeTool(search, () => shop)
@@ -288,6 +297,9 @@ export default async function code90(c: Ctx): Promise<void> {
     const own = path.resolve('.')
     if (fs.existsSync(path.join(own, 'src', 'main', 'hub.ts'))) {
       const m = newMap('own')
+      const begun = performance.now()
+      m.warm(own)
+      const started = performance.now() - begun
       let longest = 0
       let last = performance.now()
       // As fast as the loop turns: a timer on Windows is only good to 15 ms.
@@ -304,9 +316,9 @@ export default async function code90(c: Ctx): Promise<void> {
       const cost = performance.now()
       void m.pack(own, 'where is the time limit of a task checked')
       const main = performance.now() - cost
-      console.log(`       this repository: ${s1.files} files, first look ${s1.ms} ms, looking again ${looks.join(', ')} ms, questions ${asks.join(', ')} ms, longest pause of the app's thread ${longest.toFixed(1)} ms, asking costs it ${main.toFixed(2)} ms`)
+      console.log(`       this repository: ${s1.files} files, first look ${s1.ms} ms, looking again ${looks.join(', ')} ms, questions ${asks.join(', ')} ms, the app's own thread: ${started.toFixed(1)} ms to start it, ${main.toFixed(2)} ms to ask (longest pause meanwhile, the computer's other work included, ${longest.toFixed(1)} ms)`)
       // Three times the budget: this computer also does other things. The numbers above are the measurement.
-      check('code90: this repository is known in seconds and answers in milliseconds', s1.files > 800 && s1.ms < 9000 && Math.min(...looks) < 600 && Math.min(...asks) < 150 && main < 10, JSON.stringify([s1.ms, looks, asks, main]))
+      check('code90: this repository is known in seconds and answers in milliseconds', s1.files > 800 && s1.ms < 9000 && Math.min(...looks) < 600 && Math.min(...asks) < 150 && main < 10 && started < 40, JSON.stringify([s1.ms, looks, asks, main, started]))
       const p = await m.pack(own, 'the message box grows too tall when I paste a long text', { ms: 5000 })
       check('code90: and it knows where the message box is', !!p?.files.slice(0, 3).includes('src/renderer/src/components/chat/Composer.tsx'), p?.files.join(' '))
       m.close()
@@ -319,7 +331,7 @@ export default async function code90(c: Ctx): Promise<void> {
     same('code90: a file read again replaces itself', [ix.size, ix.declaring('alphaThing').length, ix.declaring('renamedThing')[0]?.path], [3, 0, 'src/a/alpha.ts'])
     ix.remove('src/b/beta.ts')
     same('code90: one that is gone is in no answer', ix.ask('betaThing').places.map((p) => p.path).includes('src/b/beta.ts'), false)
-    check('code90: below the line nothing is given', pack(ix, { ...ix.ask('gammaThing is broken'), sure: CLEAR - 0.01 }) === null)
+    check('code90: below the line nothing is given', pack(ix, { ...ix.ask('gammaThing is broken'), sure: CLEAR - 0.01 }, { coding: true }) === null && pack(ix, { ...ix.ask('gammaThing is broken'), sure: CLEAR + 0.01 }) === null)
   } finally {
     for (const m of maps) m.close()
     await c.pause(600)

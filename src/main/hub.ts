@@ -3778,10 +3778,10 @@ ${task.brief}`.slice(0, 3000)
   }
 
   /** Looks up the likely places for a request or a task as it starts, and tells the window what was given. */
-  private placesFor(chat: Chat, to: Account, ref: string, text: string, checks = false): Pending['places'] {
+  private placesFor(chat: Chat, to: Account, ref: string, text: string, task = false): Pending['places'] {
     if (!this.host.projectMap || this.settings.projectMap === false || chat.shared || chat.imported || to.provider === 'operator') return
     return async () => {
-      const found = await this.map.pack(chat.cwd, text, { checks })
+      const found = await this.map.pack(chat.cwd, text, { checks: task, coding: !task || !!taskProfile(text).coding })
       if (found) this.emit({ type: 'project-map', given: { chatId: chat.id, accountId: to.id, ref, places: found.files.length, ms: found.ms, files: found.files } })
       return found
     }

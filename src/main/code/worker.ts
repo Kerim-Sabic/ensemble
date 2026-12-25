@@ -10,7 +10,7 @@ import { Project, prune } from './project'
 
 export type ToMap =
   | { id: number; op: 'warm'; root: string; text?: string }
-  | { id: number; op: 'pack'; root: string; text: string; budget?: number; checks?: boolean }
+  | { id: number; op: 'pack'; root: string; text: string; budget?: number; checks?: boolean; coding?: boolean }
   | { id: number; op: 'find'; root: string; question: string; about: string; budget: number }
   | { id: number; op: 'settled'; root: string }
   | { op: 'close' }
@@ -24,14 +24,14 @@ const HELD = 3
 const LOOK_MS = 90
 
 const port = parentPort!
-const { dir } = workerData as { dir: string }
+const { dir, many } = workerData as { dir: string; many?: number }
 const projects = new Map<string, Project>()
 const send = (m: FromMap): void => port.postMessage(m)
 
 function of(root: string): Project {
   let p = projects.get(root)
   if (!p) {
-    p = new Project(root, dir, (state) => send({ ev: 'state', state }))
+    p = new Project(root, dir, (state) => send({ ev: 'state', state }), many)
     projects.set(root, p)
     if (projects.size > HELD) {
       const [old] = [...projects.values()].filter((x) => x !== p).sort((a, b) => a.used - b.used)
@@ -64,7 +64,7 @@ port.on('message', (m: ToMap) => {
     if (m.op === 'settled') { await p.settled(); return send({ id: m.id, state: p.now() }) }
     if (m.op === 'pack') {
       const [, checks] = await Promise.all([within(p.look(), LOOK_MS), m.checks ? within(projectSignals(at.root), LOOK_MS) : ''])
-      const made = p.pack(withoutFolder(m.text, at.root), { budget: m.budget, within: at.within, checks: checks || undefined })
+      const made = p.pack(withoutFolder(m.text, at.root), { budget: m.budget, coding: m.coding, within: at.within, checks: checks || undefined })
       return send({ id: m.id, pack: made, state: p.now(), ms: performance.now() - start })
     }
     // A tool can wait: for the first look too, so its answer is about the files as they are.

@@ -54,9 +54,9 @@ interface Cut { code: string; shown: string[]; notes: string[] }
 
 /**
  * Takes strings and comments out of a program. What is left keeps every line break and position,
- * so a line number found in it is the line in the file.
+ * so a line number found in it is the line in the file. `name` hears every name of the program on the way.
  */
-export function cut(text: string, lang: string): Cut {
+export function cut(text: string, lang: string, name?: (n: string) => void): Cut {
   const out: string[] = []
   const shown: string[] = []
   const notes: string[] = []
@@ -200,6 +200,7 @@ export function cut(text: string, lang: string): Cut {
         const k = text.charCodeAt(e)
         if (!((k >= 97 && k <= 122) || (k >= 65 && k <= 90) || (k >= 48 && k <= 57) || k === 95 || k === 36 || k > 127)) break
       }
+      if (name) name(text.slice(i, e))
       last = e - i === 6 && text.startsWith('return', i) ? 'return' : 'x'
       i = e
       continue
@@ -458,7 +459,8 @@ export function scan(file: string, text: string, lex: Lexicon): Facts {
   } else if (lang === 'data') {
     words(text.length > 200_000 ? text.slice(0, 200_000) : text, SHOWN)
   } else {
-    const c = cut(text, lang)
+    const used = names[USE]
+    const c = cut(text, lang, (n) => used.set(n, (used.get(n) || 0) + 1))
     // Only a program's own part of a page is searched for names.
     let program = c.code
     if (lang === 'markup') {
@@ -473,7 +475,6 @@ export function scan(file: string, text: string, lex: Lexicon): Facts {
     imports = importsOf(text, lang)
     for (const s of syms) add(s.n, SYM)
     if (lang === 'js' || lang === 'markup') for (const m of c.code.matchAll(JSX_TEXT)) if (/[A-Za-z]{2}/.test(m[1]!)) words(m[1]!, SHOWN)
-    words(c.code, USE)
     for (const s of c.shown) if (s.length < 4000 && !/^[A-Za-z0-9+/=_-]{60,}$/.test(s)) words(s, SHOWN)
     for (const s of c.notes) words(s, NOTE)
   }
