@@ -17,12 +17,12 @@
 // through a shell, and a branch is only ever named to it as refs/heads/<name>: a name cannot become a command or
 // an option.
 
-import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Chat, Item } from '@shared/types'
 import type { TraceRecord } from '@shared/trace'
 import { IMAGE_EXT } from '@shared/tools'
+import { git as quietGit } from './code/disk'
 import { askedOf, CHAT_FRESH, dismiss, planOf, rankSteps, readDismissed, TODO_FOR, type ChatFacts, type Dismissed, type Finished, type GitFacts, type HomeFacts } from '@shared/next-steps'
 
 export interface NextHost {
@@ -65,21 +65,15 @@ const norm = (p: string): string => {
   return process.platform === 'win32' ? r.toLowerCase() : r
 }
 
-/** Git, with nothing a project's own settings could start beside it, and nothing asked of the person. */
-export function runGit(cwd: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    try {
-      execFile(
-        'git',
-        ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off', ...args],
-        { cwd, timeout: GIT_MS, windowsHide: true, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' } },
-        (err, out) => resolve(err ? null : String(out)),
-      )
-    } catch {
-      resolve(null)
-    }
-  })
-}
+/** Git, with nothing a project's own settings could start beside it (code/disk.ts), and nothing asked of the person. */
+export const runGit = (cwd: string, args: string[]): Promise<string | null> => quietGit(cwd, args, GIT_MS, 2 * 1024 * 1024)
+
+/**
+ * A filter in the folder's own settings is a program git starts to compare a file with what was committed. The page is
+ * drawn for folders the person has only just picked, so there nothing is compared. Filters in the person's own
+ * settings are theirs.
+ */
+const OWN_FILTER = /^(?!system\t|global\t)\w+\tfilter\./im
 
 /** The folder is inside a git project: a .git in it or above it. Nothing is started to find out. */
 async function inGit(cwd: string): Promise<boolean> {
@@ -282,12 +276,18 @@ export class NextSteps {
     }
     const now = this.now()
     const since = `--since=${Math.floor((now - TODO_FOR) / 1000)}`
+    const settings = timed('git config', ['config', '--show-scope', '--name-only', '--list'])
+    /** Only where comparing files starts nothing. Not knowing counts as something. */
+    const compared = async (name: string, args: string[]): Promise<string | null> => {
+      const set = await settings
+      return set === null || OWN_FILTER.test(set) ? null : timed(name, args)
+    }
     const [status, refs, remote, log, diff, top] = await Promise.all([
-      timed('git status', ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
+      compared('git status', ['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=all']),
       timed('git branches', ['for-each-ref', '--sort=-committerdate', `--count=${BRANCHES}`, '--format=%(refname)%00%(upstream)%00%(upstream:track)%00%(committerdate:unix)%00%(objectname:short)%00%(HEAD)', 'refs/heads']),
       timed('git remotes', ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']),
       timed('git log', ['log', since, '--no-merges', '-n', '60', '-G(TODO|FIXME)', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--format=%x01%ct']),
-      timed('git diff', ['diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-G(TODO|FIXME)']),
+      compared('git diff', ['diff', 'HEAD', '-U0', '--ignore-submodules=all', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '-G(TODO|FIXME)']),
       timed('git root', ['rev-parse', '--show-toplevel']),
     ])
     if (status === null && refs === null) return undefined

@@ -355,6 +355,19 @@ export default async function (c: Ctx): Promise<void> {
       execFileSync('git', ['add', '.'], { cwd: solo, env, windowsHide: true, stdio: 'ignore' })
       execFileSync('git', ['commit', '-q', '-m', 'One'], { cwd: solo, env: { ...env, ...old(3) }, windowsHide: true, stdio: 'ignore' })
       same('git: a project with no remote is not told to push', (await fresh().home(solo)).steps, [])
+      // A folder whose own settings name a program for comparing files: the page looks at it and starts nothing.
+      const trap = path.join(root, 'trap')
+      const ran = path.join(root, 'ran.txt').replace(/\\/g, '/')
+      const at = { cwd: trap, env: { ...env, ...old(3) }, windowsHide: true, stdio: 'ignore' as const }
+      fs.mkdirSync(trap)
+      fs.writeFileSync(path.join(trap, 'a.txt'), 'a\n')
+      for (const args of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'One'], ['config', 'filter.x.clean', `sh -c "echo x >> '${ran}'; cat"`]]) execFileSync('git', args, at)
+      fs.writeFileSync(path.join(trap, '.gitattributes'), '* filter=x\n')
+      fs.writeFileSync(path.join(trap, 'a.txt'), 'b\n')
+      const looked = await fresh().home(trap)
+      check('hostile: a filter in the folder\'s own settings is not started, and its changes are not spoken of', !fs.existsSync(ran) && !looked.steps.some((s) => s.kind === 'uncommitted'), JSON.stringify(looked.steps))
+      execFileSync('git', ['status', '--porcelain'], at)
+      check('hostile: (an ordinary git status there does start it)', fs.existsSync(ran))
       // A folder inside a project is that project.
       same('git: a folder inside the project sees the project', (await fresh().home(path.join(repo, 'src'))).steps.some((s) => s.kind === 'unpushed'), true)
 
