@@ -70,6 +70,19 @@ const marks = (p: Picture): Record<string, string> => ({
   ...Object.fromEntries(Object.entries(p.files).map(([f, e]) => [f, e.id])), ...Object.fromEntries(Object.entries(p.skipped).map(([f, s]) => [f, `${s.size}:${s.mtime}`])),
 })
 
+/** Takes forgotten words out of a title or a note, also where a long title was cut off in the middle of them. */
+export function forgotten(text: string, gone: string[]): string {
+  let out = text
+  // A title is kept without the marks of its Markdown.
+  for (const g of new Set(gone.flatMap((w) => [w, w.replace(/[*`#]/g, '')]).filter((w) => w.length >= 6))) {
+    out = out.split(g).join('(forgotten)')
+    if (!out.endsWith('…')) continue
+    const end = out.slice(0, -1).trimEnd()
+    for (let n = Math.min(g.length, end.length); n >= 6; n--) if (end.endsWith(g.slice(0, n).trimEnd()) && g.slice(0, n).trimEnd().length >= 6) { out = `${end.slice(0, -g.slice(0, n).trimEnd().length)}(forgotten)…`; break }
+  }
+  return out
+}
+
 export class Engine {
   readonly store: Store
   private swept = 0
@@ -320,6 +333,21 @@ export class Engine {
   }
 
   /** A deleted chat: its records go, and the folder's copies too when no other chat has any of it. */
+  /** The person had some words forgotten: they leave the titles kept here too. Says which chats' lists changed. */
+  scrub(gone: string[]): string[] {
+    const changed: string[] = []
+    for (const name of this.store.names('chats').filter((n) => n.endsWith('.json'))) {
+      const kept = this.store.read<Rec[] | Open | null>(`chats/${name}`, null)
+      const all = Array.isArray(kept) ? kept : kept ? [kept] : []
+      const held = all.filter((r) => forgotten(r.title, gone) !== r.title)
+      if (!held.length) continue
+      for (const r of held) r.title = forgotten(r.title, gone)
+      this.store.write(`chats/${name}`, kept, true)
+      if (Array.isArray(kept)) changed.push(kept[0].chatId)
+    }
+    return changed
+  }
+
   forget(chatId: string): void {
     const roots = new Set([...this.recs(chatId).map((r) => r.root), this.store.read<Open | null>(openName(chatId), null)?.root].filter((r): r is string => !!r))
     this.store.drop(recName(chatId))

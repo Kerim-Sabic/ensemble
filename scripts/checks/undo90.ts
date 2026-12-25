@@ -783,6 +783,35 @@ export default async function (c: Ctx): Promise<void> {
         undo.dispose()
       })
 
+      await part('forgotten words', async () => {
+        const root = repo('words', { 'a.ts': 'a\n' })
+        const data = temp('data-words')
+        const undo = new Undo({ dataDir: data, workerFile: null, enabled: () => true, changed: () => {}, quietMs: 100 })
+        const secret = 'the staging key is zebra-quartz-17'
+        const turn = async (title: string): Promise<void> => {
+          const work: Work[] = []
+          undo.starting({ id: 'w', cwd: root }, { fresh: true, title, gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
+          await undo.settled()
+          lookAt(root)
+          await later()
+          put(root, 'a.ts', `${title}\n`)
+          work.push(edit('Ana', 'a.ts'))
+          undo.turnOver('w', () => true)
+          await c.pause(160)
+          await undo.settled()
+        }
+        await turn(`Remember: ${secret}.`)
+        await undo.apply('w', (await undo.list('w'))[0].id, ['a.ts'], 'undo', ['x'])
+        await turn('Use this: the staging key is zebra-q…')
+        const holding = (): string[] => (fs.readdirSync(data, { recursive: true }) as string[]).filter((f) => f.endsWith('.json') && /zebra/.test(fs.readFileSync(path.join(data, f), 'utf8')))
+        const before = holding().length
+        undo.scrub([secret])
+        await undo.settled()
+        await later()
+        same('forgotten words: they leave the titles and the notes kept for the way back, cut off or whole', [before, holding(), (await undo.list('w')).map((r) => [r.title, r.files])], [3, [], [['Use this: (forgotten)…', 1], ['Remember: (forgotten).', 1]]])
+        undo.dispose()
+      })
+
       await part('folder away', async () => {
         const root = repo('away', { 'a.ts': 'a\n', 'b.ts': 'b\n' })
         const engine = engineIn('away')

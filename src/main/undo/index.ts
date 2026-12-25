@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { undoneNote, type UndoDiff, type UndoPreview, type UndoRequest, type UndoResult } from '@shared/undo'
-import { type Closing, Engine, type Opening } from './engine'
+import { type Closing, Engine, forgotten, type Opening } from './engine'
 import { type Evidence, Steps } from './steps'
 import type { FromUndo, ToUndo } from './worker'
 
@@ -256,6 +256,15 @@ export class Undo {
     else delete this.notes[chatId]
     this.saveNotes()
     return said.join('\n')
+  }
+
+  /** Words the person had forgotten leave the titles and the notes kept here. */
+  scrub(gone: string[]): void {
+    const notes = Object.values(this.notes).flat().filter((n) => forgotten(n.text, gone) !== n.text)
+    for (const n of notes) n.text = forgotten(n.text, gone)
+    if (notes.length) this.saveNotes()
+    if (!fs.existsSync(this.dir)) return
+    void this.call<string[]>('scrub', gone).then(async (chats) => { for (const id of chats) this.host.changed(id, await this.list(id)) }).catch(() => {})
   }
 
   forget(chatId: string): void {

@@ -9315,6 +9315,7 @@ ${task.brief}`.slice(0, 3000)
       this.saveChats.flush()
     }
     scrubFiles(this.dataDir, gone)
+    this.undo.scrub(gone)
     this.writeTeamMemory()
     // The indexes hold copies of the words: the chat index is emptied (file and all) and filled again
     // from the scrubbed transcripts, and the vault index drops what the notebook's old copy said.
