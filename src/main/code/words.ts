@@ -45,6 +45,9 @@ export function parts(name: string): string[] {
 
 const kind = (c: number): number => (c >= 97 && c <= 122 ? 1 : c >= 65 && c <= 90 ? 2 : c >= 48 && c <= 57 ? 3 : 0)
 
+/** The s of "IDs": it belongs to the letters before it. */
+const plural = (name: string, i: number): boolean => name.charCodeAt(i) === 115 && (i + 1 >= name.length || kind(name.charCodeAt(i + 1)) !== 1)
+
 /** The same as anyParts for plain names, which nearly all are, without a pattern. */
 function asciiParts(name: string): string[] {
   const out: string[] = []
@@ -53,7 +56,7 @@ function asciiParts(name: string): string[] {
     const k = kind(name.charCodeAt(i))
     if (!k) { if (from >= 0) out.push(name.slice(from, i)); from = -1; was = 0; continue }
     if (from < 0) from = i
-    else if ((k === 2 && was !== 2) || (k === 3 && was !== 3) || (k === 2 && was === 2 && i + 1 < name.length && kind(name.charCodeAt(i + 1)) === 1)) {
+    else if ((k === 2 && was !== 2) || (k === 3 && was !== 3) || (k === 2 && was === 2 && i + 1 < name.length && kind(name.charCodeAt(i + 1)) === 1 && !plural(name, i + 1))) {
       out.push(name.slice(from, i))
       from = i
     }
@@ -81,7 +84,7 @@ export function terms(name: string): string[] {
   const ps = parts(name)
   const out: string[] = []
   for (const p of ps) {
-    const w = p.toLowerCase()
+    const w = (/^[A-Z]{2,}s$/.test(p) ? p.slice(0, -1) : p).toLowerCase()
     if (w.length < 2 || w.length > 30 || /^\d+$/.test(w)) continue
     out.push(stem(w))
   }

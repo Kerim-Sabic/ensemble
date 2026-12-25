@@ -159,6 +159,8 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'memory', doing: 'Recalling', done: 'Recalled', target: oneLine(str(i.query), 60) }
       case 'memory_delete':
         return { icon: 'memory', doing: 'Forgetting', done: 'Forgot', target: '' }
+      case 'find_code':
+        return { icon: 'search', doing: 'Finding the code', done: 'Found the code', target: oneLine(str(i.question) || str(i.about), 60) }
       case 'chat_history_search':
         return { icon: 'memory', doing: 'Searching past chats', done: 'Searched past chats', target: oneLine(str(i.query), 60) }
       case 'channel_study':

@@ -36,7 +36,12 @@ export function mapWorkerFile(): string | null {
   return null
 }
 
+/** An absolute path somewhere in the words. */
+const NAMES_FOLDER = /(?:^|[\s"'`(])(?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|*?]{2,}/
+
 type Answer = Extract<FromMap, { id: number }>
+type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never
+type Question = WithoutId<ToMap>
 
 export class ProjectMap {
   private worker: Worker | null = null
@@ -44,6 +49,7 @@ export class ProjectMap {
   private open = new Map<number, (a: Answer | null) => void>()
   private rest: NodeJS.Timeout | undefined
   private states = new Map<string, ProjectMapState>()
+  private warmed = new Map<string, number>()
   private falls = 0
   private file: string | null
 
@@ -51,9 +57,19 @@ export class ProjectMap {
     this.file = opts.file ?? mapWorkerFile()
   }
 
-  /** Whether this folder may be looked at, and there is something to look with. */
+  /** Whether there is something to look with, and it is wanted. */
+  private get on(): boolean {
+    return !!this.file && this.falls < 3 && this.opts.enabled()
+  }
+
+  /** Whether this folder may be looked at. Not a whole drive, the home folder or a network share. */
   usable(root: string): boolean {
-    return !!this.file && this.falls < 3 && this.opts.enabled() && isUsableRoot(root)
+    return this.on && isUsableRoot(root)
+  }
+
+  /** The same, or the words name a folder: the worker looks whether it is a project inside this one. */
+  private worth(root: string, text: string): boolean {
+    return this.on && path.isAbsolute(root) && !/^[\\/]{2}/.test(root) && (isUsableRoot(root) || NAMES_FOLDER.test(text))
   }
 
   stateOf(root: string): ProjectMapState | undefined {
@@ -61,15 +77,20 @@ export class ProjectMap {
   }
 
   /** Someone is about to ask: the folder is read now, so that the answer is there in time. */
-  warm(root: string): void {
-    if (this.usable(root)) void this.ask({ op: 'warm', root: path.resolve(root) }, 120_000)
+  warm(root: string, text = ''): void {
+    if (!this.worth(root, text)) return
+    const at = path.resolve(root), key = isUsableRoot(root) ? at : `${at}|${NAMES_FOLDER.exec(text)?.[0]}`
+    // While someone types this is asked with every pause.
+    if (Date.now() - (this.warmed.get(key) || 0) < 20_000) return
+    this.warmed.set(key, Date.now())
+    void this.ask({ op: 'warm', root: at, text: text.slice(0, 4000) }, 120_000)
   }
 
   /** The likely places for a request, or null: not clear, not known yet, or not in time. */
-  async pack(root: string, text: string, opts: { budget?: number; checks?: boolean; within?: string; ms?: number } = {}): Promise<(Pack & { ms: number }) | null> {
-    if (!this.usable(root) || !text.trim()) return null
+  async pack(root: string, text: string, opts: { budget?: number; checks?: boolean; ms?: number } = {}): Promise<(Pack & { ms: number }) | null> {
+    if (!text.trim() || !this.worth(root, text)) return null
     const start = performance.now()
-    const a = await this.ask({ op: 'pack', root: path.resolve(root), text: text.slice(0, 40_000), budget: opts.budget, checks: opts.checks, within: opts.within }, opts.ms ?? PACK_WAIT_MS)
+    const a = await this.ask({ op: 'pack', root: path.resolve(root), text: text.slice(0, 40_000), budget: opts.budget, checks: opts.checks }, opts.ms ?? PACK_WAIT_MS)
     return a?.pack ? { ...a.pack, ms: Math.max(1, Math.round(performance.now() - start)) } : null
   }
 
@@ -81,12 +102,14 @@ export class ProjectMap {
     return a?.text || 'find_code has no answer right now. Use your own search.'
   }
 
-  /** Files an agent has written: known at once, without another look at the folder. */
-  touched(root: string, files: string[]): void {
-    if (!this.worker || !files.length || !this.states.has(path.resolve(root))) return
-    const at = path.resolve(root)
-    const inside = files.map((f) => path.relative(at, path.resolve(at, f))).filter((f) => f && !f.startsWith('..') && !path.isAbsolute(f))
-    if (inside.length) this.post({ op: 'touched', root: at, files: inside })
+  /** Switched off: what was kept of the projects goes too. */
+  forget(): void {
+    this.close()
+    this.states.clear()
+    this.warmed.clear()
+    const dir = path.join(this.opts.dataDir, 'project-map')
+    // After the thread has written its last copy.
+    setTimeout(() => fs.rm(dir, { recursive: true, force: true }, () => undefined), 4000).unref()
   }
 
   /** For checks: the folder read, and its history too. */
@@ -109,7 +132,7 @@ export class ProjectMap {
     w.once('exit', () => clearTimeout(late))
   }
 
-  private ask(m: Omit<Extract<ToMap, { id: number }>, 'id'>, ms: number): Promise<Answer | null> {
+  private ask(m: Question, ms: number): Promise<Answer | null> {
     return new Promise((resolve) => {
       const id = this.next++
       const done = (a: Answer | null): void => {

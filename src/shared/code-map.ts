@@ -14,7 +14,10 @@ export interface ProjectMapState {
 
 /** The places that went along with one request or one piece of work. */
 export interface PlacesGiven {
-  /** The id of the message, or of the task. */
+  chatId: string
+  /** Who they went to. */
+  accountId: string
+  /** The id of the person's message, or of the task. */
   ref: string
   places: number
   ms: number
@@ -22,12 +25,8 @@ export interface PlacesGiven {
   files: string[]
 }
 
-export interface ProjectMapEvent {
-  type: 'project-map'
-  chatId: string
-  map?: ProjectMapState
-  given?: PlacesGiven
-}
+/** One of the two: what is known of a folder moved on, or places went along with something in a chat. */
+export type ProjectMapEvent = { type: 'project-map'; map: ProjectMapState; given?: undefined } | { type: 'project-map'; given: PlacesGiven; map?: undefined }
 
 /** "Knew 8 likely places in 0.03 s" */
 export function knewWords(g: Pick<PlacesGiven, 'places' | 'ms'>): string {

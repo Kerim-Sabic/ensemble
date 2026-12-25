@@ -23,6 +23,7 @@ export const WEIGHTS = {
   /** A file named outright, a name declared here, quoted words shown here. */
   named: 3,
   declared: 0.4,
+  shown: 0.8,
   neighbour: 0.06,
   together: 0.4,
   recent: 0.2,
@@ -425,6 +426,19 @@ export class CodeIndex {
       if (!found.length || found.length > 8) continue
       for (const d of found.slice(0, 4)) boost(this.at.get(d.path)!, (w.declared * (kindOf(d.path) === 'test' ? 0.5 : 1)) / Math.sqrt(found.length), 'declares')
     }
+    // Words in quotes that a file shows, all of them: that is where they are on the screen.
+    for (const phrase of asked.phrases) {
+      const ids = (phrase.match(/[\p{L}_$][\p{L}\p{N}_$]*/gu) || []).filter((x) => !isStop(x.toLowerCase())).map((x) => this.lex.find(stem(x.toLowerCase())))
+      if (ids.length < 2 || ids.includes(undefined)) continue
+      let left: Set<number> | null = null
+      for (const id of ids) {
+        const list = this.post[id!] || []
+        const here = new Set<number>()
+        for (let k = 0; k < list.length; k += 2) if (countIn(list[k + 1]!, SHOWN) && this.docs[list[k]!]!.alive && (!left || left.has(list[k]!))) here.add(list[k]!)
+        left = here
+      }
+      if (left?.size && left.size <= 8) for (const i of left) boost(i, (w.shown * w.kind[this.docs[i]!.kind]) / Math.sqrt(left.size), 'shows')
+    }
     // What is tied to the best of them, by import and by having changed together.
     const first = [...score].sort((a, b) => b[1] - a[1]).slice(0, 15)
     const links = this.links()
@@ -456,16 +470,16 @@ export class CodeIndex {
     const near = ranked.slice(places.length, places.length + (opts.near ?? 6)).map(place)
     for (const p of near) taken.add(p.path)
     const tests: Place[] = []
-    const lead = ranked[0]?.[0]
-    // How much of what was asked the best place answers to, weighed by how telling the words are.
-    let have = 0, all = 0
-    for (const { id, q, idf } of words) {
-      all += q * idf
-      if (lead !== undefined && this.holds(lead, id)) have += q * idf
+        // How much of what was asked one of the best places answers to, weighed by how telling the words are. One or two
+    // everyday words say little, whatever they meet; a name declared here or a line shown here says a lot.
+    let all = (asked.told - asked.words.size) * Math.log(1 + this.live) * 0.7
+    for (const { q, idf } of words) all += q * idf
+    let sure = named ? 1 : 0
+    for (const [i] of all && !named ? ranked.slice(0, 3) : []) {
+      let have = 0, met = why.get(i)?.has('declares') || why.get(i)?.has('shows') ? 2 : 0
+      for (const { id, q, idf } of words) if (this.holds(i, id)) { have += q * idf; if (this.lex.words[id]![0] !== '=') met += Math.min(1, idf / 1.5) }
+      sure = Math.max(sure, (have / all) * Math.min(1, met / 3) ** 2)
     }
-    const unknown = asked.told - asked.words.size
-    all += unknown * Math.log(1 + this.live) * 0.7
-    const sure = named ? 1 : all ? Math.min(1, have / all) * Math.min(1, top / 9) : 0
     return { places, near, tests, sure, asked }
   }
 

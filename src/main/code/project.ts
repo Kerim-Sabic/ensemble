@@ -107,17 +107,6 @@ export class Project {
     return true
   }
 
-  /** Files an agent has just written. */
-  touched(files: string[]): void {
-    if (!this.ready) return
-    let changed = false
-    for (const f of files.slice(0, 500)) {
-      const p = f.replace(/\\/g, '/')
-      if (clean(p) && (this.stamps.has(p) || wanted(p, false)) && this.take(p)) changed = true
-    }
-    if (changed) this.keep()
-  }
-
   /** What changed together, and in what words. It comes after the first answers: they do not wait for it. */
   private async learn(): Promise<void> {
     const now = await head(this.root)

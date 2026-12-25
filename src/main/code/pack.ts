@@ -6,12 +6,12 @@ import type { Answer, CodeIndex, Place } from './rank'
 export interface Pack { text: string; files: string[] }
 
 /** Below this the words of a request fit the project no better than those of a stranger's. Measured: scripts/bench/code-find.mjs. */
-export const CLEAR = 0.5
+export const CLEAR = 0.55
 /** About 1,000 tokens. */
 export const PACK_MAX = 3600
 
 const FOR: Record<string, string> = {
-  named: 'named in the request', declares: 'declares a name in it', history: 'changed for similar work',
+  named: 'named in the request', declares: 'declares a name in it', shows: 'shows words in it', history: 'changed for similar work',
   words: 'matches its words', used: 'used by a likely place', imports: 'uses a likely place', together: 'often changes with one',
 }
 

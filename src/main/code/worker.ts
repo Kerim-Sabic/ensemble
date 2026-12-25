@@ -2,17 +2,17 @@
 // longer than it wants to (map.ts): reading files, asking git and ranking all happen here.
 import { parentPort, workerData } from 'node:worker_threads'
 import type { ProjectMapState } from '../../shared/code-map'
+import { folderFor, withoutFolder } from './folder'
 import { projectSignals } from '../project-signals'
 import { stopGit } from './disk'
 import type { Pack } from './pack'
 import { Project, prune } from './project'
 
 export type ToMap =
-  | { id: number; op: 'warm'; root: string }
-  | { id: number; op: 'pack'; root: string; text: string; budget?: number; within?: string; checks?: boolean }
+  | { id: number; op: 'warm'; root: string; text?: string }
+  | { id: number; op: 'pack'; root: string; text: string; budget?: number; checks?: boolean }
   | { id: number; op: 'find'; root: string; question: string; about: string; budget: number }
   | { id: number; op: 'settled'; root: string }
-  | { op: 'touched'; root: string; files: string[] }
   | { op: 'close' }
 export type FromMap =
   | { ev: 'state'; state: ProjectMapState }
@@ -54,15 +54,17 @@ port.on('message', (m: ToMap) => {
     port.close()
     return
   }
-  if (m.op === 'touched') return projects.get(m.root)?.touched(m.files)
   void (async () => {
     const start = performance.now()
-    const p = of(m.root)
+    // A chat in a folder of many projects: the one its words name.
+    const at = m.op === 'pack' || m.op === 'warm' ? folderFor(m.root, m.text || '') : { root: m.root }
+    if (!at) return send({ id: m.id, pack: null })
+    const p = of(at.root)
     if (m.op === 'warm') { await p.look(); return send({ id: m.id, state: p.now() }) }
     if (m.op === 'settled') { await p.settled(); return send({ id: m.id, state: p.now() }) }
     if (m.op === 'pack') {
-      const [, checks] = await Promise.all([within(p.look(), LOOK_MS), m.checks ? within(projectSignals(m.root), LOOK_MS) : ''])
-      const made = p.pack(m.text, { budget: m.budget, within: m.within, checks: checks || undefined })
+      const [, checks] = await Promise.all([within(p.look(), LOOK_MS), m.checks ? within(projectSignals(at.root), LOOK_MS) : ''])
+      const made = p.pack(withoutFolder(m.text, at.root), { budget: m.budget, within: at.within, checks: checks || undefined })
       return send({ id: m.id, pack: made, state: p.now(), ms: performance.now() - start })
     }
     // A tool can wait: for the first look too, so its answer is about the files as they are.
