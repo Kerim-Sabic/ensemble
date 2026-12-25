@@ -18,7 +18,7 @@ import { runAt } from '../live/useWork'
 import { useMade } from '../result/MadeCards'
 import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
-import { apartWords, COPIES, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
+import { apartWords, COPIES, earlierWords, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
 import { UndoUnder } from '../undo/UndoDialog'
 import './rows.css'
@@ -98,10 +98,10 @@ function CheckButton({ accountId, className, again }: { accountId: string; class
 }
 
 /** Finished work that is still in copies of its own: "Done" would sound as if it were in. The way to look at it is right there. */
-function Reviews({ chatId, n }: { chatId: string; n: number }) {
+function Reviews({ chatId, n, earlier }: { chatId: string; n: number; earlier: boolean }) {
   return (
     <button type="button" className="end-act end-review" onClick={() => openReviews(chatId)} title={COPIES}>
-      <GitMerge aria-hidden /> Review {n}
+      <GitMerge aria-hidden /> {earlier ? earlierWords(n) : `Review ${n}`}
     </button>
   )
 }
@@ -164,8 +164,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const facts = shown ? factsOf(ev) : []
   const things = useMade(chatId, interim || compact ? 0 : from || item.ts - item.durationMs, item.ts, by)
   const waiting = useStore((s) => (latest && !newer && isLead && !interim ? s.tasks[chatId]?.filter(awaitsReview).length || 0 : 0))
-  /** All of them were there before this piece of work began. */
-  const earlier = useStore((s) => waiting > 0 && from > 0 && !!s.tasks[chatId]?.filter(awaitsReview).every((t) => !!t.finishedAt && t.finishedAt < from))
+  const earlier = useStore((s) => waiting > 0 && !!s.tasks[chatId]?.filter(awaitsReview).every((t) => (t.finishedAt || t.createdAt) < (from || item.ts - item.durationMs)))
   // The copies those changes are in, for saying where the changed files are.
   const copies = useStore((s) => (waiting > 0 ? JSON.stringify(s.tasks[chatId]?.filter(awaitsReview).map((t) => ({ path: t.worktree?.path || '', by: s.members[t.to]?.name || '' }))) : ''))
   const cwd = useStore((s) => (waiting > 0 ? s.chats.find((c) => c.id === chatId)?.cwd || '' : ''))
@@ -194,7 +193,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const undoable = !!closing && closing.files > 0
   const request = undoable || (closing && !canUndo && shown && ev.changed.length > 0) ? closing : undefined
   const place = useMemo(() => (ev && copies && request?.state === 'done' ? placeFiles(ev.changed, request, JSON.parse(copies), cwd) : null), [ev, copies, request, cwd])
-  const offers = offersOf({ waiting, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length })
+  const offers = offersOf({ waiting, earlier, canCheck, known: !wanted || !!ev, reviewed: !!ev?.reviewed?.length })
   // Plain talk needs no line of its own; what it took is there when pointed at.
   const talk = status === 'done' && !item.steps && !canUndo && !undoable && took < 20_000 && took < item.durationMs + 3000
   const quiet = !undoable && (interim || (talk && !item.eased))
@@ -242,11 +241,11 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
           const m = moveFor(d, onlyLooking([asked.text]))
           return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }
         }}
-        apart={waiting > 0 && !earlier ? apartWords(waiting) : undefined}
+        apart={waiting === 0 ? undefined : earlier ? <button type="button" className="fin-earlier" onClick={() => openReviews(chatId)} title={COPIES}>{earlierWords(waiting)}</button> : apartWords(waiting)}
         open={open && shown} onOpen={wanted ? () => setOpen(!open) : undefined} fresh={fresh} old={!now}
         actions={now ? (
           <>
-            {waiting > 0 && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting, earlier)}</button>}
+            {offers.first === 'review' && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>}
             {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
             {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}
@@ -266,7 +265,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
         {!quiet && !item.eased && <Icon aria-hidden className={cn('end-icon', bad ? 'text-bad' : facts.length > 0 && !ev?.uncertain.length && status === 'done' && 'text-ok')} strokeWidth={2} />}
         {clock('end-time tabular')}
         {item.undone && <span className="shrink-0">changes undone</span>}
-        {waiting > 0 && <Reviews chatId={chatId} n={waiting} />}
+        {waiting > 0 && <Reviews chatId={chatId} n={waiting} earlier={earlier} />}
         {facts.length > 0 ? (
           <button type="button" className="end-sum" aria-expanded={open} aria-label={`The record: ${facts.map((f) => f.text).join(', ')}`} title={facts.map((f) => f.text).join(' · ')} onClick={() => setOpen(!open)}>
             <span className="min-w-0 truncate">

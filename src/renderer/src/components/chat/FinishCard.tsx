@@ -24,7 +24,7 @@ const FILES = /^\d+ files? changed$/
 
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
-export function FinishCard({ chatId, things, status, time, facts, files, doubts, move, apart, open, onOpen, actions, extra, fresh, old, children }: {
+export function FinishCard({ chatId, things, status, time, facts, files, apart, doubts, move, open, onOpen, actions, extra, fresh, old, children }: {
   chatId: string
   things: MadeThing[]
   status: 'done' | 'interrupted' | 'error'
@@ -32,11 +32,11 @@ export function FinishCard({ chatId, things, status, time, facts, files, doubts,
   facts: Fact[]
   /** How many files changed and where they are, when some are not in the project yet. */
   files?: { text: string; where: string }
+  /** What is not in the project yet, in a sentence, or the way to what is left from before. */
+  apart?: ReactNode
   doubts: Doubt[]
   /** What can be asked for about a doubt, in a word or two. */
   move?(d: Doubt): { label: string; run(): void } | null
-  /** That some of it is not in the project yet, in a sentence. */
-  apart?: string
   open: boolean
   onOpen?(): void
   /** Real buttons, the most useful first. */
@@ -77,6 +77,7 @@ export function FinishCard({ chatId, things, status, time, facts, files, doubts,
             </button>
           )}
         </div>
+        {apart && <p className="fin-apart">{apart}</p>}
         {told.map((d) => {
           const failed = d.kind === 'failed'
           const next = move?.(d)
@@ -92,7 +93,6 @@ export function FinishCard({ chatId, things, status, time, facts, files, doubts,
           )
         })}
         {rest > 0 && <button type="button" className="fin-rest" onClick={onOpen} aria-expanded={open}>and {rest} more</button>}
-        {apart && <p className="fin-apart">{apart}</p>}
         {actions && <div className="fin-acts">{actions}</div>}
       </div>
       {children}

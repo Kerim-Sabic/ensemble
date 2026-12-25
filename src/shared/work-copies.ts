@@ -232,13 +232,13 @@ export function asideWords(h: HeldFiles | undefined, due: number | undefined): s
 export function lossWords(l: Loss): string {
   if (l.blocked) return `${l.blocked} It cannot be discarded now.`
   const only = [
-    l.commits ? `${l.commits === 1 ? '1 commit' : `${l.commits} commits`} on no other branch` : '',
-    l.uncommitted.length ? `changes that are not committed: ${few(l.uncommitted)}` : '',
+    l.commits ? `${l.commits === 1 ? '1 saved step that is' : `${l.commits} saved steps that are`} nowhere else` : '',
+    l.uncommitted.length ? `changes not saved as a step: ${few(l.uncommitted)}` : '',
     // Files with names of their own first: what is installed or built must not hide them.
-    l.files.length ? `files that are not in git: ${few([...l.files].sort((a, b) => Number(!!kindOf(a.replace(/ \(\d+ files\)$/, ''))) - Number(!!kindOf(b.replace(/ \(\d+ files\)$/, '')))))}` : '',
+    l.files.length ? `files left out of the saved steps: ${few([...l.files].sort((a, b) => Number(!!kindOf(a.replace(/ \(\d+ files\)$/, ''))) - Number(!!kindOf(b.replace(/ \(\d+ files\)$/, '')))))}` : '',
   ].filter(Boolean)
-  return `${l.exists ? 'The folder and its branch go.' : 'The branch goes; its folder is not there.'} ${only.length ? `Only here: ${only.join('; ')}. All of it is kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.` : `It can be brought back for ${HELD_DAYS} days in Settings, Work copies. After that it is gone.`}`
+  return `${l.exists ? 'This task’s own copy goes, with its saved steps.' : 'Its saved steps go; the copy itself is not there.'} ${only.length ? `Only here: ${only.join('; ')}. All of it is kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.` : `It can be brought back for ${HELD_DAYS} days in Settings, Work copies. After that it is gone.`}`
 }
 
 /** What Merge does to the folder, for the person to read before it. */
-export const MERGE_WORDS = `Adding this removes the copy it was made in. Files that are only there, such as private settings, are kept for ${HELD_DAYS} days in Settings, Work copies, then deleted.`
+export const MERGE_WORDS = `Adding it also removes this task’s own copy. Anything only in that copy is kept for ${HELD_DAYS} days, then deleted.`

@@ -265,8 +265,8 @@ async function checkedOutAt(root: string, branch: string): Promise<string | null
 export async function mergeWorktree(wt: TaskWorktree, message: string): Promise<MergeResult> {
   await commitLeftovers(wt, `${message} (work left uncommitted)`)
   const conflicts = await conflictsOf(wt)
-  if (conflicts === null) return { ok: false, error: 'git could not check this merge for conflicts.' }
-  if (conflicts.length) return { ok: false, conflicts, error: `Merging would conflict in ${conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}.` }
+  if (conflicts === null) return { ok: false, error: 'It could not be checked whether this clashes with your project.' }
+  if (conflicts.length) return { ok: false, conflicts, error: `This clashes with your project in ${conflicts.length === 1 ? conflicts[0] : `${conflicts.length} files`}.` }
   const who = await identity(wt.repo)
   const at = await checkedOutAt(wt.repo, wt.base)
   if (at) {

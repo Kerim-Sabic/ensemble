@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileNames, saveText } from '../../src/main/box-files'
 import { addRecentCommand, askedFor, commandRows, findFiles, fuzzy, placeList, readRecentCommands, readyNames, thingsFor, thingText, type Thing } from '../../src/renderer/src/components/chat/composer/commands'
+import { outWords } from '../../src/renderer/src/components/chat/composer/out'
 import { offersSide, workGoesOn } from '../../src/renderer/src/components/chat/composer/side'
 import { pasteOffer, pasteWords, stillFits } from '../../src/renderer/src/components/chat/composer/paste'
 import { APP_COMMANDS } from '../../src/shared/auto'
@@ -67,6 +68,10 @@ export default async function calmbox90(c: Ctx): Promise<void> {
   same('aside: the lead may rest while another is at it, or a task is out; another chat’s work is not this one’s', [on('tool'), on('idle', 'running'), on('idle'), on('tool', 'running', 'other')], [true, true, false, false])
   const box = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/chat/Composer.tsx'), 'utf8')
   check('aside: the box shows it by that rule, with its key on it', /offersSide\(\{ working: goesOn, words: text, can: canAside \}\) && <AskAside/.test(box) && /<Kbd[^>]*>Alt\+Enter<\/Kbd>/.test(fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/chat/composer/When.tsx'), 'utf8')))
+
+  same('out: the empty box says what Send does: a teammate takes over, someone else can be asked, or it waits', [
+    outWords({ name: 'Main', standIn: 'Ada', handsOver: true }), outWords({ name: 'Main', standIn: 'Ada', handsOver: false }), outWords({ name: 'Main', handsOver: true }),
+  ], ['Main is out for now. A teammate will answer…', 'Main is out for now. Ada can answer instead…', 'Main is out for now and answers when its allowance is back…'])
 
   // ───────────── files on this computer ─────────────
   const root = path.join(c.work, 'calmbox')
