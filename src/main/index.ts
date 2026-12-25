@@ -849,6 +849,11 @@ function registerIpc(): void {
     rewind: (chatId: string, accountId: string, turnId: string, apply: boolean, previewId?: string) =>
       hub.rewind(chatId, accountId, turnId, !!apply, apply ? previewId || '' : undefined),
     listImages: () => hub.listImages(),
+    undoList: (chatId: string) => hub.undo.list(String(chatId)),
+    undoPreview: (chatId: string, reqId: string) => hub.undo.preview(String(chatId), String(reqId)),
+    undoDiff: (chatId: string, reqId: string, file: string) => hub.undo.diff(String(chatId), String(reqId), String(file)),
+    undoApply: (chatId: string, reqId: string, paths: string[]) => hub.undoApply(String(chatId), String(reqId), Array.isArray(paths) ? paths.map(String) : [], 'undo'),
+    undoRedo: (chatId: string, reqId: string) => hub.undoApply(String(chatId), String(reqId), null, 'redo'),
 
     screenWatch: (key: string, on: boolean, full?: boolean) => hub.screenWatch(String(key), !!on, !!full),
     screenInput: (chatId: string, accountId: string, input: ScreenInput) => hub.screenInput(chatId, accountId, input),

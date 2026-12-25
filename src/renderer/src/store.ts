@@ -81,6 +81,7 @@ export type Modal =
   | { kind: 'account'; id: string }
   | { kind: 'palette' }
   | { kind: 'history'; chatId: string }
+  | { kind: 'undo'; chatId: string; reqId: string }
   | { kind: 'deliverables'; chatId: string }
   | { kind: 'studio'; chatId: string; path?: string }
   | { kind: 'director'; chatId: string | null; path?: string }
@@ -101,6 +102,7 @@ export interface Toast {
   id: number
   level: 'info' | 'warn' | 'error'
   text: string
+  action?: { label: string; run(): void }
 }
 
 export interface State {
@@ -134,6 +136,8 @@ export interface State {
   /** Browsers agents have open, and the computer's screen while one controls it. Keyed by screenKey. */
   screens: Record<string, ScreenState>
   /** What each chat has to show beside the conversation (src/shared/preview.ts). */
+  /** What can still be taken back, by chat (src/shared/undo.ts). */
+  undos: Record<string, import('@shared/undo').UndoRequest[]>
   results: Record<string, ResultState>
   /** Which screen the Live view is showing, and which step of its replay (null means live). */
   live: { key: string | null; step: string | null; control?: boolean }
@@ -194,7 +198,7 @@ export interface State {
   send(text: string, attachments?: Attachment[], to?: string, opts?: SendOptions): Promise<boolean>
   refreshChanges(chatId: string): void
   toggleInspector(): void
-  toast(text: string, level?: Toast['level']): void
+  toast(text: string, level?: Toast['level'], action?: Toast['action']): void
   dismissToast(id: number): void
   run<T>(p: Promise<T>): Promise<T | undefined>
   /** Turns a chat's Ultra on or off. Shows at once, and goes back if the app says no. */
@@ -381,6 +385,8 @@ export const useStore = create<State>((set, get) => {
         if (!chat.agents?.length || chat.agents === was?.agents) return { chats, focus }
         return { chats, focus, members: membersOf(s.accounts, chats), statuses: withAgents(s.statuses, chats), usage: withAgents(s.usage, chats) }
       }
+      case 'undo':
+        return { undos: { ...s.undos, [ev.chatId]: ev.requests } }
       case 'chat-removed':
         try {
           localStorage.removeItem(ideaKey(ev.chatId))
@@ -637,6 +643,7 @@ export const useStore = create<State>((set, get) => {
     items: {},
     tasks: {},
     changes: {},
+    undos: {},
     results: {},
     screens: {},
     live: { key: null, step: null },
@@ -794,6 +801,7 @@ export const useStore = create<State>((set, get) => {
       const f = focusOf(get())
       if (f) set((st) => ({ unread: { ...st.unread, [key(id, f)]: 0 } }))
       get().refreshChanges(id)
+      if (!get().undos[id]) void api.undoList(id).then((r) => set((st) => (st.undos[id] ? {} : { undos: { ...st.undos, [id]: r } })), () => undefined)
       if (!get().results[id])
         void api.result(id).then(
           (r) => set((st) => (st.results[id] || !r ? {} : { results: { ...st.results, [id]: r } })),
@@ -963,10 +971,11 @@ export const useStore = create<State>((set, get) => {
       void api.updateSettings({ inspector: !get().settings.inspector })
     },
 
-    toast(text, level = 'info') {
+    toast(text, level = 'info', action) {
       const id = toastSeq++
-      set((s) => ({ toasts: [...s.toasts.slice(-3), { id, level, text }] }))
-      setTimeout(() => get().dismissToast(id), level === 'error' ? 8000 : 4500)
+      set((s) => ({ toasts: [...s.toasts.slice(-3), { id, level, text, action }] }))
+      // One that offers something stays long enough to be taken up.
+      setTimeout(() => get().dismissToast(id), action ? 12_000 : level === 'error' ? 8000 : 4500)
     },
 
     dismissToast(id) {

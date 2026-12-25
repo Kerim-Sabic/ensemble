@@ -709,6 +709,10 @@ export function SettingsDialog() {
             hint="Agents start at the files a request is about. Kept on this computer.">
             <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
           </SRow>
+          <SRow label="Keep a way back" keywords="undo changes restore files time machine copies take back"
+            hint="Lets you take back what a request changed. The copies stay on this computer for 14 days.">
+            <Toggle checked={settings.keepUndo !== false} onChange={(keepUndo) => set({ keepUndo })} label="Keep a way back" />
+          </SRow>
           <SRow label="Save tasks in case of a crash" keywords="protect handoffs recovery crash retry deduplicate tasks disk failure"
             hint="Saves each task first and asks before redoing a cut-off one. A bit slower.">
             <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Save tasks in case of a crash" />
@@ -1438,6 +1442,9 @@ export function Toasts() {
           <span className="selectable min-w-0 flex-1 leading-snug" title={t.level === 'info' ? undefined : friendlyError(t.text).details}>
             {t.level === 'info' ? t.text : friendlyError(t.text).text}
           </span>
+          {t.action && (
+            <button type="button" onClick={() => { dismiss(t.id); t.action!.run() }} className="shrink-0 rounded-[5px] px-1.5 font-semibold underline-offset-2 hover:underline">{t.action.label}</button>
+          )}
           <button aria-label="Dismiss" onClick={() => dismiss(t.id)} className="flex size-5 shrink-0 items-center justify-center rounded-[5px] opacity-60 hover:opacity-100">
             <X className="size-3.5" />
           </button>
