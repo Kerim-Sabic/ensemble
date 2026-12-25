@@ -119,8 +119,15 @@ const METHODS = [
   'cancelEstimate',
   'soundReach',
   'rewind',
+  'undoList',
+  'undoPreview',
+  'undoDiff',
+  'undoApply',
+  'undoRedo',
   'listImages',
   'saveImage',
+  'saveText',
+  'fileNames',
   'screenWatch',
   'screenInput',
   'screenGo',
@@ -287,7 +294,7 @@ api.onEvent = (cb: (ev: HubEvent) => void): (() => void) => {
 }
 
 // The quick ask bar (src/main/quick.ts): its window's own calls, and the one that opens it.
-for (const [name, channel] of Object.entries({ quickOpen: 'quick-open', quickReady: 'quick-ready', quickShown: 'quick-shown', quickHide: 'quick-hide', quickSize: 'quick-size', quickWatch: 'quick-watch', quickScreen: 'quick-screen', quickMain: 'quick-main', quickTell: 'quick-tell' })) {
+for (const [name, channel] of Object.entries({ quickOpen: 'quick-open', quickReady: 'quick-ready', quickShown: 'quick-shown', quickHide: 'quick-hide', quickSize: 'quick-size', quickWatch: 'quick-watch', quickScreen: 'quick-screen', quickClip: 'quick-clip', quickMain: 'quick-main', quickTell: 'quick-tell' })) {
   api[name] = (...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 }
 for (const [name, channel] of Object.entries({ onQuickShow: 'quick-show', onQuickHidden: 'quick-hidden', onQuickBlur: 'quick-blur' })) {

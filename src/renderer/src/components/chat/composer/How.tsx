@@ -1,13 +1,12 @@
 import { useMemo } from 'react'
-import { ChevronRight, Ellipsis, Paperclip, Pin, Plus, Repeat, Target, Timer, WandSparkles, X } from 'lucide-react'
-import { DropdownMenu } from 'radix-ui'
+import { Ellipsis, ListTodo, Pin, Timer, X } from 'lucide-react'
 import type { Pace, WorkMode } from '@shared/types'
 import { selectedModel } from '@shared/astra'
 import { useStore } from '@/store'
 import { cn } from '@/lib/util'
-import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, MenuStrip } from '../../ui'
+import { Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, MenuStrip } from '../../ui'
 import { nameList } from '../../team/model'
-import { MODE_ICON, Pill } from './bits'
+import { MODE_ICON, Pill, SubMenu } from './bits'
 import { READY_IN, readyLabel } from './extras'
 import { PRIMARY_MODES, SPECIALIST_MODES, activeMode, modeHint, modeLabel, pickMode, pillLabel, type ModeChoice, type ModeState } from './modes'
 
@@ -55,9 +54,9 @@ function StripRow({ label, says, ...strip }: { label: string; says?: string; val
 }
 
 /**
- * How the next message is worked on, in one place: the way of working (Auto, Quick, Direct or Max, the specialised
- * ways one level down), the speed of the chat, how soon it should be ready, and Max pinned for the whole chat (the
- * chat's Ultra switch, Alt+U). The way and the time go back to usual once the message is sent; speed and pin stay.
+ * How the next message is worked on, in one place: Auto, Quick or Max, how soon it should be ready, and under "More
+ * ways" the particular ones, with what belongs to the whole chat (Max pinned, which is its Ultra switch, Alt+U; its
+ * speed). The way and the time go back to usual once the message is sent; speed and pin stay.
  */
 export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, pace, onPace, readyIn, onReadyIn }: {
   mode: WorkMode
@@ -92,7 +91,7 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
   return (
     <Menu
       side="top"
-      width={340}
+      width={320}
       trigger={
         // Max and Go crazy wear Max's colours, as the composer's ring does; the other ways the accent.
         <Pill
@@ -107,43 +106,38 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
         </Pill>
       }
     >
-      <MenuLabel>{ultra ? 'Max is pinned for this chat' : 'Way of working for this message'}</MenuLabel>
+      <MenuLabel>{ultra ? 'Max is pinned for this chat' : 'How to work on this message'}</MenuLabel>
       {PRIMARY_MODES.map(item)}
-      {chooseResult && <MenuItem icon={<Target className="size-[15px]" />} hint="Answer, software, video or checks" onSelect={chooseResult}>Choose a result</MenuItem>}
-      <DropdownMenu.Sub>
-        <DropdownMenu.SubTrigger
-          aria-label={'More ways of working' + (specialist ? ', ' + modeLabel(active) + ' chosen' : '')}
-          className="flex min-h-8 cursor-default items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-[13px] text-ink outline-none data-[highlighted]:bg-hover data-[state=open]:bg-hover"
-        >
-          <span className="flex size-4 items-center justify-center text-ink-3">
-            {specialist ? icon(active) : <Ellipsis className="size-[15px]" strokeWidth={1.75} />}
+      <SubMenu
+        icon={specialist ? icon(active) : <Ellipsis className="size-[15px]" strokeWidth={1.75} />}
+        label="More ways"
+        value={specialist ? <span className="text-accent">{modeLabel(active)}</span> : undefined}
+        aria={'More ways of working' + (specialist ? ', ' + modeLabel(active) + ' chosen' : '')}
+        width={318}
+      >
+        <MenuLabel>For this message</MenuLabel>
+        {SPECIALIST_MODES.map(item)}
+        {chooseResult && <MenuItem icon={<ListTodo className="size-[15px]" strokeWidth={1.75} />} hint="When you know what you want back" onSelect={chooseResult}>Name the result</MenuItem>}
+        <MenuSeparator />
+        <MenuLabel>For this chat</MenuLabel>
+        <MenuItem icon={<Pin className="size-[15px]" strokeWidth={1.75} />} checked={ultra} hint={modeHint('pin', state)} onSelect={() => choose('pin')}>
+          <span className="flex items-center gap-2">
+            {ultra ? 'Max pinned' : 'Pin Max'} <Kbd>Alt+U</Kbd>
           </span>
-          <span className="min-w-0 flex-1 truncate">More ways</span>
-          {specialist && <span className="truncate text-[12px] text-accent">{modeLabel(active)}</span>}
-          <ChevronRight className="size-3.5 shrink-0 text-ink-4" />
-        </DropdownMenu.SubTrigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.SubContent
-            sideOffset={6}
-            alignOffset={-4}
-            collisionPadding={10}
-            className="no-drag z-[71] max-h-[70vh] w-[300px] max-w-[85vw] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop outline-none"
-          >
-            <MenuLabel>For this message</MenuLabel>
-            {SPECIALIST_MODES.map(item)}
-            <MenuSeparator />
-            <MenuLabel>Uses allowance very fast</MenuLabel>
-            <MenuItem icon={icon('gocrazy')} checked={mode === 'gocrazy'} disabled={!ultra} hint={modeHint('gocrazy', state)} onSelect={() => choose('gocrazy')}>
-              {modeLabel('gocrazy')}
-            </MenuItem>
-          </DropdownMenu.SubContent>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Sub>
-      <MenuItem icon={<Pin className="size-[15px]" strokeWidth={1.75} />} checked={ultra} hint={modeHint('pin', state)} onSelect={() => choose('pin')}>
-        <span className="flex items-center gap-2">
-          {ultra ? 'Max pinned' : 'Pin Max'} <Kbd>Alt+U</Kbd>
-        </span>
-      </MenuItem>
+        </MenuItem>
+        <MenuItem icon={icon('gocrazy')} checked={mode === 'gocrazy'} disabled={!ultra} hint={modeHint('gocrazy', state)} onSelect={() => choose('gocrazy')}>
+          {modeLabel('gocrazy')}
+        </MenuItem>
+        {speeds && (
+          <StripRow
+            label="Speed"
+            value={speed === 'fastest' && speeds.steps < 2 ? 'fast' : speed ?? ''}
+            options={[{ value: '', label: 'Standard' }, { value: 'fast', label: 'Fast' }, ...(speeds.steps > 1 ? [{ value: 'fastest', label: 'Fastest' }] : [])]}
+            onPick={(v) => onPace(v === 'fast' || v === 'fastest' ? v : null)}
+            says={speed ? `${nameList(speeds.names)}: ${speeds.says || 'the same models, for more allowance'}` : undefined}
+          />
+        )}
+      </SubMenu>
       <MenuSeparator />
       <StripRow
         label="Ready in"
@@ -152,15 +146,6 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
         onPick={(v) => onReadyIn(v ? Number(v) : null)}
         says={readyIn ? 'The team plans for it. Nothing is cut off.' : undefined}
       />
-      {speeds && (
-        <StripRow
-          label="Speed"
-          value={speed === 'fastest' && speeds.steps < 2 ? 'fast' : speed ?? ''}
-          options={[{ value: '', label: 'Standard' }, { value: 'fast', label: 'Fast' }, ...(speeds.steps > 1 ? [{ value: 'fastest', label: 'Fastest' }] : [])]}
-          onPick={(v) => onPace(v === 'fast' || v === 'fastest' ? v : null)}
-          says={speed ? `${nameList(speeds.names)}: ${speeds.says || 'the same models, for more allowance'}` : undefined}
-        />
-      )}
     </Menu>
   )
 }
@@ -175,33 +160,5 @@ export function ReadyChip({ minutes, onClear }: { minutes: number; onClear(): vo
         <X className="size-3" strokeWidth={2.1} />
       </button>
     </span>
-  )
-}
-
-/** What can go into a message or be made of it: files, better words, a goal or a loop. */
-export function AddMenu({ onFiles, onImprove, canImprove, kind, onKind }: { onFiles(): void; onImprove(): void; canImprove: boolean; kind: 'goal' | 'loop' | null; onKind(kind: 'goal' | 'loop'): void }) {
-  const line = (text: string, keys: string) => <span className="flex items-center gap-2">{text} <Kbd>{keys}</Kbd></span>
-  return (
-    <Menu
-      side="top"
-      width={290}
-      trigger={
-        <IconButton label="Add files, a goal or a loop" side="top" className="data-[state=open]:bg-hover data-[state=open]:text-ink">
-          <Plus className="size-[17px]" strokeWidth={1.9} />
-        </IconButton>
-      }
-    >
-      <MenuItem icon={<Paperclip className="size-[15px]" />} hint="Or drop or paste them into the box" onSelect={onFiles}>Add files</MenuItem>
-      <MenuItem icon={<WandSparkles className="size-[15px]" strokeWidth={1.75} />} hint="Makes what you wrote clearer. You can undo it" disabled={!canImprove} onSelect={onImprove}>
-        {line('Improve this message', 'Ctrl+Shift+E')}
-      </MenuItem>
-      <MenuSeparator />
-      <MenuItem icon={<Target className="size-[15px]" strokeWidth={1.75} />} hint="Keep working until it is done" checked={kind === 'goal'} onSelect={() => onKind('goal')}>
-        {line('Goal', 'Alt+G')}
-      </MenuItem>
-      <MenuItem icon={<Repeat className="size-[15px]" strokeWidth={1.75} />} hint="Send this again by itself" checked={kind === 'loop'} onSelect={() => onKind('loop')}>
-        {line('Loop', 'Alt+L')}
-      </MenuItem>
-    </Menu>
   )
 }

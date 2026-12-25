@@ -1,11 +1,14 @@
 import { memo, useMemo } from 'react'
-import { Check, CircleHelp, FileText, MessageSquareText, Play, X } from 'lucide-react'
+import { Check, CircleHelp, FileText, MessageSquareText, X } from 'lucide-react'
 import { spentOn, WORK_NAMES, type Rest, type Share } from '@shared/worktime'
 import { evidenceShown, evidenceStamp, evidenceWanted } from '@shared/trace'
 import { agentKey, useStore } from '@/store'
 import { accentVars, api, cn, duration } from '@/lib/util'
 import { outcomeOf } from '@/lib/outcome'
 import { within } from '@/lib/scene'
+import { endingOf, ENDINGS, plainPaths } from '@/lib/stage'
+import { saidFor } from '@/lib/pace'
+import { estimateLine } from '@shared/pace'
 import { Orb, OrbStack } from '../Orb'
 import { Button, Tip } from '../ui'
 import { Markdown } from '../Markdown'
@@ -33,7 +36,7 @@ function Split({ shares, total, tall, label }: { shares: Share[]; total: number;
 }
 
 /** What nobody has checked, and who reviewed what: the same record the line under the answer reads from. */
-function Unsure({ chatId, leadId, from, to }: { chatId: string; leadId: string; from: number; to: number }) {
+function Unsure({ chatId, leadId, from, to, cwd }: { chatId: string; leadId: string; from: number; to: number; cwd?: string }) {
   const turn = useStore((s) => s.items[agentKey(chatId, leadId)]?.findLast((i) => i.kind === 'turn' && i.ts > from && i.ts <= to + 1500))
   const wanted = turn?.kind === 'turn' && evidenceWanted(turn)
   const stamp = useStore((s) => (wanted ? evidenceStamp({ goal: s.chats.find((c) => c.id === chatId)?.goal, tasks: s.tasks[chatId] || [], records: rowsIn(s.items, chatId) }) : ''))
@@ -46,15 +49,15 @@ function Unsure({ chatId, leadId, from, to }: { chatId: string; leadId: string; 
       {good.slice(0, 3).map((r) => (
         <div key={`${r.by}-${r.ts}`} className="la-row la-still">
           <span className="la-tick"><Check className="size-3" strokeWidth={2.8} /></span>
-          <span className="min-w-0 flex-1 truncate">{r.by === 'Goal checker' ? 'The goal was checked' : `Reviewed by ${r.by}`}<span className="text-ink-3"> · {r.what}</span></span>
+          <span className="min-w-0 flex-1 truncate">{r.by === 'Goal checker' ? 'The goal was checked' : `Reviewed by ${r.by}`}<span className="text-ink-3"> · {plainPaths(r.what, cwd)}</span></span>
         </div>
       ))}
       {ev.uncertain.slice(0, 4).map((u) => (
-        <div key={u.what} className="la-row la-still" title={u.detail}>
+        <div key={u.what} className="la-row la-still" title={u.detail && plainPaths(u.detail, cwd)}>
           <CircleHelp className="size-4 shrink-0 text-warn" strokeWidth={2} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate">{u.what}</span>
-            {u.detail && <span className="block truncate text-[11.5px] leading-[16px] text-ink-3">{u.detail}</span>}
+            <span className="block truncate">{plainPaths(u.what, cwd)}</span>
+            {u.detail && <span className="block truncate text-[11.5px] leading-[16px] text-ink-3">{plainPaths(u.detail, cwd)}</span>}
           </span>
         </div>
       ))}
@@ -65,7 +68,7 @@ function Unsure({ chatId, leadId, from, to }: { chatId: string; leadId: string; 
 
 const pct = (n: number): string => (n < 0.01 ? '<1%' : `${Math.round(n * 100)}%`)
 
-export const After = memo(function After({ chatId, work, rests, cwd, onLook, onPlay, onAnswer }: { chatId: string; work: Work; rests: Rest[]; cwd?: string; onLook(who: string, at: number): void; onPlay(): void; onAnswer(id: string): void }) {
+export const After = memo(function After({ chatId, work, rests, cwd, onLook, onAnswer }: { chatId: string; work: Work; rests: Rest[]; cwd?: string; onLook(who: string, at: number): void; onAnswer(id: string): void }) {
   const { run, rows, lanes, leadId } = work
   const accounts = useMemo(() => new Map(work.team.map((a) => [a.id, a])), [work.team])
   const from = run?.from || 0
@@ -75,7 +78,11 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
   const dark = useStore((s) => s.dark)
   // Beside the chat the answer is already on screen, a hand's width away.
   const beside = useStage((s) => s.both)
+  const ending = useMemo(() => (run && !run.live ? endingOf((leadId && rows[leadId]) || [], work.tasks, run.from, run.to) : 'done'), [run, rows, leadId, work.tasks])
   if (!run) return null
+  const estimated = run.live ? undefined : saidFor(chatId, run.from, run.to)
+  // Waiting for the person is no work, and was no part of what was estimated.
+  const waitedForYou = rests.reduce((ms, r) => ms + (/ for you$/.test(r.why || '') ? r.to - r.from : 0), 0)
   const files = out.files.slice(0, 8)
   const plus = out.files.reduce((n, f) => n + f.plus, 0)
   const minus = out.files.reduce((n, f) => n + f.minus, 0)
@@ -91,14 +98,11 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
       <header className="la-top">
         <div className="min-w-0 flex-1">
           <h2>
-            {run.live ? <>At work for <Since at={run.from} /></> : <>Done in <span className="tabular">{duration(run.to - run.from)}</span></>}
+            {run.live ? <>At work for <Since at={run.from} /></> : <>{ENDINGS[ending]} <span className="tabular">{duration(run.to - run.from)}</span></>}
           </h2>
           <p className="truncate">{run.title}</p>
+          {estimated && ending === 'done' && <p className="tabular">{estimateLine(estimated, Math.max(0, run.to - run.from - waitedForYou))}</p>}
         </div>
-        <Button size="sm" variant="ghost" onClick={onPlay}>
-          <Play className="size-3 fill-current" strokeWidth={0} />
-          {run.live ? 'Watch from the start' : 'Watch it again'}
-        </Button>
         {out.answer && !run.live && !beside && (
           <Button size="sm" onClick={() => onAnswer(out.answer!.id)}>
             <MessageSquareText className="size-3.5" />
@@ -119,10 +123,10 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
             </div>
           )}
           {out.checks.map((c) => (
-            <button key={c.what} type="button" className="la-row" onClick={() => onLook(c.who, c.at)} title={c.command}>
+            <button key={c.what} type="button" className="la-row" onClick={() => onLook(c.who, c.at)} title={plainPaths(c.command, cwd)}>
               <span className={cn('la-tick', !c.ok && 'la-tick-bad')}>{c.ok ? <Check className="size-3" strokeWidth={2.8} /> : <X className="size-3" strokeWidth={2.8} />}</span>
               <span className={cn('shrink-0 font-medium', c.ok ? 'text-ink' : 'text-bad')}>{c.sum}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink-3">{c.command.split('\n')[0]}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-ink-3">{plainPaths(c.command.split('\n')[0], cwd)}</span>
               <Orb account={accounts.get(c.who)} size={14} live={false} />
             </button>
           ))}
@@ -130,7 +134,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
             const p = within(f.path, cwd)
             const i = p.lastIndexOf('/')
             return (
-              <button key={f.path} type="button" className="la-row" onClick={() => onLook(f.who[f.who.length - 1], f.at)} title={`${f.path}\nSee it being written`}>
+              <button key={f.path} type="button" className="la-row" onClick={() => onLook(f.who[f.who.length - 1], f.at)} title={`${p}\nSee it being written`}>
                 <FileText className="size-3.5 shrink-0 text-ink-3" strokeWidth={1.8} />
                 <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
                   <span className="text-ink-4">{p.slice(0, i + 1)}</span>
@@ -147,7 +151,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
               {out.files.length > files.length && ` · ${out.files.length - files.length} not listed`}
             </p>
           )}
-          {!run.live && leadId && <Unsure chatId={chatId} leadId={leadId} from={from} to={to} />}
+          {!run.live && leadId && <Unsure chatId={chatId} leadId={leadId} from={from} to={to} cwd={cwd} />}
           {out.answer && !run.live && !beside && (
             <button type="button" className="la-answer" data-alone={nothing || undefined} onClick={() => onAnswer(out.answer!.id)} aria-label="Go to the answer">
               <Markdown text={out.answer.text.length > 1400 ? `${out.answer.text.slice(0, 1400)}…` : out.answer.text} compact />
@@ -214,7 +218,7 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onP
                   <button key={l.item + l.text} type="button" className="la-row" onClick={() => onLook(l.who, l.at + 1)}>
                     <KindMark kind={l.kind} />
                     <span className="min-w-0 flex-1 truncate">
-                      {l.text}
+                      {plainPaths(l.text, cwd)}
                       {l.times > 1 && <span className="text-ink-3"> · {l.times} times</span>}
                     </span>
                     <Orb account={accounts.get(l.who)} size={14} live={false} />

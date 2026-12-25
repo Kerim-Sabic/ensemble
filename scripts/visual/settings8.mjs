@@ -89,7 +89,7 @@ const WORDS = [
   ['purchase', 'ask me before spending money'], ['payments', 'ask me before spending money'], ['email', 'ask me before sending messages'],
   ['api key', 'Use the Operator'], ['errands', 'Use the Operator'], ['wsl', 'The Operator’s computer'],
   ['quota', 'Choose models by allowance'], ['rate limit', 'Hand over when an account runs out'], ['failover', 'Hand over when an account runs out'],
-  ['git', 'worktree'], ['branches', 'worktree'], ['timeout', 'Time for one task'], ['loop', 'Same step repeated'], ['stuck', 'Same step repeated'], ['budget', 'Cost of one task'],
+  ['git', 'own copy of the project'], ['branches', 'own copy of the project'], ['worktree', 'own copy of the project'], ['handoffs', 'Save tasks in case of a crash'], ['timeout', 'Time for one task'], ['loop', 'Same step repeated'], ['stuck', 'Same step repeated'], ['budget', 'Cost of one task'],
   ['best quality', 'Saving allowance'], ['cheaper', 'Saving allowance'], ['ratings', 'What it has learned'],
   ['iterations', 'Rounds before it stops and asks'], ['checker', 'Who says a goal is met'], ['verify', 'Who says a goal is met'],
   ['internet', 'Give the team a browser'], ['mouse', 'Let the team use this computer'], ['desktop control', 'Let the team use this computer'], ['chrome', 'Let the team use your browser'],
@@ -97,7 +97,7 @@ const WORDS = [
   ['obsidian', 'Vault'], ['markdown', 'Vault'], ['journal', 'Keep a note of every chat'], ['mcp', 'Use Cortex in'],
   ['iphone', 'Use Ensemble from your phone'], ['mobile', 'Use Ensemble from your phone'], ['qr', 'Use Ensemble from your phone'],
   ['upgrade', 'Software updates'], ['tray', 'Keep working when the window is closed'], ['background', 'Keep working when the window is closed'], ['minimize', 'Keep working when the window is closed'],
-  ['hotkey', 'Bring Ensemble up from anywhere'], ['shortcuts', 'Bring Ensemble up from anywhere'], ['startup', 'Open when I'], ['autostart', 'Open when I'], ['boot', 'Open when I'],
+  ['hotkey', 'Ask from anywhere'], ['shortcuts', 'Ask from anywhere'], ['startup', 'Open when I'], ['autostart', 'Open when I'], ['boot', 'Open when I'],
   ['licenses', 'Licences'], ['open source', 'Licences'], ['credits', 'Brain model'], ['version', 'Software updates'],
 ]
 
@@ -222,9 +222,10 @@ function steps(w, h) {
       [...pane().querySelectorAll('.srow')].find(r => /^Notifications/.test(txt(r))).querySelector('[role=switch]').click(); await sl(500);
       if (S().settings.notifications !== was) throw Error('Could not put notifications back'); return 'changed in the results, shown on the page, kept after reopening, put back (' + was + ')'`, 200)
     // Clearing a search puts the page back where it was.
-    js(`await nav('General'); pane().scrollTo({ top: 240 }); await sl(250); window.wasAt = pane().scrollTop; if (window.wasAt < 20) throw Error('General does not scroll here'); await ask('brave'); const mid = pane().scrollTop; box().focus(); return 'scrolled General to ' + window.wasAt + ', results at ' + mid`, 100)
+    // Team with its Advanced open is long enough to scroll in this taller window.
+    js(`await nav('Team'); pane().querySelector('[data-st-advanced]').click(); await sl(300); pane().scrollTo({ top: 240 }); await sl(250); window.wasAt = pane().scrollTop; if (window.wasAt < 20) throw Error('Team does not scroll here'); await ask('brave'); const mid = pane().scrollTop; box().focus(); return 'scrolled Team to ' + window.wasAt + ', results at ' + mid`, 100)
     keys('Escape')
-    js(`const at = pane().scrollTop; if (Math.abs(at - window.wasAt) > 2) throw Error('After clearing, General is at ' + at + ', not where it was (' + window.wasAt + ')'); return 'after clearing the page is back at ' + at`)
+    js(`const at = pane().scrollTop; if (Math.abs(at - window.wasAt) > 2) throw Error('After clearing, Team is at ' + at + ', not where it was (' + window.wasAt + ')'); return 'after clearing the page is back at ' + at`)
     // A block another file draws (a licence text that was opened) is not a result for unrelated words.
     js(`await nav('About'); const b = [...pane().querySelectorAll('button')].find(b => txt(b) === 'Credit'); b.click(); await sl(400); if (!/Brain for Blender/.test(txt(pane()))) throw Error('The credit did not open');
       const n = await ask('dark'); if (/Brain for Blender/.test(txt(pane())) || [...pane().querySelectorAll('section')].filter(vis).some(s => txt(s.querySelector('h3')) === 'About')) throw Error('An open credit text is listed as a result for "dark"');

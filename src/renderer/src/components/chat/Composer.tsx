@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, MessageCircleQuestion, Navigation2, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, CornerDownLeft, FileText, Flame, Folder, Maximize2, MessageCircleQuestion, Minimize2, Repeat, Square, Target, TriangleAlert, X } from 'lucide-react'
 import type { Attachment, Pace, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
@@ -12,23 +12,30 @@ import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksN
 import { soundFile, type SoundReach } from '@shared/media'
 import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { localStatusQuestion } from '@shared/conversation'
-import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
-import { LeadHint } from './composer/LeadHint'
-import { IconButton, Kbd, Menu, MenuItem, MenuLabel, Spinner, Tip } from '../ui'
+import { api, baseName, cn, errorText, until } from '@/lib/util'
+import { Kbd, Menu, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { ModelPill } from './composer/ModelPill'
-import { AddMenu, HowPill, ReadyChip, useSpeeds } from './composer/How'
+import { AddMenu, SendTo } from './composer/Add'
+import { HowPill, ReadyChip, useSpeeds } from './composer/How'
+import { WhenMenu } from './composer/When'
+import { WhereLine } from './composer/Where'
 import { TightLine, UsualTime, useUsual } from './composer/Usual'
 import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
-import { ComposerPopup, popupFor } from './composer/Popup'
-import { NudgeChip, PreviewChip, UndoChip } from './composer/Chips'
+import { ComposerPopup, LIST_ID, optionId, type Popup } from './composer/Popup'
+import { addRecentCommand, askedFor, commandRows, readRecentCommands, RECENT_COMMANDS, thingsFor, thingText, type Asked } from './composer/commands'
+import { ERROR_FILE, ERROR_IN_FILE, pasteOffer, pasteWords, stillFits, type PasteOffer } from './composer/paste'
+import { useNames } from './composer/useNames'
+import { NudgeChip, PasteChip, PreviewChip, UndoChip } from './composer/Chips'
 import { NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
 import { openGithub } from '../github/FromGithub'
 import { openWatchEditor } from '../watches/state'
-import { askSide, openSide, setSideDraft } from '../side/thread'
+import { askSide, closeSide, openSide, setSideDraft, takeIntoChat, useSide } from '../side/thread'
+import { tellText } from '@shared/side'
 import './composer/ultra'
-import { VoiceButton } from './composer/VoiceButton'
+import { startVoice, VoiceButton } from './composer/VoiceButton'
+import { VOICE_READY_KEY } from './composer/voice'
 import { useClipSizes } from './composer/useClipSizes'
 import { usePrepare } from './composer/usePrepare'
 import { attachmentsFrom } from './composer/files'
@@ -98,22 +105,23 @@ export const reuseFiles = (chatId: string, files: { name: string; path: string; 
 // What you were typing in each chat, and for a new chat in each project, survives switching away and back,
 // and a restart, with what goes with it (drafts.ts).
 
-/** Set once the person has seen how steering works. */
-const STEER_HINT_KEY = 'ensemble.steer.hint'
-const steerHintSeen = (): boolean => {
+const stored = (key: string): string | null => {
   try {
-    return localStorage.getItem(STEER_HINT_KEY) === 'done'
+    return localStorage.getItem(key)
   } catch {
-    return false
+    return null
   }
 }
-const markSteerHintSeen = (): void => {
-  try {
-    localStorage.setItem(STEER_HINT_KEY, 'done')
-  } catch {
-    /* Storage unavailable: the hint stays put away for this window only. */
-  }
-}
+
+/** The box is the person's own: it wears the app's colour, whoever it writes to and whoever is at work. */
+const BOX_COLOUR = {
+  '--a1': 'var(--action)',
+  '--a2': 'var(--action)',
+  '--a-soft': 'color-mix(in oklab, var(--action) 9%, transparent)',
+  '--a-line': 'color-mix(in oklab, var(--action) 28%, transparent)',
+} as CSSProperties
+
+const sameAsk = (a: Asked | null, b: Asked | null): boolean => a === b || (!!a && !!b && a.kind === b.kind && a.q === b.q && a.from === b.from && a.to === b.to)
 
 /** A message needs about this much to it before it is worth improving. */
 const ENHANCE_MIN = 12
@@ -187,12 +195,20 @@ export function Composer() {
   })
   // Gemini queues unless the person chooses to steer this particular reply.
   const [timing, setTiming] = useState<{ key: string; after: boolean } | null>(null)
-  // The one-time explanation of steering, until it has been seen and put away (or used).
-  const [steerHint, setSteerHint] = useState(() => !steerHintSeen())
   // Esc put away the list of commands or teammates for what is typed now.
   const [popupOff, setPopupOff] = useState<string | null>(null)
   const [at, setAt] = useState(0)
+  // The "/" or "@" being typed at the cursor.
+  const [asked, setAsked] = useState<Asked | null>(null)
+  // What was just pasted, while what one usually does with it is offered.
+  const [paste, setPaste] = useState<PasteOffer | null>(null)
+  const pasted = useRef('')
   const ref = useRef<HTMLTextAreaElement>(null)
+  const card = useRef<HTMLDivElement>(null)
+  // While a question on the side is open, its box is the one box on the screen: this one keeps its place, unseen.
+  const sideOpen = useSide((s) => !!chatId && s.open === chatId)
+  // An answer from the side, going with the next message.
+  const taken = useSide((s) => (chatId ? s.taken[chatId] : undefined))
   const slotRef = useRef(slot)
   // What the box holds right now, for a Work move arriving from outside (it never overwrites what is there).
   const textRef = useRef(text)
@@ -414,6 +430,8 @@ export function Composer() {
     setUndo(d?.undo ?? null)
     setRecalled(false)
     setPopupOff(null)
+    setAsked(null)
+    setPaste(null)
     ref.current?.focus()
   }, [slot, carry, windows, toast, draftCwd, backInBox])
   // Opened on a slot whose box is empty and that holds a message that did not send: it comes back into the box.
@@ -593,12 +611,12 @@ export function Composer() {
   /** Asks on the side of this chat, or only opens it. The work is not touched. False: it holds files, which only the work can take. */
   const onTheSide = useCallback((question: string): boolean => {
     if (!chatId) return false
-    if (attachments.length) {
+    if (question && attachments.length) {
       toast('Files cannot go with a question on the side. Your files are still here.', 'warn')
       return false
     }
-    // The box is emptied where it is kept too: opening the side can take this one off the screen.
-    drafts.clearBox(slot)
+    // The box is emptied where it is kept too. Only opened: what is in it waits there.
+    if (question) drafts.clearBox(slot)
     openSide(chatId)
     // One that could not be asked waits in the box there.
     if (question) void askSide(chatId, question).then((ok) => ok || setSideDraft(chatId, question))
@@ -612,7 +630,7 @@ export function Composer() {
       return
     }
     let body = activity ? '/progress' : text.trim()
-    if (!body && !attachments.length) return
+    if (!body && !attachments.length && !taken) return
     // "/loop 15m" and nothing more would start a loop whose whole job is "15m"; "/gocrazy" needs Max pinned.
     if (previewOf(commandOf(body), ultra)?.incomplete) return
     // "/github" and an address (or nothing) opens From GitHub: an issue, a pull request or a failed run to start from.
@@ -657,6 +675,9 @@ export function Composer() {
         if (leadId) to = leadId
       } else if (extras.kind === 'loop' && body) opts.loop = loopOf(extras)
     }
+    // An answer taken from the side goes along, after the person's own words. A command keeps it for the next message.
+    const answer = taken && !commandOf(body) ? taken : undefined
+    if (answer) body = tellText(answer, body)
     // Messages moved here from another chat arrive with this one; until it is saved there, they still count as a draft.
     const moves = drafts.get(slot)?.moves
     const sent: Draft = { text, attachments, extras, undo, moves }
@@ -668,6 +689,7 @@ export function Composer() {
     setAttachments([])
     setExtras(NO_EXTRAS)
     setUndo(null)
+    if (answer && chatId) takeIntoChat(chatId, null)
     // Messages set aside in this slot stay; only what was in the box went.
     drafts.clearBox(slot)
     const sentFrom = slot
@@ -680,10 +702,6 @@ export function Composer() {
     if (steerable && !soundWaits && !afterReply && !wait && !opts.mode && !opts.goal && !opts.loop) {
       opts.steer = true
       if (target?.provider === 'gemini') opts.liveGemini = true
-      if (steerHint) {
-        setSteerHint(false)
-        markSteerHintSeen()
-      }
     }
     setTiming(null)
     const outgoing = sent.attachments.map(plainFile).map((a): Attachment => offerReview && approved.includes(a.path) && nativeClip(a.path)
@@ -706,6 +724,10 @@ export function Composer() {
     setResumeRef(null)
     if (work) delete opts.steer
     const ok = await send(body, outgoing, to, { ...(opts.mode || opts.goal || opts.loop || opts.ultra || opts.steer ? opts : {}), ...more, ...(geminiReview ? { geminiReview } : {}), ...(work ? { work } : {}), ...(scope ? { scope } : {}), ...(moves?.length ? { moves: moves.map((m) => m.id) } : {}), onCreated: (id) => (created = id) })
+    if (answer && chatId) {
+      if (ok) void api.sideTold(chatId, answer.id).catch(() => undefined)
+      else takeIntoChat(chatId, answer)
+    }
     if (!ok) {
       // It goes back where it was written (or to the chat made for it): into the box only if the person is still
       // there and has typed nothing since; otherwise beside that box, never over newer words or into another project.
@@ -727,7 +749,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows, onTheSide])
+  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, taken, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows, onTheSide])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -899,40 +921,114 @@ export function Composer() {
 
   const addFiles = (files: FileList): void => void attachmentsFrom([...files]).then(({ list }) => attach(list))
 
-  const popup = useMemo(
-    () => (popupOff === text ? null : popupFor(text, team, target ? statuses[target.id]?.commands : undefined, ultra)),
-    [text, popupOff, team, statuses, target, ultra],
-  )
+  // Asked at the cursor, and still what stands in the text (words can also be put in from outside).
+  const live = asked && text.slice(asked.from, asked.to).toLowerCase() === (asked.kind === 'command' ? '/' : '@') + asked.q.toLowerCase() ? asked : null
+  const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd) ?? draftCwd
+  const { names, reading } = useNames(cwd, live?.kind === 'thing')
+  const known = target ? statuses[target.id]?.commands : undefined
+  const popup = useMemo((): Popup | null => {
+    if (!live || popupOff === text) return null
+    if (live.kind === 'command') {
+      const items = commandRows(live.q, known, { pinned: ultra, recent: readRecentCommands(stored(RECENT_COMMANDS)) })
+      return items.length ? { ...live, kind: 'command', items } : null
+    }
+    const s = useStore.getState()
+    const items = thingsFor(live.q, {
+      team: team.filter((a) => !a.spawned?.gone),
+      leadId,
+      results: (chatId && s.results[chatId]?.shown) || [],
+      touched: ((chatId && s.changes[chatId]?.files) || []).filter((f) => f.status !== 'deleted').map((f) => f.path),
+      names,
+    })
+    return items.length || reading ? { ...live, kind: 'thing', items, reading } : null
+  }, [live?.kind, live?.q, live?.from, live?.to, popupOff === text, known, ultra, team, leadId, chatId, names, reading]) // eslint-disable-line react-hooks/exhaustive-deps
   const count = popup?.items.length || 0
   const index = Math.min(at, Math.max(0, count - 1))
-
-  const choose = (i: number): void => {
-    if (!popup) return
-    if (popup.kind === 'command' && popup.items[i].disabled) return
-    // "/github" typed out in full and Enter: it needs nothing more, so it opens From GitHub at once.
-    if (popup.kind === 'command' && popup.items[i].name === 'github' && text.trim().toLowerCase() === '/github') {
-      openGithub('')
-      setText('')
-      return
-    }
-    if (popup.kind === 'command' && popup.items[i].name === 'watch' && text.trim().toLowerCase() === '/watch') {
-      openWatchEditor()
-      setText('')
-      return
-    }
-    if (popup.kind === 'command' && popup.items[i].name === 'side' && text.trim().toLowerCase() === '/side' && chatId) {
-      if (onTheSide('')) setText('')
-      return
-    }
-    if (popup.kind === 'mention') setText(`@${popup.items[i].name} `)
-    else setText(`/${popup.items[i].name} `)
-    setAt(0)
-    ref.current?.focus()
+  const look = (el: HTMLTextAreaElement): void => {
+    const next = el.selectionStart === el.selectionEnd ? askedFor(el.value, el.selectionStart) : null
+    setAsked((was) => (sameAsk(was, next) ? was : next))
   }
 
-  const canSend = (!!text.trim() || attachments.length > 0) && !!target && !signedOut && !gone && !enhancing && !preview?.incomplete
-  // While anyone here works, plain words can also be a question on the side.
-  const canAside = working > 0 && canSend && !!chatId && !!text.trim() && !attachments.length && !extras.kind && !activity && !text.trimStart().startsWith('/')
+  /** Puts words in at the cursor's place and leaves the cursor after them. */
+  const putIn = (from: number, to: number, words: string): void => {
+    const rest = text.slice(to)
+    const next = text.slice(0, from) + words + (words.endsWith(' ') && rest.startsWith(' ') ? rest.slice(1) : rest)
+    setText(next)
+    setAt(0)
+    requestAnimationFrame(() => {
+      const el = ref.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(from + words.length, from + words.length)
+      look(el)
+    })
+  }
+  /** "@" or "/" from the menu: its list opens as if it had been typed. */
+  const typeMark = (mark: '@' | '/'): void => {
+    setPopupOff(null)
+    // A command is the whole message. Words already there are kept: they come after it.
+    if (mark === '/') return text.trim() ? toast('A command starts the message. Clear the box first, or type / at its start.') : putIn(0, text.length, '/')
+    const el = ref.current
+    const caret = el?.selectionStart ?? text.length
+    putIn(caret, caret, (caret && !/\s$/.test(text.slice(0, caret)) ? ' ' : '') + '@')
+  }
+
+  const choose = (i: number): void => {
+    const row = popup?.items[i]
+    if (!popup || !row) return
+    if (popup.kind === 'thing') return putIn(popup.from, popup.to, thingText(popup.items[i]))
+    const c = popup.items[i]
+    if (c.disabled) return
+    try {
+      localStorage.setItem(RECENT_COMMANDS, JSON.stringify(addRecentCommand(readRecentCommands(stored(RECENT_COMMANDS)), c.name)))
+    } catch {
+      /* Not kept: the list only starts in its usual order. */
+    }
+    const whole = text.trim().toLowerCase() === '/' + c.name
+    // Typed out in full and Enter: it needs nothing more, so it opens at once.
+    if (c.app && c.name === 'github' && whole) {
+      openGithub('')
+      setText('')
+    } else if (c.app && c.name === 'watch' && whole) {
+      openWatchEditor()
+      setText('')
+    } else if (c.app && c.name === 'side') {
+      if (!chatId) toast('Start the chat first. Then you can ask on the side.', 'warn')
+      else if (onTheSide('')) setText('')
+    } else if (c.app && !c.then) {
+      setText('/' + c.name)
+      setVoiceSend((n) => n + 1)
+    } else putIn(0, text.length, `/${c.name} `)
+    setAt(0)
+  }
+
+  // What was pasted, and what one usually does with it. Gone once the words around it say something else.
+  const offer = paste && stillFits(paste, text) ? paste : null
+  const takeOffer = async (): Promise<void> => {
+    if (!offer) return
+    setPaste(null)
+    if (offer.kind === 'link' || (offer.kind === 'error' && offer.text.length <= ERROR_FILE)) {
+      setText(pasteWords(offer))
+      return focusEnd()
+    }
+    const from = slot
+    try {
+      const file = await api.saveText(offer.text)
+      // Another chat was opened, or the words were changed in the meantime: nothing is taken out of them.
+      if (slotRef.current !== from || !textRef.current.includes(offer.text)) return
+      if (!file) return
+      attach([file])
+      const i = textRef.current.indexOf(offer.text)
+      setText(offer.kind === 'error' ? ERROR_IN_FILE : (textRef.current.slice(0, i) + textRef.current.slice(i + offer.text.length)).trim())
+      focusEnd()
+    } catch (e) {
+      toast(errorText(e), 'error')
+    }
+  }
+
+  const canSend = (!!text.trim() || attachments.length > 0 || !!taken) && !!target && !signedOut && !gone && !enhancing && !preview?.incomplete
+  // Plain words, or none yet, can also be a question on the side.
+  const canAside = !!chatId && !!target && !gone && !signedOut && !enhancing && !attachments.length && !extras.kind && !activity && !taken && !text.trimStart().startsWith('/')
   const askAside = (): void => {
     if (onTheSide(text.trim())) setText('')
   }
@@ -961,6 +1057,7 @@ export function Composer() {
                   ? `Ask ${target.name} to solve and verify a task…`
                   : `Ask ${target.name} anything, or describe a task…`
                 : `Message ${target.name} directly`
+  const voiceUsed = !!stored(VOICE_READY_KEY)
   // The words that stand in the empty box take room too, and they change with the chat.
   useLayoutEffect(() => {
     fit()
@@ -988,6 +1085,15 @@ export function Composer() {
     />
   ) : preview ? (
     <PreviewChip preview={preview} />
+  ) : offer ? (
+    <PasteChip
+      kind={offer.kind}
+      onTake={() => void takeOffer()}
+      onDismiss={() => {
+        setPaste(null)
+        ref.current?.focus()
+      }}
+    />
   ) : nudge ? (
     <NudgeChip
       kind={nudge.kind}
@@ -1000,12 +1106,11 @@ export function Composer() {
         ref.current?.focus()
       }}
     />
-  ) : !text && !busy && !suggestion && !extras.kind ? (
-    <span className="composer-hints mr-1 hidden items-center gap-1 text-[11.5px] text-ink-4 lg:flex">
-      <Kbd>@</Kbd> teammate <Kbd className="ml-1.5">/</Kbd> command
-    </span>
   ) : null
 
+  // The model has a place of its own only where one model is the choice; everywhere else it is in the + menu.
+  const ownModel = !!target && !signedOut && extras.mode === 'direct'
+  const strongest = (highEffort || (ultra && extras.mode === 'direct')) && !!target && target.id === leadId
   const crazy = !kind && !command && extras.mode === 'gocrazy' && gocrazyAllowed(ultra)
   // Approved clips that cannot join the reply under way wait for it, and the button says so rather than "Steer".
   // Gemini review never joins the reply under way: it waits for a new turn, like a review on another model.
@@ -1013,15 +1118,21 @@ export function Composer() {
   const reviewWaits = reviewing && busy && !reviewJoins || soundWaits || geminiWaits
   const steering = steerable && !afterReply && canSend && !reviewWaits
   const sendLabel = activity ? 'Check activity locally' : kind === 'goal' ? 'Start goal' : kind === 'loop' ? 'Start loop' : crazy ? 'Go crazy'
-    : steering ? (reviewJoins ? 'Steer: adds the approved clips to the review under way now' : 'Steer: reaches the work under way now')
-    : soundWaits ? 'Queue the approved audio for the next reply'
-    : geminiWaits && !reviewing ? 'Queue: the Gemini review starts when the current reply ends'
-    : reviewWaits ? `Queue: the native review on ${reviewModel?.label || 'the review model'} starts when the current reply ends`
+    : steering ? (reviewJoins ? 'Send now: adds the approved clips to the review under way' : `Send now: ${target?.name || 'the lead'} reads it at the next step`)
+    : soundWaits ? 'Send: the approved audio goes with the next reply'
+    : geminiWaits && !reviewing ? 'Send: the Gemini review starts when the current reply ends'
+    : reviewWaits ? `Send: the native review on ${reviewModel?.label || 'the review model'} starts when the current reply ends`
     : busy ? 'Send when the current reply ends' : highEffort ? 'Send in Max' : 'Send'
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
 
   return (
-    <div className="ws-side prompt-wrap mx-auto w-full max-w-[820px] px-7 pb-5">
+    <div className={cn('ws-side prompt-wrap relative mx-auto w-full max-w-[820px] px-7', chatId ? 'pb-2' : 'pb-5')}>
+      {sideOpen && (
+        <div className="absolute inset-x-7 bottom-2 flex h-[30px] animate-fade-in items-center">
+          <button type="button" data-back-to-box onClick={() => closeSide()} className="lp-quiet"><CornerDownLeft className="size-3.5" strokeWidth={1.8} />{text.trim() || attachments.length ? 'Back to your message' : 'Back to the message box'}</button>
+        </div>
+      )}
+      <div inert={sideOpen} className={cn(sideOpen && 'invisible')}>
       {/* Right after a failed reply the transcript already offers the way out. */}
       {limited && target && !errored && (
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-warn-soft py-2 pr-2 pl-3.5 text-[12.5px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
@@ -1073,29 +1184,9 @@ export function Composer() {
           </span>
         </div>
       )}
-      {steerHint && !askStop && steerable && canSend && !reviewWaits && (
-        <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-surface py-2 pr-2 pl-3.5 text-[12.5px] shadow-card">
-          <Navigation2 className="size-3.5 shrink-0 rotate-90 text-ink-2" strokeWidth={2} />
-          <span className="min-w-0 flex-1 leading-snug text-ink-2">
-            {afterReply
-              ? <>Enter queues this message. To steer now, click <span className="font-medium text-ink">After the reply</span>, then press Enter.</>
-              : <>Enter sends a correction now. <span className="whitespace-nowrap"><Kbd>Alt</Kbd> <Kbd>Enter</Kbd></span> {canAside ? 'asks on the side.' : 'waits for the reply.'}</>}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setSteerHint(false)
-              markSteerHintSeen()
-              ref.current?.focus()
-            }}
-            className="h-7 shrink-0 rounded-[8px] px-2.5 font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-          >
-            Got it
-          </button>
-        </div>
-      )}
       <div
-        style={accentVars((notLead ? lead : target)?.accent)}
+        ref={card}
+        style={BOX_COLOUR}
         data-busy={busy ? 'true' : undefined}
         data-auto={extras.kind || undefined}
         data-ultra={highEffort || undefined}
@@ -1106,7 +1197,7 @@ export function Composer() {
             <span className="cu-spin" />
           </span>
         )}
-        {popup && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} who={target?.name} leadId={leadId} />}
+        {popup && !sideOpen && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} who={target?.name} box={card} />}
         <AnimatePresence initial={false}>
           {extras.kind && (
             <motion.div
@@ -1128,6 +1219,16 @@ export function Composer() {
             </motion.div>
           )}
         </AnimatePresence>
+        {taken && chatId && (
+          <div className="mt-3 flex px-3.5">
+            <span data-taken className="flex h-8 max-w-full animate-pop items-center gap-1.5 rounded-[9px] bg-surface-2 pr-1 pl-2.5 text-[12px] shadow-[inset_0_0_0_1px_var(--line)]">
+              <MessageCircleQuestion aria-hidden className="size-3.5 shrink-0 text-ink-3" strokeWidth={1.8} />
+              <span className="shrink-0 font-medium">Answer from the side</span>
+              <span className="min-w-0 truncate text-ink-3" title={taken.question}>{taken.question}</span>
+              <button type="button" aria-label="Leave the answer out" onClick={() => { takeIntoChat(chatId, null); ref.current?.focus() }} className="flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"><X className="size-3.5" /></button>
+            </span>
+          </div>
+        )}
         {attachments.length > 0 && (
           <div role="group" aria-label="Attachments" data-view-scope className={cn(
             'mt-3 max-h-[calc(9.125rem+2px)] scroll-py-2 gap-1.5 overflow-y-auto overscroll-contain px-3.5 py-px [@media(min-height:800px)]:max-h-[calc(13.875rem+2px)]',
@@ -1317,10 +1418,20 @@ export function Composer() {
             readOnly={enhancing}
             aria-busy={enhancing || undefined}
             disabled={!target || gone}
-            placeholder={placeholder}
+            placeholder={taken && !text ? 'Add your own words, or send the answer as it is' : placeholder}
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-controls={popup ? LIST_ID : undefined}
+            aria-activedescendant={popup && count ? optionId(index) : undefined}
+            onSelect={(e) => look(e.currentTarget)}
             onChange={(e) => {
               setText(e.target.value)
               setAt(0)
+              look(e.target)
+              if (pasted.current) {
+                setPaste(pasteOffer(pasted.current, e.target.value))
+                pasted.current = ''
+              }
               if (undo !== null) setUndo(null)
               if (recalled && !e.target.value) setRecalled(false)
             }}
@@ -1328,7 +1439,7 @@ export function Composer() {
               if (e.clipboardData.files.length) {
                 e.preventDefault()
                 addFiles(e.clipboardData.files)
-              }
+              } else pasted.current = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n')
             }}
             onKeyDown={(e) => {
               if (popup && e.key === 'Escape') {
@@ -1347,7 +1458,7 @@ export function Composer() {
                   setAt((index + (e.key === 'ArrowDown' ? 1 : count - 1)) % count)
                   return
                 }
-                if (e.key === 'Enter' || e.key === 'Tab') {
+                if ((e.key === 'Enter' && !e.altKey && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) {
                   e.preventDefault()
                   choose(index)
                   return
@@ -1358,9 +1469,10 @@ export function Composer() {
                 setText(suggestion)
                 return
               }
+              if (e.key === 'Enter' && e.altKey && !e.shiftKey && popup) setPopupOff(text)
               if (e.key === 'Enter' && (!e.shiftKey || e.altKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                // Alt+Enter while the lead works: a question on the side. Alt+Shift+Enter: after the reply, as before steering existed.
+                // Alt+Enter: a question on the side. Alt+Shift+Enter: after the reply.
                 if (e.altKey && !e.shiftKey && canAside) askAside()
                 else void submit(e.altKey)
               }
@@ -1400,43 +1512,35 @@ export function Composer() {
         <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
           <AddMenu
             onFiles={() => void api.pickFiles().then(attach)}
+            onType={typeMark}
             onImprove={() => void enhance()}
             canImprove={canEnhance && !enhancing}
+            onSpeak={voiceUsed || !target || gone ? undefined : startVoice}
             kind={extras.kind}
             onKind={(k) => {
               toggle(k)
               focusEnd()
             }}
+            people={{ team, focusId, leadId, statuses, onPick: setFocus, fresh: !chatId, to: target?.name }}
+            model={target && !signedOut && !ownModel && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) ? { account: target, strongest } : undefined}
           />
 
-          <Menu
-            side="top"
-            width={264}
-            trigger={
-              <button className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] pr-1.5 pl-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink">
-                <Orb account={target} size={15} />
-                {target?.name || 'Nobody'}
-                <ChevronDown className="size-3 text-ink-3" />
-              </button>
-            }
-          >
-            {!chatId && <LeadHint />}
-            <MenuLabel>Send to</MenuLabel>
-            {team.map((a) => {
-              const out = statuses[a.id]?.state === 'signed-out'
-              return (
-                <MenuItem
-                  key={a.id}
-                  icon={<Orb account={a} size={15} off={out} />}
-                  checked={a.id === focusId}
-                  hint={out ? 'Signed out' : a.id === leadId ? 'Lead · plans and hands out work' : a.role?.trim() || (a.provider === 'chatgpt' ? 'Teammate · can make images' : 'Teammate')}
-                  onSelect={() => (out && !a.spawned ? setModal({ kind: 'account', id: a.id }) : setFocus(a.id))}
-                >
-                  {a.name}
-                </MenuItem>
-              )
-            })}
-          </Menu>
+          {/* Only when it is not the lead: that is who a message goes to unless you say otherwise. */}
+          {target && target.id !== leadId && (
+            <Menu
+              side="top"
+              width={264}
+              trigger={
+                <button type="button" data-send-to aria-label={`This goes to ${target.name}, not to the lead`} className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-[8px] px-1.5 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink">
+                  <Orb account={target} size={15} />
+                  <span className="truncate">To {target.name}</span>
+                  <ChevronDown aria-hidden className="size-3 shrink-0 text-ink-4" />
+                </button>
+              }
+            >
+              <SendTo team={team} focusId={focusId} leadId={leadId} statuses={statuses} onPick={setFocus} />
+            </Menu>
+          )}
 
           <HowPill
             chooseResult={result.choose}
@@ -1457,67 +1561,50 @@ export function Composer() {
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
           <UsualTime guess={usual} readyIn={extras.readyIn} />
 
-          {/* The model pill gives way first (down to its icon and a few letters), then this. */}
+          {/* One model, chosen for this message: which one is what the choice is about. */}
+          {ownModel && target && <ModelPill account={target} strongest={strongest} />}
+
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>
-          {canAside && !status && (
-            <IconButton label="Ask on the side. The work goes on and never sees it" kbd="Alt+Enter" side="top" data-aside onClick={askAside} className="ml-1 animate-fade-in text-ink-3">
-              <MessageCircleQuestion className="size-[15px]" strokeWidth={1.75} />
-            </IconButton>
-          )}
           {busy && canSend && !status && steerable && !reviewWaits && (
-            <Tip label={afterReply ? 'Sends when the reply ends. Click to steer the work under way instead' : 'Reaches the work under way at its next step. Click to wait for the reply instead'} kbd={afterReply ? undefined : 'Alt+Shift+Enter waits'} side="top">
-              <button
-                type="button"
-                aria-pressed={afterReply}
-                data-timing={afterReply ? 'wait' : 'steer'}
-                onClick={() => {
-                  setTiming({ key: timingKey, after: !afterReply })
-                  ref.current?.focus()
-                }}
-                className="ml-1.5 flex h-6 shrink-0 animate-fade-in items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-ink-3 shadow-[inset_0_0_0_1px_var(--line)] transition-colors hover:bg-hover hover:text-ink"
-              >
-                {afterReply ? <Clock className="size-3" strokeWidth={2} /> : <Navigation2 className="size-3 rotate-90" strokeWidth={2} />}
-                {afterReply ? 'After the reply' : 'Steers now'}
-              </button>
-            </Tip>
+            <WhenMenu
+              who={target?.name || 'the lead'}
+              after={afterReply}
+              onAfter={(after) => {
+                setTiming({ key: timingKey, after })
+                focusEnd()
+              }}
+              onSide={canAside ? askAside : undefined}
+            />
           )}
           {busy && canSend && !status && !activity && (!steerable || reviewWaits) && (
             <Tip label={geminiWaits && !reviewing ? 'The Gemini review starts when the current reply ends' : reviewWaits ? 'The review starts on its own model when the current reply ends. Send now on the queued message starts it at once' : 'Sends when the current reply ends'} side="top">
-              <span className="ml-1.5 flex shrink-0 items-center gap-1 text-[11.5px] text-ink-4">
-                <CornerDownLeft className="size-3" /> queues
-              </span>
+              <span className="ml-1.5 shrink-0 text-[12px] text-ink-4">After the reply</span>
             </Tip>
           )}
+          <VoiceButton quiet={!voiceUsed} onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
 
-          {/* Here only once there is enough to improve, so an empty box stays plain. */}
-          {(canEnhance || enhancing) && (
-            <IconButton label="Improve this message" kbd="Ctrl+Shift+E" side="top" aria-busy={enhancing || undefined} onClick={() => void enhance()} className="ml-1 animate-fade-in">
-              {enhancing ? <Spinner className="text-accent" /> : <WandSparkles className="size-[15px]" strokeWidth={1.75} />}
-            </IconButton>
-          )}
-          {/* A ChatGPT lead's explicit model and effort also apply in Max mode. */}
-          {target && !signedOut && showsModelPicker({ mode: extras.mode, pinned: ultra }, target.provider === 'chatgpt' && target.id === leadId) &&
-            <ModelPill account={target} strongest={(highEffort || (ultra && extras.mode === 'direct')) && target.id === leadId} />}
-          <VoiceButton onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
-
-          {/* While anyone here works, Stop stays: on its own with nothing to send, beside Send while you type. */}
-          {working > 0 && canSend && (
+          {/* One Stop on the screen: here while one agent is at work, in the title bar while several are. */}
+          {working === 1 && canSend && (
             <Tip label={stopLabel} kbd="Esc" side="top">
               <button
+                type="button"
+                data-stop
                 onClick={stop}
                 aria-label={stopLabel}
-                className="ml-1.5 flex size-8 shrink-0 animate-pop items-center justify-center rounded-full bg-hover text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] transition-[color,background,transform] duration-150 hover:scale-105 hover:bg-active hover:text-ink active:scale-95"
+                className="ml-1.5 flex size-8 shrink-0 animate-pop items-center justify-center rounded-full bg-hover text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] transition-colors duration-150 hover:bg-active hover:text-ink"
               >
                 <Square className="size-2.5 fill-current" strokeWidth={0} />
               </button>
             </Tip>
           )}
-          {working > 0 && !canSend ? (
+          {working === 1 && !canSend ? (
             <Tip label={stopLabel} kbd="Esc" side="top">
               <button
+                type="button"
+                data-stop
                 onClick={stop}
                 aria-label={stopLabel}
-                className="ml-1.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-inverse transition-transform duration-150 hover:scale-105 active:scale-95"
+                className="ml-1.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-inverse transition-opacity duration-150 hover:opacity-85"
               >
                 <Square className="size-3 fill-current" strokeWidth={0} />
               </button>
@@ -1525,12 +1612,14 @@ export function Composer() {
           ) : (
             <Tip label={sendLabel} kbd="Enter" side="top">
               <button
+                type="button"
+                data-steers={steering || undefined}
                 onClick={() => void submit()}
                 disabled={!canSend}
                 aria-label={sendLabel}
                 className={cn(
                   'send-task ml-1.5 flex h-8 shrink-0 items-center justify-center rounded-full transition-all duration-150 hover:scale-105 active:scale-95 disabled:scale-100 disabled:bg-active disabled:text-ink-4 disabled:shadow-none disabled:[background-image:none]',
-                  crazy || steering ? 'gap-1.5 pr-3.5 pl-3 text-[12.5px] font-semibold hover:scale-[1.03]' : 'w-8',
+                  crazy ? 'gap-1.5 pr-3.5 pl-3 text-[12.5px] font-semibold hover:scale-[1.03]' : 'w-8',
                   kind ? 'bg-accent text-white' : highEffort ? 'cu-send' : 'bg-ink text-inverse',
                 )}
               >
@@ -1539,11 +1628,6 @@ export function Composer() {
                     <Flame key="crazy" className="size-[15px] animate-pop" strokeWidth={2.2} />
                     Go crazy
                   </>
-                ) : steering ? (
-                  <>
-                    <Navigation2 key="steer" className="size-[14px] rotate-90 animate-pop" strokeWidth={2.2} />
-                    Steer
-                  </>
                 ) : (
                   <SendIcon key={kind || 'send'} className="size-4 animate-pop" strokeWidth={kind ? 2.2 : 2.4} />
                 )}
@@ -1551,6 +1635,9 @@ export function Composer() {
             </Tip>
           )}
         </div>
+      </div>
+      {/* On the start page the page itself draws this line. */}
+      {chatId && <div className="flex h-[34px] items-center px-1 pt-1"><WhereLine /></div>}
       </div>
       <Done name="Composer" />
     </div>

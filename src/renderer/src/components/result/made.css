@@ -55,3 +55,11 @@
   .made[data-n='3'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { .made-look img { animation: none; } }
+
+/* Inside the card that closes a piece of work: the card has the edge, the things only their pictures. */
+.made-within { margin: 0; gap: 0; }
+.made-within .made-card { border-radius: 0; background: transparent; box-shadow: none; }
+.made-within .made-card:hover { background: var(--hover); box-shadow: none; }
+.made-within .made-card:focus-visible { outline-offset: -2px; }
+.made-within .made-card + .made-card { box-shadow: -1px 0 0 var(--line); }
+.made-within .made-more { margin: 0 0 8px 10px; }

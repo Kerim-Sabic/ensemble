@@ -175,7 +175,7 @@ function Trail({ items, at, max, v, onLook }: { items: Item[]; at: number | null
 
 /** The large window: one agent, what it is making, what it thinks, and the steps that led here. */
 export const Stage = memo(function Stage({
-  chatId, account, lead, fact, at, cwd, pinned, steps, onFollow, onLook,
+  chatId, account, lead, fact, at, cwd, pinned, steps, quiet, onFollow, onLook,
 }: {
   chatId: string
   account: Account
@@ -187,11 +187,13 @@ export const Stage = memo(function Stage({
   pinned: boolean
   /** Its steps have a list of their own beside it. */
   steps?: boolean
+  /** What it says to the person is on screen beside this: only what it does is shown here. */
+  quiet?: boolean
   onFollow?(): void
   onLook(id: string): void
 }) {
   rendered('LiveStage')
-  const { scene, items, v } = useScene(chatId, account.id, at)
+  const { scene, items, v } = useScene(chatId, account.id, at, false, quiet)
   const label = scene && labelOf(scene, cwd, lead)
   const setFocus = useStore((s) => s.setFocus)
   const showChat = useStore((s) => s.showChat)
@@ -234,7 +236,7 @@ export const Stage = memo(function Stage({
       </header>
       <div className="lv-window">
         {scene && label && <Bar label={label} scene={scene} at={at} />}
-        <div className="lv-body">{scene ? <SceneView scene={scene} chatId={chatId} accountId={account.id} now={at === null} /> : <Blank>{at === null ? <span className="shimmer-text">{fact?.now || 'Getting started'}</span> : 'Not at work yet'}</Blank>}</div>
+        <div className="lv-body">{scene ? <SceneView scene={scene} chatId={chatId} accountId={account.id} now={at === null} /> : <Blank>{quiet && fact?.status === 'working' ? 'Its words are in the chat, beside this.' : at === null ? <span className="shimmer-text">{fact?.now || 'Getting started'}</span> : 'Not at work yet'}</Blank>}</div>
       </div>
       {!(scene?.kind === 'words') && <Thought items={items} at={at} />}
       {steps ? <div className="h-3 shrink-0" /> : <Trail items={items} at={at} max={8} v={v} onLook={onLook} />}

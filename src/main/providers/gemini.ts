@@ -1,11 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import {
-  ClientApp, RequestError, type ClientConnection, type ContentBlock, type McpServer, type RequestPermissionRequest,
-  type RequestPermissionResponse, type SessionConfigOption, type SessionUpdate, type ToolCallUpdate,
-  type NewSessionRequest, type NewSessionResponse, type PromptRequest, type PromptResponse,
+import type {
+  ClientConnection, ContentBlock, McpServer, RequestPermissionRequest,
+  RequestPermissionResponse, SessionConfigOption, SessionUpdate, ToolCallUpdate,
+  NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
 } from '@agentclientprotocol/sdk'
 import type { PermissionLevel } from '@shared/types'
+import { acpSdk } from '../lazy'
 import { isLimitText } from '@shared/limits'
 import { clip, mimeOf, uid } from '../util'
 import { connectGemini, geminiAuthError, geminiModels, geminiTeamTools, initializeGemini, selectGemini, setting, values } from './gemini-acp'
@@ -116,7 +117,7 @@ type ActiveTurn = {
 
 function failure(e: unknown): Pick<End, 'error' | 'reason'> {
   if (geminiAuthError(e)) return { reason: 'auth', error: 'Gemini needs a Google sign-in. Open its account and sign in again.' }
-  if (e instanceof RequestError) {
+  if (e instanceof acpSdk().RequestError) {
     if (isLimitText(e.message) || /quota exceeded|quota reached|resource_exhausted|too many requests/i.test(e.message))
       return { reason: 'limit', error: 'Gemini reached a Google usage limit. Check your Antigravity quota before retrying.' }
     return { reason: 'other', error: 'Antigravity CLI could not finish the request. Check the Gemini account and connection, then try again.' }
@@ -374,7 +375,7 @@ export class GeminiRuntime implements AgentRuntime {
     let setupTimer: NodeJS.Timeout | undefined
     let lostAfterSend = false
     try {
-      const app = new ClientApp()
+      const app = new (acpSdk().ClientApp)()
         .onNotification('session/update', ({ params }) => {
           if (!this.disposed && this.active?.stop === stop && this.active.prompting && !stop.signal.aborted && params.sessionId === this.sessionId)
             this.update(params.update)
@@ -406,7 +407,7 @@ export class GeminiRuntime implements AgentRuntime {
             : await agent.request('session/load', { ...settings, sessionId: id })
           config = session?.configOptions
         } catch (e) {
-          if (!(e instanceof RequestError && e.code === -32002)) throw e
+          if (!(e instanceof acpSdk().RequestError && e.code === -32002)) throw e
           this.briefed = false
           this.emit({ type: 'notice', level: 'warn', text: 'Google no longer has this conversation. Starting a fresh Gemini session.' })
           id = undefined
@@ -458,7 +459,7 @@ export class GeminiRuntime implements AgentRuntime {
       else if (stopReason === 'refusal') end = { status: 'error', reason: 'other', error: 'Gemini declined the request.' }
       else if (stopReason !== 'end_turn') end = { status: 'error', reason: 'other', error: 'Gemini reached the end of its turn before finishing.' }
     } catch (e) {
-      lostAfterSend = !!this.active?.prompting && (!(e instanceof RequestError) || !!this.steps || !!this.message || !!this.last)
+      lostAfterSend = !!this.active?.prompting && (!(e instanceof acpSdk().RequestError) || !!this.steps || !!this.message || !!this.last)
       end = { status: 'error', ...failure(e) }
     } finally {
       clearTimeout(setupTimer)

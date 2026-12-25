@@ -13,6 +13,7 @@ import { KIND_ICON } from './Views'
 import './made.css'
 
 const NOTHING: Shown[] = []
+const NONE: MadeThing[] = []
 
 function Look({ m }: { m: MadeThing }) {
   const Icon = KIND_ICON[m.shown.kind]
@@ -37,7 +38,7 @@ function Checked({ m, going, onFix }: { m: MadeThing; going: boolean; onFix(): v
     <span className="made-check made-bad" data-made-look={found.length}>
       <TriangleAlert aria-hidden strokeWidth={2} />
       <span>{line}</span>
-      {!going && <button type="button" className="made-fix" onClick={onFix} title="Puts a request in your message. You send it.">Fix</button>}
+      {!going && <button type="button" className="made-fix" onClick={onFix} title="Puts a request in your message. You send it.">Fix it</button>}
     </span>
   )
 }
@@ -58,12 +59,15 @@ function Card({ m, one, going, onOpen, onFix }: { m: MadeThing; one: boolean; go
   )
 }
 
-/** What was put on show between two moments. `to` is absent while the work goes on. */
-export const Made = memo(function Made({ chatId, from, to, by }: { chatId: string; from: number; to?: number; by?: string }) {
+/** What was put on show between two moments. `to` is absent while the work goes on, `from` 0 when it is not known. */
+export function useMade(chatId: string, from: number, to?: number, by?: string): MadeThing[] {
   const shown = useStore((s) => s.results[chatId]?.shown || NOTHING)
+  return useMemo(() => (from && shown.length ? madeIn(shown, from, to ?? Number.MAX_SAFE_INTEGER, by) : NONE), [shown, from, to, by])
+}
+
+/** The things themselves, one beside the other. `within`: part of a card that has an edge of its own. `going`: the team is still at it. */
+export function MadeList({ chatId, things, within, going }: { chatId: string; things: MadeThing[]; within?: boolean; going?: boolean }) {
   const pick = useStagePick()
-  const things = useMemo(() => (from ? madeIn(shown, from, to ?? Number.MAX_SAFE_INTEGER, by) : []), [shown, from, to, by])
-  if (!things.length) return null
   const open = (m: MadeThing): void => {
     showThing(chatId, m.shown.id)
     pick('result')
@@ -71,9 +75,15 @@ export const Made = memo(function Made({ chatId, from, to, by }: { chatId: strin
   const cards = things.slice(0, CARDS)
   const more = things.length - cards.length
   return (
-    <div className="made" data-n={cards.length} data-made-row>
-      {cards.map((m) => <Card key={m.shown.id} m={m} one={cards.length === 1} going={to === undefined} onOpen={() => open(m)} onFix={() => void askToFix(chatId, m.shown)} />)}
+    <div className={cn('made', within && 'made-within')} data-n={cards.length} data-made-row>
+      {cards.map((m) => <Card key={m.shown.id} m={m} one={cards.length === 1} going={!!going} onOpen={() => open(m)} onFix={() => void askToFix(chatId, m.shown)} />)}
       {more > 0 && <button type="button" className="made-more" onClick={() => pick('result')}>and {more} more</button>}
     </div>
   )
+}
+
+/** What is on show so far, while the work goes on. When it ends, the same things stand in the card that closes it (chat/FinishCard.tsx). */
+export const Made = memo(function Made({ chatId, from, by }: { chatId: string; from: number; by?: string }) {
+  const things = useMade(chatId, from, undefined, by)
+  return things.length ? <MadeList chatId={chatId} things={things} going /> : null
 })

@@ -140,9 +140,9 @@ const HEAD_H = 40
 const MIN_W = 212
 
 const CARD: Record<Size, { h: number; max: number; lead: number }> = {
-  large: { h: 172, max: 344, lead: 132 },
-  card: { h: 94, max: 304, lead: 124 },
-  group: { h: 92, max: 304, lead: 104 },
+  large: { h: 172, max: 344, lead: 124 },
+  card: { h: 106, max: 304, lead: 108 },
+  group: { h: 104, max: 304, lead: 92 },
 }
 
 interface Block {

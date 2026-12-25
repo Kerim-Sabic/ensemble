@@ -90,7 +90,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
               {a.name}
               {a.id === leadId && <span className="text-[11px] font-normal text-ink-3">Lead</span>}
               {at ? (
-                <span className="size-1.5 animate-pulse-soft rounded-full bg-[var(--a2)]" title="At work" />
+                <span className="size-1.5 rounded-full bg-[var(--a2)]" title="At work" />
               ) : news.has(a.id) && !on ? (
                 <span className="flex text-ink-4" title="Finished. You have not looked at it yet"><Check aria-label="Finished, not looked at yet" className="-mx-px size-3" strokeWidth={2.6} /></span>
               ) : null}

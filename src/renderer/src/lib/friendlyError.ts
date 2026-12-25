@@ -21,7 +21,7 @@ const RULES: [RegExp, string][] = [
   [/credit balance|insufficient[ _](funds|quota)|billing|payment required|\b402\b/i, 'This account has no credit left. Add some, or hand the work to another account.'],
   [/\b429\b|rate[ _-]?limit|too many requests/i, 'The AI service says there were too many requests at once. Wait a moment and try again.'],
   [/overloaded|\b529\b|\b503\b|service unavailable|temporarily unavailable/i, 'The AI service is busy right now. Try again in a minute.'],
-  [/\b401\b|unauthori[sz]ed|invalid[ _-]?(x-)?api[ _-]?key|invalid (authentication|token)|not (logged|signed) in|please run \/login|authentication[ _](failed|error)/i, "This account's sign-in has lapsed. Sign in again from the team panel, then resend."],
+  [/\b401\b|unauthori[sz]ed|invalid[ _-]?(x-)?api[ _-]?key|invalid (authentication|token)|not (logged|signed) in|please run \/login|authentication[ _](failed|error)/i, "This account's sign-in has lapsed. Sign in again under Accounts, then resend."],
   [/ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network (error|request failed)|request timed out|timed out/i, 'Could not reach the AI service. Check the internet connection and try again.'],
   // This computer.
   [/ENOSPC|no space left/i, 'The disk is full. Free some space and try again.'],

@@ -1,14 +1,15 @@
-// Small parts the Team stage and the Team list share.
+// Small parts the Team map and the Team list share.
 
 import './styles'
-import { memo, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import { HoverCard } from 'radix-ui'
 import { Check, Minus } from 'lucide-react'
 import type { Account } from '@shared/types'
 import { taskUsageLine } from '@shared/usage-report'
 import { agentKey, useStore } from '@/store'
-import { accentVars, cn, duration } from '@/lib/util'
+import { cn, duration } from '@/lib/util'
 import { friendlyError } from '@/lib/friendlyError'
+import { Orb } from '../Orb'
 import { plain } from '../auto/plain'
 import { LABEL, waitsFor, type Status } from './model'
 import type { Fact } from './facts'
@@ -30,11 +31,6 @@ export function StatusMark({ status, className }: { status: Status; className?: 
     />
   )
 }
-
-/** An agent's face on the stage. `live` turns a rim of light around it while it works. */
-export const Ball = memo(function Ball({ account, size, live, calm, className }: { account: Account; size: number; live?: boolean; calm?: boolean; className?: string }) {
-  return <span aria-hidden className={cn('ts-ball', className)} data-live={live || undefined} data-calm={calm || undefined} style={{ width: size, height: size, fontSize: size, ...accentVars(account.accent) } as CSSProperties} />
-})
 
 // One clock for every running time on screen, and none at all while nothing is running.
 const watchers = new Set<() => void>()
@@ -90,7 +86,7 @@ function Details({ chatId, account, fact, lead }: { chatId: string; account: Acc
   return (
     <div className="ts w-[312px] space-y-2.5 !bg-transparent">
       <div className="flex items-center gap-2.5">
-        <Ball account={account} size={30} calm={fact.status === 'off' || fact.status === 'gone'} />
+        <Orb account={account} size={28} off={fact.status === 'off' || fact.status === 'gone'} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13.5px] font-semibold">
             {account.name} {lead && <span className="text-[11px] font-normal text-ink-3">Lead</span>}

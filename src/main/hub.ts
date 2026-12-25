@@ -116,6 +116,8 @@ import { jobWords } from '@shared/own-work'
 import { sameRequest } from '@shared/join'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
+import { Undo, undoWorkerFile, type Work } from './undo'
+import type { UndoResult } from '@shared/undo'
 import { previewFile } from './deliverable-preview'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
 import { askCodexOnce } from './providers/codex'
@@ -1692,6 +1694,7 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
+    this.undo.forget(id)
     await this.wipe(path.join(this.dataDir, 'chats', id))
     this.emit({ type: 'chat-removed', chatId: id })
   }
@@ -3966,7 +3969,7 @@ ${task.brief}`.slice(0, 3000)
     const p = found.pending
     const status = this.accounts.statuses.get(account.id)
     if (account.spawned?.gone) throw new Error(`${account.name} was sent home and no longer takes messages.`)
-    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
+    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in under Accounts first.`)
     // An approval for native review holds for the account it was given on, while that account can use it.
     if (p.mediaExpired) return 'edit'
     if (p.nativeVideoFor && (p.nativeVideoFor !== account.id || this.accounts.limitedUntil(account.id) || status?.state !== 'ready')) return 'edit'
@@ -4215,7 +4218,7 @@ ${task.brief}`.slice(0, 3000)
     if (!account) throw new Error('That teammate is no longer on the team.')
     if (account.spawned?.parallel) throw Error('Use Ask for changes in the task review or steer this worker while it is working.')
     const status = this.accounts.statuses.get(account.id)
-    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
+    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in under Accounts first.`)
     if (account.spawned?.gone) throw new Error(`${account.name} was sent home and no longer takes messages.`)
     let text = req.text.trim()
     const attachments = req.attachments || []
@@ -4978,6 +4981,8 @@ ${task.brief}`.slice(0, 3000)
   private cutNow = new Map<string, { tasks: string[]; agents: string[]; at: number }>()
 
   private recover(): void {
+    // A put-back the app did not live to finish is finished now, not when the way back is next asked for.
+    if (fs.existsSync(path.join(this.dataDir, 'undo', 'journal.json'))) void this.undo
     const listed = readJson<Record<string, string[]>>(this.file('running.json'), {})
     const ids = new Set(Object.keys(listed))
     const recent = Date.now() - 3 * 86400e3
@@ -5581,7 +5586,8 @@ ${task.brief}`.slice(0, 3000)
       task.handoff.pendingReport ??= uid('g')
     }
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
-    if (!this.commitTask(task)) return false
+    // Its end is on disk before anyone hears of it: a crash right after must not take back what was said.
+    if (!this.commitTask(task, status === 'done' || status === 'failed')) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
     return true
   }
@@ -5977,7 +5983,7 @@ ${task.brief}`.slice(0, 3000)
     this.emit({ type: 'chat', chat })
   }
 
-  private commitTask(task: Task): boolean {
+  private commitTask(task: Task, now = false): boolean {
     const chatId = task.chatId
     if (!this.chats.has(chatId) || !this.tasks.get(chatId)?.includes(task)) return false
     const file = path.join(this.dataDir, 'chats', chatId, 'tasks.json')
@@ -5989,6 +5995,7 @@ ${task.brief}`.slice(0, 3000)
     } else {
       this.handoffStore.ordinaryEdit(file)
       this.taskWrites.put(file, () => this.tasksOf(chatId))
+      if (now) this.taskWrites.flush(file)
     }
     this.emit({ type: 'task', task })
     this.countReviews(chatId)
@@ -6163,6 +6170,7 @@ ${task.brief}`.slice(0, 3000)
     set.add(session.account.id)
     this.running.set(session.chat.id, set)
     this.saveRunning()
+    this.undoTurn(session, pending)
     if (pending.kind === 'user') {
       // Recovery consults these indexes before it reads any transcripts. A
       // fast crash used to orphan even a fully saved message for 250–400 ms.
@@ -6289,6 +6297,7 @@ ${task.brief}`.slice(0, 3000)
   private settleTurn(session: AgentSession, pending: Pending, ev: TurnEnd): void {
     const chat = session.chat
     this.clockwork.turnOver(session, ev.status === 'done')
+    this.undoKept?.turnOver(chat.id, () => this.undoQuiet(chat.id))
     const assignment = pending.taskId ? this.findTask(chat.id, pending.taskId) : undefined
     if (assignment?.handoff && (assignment.to !== session.account.id || assignment.handoff.attempt !== pending.handoffAttempt)) return
     this.hands.release(session)
@@ -7863,6 +7872,98 @@ ${task.brief}`.slice(0, 3000)
   // write. Leave it in the normal, cancellable queue until the writer exits.
   private readonly restores = new Map<string, Set<() => void>>()
 
+  // ----- taking back what a whole request changed (src/main/undo) -----
+
+  private undoKept?: Undo
+  get undo(): Undo {
+    return (this.undoKept ??= new Undo({
+      dataDir: this.dataDir,
+      workerFile: undoWorkerFile(),
+      enabled: () => this.settings.keepUndo !== false,
+      changed: (chatId, requests) => this.emit({ type: 'undo', chatId, requests }),
+    }))
+  }
+
+  /** A turn starts: a request begins or goes on, and an agent hears once that files were taken back. */
+  private undoTurn(session: AgentSession, pending: Pending): void {
+    const chat = this.chats.get(session.chat.id)
+    if (!chat) return
+    const others = this.sessionsOf(chat.id).some((s) => s !== session && s.busy)
+    // A person's message and a loop's run start a request; a goal's next round, a report coming in and the app's
+    // own nudges carry on the one there is.
+    const fresh = !others && (pending.kind === 'user' || pending.auto?.of === 'loop')
+    const row = session.items.find((i) => pending.itemIds.includes(i.id))
+    const said = (row?.kind === 'user' && row.text) || (row?.kind === 'peer' && (row.title || row.text)) || (pending.kind === 'user' ? pending.text : '') || chat.title
+    this.undo.starting(chat, { fresh, title: truncate(said.trim().split('\n')[0].replace(/[*`#]/g, ''), 90), gather: (since) => this.undoRecord(chat.id, since) })
+    const note = this.undo.note(chat.id, session.account.id)
+    if (note && !pending.text.startsWith('/')) pending.text = `${note}\n\n${pending.text}`
+  }
+
+  private undoQuiet(chatId: string): boolean {
+    return !this.sessionsOf(chatId).some((s) => s.busy || s.state.queued) && !this.tasksOf(chatId).some((t) => t.status === 'running')
+  }
+
+  /** What the chat's record says was done since then: who edited which file, which commands ran and when. */
+  private undoRecord(chatId: string, since: number): { work: Work[]; others: string[]; shared: boolean; turnId?: string; turnIds: string[] } {
+    const chat = this.chats.get(chatId)
+    const work: Work[] = []
+    const others: string[] = []
+    const turns: { id: string; ts: number; lead: boolean }[] = []
+    let shared = false
+    if (!chat) return { work, others, shared, turnIds: [] }
+    const lead = this.lead(chat)?.id
+    for (const s of this.sessions.values()) {
+      const mine = s.chat.id === chatId
+      if (!mine && !foldersOverlap(chat.cwd, s.chat.cwd)) continue
+      if (!mine && s.busy) shared = true
+      for (let n = s.items.length - 1; n >= 0; n--) {
+        const i = s.items[n]
+        if (i.ts < since - 1000) break
+        if (i.kind === 'turn') {
+          if (mine) turns.push({ id: i.id, ts: i.ts, lead: s.account.id === lead })
+          else shared = true
+        }
+        if (i.kind !== 'tool') continue
+        if (!mine) shared = true
+        const input = (i.input && typeof i.input === 'object' ? i.input : {}) as Record<string, unknown>
+        const at = (file: unknown): string[] => (typeof file === 'string' && file ? [path.resolve(s.chat.cwd, file)] : [])
+        const edited = /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(i.name) ? at(input.file_path || input.notebook_path)
+          : i.name === 'FileChange' && Array.isArray(input.changes) ? (input.changes as { path?: unknown }[]).flatMap((c) => at(c.path)) : []
+        if (edited.length && i.status !== 'error') {
+          if (mine) work.push({ agent: s.account.name, kind: 'edit', paths: edited, start: i.ts, end: i.ts + (i.durationMs || 0) })
+          else others.push(...edited)
+        } else if (mine && /^(Bash|PowerShell|Shell)$/.test(i.name)) {
+          const end = input.run_in_background ? Infinity : i.status === 'running' ? Date.now() : i.ts + (i.durationMs || 0)
+          work.push({ agent: s.account.name, kind: 'command', command: String(input.command || ''), start: i.ts, end })
+        }
+      }
+    }
+    turns.sort((a, b) => a.ts - b.ts)
+    return { work, others, shared, turnId: (turns.filter((t) => t.lead).at(-1) || turns.at(-1))?.id, turnIds: turns.map((t) => t.id) }
+  }
+
+  /** Puts files back, or brings them back. Refused while anyone works in the folder, and turns wait meanwhile. */
+  async undoApply(chatId: string, reqId: string, paths: string[] | null, kind: 'undo' | 'redo'): Promise<UndoResult> {
+    const chat = this.need(chatId)
+    const root = path.resolve(chat.cwd)
+    const no = (error: string): UndoResult => ({ ok: false, error, done: [], left: [] })
+    for (const active of this.restores.keys()) {
+      if (foldersOverlap(root, active)) return no('Files are being put back in this folder already.')
+    }
+    if ([...this.sessions.values()].some((s) => (s.busy || s.state.queued) && foldersOverlap(root, s.chat.cwd))) {
+      return no('An agent is still working in this folder. Try again when it is done.')
+    }
+    const waiting = new Set<() => void>()
+    this.restores.set(root, waiting)
+    try {
+      const agents = [...new Set([...this.sessionsOf(chatId).map((s) => s.account.id), ...Object.keys(chat.sessions)])]
+      return await this.undo.apply(chatId, reqId, paths, kind, agents)
+    } finally {
+      this.restores.delete(root)
+      if (!this.closing) for (const resume of waiting) resume()
+    }
+  }
+
   deferForRestore(cwd: string, resume: () => void): boolean {
     for (const [root, waiting] of this.restores) {
       if (!foldersOverlap(root, cwd)) continue
@@ -9401,6 +9502,7 @@ ${task.brief}`.slice(0, 3000)
     // The trace's last lines reach the disk before the app goes.
     await this.tracer.flush().catch(() => undefined)
     for (const s of this.sessions.values()) s.dispose()
+    this.undoKept?.dispose()
     this.hands.dispose()
     await this.vault?.close()
     this.vault = null

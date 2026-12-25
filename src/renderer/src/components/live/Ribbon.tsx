@@ -22,7 +22,7 @@ const SHORT: Record<WorkKind, string> = { write: 'Writing', run: 'Running', look
 
 export const KindMark = ({ kind, className }: { kind: WorkKind; className?: string }) => <i className={cn('lr-kind', className)} data-kind={kind} />
 
-function paint(canvas: HTMLCanvasElement, lanes: Lane[], active: string | null, beats: Beat[], scale: Scale): void {
+function paint(canvas: HTMLCanvasElement, lanes: Lane[], active: string | null, beats: Beat[], scale: Scale, lit: WorkKind | null): void {
   const dpr = window.devicePixelRatio || 1
   const { x, width } = scale
   const height = lanes.length * LANE
@@ -95,6 +95,8 @@ function paint(canvas: HTMLCanvasElement, lanes: Lane[], active: string | null, 
       const w = Math.max(1, x1 - x0)
       done = x0 + w
       c.fillStyle = colour[s.kind]
+      // Pointing at a word of the key leaves only its own pieces in full colour.
+      c.globalAlpha = lit && lit !== s.kind ? 0.16 : 1
       if (s.kind === 'wait') {
         // Waiting is a rest, not work: a thin line.
         c.fillRect(x0, y + BAR / 2 - 1, w, 2)
@@ -108,6 +110,7 @@ function paint(canvas: HTMLCanvasElement, lanes: Lane[], active: string | null, 
       c.roundRect(x0, y, w - gap * 2, BAR, r)
       c.fill()
     }
+    c.globalAlpha = 1
   })
 }
 
@@ -146,6 +149,7 @@ export const Ribbon = memo(function Ribbon({
   const [width, setWidth] = useState(0)
   const [all, setAll] = useState(false)
   const [seen, setSeen] = useState<Seen | null>(null)
+  const [lit, setLit] = useState<WorkKind | null>(null)
   const dark = useStore((s) => s.dark)
   const from = run.from
   const end = run.live ? now : run.to
@@ -177,8 +181,8 @@ export const Ribbon = memo(function Ribbon({
     return () => ro.disconnect()
   }, [folded])
   useLayoutEffect(() => {
-    if (canvas.current && width) paint(canvas.current, shown, active, beats, scale)
-  }, [shown, active, beats, scale, width, dark])
+    if (canvas.current && width) paint(canvas.current, shown, active, beats, scale, lit)
+  }, [shown, active, beats, scale, width, dark, lit])
 
   const look = (e: Pointer): Seen | null => {
     const box = plot.current?.getBoundingClientRect()
@@ -265,11 +269,11 @@ export const Ribbon = memo(function Ribbon({
             ))}
           </Menu>
         ) : null}
-        <span className="min-w-2 flex-1" />
-        {!folded && (
+        {folded ? <span className="min-w-2 flex-1" /> : (
+          // The colours in their own words, right where they are drawn. A narrow window leaves out whole words.
           <span className="lr-legend" aria-label="What the colours mean">
             {kinds.map((k) => (
-              <span key={k}>
+              <span key={k} onPointerEnter={() => setLit(k)} onPointerLeave={() => setLit(null)}>
                 <KindMark kind={k} />
                 {SHORT[k]}
               </span>

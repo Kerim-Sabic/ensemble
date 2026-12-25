@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { knewWords } from '../../src/shared/code-map'
 import type { HubEvent } from '../../src/shared/types'
-import { ProjectMap } from '../../src/main/code/map'
+import { mapWorkerFile, ProjectMap } from '../../src/main/code/map'
 import { CLEAR, CodeIndex, isSecret, kindOf, langOf, Lexicon, PACK_MAX, pack, plainName, plainPath, scan, stem, terms, wanted, madeByMachine } from '../../src/main/code/lib'
 import { decode } from '../../src/main/code/disk'
 import { unkeyed } from '../../src/main/code/find'
@@ -64,8 +64,142 @@ function setUp(name: string) {
   return { tmp, maps, git, put, newMap, makeShop, tidy }
 }
 
+/** Every trap for a pattern that was found, one line of 20,000 characters each, or as many short ones. */
+const N = 20_000
+const TRAPS: Record<string, string> = {
+  spaces: `  public ${' '.repeat(N)};`, words: `  public ${'a '.repeat(N / 2)};`, plain: `${'a '.repeat(N / 2)};`, generics: `  public ${'<'.repeat(N)}`, notes: '@a(b) '.repeat(N / 6),
+  parens: `  foo(${'('.repeat(N)}`, stars: `int ${'* '.repeat(N / 2)}`, colons: `a${'::a'.repeat(N / 3)}`, heading: `# ${' '.repeat(N)}x${' '.repeat(N)}y`, hashes: `# ${'# '.repeat(N / 2)}y`,
+  dots: '.a '.repeat(N / 3), patterns: '=/['.repeat(N / 3), quotes: '"\\'.repeat(N / 2), scripts: '<script '.repeat(N / 8), includes: 'include '.repeat(N / 8), exports: 'export {\n'.repeat(N / 9),
+  imports: 'import (\n'.repeat(N / 9), from: 'from a import (\n'.repeat(N / 16), secrets: 'password '.repeat(N / 9), arrows: `  foo(${'=> '.repeat(N / 3)}`, templates: '`${'.repeat(N / 3),
+}
+const EVERY = ['a.ts', 'a.vue', 'a.py', 'a.rs', 'a.c', 'a.java', 'a.kt', 'a.cs', 'a.swift', 'a.css', 'a.php', 'a.go', 'a.rb', 'a.md', 'a.txt', 'a.yml', 'a.sh', 'a.sql', 'a.lua']
+
+/** What the attack before 9.0 found (t289): no file, folder or crash takes the map away from the others, and off is off. */
+async function firm(c: Ctx, { tmp, maps, put }: ReturnType<typeof setUp>): Promise<void> {
+  const { check, same } = c
+  // The map's own thread reads the traps as files: what is timed is what runs in the app.
+  const built = mapWorkerFile()!
+  const root = path.join(tmp, 'traps')
+  const good = path.join(tmp, 'good')
+  put(good, { 'src/invoice.ts': 'export function computeInvoice(n: number) {\n  return n\n}\n', 'src/other.ts': 'export const other = 1\n' })
+  const make = (data: string, over: Partial<ConstructorParameters<typeof ProjectMap>[0]> = {}): ProjectMap => {
+    const m = new ProjectMap({ dataDir: path.join(tmp, data), enabled: () => true, ...over })
+    maps.push(m)
+    return m
+  }
+  const ask = async (m: ProjectMap, ms = 5000): Promise<string | undefined> => (await m.pack(good, 'Fix computeInvoice in src/invoice.ts', { ms }))?.files[0]
+  // Among short lines: a file that is one long line is taken for packed and never read.
+  const files: Record<string, string> = {}
+  for (const f of EVERY) for (const [name, text] of Object.entries(TRAPS)) files[`${name}/${f}`] = '\n'.repeat(130) + (f.endsWith('.yml') || f.endsWith('.txt') ? text.slice(0, 40_000) : text)
+  put(root, files)
+  const m = make('data-traps', { file: built })
+  await m.settled(good)
+  void m.settled(root)
+  await c.pause(300)
+  const begun = performance.now()
+  same('code90 firm: a folder of traps in every language holds up no other folder', await ask(m, 12_000), 'src/invoice.ts')
+  const state = await Promise.race([m.settled(root), c.pause(12_000).then(() => undefined)])
+  const took = performance.now() - begun
+  same('code90 firm: and every one of its files is read', [state?.state, state?.files], ['ready', Object.keys(files).length])
+  console.log(`       ${Object.keys(files).length} files of traps read in ${Math.round(took)} ms`)
+  m.close()
+  const slow: string[] = []
+  if (took < 20_000 && state) for (const f of EVERY) for (const [name, text] of Object.entries(TRAPS)) {
+    let ms = 1e9
+    for (let i = 0; i < 3 && ms > 60; i++) { const t = performance.now(); scan(f, text, new Lexicon()); ms = Math.min(ms, performance.now() - t) }
+    if (ms > 60) slow.push(`${f} ${name} ${Math.round(ms)}`)
+  } else slow.push('the files above were not read in time')
+  same('code90 firm: each trap of 20,000 characters takes at most 60 ms, in each of nineteen languages', slow, [])
+  const long = scan('a.css', `${Array.from({ length: 200 }, (_, i) => `.part-${i}`).join(', ')} {\n}\n.loose, .end\n`, new Lexicon())
+  same('code90 firm: a long list of selectors is still known, and what opens no block is no style', [long.syms.length, long.syms.at(-1)?.n], [200, 'part-199'])
+  same('code90 firm: what is declared on a very long line is still known', scan('a.ts', `export function wide(${'a: number, '.repeat(200)}) {\n}\nexport { ${'b, '.repeat(300)}last }\nconst last = 1\n`, new Lexicon()).syms.map((s) => `${s.n}:${s.l}:${s.x || 0}`), ['wide:1:1', 'last:4:1'])
+
+  // A thread that is stuck all the same, one that falls, and one that answers: played by a program of ours.
+  const played = path.join(tmp, 'played.mjs')
+  fs.writeFileSync(played, `import { parentPort as p, workerData } from 'node:worker_threads'
+const left = new Set(workerData.out || [])
+p.on('message', (m) => {
+  if (m.op === 'ping') return p.postMessage({ ev: 'here' })
+  if (m.op === 'close') return p.close()
+  if (workerData.at) { p.postMessage({ ev: 'folder', n: 7, root: m.root }); Atomics.store(workerData.at, 0, 7) }
+  if (/falls/.test(m.root)) process.exit(1)
+  if (/stuck/.test(m.root) && !left.has(m.root)) for (;;);
+  p.postMessage({ id: m.id, pack: { files: ['an answer'], text: 'x', sure: 1 } })
+})`)
+  const said: string[] = []
+  const p = make('data-played', { file: played, stuckMs: 900, log: (l) => said.push(l) })
+  const from = async (name: string, ms = 1500): Promise<string | undefined> => (await p.pack(path.join(tmp, name), 'x', { ms }))?.files[0]
+  same('code90 firm: a thread that is stuck gives no answer', [await from('one'), await from('stuck', 150)], ['an answer', undefined])
+  const until = Date.now() + 8000
+  let back: string | undefined
+  while (!(back = await from('one', 300)) && Date.now() < until) await c.pause(50)
+  same('code90 firm: it is ended, and the others are answered again', [back, await from('two')], ['an answer', 'an answer'])
+  same('code90 firm: the folder it was stuck in is left out for the rest of the run, and that is written down once', [p.usable(path.join(tmp, 'stuck')), await from('stuck'), p.usable(path.join(tmp, 'one')), said.filter((l) => /stuck in .*stuck/.test(l)).length], [false, undefined, true, 1])
+  const worker = (p as unknown as { worker: unknown }).worker
+  await c.pause(1500)
+  same('code90 firm: a thread that only rests is let be', [(p as unknown as { worker: unknown }).worker === worker, await from('one')], [true, 'an answer'])
+  for (let i = 0; i < 5; i++) { await from('falls'); await from('one') }
+  same('code90 firm: falls with good answers between them do not switch the map off', [await from('one'), said.some((l) => /is off/.test(l))], ['an answer', false])
+  for (let i = 0; i < 4; i++) await from('falls')
+  same('code90 firm: three in a row do, with one line about it', [await from('one'), said.filter((l) => /is off until/.test(l)).length], [undefined, 1])
+
+  // Switched off.
+  let on = true
+  const data = path.join(tmp, 'data-off', 'project-map')
+  const kept = (): number => { try { return fs.readdirSync(data).filter((f) => f.endsWith('.map')).length } catch { return 0 } }
+  const o = make('data-off', { enabled: () => on })
+  await o.settled(good)
+  await c.until('the copy is there', () => kept() === 1, 15_000).catch(() => undefined)
+  put(good, { 'src/late.ts': 'export const late = 1\n' })
+  await o.settled(good)
+  on = false
+  const had = kept()
+  o.forget()
+  same('code90 firm: switched off, its files are gone at once', [had, kept()], [1, 0])
+  await c.pause(1200)
+  same('code90 firm: and nothing is written after it', kept(), 0)
+  on = true
+  await o.settled(good)
+  o.forget() // off and on again within a moment
+  await o.settled(good)
+  await c.until('the copy is there again', () => kept() === 1, 15_000).catch(() => undefined)
+  await c.pause(4300)
+  same('code90 firm: on again a moment later, what is made then stays', [kept(), await ask(o)], [1, 'src/invoice.ts'])
+  o.close()
+  await c.pause(400)
+  on = false
+  fs.mkdirSync(data, { recursive: true })
+  fs.writeFileSync(path.join(data, `${'0'.repeat(24)}.map`), 'left behind')
+  make('data-off', { enabled: () => on })
+  same('code90 firm: files left behind are gone at the next start with the setting off', kept(), 0)
+
+  // Passwords and keys in code.
+  const shop = path.join(tmp, 'keys')
+  put(shop, {
+    'src/db.ts': 'export const password = "quokkahorse"\nconst user = { pwd: \'zebrafinch!9\', apiKey: "wallabystone77" }\nconnect("postgres://ada:marmotlake@db.example.com/shop")\nconst dbSecret: string = `platypus river`\nsetToken("ocelotwind")\n// the old password: capybarahill\nexport function openShopDoor() {}\nconst hash = "9f8e7dnumbat6c5b4a3210"\n',
+    'app.yml': 'database:\n  password: lemurforest\n  host: tapirhost\n',
+    'run.sh': 'export API_TOKEN=gibbontree22\necho deploying the aardvark\n',
+    'notes.md': '# Notes\nThe secret = okapimeadow for the meerkat server.\n-----BEGIN RSA PRIVATE KEY-----\nnarwhalkeybody\n-----END RSA PRIVATE KEY-----\n',
+    'src/form.tsx': "export const labels = { password: 'Enter your dromedary password', token: 'Paste the pangolin token here please' }\n",
+  })
+  const k = make('data-keys')
+  await k.settled(shop)
+  k.close()
+  const where = path.join(tmp, 'data-keys', 'project-map')
+  await c.until('the copy is written', () => fs.existsSync(where) && fs.readdirSync(where).some((f) => f.endsWith('.map')), 15_000)
+  const text = fs.readFileSync(path.join(where, fs.readdirSync(where).find((f) => f.endsWith('.map'))!)).toString('latin1').toLowerCase()
+  same('code90 firm: no word of a password, a key or a token is kept', ['quokka', 'zebra', 'wallaby', 'marmot', 'platypus', 'ocelot', 'capybara', 'lemur', 'gibbon', 'okapi', 'narwhal', 'numbat'].filter((w) => text.includes(w)), [])
+  same('code90 firm: what stands around them is, and so are words said to a person', ['tapir', 'aardvark', 'meerkat', 'dromedary', 'pangolin', 'shopdoor'].filter((w) => !text.includes(w)), [])
+}
+
 // The project map: agents start at the right file (src/main/code).
 export default async function code90(c: Ctx): Promise<void> {
+  const own = setUp('code90firm')
+  try { await firm(c, own) } finally { await own.tidy(c) }
+  await known(c)
+}
+
+async function known(c: Ctx): Promise<void> {
   const { check, same } = c
   const { tmp, maps, git, put, newMap, makeShop, tidy } = setUp('code90')
 

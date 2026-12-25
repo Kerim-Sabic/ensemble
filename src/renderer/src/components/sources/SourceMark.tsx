@@ -10,7 +10,7 @@ import { haveChecked, showSources, type Cites, type Numbered } from './cites'
 
 export function SiteLetter({ site, className }: { site: string; className?: string }) {
   return (
-    <span aria-hidden className={cn('inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-surface-3 text-[10.5px] font-semibold text-ink-2 select-none', className)}>
+    <span aria-hidden className={cn('inline-flex size-[17px] shrink-0 items-center justify-center rounded-[5px] text-[10px] font-semibold text-ink-3 shadow-[inset_0_0_0_1px_var(--line-2)] select-none', className)}>
       {siteLetter(site)}
     </span>
   )
@@ -28,7 +28,7 @@ export function Passage({ quote, by }: { quote: string; by: string }) {
   return (
     <figure className="m-0">
       <blockquote className="m-0 border-l-2 border-line-2 pl-2.5 text-[12.5px] leading-[1.5] break-words text-ink-2">{quote}</blockquote>
-      <figcaption className="mt-1 pl-3 text-[11px] text-ink-3">From what {by} was given</figcaption>
+      <figcaption className="mt-1 pl-3 text-[11px] text-ink-3">Quoted from the page as {by} read it</figcaption>
     </figure>
   )
 }
@@ -109,14 +109,14 @@ export function SourceMark({ cite, cites }: { cite: Numbered; cites: Cites }) {
           {...hover}
           onClick={press}
           data-source={cite.standing}
-          aria-label={unread ? `${cite.site}: not opened` : `Source ${cite.n}: ${cite.site}`}
+          aria-label={unread ? `${cite.site}: not verified` : `Source ${cite.n}: ${cite.site}`}
           className={cn(
             'ml-[3px] inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-[4px] px-[3px] align-[1.5px] text-[10px] leading-none font-semibold whitespace-nowrap tabular-nums select-none',
             unread ? 'bg-warn-soft px-[5px] text-warn shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_35%,transparent)]' : 'bg-surface-3 text-ink-3 hover:bg-active hover:text-ink',
             open && !unread && 'bg-active text-ink',
           )}
         >
-          {unread ? 'not opened' : cite.n}
+          {unread ? 'not verified' : cite.n}
         </button>
       </Popover.Trigger>
       <Popover.Portal>

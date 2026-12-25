@@ -8,6 +8,8 @@ import { useOperatorErrand } from '../operator/state'
 import { WatchView } from './WatchView'
 import { useLiveUi, type LiveTab } from './ui'
 import { useStage } from '../stage/state'
+import { NeedLine } from './Answer'
+import { Say } from './Say'
 import './live.css'
 
 // "Live": the work as it happens, what came of it, the screens agents use, and their transcripts side by side. One
@@ -26,6 +28,8 @@ export function LiveHub() {
   const open = useStore((s) => (s.chatId ? Object.values(s.screens).filter((x) => x.chatId === s.chatId).length : 0))
   const active = useStore((s) => Object.values(s.screens).some((x) => x.chatId === s.chatId && x.active))
   const operator = !!useOperatorErrand(chatId)
+  // With no chat beside it, Live has a line to write in.
+  const beside = useStage((s) => s.both)
   const screens = hands || operator || open > 0
   const tabs = useCallback(
     (now: Tab): ReactNode => (
@@ -41,7 +45,7 @@ export function LiveHub() {
         options={[
           { value: 'work', label: 'Work' },
           { value: 'summary', label: 'Summary' },
-          ...(screens ? [{ value: 'screens' as const, label: <>{active && <span className="size-1.5 animate-pulse-soft rounded-full bg-bad" />}Screens</>, badge: open || undefined }] : []),
+          ...(screens ? [{ value: 'screens' as const, label: <>{active && <span className="size-1.5 rounded-full bg-link" />}Screens</>, badge: open || undefined }] : []),
           { value: 'transcripts', label: 'Side by side' },
         ]}
       />
@@ -50,11 +54,18 @@ export function LiveHub() {
   )
   if (!chatId) return null
   const page = view === 'team' ? 'transcripts' : picked === 'screens' && screens ? 'screens' : null
-  if (!page) return <WatchView chatId={chatId} tabs={tabs} />
   return (
-    <div className="lv">
-      <div className="lv-line">{tabs(page)}</div>
-      <div className="min-h-0 flex-1">{page === 'screens' ? <LiveView /> : <TeamView />}</div>
+    <div className="lv-hub">
+      {page ? (
+        <div className="lv">
+          <div className="lv-line">{tabs(page)}</div>
+          {page === 'screens' && <NeedLine chatId={chatId} />}
+          <div className="min-h-0 flex-1">{page === 'screens' ? <LiveView /> : <TeamView />}</div>
+        </div>
+      ) : (
+        <WatchView chatId={chatId} tabs={tabs} />
+      )}
+      {!beside && page !== 'transcripts' && <Say key={chatId} chatId={chatId} />}
     </div>
   )
 }

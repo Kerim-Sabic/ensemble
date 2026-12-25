@@ -5,9 +5,9 @@
 import { WORK_MODES, type WorkMode } from '@shared/types'
 import { MODE_INFO } from '@shared/auto'
 
-/** Keep a short answer one click away, next to the usual team and single-model options. */
-export const PRIMARY_MODES: WorkMode[] = ['chat', 'quick', 'direct', 'ultra']
-/** The older, more specialised ways, one level down. Go crazy sits apart: it needs pinned Max. */
+/** The three that answer "how much of the team is this worth": the usual, less, more. */
+export const PRIMARY_MODES: WorkMode[] = ['chat', 'quick', 'ultra']
+/** The more particular ways, one level down. Go crazy sits apart: it needs pinned Max. */
 export const SPECIALIST_MODES: WorkMode[] = WORK_MODES.filter((m) => !PRIMARY_MODES.includes(m) && m !== 'gocrazy')
 
 export interface ModeState {
@@ -53,20 +53,28 @@ export function pickMode(choice: ModeChoice, s: ModeState): ModeState {
   return { mode: choice, pinned: s.pinned }
 }
 
-/** The line under each row, said for the state it is chosen from. Short: the menu stays one hint wide. */
+/** The line under each row: when to take it, said for the state it is chosen from. One line of the menu each. */
 export function modeHint(choice: ModeChoice, s: ModeState): string {
   switch (choice) {
     case 'pin':
-      return s.pinned ? 'On for this chat. Choose again to unpin' : 'Keep Max on for every message in this chat'
+      return s.pinned ? 'On for every message here. Choose again to unpin' : 'When every message in this chat needs Max'
     case 'chat':
-      return s.pinned ? 'Unpins Max. The lead picks how to work' : 'The lead picks how: alone, or with the team'
+      return s.pinned ? 'For almost everything. This unpins Max' : 'For almost everything: the lead decides how'
+    case 'quick':
+      return 'For a short question or a small change'
     case 'direct':
-      return s.pinned ? 'One model, the one you pick. Max stays pinned' : 'One model solves and checks it, no handoffs'
+      return s.pinned ? 'When one model is enough. Max stays pinned' : 'When one model is enough, without a team'
     case 'ultra':
-      return s.pinned ? 'Pinned for this chat' : 'Strongest models, high effort, targeted review'
+      return s.pinned ? 'Pinned for this chat' : 'When it has to be right. Uses more allowance'
+    case 'plan':
+      return 'When you want to agree on a plan first'
+    case 'thorough':
+      return 'When someone else should check the result'
+    case 'council':
+      return 'When you want several opinions, compared'
+    case 'research':
+      return 'When every claim needs a source'
     case 'gocrazy':
-      return s.pinned ? MODE_INFO.gocrazy.hint : 'Pin Max first'
-    default:
-      return MODE_INFO[choice].hint
+      return s.pinned ? 'When you want many versions and the best one' : 'Pin Max first'
   }
 }

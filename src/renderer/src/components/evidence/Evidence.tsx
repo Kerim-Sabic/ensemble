@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, ChevronRight, CircleDot, CircleHelp, ClipboardCopy, FileText, FolderOpen, Minus, ShieldCheck, SquareTerminal, UserCheck, X } from 'lucide-react'
 import type { Item } from '@shared/types'
-import { evidenceLine, evidenceShown, type Evidence, type EvidenceRef, type ReplyEnd, type RunState } from '@shared/trace'
+import { evidenceShown, factsOf, type Evidence, type EvidenceRef, type Fact, type ReplyEnd, type RunState } from '@shared/trace'
 import { useStore } from '@/store'
 import { api, cn, duration } from '@/lib/util'
 
@@ -86,8 +86,8 @@ function runMark(r: { ok: boolean; verdict?: RunState }): { tone: 'ok' | 'bad' |
   return r.ok ? { tone: 'ok', note: '' } : { tone: 'bad', note: 'failed' }
 }
 
-/** Parts of the one line that say something stands against the work. */
-export const WARN_PART = /(unverified|failed|inconclusive|not rerun after changes|not tested)$/
+/** The colour of a fact: what went wrong, what is open, what was seen to pass. What was only done has none. */
+export const FACT_TONE: Record<Fact['tone'], string | undefined> = { bad: 'font-medium text-bad', warn: 'font-medium text-warn', ok: 'text-ok', plain: undefined }
 
 function Section({ icon, title, count, tone, children }: { icon: React.ReactNode; title: string; count: number; tone?: 'ok' | 'warn'; children: React.ReactNode }) {
   if (!count) return null
@@ -115,9 +115,9 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
     try {
       const recs = await api.trace(chatId, { since: ev.from, until: ev.to })
       await navigator.clipboard.writeText(recs.map((r) => JSON.stringify(r)).join('\n'))
-      toast(`Copied ${recs.length} trace records.`)
+      toast(`Copied the record: ${recs.length} ${recs.length === 1 ? 'entry' : 'entries'}.`)
     } catch {
-      toast('The trace could not be copied.', 'warn')
+      toast('The record could not be copied.', 'warn')
     }
   }
   return (
@@ -189,7 +189,7 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
           </div>
         ))}
       </Section>
-      <Section icon={<CircleHelp className="size-3.5" strokeWidth={1.9} />} title="Uncertain" count={ev.uncertain.length} tone="warn">
+      <Section icon={<CircleHelp className="size-3.5" strokeWidth={1.9} />} title="Not verified" count={ev.uncertain.length} tone="warn">
         {ev.uncertain.map((u, i) => (
           <div key={i} className="px-1 py-0.5">
             <span className="text-ink">{u.what}</span>
@@ -200,10 +200,10 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
       <div className="flex items-center gap-1 pt-1.5 pb-1 text-[11.5px] text-ink-3">
         <span className="min-w-0 flex-1 truncate" title="A check counts as passed only when it could have failed and did not, on the final code: its exit was its own (or its output counted passes), tests ran, and no code changed after it.">From the record of what was done, not from what was said{ev.models.length ? ` · ${ev.models.length === 1 ? ev.models[0] : `${ev.models.length} models`}` : ''}</span>
         <button onClick={() => void copy()} className="flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1.5 hover:bg-hover hover:text-ink">
-          <ClipboardCopy className="size-3" /> Copy trace
+          <ClipboardCopy className="size-3" /> Copy record
         </button>
         <button onClick={() => void api.tracePath(chatId).then((p) => api.showInFolder(p))} className="flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1.5 hover:bg-hover hover:text-ink">
-          <FolderOpen className="size-3" /> Open trace file
+          <FolderOpen className="size-3" /> Open record file
         </button>
       </div>
     </div>
@@ -214,8 +214,8 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
 export const EvidenceBlock = memo(function EvidenceBlock({ chatId, evidenceRef, className, defaultOpen, end, stamp }: { chatId: string; evidenceRef: EvidenceRef; className?: string; defaultOpen?: boolean; end?: ReplyEnd; stamp?: string }) {
   const ev = useEvidence(chatId, evidenceRef, true, stamp)
   const [open, setOpen] = useState(!!defaultOpen)
-  const line = ev ? evidenceLine(ev) : ''
-  if (!ev || !line || (end && !evidenceShown(end, ev))) return null
+  const facts = ev ? factsOf(ev) : []
+  if (!ev || !facts.length || (end && !evidenceShown(end, ev))) return null
   const unsure = ev.uncertain.length
   return (
     <div data-evidence className={cn('animate-fade-in overflow-hidden rounded-[12px] bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]', className)}>
@@ -223,10 +223,10 @@ export const EvidenceBlock = memo(function EvidenceBlock({ chatId, evidenceRef, 
         <ShieldCheck className={cn('size-3.5 shrink-0', unsure ? 'text-ink-3' : 'text-ok')} strokeWidth={1.9} />
         <span className="shrink-0 font-semibold text-ink-2">Evidence</span>
         <span className="min-w-0 flex-1 truncate text-ink-3">
-          {line.split(' · ').map((part, i) => (
-            <span key={i}>
+          {facts.map((f, i) => (
+            <span key={f.text}>
               {i > 0 && <span className="text-ink-4"> · </span>}
-              <span className={cn(WARN_PART.test(part) ? 'font-medium text-warn' : / passed$| is met$|^reviewed by /.test(part) ? 'text-ok' : undefined)}>{part}</span>
+              <span className={FACT_TONE[f.tone]}>{f.text}</span>
             </span>
           ))}
         </span>
