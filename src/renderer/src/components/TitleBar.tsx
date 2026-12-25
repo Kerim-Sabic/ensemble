@@ -7,7 +7,6 @@ import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/l
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { DemoBar } from './DemoBar'
 import { RoomsDialogs, SharedBadge, openShare } from './rooms/Rooms'
-import { useOperatorErrand } from './operator/state'
 
 export function TitleBar() {
   const collapsed = useStore((s) => s.settings.sidebarCollapsed)
@@ -22,10 +21,6 @@ export function TitleBar() {
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const working = useStore((s) => workingIn(s, s.chatId))
-  const onScreen = useStore((s) => (s.chatId ? Object.values(s.screens).filter((sc) => sc.chatId === s.chatId && sc.active).length : 0))
-  const hands = useStore((s) => s.env.canBrowse || s.env.canControl)
-  // The Operator's browser is a screen in Live too, whatever this build can drive itself.
-  const operatorHere = !!useOperatorErrand(useStore((s) => s.chatId))
   const inChat = view === 'chat' || view === 'flow' || view === 'team' || view === 'live'
   const agentCount = chat?.agents?.filter((a) => !a.spawned?.gone).length || 0
   // The same count as the strip, the network and the Inspector: everyone in the chat who has not been
@@ -40,12 +35,13 @@ export function TitleBar() {
   const narrow = room < 820
   const views = [
     { value: 'chat', label: 'Chat' },
+    { value: 'live', label: 'Live' },
     { value: 'flow', label: 'Team', badge: agentCount ? teamSize : undefined },
-    { value: 'team', label: 'Side by side' },
-    ...(hands || operatorHere ? [{ value: 'live' as const, label: 'Live' }] : []),
   ] satisfies { value: View; label: string; badge?: number }[]
-  const currentView = views.find(v => v.value === view)?.label
-  const liveDot = onScreen > 0 && <span className="size-1.5 animate-pulse-soft rounded-full bg-bad" aria-label="Screen active" />
+  // Transcripts side by side are one of the live view's pages.
+  const shownView: View = view === 'team' ? 'live' : view
+  const currentView = views.find(v => v.value === shownView)?.label
+  const liveDot = working > 0 && <span className="size-1.5 animate-pulse-soft rounded-full bg-bad" aria-label="At work" />
 
   const permission = chat?.permission || defaultPermission
   const setPermission = (p: typeof permission): void => {
@@ -200,14 +196,14 @@ export function TitleBar() {
         }>
           <MenuLabel>Conversation views</MenuLabel>
           {views.map(v => (
-            <MenuItem key={v.value} checked={v.value === view} onSelect={() => setView(v.value)}>
+            <MenuItem key={v.value} checked={v.value === shownView} onSelect={() => setView(v.value)}>
               {v.label}{v.value === 'flow' && agentCount > 0 ? ` (${teamSize})` : ''}
             </MenuItem>
           ))}
         </Menu>
       ) : (
         <Segmented<View>
-          value={view}
+          value={shownView}
           onChange={setView}
           options={views.map(v => v.value === 'live' ? { ...v, label: <>{liveDot}Live</> } : v)}
         />

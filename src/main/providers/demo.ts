@@ -10,7 +10,7 @@ import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
 import { PartialInput } from '@shared/partial-input'
 import { liveTail } from '@shared/live'
-import { CHECKOUT, CHECKOUT_TEST, design, PRICING, testRun } from './demo-files'
+import { ACCOUNT, CHECKOUT, CHECKOUT_TEST, design, found, numbered, PRICING, PRICING_PAGES, testRun } from './demo-files'
 
 // A scripted stand-in for a real agent. It drives the real hub (tasks, messages,
 // approvals) so the interface can be exercised without using anyone's allowance.
@@ -700,7 +700,7 @@ export class DemoRuntime implements AgentRuntime {
       return text
     }
     await this.think('A goal, so this has to end finished and checked, not merely started.', 800)
-    await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pages\\Account.tsx` }, 'export function Account() { /* … */ }', 500)
+    await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pages\\Account.tsx` }, numbered(ACCOUNT), 500)
     await this.tool('Write', { file_path: `${this.o.cwd}\\src\\pages\\Pricing.tsx`, content: PRICING }, 'File created', 700)
     await this.tool('Edit', { file_path: `${this.o.cwd}\\src\\routes.tsx`, old_string: '] as const', new_string: "  { path: '/pricing', element: <Pricing /> },\n] as const" }, 'File updated', 500)
     this.wrote = true
@@ -1182,7 +1182,7 @@ export class DemoRuntime implements AgentRuntime {
     }
     if (mode === 'plan') {
       await this.think('Plan first: look, lay it out, and wait for a yes before touching anything.', 700)
-      await this.tool('Grep', { pattern: 'usePlan' }, 'src/hooks/usePlan.ts\nsrc/pages/Account.tsx', 400)
+      await this.tool('Grep', { pattern: 'usePlan' }, 'src/hooks/usePlan.ts:4:export function usePlan() {\nsrc/pages/Account.tsx:2:import { usePlan } from \'../hooks/usePlan\'\nsrc/pages/Account.tsx:8:  const { plan, period } = usePlan()', 400)
       await this.say('**The plan**\n\n1. Build the pricing page with three tiers and an annual toggle (a teammate, on a mid-sized model)\n2. Add the checkout endpoint and its webhook, with tests (another teammate, at high effort)\n3. A fresh reviewer goes over the money handling\n4. I run the tests and open the page myself\n\nRoughly 15 minutes and a small part of the allowance. The risk is the webhook trusting its input, which the review is there to catch.')
       const answers = await this.o.host.askQuestion(
         [{ question: 'Go ahead with this plan?', header: 'Plan', options: [{ label: 'Go ahead', description: 'Start the work as laid out' }, { label: 'Change something', description: 'Tell me what to do differently first' }, { label: 'Leave it', description: 'Do not start' }] }],
@@ -1328,7 +1328,7 @@ export class DemoRuntime implements AgentRuntime {
     await this.mark([], [0])
     await this.call('vault_search', { query: 'pricing tiers' })
     await this.tool('Read', { file_path: `${this.o.cwd}\\package.json` }, '{\n  "name": "storefront",\n  "scripts": { "dev": "vite", "test": "vitest" }\n}', 500)
-    await this.tool('Grep', { pattern: 'usePlan' }, 'src/hooks/usePlan.ts\nsrc/pages/Account.tsx', 500)
+    await this.tool('Grep', { pattern: 'usePlan' }, 'src/hooks/usePlan.ts:4:export function usePlan() {\nsrc/pages/Account.tsx:2:import { usePlan } from \'../hooks/usePlan\'\nsrc/pages/Account.tsx:8:  const { plan, period } = usePlan()', 500)
     const roster = await this.call('roster', {})
     const names = [...roster.matchAll(/^- (.+?) \((.+?)\)/gm)].map((m) => ({ name: m[1], kind: m[2] }))
     const claude = names.filter((n) => n.kind.startsWith('Claude'))
@@ -1443,10 +1443,10 @@ export class DemoRuntime implements AgentRuntime {
     }
     if (/title="[^"]*research/i.test(input.text)) {
       await this.think('Three comparable products, their public pricing pages, and a source for every figure.', 800)
-      await this.tool('WebSearch', { query: 'SaaS pricing page three tiers annual discount' }, '10 results', 900)
-      await this.tool('WebFetch', { url: 'https://www.example.com/pricing' }, 'Starter $0 · Team $29 · Scale $99. Annual: two months free.', 800)
-      await this.tool('WebFetch', { url: 'https://www.example.org/plans' }, 'Free · Pro $24 · Business $79. Save 20% yearly.', 800)
-      await this.tool('WebFetch', { url: 'https://www.example.net/pricing' }, 'Basic $12 · Plus $32 · Enterprise: contact us. 15% off annual.', 800)
+      await this.tool('WebSearch', { query: 'SaaS pricing page three tiers annual discount' }, found('SaaS pricing page three tiers annual discount', PRICING_PAGES), 900)
+      await this.tool('WebFetch', { url: 'https://www.example.com/pricing' }, '**Starter** $0 · **Team** $29 · **Scale** $99, per month.\n\nPay for a year and two months are free. Every plan has a 14-day trial, and no card is asked for.', 800)
+      await this.tool('WebFetch', { url: 'https://www.example.org/plans' }, '**Free** $0 · **Pro** $24 · **Business** $79, per month.\n\nSave 20% when billed yearly. Pro is marked as the most popular plan.', 800)
+      await this.tool('WebFetch', { url: 'https://www.example.net/pricing' }, '**Basic** $12 · **Plus** $32 · **Enterprise**: contact us.\n\n15% off for paying yearly. No free plan; a demo is offered instead.', 800)
       const text =
         'Done.\n\n| Product | Tiers | Annual discount | Source |\n| --- | --- | --- | --- |\n| Example.com | $0 / $29 / $99 | about 17% (two months free) | example.com/pricing, read today |\n| Example.org | $0 / $24 / $79 | 20% | example.org/plans, read today |\n| Example.net | $12 / $32 / custom | 15% | example.net/pricing, read today |\n\nAll three offer 15 to 20% for paying yearly, so 20% puts us at the generous end without standing out. The enterprise price at Example.net could not be confirmed.'
       await this.say(text)
@@ -1454,8 +1454,8 @@ export class DemoRuntime implements AgentRuntime {
     }
     if (/title="[^"]*review/i.test(input.text)) {
       await this.think('Reading it as someone who has to trust it with money, not as its author.', 800)
-      await this.tool('Read', { file_path: `${this.o.cwd}\\src\\api\\checkout.ts` }, 'export async function createCheckout(plan: Plan) { … }', 600)
-      await this.tool('Read', { file_path: `${this.o.cwd}\\src\\api\\checkout.test.ts` }, "describe('checkout', () => { … })", 500)
+      await this.tool('Read', { file_path: `${this.o.cwd}\\src\\api\\checkout.ts` }, numbered(CHECKOUT), 600)
+      await this.tool('Read', { file_path: `${this.o.cwd}\\src\\api\\checkout.test.ts` }, numbered(CHECKOUT_TEST), 500)
       await this.tool('Grep', { pattern: 'createCheckout' }, 'src/api/checkout.ts\nsrc/pages/Pricing.tsx', 400)
       await this.tool('Bash', { command: 'npx vitest run src/api --coverage', description: 'Run the API tests with coverage' }, testRun('src/api', 'Test Files  3 passed (3)\n     Tests  14 passed (14)\n  Coverage  91.4% lines'), 1100)
       const text =
@@ -1481,7 +1481,7 @@ export class DemoRuntime implements AgentRuntime {
     const file = tests ? 'src\\api\\checkout.test.ts' : api ? 'src\\api\\checkout.ts' : 'src\\pages\\Pricing.tsx'
     await this.think('Reading the existing code first so the new file matches its conventions.', 700)
     await this.call('board_read', {})
-    await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pages\\Account.tsx` }, 'export function Account() { … }', 500)
+    await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pages\\Account.tsx` }, numbered(ACCOUNT), 500)
     // The checkout owner writes the endpoint and starts a sub-agent of its own for the tests.
     if (isTask && api && !/title="[^"]*test/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) {
       await this.tool('Write', { file_path: `${this.o.cwd}\\${file}`, content: CHECKOUT }, 'File created', 900)
@@ -1526,7 +1526,7 @@ export class DemoRuntime implements AgentRuntime {
     }
     if (kind === 'Scout') {
       await this.think(`One angle only: ${what}. Sources for everything.`, 500)
-      await this.tool('WebSearch', { query: what }, '10 results', 700)
+      await this.tool('WebSearch', { query: what }, found(what, [['The year in web design', 'https://www.example.com/showcase'], ['Pages that sold the thing', 'https://www.example.org/launches'], ['Type that carries a page', 'https://type.example.net/large']]), 700)
       await this.tool('WebFetch', { url: 'https://www.example.com/showcase' }, 'A gallery of the year\'s strongest work, with notes from the jury.', 600)
       const text = `Done: ${what}.\n\n1. The strongest examples lead with one idea and a lot of space (example.com/showcase, read today)\n2. Type does the work: two sizes, one family, a tight scale (example.org/type, read today)\n3. Nothing moves without a reason; motion stays under 300 ms (example.net/motion, read today)\n\nCould not confirm: how any of them test on slow phones.`
       await this.say(text)
@@ -1601,7 +1601,7 @@ export class DemoRuntime implements AgentRuntime {
       return this.said("Verified. The scores match the screenshots, with one correction: B's craft is a 9 in dark mode, not a 10, because of a faint caption. B still leads.")
     }
     if (kind === 'Fact-check') {
-      await this.tool('WebSearch', { query: 'WCAG 2.2 contrast minimum body text' }, '10 results', 600)
+      await this.tool('WebSearch', { query: 'WCAG 2.2 contrast minimum body text' }, found('WCAG 2.2 contrast minimum body text', [['Web Content Accessibility Guidelines (WCAG) 2.2', 'https://www.w3.org/TR/WCAG22/'], ['Understanding contrast (minimum)', 'https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html']]), 600)
       await this.tool('WebFetch', { url: 'https://www.w3.org/TR/WCAG22/#contrast-minimum' }, 'Success Criterion 1.4.3: at least 4.5:1 for normal text.', 600)
       return this.said('Both claims hold.\n\n1. 4.5:1 for body text: WCAG 2.2, criterion 1.4.3 (w3.org/TR/WCAG22, read today)\n2. Small interface motion reads as slow past about 300 ms: platform motion guidelines put small transitions at 100 to 300 ms (read today)')
     }

@@ -111,7 +111,7 @@ export function stretchesOf(items: Item[], state: AgentState | undefined, now: n
         else add(it.id, 'think', it.ts, it.ts + (it.durationMs || 0), 'Thinking')
         break
       case 'assistant':
-        open = { id: it.id, from: it.ts, kind: 'write', text: it.streaming ? 'Writing the answer' : 'Wrote to you' }
+        open = { id: it.id, from: it.ts, kind: 'write', text: it.streaming ? 'Writing the answer' : 'Wrote the answer' }
         break
       case 'screen':
         add(it.id, 'screen', it.ts, it.status === 'running' ? now : it.ts + (it.durationMs || 0), it.label, it.status === 'running')
@@ -296,7 +296,7 @@ export function spentOn(lanes: Record<string, Stretch[]>, from: number, to: numb
       ms += b - a
       edges.push([a, 1], [b, -1])
       // Thinking is no step of its own, and the answer is what it was all for.
-      if (s.kind === 'think' || /^(?:Wrote to you|Writing the answer)$/.test(s.text)) continue
+      if (s.kind === 'think' || /^(?:Wrote|Writing) the answer$/.test(s.text)) continue
       const key = `${s.kind}\u0000${s.text}`
       const had = steps.get(key)
       if (!had) steps.set(key, { text: s.text, kind: s.kind, ms: b - a, times: 1, who, item: s.id, at: a, top: b - a })

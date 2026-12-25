@@ -55,18 +55,31 @@ export function takeLive(ev: LiveEvent): void {
 export const liveOf = (id: string): StepLive | undefined => now.get(id) || kept.get(id)
 export const hiddenOf = (key: string): HiddenStep | undefined => hidden.get(key)
 
-/** Redraws when anything one agent is writing or printing changes. The key is agentKey(chat, agent). */
-export function useLiveVersion(key: string): number {
+/**
+ * Redraws when anything one agent is writing or printing changes. The key is agentKey(chat, agent).
+ * `gap`: at most once in so many milliseconds, for a window too small to need every word.
+ */
+export function useLiveVersion(key: string, gap = 0): number {
   const listen = useCallback(
     (fn: () => void) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const heed = gap
+        ? (): void => {
+            timer ||= setTimeout(() => {
+              timer = undefined
+              fn()
+            }, gap)
+          }
+        : fn
       const set = heard.get(key) || new Set()
-      heard.set(key, set.add(fn))
+      heard.set(key, set.add(heed))
       return () => {
-        set.delete(fn)
+        clearTimeout(timer)
+        set.delete(heed)
         if (!set.size && heard.get(key) === set) heard.delete(key)
       }
     },
-    [key],
+    [key, gap],
   )
   return useSyncExternalStore(listen, () => version.get(key) || 0)
 }

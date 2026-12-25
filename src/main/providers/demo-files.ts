@@ -115,6 +115,50 @@ describe('handleWebhook', () => {
 })
 `
 
+export const ACCOUNT = `import { useAccount } from '../hooks/useAccount'
+import { usePlan } from '../hooks/usePlan'
+import { Button } from '../ui/Button'
+import { Row } from '../ui/Row'
+
+export function Account() {
+  const { name, email, signOut } = useAccount()
+  const { plan, period } = usePlan()
+
+  return (
+    <main className="account">
+      <h1>Your account</h1>
+      <Row label="Name">{name}</Row>
+      <Row label="Email">{email}</Row>
+      <Row label="Plan">
+        {plan.name}, paid {period === 'annual' ? 'once a year' : 'every month'}
+      </Row>
+      <Button onClick={signOut}>Sign out</Button>
+    </main>
+  )
+}
+`
+
+/** A file the way the read tool hands it over: every line with its number in front. */
+export const numbered = (text: string): string =>
+  text
+    .replace(/\n$/, '')
+    .split('\n')
+    .map((l, i) => `${String(i + 1).padStart(6)}\t${l}`)
+    .join('\n')
+
+/** What a web search hands back. */
+export const found = (query: string, pages: [title: string, url: string][]): string =>
+  `Web search results for query: "${query}"\n\nLinks: ${JSON.stringify(pages.map(([title, url]) => ({ title, url })))}`
+
+export const PRICING_PAGES: [string, string][] = [
+  ['Plans and pricing', 'https://www.example.com/pricing'],
+  ['Compare plans: Free, Pro and Business', 'https://www.example.org/plans'],
+  ['Pricing for teams of every size', 'https://www.example.net/pricing'],
+  ['What an annual discount does to churn', 'https://blog.example.com/annual-discount'],
+  ['Three tiers or four? Notes from forty pricing pages', 'https://research.example.org/pricing-pages'],
+  ['Plan names people understand', 'https://blog.example.net/plan-names'],
+]
+
 /** One version of the page an Ultra run lets four builders make. */
 export const design = (v: string): string => {
   const look: Record<string, { name: string; paper: string; ink: string; accent: string; type: string }> = {

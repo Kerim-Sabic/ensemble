@@ -7,7 +7,7 @@ import type { Item } from '@shared/types'
 import { lineCount, liveTail, screenText, type StepLive } from '@shared/live'
 import { describeTool, IMAGE_EXT, type ToolIcon } from '@shared/tools'
 import { runOf, runSummary } from '@shared/trace'
-import { progressAt } from '@shared/worktime'
+import { firstAfter, progressAt } from '@shared/worktime'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 export type ToolItem = Of<'tool'>
@@ -66,8 +66,7 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
       return { kind: 'note', id: hidden.id, icon: ask ? 'ask' : 'brief', title: w.title || (ask ? 'A question' : note ? 'A note' : 'A brief'), about: ask ? 'Asking' : note ? 'Writing to' : 'Writing a brief for', text: w.text, writing: true, to: w.to }
     }
   }
-  let end = items.length
-  if (at !== undefined) while (end > 0 && items[end - 1].ts > at) end--
+  const end = at === undefined ? items.length : firstAfter(items, at + 1)
   let words: Scene | null = null
   for (let i = end - 1; i >= Math.max(0, end - REACH); i--) {
     const it = items[i]
@@ -138,10 +137,12 @@ function stepScene(items: Item[], i: number, at: number | undefined, live: (id: 
       const word: Record<string, string> = { add: 'New', update: 'Changed', delete: 'Removed' }
       return { kind: 'found', id: it.id, icon: 'edit', title: changes.length === 1 ? 'Changed a file' : `Changed ${changes.length} files`, about: '', rows: changes.map((c) => `${word[str(c.kind)] || 'Changed'}  ${str(c.path)}`), running }
     }
-    if (now?.kind === 'file' && (now.path || path)) {
+    const w = written(input)
+    const whole = !!w && !!it.input && ![input.content, input.contents, input.old_string, input.new_string].some((v) => CUT.test(str(v)))
+    // What was seen being written stays on show, unless the row holds the whole of it: then it can be read from the top.
+    if (now?.kind === 'file' && (now.path || path) && !whole) {
       return { kind: 'code', id: it.id, path: now.path || path, change: now.change, text: now.text, lines: now.lines, old: now.old || '', oldLines: now.oldLines || 0, writing: running && !it.input, ...(failed ? { failed: it.output || 'It could not be saved.' } : {}) }
     }
-    const w = written(input)
     if (!path || !w) return null
     const text = part(w.text, p?.wrote)
     // The old text goes first, so for the first third of the time it is alone on the page.
@@ -150,7 +151,7 @@ function stepScene(items: Item[], i: number, at: number | undefined, live: (id: 
       kind: 'code', id: it.id, path, change: w.change,
       text: w.change === 'edit' && w.old ? part(w.text, f <= 0.3 ? 0 : (f - 0.3) / 0.7) : text,
       lines: w.change === 'edit' && f < 1 ? lineCount(part(w.text, f <= 0.3 ? 0 : (f - 0.3) / 0.7)) : f < 1 ? lineCount(text) : w.lines,
-      old: part(w.old, f / 0.3), oldLines: w.oldLines, writing: p ? p.wrote < 1 : running, ...(failed ? { failed: it.output || 'It could not be saved.' } : {}),
+      old: part(w.old, f / 0.3), oldLines: w.oldLines, writing: p ? p.wrote < 1 : running && !it.input, ...(failed ? { failed: it.output || 'It could not be saved.' } : {}),
     }
   }
 
@@ -317,9 +318,8 @@ export interface Mark {
 }
 
 /** The latest steps of an agent, oldest first. Reads and searches in a row are one line. */
-export function trailOf(items: Item[], max = 6, at?: number): Mark[] {
-  let end = items.length
-  if (at !== undefined) while (end > 0 && items[end - 1].ts > at) end--
+export function trailOf(items: Item[], max = 6, at?: number, live: (id: string) => StepLive | undefined = () => undefined): Mark[] {
+  const end = at === undefined ? items.length : firstAfter(items, at + 1)
   const out: Mark[] = []
   let group: { icon: ToolIcon; n: number; mark: Mark } | null = null
   for (let i = end - 1; i >= Math.max(0, end - REACH) && out.length <= max; i--) {
@@ -347,7 +347,10 @@ export function trailOf(items: Item[], max = 6, at?: number): Mark[] {
       group.mark.id = it.id
       continue
     }
-    const mark: Mark = { id: it.id, icon: d.icon, text: `${running ? d.doing : d.done}${d.target ? ` ${d.target}` : ''}`, state, ms: it.durationMs === undefined ? undefined : Math.max(0, it.durationMs - (it.wroteMs || 0)) }
+    // While a file is still being written its row has no name yet, but what is live does.
+    const w = running && !d.target ? live(it.id) : undefined
+    const target = d.target || (w?.kind === 'file' && w.path ? w.path.split(/[\\/]/).pop() || '' : '')
+    const mark: Mark = { id: it.id, icon: d.icon, text: `${running ? d.doing : d.done}${target ? ` ${target}` : ''}`, state, ms: it.durationMs === undefined ? undefined : Math.max(0, it.durationMs - (it.wroteMs || 0)) }
     if (state === 'done' && (d.icon === 'edit' || d.icon === 'write')) {
       const c = changeOf(it)
       if (c) mark.note = [c.plus ? `+${c.plus}` : '', c.minus ? `−${c.minus}` : ''].filter(Boolean).join(' ')
@@ -369,4 +372,108 @@ export function passed(sum: string | undefined): string | undefined {
   if (bad && Number(bad[1])) return `${bad[1]} failed`
   const ok = /(\d+)\s+(?:passed|passing)\b/i.exec(sum) || /(?:passed|ok)[:\s]+(\d+)/i.exec(sum)
   return ok ? `${ok[1]} passed` : undefined
+}
+
+// ───────────── a window's title ─────────────
+
+export interface Label {
+  icon: ToolIcon | 'think' | 'answer' | 'need' | 'brief' | 'ask'
+  /** What it is about: a file's name, a command, a search. */
+  title: string
+  /** The folder it is in, from the chat's own folder on. */
+  dir?: string
+  mono?: boolean
+  plus?: number
+  minus?: number
+  /** In a word: "Writing", "14 passed", "Needs you". */
+  word: string
+  state: 'live' | 'done' | 'failed' | 'need'
+}
+
+/** A path from the chat's folder on, with forward slashes: the way people write them. */
+export function within(path: string, cwd?: string): string {
+  const p = path.replace(/\\/g, '/')
+  const c = cwd?.replace(/\\/g, '/').replace(/\/+$/, '')
+  return c && p.toLowerCase().startsWith(`${c.toLowerCase()}/`) ? p.slice(c.length + 1) : p
+}
+
+function fileLabel(path: string, cwd?: string): Pick<Label, 'title' | 'dir' | 'mono'> {
+  const p = within(path, cwd)
+  const i = p.lastIndexOf('/')
+  return { title: p.slice(i + 1), ...(i > 0 ? { dir: p.slice(0, i + 1) } : {}), mono: true }
+}
+
+const site = (url: string): string => {
+  try {
+    return new URL(url).host.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+export function labelOf(s: Scene, cwd?: string, lead = true): Label {
+  switch (s.kind) {
+    case 'code': {
+      const made = s.change === 'write'
+      return {
+        ...fileLabel(s.path, cwd), icon: made ? 'write' : 'edit', ...(s.lines ? { plus: s.lines } : {}), ...(s.oldLines ? { minus: s.oldLines } : {}),
+        word: s.failed ? 'Not saved' : s.writing ? (made ? 'Writing' : 'Editing') : made ? 'Written' : 'Changed', state: s.failed ? 'failed' : s.writing ? 'live' : 'done',
+      }
+    }
+    case 'file':
+      return { ...fileLabel(s.path, cwd), icon: 'read', word: 'Read', state: 'done' }
+    case 'terminal': {
+      const sum = passed(s.sum)
+      return { icon: 'terminal', title: s.command.split('\n')[0], mono: true, word: s.state === 'writing' ? 'Typing' : s.state === 'running' ? 'Running' : sum || (s.state === 'failed' ? 'Failed' : 'Done'), state: s.state === 'failed' || /failed$/.test(sum || '') ? 'failed' : s.state === 'done' ? 'done' : 'live' }
+    }
+    case 'web': {
+      const last = s.asks[s.asks.length - 1]
+      const running = s.asks.some((a) => a.running)
+      const n = last?.results.length || 0
+      return { icon: 'web', title: last?.query || (last?.url ? site(last.url) : 'The web'), word: running ? (last?.query ? 'Searching' : 'Opening') : n ? `${n} ${n === 1 ? 'result' : 'results'}` : last?.query ? 'Searched' : 'Read', state: running ? 'live' : 'done' }
+    }
+    case 'found':
+      return { icon: s.icon, title: s.title, word: s.running ? 'Working' : s.icon === 'search' ? `${s.rows.length} found` : 'Done', state: s.running ? 'live' : 'done' }
+    case 'words':
+      return s.of === 'thinking' ? { icon: 'think', title: 'Thinking', word: '', state: s.streaming ? 'live' : 'done' } : { icon: 'answer', title: lead ? 'To you' : 'Report', word: s.streaming ? 'Writing' : 'Written', state: s.streaming ? 'live' : 'done' }
+    case 'note':
+      return { icon: s.icon, title: s.title, word: s.writing ? 'Writing' : s.about, state: s.writing ? 'live' : 'done' }
+    case 'picture':
+      return { icon: 'image', title: s.path ? within(s.path, cwd).split('/').pop() || 'A picture' : 'A picture', word: s.making ? 'Drawing' : s.caption === 'Looking at it' ? 'Looking at it' : 'Made', state: s.making ? 'live' : 'done' }
+    case 'screen':
+      return { icon: 'screen', title: s.item.label, word: s.item.status === 'running' ? 'Working' : s.item.status === 'error' ? 'Did not work' : '', state: s.item.status === 'running' ? 'live' : s.item.status === 'error' ? 'failed' : 'done' }
+    case 'need':
+      return { icon: 'need', title: s.item.kind === 'permission' ? 'Wants your OK' : s.item.kind === 'signin' ? 'Needs you to sign in' : 'Has a question', word: 'Needs you', state: 'need' }
+  }
+}
+
+/** How much there is to watch: a person's answer is wanted first, then things being made, then things being read. */
+export function interestOf(s: Scene | null): number {
+  if (!s) return 0
+  switch (s.kind) {
+    case 'need': return 9
+    case 'code': return s.writing ? 7 : 3
+    case 'terminal': return s.state === 'running' || s.state === 'writing' ? 6 : 2
+    case 'picture': return s.making ? 6 : 4
+    case 'screen': return s.item.status === 'running' ? 6 : 4
+    case 'web': return s.asks.some((a) => a.running) ? 5 : 3
+    case 'words': return s.of === 'answer' ? (s.streaming ? 5 : 2) : 1
+    case 'found': return s.running ? 4 : 2
+    case 'note': return s.writing ? 4 : 1
+    case 'file': return 2
+  }
+}
+
+/**
+ * Whose window is the large one while nobody has picked: the one there is most to see in. It stays with an agent
+ * for as long as that agent has something going on, so the view does not hop from one to the next.
+ */
+export function pickStage(who: { id: string; busy: boolean; interest: number }[], now: string | null): string | null {
+  const held = who.find((w) => w.id === now)
+  const need = who.find((w) => w.interest === 9)
+  if (need) return need.id
+  if (held?.busy && held.interest >= 2) return held.id
+  const best = who.filter((w) => w.busy).sort((a, b) => b.interest - a.interest)[0]
+  if (!best) return held ? held.id : who[0]?.id || null
+  return held?.busy && best.interest <= held.interest ? held.id : best.id
 }

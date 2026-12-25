@@ -41,7 +41,7 @@ type ScreenItem = Extract<Item, { kind: 'screen' }>
 import type { ActivityItem } from './blocks'
 export type { ActivityItem } from './blocks'
 
-const ICONS: Record<ToolIcon, typeof FileText> = {
+export const ICONS: Record<ToolIcon, typeof FileText> = {
   read: FileText,
   edit: FilePen,
   write: FilePlus2,

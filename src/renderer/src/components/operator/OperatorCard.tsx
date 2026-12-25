@@ -13,7 +13,7 @@ export function OperatorCard({ account }: { account: Account }) {
   const openChat = useStore((s) => s.openChat)
   const setView = useStore((s) => s.setView)
   const setModal = useStore((s) => s.setModal)
-  const setLive = useStore((s) => s.setLive)
+  const watch = useStore((s) => s.watch)
   const e = view?.errand
   const spend = view?.spend
   const share = spend?.limit ? Math.min(1, spend.month / spend.limit) : 0
@@ -24,8 +24,7 @@ export function OperatorCard({ account }: { account: Account }) {
   const open = (): void => {
     if (e) {
       void openChat(e.chatId).then(() => {
-        setLive({ key: 'operator', step: null })
-        setView('live')
+        watch('operator')
       })
     } else setModal({ kind: 'settings' })
   }

@@ -2,13 +2,14 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Command } from 'cmdk'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
+import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
 import { isBusy, leadOf, useStore } from '@/store'
 import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
+import { openWork } from './live/open'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
@@ -153,7 +154,7 @@ function SignedInSites() {
     <div className="border-t border-line py-3">
       <div className="text-[13px] font-medium">Sites the team is signed in to</div>
       <div className="mt-0.5 text-[12px] leading-snug text-ink-3">
-        Every teammate's browser shares these sign-ins. Sign in ahead of time from the Live view, or when an agent asks. Forgetting a site signs the team out of it.
+        Every teammate's browser shares these sign-ins. Sign in ahead of time under Live, Screens, or when an agent asks. Forgetting a site signs the team out of it.
       </div>
       {sites.length ? (
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -934,14 +935,16 @@ const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = 
   { keys: ['Ctrl', 'B'], what: 'Show or hide the sidebar' },
   { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
   { keys: ['Ctrl', '1'], what: 'Chat' },
-  { keys: ['Ctrl', '2'], what: 'Team: who is talking to whom' },
-  { keys: ['Ctrl', '3'], what: 'Everyone side by side' },
-  { keys: ['Ctrl', '4'], what: 'Live: watch the team work a screen' },
+  { keys: ['Ctrl', '2'], what: 'Live: watch the work, or go back to any moment of it' },
+  { keys: ['Ctrl', '3'], what: 'Team: who is talking to whom' },
+  { keys: ['Ctrl', '4'], what: 'Everyone’s chats side by side' },
   { keys: ['Ctrl', '0'], what: 'Mission control: every chat being worked on' },
   { keys: ['Alt', '↓'], what: 'Next chat' },
   { keys: ['Alt', '↑'], what: 'Previous chat' },
   { keys: ['Alt', 'J'], what: 'Jump to what is waiting for you' },
-  { keys: ['←', '→'], what: 'Step through what was done on a screen' },
+  { keys: ['Space'], what: 'In Live: replay the work, or pause' },
+  { keys: ['1', '…', '9'], what: 'In Live: an agent’s window large' },
+  { keys: ['←', '→'], what: 'In Live: the step before, or the next one' },
   { keys: ['Ctrl', ','], what: 'Settings' },
   { keys: ['Enter'], what: 'Send' },
   { keys: ['Shift', 'Enter'], what: 'New line' },
@@ -1207,14 +1210,20 @@ export function Palette() {
 
         {chatId && (
           <Command.Group heading="This chat">
-            <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs timeline" onSelect={go(() => setView('flow'))}>
-              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '2']} />
+            <Command.Item className={itemClass} value="live view watch the work code terminal timeline replay what is it doing" onSelect={go(() => openWork())}>
+              <Radio /> <span className="flex-1">Live: watch the work</span> <Hint keys={['Ctrl', '2']} />
             </Command.Item>
-            <Command.Item className={itemClass} value="team view everyone side by side" onSelect={go(() => setView('team'))}>
-              <LayoutGrid /> <span className="flex-1">Everyone side by side</span> <Hint keys={['Ctrl', '3']} />
+            <Command.Item className={itemClass} value="where the time went what came out results how long replay" onSelect={go(() => openWork({ tab: 'summary' }))}>
+              <Timer /> <span className="flex-1">What came out, and where the time went</span>
             </Command.Item>
-            <Command.Item className={itemClass} value="live view watch screen browser computer replay" onSelect={go(() => setView('live'))}>
-              <MousePointerClick /> <span className="flex-1">Live: watch the team work a screen</span> <Hint keys={['Ctrl', '4']} />
+            <Command.Item className={itemClass} value="live screens browser computer watch screen sign in" onSelect={go(() => openWork({ tab: 'screens' }))}>
+              <MousePointerClick /> <span className="flex-1">Live: the screens agents use</span>
+            </Command.Item>
+            <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs" onSelect={go(() => setView('flow'))}>
+              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '3']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="team view everyone side by side transcripts" onSelect={go(() => setView('team'))}>
+              <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span> <Hint keys={['Ctrl', '4']} />
             </Command.Item>
             <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
               <PanelRight /> <span className="flex-1">Show or hide the activity panel</span> <Hint keys={['Ctrl', 'I']} />

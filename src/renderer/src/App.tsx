@@ -10,13 +10,12 @@ import { ConnectorsDialog } from './components/ConnectorsDialog'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
 import { ChatView } from './components/chat/ChatView'
-import { TeamView } from './components/TeamView'
 import { TeamFlow } from './components/TeamFlow'
 import { CortexView } from './components/cortex/CortexView'
 import { CortexSearch } from './components/cortex/Search'
 import { BringKnowledge } from './components/cortex/BringKnowledge'
 import { useCortex } from './components/cortex/cortexStore'
-import { LiveView } from './components/screen/LiveView'
+import { LiveHub } from './components/live/LiveHub'
 import { LibraryView } from './components/LibraryView'
 import { InboxView } from './components/watches/InboxView'
 import { WatchEditor } from './components/watches/WatchEditor'
@@ -133,7 +132,7 @@ export function App() {
         s.setView(s.view === 'now' ? 'chat' : 'now')
       } else if (s.chatId && (k === '1' || k === '2' || k === '3' || k === '4')) {
         e.preventDefault()
-        s.setView(k === '1' ? 'chat' : k === '2' ? 'flow' : k === '3' ? 'team' : 'live')
+        s.setView(k === '1' ? 'chat' : k === '2' ? 'live' : k === '3' ? 'flow' : 'team')
       }
     }
     window.addEventListener('keydown', onKey)
@@ -151,11 +150,10 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           <TitleBar />
           <main className={cn('relative min-h-0 flex-1 overflow-hidden bg-surface shadow-panel', 'mr-1.5 mb-1.5 rounded-[12px]')}>
-            <div key={effectiveView} className="h-full animate-fade-in">
+            <div key={effectiveView === 'team' ? 'live' : effectiveView} className="h-full animate-fade-in">
               {effectiveView === 'chat' && <ChatView />}
               {effectiveView === 'flow' && <TeamFlow />}
-              {effectiveView === 'team' && <TeamView />}
-              {effectiveView === 'live' && <LiveView />}
+              {(effectiveView === 'live' || effectiveView === 'team') && <LiveHub />}
               {effectiveView === 'memory' && <CortexView />}
               {effectiveView === 'library' && <LibraryView />}
               {effectiveView === 'now' && <NowView />}

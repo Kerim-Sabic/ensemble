@@ -143,6 +143,16 @@ export function describeTool(name: string, input: unknown): ToolSummary {
         return { icon: 'team', doing: 'Cancelling a task', done: 'Cancelled a task', target: str(i.id) }
       case 'task_status':
         return { icon: 'team', doing: 'Checking tasks', done: 'Checked tasks', target: '' }
+      case 'resume_work':
+        return { icon: 'team', doing: 'Picking up interrupted work', done: 'Picked up interrupted work', target: '' }
+      case 'rate_work':
+        return { icon: 'team', doing: 'Rating the work', done: 'Rated the work', target: '' }
+      case 'watch_start':
+        return { icon: 'todo', doing: 'Setting up a watch', done: 'Set up a watch', target: oneLine(str(i.name), 60) }
+      case 'watch_stop':
+        return { icon: 'todo', doing: 'Stopping a watch', done: 'Stopped a watch', target: '' }
+      case 'watch_list':
+        return { icon: 'todo', doing: 'Checking the watches', done: 'Checked the watches', target: '' }
       case 'memory_save':
         return { icon: 'memory', doing: 'Remembering', done: 'Remembered', target: oneLine(str(i.title), 70) }
       case 'memory_search':

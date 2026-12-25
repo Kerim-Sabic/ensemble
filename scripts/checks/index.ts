@@ -41,6 +41,7 @@ import handoff8 from './handoff8'
 import live90 from './live90'
 import timeline90 from './timeline90'
 import scene90 from './scene90'
+import outcome90 from './outcome90'
 import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
 import social65 from './social65'
@@ -223,6 +224,7 @@ export const CHECKS: [string, Checks][] = [
   ['watch it work: code, commands and output as they happen (live90)', live90],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
+  ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
   ['links in replies', links],
   ['picture work', images],
   ['skills the team has learned', skills],

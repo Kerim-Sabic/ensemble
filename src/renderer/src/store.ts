@@ -40,6 +40,7 @@ import { drafts, newSlot } from './components/chat/drafts'
 import { settleMoves } from './components/chat/moves'
 import { appendStream, takeStream } from './lib/streams'
 import { takeLive } from './components/live/feed'
+import { useLiveUi } from './components/live/ui'
 
 /**
  * 'flow' is the Team view (who is talking to whom); 'team' is everyone's chat side by side;
@@ -719,6 +720,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     watch(k, step = null, control = false) {
+      useLiveUi.getState().set({ tab: 'screens' })
       set({ view: 'live', live: { key: k, step, control } })
     },
 
