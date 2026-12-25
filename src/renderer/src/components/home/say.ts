@@ -34,14 +34,16 @@ export function shortName(title: string, max = 34): string {
   return `${(at > max * 0.5 ? cut.slice(0, at) : cut).replace(/(?:[\s,.;:!?…-]+(?:\w{1,2}|and|the|for|with|from|that))*[\s,.;:!?…-]*$/i, '')}…`
 }
 
+/** The chats that are said as needing the person and not as at work too. Finished changes to review hold nobody up: the work beside them goes on, and is still shown. */
+export const heldUp = (needs: Want[]): Set<string> => new Set(needs.flatMap((w) => (w.kind === 'chat' && w.why !== 'review' ? [w.chatId] : [])))
+
 const greeting = (hour: number): string => (hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening')
 
 export function sayNow(m: Moment): Said {
   const name = (id: string): string => shortName(m.title(id))
   const about = (w: Want): string => wantSentence(w, w.kind === 'chat' ? name(w.chatId) : '')
-  // A chat that needs the person is said once, as that.
-  const asking = new Set(m.needs.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])))
-  const on = m.working.filter((id) => !asking.has(id))
+  const held = heldUp(m.needs)
+  const on = m.working.filter((id) => !held.has(id))
   const work = on.length === 1 ? `“${name(on[0])}” is at work` : `${on.length} chats are at work`
   const read = m.ready.length === 1 ? about(m.ready[0]) : `${m.ready.length} replies are ready to read`
   const also = [...(m.ready.length ? [read] : []), ...(on.length ? [work] : [])]
@@ -51,6 +53,8 @@ export function sayNow(m: Moment): Said {
   if (n) {
     const first = m.needs[0]
     const one = m.needs.length === 1 && n === 1
+    // The one chat the title names, with changes to review and still at it.
+    if (one && first.kind === 'chat' && on.length === 1 && on[0] === first.chatId) also.splice(0, also.length, 'It is still at work', ...also.slice(0, -1))
     return { kind: 'needs', title: one ? about(first) : needWords(n), sub: line(one ? also : [`First: ${about(first)}`, ...(on.length ? [work] : [])]), act: { label: wantDetail(first).action, want: first } }
   }
   if (m.ready.length) return { kind: 'ready', title: read, sub: line([...(m.ready.length > 1 ? [`First: ${about(m.ready[0])}`] : []), ...(on.length ? [work] : [])]) || 'Nothing needs you.', act: { label: 'Read it', want: m.ready[0] } }
