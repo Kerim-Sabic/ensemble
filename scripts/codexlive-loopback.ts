@@ -598,10 +598,42 @@ async function within(name: string, part: Promise<void>, ms = 100_000): Promise<
   await Promise.race([part, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`${name} did not finish within ${ms / 1000} s`)), ms) })]).finally(() => clearTimeout(timer))
 }
 
+/** The same for words given while a command runs, and for Stop while it writes. */
+async function timingMid(): Promise<void> {
+  const words: Record<Kind, number[]> = { old: [], new: [] }
+  const stops: Record<Kind, number[]> = { old: [], new: [] }
+  for (let i = 0; i < 5; i++) {
+    for (const kind of i % 2 ? (['new', 'old'] as const) : (['old', 'new'] as const)) {
+      const a = new Agent(kind)
+      a.send(`mid-${kind}-${i} [[long]]`)
+      await until('the command to start', () => a.of('tool-start').length > 0)
+      await pause(150)
+      let at = performance.now()
+      a.rt.steer!({ text: `MID-${kind}-${i}`, origin: { kind: 'human' } })
+      await a.end()
+      words[kind].push(Math.round(carrying(`MID-${kind}-${i}`)!.at - at))
+      a.send(`stream-${kind}-${i} [[stream]]`)
+      await until('the reply to begin', () => !!carrying(`stream-${kind}-${i}`))
+      await pause(200)
+      at = performance.now()
+      void a.rt.interrupt()
+      await a.end(2)
+      stops[kind].push(Math.round(performance.now() - at))
+      a.rt.dispose()
+    }
+  }
+  const row = (n: number[]): string => `${String(median(n)).padStart(5)} ms   (${Math.min(...n)} to ${Math.max(...n)})`
+  console.log('\n5 runs each, alternating, median:')
+  console.log(`  words during a command, until the model has them    before ${row(words.old)}   now ${row(words.new)}`)
+  console.log(`  Stop while it writes, until the reply has ended     before ${row(stops.old)}   now ${row(stops.new)}\n`)
+  pass('Words during a command and Stop, timed.')
+}
+
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith('-'))
 const failures: string[] = []
 try {
   if (!wanted.length || wanted.includes('timing')) await within('timing', timing())
+  if (!wanted.length || wanted.includes('mid')) await within('mid', timingMid())
   // Parts that share a file, or change how programs start, go one after another; the rest side by side.
   const alone = ['rows', 'stop', 'killed', 'fallback']
   const run = async (name: string): Promise<void> => {
