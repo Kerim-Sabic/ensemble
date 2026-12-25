@@ -26,8 +26,8 @@ export function MarksRow({ marks, chatId }: { marks: PageMarks; chatId?: string 
                 aria-label={`Change ${m.n}: ${lineOf(m)}. Show it in the result`}
                 className={cn('flex w-full items-center gap-2.5 rounded-[11px] p-1.5 text-left outline-none focus-visible:shadow-[inset_0_0_0_1.5px_var(--action)]', chatId && 'hover:bg-hover')}
               >
-                <span className="relative h-[46px] w-[70px] shrink-0 overflow-hidden rounded-[7px] bg-surface shadow-[inset_0_0_0_1px_var(--line)]">
-                  {m.shot && <img src={api.fileUrl(m.shot)} alt="" loading="lazy" className="size-full object-cover object-left-top" />}
+                <span className="relative h-[54px] w-[81px] shrink-0 overflow-hidden rounded-[7px] bg-surface shadow-[inset_0_0_0_1px_var(--line)]">
+                  {m.shot && <img src={api.fileUrl(m.shot)} alt="" loading="lazy" className="size-full object-cover" />}
                   <span className={cn('absolute grid size-[17px] place-items-center rounded-full bg-[#2b63f0] text-[10px] font-bold text-white tabular shadow-[0_0_0_1.5px_#fff]', m.shot ? 'top-1 left-1' : 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2')}>{m.n}</span>
                 </span>
                 <span className="min-w-0 flex-1">

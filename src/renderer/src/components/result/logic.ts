@@ -109,6 +109,21 @@ export function placeBubble(anchor: Box, size: Area, stage: Area, keep = { top: 
   return { x: cx(anchor.x + anchor.w - size.w - gap), y: cy(anchor.y + gap), side: 'over' }
 }
 
+export const CROP = { ratio: 3 / 2, min: 150, max: 300, pad: 10 }
+/**
+ * The part of the stage a spot's small picture shows: the whole element when it is small, the part that was clicked
+ * when it is large. Always the same shape, and never so wide that words in it stop being readable in a row of the chat.
+ * `hit` is where the click fell inside the element, from 0 to 1.
+ */
+export function cropOf(box: Box, f: Fit, hit?: { x: number; y: number }): Box {
+  const s = toStage(box, f)
+  const w = Math.max(CROP.min, Math.min(CROP.max, Math.max(s.w + CROP.pad * 2, (s.h + CROP.pad * 2) * CROP.ratio)))
+  const h = w / CROP.ratio
+  const along = (start: number, len: number, size: number, at: number): number =>
+    len + CROP.pad * 2 <= size ? start + len / 2 - size / 2 : Math.max(start - CROP.pad, Math.min(start + len + CROP.pad - size, start + len * Math.max(0, Math.min(1, at)) - size / 2))
+  return { x: Math.round(along(s.x, s.w, w, hit?.x ?? 0.5)), y: Math.round(along(s.y, s.h, h, hit?.y ?? 0.5)), w: Math.round(w), h: Math.round(h) }
+}
+
 /** Two corners of a drag, as a box. */
 export const boxOf = (a: { x: number; y: number }, b: { x: number; y: number }): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) })
 /** The mouse moved far enough to mean an area and not a click. */
@@ -136,6 +151,8 @@ export interface Pin {
   state: 'draft' | 'sent' | 'done'
   /** The version that was on show when it was sent. */
   sentVersion?: number
+  /** Where the click fell inside the element, from 0 to 1: the small picture is taken around it. */
+  hit?: { x: number; y: number }
   shot?: string
 }
 

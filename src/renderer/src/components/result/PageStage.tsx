@@ -12,7 +12,7 @@ import { Tray } from './Tray'
 import { Divider, Sides } from './Views'
 import { NONE, engine, onPage, usePins } from './engine'
 import {
-  PIN, areaNow, boxOf, cap, dragged, empty, fit, labelSpot, outlineOf, palette, pinSpot, renumber, sameBox, sayMarks, seen, toMarks, toStage,
+  PIN, areaNow, boxOf, cap, cropOf, dragged, empty, fit, labelSpot, outlineOf, palette, pinSpot, renumber, sameBox, sayMarks, seen, toMarks, toStage,
   type Area, type Pin, type SizeKey,
 } from './logic'
 
@@ -121,7 +121,9 @@ export function PageStage({
     track()
   }, [chatId, shown.id, track, tryOn])
 
+  const scrolled = useRef({ x: 0, y: 0 })
   useEffect(() => onPage(() => frame.current, (n) => {
+    scrolled.current = n.scroll
     if (n.kind === 'ready') ready()
     else track()
     queueHover()
@@ -145,10 +147,29 @@ export function PageStage({
     if (!quiet) return
     const t = setTimeout(() => {
       if (useStore.getState().modal || document.hidden) return
-      void engine().shot(id).then((path) => { if (path) usePins.getState().addShot(shown.id, shown.version, { path }) })
+      const scroll = { ...scrolled.current }
+      void engine().shot(id).then((path) => { if (path) usePins.getState().addShot(shown.id, shown.version, { path, scroll }) })
     }, 900)
     return () => clearTimeout(t)
   }, [quiet, id, shown.id, shown.version, f.w, f.h, f.scale])
+
+  // Before and now show the same part of the page: it goes to where the earlier picture was taken, and back after.
+  const showing = !!before && (compare || peek)
+  const back = useRef<{ x: number; y: number } | null>(null)
+  const wasAt = before?.scroll
+  useEffect(() => {
+    if (!loaded) return
+    const cur = scrolled.current
+    if (showing && wasAt) {
+      if (Math.abs(cur.x - wasAt.x) + Math.abs(cur.y - wasAt.y) < 1) return
+      back.current = back.current || { ...cur }
+      void engine().scroll(id, { x: wasAt.x - cur.x, y: wasAt.y - cur.y })
+    } else if (!showing && back.current) {
+      const to = back.current
+      back.current = null
+      void engine().scroll(id, { x: to.x - cur.x, y: to.y - cur.y })
+    }
+  }, [showing, wasAt?.x, wasAt?.y, loaded, id])
 
   // ───────────── what is under the mouse ─────────────
 
@@ -265,15 +286,13 @@ export function PageStage({
       const b = outlineOf(p)
       const v = b && seen(b, fit)
       if (!v) return
-      const pad = 18
-      const w = Math.min(560, v.w * fit.scale + pad * 2)
-      const h = Math.min(340, v.h * fit.scale + pad * 2)
-      const path = await engine().shot(id, { x: r.left + v.x * fit.scale - pad, y: r.top + v.y * fit.scale - pad, w, h })
+      const c = cropOf(v, fit, p.hit && !p.area ? { x: (b.x + b.w * p.hit.x - v.x) / (v.w || 1), y: (b.y + b.h * p.hit.y - v.y) / (v.h || 1) } : undefined)
+      const path = await engine().shot(id, { x: r.left + c.x - fit.x, y: r.top + c.y - fit.y, w: c.w, h: c.h })
       if (path) usePins.getState().setPins(chatId, (pins) => pins.map((x) => (x.id === p.id ? { ...x, shot: path } : x)))
     }))
   }
 
-  const addPin = (at: PointedAt, more: boolean, area?: Box): void => {
+  const addPin = (at: PointedAt, more: boolean, area?: Box, spot?: { x: number; y: number }): void => {
     // The hover outline steps aside: the chosen element gets its own outline and number.
     drawHover(null)
     const pins = usePins.getState().pins[chatId] || NONE
@@ -285,7 +304,7 @@ export function PageStage({
     }
     if (pins.filter((p) => p.shownId === shown.id && p.state === 'draft').length >= MARK_LIMITS.marks) return say(`${MARK_LIMITS.marks} changes is the most for one message. Send these first.`)
     const lead0 = more ? pins.find((p) => p.id === selRef.current[0]) : undefined
-    const pin: Pin = { id: uid(), n: 0, shownId: shown.id, at, text: lead0?.text || '', tried: lead0 && !area ? { ...lead0.tried } : {}, box: at.box, state: 'draft', ...(area ? { area: { x: area.x - at.box.x, y: area.y - at.box.y, w: area.w, h: area.h } } : {}) }
+    const pin: Pin = { id: uid(), n: 0, shownId: shown.id, at, text: lead0?.text || '', tried: lead0 && !area ? { ...lead0.tried } : {}, box: at.box, state: 'draft', ...(spot && at.box.w && at.box.h ? { hit: { x: (spot.x - at.box.x) / at.box.w, y: (spot.y - at.box.y) / at.box.h } } : {}), ...(area ? { area: { x: area.x - at.box.x, y: area.y - at.box.y, w: area.w, h: area.h } } : {}) }
     if (!more) closeBubble(false)
     setPins(chatId, (list) => renumber([...list.filter((p) => !(p.shownId === shown.id && p.state === 'done')), pin]))
     setSel(more ? [...selRef.current, pin.id] : [pin.id])
@@ -296,7 +315,7 @@ export function PageStage({
     const up = probe.current?.up || 0
     const h = hover.current
     const at = h?.at && Math.abs(h.x - p.x) < 1.5 && Math.abs(h.y - p.y) < 1.5 && h.up === up ? h.at : await engine().point(id, { ...p, up })
-    if (at) addPin(at, more)
+    if (at) addPin(at, more, undefined, p)
   }
 
   const change = (patch: { text?: string; tried?: Record<string, string | null>; words?: string }): void => {
