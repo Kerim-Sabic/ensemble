@@ -2,9 +2,12 @@ import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Undo } from '../../src/main/undo'
 import { Engine } from '../../src/main/undo/engine'
 import type { Work } from '../../src/main/undo/record'
 import { lineCounts } from '../../src/main/undo/record'
+import { patched, Steps, writesTo } from '../../src/main/undo/steps'
+import { sha } from '../../src/main/undo/store'
 import { refused } from '../../src/main/undo/take'
 import type { UndoFile } from '../../src/shared/undo'
 import type { Account, Chat, Item } from '../../src/shared/types'
@@ -52,14 +55,40 @@ export default async function (c: Ctx): Promise<void> {
     return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)))
   }
   const later = (): Promise<void> => c.pause(60)
-  const edit = (agent: string, ...paths: string[]): Work => ({ agent, kind: 'edit', paths, start: Date.now(), end: Date.now() })
-  const ran = (agent: string, start: number, command = 'node build.js'): Work => ({ agent, kind: 'command', command, start, end: Date.now() })
+  // How the folder was when the request began, and after each step: what the app itself would have seen.
+  let here = ''
+  let known = new Map<string, string | null>()
+  const id = (full: string): string | null => { try { return fs.lstatSync(full).isDirectory() ? 'folder' : sha(fs.readFileSync(full)) } catch { return null } }
+  const lookAt = (root: string): void => {
+    here = root
+    known = new Map()
+    const walk = (dir: string): void => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.name === '.git' || e.isSymbolicLink()) continue
+        known.set(path.join(dir, e.name), id(path.join(dir, e.name)))
+        if (e.isDirectory()) walk(path.join(dir, e.name))
+      }
+    }
+    walk(root)
+  }
+  const saw = (files: string[], names: string[] = []): Work['saw'] => {
+    const seen = files.map((f) => path.resolve(here, f)).map((full) => {
+      const from = known.get(full) ?? null
+      const to = id(full)
+      known.set(full, to)
+      return { path: full, from, to, sure: true }
+    }).filter((s) => s.from !== s.to)
+    return { seen: seen.filter((s) => s.from !== 'folder' && s.to !== 'folder'), gone: seen.filter((s) => s.from === 'folder').map((s) => s.path), names }
+  }
+  const edit = (agent: string, ...paths: string[]): Work => ({ agent, kind: 'edit', paths, start: Date.now(), end: Date.now(), saw: saw(paths) })
+  const ran = (agent: string, start: number, command = 'node build.js'): Work => ({ agent, kind: 'command', command, start, end: Date.now(), saw: saw(writesTo(command, here), writesTo(command, here)) })
   let n = 0
   /** A request from start to end in this folder: what `during` does, and the record it returns. */
   const request = async (engine: Engine, chatId: string, root: string, during: () => Work[] | Promise<Work[]>, more: { others?: string[]; shared?: boolean } = {}): Promise<string> => {
     const reqId = `req${++n}`
     await later()
     await engine.open({ chatId, reqId, root, title: `Request ${n}`, at: Date.now(), carry: false })
+    lookAt(root)
     await later()
     const work = await during()
     await engine.close({ chatId, work, others: more.others || [], shared: !!more.shared, turnIds: [] })
@@ -107,7 +136,7 @@ export default async function (c: Ctx): Promise<void> {
         put(root, 'bin.dat', Buffer.from([9, 0, 9]))
         put(root, '.env', 'SECRET=after\n')
         put(root, 'node_modules/x/index.js', 'y\n')
-        return [edit('Ana', 'src/app.ts', path.join(root, 'docs/Čitanje — upute.md')), edit('Bo', 'src/deep/new/added.ts', 'thing/part.txt'), ran('Cy', Date.now() - 2000, 'rm -rf src/old.ts box && mv src/move.ts src/moved.ts')]
+        return [edit('Ana', 'src/app.ts', path.join(root, 'docs/Čitanje — upute.md')), edit('Bo', 'src/deep/new/added.ts', 'thing/part.txt'), ran('Cy', Date.now() - 2000, 'rm -rf src/old.ts thing && mv src/move.ts src/moved.ts && mv Case.ts case.ts && node pack.js > bin.dat && cp made box')]
       })
       const after = all(root)
       const list = engine.list('k')
@@ -246,6 +275,7 @@ export default async function (c: Ctx): Promise<void> {
         fs.unlinkSync(path.join(root, 'f28.txt'))
       } })
       const at = Date.now()
+      lookAt(root)
       await engine.open({ chatId: 'r', reqId: 'race', root, title: 'Race', at, carry: false })
       put(root, 'f01.txt', 'f01.txt after\n')
       await engine.close({ chatId: 'r', work: [edit('Ana', 'f01.txt', 'f29.txt', 'f28.txt', 'born.txt')], others: [], shared: false, turnIds: [] })
@@ -260,6 +290,7 @@ export default async function (c: Ctx): Promise<void> {
       await request(new Engine({ dir: path.join(kept, 'undo'), data: kept }), 'w', second, () => [])
       let late = false
       const quick = new Engine({ dir: path.join(kept, 'undo'), data: kept, hook: (step) => { if (step === 'listed' && !late) { late = true; put(second, 'f29.txt', 'f29.txt after\n') } } })
+      lookAt(second)
       await quick.open({ chatId: 'r2', reqId: 'race2', root: second, title: 'Race', at: Date.now(), carry: false })
       await quick.close({ chatId: 'r2', work: [edit('Ana', 'f29.txt')], others: [], shared: false, turnIds: [] })
       same('race: with a copy already kept, it is put back to exactly what it was', [by(quick.preview('r2', 'race2').files)['f29.txt'], quick.apply('r2', 'race2', ['f29.txt'], 'undo').done, fs.readFileSync(path.join(second, 'f29.txt'), 'utf8')], ['changed/ready/ticked/Ana', ['f29.txt'], 'f29.txt before\n'])
@@ -284,7 +315,7 @@ export default async function (c: Ctx): Promise<void> {
         put(root, 'a.txt', 'a by an agent, then by hand\n')
         put(root, 'b.txt', 'b by an agent\n')
         const long = Date.now() - 20_000
-        return [{ agent: 'Ana', kind: 'edit', paths: ['a.txt'], start: long, end: long }, edit('Ana', 'b.txt')]
+        return [{ agent: 'Ana', kind: 'edit', paths: ['a.txt'], start: long, end: long, saw: { seen: [{ path: path.join(root, 'a.txt'), from: sha(Buffer.from('a\n')), to: sha(Buffer.from('a by an agent\n')), sure: true }], gone: [], names: [] } }, edit('Ana', 'b.txt')]
       })
       same('a hand on it: written well after the agent was done with it, it is not ticked', by(engine.preview('h', reqId).files), { 'a.txt': 'changed/ready/unticked/Ana', 'b.txt': 'changed/ready/ticked/Ana' })
     }
@@ -392,6 +423,7 @@ export default async function (c: Ctx): Promise<void> {
           armed = phase === 'open'
           try { await engine.open({ chatId: 'y', reqId: 'take', root, title: 'T', at: Date.now(), carry: false }) } catch (e) { if (!(e instanceof Stop)) throw e }
           // A stop while opening leaves no way back for that request; the next one has it whole.
+          lookAt(root)
           if (phase === 'open') { await later(); await engine.open({ chatId: 'y', reqId: 'take', root, title: 'T', at: Date.now(), carry: false }) }
           await later()
           const work = change(root)
@@ -415,9 +447,10 @@ export default async function (c: Ctx): Promise<void> {
       await later()
       put(root, 'a.txt', 'a, then the person\n')
       await engine.open({ chatId: 'c', reqId: 'other', root, title: 'ignored', at: Date.now(), carry: true })
+      lookAt(root)
       put(root, 'b.txt', 'b2\n')
       await engine.close({ chatId: 'c', work: [edit('Ana', 'a.txt'), edit('Bo', 'b.txt')], others: [], shared: false, turnIds: [] })
-      same('carried on: still one request, and what the person changed in between is not ticked', [engine.list('c').length, engine.list('c')[0].id, by(engine.preview('c', reqId).files)['a.txt'], ticked(engine.preview('c', reqId).files)], [1, reqId, 'changed/ready/unticked/-', ['b.txt']])
+      same('carried on: still one request, and what the person changed in between is not ticked', [engine.list('c').length, engine.list('c')[0].id, by(engine.preview('c', reqId).files)['a.txt'], ticked(engine.preview('c', reqId).files)], [1, reqId, 'changed/ready/unticked/Ana', ['b.txt']])
       const blobs = (): number => fs.readdirSync(path.join(data, 'undo', 'blobs'), { recursive: true }).filter((f) => String(f).length > 40).length
       const some = blobs()
       engine.sweep(Date.now() + 15 * 86400e3)
@@ -430,6 +463,397 @@ export default async function (c: Ctx): Promise<void> {
       engine.forget('gone')
       same('a deleted chat takes its entries with it', [engine.list('gone'), engine.preview('gone', r2).ok], [[], false])
       same('lines: an unchanged middle is not counted', lineCounts('a\nb\nc\n', 'a\nx\nb\nc\ny\n'), { added: 2, removed: 0 })
+    }
+
+    // ───────────── never the person's own work, never a file lost ─────────────
+    {
+      const part = async (name: string, run: () => Promise<void>): Promise<void> => {
+        try { await run() } catch (e) { check(`${name}: ran to its end`, false, (e as Error).stack?.slice(0, 400)) }
+      }
+      const steps = new Steps()
+      let k = 0
+      /** One step of an agent, seen as the app sees it. `late`: its start is only looked at once it has written. */
+      const step = async (agent: string, name: string, input: Record<string, unknown>, work: () => void | Promise<void>, late = false): Promise<Work> => {
+        const start = Date.now()
+        const key = `s${++k}`
+        if (!late) steps.begin(key, here, name, input)
+        await work()
+        if (late) steps.begin(key, here, name, input)
+        const seen = steps.end(key) || undefined
+        const file = (input.file_path as string) || ((input.changes as { path: string }[]) || [])[0]?.path
+        return { agent, kind: name === 'Bash' ? 'command' : 'edit', ...(name === 'Bash' ? { command: String(input.command) } : { paths: [file] }), start, end: input.run_in_background ? Infinity : Date.now(), saw: seen }
+      }
+      const read = (root: string, rel: string): string | null => { try { return fs.readFileSync(path.join(root, rel), 'utf8') } catch { return null } }
+      const states = (files: UndoFile[]): Record<string, string> => Object.fromEntries(files.map((f) => [f.path, `${f.ticked ? 'ticked' : 'unticked'}/${f.doubt || '-'}`]))
+      const takeBack = (engine: Engine, chat: string, req: string): ReturnType<Engine['apply']> => engine.apply(chat, req, ticked(engine.preview(chat, req).files), 'undo')
+      /** The disk says no to files whose path has this in it. */
+      const failing = <T>(what: string, code: string, run: () => T): T => {
+        const real = fs.openSync
+        const box = fs as { openSync: unknown }
+        box.openSync = (p: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+          if (String(p).includes(what) && flags !== 'r') throw Object.assign(new Error(code), { code })
+          return real(p, flags, mode)
+        }
+        try { return run() } finally { box.openSync = real }
+      }
+
+      await part('own work: other files', async () => {
+        const root = repo('own', { 'agent.ts': 'a\n', 'mine.md': 'my text\n', 'old.md': 'old\n' })
+        const engine = engineIn('own')
+        const req = await request(engine, 'o', root, async () => [
+          await step('Ana', 'Edit', { file_path: 'agent.ts', old_string: 'a', new_string: 'a2' }, () => put(root, 'agent.ts', 'a2\n')),
+          await step('Ana', 'Bash', { command: 'npm test' }, async () => { put(root, 'mine.md', 'my text\nan hour of my work\n'); put(root, 'note.md', 'also mine\n'); await later() }),
+          await step('Ana', 'Bash', { command: 'npm run dev', run_in_background: true }, () => {}),
+        ].concat((put(root, 'old.md', 'mine, while a server ran\n'), [])))
+        same('own work: what changed while a command ran is listed apart and not ticked; a program left running excuses nothing', states(engine.preview('o', req).files), { 'agent.ts': 'ticked/-', 'mine.md': 'unticked/command', 'note.md': 'unticked/command', 'old.md': 'unticked/command' })
+        takeBack(engine, 'o', req)
+        same('own work: and stays when the rest is taken back', ['agent.ts', 'mine.md', 'note.md', 'old.md'].map((f) => read(root, f)), ['a\n', 'my text\nan hour of my work\n', 'also mine\n', 'mine, while a server ran\n'])
+      })
+
+      await part('own work: same file', async () => {
+        const names = ['before.ts', 'after.ts', 'later.ts', 'named.ts', 'asked.ts', 'whole.ts']
+        const root = repo('hands', Object.fromEntries(names.map((f) => [f, '1\n2\n'])))
+        const engine = engineIn('hands')
+        const mine = Object.fromEntries(names.map((f) => [f, 'AGENT\n2\nPERSON\n']))
+        const one = { old_string: '1\n', new_string: 'AGENT\n' }
+        const req = await request(engine, 'h', root, async () => {
+          const work: Work[] = []
+          put(root, 'before.ts', '1\n2\nPERSON\n')
+          work.push(await step('Ana', 'Edit', { file_path: 'before.ts', ...one }, () => put(root, 'before.ts', mine['before.ts'])))
+          put(root, 'whole.ts', '1\n2\nPERSON\n')
+          work.push(await step('Ana', 'Write', { file_path: 'whole.ts', content: mine['whole.ts'] }, () => put(root, 'whole.ts', mine['whole.ts'])))
+          for (const f of ['after.ts', 'later.ts', 'named.ts']) work.push(await step('Ana', 'Edit', { file_path: f, ...one }, () => put(root, f, 'AGENT\n2\n')))
+          put(root, 'after.ts', mine['after.ts'])
+          work.push(await step('Ana', 'Bash', { command: 'npm test' }, () => put(root, 'later.ts', mine['later.ts'])))
+          work.push(await step('Ana', 'Bash', { command: 'npx vitest named.ts' }, () => put(root, 'named.ts', mine['named.ts'])))
+          // The step waits for the person's OK, who types meanwhile.
+          work.push(await step('Ana', 'Edit', { file_path: 'asked.ts', ...one }, () => { put(root, 'asked.ts', '1\n2\nPERSON\n'); put(root, 'asked.ts', mine['asked.ts']) }))
+          return work
+        })
+        same('own work: a file both wrote to is not ticked and says so, whoever came first, and however soon', states(engine.preview('h', req).files), Object.fromEntries([...names].sort().map((f) => [f, 'unticked/mixed'])))
+        takeBack(engine, 'h', req)
+        same('own work: what the person typed is still there', Object.fromEntries(names.map((f) => [f, read(root, f)])), mine)
+      })
+
+      await part('own work: the team’s own', async () => {
+        const root = repo('ours', { 'crlf.ts': 'one\r\ntwo\r\n', 'twice.ts': 'x x\n', 'patch.ts': 'a\nb\nc\n', 'late.ts': 'a\nb\nc\n', 'sed.ts': 's\n', 'gone.ts': 'g\n', 'dir/x.ts': 'x in a folder\n', 'from.ts': 'moved\n', 'late2.ts': 'l\n' })
+        const engine = engineIn('ours')
+        const diff = '@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n'
+        const req = await request(engine, 't', root, async () => [
+          await step('Ana', 'Edit', { file_path: 'crlf.ts', old_string: 'one\ntwo', new_string: 'one\n2' }, () => put(root, 'crlf.ts', 'one\r\n2\r\n')),
+          await step('Ana', 'Edit', { file_path: 'crlf.ts', old_string: '2', new_string: '2 and 3' }, () => put(root, 'crlf.ts', 'one\r\n2 and 3\r\n')),
+          await step('Bo', 'Edit', { file_path: 'twice.ts', old_string: 'x', new_string: 'y', replace_all: true }, () => put(root, 'twice.ts', 'y y\n')),
+          await step('Bo', 'FileChange', { changes: [{ path: 'patch.ts', kind: 'update' }], diffs: [diff] }, () => put(root, 'patch.ts', 'a\nB\nc\n')),
+          await step('Bo', 'FileChange', { changes: [{ path: 'late.ts', kind: 'update' }], diffs: [diff] }, () => put(root, 'late.ts', 'a\nB\nc\n'), true),
+          await step('Ana', 'Edit', { file_path: 'late2.ts', old_string: 'l', new_string: 'long' }, () => put(root, 'late2.ts', 'long\n'), true),
+          await step('Ana', 'Write', { file_path: 'new/n.ts', content: 'new\n' }, () => put(root, 'new/n.ts', 'new\n')),
+          await step('Ana', 'Bash', { command: "sed -i 's/s/S/' sed.ts && rm gone.ts; mv dir folder && mv from.ts to.ts; echo hi > said.txt" }, () => {
+            put(root, 'sed.ts', 'S\n'); fs.unlinkSync(path.join(root, 'gone.ts')); fs.renameSync(path.join(root, 'dir'), path.join(root, 'folder')); fs.renameSync(path.join(root, 'from.ts'), path.join(root, 'to.ts')); put(root, 'said.txt', 'hi\n')
+          }),
+        ])
+        const files = engine.preview('t', req).files
+        same('own work: what the team surely did alone is ticked: edits, patches, and files a command names', files.filter((f) => !f.ticked).map((f) => `${f.path} ${f.doubt}`), [])
+        same('own work: and all of it goes back', [files.length, takeBack(engine, 't', req).left, git(root, 'status', '--porcelain')], [13, [], ''])
+        same('own work: a command’s words', [writesTo('cat a.ts | grep x; npm test b.ts 2>&1 | tee log.txt; cd sub && rm -f c.ts "d e.ts"; prettier --check f.ts; prettier -w g.ts', root).map((p) => path.relative(root, p).replace(/\\/g, '/')), patched('a\nB\nc\n', diff, true)], [['log.txt', 'sub/c.ts', 'sub/d e.ts', 'g.ts'], 'a\nb\nc\n'])
+      })
+
+      await part('carried on', async () => {
+        const root = repo('hours', { 'first.ts': 'a\n', 'z.ts': 'z\n', 'agent.ts': 'x\n' })
+        const data = temp('data-hours')
+        const undo = new Undo({ dataDir: data, workerFile: null, enabled: () => true, changed: () => {}, quietMs: 100 })
+        const work: Work[] = []
+        const round = async (fresh: boolean, run: () => Promise<Work[]>): Promise<void> => {
+          undo.starting({ id: 'c', cwd: root }, { fresh, title: 'Ship it', gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
+          await undo.settled()
+          here = root
+          await later()
+          work.push(...(await run()))
+          undo.turnOver('c', () => true)
+          await c.pause(160)
+          await undo.settled()
+        }
+        await round(true, async () => [await step('Ana', 'Edit', { file_path: 'first.ts', old_string: 'a', new_string: 'a2' }, () => put(root, 'first.ts', 'a2\n'))])
+        put(root, 'z.ts', 'z\nhours of the person\n')
+        put(root, 'plan.md', 'the person’s plan\n')
+        await round(false, async () => [
+          await step('Ana', 'Edit', { file_path: 'z.ts', old_string: 'z\n', new_string: 'agent\nz\n' }, () => put(root, 'z.ts', 'agent\nz\nhours of the person\n')),
+          await step('Ana', 'Edit', { file_path: 'agent.ts', old_string: 'x', new_string: 'x2' }, () => put(root, 'agent.ts', 'x2\n')),
+        ])
+        const list = await undo.list('c')
+        const shown = (await undo.preview('c', list[0].id)).files
+        same('carried on: hours of the person’s own work in between are not ticked, whatever the agent did to the file afterwards', [list.length, states(shown)], [1, { 'agent.ts': 'ticked/-', 'first.ts': 'ticked/-', 'plan.md': 'unticked/between', 'z.ts': 'unticked/between' }])
+        await undo.apply('c', list[0].id, ticked(shown), 'undo', ['x'])
+        same('carried on: and stay', [read(root, 'z.ts'), read(root, 'plan.md'), read(root, 'first.ts')], ['agent\nz\nhours of the person\n', 'the person’s plan\n', 'a\n'])
+        undo.dispose()
+        // The same when the app was closed in the middle.
+        const cut = engineIn('cutoff')
+        const other = repo('cutoff', { 'z.ts': 'z\n' })
+        await cut.open({ chatId: 'x', reqId: 'x1', root: other, title: 'Cut', at: Date.now(), carry: false })
+        await later()
+        put(other, 'z.ts', 'the person\n')
+        await later()
+        await cut.open({ chatId: 'x', reqId: 'x2', root: other, title: 'Goal', at: Date.now(), carry: true })
+        here = other
+        await later()
+        const went = await step('Ana', 'Edit', { file_path: 'z.ts', old_string: 'the', new_string: 'agent, the' }, () => put(other, 'z.ts', 'agent, the person\n'))
+        await cut.close({ chatId: 'x', work: [went], others: [], shared: false, turnIds: [] })
+        same('carried on: nor after the app was closed in the middle', states(cut.preview('x', 'x1').files), { 'z.ts': 'unticked/between' })
+      })
+
+      await part('born before', async () => {
+        const root = repo('born', { '.gitignore': '.env\n', 'a.ts': 'a\n', 'was.ts': 'a file to rename\n' })
+        put(root, '.env', 'KEY=person\n')
+        put(root, 'inner/mine.ts', 'mine\n')
+        git(path.join(root, 'inner'), 'init', '-q')
+        await c.pause(120)
+        const engine = engineIn('born')
+        const req = await request(engine, 'b', root, async () => [
+          await step('Ana', 'Write', { file_path: '.gitignore', content: '\n' }, () => put(root, '.gitignore', '\n')),
+          await step('Ana', 'Edit', { file_path: '.env', old_string: 'person\n', new_string: 'person\nPORT=1\n' }, () => put(root, '.env', 'KEY=person\nPORT=1\n')),
+          await step('Ana', 'Bash', { command: 'rm -rf inner/.git && prettier -w inner/mine.ts && mv was.ts is.ts' }, () => { fs.rmSync(path.join(root, 'inner/.git'), { recursive: true, force: true }); put(root, 'inner/mine.ts', 'mine formatted\n'); fs.renameSync(path.join(root, 'was.ts'), path.join(root, 'is.ts')) }),
+        ])
+        const files = engine.preview('b', req).files
+        const done = engine.apply('b', req, files.map((f) => f.path), 'undo')
+        same('born before: a file that was there before the request is never deleted, even when all is ticked', [files.filter((f) => f.state === 'unsure').map((f) => f.path).sort(), read(root, '.env'), read(root, 'inner/mine.ts')], [['.env', 'inner/mine.ts'], 'KEY=person\nPORT=1\n', 'mine formatted\n'])
+        same('born before: a renamed one still goes back to its name', [done.done.includes('is.ts'), read(root, 'was.ts'), read(root, 'is.ts')], [true, 'a file to rename\n', null])
+      })
+
+      await part('written first', async () => {
+        const move = async (name: string): Promise<{ root: string; engine: Engine; req: string }> => {
+          const root = repo(name, { 'src/a.ts': 'content\n', 'b.ts': 'b\n' })
+          const engine = engineIn(name)
+          const req = await request(engine, 'm', root, async () => [
+            await step('Ana', 'Bash', { command: 'mv src/a.ts a.ts' }, () => { fs.renameSync(path.join(root, 'src/a.ts'), path.join(root, 'a.ts')); fs.rmdirSync(path.join(root, 'src')) }),
+            await step('Ana', 'Edit', { file_path: 'b.ts', old_string: 'b', new_string: 'b2' }, () => put(root, 'b.ts', 'b2\n')),
+          ])
+          return { root, engine, req }
+        }
+        const full = await move('full')
+        const res = failing('.~ensemble-', 'ENOSPC', () => takeBack(full.engine, 'm', full.req))
+        same('written first: on a full disk a renamed file keeps its new name, and the reason is said', [res.done, res.left.map((l) => l.why).sort(), read(full.root, 'a.ts'), read(full.root, 'b.ts')], [[], ['a.ts could not be put back', 'the disk is full', 'the disk is full'], 'content\n', 'b2\n'])
+        const other = await move('way')
+        put(other.root, 'src', 'a file of the person\n')
+        const got = takeBack(other.engine, 'm', other.req)
+        same('written first: nor is it lost when something stands in the old place; the rest goes back', [got.done, got.left.map((l) => l.path).sort(), read(other.root, 'a.ts'), read(other.root, 'src'), read(other.root, 'b.ts')], [['b.ts'], ['a.ts', 'src/a.ts'], 'content\n', 'a file of the person\n', 'b\n'])
+        const half = await move('half')
+        const alone = half.engine.apply('m', half.req, ['a.ts'], 'undo')
+        same('written first: ticking only the new name does not make the file vanish', [alone.done, read(half.root, 'a.ts')], [[], 'content\n'])
+        const store = await move('store')
+        const no = failing('journal.json', 'ENOSPC', () => takeBack(store.engine, 'm', store.req))
+        same('written first: with no room to begin, nothing is changed and it says why', [no.ok, /disk is full/.test(no.error || ''), read(store.root, 'b.ts')], [false, true, 'b2\n'])
+      })
+
+      await part('either as it was or as it should be', async () => {
+        // Every single file operation of a put-back refused once: whatever happens, each file is one or the other, and what is said is true.
+        const start = { 'a.txt': 'a\n', 'gone.txt': 'gone\n', 'thing': 'file\n', 'box/in.txt': 'in\n', 'src/m.txt': 'moved\n', 'Case.txt': 'case\n' }
+        const change = (root: string): Work[] => {
+          put(root, 'a.txt', 'a2\n'); fs.unlinkSync(path.join(root, 'gone.txt')); put(root, 'new/n.txt', 'n\n')
+          fs.unlinkSync(path.join(root, 'thing')); put(root, 'thing/t.txt', 't\n'); fs.rmSync(path.join(root, 'box'), { recursive: true }); put(root, 'box', 'b\n')
+          fs.renameSync(path.join(root, 'src/m.txt'), path.join(root, 'm2.txt')); fs.renameSync(path.join(root, 'Case.txt'), path.join(root, 'case.txt'))
+          return [edit('Ana', 'a.txt', 'gone.txt', 'new/n.txt', 'thing', 'thing/t.txt', 'box', 'box/in.txt', 'src/m.txt', 'm2.txt', 'Case.txt', 'case.txt')]
+        }
+        const root = repo('each', start)
+        const engine = engineIn('each')
+        const before = all(root)
+        const req = await request(engine, 'e', root, () => change(root))
+        const after = all(root)
+        const paths = engine.preview('e', req).files.map((f) => f.path)
+        const wrong: string[] = []
+        let runs = 0
+        const box = fs as unknown as Record<string, (...a: unknown[]) => unknown>
+        for (const op of ['renameSync', 'unlinkSync', 'rmdirSync', 'mkdirSync', 'openSync']) for (let at = 0; at < 40; at++) {
+          const real = box[op]
+          let seen = 0
+          let hit = false
+          box[op] = (...a: unknown[]) => {
+            if (String(a[0]).startsWith(root) && !(op === 'openSync' && a[1] === 'r') && !(op === 'unlinkSync' && !fs.existsSync(String(a[0]))) && seen++ === at) { hit = true; throw Object.assign(new Error('refused'), { code: 'EPERM' }) }
+            return real(...a)
+          }
+          let res: ReturnType<Engine['apply']>
+          try { res = engine.apply('e', req, paths, 'undo') } finally { box[op] = real }
+          const now = all(root)
+          runs++
+          for (const p of new Set([...Object.keys(before), ...Object.keys(after), ...Object.keys(now)])) {
+            const ok = now[p] === before[p] || now[p] === after[p]
+            const said = res.done.includes(p) ? now[p] === before[p] : true
+            if (!ok || !said) wrong.push(`${op} ${at}: ${p}`)
+          }
+          for (const body of Object.values(before)) if (!Object.values(now).includes(body) && !Object.entries(after).some(([p, b]) => now[p] === b && before[p] === body) && Object.values(after).includes(body)) wrong.push(`${op} ${at}: a file is nowhere`)
+          // Back to how the request left it, for the next one.
+          for (const e of fs.readdirSync(root)) if (e !== '.git') fs.rmSync(path.join(root, e), { recursive: true, force: true })
+          for (const [p, b] of Object.entries(after)) put(root, p, Buffer.from(b, 'base64'))
+          if (!hit) break
+        }
+        check('either or: refused at each of its file operations in turn', runs > 25, String(runs))
+        same('either or: every file is as it was or as it should be, none is nowhere, and what is said is true', wrong, [])
+      })
+
+      await part('copies', async () => {
+        const data = temp('data-copies')
+        const blobs = (dir: string): number => { try { return fs.readdirSync(path.join(dir, 'undo', 'blobs'), { recursive: true }).filter((f) => String(f).length > 40).length } catch { return 0 } }
+        const engine = new Engine({ dir: path.join(data, 'undo'), data })
+        const plain = temp('secret')
+        put(plain, '.env', 'KEY=1\n')
+        const one = async (chat: string): Promise<string> => request(engine, chat, plain, () => { put(plain, 'a.ts', `${chat}\n`); return [edit('Ana', 'a.ts')] })
+        await one('c1')
+        await one('c2')
+        engine.forget('c1')
+        const between = blobs(data)
+        engine.forget('c2')
+        same('copies: the folder’s go with its last chat, not before', [between > 0, blobs(data)], [true, 0])
+        // Taken back lately: kept from then on.
+        const req = await one('c3')
+        engine.apply('c3', req, ['a.ts'], 'undo')
+        const file = path.join(data, 'undo', 'chats', 'c3.json')
+        const recs = JSON.parse(fs.readFileSync(file, 'utf8')) as { endedAt: number }[]
+        recs[0].endedAt -= 20 * 86400e3
+        fs.writeFileSync(file, JSON.stringify(recs))
+        engine.sweep()
+        same('copies: 14 days count from the last undo too', engine.apply('c3', req, null, 'redo').done, ['a.ts'])
+        // Off, and on again after a long time.
+        let on = true
+        const host = { dataDir: data, workerFile: null, enabled: () => on, changed: () => {}, quietMs: 50 }
+        const old = path.join(data, 'undo', 'folders')
+        for (const f of fs.readdirSync(old)) { const x = JSON.parse(fs.readFileSync(path.join(old, f), 'utf8')) as { at: number }; x.at -= 40 * 86400e3; fs.writeFileSync(path.join(old, f), JSON.stringify(x)) }
+        fs.rmSync(path.join(data, 'undo', 'chats'), { recursive: true })
+        const late = new Undo(host)
+        await late.begin()
+        same('copies: old ones go at the start of the app, before anything is asked', blobs(data), 0)
+        late.dispose()
+        await one('c4')
+        const some = blobs(data)
+        on = false
+        const off = new Undo(host)
+        await off.begin()
+        same('copies: with it switched off, none is left', [some > 0, blobs(data), fs.existsSync(path.join(data, 'undo', 'chats'))], [true, 0, false])
+        off.dispose()
+      })
+
+      await part('size limit', async () => {
+        const data = temp('data-limit')
+        const engine = new Engine({ dir: path.join(data, 'undo'), data })
+        const big = temp('biggest')
+        put(big, 'noise.bin', Buffer.from(Array.from({ length: 90_000 }, (_, i) => (Math.imul(i + 7, 2654435761) >>> 13) & 255)))
+        const small = temp('small')
+        put(small, 'a.ts', 'a\n')
+        const fresh = await request(engine, 'fresh', small, () => { put(small, 'a.ts', 'mine and the agent’s\n'); return [edit('Ana', 'a.ts')] })
+        engine.apply('fresh', fresh, ['a.ts'], 'undo')
+        await request(engine, 'big', big, () => { put(big, 'x', 'x'); return [edit('Ana', 'x')] })
+        const tight = new Engine({ dir: path.join(data, 'undo'), data, cap: 5_000 })
+        tight.sweep()
+        same('size limit: a large folder’s copies go first; what was just taken back can still be brought back', [tight.list('fresh').length, tight.apply('fresh', fresh, null, 'redo').done, tight.store.names('folders').length], [1, ['a.ts'], 0])
+      })
+
+      await part('the rest', async () => {
+        const root = repo('rest', { 'a.ts': 'a\n', 'b.ts': 'b\n' })
+        const engine = engineIn('rest')
+        const req = await request(engine, 'p', root, () => { put(root, 'a.ts', 'a2\n'); put(root, 'b.ts', 'b2\n'); return [edit('Ana', 'a.ts', 'b.ts')] })
+        engine.apply('p', req, ['a.ts'], 'undo')
+        const { state, undone, rest } = engine.list('p')[0]
+        same('the rest: after a part, it says how many are back and how many can still go', [state, undone, rest, ticked(engine.preview('p', req).files)], ['undone', 1, 1, ['b.ts']])
+        engine.apply('p', req, ['b.ts'], 'undo')
+        same('the rest: then nothing is left, and one step brings all of it back', [engine.list('p')[0].rest, engine.apply('p', req, null, 'redo').done.length], [0, 2])
+      })
+
+      await part('right after a reply', async () => {
+        const root = repo('soon', { 'a.ts': 'a\n', 'b.ts': 'b\n' })
+        const undo = new Undo({ dataDir: temp('data-soon'), workerFile: null, enabled: () => true, changed: () => {}, quietMs: 400 })
+        const turn = async (title: string, file: string): Promise<void> => {
+          const work: Work[] = []
+          undo.starting({ id: 'c', cwd: root }, { fresh: true, title, gather: () => ({ work, others: [], shared: false, turnIds: [] }) })
+          await undo.settled()
+          lookAt(root)
+          await later()
+          put(root, file, `${title}\n`)
+          work.push(edit('Ana', file))
+          undo.turnOver('c', () => true)
+        }
+        await turn('one', 'a.ts')
+        await c.pause(450)
+        await undo.settled()
+        await turn('two', 'b.ts')
+        const first = (await undo.list('c')).find((r) => r.title === 'one')!
+        await undo.apply('c', first.id, ['a.ts'], 'undo', ['x'])
+        await c.pause(450)
+        await undo.settled()
+        same('right after a reply: an undo of an older request does not cost the newest its own', (await undo.list('c')).map((r) => [r.title, r.state, r.names]), [['two', 'done', ['b.ts']], ['one', 'undone', ['a.ts']]])
+        undo.dispose()
+      })
+
+      await part('folder away', async () => {
+        const root = repo('away', { 'a.ts': 'a\n', 'b.ts': 'b\n' })
+        const engine = engineIn('away')
+        const req = await request(engine, 'w', root, () => { put(root, 'a.ts', 'a2\n'); fs.unlinkSync(path.join(root, 'b.ts')); return [edit('Ana', 'a.ts', 'b.ts')] })
+        const moved = `${root}-renamed`
+        fs.renameSync(root, moved)
+        made.push(moved)
+        const res = engine.apply('w', req, ['a.ts', 'b.ts'], 'undo')
+        const shown = engine.preview('w', req)
+        same('folder away: it says so, and makes no folder in the old place', [res.ok, res.done, /not where it was/.test(res.error || ''), shown.ok, fs.existsSync(root)], [false, [], true, false, false])
+        fs.renameSync(moved, root)
+        same('folder away: back in its place, it all works', takeBack(engine, 'w', req).done.length, 2)
+      })
+
+      await part('a large project', async () => {
+        const large = temp('large')
+        git(large, 'init', '-q')
+        for (let i = 0; i < 3000; i++) { if (i % 100 === 0) fs.mkdirSync(path.join(large, `d${i / 100}`)); fs.writeFileSync(path.join(large, `d${Math.floor(i / 100)}/f${i}.ts`), `${i}\n`) }
+        const small = repo('beside', { 'a.ts': 'a\n' })
+        const engine = engineIn('large')
+        const req = await request(engine, 's', small, () => { put(small, 'a.ts', 'a2\n'); return [edit('Ana', 'a.ts')] })
+        const budget = (engine as unknown as { opts: { budget?: number } }).opts
+        budget.budget = 60
+        const at = Date.now()
+        await engine.run('open', [{ chatId: 'l', reqId: 'l1', root: large, title: 'Big', at, carry: false }])
+        budget.budget = undefined
+        const reading = (engine as unknown as { warming: Map<string, unknown> }).warming.size
+        const res = (await engine.run('apply', ['s', req, ['a.ts'], 'undo'])) as ReturnType<Engine['apply']>
+        const still = (engine as unknown as { warming: Map<string, unknown> }).warming.size
+        same('a large project: read behind, while another chat’s undo is done at once', [reading, res.done, still], [1, ['a.ts'], 1])
+        engine.sweep()
+        lookAt(large)
+        put(large, 'd0/f0.ts', 'x\n')
+        await engine.run('close', [{ chatId: 'l', work: [edit('Ana', 'd0/f0.ts')], others: [], shared: false, turnIds: [] }])
+        same('a large project: its first request says that it is still being read', [engine.list('l')[0]?.files, engine.list('l')[0]?.why], [0, 'The project is still being read.'])
+        await engine.warmed()
+        const next = await request(engine, 'l', large, () => { put(large, 'd1/f100.ts', 'x\n'); return [edit('Ana', 'd1/f100.ts')] })
+        same('a large project: the next one has its way back', takeBack(engine, 'l', next).done, ['d1/f100.ts'])
+      })
+
+      await part('killed', async () => {
+        const root = repo('emptied', { 'a.txt': 'a\n' })
+        const data = temp('data-emptied')
+        let armed = false
+        const engine = new Engine({ dir: path.join(data, 'undo'), data, hook: (s) => { if (armed && s.startsWith('deleted')) throw new Error('stopped here') } })
+        const req = await request(engine, 'e', root, () => { put(root, 'new/deep/n.txt', 'n\n'); return [edit('Ana', 'new/deep/n.txt')] })
+        armed = true
+        try { takeBack(engine, 'e', req) } catch { /* as a crash */ }
+        new Engine({ dir: path.join(data, 'undo'), data }).finish()
+        same('killed between a deletion and its tidying: the empty folder goes at the next start', fs.readdirSync(root).filter((f) => f !== '.git'), ['a.txt'])
+      })
+
+      await part('the right reason', async () => {
+        const root = repo('locked', { 'sheet.xlsx': 'x\n' })
+        const engine = engineIn('locked')
+        const real = fs.promises.open
+        const box = fs.promises as { open: unknown }
+        box.open = (p: fs.PathLike, ...rest: []) => (String(p).endsWith('sheet.xlsx') ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : real(p, ...rest))
+        await engine.open({ chatId: 'x', reqId: 'x1', root, title: 'T', at: Date.now(), carry: false })
+        box.open = real
+        lookAt(root)
+        await later()
+        put(root, 'sheet.xlsx', 'x2\n')
+        await engine.close({ chatId: 'x', work: [edit('Ana', 'sheet.xlsx')], others: [], shared: false, turnIds: [] })
+        const f = engine.preview('x', 'x1').files[0]
+        same('the right reason: a file another program held at the start is not called too large', [f.state, f.locked], ['not-kept', true])
+        // A copy of what is there now that cannot be kept is the disk's doing, not a change.
+        const other = repo('nospace', { 'a.ts': 'a\n' })
+        const e2 = engineIn('nospace')
+        const req = await request(e2, 'y', other, () => { put(other, 'a.ts', 'a2\n'); return [edit('Ana', 'a.ts')] })
+        const name = sha(Buffer.from('a2\n'))
+        fs.unlinkSync(path.join(e2.store.dir, 'blobs', name.slice(0, 2), name))
+        same('the right reason: a full disk is called that', failing(name, 'ENOSPC', () => takeBack(e2, 'y', req)).left, [{ path: 'a.ts', why: 'the disk is full' }])
+      })
     }
 
     // ───────────── in the app: three agents on three providers and a command, one button ─────────────
@@ -452,14 +876,20 @@ export default async function (c: Ctx): Promise<void> {
         await hub.undo.settled()
         await later()
         let k = 0
-        const row = (s: S, name: string, input: unknown): void => s.add({ id: `u90-${++k}`, kind: 'tool', ts: Date.now(), name, input, status: 'done', durationMs: 4 } as unknown as Item)
-        put(root, 'src/a.ts', 'a by Claude\n'); row(sessions[0], 'Edit', { file_path: path.join(root, 'src/a.ts') })
-        put(root, 'src/b.ts', 'b by ChatGPT\n'); row(sessions[1], 'FileChange', { changes: [{ path: 'src/b.ts', kind: 'update' }] })
-        put(root, 'src/c.ts', 'c by Gemini\n'); row(sessions[2], 'Edit', { file_path: 'src/c.ts' })
-        const t = Date.now()
-        await c.pause(30)
-        put(root, 'out.txt', 'made by the build\n')
-        sessions[1].add({ id: `u90-${++k}`, kind: 'tool', ts: t, name: 'Shell', input: { command: 'npm run build' }, status: 'done', durationMs: 200 } as unknown as Item)
+        const onStep = (hub as unknown as { onStep(s: S, ev: unknown): void }).onStep.bind(hub)
+        /** One step as the agent's program reports it: its start, what it does, its end, and the row it leaves. */
+        const row = (s: S, name: string, input: unknown, work: () => void): void => {
+          onStep(s, { type: 'tool-start', id: `u90-${k + 1}`, name, input })
+          work()
+          onStep(s, { type: 'tool-end', id: `u90-${k + 1}`, output: '', isError: false })
+          s.add({ id: `u90-${++k}`, kind: 'tool', ts: Date.now(), name, input, status: 'done', durationMs: 4 } as unknown as Item)
+        }
+        row(sessions[0], 'Edit', { file_path: path.join(root, 'src/a.ts'), old_string: 'a', new_string: 'a by Claude' }, () => put(root, 'src/a.ts', 'a by Claude\n'))
+        const patch = { changes: [{ path: 'src/b.ts', kind: 'update' }], diffs: ['@@ -1 +1 @@\n-b\n+b by ChatGPT\n'] }
+        row(sessions[1], 'FileChange', patch, () => put(root, 'src/b.ts', 'b by ChatGPT\n'))
+        check('hub: the patch itself is not kept with the step', !('diffs' in patch), JSON.stringify(patch))
+        row(sessions[2], 'Edit', { file_path: 'src/c.ts' }, () => put(root, 'src/c.ts', 'c by Gemini\n'))
+        row(sessions[1], 'Shell', { command: 'npm run build > out.txt' }, () => put(root, 'out.txt', 'made by the build\n'))
         const said: unknown[] = []
         const off = (hub as unknown as { emit: (e: { type: string }) => void })
         const emit = off.emit.bind(hub)
@@ -510,6 +940,11 @@ export default async function (c: Ctx): Promise<void> {
 
         await hub.deleteChat(second.id)
         same('hub: deleting the chat drops its entries', await hub.undo.list(second.id), [])
+        const store = path.join((hub as unknown as { dataDir: string }).dataDir, 'undo')
+        const had = fs.existsSync(path.join(store, 'blobs'))
+        hub.updateSettings({ keepUndo: false })
+        await hub.undo.settled()
+        same('hub: switched off in Settings, every copy is gone', [had, fs.existsSync(store) && fs.readdirSync(store).length > 0], [true, false])
       } finally {
         await hub.dispose()
       }

@@ -1,8 +1,10 @@
 // What one request changed: the difference between the picture before it and the one after it, and who the record
 // of the team's steps says changed each file.
 import path from 'node:path'
+import type { UndoDoubt } from '@shared/undo'
 import { Store } from './store'
-import { folderTime, type Picture, SLACK_MS } from './take'
+import type { Evidence } from './steps'
+import { type Picture, SLACK_MS } from './take'
 
 /** One step of an agent that can have changed files, as the chat's own record has it. */
 export interface Work {
@@ -14,6 +16,8 @@ export interface Work {
   start: number
   /** Infinity: left running behind the agent's back. */
   end: number
+  /** What the app saw of it. Without, nothing is known of whose bytes a file holds. */
+  saw?: Evidence
 }
 
 export interface Side { id: string; size: number }
@@ -28,8 +32,10 @@ export interface RecFile {
   removed: number | null
   by: string[]
   via: 'edit' | 'command' | null
+  /** Not surely the team's alone: listed apart, never ticked by itself. */
+  doubt?: UndoDoubt
   unsure?: true
-  notKept?: true
+  notKept?: 'large' | 'locked'
 }
 
 /** The names a step gave, as names of this folder. */
@@ -37,9 +43,6 @@ export function inFolder(root: string, file: string): string | null {
   const rel = path.relative(root, path.resolve(root, file))
   return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? null : rel.replace(/\\/g, '/').toLowerCase()
 }
-
-/** A formatter that runs on its own after an edit is done well within this. */
-const AFTER_MS = 5_000
 
 const text = (b: Buffer): boolean => !b.subarray(0, 8000).includes(0)
 
@@ -54,7 +57,15 @@ export function lineCounts(before: string, after: string): { added: number; remo
   while (end < x.length - top && end < y.length - top && x[x.length - 1 - end] === y[y.length - 1 - end]) end++
   const a = x.slice(top, x.length - end)
   const b = y.slice(top, y.length - end)
-  if (!a.length || !b.length || a.length * b.length > 4_000_000) return { added: b.length, removed: a.length }
+  if (!a.length || !b.length) return { added: b.length, removed: a.length }
+  if (a.length * b.length > 300_000) {
+    // Too much to line up: lines found on both sides, wherever they are, count as kept.
+    const have = new Map<string, number>()
+    for (const l of a) have.set(l, (have.get(l) || 0) + 1)
+    let kept = 0
+    for (const l of b) { const n = have.get(l); if (n) { kept++; have.set(l, n - 1) } }
+    return { added: b.length - kept, removed: a.length - kept }
+  }
   let row = new Uint32Array(b.length + 1)
   for (let i = 0; i < a.length; i++) {
     const next = new Uint32Array(b.length + 1)
@@ -81,23 +92,42 @@ export interface Record_ {
   between: string[]
 }
 
+/** How long after a command's end a write is still dated within it. Only for saying so: it ticks nothing. */
+const AROUND_MS = 500
+
 export function changes(store: Store, root: string, before: Picture, after: Picture, since: number, record: Record_): RecFile[] {
+  const work = [...record.work].sort((x, y) => x.end - y.end)
   const edits = new Map<string, Set<string>>()
-  for (const w of record.work) {
+  for (const w of work) {
     if (w.kind !== 'edit') continue
     for (const p of w.paths || []) {
       const rel = inFolder(root, p)
       if (rel) edits.set(rel, (edits.get(rel) || new Set()).add(w.agent))
     }
   }
-  /** When the last edit of a file was done: written to well after that, outside any command, and it is someone else's hand. */
-  const edited = (rel: string): number => Math.max(0, ...record.work.filter((w) => w.kind === 'edit' && (w.paths || []).some((p) => inFolder(root, p) === rel)).map((w) => w.end))
-  const commanded = (t: number): boolean => record.work.some((w) => w.kind === 'command' && t >= w.start - 500 && t <= w.end + 1500)
+  /** Every step that was seen to touch a file, in order; folders that went; and what each command names. */
+  const steps = new Map<string, { agent: string; kind: Work['kind']; from?: string | null; to?: string | null; sure: boolean }[]>()
+  const gone: { rel: string; agent: string }[] = []
+  const named: { agent: string; rels: string[] }[] = []
+  for (const w of work) {
+    for (const s of w.saw?.seen || []) {
+      const rel = inFolder(root, s.path)
+      if (rel) steps.set(rel, [...(steps.get(rel) || []), { agent: w.agent, kind: w.kind, from: s.from, to: s.to, sure: s.sure }])
+    }
+    for (const g of w.saw?.gone || []) {
+      const full = path.resolve(root, g)
+      // The chat's own folder, or one above it.
+      const rel = full === path.resolve(root) || path.resolve(root).startsWith(full + path.sep) ? '' : inFolder(root, g)
+      if (rel !== null) gone.push({ rel, agent: w.agent })
+    }
+    if (w.saw?.names.length) named.push({ agent: w.agent, rels: w.saw.names.flatMap((p) => inFolder(root, p) ?? []) })
+  }
+  const under = (rel: string, top: string): boolean => !top || rel === top || rel.startsWith(`${top}/`)
   const others = new Set(record.others.map((p) => inFolder(root, p)).filter(Boolean))
   const between = new Set(record.between)
   const side = (e: { id: string; size: number } | undefined): Side | null => (e ? { id: e.id, size: e.size } : null)
   const paths = new Set([...Object.keys(before.files), ...Object.keys(after.files), ...Object.keys(before.skipped), ...Object.keys(after.skipped), ...before.gone])
-  const found: { path: string; unsure?: true; notKept?: true; b: Side | null; a: Side | null; when: number }[] = []
+  const found: { path: string; unsure?: true; notKept?: 'large' | 'locked'; b: Side | null; a: Side | null; when: number }[] = []
   for (const rel of paths) {
     const b = before.files[rel]
     const a = after.files[rel]
@@ -105,7 +135,7 @@ export function changes(store: Store, root: string, before: Picture, after: Pict
     const sa = after.skipped[rel]
     if (sb || sa) {
       const same = sb && sa && sb.size === sa.size && sb.mtime === sa.mtime
-      if (!same) found.push({ path: rel, notKept: true, b: side(b), a: side(a), when: sa?.mtime ?? a?.mtime ?? 0 })
+      if (!same) found.push({ path: rel, notKept: sb?.why === 'large' || sa?.why === 'large' ? 'large' : 'locked', b: side(b), a: side(a), when: sa?.mtime ?? a?.mtime ?? 0 })
       continue
     }
     const when = a ? Math.max(a.mtime, a.ctime) : 0
@@ -114,36 +144,58 @@ export function changes(store: Store, root: string, before: Picture, after: Pict
       if (before.gone.includes(rel)) found.push({ path: rel, unsure: true, b: null, a: null, when: 0 })
     } else if (!b || !a || b.id !== a.id) found.push({ path: rel, b: side(b), a: side(a), when })
   }
-  // A new file is surely the request's when it was made or moved since it began, or holds what a deleted one held.
-  const deleted = new Set(found.filter((f) => f.b && !f.a).map((f) => f.b!.id))
+  // A new file is the request's only when it was made since it began, or holds what a deleted one held: a rename.
+  const deleted = new Map(found.filter((f) => f.b && !f.a && !f.unsure && !f.notKept && f.b.size > 0).map((f) => [f.b!.id, f.path]))
   const records = found.map((f): RecFile => {
     const a = after.files[f.path]
-    let unsure = f.unsure
-    if (!f.b && a && !deleted.has(a.id) && Math.max(a.born, a.ctime) < since - SLACK_MS) unsure = true
     const key = f.path.toLowerCase()
+    const unsure = f.unsure || (!f.b && a && !deleted.has(a.id) && (a.born || a.ctime) < since - SLACK_MS) || undefined
+    const chain = steps.get(key) || []
     let by = [...(edits.get(key) || [])]
     let via: RecFile['via'] = by.length ? 'edit' : null
-    if (!via && !record.shared) {
-      // A deleted file has no time of its own: its folder's says when something left it, and a command can name it.
-      const when = f.a || f.notKept ? f.when : folderTime(root, f.path)
-      const name = path.posix.basename(f.path).toLowerCase()
-      const ran = record.work.filter((w) => w.kind === 'command' &&
-        ((when >= w.start - 500 && when <= w.end + 1500) || (!f.a && !!w.command && w.command.toLowerCase().includes(name))))
-      by = [...new Set(ran.map((w) => w.agent))]
-      if (by.length) via = 'command'
+    let ok = false
+    if (!f.a && !f.notKept) {
+      // Gone, and a step was seen to take it, or the folder it was in: nobody's later work is in it.
+      const last = chain.at(-1)
+      const folder = gone.find((g) => under(key, g.rel))
+      if (last && last.to === null) { ok = true; via ??= last.kind; if (!by.length) by = [last.agent] }
+      else if (folder) { ok = true; if (!by.length) { by = [folder.agent]; via = 'command' } }
+    } else if (f.a && chain.length) {
+      // From before the request to after it by the team's own steps alone, each starting where the last one ended.
+      let cur: string | null | undefined = f.b?.id ?? null
+      ok = true
+      for (const s of chain) {
+        if (!s.sure || s.from === undefined || s.from !== cur) ok = false
+        cur = s.to
+      }
+      if (cur !== f.a.id) ok = false
+      for (const s of chain) if (!by.includes(s.agent)) by.push(s.agent)
+      via ??= 'command'
     }
-    // Somebody else's hands on it too: never ticked for them.
-    if (via === 'edit' && f.a && f.when > edited(key) + AFTER_MS && !commanded(f.when)) via = null
-    if (others.has(key) || between.has(f.path)) { via = null; by = between.has(f.path) ? [] : by }
+    // Moved by a command that names both ends: the same bytes, so nobody's work is lost either way.
+    if (!ok && !f.b && f.a) {
+      const old = deleted.get(f.a.id)?.toLowerCase()
+      const mover = old && named.find((n) => n.rels.some((r) => under(old, r)) && n.rels.some((r) => under(key, r)))
+      if (mover) { ok = true; if (!by.length) { by = [mover.agent]; via = 'command' } }
+    }
+    let doubt: RecFile['doubt']
+    if (between.has(f.path)) { doubt = 'between'; ok = false }
+    else if (others.has(key)) { doubt = 'other'; ok = false }
+    else if (!ok) {
+      const when = f.when
+      const ran = work.filter((w) => w.kind === 'command' && w.end !== Infinity && (!f.a || (when >= w.start - AROUND_MS && when <= w.end + AROUND_MS)))
+      doubt = via ? 'mixed' : ran.length ? 'command' : 'other'
+    }
     const was = !!(f.b || before.skipped[f.path] || before.gone.includes(f.path))
     const is = !!(f.a || after.skipped[f.path])
-    return { path: f.path, kind: !was ? 'new' : !is ? 'deleted' : 'changed', b: f.b, a: f.a, ...(f.notKept || f.unsure ? { added: null, removed: null } : counts(store, f.b, f.a)), by, via, ...(unsure ? { unsure: true as const } : {}), ...(f.notKept ? { notKept: true as const } : {}) }
+    return { path: f.path, kind: !was ? 'new' : !is ? 'deleted' : 'changed', b: f.b, a: f.a, ...(f.notKept || f.unsure ? { added: null, removed: null } : counts(store, f.b, f.a)), by, via, ...(doubt ? { doubt } : {}), ...(unsure ? { unsure: true as const } : {}), ...(f.notKept ? { notKept: f.notKept } : {}) }
   })
-  // A file that had to go for a folder to stand there, or a folder for a file, is that change's doing.
+  // Only capitals changed: the old name went because the new one, the same file, is there.
   for (const f of records) {
-    if (f.via || f.a || between.has(f.path) || others.has(f.path.toLowerCase())) continue
-    const took = records.find((o) => o.via && o.a && (o.path.startsWith(`${f.path}/`) || f.path.startsWith(`${o.path}/`)))
-    if (took) { f.via = took.via; f.by = [...took.by] }
+    if (!f.doubt || f.a || !f.b) continue
+    const twin = records.find((o) => o !== f && !o.doubt && o.a && (o.a.id === f.b!.id || o.path.startsWith(`${f.path}/`) || f.path.startsWith(`${o.path}/`)))
+    // Or it had to go for what a step of the team put in its place, or was moved there.
+    if (twin && f.doubt !== 'between') { delete f.doubt; f.via = twin.via; f.by = [...twin.by] }
   }
   return records.sort((x, y) => x.path.localeCompare(y.path))
 }

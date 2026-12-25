@@ -14,6 +14,13 @@ export type UndoState =
   /** It is already as it was before. */
   | 'back'
 
+/**
+ * Why a file is not surely the team's alone. `command`: it changed while a command ran that does not name it.
+ * `mixed`: the team wrote to it, and so did something else. `between`: it changed while nobody was at work.
+ * `other`: nothing the team did is known to have touched it.
+ */
+export type UndoDoubt = 'command' | 'mixed' | 'between' | 'other'
+
 export interface UndoFile {
   /** Relative to the chat's folder, with forward slashes. */
   path: string
@@ -25,6 +32,10 @@ export interface UndoFile {
   by: string[]
   via: 'edit' | 'command' | null
   state: UndoState
+  /** Listed apart, under "May be yours", and never ticked by itself. */
+  doubt?: UndoDoubt
+  /** For `not-kept`: whether another program had it open rather than it being too large. */
+  locked?: boolean
   /** Ticked when the list opens. */
   ticked: boolean
 }
@@ -46,8 +57,10 @@ export interface UndoRequest {
   state: 'done' | 'undone'
   /** Why there is no way back for it, when there is none. */
   why?: string
-  /** How many files the last undo put back. */
+  /** How many files are taken back now. */
   undone?: number
+  /** How many can still be taken back. */
+  rest: number
 }
 
 export interface UndoPreview {

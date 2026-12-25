@@ -96,20 +96,25 @@ export class Store {
     try { return fs.readdirSync(path.join(this.dir, sub)) } catch { return [] }
   }
 
-  /** Throws away every copy that nothing names, and says how many bytes the rest take. */
-  sweep(keep: Set<string>): number {
-    let size = 0
-    this.kept.clear()
-    for (const two of this.names('blobs')) {
-      const dir = path.join(this.dir, 'blobs', two)
-      for (const name of this.names(path.join('blobs', two))) {
-        const file = path.join(dir, name)
-        try {
-          if (keep.has(name)) size += fs.statSync(file).size
-          else fs.unlinkSync(file)
-        } catch { /* gone */ }
-      }
+  /** Every copy there is, and how many bytes it takes on the disk. */
+  sizes(): Map<string, number> {
+    const out = new Map<string, number>()
+    for (const two of this.names('blobs')) for (const name of this.names(path.join('blobs', two))) {
+      try { out.set(name, fs.statSync(path.join(this.dir, 'blobs', two, name)).size) } catch { /* gone */ }
     }
-    return size
+    return out
+  }
+
+  /** Throws away these copies. */
+  remove(names: Iterable<string>): void {
+    this.kept.clear()
+    for (const name of names) try { fs.unlinkSync(path.join(this.dir, 'blobs', name.slice(0, 2), name)) } catch { /* gone */ }
+  }
+
+  /** Throws away everything. */
+  wipe(): void {
+    this.kept.clear()
+    this.made.clear()
+    fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 3 })
   }
 }

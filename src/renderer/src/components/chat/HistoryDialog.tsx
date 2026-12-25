@@ -14,7 +14,7 @@ import { bringBack } from '../undo/UndoDialog'
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const statusOf = ({ turn, canRestore }: Change) => turn.undone ? 'Restored' : turn.status === 'error' ? 'Failed'
   : turn.status === 'interrupted' ? 'Interrupted' : canRestore ? 'Can undo' : 'Recorded changes'
-const requestState = (r: UndoRequest): string => (r.files ? `${r.files === 1 ? '1 file' : `${r.files} files`} · ${r.state === 'undone' ? 'taken back' : 'can undo'}` : 'No copy kept')
+const requestState = (r: UndoRequest): string => (r.files ? `${r.files === 1 ? '1 file' : `${r.files} files`} · ${r.state !== 'undone' ? 'can undo' : r.rest ? `${r.undone} taken back` : 'taken back'}` : 'No copy kept')
 
 export function HistoryDialog() {
   const modal = useStore(s => s.modal)
@@ -43,7 +43,7 @@ function HistoryBody({ chatId }: { chatId: string }) {
     return all.filter(c => !covered.has(c.turn.id))
   }, [all, requests])
   const rows = useMemo(() => filterHistory(single, query, filter), [single, query, filter])
-  const wholes = useMemo(() => (requests || []).filter(r => filter !== 'unfinished' && (filter !== 'restore' || (r.files > 0 && r.state === 'done')) &&
+  const wholes = useMemo(() => (requests || []).filter(r => filter !== 'unfinished' && (filter !== 'restore' || r.rest > 0) &&
     query.toLowerCase().split(/\s+/).filter(Boolean).every(w => [r.title, ...r.names].join(' ').toLowerCase().includes(w))), [requests, query, filter])
   const whole = wholes.find(r => r.id === selected) || (rows.some(r => r.turn.id === selected) ? undefined : wholes[0])
   const chosen = whole ? undefined : rows.find(r => r.turn.id === selected) || rows[0]
@@ -206,7 +206,7 @@ function Whole({ request, working }: { request: UndoRequest; working: boolean })
           {preview?.files.map(f => (
             <li key={f.path} className="flex gap-2 py-2 text-[12px] leading-5 text-ink">
               <FileText className="mt-0.5 size-4 shrink-0 text-ink-3" />
-              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.path}<span className="block text-ink-3">{f.by.length ? f.by.join(', ') : 'A command, or you'}{f.kind !== 'changed' && ` · ${f.kind}`}{f.state === 'changed-since' && ' · changed since'}</span></span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.path}<span className="block text-ink-3">{f.by.length ? f.by.join(', ') : f.doubt ? 'May be yours' : 'A command, or you'}{f.by.length > 0 && f.doubt && ' · may be yours'}{f.kind !== 'changed' && ` · ${f.kind}`}{f.state === 'changed-since' && ' · changed since'}</span></span>
             </li>
           ))}
         </ul>
@@ -215,9 +215,10 @@ function Whole({ request, working }: { request: UndoRequest; working: boolean })
         {working && <p className="mb-2 text-xs text-ink-3">Wait for the team to finish first.</p>}
         <div className="flex items-center justify-between gap-2">
           {request.turnId ? <Button variant="ghost" onClick={() => void jump()}>View reply <ArrowUpRight className="size-4" /></Button> : <span />}
-          {!!request.files && (request.state === 'undone'
-            ? <Button variant="primary" disabled={working} onClick={() => void bringBack(request.chatId, request.id)}><Redo2 className="size-4" />Bring them back</Button>
-            : <Button variant="primary" disabled={working} onClick={() => useStore.getState().setModal({ kind: 'undo', chatId: request.chatId, reqId: request.id })}><Undo2 className="size-4" />Undo changes…</Button>)}
+          <span className="flex gap-2">
+          {request.state === 'undone' && <Button variant={request.rest ? 'ghost' : 'primary'} disabled={working} onClick={() => void bringBack(request.chatId, request.id)}><Redo2 className="size-4" />Bring them back</Button>}
+          {request.rest > 0 && <Button variant="primary" disabled={working} onClick={() => useStore.getState().setModal({ kind: 'undo', chatId: request.chatId, reqId: request.id })}><Undo2 className="size-4" />{request.state === 'undone' ? 'Undo the rest…' : 'Undo changes…'}</Button>}
+          </span>
         </div>
       </div>
     </section>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { ChevronRight, Redo2, Undo2 } from 'lucide-react'
-import type { UndoDiff, UndoFile, UndoPreview, UndoRequest } from '@shared/undo'
+import type { UndoDiff, UndoDoubt, UndoFile, UndoPreview, UndoRequest } from '@shared/undo'
 import { useStore, workingIn } from '@/store'
 import { api, cn, errorText } from '@/lib/util'
 import { splitPath } from '@/lib/derive'
@@ -10,7 +10,7 @@ import { diffLines, foldDiff } from '../cortex/graph/diagnose/model'
 import './undo.css'
 
 // Taking back what one request changed: every file, who the record says changed it, what exactly changed, and a tick
-// for each. A file changed since is left alone and says so.
+// for each. What is not surely the team's stands apart, unticked. A file changed since is left alone and says so.
 
 const files = (n: number): string => (n === 1 ? '1 file' : `${n} files`)
 
@@ -39,20 +39,22 @@ export function UndoUnder({ request, className }: { request: UndoRequest; classN
   const setModal = useStore((s) => s.setModal)
   const working = useStore((s) => workingIn(s, request.chatId) > 0)
   // Said plainly where this folder cannot be kept, rather than leaving a button missing without a word.
-  if (!request.files) return request.why ? <span className="fin-note" title={request.why}>No undo for this folder</span> : null
+  if (!request.files) return request.why ? <span className="fin-note" title={request.why}>{/still being read/.test(request.why) ? 'No undo for this request: the project is still being read' : 'No undo for this request'}</span> : null
   const open = (): void => setModal({ kind: 'undo', chatId: request.chatId, reqId: request.id })
+  const undo = (
+    <button type="button" className={className} onClick={open} data-undo title={request.state === 'undone' ? `Take back more of what this request changed: ${files(request.rest)} left` : `Take back what this request changed: ${files(request.files)}`}>
+      <Undo2 aria-hidden /> {request.state === 'undone' ? 'Undo the rest' : 'Undo changes'}
+    </button>
+  )
   if (request.state === 'undone') {
-    return (
+    const back = (
       <button type="button" className={className} data-redo disabled={working} onClick={() => void bringBack(request.chatId, request.id)} title="The changes were taken back. Put the files back as this request left them.">
         <Redo2 aria-hidden /> Bring changes back
       </button>
     )
+    return request.rest ? <>{undo}{back}</> : back
   }
-  return (
-    <button type="button" className={className} onClick={open} data-undo title={`Take back what this request changed: ${files(request.files)}`}>
-      <Undo2 aria-hidden /> Undo changes
-    </button>
-  )
+  return undo
 }
 
 export function UndoDialog() {
@@ -63,11 +65,19 @@ export function UndoDialog() {
 const WHY: Partial<Record<UndoFile['state'], string>> = {
   'changed-since': 'Changed since: left as it is',
   unsure: 'Changed before a copy was made: left as it is',
-  'not-kept': 'Too large to keep: left as it is',
   back: 'Already as it was before',
 }
+const whyNot = (f: UndoFile): string | undefined => (f.state === 'not-kept' ? (f.locked ? 'Another program had it open, so no copy was made: left as it is' : 'Too large to keep: left as it is') : WHY[f.state])
 
-const who = (f: UndoFile): string => (f.via === 'command' ? `${f.by.join(', ')}, by a command` : f.via === 'edit' ? f.by.join(', ') : f.by.length ? `${f.by.join(', ')} and others` : 'A command, or you')
+/** Why a file stands under "May be yours". */
+const DOUBT: Record<UndoDoubt, string> = {
+  command: 'Changed while a command ran',
+  mixed: 'Not only the team wrote to it',
+  between: 'Changed while nobody was at work',
+  other: 'Nothing the team did names it',
+}
+
+const who = (f: UndoFile): string => (f.doubt ? [f.by.join(', '), DOUBT[f.doubt]].filter(Boolean).join(' · ') : f.via === 'command' ? `${f.by.join(', ')}, by a command` : f.via === 'edit' ? f.by.join(', ') : f.by.join(', ') || 'A command, or you')
 
 function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
   const close = useStore((s) => s.setModal)
@@ -117,22 +127,36 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
   const list = preview?.files || []
   const allOpen = list.length > 0 && list.every((f) => open.has(f.path))
   const title = preview?.request?.title
+  const can = list.filter((f) => f.state === 'ready')
+  const allTicked = can.length > 0 && can.every((f) => chosen.has(f.path))
+  const sure = list.filter((f) => !f.doubt)
+  const mine = list.filter((f) => f.doubt)
+  const groups = [
+    { head: '', files: sure },
+    { head: mine.every((f) => f.doubt === 'command') ? 'Changed while a command ran. May be yours.' : 'May be yours. Look before you tick.', files: mine },
+  ].filter((g) => g.files.length)
   return (
     <Modal open onClose={() => !busy && close(null)} title="Undo changes" width={720}
-      description={title ? `The files go back to how they were before “${title}”. The conversation stays.` : 'The files go back to how they were before the request. The conversation stays.'}>
+      description={title ? `The files you tick go back to how they were before “${title}”.` : 'The files you tick go back to how they were before the request.'}>
       <div className="flex min-h-0 flex-col" data-undo-dialog>
         {!preview ? (
           <p className="px-6 py-10 text-center text-[13px] text-ink-3">Looking at the files…</p>
         ) : !preview.ok ? (
-          <p role="alert" className="border-t border-line px-6 py-8 text-[13px] leading-relaxed text-ink-2">There is no way back for this request. {preview.error}</p>
+          <p role="alert" className="border-t border-line px-6 py-8 text-[13px] leading-relaxed text-ink-2">{preview.request ? '' : 'There is no way back for this request. '}{preview.error}</p>
         ) : (
           <>
             <div className="flex items-center justify-between border-t border-line px-6 py-2 text-[12px] text-ink-3">
               <span>{files(list.length)} changed</span>
+              <span className="flex items-center gap-4">
+              {can.length > 0 && <button type="button" className="undo-link" disabled={busy} onClick={() => setChosen(allTicked ? new Set() : new Set(can.map((f) => f.path)))}>{allTicked ? 'Untick all' : 'Tick all'}</button>}
               <button type="button" className="undo-link" onClick={() => setOpen(allOpen ? new Set() : new Set(list.map((f) => f.path)))}>{allOpen ? 'Hide what changed' : 'What changed'}</button>
+              </span>
             </div>
             <ul className="undo-list">
-              {list.map((f) => {
+              {groups.map((g) => (
+                <Fragment key={g.head}>
+                {g.head && <li className="undo-head" data-undo-mine>{g.head}</li>}
+                {g.files.map((f) => {
                 const { dir, name } = splitPath(f.path)
                 const can = f.state === 'ready'
                 const shown = open.has(f.path)
@@ -149,7 +173,7 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
                           </span>
                           <span className="block truncate text-[11.5px] text-ink-3">
                             {who(f)}
-                            {WHY[f.state] && <span className={f.state === 'back' ? undefined : 'text-warn'}> · {WHY[f.state]}</span>}
+                            {whyNot(f) && <span className={f.state === 'back' ? undefined : 'text-warn'}> · {whyNot(f)}</span>}
                           </span>
                         </span>
                       </button>
@@ -162,9 +186,11 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
                     {shown && <Changed chatId={chatId} reqId={reqId} path={f.path} />}
                   </li>
                 )
-              })}
+                })}
+                </Fragment>
+              ))}
             </ul>
-            <p className="border-t border-line px-6 py-2 text-[12px] leading-relaxed text-ink-3">Files your .gitignore leaves out, such as .env and node_modules, are not kept.</p>
+            <p className="border-t border-line px-6 py-2 text-[12px] leading-relaxed text-ink-3">Not covered: files your .gitignore leaves out, projects inside this one, commits.</p>
           </>
         )}
         <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-3">

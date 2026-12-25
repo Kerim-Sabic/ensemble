@@ -660,7 +660,8 @@ export class CodexLiveRuntime implements AgentRuntime {
     const names = rows.map((c) => path.basename(c.path))
     const summary = names.length > 2 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
     const changes = rows.map((c) => ({ path: c.path, kind: kindOf(c) }))
-    const input = { summary, changes, after: phase === 'completed' ? fingerprints(rows.map((c) => c.path), this.o.cwd) : undefined }
+    // The patches go along for the look before they are applied (src/main/undo/steps.ts); the hub takes them off again.
+    const input = { summary, changes, ...(rows.some((c) => c.diff) ? { diffs: rows.map((c) => c.diff) } : {}), after: phase === 'completed' ? fingerprints(rows.map((c) => c.path), this.o.cwd) : undefined }
     const known = work.open.get(id)?.input as { changes?: unknown[] } | undefined
     if (phase === 'completed' || known?.changes?.length !== changes.length) this.begin(work, id, 'FileChange', input)
     if (phase === 'completed') return this.end(work, id, changes.map((c) => `${c.kind}  ${c.path}`).join('\n'), failed)
