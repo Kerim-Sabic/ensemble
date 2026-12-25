@@ -334,6 +334,9 @@ const checkGrok: Checks = async (c) => {
     const acc = hub.accounts.add({ provider: 'grok', name: 'Grok', create: true })
     hub.accounts.login(acc.id)
     await until('the demo Grok is signed in', () => hub.accounts.isReady(acc.id), 15000)
+    const plain = hub.accounts.add({ provider: 'grok', name: 'Grok plain' })
+    check('A Grok account always gets a folder of its own, also when none was asked for', !!plain.configDir && plain.configDir !== acc.configDir)
+    hub.accounts.remove(plain.id)
     const chat = hub.createChat({ cwd: c.work, title: 'Grok demo' })
     const claude = hub.accounts.accounts.find((x) => x.provider === 'claude')!
     const roster = hub['rosterText'](chat, claude)
