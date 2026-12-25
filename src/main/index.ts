@@ -24,6 +24,7 @@ import { cortexApi } from './cortex/ipc'
 import { connectApi } from './cortex/connect'
 import { cortexImportApi } from './cortex-import'
 import { Vault } from './vault'
+import { OpenParts } from './open-parts'
 import { debounce, exists, programsFromPathOnly, readJson, Saver, writeJson } from './util'
 import { openLocal } from './links'
 import { electronBrowsers } from './hands/browser'
@@ -127,6 +128,8 @@ const HOTKEY = 'Alt+Shift+Space'
 // Windows picks the right drawing for each size out of the .ico; a single large picture scaled down is mush at 16 pixels.
 const ICON = path.join(__dirname, '../../build', iconFile(process.platform))
 
+/** Long chats on their way to the window. */
+const parts = new OpenParts(() => hub!)
 // Pictures of screens that were sent to the window and not yet drawn, and screens with a newer one waiting.
 const unseen = new Map<string, number>()
 const skipped = new Set<string>()
@@ -701,7 +704,8 @@ function registerIpc(): void {
     learning: () => hub.learning.list(),
     resetLearning: () => hub.learning.reset(),
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
-    openChat: (id: string) => hub.openChat(id),
+    openChat: (id: string, first?: string) => parts.begin(hub.aboutChat(id), first),
+    openChatPart: (key: string) => parts.next(key),
     checkActivity: (chatId: string, accountId: string, includeSettled?: boolean) => hub.checkActivity(chatId, accountId, includeSettled === true),
     updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
     deleteChat: (id: string) => hub.deleteChat(id),

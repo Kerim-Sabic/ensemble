@@ -54,7 +54,7 @@ function rowsOf(agent, count, start, cwd, others) {
 const account = (id, name, i, more = {}) => ({ id, name, provider: 'claude', configDir: i ? 'demo://hello' : 'demo://claude-3', accent: ['clay', 'teal', 'violet', 'amber', 'rose', 'blue'][i % 6], model: null, effort: null, role: null, enabled: true, createdAt: 1797962585036 + i, ...more })
 
 /** Writes the data folder. `rows`: how many in all; the lead has two in five of them. */
-export function makeFixture(data, { rows = 12000, agents = 12 } = {}) {
+export function makeFixture(data, { rows = 12000, agents = 12 , oneLine = false } = {}) {
   seed = 7
   fs.mkdirSync(data, { recursive: true })
   const now = Date.now()
@@ -63,7 +63,7 @@ export function makeFixture(data, { rows = 12000, agents = 12 } = {}) {
   const accounts = [account('ada', 'Ada', 0), account('grace', 'Grace', 1)]
   const spawned = Array.from({ length: agents - 2 }, (_, i) => account(`helper${i}`, `Helper ${i + 1}`, i + 2, { configDir: i % 2 ? 'demo://hello' : 'demo://claude-3', role: words(3), spawned: { chatId: 'c_long', base: i % 2 ? 'grace' : 'ada', by: 'ada', depth: 1, at: now - 9e6 } }))
   const chat = (id, title, more = {}) => ({ id, title, titleLocked: true, cwd, createdAt: now - 9e7, updatedAt: now - 1000, permission: 'full', sessions: {}, folderId: null, leadId: 'ada', ...more })
-  const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const s = JSON.stringify(v); fs.writeFileSync(f, s); return s.length }
+  const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const s = Array.isArray(v) && !oneLine ? `[${v.map((x) => JSON.stringify(x)).join(',\n')}]` : JSON.stringify(v); fs.writeFileSync(f, s); return s.length }
   write(path.join(data, 'accounts.json'), accounts)
   write(path.join(data, 'settings.json'), { onboarded: true, theme: 'light', leadId: 'ada', smartTitles: false, worktrees: false, memoryEnabled: false, notifications: false, browser: false, computer: 'off', cleanup: false })
   write(path.join(data, 'chats.json'), [chat('c_long', 'A long busy chat', { agents: spawned }), chat('c_small', 'A small chat')])

@@ -64,8 +64,65 @@ interface Copy {
   value: unknown
   mtime: number
 }
+/** Rows as the text of their file, each on a line of its own. It is the same JSON to every reader, and can be read a line at a time. */
+const LINE = ',\n'
+const linesOf = (rows: unknown[]): string => `[${rows.map((r) => JSON.stringify(r)).join(LINE)}]`
+
+/** Transcripts read ahead of the moment they are needed (readAhead), each handed out once. */
+const ahead = new Map<string, { size: number; hash: string; value: unknown; mtime: number }>()
+/**
+ * Reads a long transcript without holding up the app: the file, its checksum and its rows a slice at a time. The next
+ * readJson of it finds the work done. A file that is not in lines (written before 9.0), or damaged, is left to readJson.
+ */
+export async function readAhead(file: string): Promise<void> {
+  try {
+    const st = await fs.promises.stat(file)
+    if (st.size < 256 * 1024) return
+    const buf = await fs.promises.readFile(file)
+    let began = performance.now()
+    const breathe = async (): Promise<void> => {
+      if (performance.now() - began < 6) return
+      await new Promise((r) => setImmediate(r))
+      began = performance.now()
+    }
+    const hash = createHash('sha256')
+    for (let i = 0; i < buf.length; i += 1 << 20) {
+      hash.update(buf.subarray(i, i + (1 << 20)))
+      await breathe()
+    }
+    const value: unknown[] = []
+    // Cut at line ends, which never stand inside a row.
+    for (let from = 0; from < buf.length; ) {
+      const at = buf.indexOf(10, from)
+      const to = at < 0 ? buf.length : at
+      const line = buf.toString('utf8', from === 0 ? 1 : from, to - 1)
+      if (from === 0 && (at < 0 || buf[0] !== 91)) return
+      if (buf[to - 1] !== (at < 0 ? 93 : 44)) return
+      value.push(JSON.parse(line))
+      from = to + 1
+      await breathe()
+    }
+    if (value.length < 2) return
+    const kept = { size: st.size, hash: hash.digest('hex'), value, mtime: st.mtimeMs }
+    ahead.set(file, kept)
+    setTimeout(() => { if (ahead.get(file) === kept) ahead.delete(file) }, 10_000).unref()
+  } catch {
+    /* readJson says what is wrong with it */
+  }
+}
+
 /** A copy that parses, with its checksum; null when it is missing or not whole JSON. */
 const load = (p: string): Copy | null => {
+  const done = ahead.get(p)
+  if (done) {
+    ahead.delete(p)
+    try {
+      const st = fs.statSync(p)
+      if (st.size === done.size && st.mtimeMs === done.mtime) return { path: p, hash: done.hash, value: done.value, mtime: done.mtime }
+    } catch {
+      /* gone meanwhile */
+    }
+  }
   try {
     const buf = fs.readFileSync(p)
     const value = JSON.parse(buf.toString('utf8').replace(/^﻿/, '')) as unknown
@@ -135,7 +192,7 @@ export function readJson<T>(file: string, fallback: T): T {
     const rows = withLog(file, live.hash, live.value)
     if (!rows) return live.value as T
     // The app was closed hard. From here on the file is whole again by itself, for every reader and every version.
-    writeJson(file, rows)
+    writeJson(file, rows, linesOf(rows as unknown[]))
     return rows as T
   }
   const pending = load(`${file}.pending`)
@@ -328,13 +385,13 @@ function keepLastGood(file: string, trusted: boolean): void {
  * the swap keeps failing, the new state stays beside the file as `.pending`, which the reader
  * prefers, and the live file is left untouched. A save never takes the app down with it.
  */
-export function writeJson(file: string, data: unknown): boolean {
+export function writeJson(file: string, data: unknown, text?: string): boolean {
   const tmp = `${file}.${process.pid}.tmp`
   try {
     const dir = path.dirname(file)
     fs.mkdirSync(dir, { recursive: true })
     sweepTemps(dir)
-    const json = JSON.stringify(data)
+    const json = text ?? JSON.stringify(data)
     writeSynced(tmp, json)
     const trusted = trustedLive(file)
     writeSynced(`${file}.sum`, nextSum(file, sha(json)))
@@ -477,7 +534,7 @@ export class Saver {
       began = performance.now()
     }
     for (let i = 0; i < rows.length; i++) {
-      part += (i ? ',' : '') + text(rows[i])
+      part += (i ? LINE : '') + text(rows[i])
       if (part.length > 512 * 1024 || performance.now() - began > 6) await put()
     }
     part += ']'
@@ -682,7 +739,8 @@ export class Saver {
     if (this.wholeTimer) clearTimeout(this.wholeTimer)
     this.wholeTimer = null
     this.log?.begin()
-    if (!writeJson(this.file, this.get())) {
+    const state = this.get()
+    if (!writeJson(this.file, state, this.log && Array.isArray(state) ? linesOf(state) : undefined)) {
       this.dirty = true
       this.log?.lose()
     } else {

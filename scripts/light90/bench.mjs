@@ -32,7 +32,7 @@ function ready(dir) {
 async function run({ name, dir }, n) {
   ready(dir)
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-light90-'))
-  const made = makeFixture(data)
+  const made = makeFixture(data, { oneLine: args.includes('--one-line') })
   const env = { ...process.env, ENSEMBLE_DEMO: '1', ENSEMBLE_DATA: data, ENSEMBLE_NO_MICA: '1' }
   for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_|ELECTRON_RUN_AS_NODE$|ENSEMBLE_SCRIPT$|ENSEMBLE_HIDDEN$)/.test(k)) delete env[k]
   const child = spawn(createRequire(import.meta.url)('electron'), ['--remote-debugging-port=0', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion', dir], { env, windowsHide: true })
@@ -93,9 +93,9 @@ async function run({ name, dir }, n) {
       return r
     }
     await door('resetPause')
-    out.open = await prof('open', () => js(`longs.length = 0; const t = performance.now(); const p = S().openChat('c_long'); await p; const loaded = performance.now() - t;
-      for (let i = 0; i < 600 && !document.querySelector('[data-b]'); i++) await new Promise(requestAnimationFrame);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return { ms: Math.round(performance.now() - t), loaded: Math.round(loaded) }`))
+    out.open = await prof('open', () => js(`longs.length = 0; const frame = () => new Promise(requestAnimationFrame); const t = performance.now(); let loaded = 0; const p = S().openChat('c_long').then(() => { loaded = performance.now() - t });
+      await frame(); for (let i = 0; i < 900 && !document.querySelector('[data-b]'); i++) await frame();
+      await frame(); const ms = performance.now() - t; await p; await sl(200); return { ms: Math.round(ms), loaded: Math.round(loaded) }`))
     out.open.longs = await js('return longs.slice()'); out.open.mainPause = Math.round((await door('stats')).pause.max)
     await wait(2500)
     if (await js(`return !document.querySelector('[data-b]')`)) throw Error('the chat did not draw')
@@ -141,10 +141,10 @@ for (let n = 1; n <= RUNS; n++) for (const b of n % 2 ? builds : [...builds].rev
 }
 fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(all, null, 1))
 const mid = (l) => { const s = l.filter((x) => typeof x === 'number').sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : '-' }
-const show = [['opens, ms', (r) => r.open?.ms], ['main pause on open, ms', (r) => r.open?.mainPause]]
+const show = [['opens, ms', (r) => r.open?.ms], ['all agents in, ms', (r) => r.open?.loaded], ['longest task on open, ms', (r) => Math.max(0, ...(r.open?.longs || []))], ['main pause on open, ms', (r) => r.open?.mainPause]]
 for (const part of ['idle', 'stream', 'work', 'type']) for (const k of ['window', 'gpu', 'main', 'mbps', 'pauseMax']) show.push([`${part}: ${k}`, (r) => r[part]?.[k]])
 for (const part of ['stream', 'work', 'type']) show.push([`${part}: long tasks`, (r) => r[part]?.longs.n], [`${part}: longest`, (r) => r[part]?.longs.max])
 show.push(['typing: p95 key, ms', (r) => r.type?.keys.p95], ['window MB', (r) => r.memory?.window], ['window heap MB', (r) => r.heap], ['main MB', (r) => r.memory?.main], ['gpu MB', (r) => r.memory?.gpu])
 console.log('\nmedian of ' + RUNS + '\t' + builds.map((b) => b.name).join('\t'))
-for (const [label, f] of show) console.log(label + '\t' + builds.map((b) => mid(all.filter((r) => r.build === b.name).map(f))).join('\t'))
+for (const [label, f] of show) if (all.some((r) => typeof f(r) === 'number')) console.log(label + '\t' + builds.map((b) => mid(all.filter((r) => r.build === b.name).map(f))).join('\t'))
 process.exit(0)

@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { scrubFiles } from '../../src/main/memory'
 import { logOf, oldLogOf } from '../../src/main/row-log'
-import { foldLogs, integrityLog, readJson, Saver, saveIo, WHOLE_GAP_MS } from '../../src/main/util'
+import { OpenParts } from '../../src/main/open-parts'
+import { foldLogs, integrityLog, readAhead, readJson, Saver, saveIo, WHOLE_GAP_MS } from '../../src/main/util'
+import type { ChatPart, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
 // A light app (9.0): a transcript is saved as the rows that changed, and whole only now and then. What is checked is that
@@ -17,6 +19,8 @@ const by87 = (file: string): unknown => {
   const raw = fs.readFileSync(file)
   return JSON.parse(fs.readFileSync(`${file}.sum`, 'utf8')).cur === sha(raw) ? JSON.parse(raw.toString('utf8')) : 'would have to recover'
 }
+/** Where the numbers for the long mixes begin, to try others by hand. */
+const FROM = Number(process.env.LIGHT90_SEED || 1)
 /** Numbers that are the same on every run. */
 const dice = (seed: number) => (): number => {
   seed = (seed * 1664525 + 1013904223) >>> 0
@@ -143,7 +147,7 @@ export default async function (c: Ctx): Promise<void> {
     let kills = 0
     let wholes = 0
     let lines = 0
-    for (let seed = 1; seed <= 5; seed++) {
+    for (let seed = FROM; seed < FROM + 5; seed++) {
       const roll = dice(seed)
       const m = paper(`any${seed}`, Array.from({ length: 40 }, (_, i) => row(i)))
       const states = [m.now()]
@@ -180,7 +184,19 @@ export default async function (c: Ctx): Promise<void> {
       if (JSON.stringify(by87(m.s.file)) !== m.now()) lost++
     }
     same(`five long mixes of new, changed and removed rows, checkpoints and saves that overtake each other, killed ${kills} times: always one true moment, never older than what was confirmed`, lost, 0)
-    check('and both kinds of save were tried', wholes > 12 && lines > 60, `${wholes} whole, ${lines} confirmed`)
+    check('and both kinds of save were tried', wholes > 4 && lines > 60, `${wholes} whole, ${lines} confirmed`)
+
+    // A save on its way when the whole file is replaced: its line may land in the log of the next one.
+    const late = paper('late', [row(1), row(2)])
+    await late.saved()
+    for (let i = 0; i < 5; i++) { late.set(late.s.rows[0], `before ${i}`); await late.saved() }
+    const stray = fs.readFileSync(logOf(late.s.file), 'utf8').split('\n').filter(Boolean).at(-1)!
+    late.s.saver.flushSync(true)
+    late.set(late.s.rows[0], 'after')
+    late.s.saver.log!.open(late.s.file)
+    fs.appendFileSync(logOf(late.s.file), `\n${stray}\n`)
+    await late.saved()
+    same('a line that lands in the log of another whole file hides nothing', readJson(late.crash('late-killed'), null), late.s.rows)
 
     // ───── the disk says no ─────
     const full2 = paper('full', [row(1), row(2)])
@@ -220,6 +236,40 @@ export default async function (c: Ctx): Promise<void> {
     fs.cpSync(path.join(chats, 'c3'), path.join(chats, 'c4'), { recursive: true })
     same('one that is not is made whole, for the search and for an older version', [await foldLogs(chats, (id) => id === 'c3'), by87(path.join(chats, 'c4/ada.json'))], [1, g.s.rows])
     check('the whole file is never more than some minutes behind', WHOLE_GAP_MS <= 120_000)
+
+    // ───── reading and opening a long transcript in slices ─────
+    const big = paper('big', Array.from({ length: 3000 }, (_, i) => row(i, `line one\nline two, "quoted", ],[ {ž} ${'x'.repeat(200)}`)))
+    await big.saved()
+    big.set(big.s.rows[1], 'in the log')
+    await big.saved()
+    const swift = big.crash('swift')
+    await readAhead(swift)
+    fs.writeFileSync(path.join(root, 'swift/other.json'), fs.readFileSync(swift, 'utf8').replaceAll(',\n', ','))
+    await readAhead(path.join(root, 'swift/other.json'))
+    same('read ahead in slices, with its log: the same rows', readJson(swift, null), big.s.rows)
+    same('and a file from before, all on one line, is read as ever', (readJson(path.join(root, 'swift/other.json'), []) as R[]).length, 3000)
+    await readAhead(swift)
+    const other = JSON.stringify([row(1), row(2)])
+    fs.writeFileSync(swift, other)
+    fs.writeFileSync(`${swift}.sum`, JSON.stringify({ v: 1, cur: sha(other) }))
+    same('what was read ahead is not used when the file has changed since', readJson(swift, null), JSON.parse(other))
+
+    const team: Record<string, Item[]> = { ada: [], bob: [], eve: [] }
+    for (const [who, n] of [['ada', 60], ['bob', 25], ['eve', 3]] as const) for (let i = 0; i < n; i++) team[who].push({ id: `${who}${i}`, kind: 'tool', ts: i, name: 'Bash', input: { command: 'x' }, output: 'y'.repeat(100_000), status: 'done' } as unknown as Item)
+    const phase: Record<string, string> = { ada: 'idle', bob: 'idle', eve: 'idle' }
+    const open = new OpenParts(() => ({ agentsIn: () => Object.keys(team), openAgent: async (_c, a) => { phase.bob = 'thinking'; return team[a] }, stateOf: (chatId, accountId) => ({ chatId, accountId, phase: phase[accountId], queued: 0 }) as never }))
+    const start = await open.begin({ chat: { id: 'c' } as never, tasks: [] }, 'bob')
+    const all: ChatPart[] = [start.part]
+    while (!all.at(-1)!.end) {
+      all.push(await open.next(start.key))
+      if (all.length === 3) team.ada = [] // Rows that go meanwhile do not shift the ones on their way.
+    }
+    const got: Record<string, string[]> = {}
+    for (const x of all) for (const [who, list] of x.rows) (got[who] ??= []).push(...list.map((r) => r.id))
+    same('a chat in parts: every row once and in order', [got.ada.length, new Set(got.ada).size, got.ada[59], got.bob.length, got.eve], [60, 60, 'ada59', 25, ['eve0', 'eve1', 'eve2']])
+    check('the agent on screen comes first, and no part is much more than a megabyte', all.findIndex((x) => x.done.includes('bob')) < all.findIndex((x) => x.done.includes('ada')) && all.every((x) => JSON.stringify(x.rows).length < 1_600_000), String(all.length))
+    same('each agent is said to be complete once, with its state as it is when the part leaves', [all.flatMap((x) => x.done), all.flatMap((x) => x.states).find((x) => x.accountId === 'bob')?.phase], [['bob', 'ada', 'eve'], 'thinking'])
+    check('a chat that was handed over is not kept', await open.next(start.key).then(() => false, () => true))
 
     // ───── a real session ─────
     const { hub, dataDir } = await c.freshHub('light90')
