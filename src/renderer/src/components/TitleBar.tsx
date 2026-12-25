@@ -10,6 +10,7 @@ import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/l
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
 import { webCount } from './sources/cites'
 import { useAsk } from './live/asks'
+import { useBoxStops } from './chat/composer/stop'
 import { DemoBar } from './DemoBar'
 import { RoomsDialogs, SharedBadge, openShare } from './rooms/Rooms'
 
@@ -32,7 +33,14 @@ export function TitleBar() {
   const toast = useStore((s) => s.toast)
   const working = useStore((s) => workingIn(s, s.chatId))
   const needs = !!useAsk(chat?.id)
-  const inChat = view === 'chat' || view === 'side' || onStage(view)
+  const inChat = view === 'chat' || onStage(view)
+  // The message box is on screen (Live has one of its own while the chat is not beside it), and under it where the work happens and what it may do: not said twice.
+  const both = useStage((s) => s.both)
+  const boxHere = view === 'chat' || view === 'live' || (onStage(view) && both)
+  // One Stop: the box has it while its own agent works alone, else it is here (composer/stop.ts).
+  const boxStops = useBoxStops()
+  const handedOut = useStore((s) => !!s.chatId && !!s.tasks[s.chatId]?.some((t) => t.status === 'running' || t.status === 'queued'))
+  const several = working > 1 || handedOut
   // The same count as the strip, the network and the Inspector: everyone in the chat who has not been sent home.
   const teamSize = useTeam().length
   // Which tabs have something to show, as one string: a tab keeps its place and is only dimmed while it has nothing.
@@ -53,7 +61,7 @@ export function TitleBar() {
   const narrow = space < 820
   // Which view is open, and stopping, stay in sight for as long as there is any room for them.
   const tiny = space < 640
-  const shownView: View = view === 'side' ? 'chat' : tabOf(view)
+  const shownView: View = tabOf(view)
   const views = STAGE_TABS.map((t) => ({
     ...t,
     dim: t.value !== 'chat' && !has.split(' ').includes(t.value) && shownView !== t.value,
@@ -119,7 +127,7 @@ export function TitleBar() {
               </Tip>
             )}
             <SharedBadge chat={chat} compact={compact} />
-            <Menu
+            {!boxHere && <Menu
               trigger={
                 <button aria-label={`Working folder, ${folderLabel(chat.cwd, home)}`} title={folderLabel(chat.cwd, home)} className="no-drag flex h-7 max-w-[28%] shrink-0 items-center gap-1.5 rounded-[7px] px-1.5 text-[12.5px] text-ink-2 hover:bg-hover hover:text-ink">
                   <FolderOpen className="size-3.5 shrink-0" />
@@ -147,7 +155,7 @@ export function TitleBar() {
               >
                 Work in a different folder…
               </MenuItem>
-            </Menu>
+            </Menu>}
             <Menu
               width={220}
               trigger={
@@ -200,17 +208,48 @@ export function TitleBar() {
         )}
       </div>
 
-      {chat && inChat && working >= 1 && (
-        <Tip label={working === 1 ? 'Stop the work in this chat' : `Stop all ${working} at work in this chat`}>
+      {chat && inChat && working >= 1 && !(boxStops && boxHere) && (
+        <Tip label={several ? 'Stop everyone at work in this chat' : 'Stop the work in this chat'}>
           <button
+            data-stop-all
             aria-label="Stop all work in this chat"
             onClick={() => void run(api.stop(chat.id))}
             className="no-drag flex h-7 shrink-0 animate-fade-in items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
           >
             <Square className="size-2.5 fill-current" strokeWidth={0} />
-            {working > 1 && !narrow ? 'Stop all' : 'Stop'}
+            {several && !tiny ? 'Stop all' : 'Stop'}
           </button>
         </Tip>
+      )}
+
+      {/* Under the message box when that is on screen; here only while the work has the window to itself. */}
+      {inChat && !boxHere && (
+        <Menu
+          align="end"
+          width={300}
+          trigger={
+            <button
+              aria-label={`How much the team can do on its own: ${permissionLabel(permission)}`}
+              title={narrow ? permissionLabel(permission) : undefined}
+              className={cn(
+                'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium whitespace-nowrap transition-colors hover:bg-hover',
+                permission === 'full' ? 'text-warn' : 'text-ink-2 hover:text-ink',
+              )}
+            >
+              <ShieldCheck className="size-3.5" />
+              {/* Full access is always said in words. */}
+              {(!narrow || permission === 'full') && permissionLabel(permission)}
+              <ChevronDown className="size-3 opacity-60" />
+            </button>
+          }
+        >
+          <MenuLabel>How much the team can do on its own</MenuLabel>
+          {PERMISSIONS.map((p) => (
+            <MenuItem key={p.value} checked={p.value === permission} hint={p.hint} onSelect={() => setPermission(p.value)}>
+              {p.label}
+            </MenuItem>
+          ))}
+        </Menu>
       )}
 
       {/* Left of the tabs, so that it can come and go without moving them. */}
@@ -242,34 +281,6 @@ export function TitleBar() {
         />
       ))}
 
-      {inChat && (
-        <Menu
-          align="end"
-          width={300}
-          trigger={
-            <button
-              aria-label={`How much the team can do on its own: ${permissionLabel(permission)}`}
-              title={narrow ? permissionLabel(permission) : undefined}
-              className={cn(
-                'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium whitespace-nowrap transition-colors hover:bg-hover',
-                permission === 'full' ? 'text-warn' : 'text-ink-2 hover:text-ink',
-              )}
-            >
-              <ShieldCheck className="size-3.5" />
-              {/* Full access is always said in words. */}
-              {(!narrow || permission === 'full') && permissionLabel(permission)}
-              <ChevronDown className="size-3 opacity-60" />
-            </button>
-          }
-        >
-          <MenuLabel>How much the team can do on its own</MenuLabel>
-          {PERMISSIONS.map((p) => (
-            <MenuItem key={p.value} checked={p.value === permission} hint={p.hint} onSelect={() => setPermission(p.value)}>
-              {p.label}
-            </MenuItem>
-          ))}
-        </Menu>
-      )}
     </header>
     </>
   )

@@ -1,4 +1,4 @@
-import { ArrowUpRight, GitMerge, Inbox, MessageSquareText, RotateCcw, ShieldQuestion, Target, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, GitMerge, Inbox, MessageCircleQuestion, MessageSquareText, RotateCcw, ShieldQuestion, Target, TriangleAlert } from 'lucide-react'
 import { useStore } from '@/store'
 import { cn, folderLabel, relative } from '@/lib/util'
 import { goWant } from '@/lib/goto'
@@ -30,7 +30,9 @@ export function NeedsYouRow({ want, dense }: { want: Want; dense?: boolean }) {
   const home = useStore((s) => s.env.home)
   if (want.kind === 'chat' && !chat) return null
   const d = wantDetail(want, who)
-  const Icon = ICON[want.kind === 'inbox' ? 'inbox' : want.why]
+  // A question is not a permission: the one is answered, the other allowed.
+  const question = want.kind === 'chat' && want.why === 'ok' && !!want.text?.startsWith('Waiting for your answer')
+  const Icon = question ? MessageCircleQuestion : ICON[want.kind === 'inbox' ? 'inbox' : want.why]
   const title = want.kind === 'inbox' ? 'Inbox' : chat!.title
   const project = chat ? [folder, folderLabel(chat.cwd, home)].filter(Boolean).join(' · ') : 'Across your watches'
   const at = want.kind === 'chat' && want.at ? relative(want.at) : ''

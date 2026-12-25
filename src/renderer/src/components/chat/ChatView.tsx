@@ -86,7 +86,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
             >
               {/* An agent that was started in the chat sits after whoever started it, marked as theirs. */}
               {a.spawned && <CornerDownRight className="-mr-1 size-3 shrink-0 text-ink-4" strokeWidth={2} />}
-              <Orb account={a} size={a.spawned ? 16 : 18} phase={st?.phase} off={out} />
+              <Orb account={a} size={a.spawned ? 16 : 18} phase={st?.phase} off={out} live={false} />
               {a.name}
               {a.id === leadId && <span className="text-[11px] font-normal text-ink-3">Lead</span>}
               {at ? (

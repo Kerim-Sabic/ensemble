@@ -2,6 +2,9 @@
 // the folder's files from before and after each request (src/main/undo/), so it covers every agent on every model,
 // commands, new files and deleted ones.
 
+/** A request named inside a sentence of the app's: that sentence ends it, so its own last full stop or question mark goes. */
+export const unended = (title: string): string => title.trim().replace(/[\s.,;:!?]+$/, '')
+
 /** Why a file cannot simply be put back. `ready` can. */
 export type UndoState =
   | 'ready'

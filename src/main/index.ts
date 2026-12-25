@@ -37,6 +37,7 @@ import { createDemoBrave } from './hands/brave/demo'
 import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
 import { QuickBar } from './quick'
+import { endingOf } from '@shared/quick'
 import { fileNames, saveText } from './box-files'
 import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
@@ -169,11 +170,20 @@ const quick: QuickBar = new QuickBar({
   hidden: HIDDEN,
   testing: TESTING,
   chat: (id) => hub?.chats.get(id),
-  busy: (id) => [...working].some((k) => k.startsWith(id + ':')),
-  saveImage: (bytes, mime) => hub.saveImage(bytes, mime),
-  notify: (title, body, target) => {
-    if (hub.settings.notifications) notify(title, body, target)
+  busy: (id) => {
+    if ([...working].some((k) => k.startsWith(id + ':'))) return true
+    const chat = hub.chats.get(id)
+    const lead = chat && hub.lead(chat)
+    // Between two steps nobody is at work for a moment: a piece handed out, a message that waits, a goal being checked.
+    return !!chat && (chat.goal?.status === 'active' || !!(lead && hub.stateOf(id, lead.id)?.queued) || hub.tasksOf(id).some((t) => t.status === 'running' || t.status === 'queued'))
   },
+  ended: async (id) => {
+    const lead = hub.lead(hub.chats.get(id))
+    return endingOf(lead && (await hub.openAgent(id, lead.id)))
+  },
+  saveImage: (bytes, mime) => hub.saveImage(bytes, mime),
+  // Asked for with a press of its own ("Tell me when it is done"), so it comes also with the app's notices switched off.
+  notify: (title, body, target) => notify(title, body, target),
   showMain: (chatId) => {
     reveal()
     if (chatId) toWindow('hub', { type: 'focus-chat', chatId } satisfies HubEvent)
@@ -511,6 +521,16 @@ function createWindow(): void {
     }
   })
 
+  // The page shown beside the chat has the keys while it is used. The tabs and the question on the side work from there too.
+  win.webContents.on('before-input-event', (e, k) => {
+    const at = win?.webContents.focusedFrame
+    if (k.type !== 'keyDown' || k.isAutoRepeat || k.shift || !at || at === win?.webContents.mainFrame) return
+    const ctrl = k.control || k.meta
+    if (!(k.alt && !ctrl && k.key === 'Enter') && !(ctrl && !k.alt && /^[0-5]$/.test(k.key))) return
+    e.preventDefault()
+    toWindow('hub', { type: 'key', key: k.key, ctrl, alt: k.alt } satisfies HubEvent)
+  })
+
   if (isDev && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(path.join(__dirname, '../renderer/index.html'))
 
@@ -528,7 +548,7 @@ function createWindow(): void {
  * the page, wait, save a screenshot) so the interface can be checked unattended.
  */
 async function runScript(w: BrowserWindow, file: string): Promise<void> {
-  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
+  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; focus?: boolean; gap?: number; js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
   const outDir = path.dirname(file)
   // A step script can check that a key press did not close the window (Ctrl+W in the default menu).
@@ -540,6 +560,11 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
       if (s.blurQuick) quick.window?.emit('blur')
       if (s.size) w.setContentSize(s.size[0], s.size[1])
       if (s.theme) applyTheme(s.theme)
+      // A hidden window as one that is being used: Tab moves, and the ring shows where the keys are.
+      if (s.focus) {
+        if (!w.webContents.debugger.isAttached()) w.webContents.debugger.attach('1.3')
+        await w.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      }
       // Exercise an isolated page without granting the renderer access to its document.
       if (DEMO && s.appClick) {
         const frames = w.webContents.mainFrame.frames.filter(f => f.url.startsWith('ensemble-app://'))
@@ -561,7 +586,7 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
           const character = keyCode === 'Enter' || keyCode === 'Return' ? '\r' : keyCode
           if (character.length === 1 && !mods.some((m) => m === 'control' || m === 'alt' || m === 'meta')) w.webContents.sendInputEvent({ type: 'char', keyCode: character, modifiers: mods })
           w.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: mods })
-          await new Promise((r) => setTimeout(r, 450))
+          await new Promise((r) => setTimeout(r, s.gap ?? 450))
         }
         console.log('[script]', `keys ${s.keys.join(', ')}: window ${w.isDestroyed() ? 'gone' : w.isVisible() || HIDDEN ? 'open' : 'hidden'}`)
       }

@@ -93,7 +93,7 @@ interface Piece {
 }
 
 /** `idle`: nothing was under way when it came. */
-function begins(it: Item, now: Item | null, idle: boolean): boolean {
+export function begins(it: Item, now: Item | null, idle: boolean): boolean {
   if (it.kind === 'user') return !it.steered && !it.withdrawn && !it.unsent && !it.inputOnly && (!it.queued || idle)
   if (it.kind === 'auto') return autoTurn(it)
   if (it.kind !== 'peer' || !idle || it.tag === 'result') return false

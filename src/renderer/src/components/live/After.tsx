@@ -6,7 +6,7 @@ import { agentKey, useStore } from '@/store'
 import { accentVars, api, cn, duration } from '@/lib/util'
 import { outcomeOf } from '@/lib/outcome'
 import { within } from '@/lib/scene'
-import { endingOf, ENDINGS, plainPaths } from '@/lib/stage'
+import { ENDINGS, plainPaths, replyOf } from '@/lib/stage'
 import { saidFor } from '@/lib/pace'
 import { estimateLine } from '@shared/pace'
 import { Orb, OrbStack } from '../Orb'
@@ -78,7 +78,8 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onA
   const dark = useStore((s) => s.dark)
   // Beside the chat the answer is already on screen, a hand's width away.
   const beside = useStage((s) => s.both)
-  const ending = useMemo(() => (run && !run.live ? endingOf((leadId && rows[leadId]) || [], work.tasks, run.from, run.to) : 'done'), [run, rows, leadId, work.tasks])
+  // The same word and the same time as the card under the answer.
+  const reply = useMemo(() => replyOf((leadId && rows[leadId]) || [], work.tasks, from, to), [rows, leadId, work.tasks, from, to])
   if (!run) return null
   const estimated = run.live ? undefined : saidFor(chatId, run.from, run.to)
   // Waiting for the person is no work, and was no part of what was estimated.
@@ -98,10 +99,10 @@ export const After = memo(function After({ chatId, work, rests, cwd, onLook, onA
       <header className="la-top">
         <div className="min-w-0 flex-1">
           <h2>
-            {run.live ? <>At work for <Since at={run.from} /></> : <>{ENDINGS[ending]} <span className="tabular">{duration(run.to - run.from)}</span></>}
+            {run.live ? <>At work for <Since at={run.from} /></> : <>{ENDINGS[reply.ending]} <span className="tabular">{duration(reply.took)}</span></>}
           </h2>
           <p className="truncate">{run.title}</p>
-          {estimated && ending === 'done' && <p className="tabular">{estimateLine(estimated, Math.max(0, run.to - run.from - waitedForYou))}</p>}
+          {estimated && !run.live && reply.ending === 'done' && <p className="tabular">{estimateLine(estimated, Math.max(0, reply.took - waitedForYou))}</p>}
         </div>
         {out.answer && !run.live && !beside && (
           <Button size="sm" onClick={() => onAnswer(out.answer!.id)}>
