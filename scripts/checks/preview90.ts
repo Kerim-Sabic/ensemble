@@ -157,6 +157,18 @@ export default async (c: Ctx): Promise<void> => {
   r.observe({ type: 'item', chatId: 'c1', accountId: 'a1', item: { id: 'e', kind: 'turn', ts: Date.now(), status: 'done', durationMs: 1 } as Item })
   await until('preview90: a picture a command made is found', () => !!latest()?.shown.some((s) => s.path === 'charts/sales.png'))
   check('preview90: files that commands made are found when the turn ends, and nothing older', latest()!.shown.length === 2, latest()!.shown.map((s) => s.path).join())
+  // ----- what counts as news: the window turns to it, so nothing may look new that is not -----
+  const chart = (): { at: number; version: number } => { const s = r.store.list('c1').find((x) => x.path === 'charts/sales.png')!; return { at: s.at, version: s.version } }
+  const before = chart()
+  await c.pause(700)
+  r.observe({ type: 'item', chatId: 'c1', accountId: 'a1', item: { id: 's', kind: 'screen', ts: Date.now(), surface: 'browser', action: 'open', status: 'done', url: `file:///${path.join(work, 'charts/sales.png').replace(/\\/g, '/')}` } as Item })
+  await c.pause(600)
+  same('preview90: an agent that only opens what is on the list changes nothing about it', chart(), before)
+  r.observe(step('Bash', { command: 'python make.py' }, { status: 'running', ts: Date.now() - 50 }))
+  put('charts/sales.png', Buffer.from('xy'))
+  r.observe({ type: 'item', chatId: 'c1', accountId: 'a1', item: { id: 'e2', kind: 'turn', ts: Date.now(), status: 'done', durationMs: 1 } as Item })
+  await until('preview90: a command that makes it again is news', () => chart().at > before.at && chart().version === before.version + 1)
+
   const copy = path.join(base, 'copy')
   fs.mkdirSync(copy)
   fs.writeFileSync(path.join(copy, 'moved-in.html'), '<title>Moved in</title><p>x</p>')
@@ -177,11 +189,24 @@ export default async (c: Ctx): Promise<void> => {
   check('preview90: an address a command printed is on the list once it answers', latest()!.shown.find((s) => s.kind === 'app')?.title === 'My shop')
   check('preview90: a program is put on show by its address', /version 1/.test(await say({ title: 'The shop', url: `http://127.0.0.1:${port}` })) && (await r.state('c1')).shown.filter((s) => s.kind === 'app').length === 1)
   const app = (await r.state('c1')).shown.find((s) => s.kind === 'app')!
+  const line = { type: 'step-live', chatId: 'c1', accountId: 'a1', id: 't', live: { kind: 'output', text: `  Local: http://127.0.0.1:${port}/\n  page reloaded` } } as HubEvent
+  const asking = (r as unknown as { asking: Map<string, number> }).asking
+  const program = (): number[] => r.store.list('c1').filter((s) => s.kind === 'app').flatMap((s) => [s.at, s.version])
+  const was = program()
+  asking.clear()
+  r.observe(line)
+  await c.pause(400)
+  same('preview90: a program that goes on printing its address is not news again', program(), was)
   const openApp = await r.openPreview('c1', app.id)
   check('preview90: it opens at its own address', !('error' in openApp) && openApp.src === `http://127.0.0.1:${port}/` && openApp.kind === 'app')
   await new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections() })
   const dead = await r.openPreview('c1', app.id)
   check('preview90: a program that ended says so', 'error' in dead && /not running/.test(dead.error))
+  const back = http.createServer((_q, s) => { s.setHeader('content-type', 'text/html'); s.end('<title>My shop</title>') })
+  await new Promise<void>((ok) => back.listen(port, '127.0.0.1', ok))
+  r.observe(line)
+  await until('preview90: started again, it is news', () => program()[0] > was[0])
+  await new Promise<void>((ok) => { back.close(() => ok()); back.closeAllConnections() })
 
   // ----- opening, watching, closing -----
   const changed: string[][] = []

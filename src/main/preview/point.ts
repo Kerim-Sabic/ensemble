@@ -55,7 +55,9 @@ export const TELL = String.raw`function(){const r=document.documentElement;let w
 const say=k=>parent.postMessage({ensemblePreview:1,kind:k,scroll:{x:scrollX,y:scrollY},page:{w:r.scrollWidth,h:r.scrollHeight}},'*');
 const moved=()=>{if(w)return;w=1;requestAnimationFrame(()=>{w=0;say('moved')})};
 addEventListener('scroll',moved,{passive:true,capture:true});addEventListener('resize',moved,{passive:true});
-const o=new ResizeObserver(moved);o.observe(r);if(document.body)o.observe(document.body);say('ready')}`
+for(const k of['transitionend','animationend','toggle'])addEventListener(k,moved,{passive:true,capture:true});
+const o=new ResizeObserver(moved);o.observe(r);if(document.body)o.observe(document.body);
+let t=0;new MutationObserver(()=>{if(!t)t=setTimeout(()=>{t=0;moved()},150)}).observe(r,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','open','hidden']});say('ready')}`
 
 /** Moves the page, or the part of it that scrolls when the page itself does not. */
 export const SCROLL = String.raw`function(x,y){const r=document.scrollingElement||document.documentElement;
