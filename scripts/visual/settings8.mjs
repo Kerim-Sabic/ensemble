@@ -82,7 +82,7 @@ const STRAY = `(() => {
 /** What a person types, and a setting it must bring up. */
 const WORDS = [
   ['dark mode', 'Appearance'], ['theme', 'Appearance'], ['night', 'Appearance'], ['colors', 'Appearance'],
-  ['mute', 'Launch sound'], ['dictation', 'Voice'], ['microphone', 'Voice'], ['language', 'Voice'], ['speech to text', 'Voice'],
+  ['mute', 'Sound'], ['dictation', 'Voice'], ['microphone', 'Voice'], ['language', 'Voice'], ['speech to text', 'Voice'],
   ['rename', 'Name chats automatically'], ['autocomplete', 'Suggest my next message'], ['notify', 'Notifications'], ['alerts', 'Notifications'],
   ['leader', 'Team lead'], ['subagents', 'Extra agents per chat'], ['parallel', 'Extra agents per chat'], ['remember', 'Shared memory'],
   ['approval', 'New chats start with'], ['sandbox', 'New chats start with'], ['full access', 'New chats start with'], ['ask if risky', 'New chats start with'],

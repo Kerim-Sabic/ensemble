@@ -487,7 +487,7 @@ const SETTINGS_PAGES: SettingsPageInfo[] = [
   { id: 'Permissions', icon: ShieldCheck },
   { id: 'Operator', icon: Bot },
   { id: 'Models and allowance', icon: Gauge },
-  { id: 'Video and sound', icon: Clapperboard },
+  { id: 'Video review', icon: Clapperboard },
   { id: 'Goals', icon: Target },
   { id: 'Browser and computer', icon: Globe },
   { id: 'Knowledge', icon: LibraryBig },
@@ -621,11 +621,6 @@ export function SettingsDialog() {
           <SRow label="Full-screen animation for Go crazy" keywords="effects motion animations launch send go crazy" hint="Plays when you send with Go crazy. Off by default if you reduce motion.">
             <Toggle checked={launch} onChange={(launchAnimation) => set({ launchAnimation })} label="Full-screen animation for Go crazy" />
           </SRow>
-          {launch && (
-            <SRow label="Launch sound" keywords="audio mute volume noise quiet silent sfx" hint="Sound effects while that animation plays.">
-              <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Launch sound" />
-            </SRow>
-          )}
           <SRow label="Name chats automatically" keywords="titles rename naming" hint="The lead writes each chat a short title.">
             <Toggle checked={settings.smartTitles} onChange={(smartTitles) => set({ smartTitles })} label="Name chats automatically" />
           </SRow>
@@ -666,6 +661,11 @@ export function SettingsDialog() {
           <SRow label="Notifications" keywords="notify alerts desktop ping banner tell me" hint="Tells you when work ends or needs you while you are elsewhere.">
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
           </SRow>
+          {launch && (
+            <SRow label="Sound" keywords="audio mute volume noise quiet silent sfx launch sound go crazy" hint="Sound effects of the full-screen Go crazy animation.">
+              <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Sound" />
+            </SRow>
+          )}
           <SRow
             wide
             label="Voice"
@@ -843,7 +843,7 @@ export function SettingsDialog() {
         </Section>
         </Page>
 
-        <Page title="Video and sound" lede="Choose what to share in each message. Nothing here grants access to your files.">
+        <Page title="Video review" lede="Choose what to share in each message. Nothing here grants access to your files.">
           <Found words="video and sound native review clip mp4 webm full timeline + sound 512 MB film Astra GPT-6.3 ChatGPT OpenAI upload media audio access picture reviewers model" card>
             <VideoProfiles />
           </Found>
@@ -1293,8 +1293,8 @@ export function Palette() {
           <Command.Item className={itemClass} value="settings preferences" onSelect={() => setModal({ kind: 'settings' })}>
             <Settings2 /> <span className="flex-1">Settings</span> <Hint keys={['Ctrl', ',']} />
           </Command.Item>
-          <Command.Item className={itemClass} value="settings video and sound native review Astra timeline audio YouTube access" onSelect={() => openSettingsAt('Video and sound')}>
-            <Clapperboard /> Video and sound
+          <Command.Item className={itemClass} value="settings video review sound native review Astra timeline audio YouTube access" onSelect={() => openSettingsAt('Video review')}>
+            <Clapperboard /> Video review
           </Command.Item>
           <Command.Item className={itemClass} value="theme dark light appearance" onSelect={go(() => void api.updateSettings({ theme: dark ? 'light' : 'dark' }))}>
             {dark ? <Sun /> : <Moon />} Switch to {dark ? 'light' : 'dark'} appearance

@@ -33,7 +33,7 @@ async function setup(temp){
   st().setFocus(who)
   window.key=c.id+':'+who
   window.toggle=()=>one('[aria-label="Keep progress during review"]')
-  window.__settingsAt('Video and sound')
+  window.__settingsAt('Video review')
   await until(toggle,'Missing switch')
   check(!st().settings.reviewCheckpoints,'Enabled by default')
   toggle().scrollIntoView({block:'center'})
@@ -44,7 +44,7 @@ async function enable(){
   await until(()=>st().settings.reviewCheckpoints===true,'Could not enable')
   st().setModal(null)
   await sl(400)
-  window.__settingsAt('Video and sound')
+  window.__settingsAt('Video review')
   await until(()=>toggle()?.getAttribute('aria-checked')==='true','Preference missing after reopen')
   toggle().scrollIntoView({block:'center'})
   return 'PASS enabled'

@@ -273,8 +273,11 @@ export function focusOf(s: State): string | undefined {
   return m && (!m.spawned || m.spawned.chatId === s.chatId) ? f : lead
 }
 
+/** Where a chat stands in the list: by when the person last wrote in it, so rows do not trade places while agents work. */
+export const placedAt = (c: Chat): number => c.askedAt ?? c.updatedAt
+
 function sortChats(chats: Chat[]): Chat[] {
-  return [...chats].sort((a, b) => b.updatedAt - a.updatedAt)
+  return [...chats].sort((a, b) => placedAt(b) - placedAt(a))
 }
 
 function membersOf(accounts: Account[], chats: Chat[]): Record<string, Account> {

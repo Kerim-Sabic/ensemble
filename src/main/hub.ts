@@ -1715,8 +1715,10 @@ export class Hub implements SessionHost {
     }
   }
 
-  private touch(chat: Chat, snippet?: string): void {
+  /** `asked`: the person wrote in it, which is what gives a chat its place in the list. */
+  private touch(chat: Chat, snippet?: string, asked?: boolean): void {
     chat.updatedAt = Date.now()
+    if (asked) chat.askedAt = chat.updatedAt
     if (snippet?.trim()) chat.snippet = truncate(snippet.replace(/\s+/g, ' ').trim(), 140)
     this.saveChats()
     this.emit({ type: 'chat', chat })
@@ -3934,7 +3936,7 @@ ${task.brief}`.slice(0, 3000)
     const changed = this.changedNotice(nativeClips, attachments)
     if (changed) session.add(changed)
     if (heard?.refused) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: heard.refused })
-    this.touch(chat, text)
+    this.touch(chat, text, true)
     return 'steered'
   }
 
@@ -4000,7 +4002,7 @@ ${task.brief}`.slice(0, 3000)
     this.guard.userSpoke(chat.id)
     if (!(await session.runWaitingNext(itemId))) return 'gone'
     session.flush()
-    this.touch(chat, '')
+    this.touch(chat, '', true)
     return 'next'
   }
 
@@ -4355,7 +4357,7 @@ ${task.brief}`.slice(0, 3000)
       const prompt = videoContext(attachments, text) + (loopIn.prompt?.trim() || text) + files
       this.auto.addLoop(chat, { ...loopIn, prompt, to: loopIn.to || account.id })
       this.nameChat(chat, text)
-      this.touch(chat, text)
+      this.touch(chat, text, true)
       return
     }
     // The lead has run out, or is about to: the best placed teammate takes over first and gets the message.
@@ -4422,7 +4424,7 @@ ${task.brief}`.slice(0, 3000)
     // The team was cut short and you say "continue": everything that was under way is picked up.
     if (mode !== 'direct' && cut && toLead && !attachments.length && !goalIn && !control && text.length < 160 && CONTINUE.test(text)) {
       void this.resumeChat(chat.id, { said: { text: body, images, item } })
-      this.touch(chat, text)
+      this.touch(chat, text, true)
       return
     }
     if (!control) this.studies.movedOn(chat.id)
@@ -4542,7 +4544,7 @@ ${task.brief}`.slice(0, 3000)
       session.patch(item.id, { queued: true })
       this.holdDry(chat, account, { text: body, itemIds: [item.id], user: true }, dry)
       this.nameChat(chat, text)
-      this.touch(chat, text)
+      this.touch(chat, text, true)
       return
     }
     const pre = this.takeWaiting(chat, account)
@@ -4602,7 +4604,7 @@ ${task.brief}`.slice(0, 3000)
     })
 
     this.nameChat(chat, text, quick)
-    this.touch(chat, text)
+    this.touch(chat, text, true)
   }
 
   /** A new chat is named after the first real thing said in it. */

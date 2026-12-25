@@ -365,6 +365,8 @@ export interface Chat {
   cwd: string
   createdAt: number
   updatedAt: number
+  /** When the person last wrote in it: its place in the list. What agents do meanwhile moves nothing. */
+  askedAt?: number
   permission: PermissionLevel
   pinned?: boolean
   /** In a shared project (joined by a code): its name, who else is in it, and whether it is connected. */
