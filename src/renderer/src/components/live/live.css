@@ -71,7 +71,7 @@
 .lv-state[data-state='failed'] { color: var(--bad); }
 .lv-state[data-state='need'] { color: var(--warn-ink); }
 /* What a running command usually takes: quiet words, and a line along the bottom of the bar. */
-.lv-usual-words { font-weight: 400; color: var(--ink-4); white-space: nowrap; }
+.lv-usual-words { font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .lv-usual-words::before { content: '·'; margin-right: 5px; }
 .lv-usual { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; }
 .lv-usual > span { display: block; height: 100%; background: color-mix(in oklab, var(--a2) 75%, transparent); transform-origin: left; transform: scaleX(var(--done)); animation: lv-usual linear forwards; }
