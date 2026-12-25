@@ -3,6 +3,8 @@ import { ArrowRight, ArrowUpRight, Check, ChevronRight, CircleAlert, Hourglass, 
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { agentKey, leadOf, useStore, useTeam } from '@/store'
 import { useLazyStore } from '@/lib/lazy'
+import { askWords } from '@/lib/stage'
+import { askLine, useAsk, useAskPlace } from './live/asks'
 import { accentVars, cn, duration, runLabel } from '@/lib/util'
 import { YOU, layoutTimeline, teamBeats, turnSpans, type Beat, type BeatKind, type Span } from '@/lib/teamflow'
 import { Button, Segmented, Tip } from './ui'
@@ -290,27 +292,34 @@ function Header({ count, view, setView, beats, feedOpen, beside, onFeed }: { cou
   )
 }
 
-/** Whoever waits for your word, always in the same place and one click from the answer. */
-function NeedsYou({ who, onOpen }: { who: { account: Account; fact: Fact }[]; onOpen(id: string): void }) {
-  const first = who[0]
+/** Whoever waits for your word, always in the same place and one click from the answer: the status line's words, and the same one first. Where the status line itself stands over this view, it says it alone. */
+function NeedsYou({ chatId, who, onOpen }: { chatId: string; who: { account: Account; fact: Fact }[]; onOpen(id: string): void }) {
+  const ask = useAsk(chatId)
+  const first = who.find((w) => w.account.id === ask?.accountId) ?? who[0]
+  const asked = ask && first?.account.id === ask.accountId ? ask.item : undefined
+  const says = first ? askWords(first.account.name, asked?.kind ?? 'permission') : ''
+  const line = asked ? askLine(asked) : first?.fact.now
+  const rest = who.filter((w) => w !== first)
+  const place = useAskPlace(ask?.accountId)
+  if (ask && place === 'line') return null
   return (
     <>
-      <div className="sr-only" role="status">{first ? `${first.account.name} needs your OK: ${first.fact.now}${who.length > 1 ? `. ${who.length - 1} more waiting` : ''}` : ''}</div>
+      <div className="sr-only" role="status">{first ? `${says}: ${line}${rest.length ? `. ${rest.length} more waiting` : ''}` : ''}</div>
       {first && (
         <div className="ts-strip mx-4 mt-3 flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[13px] bg-warn-soft py-2 pr-2 pl-3.5 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_48%,transparent)]" data-needs-you>
           <Orb account={first.account} size={24} />
           <span className="flex min-w-0 flex-1 items-baseline gap-2.5 text-[13px]">
-            <span className="shrink-0 font-semibold">{first.account.name} <span className="text-warn">needs your OK</span></span>
-            <span className="truncate text-ink-2">{first.fact.now}</span>
+            <span className="shrink-0 font-semibold">{first.account.name}<span className="text-warn">{says.slice(first.account.name.length)}</span></span>
+            <span className="truncate text-ink-2">{line}</span>
           </span>
-          {who.slice(1, 4).map(({ account, fact }) => (
+          {rest.slice(0, 3).map(({ account, fact }) => (
             <Tip key={account.id} label={`${account.name}: ${fact.now}`}>
               <button onClick={() => onOpen(account.id)} aria-label={`Review what ${account.name} asks`} className="flex h-8 items-center gap-1.5 rounded-full px-2 text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
                 <Orb account={account} size={16} /> {account.name}
               </button>
             </Tip>
           ))}
-          {who.length > 4 && <span className="text-[12px] text-ink-2">and {who.length - 4} more</span>}
+          {rest.length > 3 && <span className="text-[12px] text-ink-2">and {rest.length - 3} more</span>}
           <button onClick={() => onOpen(first.account.id)} className="flex h-8 shrink-0 items-center gap-1 rounded-[9px] bg-[#f0ad3a] pr-2.5 pl-3.5 text-[12.5px] font-semibold text-[#2a1b02] shadow-[inset_0_1px_0_rgb(255_255_255/0.4)] transition-[filter] hover:brightness-110">
             Review <ChevronRight className="size-3.5" strokeWidth={2.4} />
           </button>
@@ -457,7 +466,7 @@ export function TeamFlow() {
     <div ref={frame} className="relative flex h-full min-h-0 bg-surface">
       <div className="relative flex min-w-0 flex-1 flex-col">
         <Header count={count} view={listed ? 'list' : 'stage'} setView={(v) => setListed(v === 'list')} beats={beats.length} feedOpen={feedOpen} beside={beside} onFeed={() => setFeedOpen(!feedOpen)} />
-        <NeedsYou who={needing} onOpen={openAgent} />
+        <NeedsYou chatId={chatId} who={needing} onOpen={openAgent} />
         {listed ? <TeamList team={team} leadId={leadId} facts={facts} onOpen={openAgent} /> : <Stage chatId={chatId} team={team} leadId={leadId} tasks={tasks} facts={facts} packets={packets} replaying={replaying} latest={latest} onOpen={openAgent} />}
         <When spans={spans} replaying={replaying} canReplay={beats.length > 0} onReplay={replay} />
       </div>

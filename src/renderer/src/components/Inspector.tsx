@@ -21,6 +21,8 @@ import { groupAgents } from './ultra/groups'
 import { GroupRow, usePhases } from './ultra/Team'
 import { began, Done, rendered } from '@/lib/perf'
 import { useLazyStore } from '@/lib/lazy'
+import { askWords } from '@/lib/stage'
+import { askLine } from './live/asks'
 import { awaitsReview, finishedOpen, needLine, seenKey, workLine, workOf, type AgentNow, type Need } from './activity'
 import { deliverables, type Deliverable } from './deliverables'
 import { DeliverablesList } from './DeliverablesList'
@@ -494,13 +496,21 @@ const NEED_ICON: Record<Need['kind'], { icon: typeof CircleAlert; tone: string }
 }
 
 /** One thing that waits for the person: it opens where they can act on it. */
-const NeedRow = memo(function NeedRow({ need }: { need: Need }) {
+const NeedRow = memo(function NeedRow({ chatId, need }: { chatId: string; need: Need }) {
   const who = useStore((s) => s.members[need.accountId])
   const setModal = useStore((s) => s.setModal)
   const setFocus = useStore((s) => s.setFocus)
   const { icon: Icon, tone } = NEED_ICON[need.kind]
   const name = who?.name || 'A teammate'
-  const title = need.task ? need.task.title : need.kind === 'approval' ? `${name} needs your OK` : name
+  // What it asks, to say it as the status line does: an approval, a question or a sign-in, and the thing itself.
+  const asked = useStore((s) => {
+    if (need.kind !== 'approval') return undefined
+    const key = agentKey(chatId, need.accountId)
+    const id = s.agents[key]?.pendingItemId
+    const it = id ? s.items[key]?.findLast((i) => i.id === id) : undefined
+    return it?.kind === 'permission' || it?.kind === 'question' || it?.kind === 'signin' ? it : undefined
+  })
+  const title = need.task ? need.task.title : need.kind === 'approval' ? askWords(name, asked?.kind ?? 'permission') : name
   // An approval or a stopped agent is answered in its own transcript; a task opens in full.
   const open = (): void => (need.task ? setModal({ kind: 'task', taskId: need.task.id }) : setFocus(need.accountId))
   return (
@@ -510,7 +520,7 @@ const NeedRow = memo(function NeedRow({ need }: { need: Need }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block break-words text-[12.5px] font-medium text-ink">{title}</span>
-        <span className="block break-words text-[11.5px] leading-snug text-ink-3">{needLine(need, name)}</span>
+        <span className="block break-words text-[11.5px] leading-snug text-ink-3">{asked ? askLine(asked) : needLine(need, name)}</span>
       </span>
       <span className="flex pt-0.5">
         <Orb account={who} size={14} />
@@ -584,7 +594,7 @@ function TasksSection({ chatId }: { chatId: string }) {
             </Heading>
             <div className="space-y-px">
               {work.needs.map((n) => (
-                <NeedRow key={`${n.kind}:${n.task?.id || n.accountId}`} need={n} />
+                <NeedRow key={`${n.kind}:${n.task?.id || n.accountId}`} chatId={chatId} need={n} />
               ))}
             </div>
           </section>
