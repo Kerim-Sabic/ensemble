@@ -361,6 +361,12 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
       nothing = !!img && (await empty())
       still = !!img
     }
+    // There is something on the page and the picture shows none of it: a window that was just made may not be drawn yet.
+    for (let i = 0; i < 3 && plain && !nothing && still; i++) {
+      await pause(120)
+      img = (await within(wc.capturePage(), 1_500)) || img
+      plain = !img || img.isEmpty() || blank(img)
+    }
     // Each step on this thread is a few milliseconds, and others get their turn in between.
     await new Promise((r) => setImmediate(r))
     const jpg = img && !plain ? small(img) : null
