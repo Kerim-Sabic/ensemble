@@ -1032,7 +1032,12 @@ export class AgentSession implements RuntimeHost {
     return this.account.provider !== 'gemini' && !!this.runtime?.steer && !this.runtime.confirmsSteers
   }
 
-  /** A step is under way: words put in now would cut it short. */
+  /** Whether a report that comes while this agent works can be read in that same reply without cutting anything short. */
+  get readsAtStep(): boolean {
+    return this.runtime ? this.takesNotes && this.runtime.steersAtStep === true : this.account.provider === 'claude'
+  }
+
+  /** A step is under way: words put in now may cut it short. */
   get stepRunning(): boolean {
     return this.liveTools.size > 0
   }

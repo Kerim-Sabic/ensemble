@@ -190,6 +190,10 @@ const OPERATOR_ROSTER_LINE =
 const ASK_WAIT_MS = 8 * 60 * 1000
 /** How long a report or a note may wait to be read with the reader's next piece of work before they are woken for it. */
 const HOLD_MS = 12 * 60 * 1000
+/** Reports that finish this close together reach an idle reader as one, where a later one could not join the reply the first set off. */
+const GATHER_MS = 20_000
+/** A note that asks nothing waits for the reader's next turn at most this long while they are idle. */
+const NOTE_MS = 60_000
 /** How long a task may be marked as under way with nobody working on it before it is closed as not finished. */
 const STALE_TASK_MS = 2 * 60 * 1000
 /** In Ultra, an agent the lead started that has sat this long with nothing to do is sent home. */
@@ -432,6 +436,8 @@ export class Hub implements SessionHost {
   /** Reports and notes waiting to be read with the reader's next piece of work, by session key. */
   private waiting = new Map<string, Waiting[]>()
   private waitTimers = new Map<string, NodeJS.Timeout>()
+  /** When each of those goes off. */
+  private waitDue = new Map<string, number>()
   /** Chats whose lead ran out of allowance and was already offered a switch: the lead's id. One offer per dry spell. */
   private dryOffer = new Map<string, string>()
   /** Chats in Ultra due a look for agents that have sat idle. */
@@ -1090,7 +1096,7 @@ export class Hub implements SessionHost {
       this.emit({ type: 'vault', vault: this.vaultInfo() })
     }
     // Anything that changes what agents are told or which tools they hold means a fresh start for them.
-    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
+    const retool = (['memoryEnabled', 'browser', 'computer', 'vaultPath', 'vaultNotes', 'lightTalk', 'holdReports', 'smartModels', 'parallelWork', 'maxAgents', 'maxPerAgent', 'economy', 'recall'] as const).some((k) => this.settings[k] !== before[k])
     // The person's own browser: only switching it off or back on changes the tools ("ask" and "on" hold the same one).
     const yours = (this.settings.yourBrowser === 'off') !== (before.yourBrowser === 'off')
     if (yours || (before.yourBrowser === 'on' && this.settings.yourBrowser === 'ask')) this.hands.revokeBrowser()
@@ -3161,6 +3167,7 @@ export class Hub implements SessionHost {
         if (waits?.length && waits.every((w) => onlyFor(this.causeOf(s, { kind: 'team', text: '', origin: { kind: 'human' }, itemIds: w.itemIds }), root, gone))) {
           clearTimeout(this.waitTimers.get(s.key))
           this.waitTimers.delete(s.key)
+          this.waitDue.delete(s.key)
         }
       }
       await Promise.all(sessions.map((s) => s.cut((p) => mine(s, p))))
@@ -4560,6 +4567,7 @@ ${task.brief}`.slice(0, 3000)
   private quietWaiting(s: AgentSession): void {
     clearTimeout(this.waitTimers.get(s.key))
     this.waitTimers.delete(s.key)
+    this.waitDue.delete(s.key)
     const list = this.waiting.get(s.key)
     if (!list?.length) return
     const keep = list.filter((w) => !w.user)
@@ -5327,25 +5335,27 @@ ${task.brief}`.slice(0, 3000)
 
   /**
    * Leaves something to be read with the reader's next piece of work instead of waking them for it.
-   * Nothing waits for ever: unless `wake` is false, they are woken for it after a while if no work comes along.
+   * Nothing waits for ever: unless `ms` is false, they are woken for it after that long if no work comes along.
    */
-  private hold(chat: Chat, account: Account, entry: Waiting, wake = true): void {
+  private hold(chat: Chat, account: Account, entry: Waiting, ms: number | false = GATHER_MS): void {
     const key = `${chat.id}:${account.id}`
     const list = this.waiting.get(key) || []
     list.push(entry)
     this.waiting.set(key, list)
-    if (wake && !this.waitTimers.has(key)) this.wakeIn(chat, account, this.wait(HOLD_MS))
+    if (ms !== false && (this.waitDue.get(key) ?? Infinity) > Date.now() + this.wait(ms)) this.wakeIn(chat, account, this.wait(ms))
   }
 
   /** Delivers what is waiting for an agent after `ms`, or once its allowance refills if it has none left by then. */
   private wakeIn(chat: Chat, account: Account, ms: number): void {
     const key = `${chat.id}:${account.id}`
     clearTimeout(this.waitTimers.get(key))
+    this.waitDue.set(key, Date.now() + ms)
     this.waitTimers.set(
       key,
       setTimeout(
         () => {
           this.waitTimers.delete(key)
+          this.waitDue.delete(key)
           if (!this.chats.has(chat.id) || !this.accounts.get(account.id)) return
           // Waking an agent with no allowance left only turns the reports into an error: wait for the refill.
           const until = this.accounts.limitedUntil(account.id)
@@ -5407,10 +5417,8 @@ ${task.brief}`.slice(0, 3000)
   /** Takes what was left for an agent to read, as it was left. */
   private takeEntries(chat: Chat, account: Account): Waiting[] {
     const key = `${chat.id}:${account.id}`
-    clearTimeout(this.waitTimers.get(key))
-    this.waitTimers.delete(key)
     const list = this.waiting.get(key) || []
-    this.waiting.delete(key)
+    this.dropWaiting(key)
     return list
   }
 
@@ -5418,6 +5426,7 @@ ${task.brief}`.slice(0, 3000)
   private dropWaiting(key: string): void {
     clearTimeout(this.waitTimers.get(key))
     this.waitTimers.delete(key)
+    this.waitDue.delete(key)
     this.waiting.delete(key)
   }
 
@@ -5996,13 +6005,14 @@ ${task.brief}`.slice(0, 3000)
       this.holdDry(chat, from, { text: block, itemIds: [item.id] }, dry)
       return
     }
-    // A good report with other work still out needs nothing from the lead yet. Waking it would
-    // cost a full reply on its model just to say "noted", so the report waits for the others.
-    // A report of trouble is never held back.
-    if (this.settings.lightTalk && task.status === 'done' && open.length > 0 && !s.busy) {
+    // An idle reader is woken at once: a report that follows joins the reply this one sets off. Where it could not,
+    // the ones that finish close together are waited for. Only a person who chose to have reports held until all of
+    // them are in (settings.holdReports) saves the replies in between. The last one, and trouble, never wait.
+    const gather = task.status !== 'done' || !open.length || s.busy ? 0 : this.settings.holdReports ? HOLD_MS : s.readsAtStep ? 0 : GATHER_MS
+    if (gather) {
       item.queued = true
       recordReport()
-      this.hold(chat, from, { text: block, itemIds: [item.id] })
+      this.hold(chat, from, { text: block, itemIds: [item.id] }, gather)
       return
     }
     recordReport()
@@ -7391,8 +7401,8 @@ ${task.brief}`.slice(0, 3000)
       // Reading a note is not work. It waits for whatever reaches them next rather than costing a reply of its own.
       item.queued = true
       target.add(item)
-      this.hold(chat, to, { text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`, itemIds: [item.id] })
-      return `Left for ${to.name}. They are not in the middle of anything, so they will read it with the next thing that reaches them.`
+      this.hold(chat, to, { text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`, itemIds: [item.id] }, NOTE_MS)
+      return `Left for ${to.name}. They are not in the middle of anything: they read it with the next thing that reaches them, or in a minute at the latest.`
     }
     target.add(item)
     const wasBusy = target.busy

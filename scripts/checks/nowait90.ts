@@ -127,8 +127,23 @@ const ask = (b: Bench, text: string, to = b.lead): string => {
 }
 
 export default async function nowait90(c: Ctx): Promise<void> {
+  // The waits are looked at in real seconds, whatever speed the scripted team runs at.
+  await atSpeed('1', () => parts(c))
+}
+async function atSpeed(speed: string, run: () => Promise<void>): Promise<void> {
+  const was = process.env.ENSEMBLE_DEMO_SPEED
+  process.env.ENSEMBLE_DEMO_SPEED = speed
+  try {
+    await run()
+  } finally {
+    if (was === undefined) delete process.env.ENSEMBLE_DEMO_SPEED
+    else process.env.ENSEMBLE_DEMO_SPEED = was
+  }
+}
+async function parts(c: Ctx): Promise<void> {
   const only = process.env.NOWAIT90_PART // one part on its own while working on it
   if (!only || only === '1') { await joining(c); await claudeWords(c) }
+  if (!only || only === '2') await waking(c)
 }
 
 // ───────────── 1. reports and notes join the turn under way ─────────────
@@ -313,6 +328,65 @@ async function joining(c: Ctx): Promise<void> {
     await again.dispose()
     fs.rmSync(copy, { recursive: true, force: true })
   }
+}
+
+// ───────────── 2. an idle reader is woken at once ─────────────
+
+async function waking(c: Ctx): Promise<void> {
+  const { check, same } = c
+  opts.atStep = true
+  const b = await bench(c, 'wake')
+  const { lead, mates: [x, y, z] } = b
+  const due = (a: Account, h = b): number | undefined => { const at = h.hub['waitDue'].get(h.s(a).key); return at && Math.round((at - Date.now()) / 1000) }
+  same('nowait: nobody has to choose it: reports are not held', [b.hub.settings.holdReports, b.hub.settings.lightTalk], [undefined, true])
+  ask(b, 'Build the Northwind catalogue and check every page of it.')
+  for (const [a, t] of [[x, 'Pages one to nine'], [y, 'Pages ten on'], [z, 'The cover']] as const) b.give(lead, a, t)
+  b.run(lead).finish('All three are out.')
+  b.run(x).finish('Outcome: done. NINE-1.')
+  same('nowait: a finished report wakes an idle reader at once, with others still out', [b.s(lead).busy, b.times(lead, 'NINE-1'), b.times(lead, 'Still out: '), b.row(lead, 'NINE-1')?.queued], [true, 1, 1, false])
+  b.run(y).finish('Outcome: done. TEN-1.')
+  b.run(lead).take()
+  same('nowait: one that follows joins the same reply', [b.run(lead).turns, b.times(lead, 'TEN-1')], [2, 1])
+  b.run(lead).finish('Two are in.')
+  b.hub['deliver'](b.chat, x, { to: lead.name, text: 'NOTE-5: no need to do anything.' })
+  same('nowait: a note that asks nothing does not wake anyone, for a minute at most', [b.s(lead).busy, due(lead), b.row(lead, 'NOTE-5')?.queued], [false, 60, true])
+  b.run(z).finish('Outcome: done. COVER-1.')
+  same('nowait: it comes with whatever does', [b.times(lead, 'NOTE-5'), b.times(lead, 'COVER-1'), due(lead)], [1, 1, undefined])
+  b.run(lead).finish()
+  await atSpeed('60', async () => {
+    b.hub['deliver'](b.chat, x, { to: lead.name, text: 'NOTE-6: still nothing to do.' })
+    await c.until('the note to be read', () => b.times(lead, 'NOTE-6') === 1, 5000)
+    check('nowait: with nothing else coming, the note is read when its minute is over', b.s(lead).busy)
+  })
+  b.run(lead).finish()
+
+  // Where a later report could not join, the ones that finish close together are waited for.
+  opts.atStep = false
+  const d = await bench(c, 'gather')
+  ask(d, 'Build the Northwind brochure and check every page of it.')
+  d.give(d.lead, d.mates[0], 'The front')
+  d.give(d.lead, d.mates[1], 'The back')
+  d.give(d.lead, d.mates[2], 'The spine')
+  d.run(d.lead).finish('Out.')
+  d.run(d.mates[0]).finish('Outcome: done. FRONT-1.')
+  same('nowait: a reader whose reply cannot be added to waits 20 seconds for the next ones', [d.s(d.lead).busy, due(d.lead, d)], [false, 20])
+  d.run(d.mates[1]).finish('Outcome: blocked. The printer is broken.')
+  same('nowait: trouble never waits, and brings the rest', [d.s(d.lead).busy, d.times(d.lead, 'FRONT-1'), d.times(d.lead, 'The printer is broken')], [true, 1, 1])
+  d.run(d.lead).finish()
+
+  // The long hold is there for a person who wants it.
+  opts.atStep = true
+  const e = await bench(c, 'held')
+  e.hub.updateSettings({ holdReports: true })
+  ask(e, 'Build the Northwind poster and check the colours on it.')
+  e.give(e.lead, e.mates[0], 'The colours')
+  e.give(e.lead, e.mates[1], 'The words')
+  e.run(e.lead).finish('Out.')
+  e.run(e.mates[0]).finish('Outcome: done. COLOUR-1.')
+  same('nowait: chosen, a report waits for the others', [e.s(e.lead).busy, due(e.lead, e)], [false, 720])
+  e.run(e.mates[1]).finish('Outcome: done. WORDS-1.')
+  same('nowait: and all of them come with the last', [e.times(e.lead, 'COLOUR-1'), e.times(e.lead, 'WORDS-1'), e.run(e.lead).turns], [1, 1, 2])
+  e.run(e.lead).finish()
 }
 
 /** The real Claude adapter, handed the messages its program sends. No program is started and no model asked. */
