@@ -1,8 +1,8 @@
 // The short scripts that run inside the page beside the chat. Each is written out as text and handed to the frame from
 // the main process, so the page gets nothing it could call. What they return is the page's word: cleanPoint() cuts it.
 
-/** The element a person means at a spot: the button and not the span inside it, the card when its padding was hit. */
-export const POINT = String.raw`function(px,py){
+/** The element a person means at a spot: the button and not the span inside it, the card when its padding was hit. `up` goes to what it sits in, that many times. */
+export const POINT = String.raw`function(px,py,up){
 const D=document,W=window,cs=e=>W.getComputedStyle(e);
 let e=D.elementFromPoint(px,py);if(!e)return null;
 const svg=e.closest('svg');if(svg&&svg!==e)e=svg;
@@ -15,6 +15,7 @@ const p=e.parentElement;if(p===D.body||p===D.documentElement)break;const s=cs(e)
 if(!/^(SPAN|B|STRONG|EM|I|U|S|SMALL|CODE|SUP|SUB|MARK|A|P|H[1-6]|LI|TD|TH|DT|DD|BLOCKQUOTE|FIGCAPTION|CAPTION|LEGEND|LABEL)$/.test(p.tagName)&&s.display!=='inline')break;
 let words=0;for(const c of p.childNodes)if(c.nodeType===3&&c.data.trim())words=1;
 if(!words&&!/^(P|H[1-6]|LI|TD|TH|DT|DD|FIGCAPTION|A)$/.test(p.tagName))break;e=p}}
+for(let u=up|0,k=0;u>0&&k++<60&&e!==D.body&&e.parentElement&&e.parentElement!==D.documentElement;){const a=e.getBoundingClientRect(),b=(e=e.parentElement).getBoundingClientRect();if(Math.abs(a.width-b.width)+Math.abs(a.height-b.height)>2)u--}
 const T=(n,max)=>{const w=D.createTreeWalker(n,4);let s='',c,k=0;while(k++<400&&s.length<max&&(c=w.nextNode())){const q=c.parentElement;if(q&&/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(q.tagName))continue;s+=c.data.slice(0,max)+' '}return s.replace(/\s+/g,' ').trim().slice(0,max)};
 const A=(n,a)=>(n.getAttribute(a)||'').slice(0,200);
 const E=W.CSS&&CSS.escape?s=>CSS.escape(s):s=>s.replace(/[^\w-]/g,'\\$&');
@@ -45,6 +46,16 @@ if(w&&w!==trail[0])trail.unshift(w);n=n.parentElement}
 const st={};for(const p of['color','background-color','font-size','font-weight','padding','border-radius','gap']){let v=s.getPropertyValue(p);if(v==='rgba(0, 0, 0, 0)')v='transparent';if(v&&v!=='normal'&&!(p==='gap'&&!/flex|grid/.test(s.display)))st[p]=v}
 const o=e.cloneNode(false);let html=(o.outerHTML||'').slice(0,600);const z=html.lastIndexOf('</');if(z>0)html=html.slice(0,z);
 return{box:{x:r.x,y:r.y,w:r.width,h:r.height},tag:t,name,text,selector:sel,trail:trail.join(' › '),styles:st,html}}`
+
+/** Where these elements are now, in the page's own view. Null for one that is gone or not drawn. */
+export const WHERE = String.raw`function(q){return q.map(s=>{try{const r=document.querySelector(s).getBoundingClientRect();return r.width||r.height?{x:r.x,y:r.y,w:r.width,h:r.height}:null}catch(x){return null}})}`
+
+/** Tells the window, at most once a frame, that the page was read or that things on it moved, so pins stay on their elements. */
+export const TELL = String.raw`function(){const r=document.documentElement;let w=0;
+const say=k=>parent.postMessage({ensemblePreview:1,kind:k,scroll:{x:scrollX,y:scrollY},page:{w:r.scrollWidth,h:r.scrollHeight}},'*');
+const moved=()=>{if(w)return;w=1;requestAnimationFrame(()=>{w=0;say('moved')})};
+addEventListener('scroll',moved,{passive:true,capture:true});addEventListener('resize',moved,{passive:true});
+const o=new ResizeObserver(moved);o.observe(r);if(document.body)o.observe(document.body);say('ready')}`
 
 /** Moves the page, or the part of it that scrolls when the page itself does not. */
 export const SCROLL = String.raw`function(x,y){const r=document.scrollingElement||document.documentElement;
