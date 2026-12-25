@@ -374,7 +374,7 @@ function WorkCopyRows() {
       <SRow
         label="Clean up finished work copies"
         keywords={COPIES_WORDS}
-        hint="Removes a finished task’s unused copy. Unsaved changes are never removed."
+        hint="Removes the copy a finished task worked in, once nobody has used it for this long. Unsaved changes are never removed. Work saved in your project stays there. Everything else in the copy is kept for 30 days, then deleted."
       >
         <Segmented<string>
           value={String(cleanDays(chosen))}
@@ -774,20 +774,20 @@ export function SettingsDialog() {
 
         <Page title="Permissions" lede="How much the team may do without checking with you.">
         <Section title="Permissions">
-          <SRow label="New chats start with" keywords={`default permission approval approve confirm safety sandbox access level privacy security ${PERMISSIONS.map((p) => `${p.label} ${p.hint}`).join(' ')}`} hint="Each chat can change this in its title bar.">
+          <SRow label="New chats start with" keywords={`default permission approval approve confirm safety sandbox access level privacy security ${PERMISSIONS.map((p) => `${p.label} ${p.hint}`).join(' ')}`} hint="Each chat can change this under its message box.">
             <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
           </SRow>
           <SRow
             label="At full access, ask me before spending money"
             keywords="pay payments purchase buy order card checkout approve approval confirm"
-            hint="Off, the Operator pays by itself after a second model has checked."
+            hint="Off by default: the Operator then pays by itself, after a second model has checked."
           >
             <Toggle checked={!!settings.fullAccessAsk?.spend} onChange={(spend) => set({ fullAccessAsk: { ...settings.fullAccessAsk, spend } })} label="At full access, ask me before spending money" />
           </SRow>
           <SRow
             label="At full access, ask me before sending messages in my name"
             keywords="email mail post posts sms approve approval confirm"
-            hint="Off, emails and posts that fit the errand go out without asking."
+            hint="Off by default: emails and posts that fit the errand then go out without asking."
           >
             <Toggle checked={!!settings.fullAccessAsk?.send} onChange={(send) => set({ fullAccessAsk: { ...settings.fullAccessAsk, send } })} label="At full access, ask me before sending messages in my name" />
           </SRow>
