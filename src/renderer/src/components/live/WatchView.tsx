@@ -16,6 +16,7 @@ import { revealItem } from '../chat/Transcript'
 import { useStagePick } from '../stage/pick'
 import { NeedLine } from './Answer'
 import { goToAsk, useAsk, useAskPlace } from './asks'
+import { useChatThen } from './then'
 import { Alone, OneTime, planLine, Together } from './Status'
 import { wroteOf } from '@/lib/streams'
 import { hiddenOf, liveOf } from './feed'
@@ -111,6 +112,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const [unfolded, setUnfolded] = useState(false)
 
   usePlay(playing, begin, end, gaps, at, useCallback((t: number) => set({ at: t }), [set]), useCallback(() => set({ playing: false, at: null }), [set]))
+  useChatThen(chatId, at, beside)
   const play = useCallback(() => set(playing ? { playing: false } : { playing: true, tab: 'work', ...(useLiveUi.getState().at === null ? { at: begin } : {}) }), [playing, begin, set])
 
   useEffect(() => {
@@ -207,9 +209,8 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           ) : (
             <>
               <span className="lv-live lv-past"><i />{playing ? 'Replay' : 'Earlier'}</span>
-              <span className="tabular truncate">
-                {clockOf(at - begin)}
-                <span className="text-ink-3"> of {clockOf(end - begin)}</span>
+              <span className="tabular">
+                <span>{clockOf(at - begin)} <span className="text-ink-3">of {clockOf(end - begin)}</span></span>
               </span>
               <Button size="sm" onClick={() => set({ at: null, playing: false, who: null })}>{run.live ? 'Back to now' : 'Back to the end'}</Button>
             </>
