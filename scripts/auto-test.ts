@@ -53,6 +53,13 @@ fs.rmSync(dataDir, { recursive: true, force: true })
 const work = path.join(os.tmpdir(), 'ensemble-auto-work')
 fs.mkdirSync(work, { recursive: true })
 
+// scripts/auto-test-fast.mjs runs several of these side by side: one makes the main file's own checks, and each takes
+// the next section from the shared list when it is done with one. Alone, this file does everything itself.
+const worker = !!process.send && !!process.env.ENSEMBLE_WORKER
+const mainToo = !worker || process.env.ENSEMBLE_WORKER === 'main'
+let said: string[] = []
+if (worker) console.log = (...a: unknown[]): void => void said.push(a.map(String).join(' '))
+
 let passed = 0
 const failed: string[] = []
 const check = (name: string, ok: unknown, detail = ''): void => {
@@ -273,7 +280,7 @@ const idle = (chat: Chat, who = leadId): boolean => {
   return !!s && s.phase === 'idle' && !s.queued
 }
 
-try {
+if (mainToo) try {
   console.log('\na goal is worked on until a fresh check says it is met')
   {
     const chat = hub.createChat({ cwd: work })
@@ -1834,11 +1841,7 @@ console.log('\nlive answers: blocks and formulas')
     return { hub: h, dataDir: dir }
   }
   const ctx: Ctx = { hub, freshHub, lead, leadId, work, dataDir, check, same, until, pause, rows, idle }
-  // ENSEMBLE_ONLY=<part of a section's name> runs just the sections that match, after the main file's own checks:
-  // for working on one piece while another piece's checks are mid-change. A full run has it unset.
-  const only = (process.env.ENSEMBLE_ONLY || '').toLowerCase()
-  for (const [name, run] of CHECKS) {
-    if (only && !name.toLowerCase().includes(only)) continue
+  const section = async (name: string, run: (c: Ctx) => Promise<void>): Promise<void> => {
     console.log(`\n${name}`)
     try {
       await run(ctx)
@@ -1846,9 +1849,34 @@ console.log('\nlive answers: blocks and formulas')
       check(`${name}: stopped early`, false, (e as Error).stack || (e as Error).message)
     }
   }
+  // ENSEMBLE_ONLY=<parts of sections' names, with commas between> runs just the sections that match, after the main
+  // file's own checks: for working on one piece while another piece's checks are mid-change. A full run has it unset.
+  const only = (process.env.ENSEMBLE_ONLY || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean)
+  const wanted = CHECKS.filter(([name]) => !only.length || only.some((x) => name.toLowerCase().includes(x)))
+  if (!worker) for (const [name, run] of wanted) await section(name, run)
+  else {
+    // The small sums above run in every one of them, and count once.
+    const tell = (name: string): void => {
+      process.send!({ name, passed, failed: [...failed], said })
+      passed = 0
+      failed.length = 0
+      said = []
+    }
+    if (mainToo) tell('')
+    else [passed, failed.length, said] = [0, 0, []]
+    const next = (): Promise<string | null> => new Promise((resolve) => {
+      process.once('message', (m) => resolve((m as { run: string | null }).run))
+      process.send!({ next: wanted.map(([name]) => name) })
+    })
+    for (let name = await next(); name !== null; name = await next()) {
+      await section(name, wanted.find((x) => x[0] === name)![1])
+      tell(name)
+    }
+  }
 }
 
 await hub.dispose()
+if (worker) process.exit(0)
 console.log(`\n${passed} passed, ${failed.length} failed`)
 if (failed.length) {
   for (const f of failed) console.log(' -', f)

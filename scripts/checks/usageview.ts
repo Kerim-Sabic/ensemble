@@ -140,6 +140,12 @@ export default async function checks(c: Ctx): Promise<void> {
   same('usage ledger: no file, no rows', new UsageLedger(path.join(dir, 'none')).read(), [])
 
   // And through the app: the scripted team's turns are in the ledger, and they add up to what the chats and tasks hold.
+  // By itself, or beside other sections in another process, there are no turns yet: the scripted team does a piece of work first.
+  if (!c.hub.usageLedger(7).some((r) => r.taskId)) {
+    const chat = c.hub.createChat({ cwd: c.work })
+    c.hub.send({ chatId: chat.id, to: c.leadId, text: 'Add a pricing page' })
+    await c.until('the scripted team is done', () => c.hub.usageLedger(7).some((r) => r.taskId) && c.idle(chat) && c.hub.tasksOf(chat.id).every((t) => t.status !== 'running' && t.status !== 'queued'), 120_000)
+  }
   const rowsNow = c.hub.usageLedger(7)
   const chatsUsd = [...c.hub.chats.values()].reduce((t, ch) => t + (ch.usage?.usd || 0), 0)
   // The ledger is history: it keeps the turns of chats that were deleted since (other checks delete

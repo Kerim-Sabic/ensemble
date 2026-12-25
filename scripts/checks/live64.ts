@@ -58,7 +58,7 @@ export default async function live64(c: Ctx) {
     check('Astra fragments are discarded and final text occurs once', !JSON.stringify(stream).includes('private intermediate') && stream.filter(e=>e.type==='text-end').length===1)
     stream.length=0
     const claude = Object.create(ClaudeRuntime.prototype) as {onMessage(m:unknown):void} & Record<string,unknown>
-    Object.assign(claude,{o:{host},inTurn:true,blocks:new Map(),steered:new Set(),seenTools:new Set()})
+    Object.assign(claude,{o:{host},inTurn:true,blocks:new Map(),writing:new Map(),helpers:new Map(),starters:new Map(),jobs:[],steered:new Map(),seenTools:new Set()})
     const think = {type:'system',subtype:'thinking_tokens',estimated_tokens_delta:12}
     claude.onMessage({type:'stream_event',parent_tool_use_id:null,event:{type:'message_start'}})
     claude.onMessage(think)

@@ -142,7 +142,7 @@ export default async function goals(c: Ctx): Promise<void> {
     const events: { type: string; status?: string; resultText?: string; reason?: string }[] = []
     const fresh = (): { onMessage(m: unknown): void } & Record<string, unknown> => {
       const rt = Object.create(ClaudeRuntime.prototype) as { onMessage(m: unknown): void } & Record<string, unknown>
-      Object.assign(rt, { o: { host: { emit: (ev: { type: string }) => void events.push(ev) } }, disposed: false, interrupted: false, inTurn: true, turnStart: Date.now(), lastError: null, pendingText: [], pendingThinking: [], blocks: new Map(), seenTools: new Set(), steered: new Set(), steerWait: null, swallow: 0, swallowUntil: 0, edited: false, moved: false, typed: false, strayWait: null, turnId: 'u1', q: null })
+      Object.assign(rt, { o: { host: { emit: (ev: { type: string }) => void events.push(ev) } }, disposed: false, interrupted: false, inTurn: true, turnStart: Date.now(), lastError: null, pendingText: [], pendingThinking: [], blocks: new Map(), writing: new Map(), helpers: new Map(), starters: new Map(), jobs: [], terminal: { rest: () => {} }, seenTools: new Set(), steered: new Map(), steerWait: null, swallow: 0, swallowUntil: 0, edited: false, moved: false, typed: false, strayWait: null, turnId: 'u1', q: null })
       rt.reportContext = async () => {}
       return rt
     }

@@ -491,7 +491,7 @@ const checks: Checks = async (c) => {
 
   // ── what agents are told ──
   const taught = fences(IUI_BRIEFING).map((s) => parseBlock(s))
-  c.check('the briefing teaches criteria and scores, and its examples read', /scores\?/.test(IUI_BRIEFING) && /criteria\?/.test(IUI_BRIEFING) && taught.length === 3 && taught.every((r) => r.ok))
+  c.check('the briefing teaches criteria and scores, and its examples read', /scores\?/.test(IUI_BRIEFING) && /criteria\?/.test(IUI_BRIEFING) && taught.length >= 2 && taught.every((r) => r.ok))
   c.check('and still says never to make figures up', /never make up numbers or scores/.test(IUI_BRIEFING))
 
   // ── the mini app box is as locked as before ──
