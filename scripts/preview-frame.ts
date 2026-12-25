@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { Results } from '../src/main/preview/results'
-import { SITE_PRIVILEGES, SITE_SCHEME, startPreviews } from '../src/main/preview'
+import { PREVIEW_SANDBOX, SITE_PRIVILEGES, SITE_SCHEME, startPreviews } from '../src/main/preview'
 import { guardFrames } from '../src/main/iui'
 import type { HubEvent } from '../src/shared/types'
 import type { OpenPreview } from '../src/shared/preview'
@@ -60,6 +60,7 @@ async function main(): Promise<void> {
   window.got=[];
   try{parent.document.title;got.push('parent')}catch(e){}
   try{top.location='${away}/top';}catch(e){}
+  Object.defineProperty(navigator,'userActivation',{value:{isActive:true,hasBeenActive:true}});
   try{const w=window.open('${away}/popup');if(w)got.push('popup')}catch(e){}
   try{if(window.RTCPeerConnection)got.push('rtc')}catch(e){}
   try{if(window.ensemble||window.require||window.process)got.push('bridge')}catch(e){}
@@ -84,8 +85,9 @@ async function main(): Promise<void> {
   guardFrames(win.webContents)
   frames.guard(win.webContents)
   win.webContents.setWindowOpenHandler(({ url }) => { outside.push(`popup ${url}`); return { action: 'deny' } })
+  win.webContents.on('will-navigate', (e, url) => { if (!frames.leaves(e.initiator, url)) outside.push(`window ${url}`); e.preventDefault() })
   const host = path.join(base, 'host.html')
-  fs.writeFileSync(host, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")}"></head><body style="margin:0"><div style="height:50px">bar</div><iframe id="f" sandbox="allow-scripts allow-same-origin allow-forms" style="width:800px;height:600px;border:0"></iframe></body></html>`)
+  fs.writeFileSync(host, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")}"></head><body style="margin:0"><div style="height:50px">bar</div><iframe id="f" sandbox="${PREVIEW_SANDBOX}" style="width:800px;height:600px;border:0"></iframe></body></html>`)
   if (real) win.showInactive()
   await win.loadFile(host)
   const wc = win.webContents
@@ -155,21 +157,20 @@ async function main(): Promise<void> {
   const over = await frames.shot(o.id, { x: 0, y: 0, w: 5000, h: 40 })
   check('a picture never shows the app around the page', over === null)
 
-  // ----- links -----
+  // ----- links (a mouse only reaches the frame in a window that is really drawn: run with --real) -----
   await inPage("document.querySelector('nav a').click()")
   check('a link to its own page works', await until(async () => (await inPage('document.title')) === 'About'), String(await inPage('document.title')))
   await load(o)
-  await inPage("document.getElementById('out').click()")
+  await inPage("document.getElementById('out').click();window.open('https://example.com/y')")
   await pause(300)
   check('a link elsewhere does nothing without a click', outside.length === 0 && (await inPage('document.title')) === 'Pricing', outside.join())
   const at = await inPage<{ x: number; y: number }>("(()=>{scrollTo(0,0);const r=document.getElementById('out').getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()")
-  const inputs: string[] = []
-  wc.on('input-event', (_e, i) => { inputs.push(i.type) })
-  wc.focus()
   await inPage("addEventListener('click',e=>{window.hit=e.target.id+e.defaultPrevented+e.isTrusted})")
-  await pause(400)
-  for (const type of ['mouseMove', 'mouseDown', 'mouseUp'] as const) wc.sendInputEvent({ type, x: at!.x, y: at!.y + 50, button: 'left', clickCount: 1 })
-  check('after a click it opens in the browser, and the page stays', await until(() => outside.includes('https://example.com/x'), 2000) && (await inPage('document.title')) === 'Pricing', `${outside.join()} ${await inPage('document.title')} ${JSON.stringify(at)} ${inputs.join()} ${await inPage('window.hit')}`)
+  // Through the debugger, so the click is routed to the frame's own process the way a mouse's is.
+  wc.debugger.attach()
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type, x: at!.x, y: at!.y + 50, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 })
+  wc.debugger.detach()
+  if (real) check('after a click it opens in the browser, and the page stays', await until(() => outside.includes('https://example.com/x'), 2000) && (await inPage('document.title')) === 'Pricing', `${outside.join()} ${await inPage('document.title')} ${JSON.stringify(at)} ${await inPage('window.hit')}`)
   outside.length = 0
 
   // ----- allowing the web -----

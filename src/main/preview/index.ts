@@ -3,9 +3,9 @@
 import { protocol } from 'electron'
 import type { Results } from './results'
 import { SITE_PRIVILEGES, SITE_SCHEME, serveSite } from './site'
-import { PreviewFrames, type FrameHost } from './frame'
+import { PREVIEW_SANDBOX, PreviewFrames, type FrameHost } from './frame'
 
-export { SITE_PRIVILEGES, SITE_SCHEME }
+export { PREVIEW_SANDBOX, SITE_PRIVILEGES, SITE_SCHEME }
 
 /** The calls only the window's own page may make: never a frame inside it. */
 export const PREVIEW_CALLS = new Set(['result', 'previewOpen', 'previewClose', 'previewOnline', 'previewPoint', 'previewScroll', 'previewTry', 'previewShot', 'devStart', 'devStop'])

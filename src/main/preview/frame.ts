@@ -15,8 +15,10 @@ export interface FrameHost {
 
 /** A page that does not answer (it is stuck in a loop of its own) is not waited for. */
 const ANSWER = 400
-/** How long after a click a link may open in the person's browser. */
-const CLICKED = 1_500
+/** One click opens one page in the person's browser. */
+const APART = 1_000
+/** What the window's frame may do. Leaving for another page needs a click, which Chromium itself holds the page to. */
+export const PREVIEW_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation'
 
 /** net::ERR_BLOCKED_BY_CSP */
 const BLOCKED = -30
@@ -25,8 +27,7 @@ const BLOCKED = -30
 function elsewhere(url: string): string | null {
   try {
     const u = new URL(url)
-    const to = u.protocol === `${SITE_SCHEME}:` && u.hostname === 'out' ? new URL(u.searchParams.get('u') || '') : u
-    return /^https?:$/.test(to.protocol) && to.href.length < 4_000 ? to.href : null
+    return /^https?:$/.test(u.protocol) && u.href.length < 4_000 ? u.href : null
   } catch {
     return null
   }
@@ -35,7 +36,7 @@ function elsewhere(url: string): string | null {
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-100_000, Math.min(100_000, v)) : 0)
 
 export class PreviewFrames implements FrameSide {
-  private clicked = 0
+  private left = 0
   private guarded = new WeakSet<WebContents>()
   private keep = new Map<string, { x: number; y: number }>()
   /** Which open page a frame last held, and how often a page that sent itself away was put back. */
@@ -128,8 +129,9 @@ export class PreviewFrames implements FrameSide {
     const y = Math.max(all.y, b.y)
     const rect = { x: Math.floor(x), y: Math.floor(y), width: Math.ceil(Math.min(all.x + all.w, b.x + b.w) - x), height: Math.ceil(Math.min(all.y + all.h, b.y + b.h) - y) }
     if (rect.width < 2 || rect.height < 2) return null
-    const img = await wc.capturePage(rect)
-    if (img.isEmpty()) return null
+    // A window that is just being drawn, or hidden, has no picture for a moment.
+    const img = (await wc.capturePage(rect).catch(() => null)) || (await new Promise((r) => setTimeout(r, 120)).then(() => wc.capturePage(rect)).catch(() => null))
+    if (!img || img.isEmpty()) return null
     const dir = this.results()!.shotDir(open.chatId)
     await fs.promises.mkdir(dir, { recursive: true })
     const file = path.join(dir, `spot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.png`)
@@ -173,17 +175,25 @@ export class PreviewFrames implements FrameSide {
 
   // ----- what the page may not do -----
 
-  private leave(url: string): void {
-    if (Date.now() - this.clicked >= CLICKED) return
-    this.clicked = 0
-    this.host.openExternal(url)
+  /**
+   * A frame asks to take the whole window somewhere: it never does. From an open page this is how a link to elsewhere
+   * arrives, right after a click (the sandbox lets nothing through without one), and it opens in the person's browser.
+   * False when the window itself asks.
+   */
+  leaves(from: WebFrameMain | null | undefined, url: string): boolean {
+    if (!from || !from.parent) return false
+    const to = elsewhere(url)
+    if (to && this.holds(from.url) && !this.holds(to) && Date.now() - this.left > APART) {
+      this.left = Date.now()
+      this.host.openExternal(to)
+    }
+    return true
   }
 
   /** Goes over one window: what its frames may load, and what they may start. */
   guard(contents: WebContents): void {
     if (this.guarded.has(contents)) return
     this.guarded.add(contents)
-    contents.on('input-event', (_e, input) => { if (input.type === 'mouseUp' || input.type === 'keyDown' || input.type === 'rawKeyDown') this.clicked = Date.now() })
     contents.on('will-frame-navigate', (e) => {
       if (e.isMainFrame || !e.frame) return
       const own = e.frame.parent === contents.mainFrame
@@ -191,18 +201,13 @@ export class PreviewFrames implements FrameSide {
       // Frames inside a page are the page's own affair, under its own policy.
       if (!own) return
       if (this.holds(e.url)) return
-      const out = elsewhere(e.url)
-      if (!from && !out) return
-      e.preventDefault()
-      if (out && from) this.leave(out)
+      if (from || elsewhere(e.url)) e.preventDefault()
     })
     // A page that sends its own frame away is stopped by the window's policy, which leaves an empty frame: the page is put back.
-    contents.on('did-fail-provisional-load', (_e, code, _text, url, main, process, routing) => {
+    contents.on('did-fail-provisional-load', (_e, code, _text, _url, main, process, routing) => {
       if (main || code !== BLOCKED) return
       const open = [...(this.results()?.open.values() || [])].find((o) => this.last.get(`${process}.${routing}`) === o.id)
-      const out = elsewhere(url)
       if (!open) return
-      if (out) this.leave(out)
       const n = (this.back.get(open.id) || 0) + 1
       this.back.set(open.id, n)
       if (n <= 2) void this.run(contents.mainFrame, `(()=>{for(const f of document.querySelectorAll('iframe'))if(f.getAttribute('src')===${JSON.stringify(open.src)}){f.src=${JSON.stringify(open.src)};return}})()`)

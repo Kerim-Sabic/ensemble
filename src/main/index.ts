@@ -478,6 +478,8 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e, url) => {
+    // Asked by a page beside the chat: never here, at most in the person's browser (src/main/preview/frame.ts).
+    if (previews?.leaves(e.initiator, url)) return e.preventDefault()
     if (url !== win?.webContents.getURL()) {
       e.preventDefault()
       if (/^https?:/.test(url)) void shell.openExternal(url)

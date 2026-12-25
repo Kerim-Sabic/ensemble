@@ -76,11 +76,10 @@ for(const k of['wheel','touchstart','keydown','pointerdown'])addEventListener(k,
 const go=()=>{if(off)return;r.style.scrollBehavior='auto';scrollTo(x,y);r.style.scrollBehavior=b;if(!b&&!r.getAttribute('style'))r.removeAttribute('style');if(Math.abs(scrollY-y)>2&&n++<20)setTimeout(go,60)};go();addEventListener('load',go,{once:true})}`
 
 /**
- * Links to elsewhere. The window's own policy would leave an empty frame behind, so they go by an address of ours that
- * the main process stops and, right after a click, opens in the person's browser. A link meant for a new tab stays here.
+ * Links to elsewhere ask for the whole window, which the main process turns into a page in the person's browser. The
+ * sandbox lets that through only after a real click. A link meant for a new tab stays in the frame when it is the page's own.
  */
-export const LINKS = String.raw`function(){addEventListener('click',e=>{const a=e.target&&e.target.closest&&e.target.closest('a[href],area[href]');if(!a||e.defaultPrevented)return;
-let u;try{u=new URL(a.href,document.baseURI)}catch(x){return}
-if(/^https?:$/.test(u.protocol)&&u.origin!==location.origin){e.preventDefault();location.href='ensemble-site://out/?u='+encodeURIComponent(u.href)}
-else if(a.target&&a.target!=='_self')a.target='_self'});
-document.addEventListener('submit',e=>{const f=e.target;if(f&&f.target&&f.target!=='_self')f.target='_self'},true)}`
+export const LINKS = String.raw`function(){const away=h=>{try{const u=new URL(h,document.baseURI);return /^https?:$/.test(u.protocol)&&u.origin!==location.origin?u.href:null}catch(e){return null}};
+addEventListener('click',e=>{const a=e.target&&e.target.closest&&e.target.closest('a[href],area[href]');if(!a||e.defaultPrevented)return;if(away(a.href)){a.target='_top';a.rel=''}else if(a.target&&a.target!=='_self')a.target='_self'});
+document.addEventListener('submit',e=>{const f=e.target;if(f&&f.target&&f.target!=='_self')f.target='_self'},true);
+window.open=h=>{const u=away(h||'');try{if(u)top.location.href=u;else if(h)location.href=h}catch(e){}return null}}`
