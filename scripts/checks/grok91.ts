@@ -458,6 +458,17 @@ const checkGrok: Checks = async (c) => {
     const words2 = String(hub['menu']('grok'))
     check('What a provider says of its models stays on one line and cannot end the list', words2.split('\n').length === 1 && !/<\/?(?:team-now|task)/.test(words2) && /Fast\./.test(words2), words2)
     status.models = was
+    // The chat was opened without a folder, and its lead asks Grok. Here Grok's own runtime runs, not the demo's.
+    const build = hub.buildRuntime.bind(hub)
+    let starts = 0
+    const bare2 = home()
+    hub.buildRuntime = (s, run) => (s.account.provider === 'grok' ? (starts++, new GrokRuntime({ executable: 'stand-in', account: s.account, configDir: bare2.dir, cwd: s.chat.cwd, permission: 'ask', tools: [], connectors: {}, briefing: '', host: s.runtimeHost() }, connect(bare2.dir))) : build(s, run))
+    const nowhere = hub.createChat({ cwd: os.homedir(), title: 'No folder' })
+    hub['assign'](nowhere, claude, { to: acc.name, title: 'Totals', brief: 'Add up the totals.', model: 'grok-fast-demo', worktree: false })
+    const given = () => hub.tasksOf(nowhere.id).find((t) => t.to === acc.id)
+    await until('the lead hears of it', () => given()?.status === 'failed', 15000)
+    same('A lead that asks Grok in a chat without a folder is told how to choose one, at once and once', [/^Choose a project folder for Grok\./.test(given()?.result || ''), starts, given()?.escalated, bare2.read().length], [true, 1, undefined, 0])
+    hub.buildRuntime = build
     same('A model named in a task finds Grok', hub['providerOfModel']('grok-demo'), 'grok')
     hub.accounts.accounts.filter((x) => x.id !== acc.id).forEach((x) => hub.accounts.update(x.id, { enabled: false }))
     check('Grok can lead', hub.lead(chat)?.id === acc.id)
