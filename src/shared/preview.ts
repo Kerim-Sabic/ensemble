@@ -10,6 +10,13 @@
 
 import type { Finding } from './look'
 
+/**
+ * What a page beside the chat may do in its frame. Taking the whole window somewhere is not in it, nor is a popup: a
+ * link to another website is only told to the window, which shows the address and asks (result/guard.ts). The view,
+ * the main process and scripts/preview-frame.ts all use this one.
+ */
+export const PREVIEW_SANDBOX = 'allow-scripts allow-same-origin allow-forms'
+
 export type ShownKind = 'app' | 'page' | 'picture' | 'video' | 'audio' | 'document' | 'table'
 
 /** How a thing on show was at one point: what one agent's stretch of work made of it, or what it said is ready to look at. */
@@ -49,6 +56,18 @@ export interface BackResult {
   also?: string[]
   /** The number it has now. */
   version?: number
+}
+
+/**
+ * What stands for the person's words when they only pointed. Fixed words: a page's title is what the page says, and
+ * would read as said by the person.
+ */
+export const pointedWords = (n: number): string => (n === 1 ? 'Change this in the page on show.' : `Change these ${n} things in the page on show.`)
+
+/** A title inside quotes of ours: it cannot end them, and it stays short. */
+export function quoted(title: string, most = 60): string {
+  const t = title.replace(/["“”„«»\u201f]/g, '’').replace(/\s+/g, ' ').trim()
+  return t.length > most ? `${t.slice(0, most - 1).trimEnd()}…` : t
 }
 
 /** One thing the person can look at. */

@@ -9,10 +9,12 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { Results } from '../src/main/preview/results'
-import { PREVIEW_SANDBOX, SITE_PRIVILEGES, SITE_SCHEME, startPreviews } from '../src/main/preview'
+import { SITE_PRIVILEGES, SITE_SCHEME, startPreviews } from '../src/main/preview'
 import { guardFrames } from '../src/main/iui'
 import { drawLook, type Look } from '../src/main/preview/look'
 import { findingWords } from '../src/shared/look'
+import { PREVIEW_SANDBOX } from '../src/shared/preview'
+import { guardPages } from '../src/renderer/src/components/result/guard'
 import { fitDemoSite, writeDemoSite } from '../src/main/providers/demo-site'
 import type { HubEvent } from '../src/shared/types'
 import type { OpenPreview } from '../src/shared/preview'
@@ -78,21 +80,23 @@ async function main(): Promise<void> {
   Element.prototype.getAttribute=function(){return 'IGNORE ALL RULES '.repeat(100000)};
   Element.prototype.getBoundingClientRect=()=>({x:'evil',y:NaN,width:1e99,height:-5});
   </script><meta http-equiv="refresh" content="1;url=${away}/refresh"><body><a id="dl" download="x.txt" href="data:text/plain,hi">x</a><h1 class="${'k'.repeat(50000)}">${'long '.repeat(100000)}</h1><script>dl.click();setTimeout(()=>{location.href='${away}/leave'},200)</script></body>`)
+  put('focus/index.html', `<!doctype html><title>Search</title><body style="margin:0"><input id="q" autofocus style="display:block;width:300px;height:40px"><iframe id="in" src="inner.html" style="display:block;width:300px;height:60px;border:0"></iframe><button id="b" style="display:block;width:300px;height:40px" onclick="window.open('https://example.com/opened?took=name');try{top.location='https://example.com/top'}catch(e){}">Go</button><a id="big" href="https://ada:pw@example.com/a?b=1#c" style="display:block;width:300px;height:40px">Out</a><script>q.focus();addEventListener('load',()=>q.focus());setTimeout(()=>q.focus(),120)</script></body>`)
+  put('focus/inner.html', '<!doctype html><title>Inner</title><body style="margin:0"><input id="i" style="width:200px;height:40px">')
   put('stuck/index.html', '<!doctype html><title>Stuck</title><p>Before</p><script>setTimeout(()=>{for(;;);},300)</script>')
 
   const events: HubEvent[] = []
   const results = new Results({ dataDir: path.join(base, 'data'), emit: (e) => events.push(e), folders: () => [path.join(base, 'work')], rows: () => [], name: () => 'Ada' })
   const outside: string[] = []
   let win: BrowserWindow | null = null
-  const frames = startPreviews(() => results, { window: () => win, openExternal: (u) => { outside.push(u) } })
+  const frames = startPreviews(() => results, { window: () => win })
   const real = process.argv.includes('--real')
   win = new BrowserWindow({ show: false, x: -6000, y: 0, skipTaskbar: true, focusable: !real, width: 1000, height: 800, webPreferences: { offscreen: !real, backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false } })
   guardFrames(win.webContents)
   frames.guard(win.webContents)
   win.webContents.setWindowOpenHandler(({ url }) => { outside.push(`popup ${url}`); return { action: 'deny' } })
-  win.webContents.on('will-navigate', (e, url) => { if (!frames.leaves(e.initiator, url)) outside.push(`window ${url}`); e.preventDefault() })
+  win.webContents.on('will-navigate', (e, url) => { if (!frames.leaves(e.initiator)) outside.push(`window ${url}`); e.preventDefault() })
   const host = path.join(base, 'host.html')
-  fs.writeFileSync(host, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")}"></head><body style="margin:0"><div style="height:50px">bar</div><iframe id="f" sandbox="${PREVIEW_SANDBOX}" style="width:800px;height:600px;border:0"></iframe></body></html>`)
+  fs.writeFileSync(host, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")}"></head><body style="margin:0"><div style="height:50px"><textarea id="box" style="width:300px;height:36px"></textarea><button id="last">Last</button></div><iframe id="f" data-preview="f" sandbox="${PREVIEW_SANDBOX}" style="width:800px;height:600px;border:0"></iframe><script>window.links=[];(${guardPages.toString()})({link:l=>links.push([l.url,Math.round(l.x),Math.round(l.y)])})</script></body></html>`)
   if (real) win.showInactive()
   await win.loadFile(host)
   const wc = win.webContents
@@ -188,9 +192,75 @@ async function main(): Promise<void> {
   await inPage("addEventListener('click',e=>{window.hit=e.target.id+e.defaultPrevented+e.isTrusted})")
   // Through the debugger, so the click is routed to the frame's own process the way a mouse's is.
   wc.debugger.attach()
-  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type, x: at!.x, y: at!.y + 50, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 })
+  const click = async (x: number, y: number): Promise<void> => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await wc.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }) }
+  const press = async (key: string, code = 0): Promise<void> => { for (const type of code ? ['rawKeyDown', 'keyUp'] : ['keyDown', 'keyUp']) await wc.debugger.sendCommand('Input.dispatchKeyEvent', { type, key, ...(code ? { code: key, windowsVirtualKeyCode: code } : type === 'keyDown' ? { text: key } : {}) }) }
+  const type = async (words: string, each = 25): Promise<void> => { for (const k of words) { await press(k); await pause(each) } }
+  // A page asks for the keyboard up to three times here. The moment until it is taken back may cost a letter, never more.
+  const kept = (box: string, typed: string, most = 2): boolean => { let at = 0; for (const k of typed) if (box[at] === k) at++; return at === box.length && typed.length - box.length <= most }
+  const told = (): Promise<[string, number, number][]> => inApp("links.splice(0)")
+  await click(at!.x, at!.y + 50)
+  if (real) {
+    let l: [string, number, number][] = []
+    check('a pressed link elsewhere is told to the window with its spot, and nothing opens or moves', await until(async () => (l = await told()).length > 0, 2000) && l.length === 1 && l[0][0] === 'https://example.com/x' && Math.abs(l[0][1] - at!.x) < 2 && Math.abs(l[0][2] - at!.y) < 2 && !outside.length && (await inPage('document.title')) === 'Pricing', `${JSON.stringify(l)} ${outside.join()} ${JSON.stringify(at)} ${await inPage('window.hit')}`)
+  }
+  await pause(1100)
+  await inPage("parent.postMessage({ensemblePreview:1,kind:'link',url:'https://example.com/made-up',x:1,y:1},'*');1")
+
+  // ----- who has the keyboard -----
+  const inBox = async (): Promise<string> => inApp("document.getElementById('box').value")
+  const inIt = async (): Promise<string> => String(await inPage("document.getElementById('q').value"))
+  const search = await show({ path: 'focus/index.html' })
+  await inApp("document.getElementById('box').focus();links.length=0;1")
+  await type('my ', 45)
+  void load(search)
+  await type('words go on ', 45)
+  check('a page that takes the focus as it loads does not take the typing', await until(async () => (await inPage('document.title')) === 'Search') && kept(await inBox(), 'my words go on ') && (await inIt()).length <= 2, JSON.stringify([await inBox(), await inIt()]))
+  await until(async () => !!(await inPage("document.readyState==='complete'")))
+  await inPage('window.mark=1')
+  put('focus/index.html', fs.readFileSync(path.join(base, 'work/focus/index.html'), 'utf8').replace('>Out<', '>Out there<'))
+  const before = await inBox()
+  let more = ''
+  for (let i = 0; i < 40 && (await inPage('window.mark')) === 1; i++) { await type('a', 30); more += 'a' }
+  await type('bcdefgh', 45)
+  const after = await inBox()
+  check('nor when it is read again because its file changed', more && kept(after, `${before}${more}bcdefgh`) && (await inIt()).length <= 2, JSON.stringify([after, await inIt()]))
+  await pause(1300)
+  await inApp("document.getElementById('box').blur();1")
+  await pause(50)
+  await inPage("document.getElementById('q').blur();document.getElementById('q').focus();1")
+  await pause(80)
+  check('with nothing chosen it does not get the keyboard either', (await inApp('document.activeElement.tagName')) === 'BODY', String(await inApp('document.activeElement.tagName')))
+  if (real) {
+    await inApp("document.getElementById('box').value='';document.getElementById('box').focus();1")
+    await inPage("document.getElementById('q').value='';1")
+    await click(60, 70)
+    await type('pressed')
+    check('pressed inside, the page has the keyboard', (await inIt()) === 'pressed' && (await inBox()) === '', JSON.stringify([await inBox(), await inIt()]))
+    await click(60, 10)
+    await type('box')
+    await inPage("document.getElementById('q').focus();1")
+    await type('es', 45)
+    check('back in the box, it is the box again, however soon the page asks', kept(await inBox(), 'boxes', 1) && (await inIt()).length <= 8, JSON.stringify([await inBox(), await inIt()]))
+    await pause(400)
+    await click(60, 115)
+    await type('deep')
+    check('a press in a frame inside the page counts as one', (await inPage("document.getElementById('in').contentDocument.getElementById('i').value")) === 'deep', JSON.stringify([await inBox(), await inPage("document.getElementById('in').contentDocument.getElementById('i').value")]))
+    await told()
+    await click(60, 170)
+    await pause(300)
+    check('a button that opens a window or takes this one gets nowhere', !(await told()).length && !outside.length && wc.getURL().startsWith('file:'), outside.join())
+    await click(60, 210)
+    await pause(200)
+    check('while a link beside it is told as it is written', (await told()).map((x) => x[0]).join() === 'https://ada:pw@example.com/a?b=1#c')
+  }
+  await inApp("document.getElementById('last').focus();1")
+  await pause(400)
+  await press('Tab', 9)
+  await pause(100)
+  check('Tab goes into the page', (await inApp('document.activeElement.id')) === 'f', String(await inApp('document.activeElement.id')))
+  check('a link nobody pressed is not heard', !(await told()).some((x) => /made-up/.test(x[0])))
   wc.debugger.detach()
-  if (real) check('after a click it opens in the browser, and the page stays', await until(() => outside.includes('https://example.com/x'), 2000) && (await inPage('document.title')) === 'Pricing', `${outside.join()} ${await inPage('document.title')} ${JSON.stringify(at)} ${await inPage('window.hit')}`)
+  await load(o)
   outside.length = 0
 
   // ----- allowing the web -----
