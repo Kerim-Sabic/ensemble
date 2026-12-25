@@ -84,6 +84,8 @@ export class QuickBar {
     const away = !this.hiddenAt ? -1 : this.open ? 0 : Date.now() - this.hiddenAt
     this.open = true
     w.setBounds(placement(this.workArea(), this.content))
+    // Windows sizes a window moved to a screen with another scaling by the old one: said again, it is right.
+    w.setBounds(placement(this.workArea(), this.content))
     const seq = ++this.seq
     this.pending = null
     // What was copied is read now, when the bar opens, and at no other time.
