@@ -12,7 +12,7 @@ import { Tray } from './Tray'
 import { Divider, Sides } from './Views'
 import { NONE, engine, onPage, usePins } from './engine'
 import {
-  areaNow, boxOf, cap, dragged, empty, fit, labelSpot, outlineOf, palette, pinSpot, renumber, sameBox, sayMarks, seen, toMarks, toStage,
+  PIN, areaNow, boxOf, cap, dragged, empty, fit, labelSpot, outlineOf, palette, pinSpot, renumber, sameBox, sayMarks, seen, toMarks, toStage,
   type Area, type Pin, type SizeKey,
 } from './logic'
 
@@ -187,7 +187,8 @@ export function PageStage({
     const fit = fRef.current
     const b = at && seen(at.box, fit)
     // The thing the open bubble is about already has its outline and number.
-    const held = !!at?.selector && (usePins.getState().pins[chatId] || NONE).some((p) => selRef.current.includes(p.id) && !p.area && p.at?.selector === at.selector)
+    const same = at?.selector ? (usePins.getState().pins[chatId] || NONE).filter((p) => !p.area && p.at?.selector === at.selector) : NONE
+    const held = same.some((p) => selRef.current.includes(p.id))
     if (!at || !b || held) {
       o.style.display = 'none'
       l.style.display = 'none'
@@ -200,7 +201,8 @@ export function PageStage({
     o.style.height = `${s.h}px`
     const at2 = labelSpot(b, fit)
     l.style.display = 'block'
-    l.style.transform = `translate(${at2.x}px, ${at2.y}px)`
+    // An element that already has a number keeps it readable: its name moves clear of it.
+    l.style.transform = `translate(${at2.x + (same.length ? PIN / 2 + 3 : 0)}px, ${at2.y}px)`
     const name = cap(at.name)
     if (l.textContent !== name) l.textContent = name
     if (spoken && live.current) live.current.textContent = `${name}${at.text ? `: ${at.text.slice(0, 80)}` : ''}`
@@ -272,6 +274,8 @@ export function PageStage({
   }
 
   const addPin = (at: PointedAt, more: boolean, area?: Box): void => {
+    // The hover outline steps aside: the chosen element gets its own outline and number.
+    drawHover(null)
     const pins = usePins.getState().pins[chatId] || NONE
     const same = !area && at.selector ? pins.find((p) => p.shownId === shown.id && p.state === 'draft' && !p.area && p.at?.selector === at.selector) : undefined
     if (same) {
@@ -371,7 +375,7 @@ export function PageStage({
   }, [reveal, loaded, id])
   useEffect(() => {
     if (!flash) return
-    const t = setTimeout(() => setFlash(null), 1900)
+    const t = setTimeout(() => setFlash(null), 2600)
     return () => clearTimeout(t)
   }, [flash])
 
