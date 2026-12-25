@@ -323,7 +323,9 @@ export function citations(text: string): Citation[] {
         const found = address(trimAddress(m[2] || m[3]))
         if (!found) continue
         const claim = plain(claimOf(text.slice(start, start + part.length)), 260)
-        out.push({ ...found, label: plain(m[1] || found.site, 80), claim })
+        const label = plain(m[1] || found.site, 80)
+        // A link alone on its line, as in a list of sources, backs nothing by itself.
+        out.push({ ...found, label, claim: claim === plain(bare(m[0]), 260) ? '' : claim })
         if (out.length >= 200) return out
       }
     }
