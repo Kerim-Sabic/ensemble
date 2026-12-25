@@ -22,7 +22,8 @@ import { Tile } from '../live/AgentWindow'
 import { TimeLeft } from '../live/TimeLeft'
 import { PaceLeft } from '../pace/PaceLeft'
 import '../live/live.css'
-import { DraftFolder, FolderPicker } from './FolderPicker'
+import { WhereLine } from '../chat/composer/Where'
+import { DraftFolder } from './FolderPicker'
 import { FIRST, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
 import { firstTime, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
@@ -496,7 +497,7 @@ export function Shortcuts() {
   return (
     <div className="shortcuts">
       <div className="workspace-row">
-        <FolderPicker />
+        <WhereLine />
         <button className="lp-quiet ml-auto" aria-expanded={more} aria-controls="lp-starters" onClick={() => setMore(!more)}>
           <LayoutGrid className="size-3.5" strokeWidth={1.8} />
           Ways to start
