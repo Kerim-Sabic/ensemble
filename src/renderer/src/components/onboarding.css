@@ -38,7 +38,7 @@
   letter-spacing: -0.032em;
   text-wrap: balance;
 }
-.onb-lede { font-size: 14px; line-height: 1.6; color: var(--ink-2); text-wrap: pretty; }
+.onb-lede { font-size: 14px; line-height: 1.6; color: var(--ink-2); text-wrap: balance; }
 
 /* Cards: one hairline and a whisper of shadow; no floating stacks. */
 .onb-card {

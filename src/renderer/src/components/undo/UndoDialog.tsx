@@ -193,7 +193,7 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
                 </Fragment>
               ))}
             </ul>
-            <p className="border-t border-line px-6 py-2 text-[12px] leading-relaxed text-ink-3">Not covered: files this project keeps out of its history, projects inside this one, commits.</p>
+            <p className="border-t border-line px-6 py-2 text-[12px] leading-relaxed text-ink-3">Not covered: files your project ignores, and projects inside this one. Commits stay.</p>
           </>
         )}
         <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-3">

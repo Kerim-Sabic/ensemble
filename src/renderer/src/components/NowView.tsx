@@ -90,9 +90,10 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
             <span className="block h-[4px] w-[96px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
               <span className={cn('block h-full rounded-full', tight.w.pace === 'save' ? 'bg-warn' : tight.w.pace === 'out' && !spent ? 'bg-bad' : 'bg-ink-3')} style={{ width: `${Math.max(pct, 2)}%` }} />
             </span>
-            <span className="min-w-0 truncate text-[12px] text-ink-3">
-              <span className="tabular font-medium text-ink-2">{pct}% left</span> {tight.label}
-              {tight.w.hours !== null && <span className="text-ink-4"> · refills in {hoursLabel(tight.w.hours)}</span>}
+            {/* When it refills stands beside it whole, or not at all: with no room it falls onto a line that is not shown. */}
+            <span className="flex h-[18px] min-w-0 flex-wrap gap-x-1 overflow-hidden text-[12px] leading-[18px] text-ink-3">
+              <span className="max-w-full truncate"><span className="tabular font-medium text-ink-2">{pct}% left</span> {tight.label}</span>
+              {tight.w.hours !== null && <span className="whitespace-nowrap text-ink-4">· refills in {hoursLabel(tight.w.hours)}</span>}
             </span>
           </>
         ) : (

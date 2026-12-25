@@ -16,6 +16,7 @@ import { EvidenceBlock } from './evidence/Evidence'
 import { useElapsed, waitingLabel } from './chat/Cards'
 import { MediaTile } from './Media'
 import { mediaKind } from '@shared/tools'
+import { reportWords } from '@shared/outcome'
 import { tierOfModel } from '@shared/budget'
 import { groupAgents } from './ultra/groups'
 import { GroupRow, usePhases } from './ultra/Team'
@@ -906,7 +907,7 @@ export function TaskDialog() {
         {task.result && (
           <div className="mt-5">
             <div className="mb-1.5 text-[11.5px] font-medium text-ink-3">{task.status === 'done' ? 'Report' : 'What happened'}</div>
-            <Markdown text={task.result} compact replyTo={task.to} msg={task.id} />
+            <Markdown text={reportWords(task.result)} compact replyTo={task.to} msg={task.id} />
           </div>
         )}
         {task.status !== 'queued' && task.status !== 'running' && <EvidenceBlock chatId={task.chatId} evidenceRef={{ kind: 'task', taskId: task.id }} className="mt-4" />}

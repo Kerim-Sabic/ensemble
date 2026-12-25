@@ -245,6 +245,9 @@ const DEMO_COST = new WeakMap<object, number>()
 // simulated checkpoints with the session, just like cumulative demo cost.
 const DEMO_PREVIEWS = new WeakMap<object, Map<string, string[]>>()
 
+/** The small question the demo knows the answer to. */
+const NEWSLETTER = /(?:^|\n)which day is best to send a newsletter\?\s*(?:$|\n)/i
+
 export class DemoRuntime implements AgentRuntime {
   private stopped = false
   /** A turn is being played, so words can be steered into it. */
@@ -1277,7 +1280,7 @@ export class DemoRuntime implements AgentRuntime {
       await this.say(text)
       return text
     }
-    if (mode === 'quick') {
+    if (mode === 'quick' && !NEWSLETTER.test(input.text)) {
       const text =
         'Short answer: keep the annual discount at 20%. It is the usual range, and "two months free" is easy to say.\n\n' +
         uiFence({ type: 'stats', items: [{ label: 'Suggested discount', value: '20%' }, { label: 'Usual range', value: '15 to 20%' }, { label: 'Months free', value: 2, hint: 'per year, paid yearly' }] })
@@ -1445,7 +1448,7 @@ export class DemoRuntime implements AgentRuntime {
       return text
     }
     // A small question, as the quick ask bar sends one: answered at once, nobody started.
-    if (/(?:^|\n)which day is best to send a newsletter\?\s*$/i.test(input.text)) {
+    if (NEWSLETTER.test(input.text)) {
       const text = '**Tuesday or Thursday, mid-morning** is the usual pick: people have cleared Monday and are not yet winding down.\n\nSend to half your list on each for two weeks and keep the day with more clicks.'
       await this.say(text)
       return text

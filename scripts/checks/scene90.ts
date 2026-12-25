@@ -70,6 +70,18 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('scene: a page put on show is a picture of it, once there is one, and until then what led to it', [pick(sceneOf([task, wrote, put], { shownAs: () => 'C:/looks/1.png' }), 'kind', 'path', 'title'), sceneOf([task, wrote, put])?.kind], [{ kind: 'picture', path: 'C:/looks/1.png', title: 'Pricing page' }, 'code'])
   c.same('scene: a web step without a page or a search opens no empty window', sceneOf([task, wrote, tool(9, 'mcp__team__social_call', { action: 'x' }, 'ok')])?.kind, 'code')
 
+  const noted = row(39, { kind: 'peer', from: 'm', tag: 'result', title: 'Build the page', text: 'Outcome: done\n\nNote from the app: this work is on branch `task/t1` in its own worktree (C:/x). The user reviews it and merges it into `main`, so do not merge it yourself.' })
+  c.same('scene: a report shows without what the app tells the lead about its copy', pick(sceneOf([noted]), 'text'), { text: 'Outcome: done' })
+  // ---- under a chat that shows the words ----
+  const back = row(40, { kind: 'peer', from: 'm', tag: 'task-result', title: 'Build the page', text: 'Outcome: done' })
+  const mind = row(41, { kind: 'thinking', text: 'Do the pieces fit?', streaming: true })
+  const said = row(42, { kind: 'assistant', text: 'Got it.' })
+  c.same('scene: beside the chat its answer is not said again', sceneOf([row(0, { kind: 'user', text: 'Build the page' }), said], { steps: true, before: true }), null)
+  c.same('scene: beside the chat, before its first step, it shows what it thinks', pick(sceneOf([task, wrote, back, mind, said], { steps: true, before: true }), 'kind', 'of', 'text'), { kind: 'words', of: 'thinking', text: 'Do the pieces fit?' })
+  c.same('scene: and until it thinks, the report it was given', pick(sceneOf([task, wrote, back], { steps: true, before: true }), 'kind', 'text'), { kind: 'note', text: 'Outcome: done' })
+  c.same('scene: what it made stays while it thinks about the next step', sceneOf([task, wrote, mind], { steps: true, before: true })?.kind, 'code')
+  c.same('scene: a line under a chat shows no thoughts and no reports', [sceneOf([task, wrote, back], { steps: true }), sceneOf([task, mind], { steps: true })], [null, null])
+
   // ---- the team ----
   const writing = sceneOf([task, wrote], { live: live({ h1: { kind: 'input', text: 'Make it', title: 'The page', to: 'Main' } }), hidden: { id: 'h1', name: 'mcp__team__assign_task' } })
   c.same('scene: a brief shows while it is written', pick(writing, 'kind', 'title', 'about', 'to', 'writing'), { kind: 'note', title: 'The page', about: 'Writing a brief for', to: 'Main', writing: true })

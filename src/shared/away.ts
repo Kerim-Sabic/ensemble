@@ -2,7 +2,7 @@
 // Pure: no clock, disk or window of its own, so every rule here can be checked. Everything told comes from
 // stored events (the trace, the tasks, the chat's own state). Nothing is summed up by a model.
 import type { Account, Chat, Task } from './types'
-import { incompleteReport } from './outcome'
+import { incompleteReport, reportWords } from './outcome'
 import { evidenceOf, type CheckRun, type TraceRecord } from './trace'
 
 const MIN = 60_000
@@ -397,7 +397,7 @@ function partAt(t: Task, recs: TraceRecord[], runs: AwayRun[], to: number): Part
     // Ended by its own account, but only part of the way: a report that says so is never "done".
     const some = status === 'done' && !!result && incompleteReport(result)
     const by = some ? 'part' : status === 'failed' ? stopped : undefined
-    return { t, at, state: by ? 'stopped' : (ENDED[status] as AwayTask['state']), ...(by ? { by } : {}), ...(status === 'cancelled' ? { off: true } : {}), ...(result ? { result } : {}) }
+    return { t, at, state: by ? 'stopped' : (ENDED[status] as AwayTask['state']), ...(by ? { by } : {}), ...(status === 'cancelled' ? { off: true } : {}), ...(result ? { result: reportWords(result) } : {}) }
   }
   // Marked as interrupted when the app next started; it really ended where its work breaks off.
   if (ENDED[t.status] && t.finishedAt && t.finishedAt <= to) return ended(t.status, t.stopped, t.status === 'interrupted' && run?.end === 'cut' ? run.to : t.finishedAt, t.result)

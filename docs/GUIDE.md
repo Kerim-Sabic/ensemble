@@ -72,7 +72,7 @@ If even the controls are missing, quit Ensemble with **Command+Q**. From Termina
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/start-page-dark.png" />
-  <img src="screenshots/start-page.png" alt="The start page in the demo: the message box, what needs you, a chat at work, next steps for the folder and what was finished lately" width="100%" />
+  <img src="screenshots/start-page.png" alt="The start page in the demo: the message box, a command that needs an OK and changes to review, and a chat at work" width="100%" />
 </picture>
 
 A new chat opens on one sentence that says what matters most right now, with one button for it. Below it is the message box, with the folder and how much the team may do under the box. Then comes what you can go on with. Each part appears only when there is something in it.
@@ -201,7 +201,7 @@ The tabs at the top keep their places: **Chat**, **Live**, **Result**, **Team** 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-view-dark.png" />
-  <img src="screenshots/live-view.png" alt="The Live view with the demo team: one agent changes a file in the large window, the others work in smaller windows beside it, and a timeline below shows who did what" width="100%" />
+  <img src="screenshots/live-view.png" alt="The Live view with the demo team: one agent writes a file in the large window, another works in a smaller one, and a timeline below shows who did what" width="100%" />
 </picture>
 
 In **Live**, each window shows what one agent is doing at this moment: a file as it is written, an edit in place, a command and what it prints, the pages it opens or a picture in the making. The large window follows whoever has the most going on. Click a small window to stay with that agent, or make all windows the same size.
@@ -212,7 +212,7 @@ In **Live**, each window shows what one agent is doing at this moment: a file as
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/live-summary-dark.png" />
-  <img src="screenshots/live-summary.png" alt="The Summary of a demo job: a picture, 87 tests passed and four changed files on the left, and on the right how long the team spent writing, running commands, looking things up and thinking" width="100%" />
+  <img src="screenshots/live-summary.png" alt="The Summary of a demo job: the pictures, 87 tests passed and seven changed files, and below them how the time was spent" width="100%" />
 </picture>
 
 In **Live**, **Side by side** puts the agents' conversations next to each other, so you can write to any of them. **Team** (**Ctrl+4**) shows who works for whom.
@@ -255,7 +255,7 @@ Finished work closes with one card under the answer. It shows what was made, how
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/result-beside-dark.png" />
-  <img src="screenshots/result-beside.png" alt="The demo team's landing page beside the chat, with two numbered pins on it and a box asking what should change" width="100%" />
+  <img src="screenshots/result-beside.png" alt="The demo team's pricing page beside the chat, with two numbered pins on it and a box asking what should change" width="100%" />
 </picture>
 
 When the team makes a page, a program that runs on your computer, a picture or a document, it opens beside the chat, and a card with a picture of it sits under the answer. Agents are asked to put a first version on show early, so you can steer while they work.
@@ -286,10 +286,10 @@ When a request changed files, **Undo changes** sits under the lead's answer. It 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/sources-dark.png" />
-  <img src="screenshots/sources.png" alt="A demo answer with numbered links and one marked not opened, and beside it the Sources view with the pages behind the answer" width="100%" />
+  <img src="screenshots/sources.png" alt="A demo answer with numbered links and two marked not verified, and beside it the Sources view with the pages behind the answer" width="100%" />
 </picture>
 
-A link in an answer that someone on the team opened gets a number. Point at the number for the site, who opened it and when, and the words from the page when Ensemble kept them. A link nobody opened says **not opened**: treat it as unchecked, or choose **Have it checked**. A number means the page was opened. It does not mean the page is right.
+A link in an answer that someone on the team opened gets a number. Point at the number for the site, who opened it and when, and the words from the page when Ensemble kept them. A link nobody opened says **not verified**: treat it as unchecked, or choose **Have it checked**. A number means the page was opened. It does not mean the page is right.
 
 With two or more sources, a line under the answer opens **Sources**. While research runs it shows each line of inquiry. Afterwards it lists the sources the answer uses, what each backs, and the pages that were opened or found and not used. **Copy as references** puts the list on your clipboard.
 

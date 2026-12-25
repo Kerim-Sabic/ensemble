@@ -7,6 +7,7 @@ import type { Item } from '@shared/types'
 import { lineCount, liveTail, screenText, type StepLive } from '@shared/live'
 import { describeTool, IMAGE_EXT, type ToolIcon } from '@shared/tools'
 import { runOf, runSummary } from '@shared/trace'
+import { reportWords } from '@shared/outcome'
 import { firstAfter, progressAt } from '@shared/worktime'
 import { countRows, editRows, editSoFar, foldRows, type EditRow } from './edit-rows'
 
@@ -54,6 +55,8 @@ export interface SceneFrom {
   shownAs?(it: ToolItem): string | undefined
   /** Only things made, run or read in the present piece of work: no words, briefs or notes. For a window under a chat that already shows those. */
   steps?: boolean
+  /** With `steps`: before the first of them, what it is thinking, or the report it was given, rather than an empty window. */
+  before?: boolean
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -66,7 +69,7 @@ const isShow = (name: string): boolean => /(?:^|__)show_result$/.test(name)
 const REACH = 400
 
 export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
-  const { at, live = () => undefined, wrote = () => false, hidden, nameOf = (x) => x, shownAs, steps } = from
+  const { at, live = () => undefined, wrote = () => false, hidden, nameOf = (x) => x, shownAs, steps, before } = from
   if (hidden && at === undefined && !steps) {
     const w = live(hidden.id)
     if (w?.kind === 'input' && (w.text || w.title)) {
@@ -83,8 +86,10 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
   for (let i = end - 1; i >= Math.max(0, end - REACH); i--) {
     const it = items[i]
     if (steps && !/^(?:tool|screen|image)$/.test(it.kind)) {
-      if (it.kind === 'peer' || (it.kind === 'user' && !it.withdrawn && !it.queued && !it.steered)) return null
-      continue
+      if (before && it.kind === 'thinking' && !words && says(it)) words = { kind: 'words', id: it.id, of: 'thinking', text: it.text, streaming: !!it.streaming && at === undefined }
+      if (it.kind === 'user' && !it.withdrawn && !it.queued && !it.steered) return words
+      if (it.kind !== 'peer') continue
+      if (words || !before) return words
     }
     switch (it.kind) {
       case 'permission':
@@ -123,7 +128,7 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
       case 'peer':
         // Where its present work began: until it has something of its own to show, the window shows what it was asked.
         if (spoken) return words
-        return { kind: 'note', id: it.id, icon: it.tag === 'question' ? 'ask' : 'brief', title: it.title || (it.tag === 'message' ? `Note from ${nameOf(it.from)}` : it.tag === 'question' ? `Question from ${nameOf(it.from)}` : 'A report'), about: it.tag === 'task' ? `Task from ${nameOf(it.from)}` : `From ${nameOf(it.from)}`, text: it.text, writing: false, from: it.from }
+        return { kind: 'note', id: it.id, icon: it.tag === 'question' ? 'ask' : 'brief', title: it.title || (it.tag === 'message' ? `Note from ${nameOf(it.from)}` : it.tag === 'question' ? `Question from ${nameOf(it.from)}` : 'A report'), about: it.tag === 'task' ? `Task from ${nameOf(it.from)}` : `From ${nameOf(it.from)}`, text: it.tag === 'result' ? reportWords(it.text) : it.text, writing: false, from: it.from }
       case 'user':
         if (it.withdrawn || it.queued || it.steered) break
         if (spoken) return words

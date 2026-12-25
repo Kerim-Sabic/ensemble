@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeftRight, ArrowUpRight, Ban, Check, ChevronDown, C
 import type { Account, AgentState, Item, Task } from '@shared/types'
 import { describeTool, mediaPathsIn, purposeOf } from '@shared/tools'
 import { closedNoticeText } from '@shared/asks'
+import { reportWords } from '@shared/outcome'
 import { clockTime } from '@shared/timebox'
 import { MediaStrip, MediaView } from '../Media'
 import { viewFrom } from '../Viewer'
@@ -307,7 +308,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             <ChevronDown aria-hidden className={cn('report-more', expanded && 'rotate-180')} />
           </button>
         </div>
-        {expanded && <div className="mt-1 mb-3 ml-[7px] animate-fade-in border-l border-line pl-4"><Markdown text={item.text} compact replyTo={item.from} msg={msg} /></div>}
+        {expanded && <div className="mt-1 mb-3 ml-[7px] animate-fade-in border-l border-line pl-4"><Markdown text={reportWords(item.text)} compact replyTo={item.from} msg={msg} /></div>}
       </div>
     )
   }
@@ -346,7 +347,7 @@ export const PeerCard = memo(function PeerCard({ item, onOpen }: { item: Of<'pee
             </Tip>
           )}
         </div>
-        <Clamp text={item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} msg={msg} />
+        <Clamp text={item.tag === 'result' ? reportWords(item.text) : item.text} lines={item.tag === 'result' ? 7 : 4} compact replyTo={item.from} msg={msg} />
       </div>
     </div>
   )

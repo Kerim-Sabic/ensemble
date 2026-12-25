@@ -950,6 +950,8 @@ export const useStore = create<State>((set, get) => {
           if (how === 'sent' && attachments?.some((a) => a.nativeVideoFor) && isBusy(get().agents[key(chatId, target)]))
             get().toast('The native review waits for the current reply. Choose Send now on the queued message to start it at once.')
         } else await api.send(req)
+        // Their own words go on screen, wherever they were reading. An answer given in a card moves nothing.
+        if (!opts?.fromControl) uiBus.dispatchEvent(new CustomEvent('sent', { detail: key(chatId, target) }))
         return true
       } catch (e) {
         s.toast(errorText(e), 'error')

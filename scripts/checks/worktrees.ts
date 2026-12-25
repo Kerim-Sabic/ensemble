@@ -183,7 +183,7 @@ const checks: Checks = async (c) => {
       else process.env.GIT_CEILING_DIRECTORIES = ceiling
     }
     const chat = hub.createChat({ cwd: proj })
-    check("the lead's briefing in a repository says tasks get worktrees and not to merge them", /own worktree and branch/.test(hub.briefingText(chat.id, c.leadId)) && /do not merge task branches/.test(hub.briefingText(chat.id, c.leadId)))
+    check("the lead's briefing in a repository says tasks get worktrees and not to merge them", /own worktree and branch/.test(hub.briefingText(chat.id, c.leadId)) && /Do not make worktrees or merge task branches/.test(hub.briefingText(chat.id, c.leadId)))
     const outside = hub.createChat({ cwd: c.work })
     check('outside a repository it keeps the old advice', !/own worktree and branch/.test(hub.briefingText(outside.id, c.leadId)))
 

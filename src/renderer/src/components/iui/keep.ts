@@ -1,6 +1,7 @@
 // What a person did in a live answer (typed in a form, ticked, chose, set a priority), kept through a
 // restart. On this computer only, beside the message drafts. Pure apart from the storage it is given, so
 // scripts/checks/iui85.ts can hold it without a window.
+import { reportWords } from '@shared/outcome'
 
 /** The 2: before it, a key did not say which message it belonged to, so a repeated question took the old answer. Those are not read. */
 export const KEEP_KEY = 'ensemble.iui.2'
@@ -60,7 +61,7 @@ export function messageOf(m: { id: string; taskId?: string; text: string; ts: nu
   let best: { id: string; off: number } | undefined
   for (const t of tasks) {
     // A failed task's result has the reason in front of what was said.
-    if (t.to !== by || !t.result?.trimEnd().endsWith(said) || (t.startedAt ?? t.createdAt) > m.ts + 1000) continue
+    if (t.to !== by || !(t.result && reportWords(t.result).trimEnd().endsWith(said)) || (t.startedAt ?? t.createdAt) > m.ts + 1000) continue
     // Written after the task was over (or it is not known when that was): not its report.
     if (t.finishedAt === undefined || m.ts > t.finishedAt + FINISHING) continue
     const off = Math.abs(t.finishedAt - m.ts)

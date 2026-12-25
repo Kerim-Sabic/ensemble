@@ -56,9 +56,9 @@ export const Who = ({ name, accent, note, size = 18 }: { name: string; accent: A
 )
 
 /** One word in the colours the app gives code. */
-const T = ({ c, children }: { c: 'k' | 's' | 'f' | 'n'; children: ReactNode }) => <span className={`wn-c-${c}`}>{children}</span>
+const T = ({ c, children }: { c: 's' | 'f'; children: ReactNode }) => <span className={`wn-c-${c}`}>{children}</span>
 const Tag = ({ t, cls, children, end = true }: { t: string; cls?: string; children?: ReactNode; end?: boolean }) => (
-  <>&lt;<T c="k">{t}</T>{cls && <> <T c="f">class</T>=<T c="s">"{cls}"</T></>}&gt;{children}{end && <>&lt;/<T c="k">{t}</T>&gt;</>}</>
+  <>&lt;<T c="f">{t}</T>{cls && <> <T c="s">class</T>=<T c="s">"{cls}"</T></>}&gt;{children}{end && <>&lt;/<T c="f">{t}</T>&gt;</>}</>
 )
 const bread = (name: string, price: string): ReactNode => <>{'    '}<Tag t="li">{name} <Tag t="b">{price}</Tag></Tag></>
 
@@ -70,9 +70,9 @@ export const PAGE: ReactNode[] = [
   bread('Rye loaf', '€5.20'),
   bread('Seeded rolls', '€4.80'),
   bread('Cinnamon buns', '€9.00'),
-  <>{'  '}&lt;/<T c="k">ul</T>&gt;</>,
+  <>{'  '}&lt;/<T c="f">ul</T>&gt;</>,
   <>{'  '}<Tag t="button">Place order</Tag></>,
-  <>&lt;/<T c="k">main</T>&gt;</>,
+  <>&lt;/<T c="f">main</T>&gt;</>,
 ]
 
 export const Line = ({ no, children }: { no: number; children: ReactNode }) => <div className="wn-line"><i>{no}</i><span>{children}</span></div>

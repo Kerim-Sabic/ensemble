@@ -17,7 +17,7 @@ export const CHAPTERS: Chapter[] = [
   { id: 'point', title: 'Point at what to change', text: 'Click it on the page and say how. Try a colour or a size first, right there.', scene: 'A button on a page is clicked, a small box takes the words, and the button turns green at once.' },
   { id: 'card', title: 'One card when it is done', text: 'What was made, what was tested, and what nobody has verified yet, with the next step beside it.', scene: 'Under the answer a card shows the page that was made, that the tests passed, and one thing not verified with a button to fix it.' },
   { id: 'side', title: 'Ask on the side', text: 'Alt+Enter asks a question while the team goes on with its work.', scene: 'A question is asked and answered in a small sheet, while code goes on being written behind it.' },
-  { id: 'undo', title: 'Take it back', text: 'Undo changes puts the files back the way they were before your request, whichever agent changed them.', scene: 'A page was made dark. Undo changes lists the three files, and the page is light again.' },
+  { id: 'undo', title: 'Take it back', text: 'Undo changes puts files in the chat’s folder back as they were before you asked, whichever agent changed them.', scene: 'A page was made dark. Undo changes lists the three files, and the page is light again.' },
   { id: 'quick', title: 'Ask from any program', text: 'Alt+Shift+Space opens a small bar over whatever you are doing.', scene: 'Over a letter in another program a small bar opens, takes a question and answers it.' },
   { id: 'less', title: 'Less waiting', text: 'Agents start with the files your request is most likely about, and a finished report is read at once.', scene: 'An agent starts with three files. Its report is read as soon as it is finished. A message reaches a ChatGPT agent in 0.05 seconds instead of 0.57 in a local test.' },
 ]
@@ -41,6 +41,8 @@ export interface Facts {
   page?: { chatId: string; shownId: string; title: string }
   /** The newest finished answer. */
   done?: Place
+  /** Keeping a way back is turned off. */
+  noUndo?: boolean
   /** The newest answer whose changes can be taken back. */
   undo?: Place
 }
@@ -67,7 +69,7 @@ export function tryOf(id: ChapterId, f: Facts): Try {
     case 'side':
       return f.chat ? { label: 'Ask on the side', act: { kind: 'side', chatId: f.chat } } : or('You can try this once you have a chat.')
     case 'undo':
-      return f.undo ? { label: 'Show me where', act: { kind: 'reveal', at: f.undo } } : or('It appears under an answer that changed files.')
+      return f.undo ? { label: 'Show me where', act: { kind: 'reveal', at: f.undo } } : or(f.noUndo ? 'It is off. Turn on Keep a way back in Settings.' : 'It appears under an answer that changed files in the chat’s folder.')
     case 'quick':
       return { label: 'Open the bar', act: { kind: 'quick' } }
     case 'less':
@@ -76,7 +78,7 @@ export function tryOf(id: ChapterId, f: Facts): Try {
 }
 
 /** One request that can be taken back, as src/shared/undo.ts tells it. */
-export interface Undoable { turnId?: string; files: number; state: string }
+export interface Undoable { turnId?: string; /** Every closing row it covers: their own undo gives way to it. */ turnIds?: string[]; files: number; state: string }
 export interface ChatFacts { id: string; lead?: string; rows: Record<string, Item[]>; shown?: Shown[]; undos?: Undoable[] }
 
 /** What one chat adds. Asked from the newest chat to the oldest, so what is already known stays. */
@@ -96,7 +98,7 @@ export function addChat(f: Facts, c: ChatFacts): Facts {
   }
   if (!out.undo) {
     const asked = c.undos?.find((u) => u.state === 'done' && u.files > 0 && u.turnId && rows.some((r) => r.id === u.turnId))?.turnId
-    const own = asked || rows.findLast((r) => r.kind === 'turn' && !!r.checkpoint && !r.undone)?.id
+    const own = asked || rows.findLast((r) => r.kind === 'turn' && !!r.checkpoint && !r.undone && !c.undos?.some((u) => u.files > 0 && u.turnIds?.includes(r.id)))?.id
     if (own) out.undo = at(own)
   }
   return out

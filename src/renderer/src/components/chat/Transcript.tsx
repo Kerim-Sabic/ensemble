@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
-import { agentKey, isWaiting, leadOf, useStore } from '@/store'
+import { agentKey, isWaiting, leadOf, uiBus, useStore } from '@/store'
 import { accentVars, cn } from '@/lib/util'
 import { useStreamed } from '@/lib/streams'
 import { mediaPathsIn } from '@shared/tools'
@@ -315,6 +315,18 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
     if (stick.current) toBottom()
     fill()
   }, [items, state?.activity, busy, span, measure, toBottom, fill])
+
+  // The person wrote something: they see it, wherever in the chat they were reading.
+  useEffect(() => {
+    const sent = (e: Event): void => {
+      if ((e as CustomEvent<string>).detail !== k) return
+      stick.current = true
+      setAway(false)
+      toBottom()
+    }
+    uiBus.addEventListener('sent', sent)
+    return () => uiBus.removeEventListener('sent', sent)
+  }, [k, toBottom])
 
   // Text is written into rows without this component hearing of it, and pictures load late:
   // whenever what is drawn gets taller while you are at the end, stay at the end. The width

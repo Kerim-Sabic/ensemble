@@ -662,7 +662,7 @@ export function SettingsDialog() {
             <Toggle checked={settings.notifications} onChange={(notifications) => set({ notifications })} label="Notifications" />
           </SRow>
           {launch && (
-            <SRow label="Sound" keywords="audio mute volume noise quiet silent sfx launch sound go crazy" hint="Sound effects of the full-screen Go crazy animation.">
+            <SRow label="Sound" keywords="audio mute volume noise quiet silent sfx launch sound go crazy" hint="Plays when a Go crazy job starts and fills the screen.">
               <Toggle checked={settings.launchSound !== false} onChange={(launchSound) => set({ launchSound })} label="Sound" />
             </SRow>
           )}

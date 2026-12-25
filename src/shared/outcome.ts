@@ -14,3 +14,9 @@ export function incompleteReport(text: string): boolean {
 export function saysDone(text: string): boolean {
   return /^outcome\s*[:\u2013\u2014-]\s*(?:done|complete[d]?|finished)\b/i.test(outcomeLine(text))
 }
+
+/**
+ * A report as a person reads it. Under the report of a task with its own copy of the project the app tells the agent who
+ * asked where that copy is and who adds it (hub.ts `worktreeDone`). The person has the app's own words and buttons for that.
+ */
+export const reportWords = (text: string): string => text.replace(/\s*Note from the app: this work is on branch `[^\n]*\s*$/, '')

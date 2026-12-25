@@ -27,7 +27,7 @@ export function useNames(): (id: string) => string {
 }
 
 /** What an agent's window shows, now or at a moment. `steps`: only what it makes, runs and reads. */
-export function useScene(chatId: string, id: string, at: number | null, small?: boolean, steps?: boolean): { scene: Scene | null; items: Item[]; v: number } {
+export function useScene(chatId: string, id: string, at: number | null, small?: boolean, steps?: boolean, before?: boolean): { scene: Scene | null; items: Item[]; v: number } {
   const key = agentKey(chatId, id)
   const items = useStore((s) => s.items[key]) || EMPTY
   const v = useLiveVersion(key, small ? 220 : 0)
@@ -35,10 +35,10 @@ export function useScene(chatId: string, id: string, at: number | null, small?: 
   const shown = useStore((s) => s.results[chatId]?.shown) || NOTHING
   const scene = useMemo(() => {
     const shownAs = (it: Item): string | undefined => pictureOf(shown, it as Extract<Item, { kind: 'tool' }>)
-    return sceneOf(items, at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key), nameOf, shownAs, steps } : { at, nameOf, shownAs })
+    return sceneOf(items, at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key), nameOf, shownAs, steps, before } : { at, nameOf, shownAs })
   },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, v, at, nameOf, key, steps, shown],
+    [items, v, at, nameOf, key, steps, before, shown],
   )
   return { scene, items, v }
 }
@@ -199,7 +199,7 @@ export const Stage = memo(function Stage({
   onLook(id: string): void
 }) {
   rendered('LiveStage')
-  const { scene, items, v } = useScene(chatId, account.id, at, false, quiet)
+  const { scene, items, v } = useScene(chatId, account.id, at, false, quiet, true)
   const label = scene && labelOf(scene, cwd, lead)
   const setFocus = useStore((s) => s.setFocus)
   const showChat = useStore((s) => s.showChat)
@@ -244,7 +244,7 @@ export const Stage = memo(function Stage({
       </header>
       <div className="lv-window">
         {scene && label && <Bar label={label} scene={scene} at={at} />}
-        <div className="lv-body">{scene ? <SceneView scene={scene} chatId={chatId} accountId={account.id} now={at === null} /> : <Blank>{quiet && fact?.status === 'working' ? 'Its words are in the chat, beside this.' : at === null ? <span className="shimmer-text">{fact?.now || 'Getting started'}</span> : 'Not at work yet'}</Blank>}</div>
+        <div className="lv-body">{scene ? <SceneView scene={scene} chatId={chatId} accountId={account.id} now={at === null} /> : <Blank>{at === null ? <span className="shimmer-text">{fact?.now || 'Getting started'}</span> : 'Not at work yet'}</Blank>}</div>
       </div>
       {!(scene?.kind === 'words') && <Thought items={items} at={at} />}
       {steps ? <div className="h-3 shrink-0" /> : <Trail items={items} at={at} max={8} v={v} onLook={onLook} />}

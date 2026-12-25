@@ -45,9 +45,11 @@ export function sayNow(m: Moment): Said {
   const about = (w: Want): string => wantSentence(w, w.kind === 'chat' ? name(w.chatId) : '')
   const held = heldUp(m.needs)
   const on = m.working.filter((id) => !held.has(id))
-  const work = on.length === 1 ? `“${name(on[0])}” is at work` : `${on.length} chats are at work`
+  const atWork = (n: number): string => (n === 1 ? '1 chat is at work' : `${n} chats are at work`)
+  const work = on.length === 1 ? `“${name(on[0])}” is at work` : atWork(on.length)
   const read = m.ready.length === 1 ? about(m.ready[0]) : `${m.ready.length} replies are ready to read`
-  const also = [...(m.ready.length ? [read] : []), ...(on.length ? [work] : [])]
+  // Two things on one line are counted, not named: two names never fit, and both stand below.
+  const also = m.ready.length && on.length ? [m.ready.length === 1 ? '1 reply is ready to read' : read, atWork(on.length)] : [...(m.ready.length ? [read] : []), ...(on.length ? [work] : [])]
   const line = (parts: string[]): string => parts.map((p) => `${p}.`).join(' ')
 
   const n = needCount(m.needs)
@@ -57,7 +59,7 @@ export function sayNow(m: Moment): Said {
     const one = m.needs.length === 1 && n === 1 && !(first.kind === 'chat' && first.why === 'ok')
     return { kind: 'needs', title: one ? about(first) : needWords(n), sub: line(m.needs.length === 1 ? also : on.length ? [work] : []), act: { label: wantDetail(first).action, want: first } }
   }
-  if (m.ready.length) return { kind: 'ready', title: read, sub: line([...(m.ready.length > 1 ? [`First: ${about(m.ready[0])}`] : []), ...(on.length ? [work] : [])]) || 'Nothing needs you.', act: { label: 'Read it', want: m.ready[0] } }
+  if (m.ready.length) return { kind: 'ready', title: read, sub: line([...(m.ready.length > 1 ? [`First: ${about(m.ready[0])}`] : []), ...(on.length ? [m.ready.length > 1 ? atWork(on.length) : work] : [])]) || 'Nothing needs you.', act: { label: 'Read it', want: m.ready[0] } }
   if (on.length) return { kind: 'work', title: work, sub: 'Nothing needs you.', act: { label: 'Watch', watch: on[0] } }
   return { kind: 'quiet', title: greeting(m.hour), sub: line(['Nothing needs you', ...(m.last ? [`You were last in “${name(m.last)}”`] : [])]), ...(m.last ? { act: { label: 'Go back to it', open: m.last } } : {}) }
 }

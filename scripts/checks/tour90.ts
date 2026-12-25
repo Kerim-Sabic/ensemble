@@ -38,6 +38,10 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('tour: plain talk, a stopped reply and a picture are nothing to try', addChat(none, { id: 'a', lead: 'L', rows: { L: [turn('talk', { steps: 0 }), turn('cut', { status: 'interrupted' })] }, shown: [page('p', { kind: 'picture' })] }), none)
   const undo = (undos: { turnId?: string; files: number; state: string }[]): string | undefined => addChat(none, { id: 'a', lead: 'L', rows: { L: [turn('one'), turn('two', { undone: true, checkpoint: 'x' })] }, undos }).undo?.itemId
   c.same('tour: only changes that can still be taken back', [undo([{ turnId: 'one', files: 2, state: 'done' }]), undo([{ turnId: 'one', files: 2, state: 'undone' }]), undo([{ turnId: 'one', files: 0, state: 'done' }]), undo([{ turnId: 'gone', files: 2, state: 'done' }]), undo([])], ['one', undefined, undefined, undefined, undefined])
+  const covered = addChat(none, { id: 'a', lead: 'L', rows: { L: [turn('one', { checkpoint: 'x' })] }, undos: [{ turnId: 'one', turnIds: ['one'], files: 2, state: 'undone' }] })
+  c.check('tour: a request taken back already is not offered again by its reply', !covered.undo)
+  const off = tryOf('undo', { looking: false, noUndo: true })
+  c.check('tour: with no way back kept, the line says where to turn it on', !!off && 'hint' in off && /Keep a way back/.test(off.hint))
   c.same('tour: the arrow keys stop at both ends', [stepTo(0, -1), stepTo(0, 1), stepTo(6, 1), stepTo(6, -1)], [0, 1, 6, 5])
 
   // ---- the words ----

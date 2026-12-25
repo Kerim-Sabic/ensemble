@@ -22,6 +22,7 @@
 .launchpad.calm .hello .overture-mark { flex: none; width: 28px; height: 28px; margin: 0; animation: none; }
 .launchpad.calm .welcome.hello h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.022em; text-align: left; }
 .hello p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 20px; margin: 1px 0 0; font-size: 13px; line-height: 20px; color: var(--ink-3); }
+.hello p:empty { display: none; }
 .hello-act { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 13px; border-radius: 10px; font-size: 13px; font-weight: 550; color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); transition: background 0.15s, box-shadow 0.15s; }
 .dark .hello-act { background: #14171d; }
 .hello-act:hover { background: var(--hover); }

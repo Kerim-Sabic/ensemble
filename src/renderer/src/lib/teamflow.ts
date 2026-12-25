@@ -2,6 +2,7 @@
 // from the transcripts. Nothing here is stored: it is a reading of what is
 // already on record, so it is always in step with the chats themselves.
 
+import { reportWords } from '@shared/outcome'
 import type { AgentState, Item, TaskStatus } from '@shared/types'
 
 export type BeatKind = 'said' | 'reply' | 'task' | 'report' | 'note' | 'question' | 'answer' | 'joined'
@@ -44,7 +45,7 @@ export function teamBeats(byAccount: Record<string, Item[]>, leadId: string | un
         case 'peer':
           trigger = it.tag
           said = ''
-          if (it.tag === 'result') out.push({ id: it.id, ts: it.ts, kind: 'report', from: it.from, to: me, title: it.title, text: it.text, status: it.status, taskId: it.taskId, home: me })
+          if (it.tag === 'result') out.push({ id: it.id, ts: it.ts, kind: 'report', from: it.from, to: me, title: it.title, text: reportWords(it.text), status: it.status, taskId: it.taskId, home: me })
           else if (it.tag === 'message') out.push({ id: it.id, ts: it.ts, kind: 'note', from: it.from, to: me, text: it.text, home: me })
           break
         case 'delegate':

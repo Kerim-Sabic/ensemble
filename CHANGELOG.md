@@ -9,7 +9,7 @@ Faster, calmer, and you can watch it work. Point at a result to change it, and t
 ### Watch it work
 - On a wide window your chat stays on the left. **Live** opens beside it when work starts and shows each agent: the file being written, the command and what it prints. Drag the timeline back to any earlier moment.
 - When the work ends, the **Result** or the **Sources** take its place. While the team works, the view does not jump around.
-- Links the team opened are numbered, and a link nobody opened says **not opened**. **Sources** lists what an answer used.
+- Links the team opened are numbered, and a link nobody opened says **not verified**. **Sources** lists what an answer used.
 
 ### Change a result by pointing at it
 - A page or a running program opens beside the chat. Click a spot, say what should change, and send several marks at once.

@@ -7,7 +7,7 @@ import { openWork } from '../live/open'
 import { showThing } from '../result/engine'
 import { openSide } from '../side/thread'
 import { useStage } from '../stage/state'
-import { addChat, complete, type Act, type Facts, type Undoable } from './tries'
+import { addChat, complete, type Act, type Facts } from './tries'
 
 /** Chats looked through, the newest first. What is older than that is no place to try something new. */
 const LOOK = 6
@@ -16,7 +16,7 @@ const LOOK = 6
 export function useFacts(): Facts {
   const [facts, setFacts] = useState<Facts>(() => {
     const s = useStore.getState()
-    return { looking: true, chat: s.chatId && !isGlobalView(s.view) ? s.chatId : s.chats[0]?.id }
+    return { looking: true, noUndo: s.settings.keepUndo === false, chat: s.chatId && !isGlobalView(s.view) ? s.chatId : s.chats[0]?.id }
   })
   useEffect(() => {
     let on = true
@@ -26,7 +26,7 @@ export function useFacts(): Facts {
       for (const c of [...chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LOOK)) {
         const [result, undos] = await Promise.all([
           api.result(c.id).catch(() => undefined),
-          api.undoList(c.id).catch((): Undoable[] => []),
+          api.undoList(c.id).catch(() => []),
           useStore.getState().ensureLoaded(c.id).catch(() => undefined),
         ])
         if (!on) return

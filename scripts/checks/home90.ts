@@ -621,6 +621,8 @@ export default async function (c: Ctx): Promise<void> {
     same('sentence: one thing is said by its name, with its own step', say({ needs: [chatWant('Checkout', 'review', 3)], working: ['Search'] }), ['“Checkout” has 3 changes to review', '“Search” is at work.', 'Review'])
     same('sentence: several are counted, and their rows below name them', say({ needs: [chatWant('Checkout', 'ok'), chatWant('Search', 'review', 1)] }), ['2 need you', '', 'Decide'])
     same('sentence: one OK is counted too, its card right below says the rest', say({ needs: [chatWant('Checkout', 'ok')], working: ['Search'] }), ['1 needs you', '“Search” is at work.', 'Decide'])
+    same('sentence: a reply to read and a chat at work under one OK are counted, so the line is never cut', say({ needs: [chatWant('Checkout', 'ok')], ready: [chatWant('Compare how three products price their plans', 'reply')], working: ['Make a pricing page for my small bakery'] }), ['1 needs you', '1 reply is ready to read. 1 chat is at work.', 'Decide'])
+    same('sentence: with several to read the first is named and the work counted', say({ ready: [chatWant('Report', 'reply'), chatWant('Plan', 'reply')], working: ['Search'] })[1], 'First: “Report” is ready to read. 1 chat is at work.')
     same('sentence: then what is ready to read', say({ ready: [chatWant('Report', 'reply')] }), ['“Report” is ready to read', 'Nothing needs you.', 'Read it'])
     same('sentence: then who is at work', say({ working: ['Search', 'Docs'] }), ['2 chats are at work', 'Nothing needs you.', 'Watch'])
     same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['1 needs you', '', 'Decide'])
