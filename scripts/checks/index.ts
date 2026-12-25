@@ -145,6 +145,7 @@ import stress189 from './stress189'
 import keep82 from './keep82'
 import light90 from './light90'
 import iui85 from './iui85'
+import sources90 from './sources90'
 import { going, staying } from './cleanup81'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
@@ -311,4 +312,5 @@ export const CHECKS: [string, Checks][] = [
   ['side90: a question on the side knows the chat and leaves the work alone', side90],
   ['circles90: an agent that goes in circles is told once, then someone else hears of it', circles90],
   ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
+  ['sources90: where an answer comes from: every search and page of the three programs, and only words that were really read', sources90],
 ]
