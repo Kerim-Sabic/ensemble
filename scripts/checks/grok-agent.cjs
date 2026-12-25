@@ -93,11 +93,11 @@ async function prompt({ sessionId, prompt }) {
     notify('_x.ai/queue/changed', { sessionId, runningPromptId: id })
     // One that never says it is over, and one that goes on sending for a while.
     if (play.mute) return words(sessionId, ' and late: ')
-    if (play.card) return void permission(sessionId, 'late', 'run_terminal_command', 'execute', { command: 'echo late' }).then(() => done())
     let n = play.chunks || 0
     const more = setInterval(() => { if (n-- > 0) words(sessionId, '.'); else clearInterval(more) }, 200)
     const done = () => { words(sessionId, ' and late: ' + late.splice(0).join()); notify(play.replay ? '_x.ai/session/update' : '_x.ai/session_notification', { sessionId, update: { sessionUpdate: 'turn_completed', prompt_id: id } }) }
-    setTimeout(done, play.lateMs || 400)
+    if (play.card) void permission(sessionId, 'late', 'run_terminal_command', 'execute', { command: 'echo late' }).then(done)
+    else setTimeout(done, play.lateMs || 400)
   }, 30)
   return { stopReason: 'end_turn', _meta: { ...used, totalTokens: 12000, modelId: model } }
 }

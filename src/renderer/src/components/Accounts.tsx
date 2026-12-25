@@ -640,7 +640,14 @@ export function AccountSheet() {
               </div>
             )}
             {status?.state === 'error' && (
-              <div className="selectable rounded-[12px] bg-bad-soft px-3.5 py-3 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]">{status.error}</div>
+              <div className="selectable rounded-[12px] bg-bad-soft px-3.5 py-3 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]">
+                {status.error}
+                {account.provider === 'grok' && (
+                  <Button variant="secondary" size="sm" className="mt-2.5 flex" onClick={() => { setSigningIn(true); void run(api.login(account.id)) }}>
+                    <LogIn className="size-3.5" /> Sign in again
+                  </Button>
+                )}
+              </div>
             )}
 
             {!out && account.provider !== 'gemini' && (account.provider === 'claude' || usage?.session || usage?.weekly || (account.provider === 'grok' && !!usage?.scoped?.length)) && (

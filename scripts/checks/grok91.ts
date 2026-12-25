@@ -43,13 +43,13 @@ const checkGrok: Checks = async (c) => {
   const work = path.join(root, 'work')
   fs.mkdirSync(work)
   const teamTools = ['roster', 'board_read'].map((name): TeamTool => ({ name, description: '', schema: {}, run: async () => '' }))
-  const make = (dir: string, more: Partial<RuntimeOptions> = {}, decision: 'allow' | 'deny' = 'allow', lateMs = 1500, silentMs?: number) => {
+  const make = (dir: string, more: Partial<RuntimeOptions> = {}, decision: 'allow' | 'deny' = 'allow', lateMs = 1500, silentMs?: number, answerMs = 0) => {
     const events: RuntimeEvent[] = []
     const asks: PermissionAsk[] = []
     const questions: unknown[] = []
     const o: RuntimeOptions = {
       executable: 'stand-in', account: { ...c.lead, provider: 'grok' }, configDir: dir, cwd: work, permission: 'ask', tools: teamTools, connectors: {}, briefing: 'Test briefing', toolsUrl: 'http://127.0.0.1:9/private-team-route',
-      host: { emit: (e) => events.push(e), askPermission: async (a) => { asks.push(a); return { decision } }, askQuestion: async (q) => { questions.push(q); return { 'Which colour?': 'Blue' } } }, ...more,
+      host: { emit: (e) => events.push(e), askPermission: async (a) => { asks.push(a); if (answerMs) await new Promise((r) => setTimeout(r, answerMs)); return { decision } }, askQuestion: async (q) => { questions.push(q); return { 'Which colour?': 'Blue' } } }, ...more,
     }
     const rt = new GrokRuntime(o, connect(dir), lateMs, silentMs)
     const ends = () => events.filter((e): e is Extract<RuntimeEvent, { type: 'turn-end' }> => e.type === 'turn-end')
@@ -305,9 +305,9 @@ const checkGrok: Checks = async (c) => {
   await until('the fourth end', () => s.ends().length === 5, 8000)
   same('Words Grok did not take, or with a picture that cannot be read, are reported: they are sent again and not lost', [lostPicture, s.ends()[4].missed], [true, ['row-4', 'row-3']])
 
-  const lateTurn = async (play: Play, silentMs: number) => {
+  const lateTurn = async (play: Play, silentMs: number, answerMs = 0) => {
     const h = home({ long: 15000, late: true, lateMs: 300, ...play })
-    const r = make(h.dir, {}, 'allow', 3000, silentMs)
+    const r = make(h.dir, {}, 'allow', 3000, silentMs, answerMs)
     r.rt.send(human('LONG'))
     await until('a reply to add to', () => r.events.at(-1)?.type === 'text-delta')
     const from = Date.now()
@@ -316,9 +316,10 @@ const checkGrok: Checks = async (c) => {
     r.rt.dispose()
     return { end: r.ends()[0], ms: Date.now() - from, notes: r.events.flatMap((e) => (e.type === 'notice' ? [e.text] : [])), asks: r.asks.length }
   }
-  const [mute, chatty] = await Promise.all([lateTurn({ mute: true }, 1000), lateTurn({ chunks: 15, lateMs: 3400 }, 1500)])
+  const [mute, chatty, card] = await Promise.all([lateTurn({ mute: true }, 1000), lateTurn({ chunks: 15, lateMs: 3400 }, 1500), lateTurn({ card: true }, 1000, 2500)])
   check('A late reply that never says it is over ends the turn after a while, and the chat says so', mute.end.status === 'done' && /and late/.test(mute.end.resultText) && mute.notes.some((t) => /said nothing more/.test(t)), JSON.stringify(mute))
   check('One that goes on sending for longer than that is not cut off', chatty.ms > 3000 && /and late: more/.test(chatty.end.resultText) && !chatty.notes.length, JSON.stringify(chatty))
+  check('Nor one that waits for the person’s answer to a card', card.ms > 2400 && /and late: more/.test(card.end.resultText) && !card.notes.length, JSON.stringify(card))
   const noticed = make(home().dir)
   await noticed.turn(human('OWN WORDS'))
   same('What Grok’s program says to the person begins with its name', noticed.events.flatMap((e) => (e.type === 'notice' ? [e.text] : [])), ['Grok: The file is large.'])
