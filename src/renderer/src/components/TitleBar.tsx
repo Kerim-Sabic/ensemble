@@ -2,12 +2,14 @@ import { useMeasured } from './ultra/fit'
 import { useState, type ReactNode } from 'react'
 import { Clapperboard, Files, History } from 'lucide-react'
 import { ChevronDown, Download, Ellipsis, FolderOpen, FolderSymlink, GitBranch, Link2, Maximize2, Minimize2, PanelLeft, Pin, PinOff, ShieldCheck, Square, SquarePen, Trash2 } from 'lucide-react'
-import { useStore, useTeam, workingIn, type View } from '@/store'
-import { onStage } from '@/lib/stage'
+import { agentKey, leadOf, useStore, useTeam, workingIn, type View } from '@/store'
+import { onStage, STAGE_TABS, tabOf } from '@/lib/stage'
 import { useStage } from './stage/state'
-import { useStagePick } from './stage/Workspace'
+import { useStagePick } from './stage/pick'
 import { api, cn, folderLabel, PERMISSIONS, permissionLabel, tildify } from '@/lib/util'
 import { IconButton, Menu, MenuItem, MenuLabel, MenuSeparator, Segmented, Tip } from './ui'
+import { webCount } from './sources/cites'
+import { useAsk } from './live/asks'
 import { DemoBar } from './DemoBar'
 import { RoomsDialogs, SharedBadge, openShare } from './rooms/Rooms'
 
@@ -29,11 +31,19 @@ export function TitleBar() {
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const working = useStore((s) => workingIn(s, s.chatId))
-  const inChat = view === 'chat' || onStage(view)
-  const agentCount = chat?.agents?.filter((a) => !a.spawned?.gone).length || 0
-  // The same count as the strip, the network and the Inspector: everyone in the chat who has not been
-  // sent home, accounts included. Shown once the lead has started agents, when the team is more than usual.
+  const needs = !!useAsk(chat?.id)
+  const inChat = view === 'chat' || view === 'side' || onStage(view)
+  // The same count as the strip, the network and the Inspector: everyone in the chat who has not been sent home.
   const teamSize = useTeam().length
+  // Which tabs have something to show, as one string: a tab keeps its place and is only dimmed while it has nothing.
+  const has = useStore((s) => {
+    const c = s.chatId ? s.chats.find((x) => x.id === s.chatId) : undefined
+    if (!c) return ''
+    const lead = leadOf(s, c.id)
+    const worked = !!(lead && s.items[agentKey(c.id, lead.id)]?.length) || !!s.tasks[c.id]?.length
+    const team = !!c.agents?.some((a) => !a.spawned?.gone) || !!s.tasks[c.id]?.length
+    return [worked && 'live', !!s.results[c.id]?.shown.length && 'result', team && 'flow', !!s.loaded[c.id] && webCount(s, c.id) > 0 && 'sources'].filter(Boolean).join(' ')
+  })
   const [renaming, setRenaming] = useState(false)
 
   // Base the layout on the space left after the sidebar and window controls.
@@ -43,21 +53,21 @@ export function TitleBar() {
   const narrow = space < 820
   // Which view is open, and stopping, stay in sight for as long as there is any room for them.
   const tiny = space < 640
-  const views = [
-    { value: 'chat', label: 'Chat' },
-    { value: 'live', label: 'Live' },
-    // Only once there is something to look at, or while it is open.
-    ...(shown || view === 'result' ? [{ value: 'result' as const, label: 'Result' }] : []),
-    { value: 'flow', label: 'Team', badge: agentCount && !narrow ? teamSize : undefined },
-    ...(view === 'sources' ? [{ value: 'sources' as const, label: 'Sources' }] : []),
-    ...(view === 'side' ? [{ value: 'side' as const, label: 'On the side' }] : []),
-  ] satisfies { value: View; label: string; badge?: number }[]
-  // Transcripts side by side are one of the live view's pages.
-  const shownView: View = view === 'team' ? 'live' : view
-  const currentView = views.find(v => v.value === shownView)?.label
-  const newDot = shown > seen && view !== 'result' && <span className="size-1.5 rounded-full bg-link" aria-label="New" />
-  const mark = (v: { value: View; label: string }): ReactNode => (v.value === 'live' ? <>{liveDot}Live</> : v.value === 'result' ? <>{newDot}Result</> : v.label)
-  const liveDot = working > 0 && <span className="size-1.5 animate-pulse-soft rounded-full bg-bad" aria-label="At work" />
+  const shownView: View = view === 'side' ? 'chat' : tabOf(view)
+  const views = STAGE_TABS.map((t) => ({
+    ...t,
+    dim: t.value !== 'chat' && !has.split(' ').includes(t.value) && shownView !== t.value,
+    tip: { label: t.value === 'flow' && teamSize > 1 ? `${t.what} · ${teamSize} in this chat` : t.what, kbd: `Ctrl ${t.key}` },
+  }))
+  const currentView = views.find((v) => v.value === shownView)?.label
+  // Dots lie over the corner of their tab: coming and going, they move nothing.
+  const newDot = shown > seen && view !== 'result' && <span className="absolute top-[3px] right-[3px] size-1.5 rounded-full bg-link" aria-label="New" />
+  // The one dot on the window that beats. Busy is never red; amber when someone waits for the person.
+  const liveDot = working > 0 && <span className={cn('absolute top-[3px] right-[3px] size-1.5 animate-pulse-soft rounded-full', needs ? 'bg-warn' : 'bg-link')} aria-label={needs ? 'Needs you' : 'At work'} />
+  const mark = (v: { value: View; label: string }): ReactNode => (v.value === 'live' ? <>Live{liveDot}</> : v.value === 'result' ? <>Result{newDot}</> : v.label)
+  const go = (v: View): void => {
+    if (chat) pick(v)
+  }
 
   const permission = chat?.permission || defaultPermission
   const setPermission = (p: typeof permission): void => {
@@ -203,33 +213,34 @@ export function TitleBar() {
         </Tip>
       )}
 
-      {chat && inChat && (tiny ? (
+      {/* Left of the tabs, so that it can come and go without moving them. */}
+      {chat && onStage(view) && room && !tiny && (
+        <IconButton label={full ? 'Back beside the chat' : 'Give it the whole window'} onClick={() => setStage({ full: !full })}>
+          {full ? <Minimize2 className="size-[14px]" /> : <Maximize2 className="size-[14px]" />}
+        </IconButton>
+      )}
+
+      {inChat && (tiny ? (
         <Menu align="end" trigger={
           <button data-view-menu aria-label={`Switch view, ${currentView}`}
-            className="no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-hover px-2.5 text-[12.5px] font-medium hover:bg-active">
-            {liveDot}{currentView}<ChevronDown className="size-3 text-ink-3" />
+            className="no-drag relative flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-hover px-2.5 text-[12.5px] font-medium hover:bg-active">
+            {currentView}{liveDot}<ChevronDown className="size-3 text-ink-3" />
           </button>
         }>
           <MenuLabel>Conversation views</MenuLabel>
           {views.map(v => (
-            <MenuItem key={v.value} checked={v.value === shownView} onSelect={() => pick(v.value)}>
-              {v.label}{v.value === 'flow' && agentCount > 0 ? ` (${teamSize})` : ''}
+            <MenuItem key={v.value} checked={v.value === shownView} onSelect={() => go(v.value)}>
+              <span className={v.dim ? 'text-ink-3' : undefined}>{v.label}</span>
             </MenuItem>
           ))}
         </Menu>
       ) : (
         <Segmented<View>
           value={shownView}
-          onChange={pick}
-          options={views.map(v => ({ ...v, label: mark(v) }))}
+          onChange={go}
+          options={views.map(v => ({ value: v.value, label: mark(v), dim: v.dim, tip: v.tip }))}
         />
       ))}
-
-      {chat && onStage(view) && room && !tiny && (
-        <IconButton label={full ? 'Back beside the chat' : 'Give it the whole window'} onClick={() => setStage({ full: !full })} className="-ml-1">
-          {full ? <Minimize2 className="size-[14px]" /> : <Maximize2 className="size-[14px]" />}
-        </IconButton>
-      )}
 
       {inChat && (
         <Menu

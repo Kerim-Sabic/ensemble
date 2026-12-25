@@ -6,7 +6,7 @@ import { MOST_LINES, PaceLog, PaceWatch, demoPace, type WatchHost } from '../../
 import type { AgentSession } from '../../src/main/session'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost } from '../../src/main/providers/types'
 import {
-  cleanLine, guessFor, isTight, leftWords, tightLead, look, rangeWords, readsAsWork, remaining, tightWords, usualTip, usualWords, worthSaying,
+  cleanLine, estimateLine, guessFor, isTight, leftWords, mayShowLeft, tightLead, look, rangeWords, readsAsWork, remaining, tightWords, usualTip, usualWords, worthSaying,
   type Expect, type Guess, type PaceFeatures, type PaceLine, type Shown,
 } from '../../src/shared/pace'
 import type { AgentState, Chat, Task } from '../../src/shared/types'
@@ -346,6 +346,15 @@ function left(c: Ctx): void {
   for (let i = 1; i <= 12; i++) see(T0 + MIN + i * 5000, MIN + i * 5000, e, big)
   check('pace90: however far the numbers jump, it moves one small step at a time, and up slowly', s!.notch > from && s!.notch - from <= 3, `${s!.notch - from}`)
   same('pace90: nothing known, nothing shown', look(undefined, { ...e, guess: undefined }, {}, T0, 0), null)
+
+  // What may be said, and how it comes down.
+  same('pace90: no time left is named before a step of the plan is done, or a task where there is no plan', [{}, { steps: { done: 0, total: 4 } }, { steps: { done: 1, total: 4 } }, { tasks: { done: [], running: [0], queued: 1 } }, { tasks: { done: [MIN], running: [], queued: 0 } }].map((p) => mayShowLeft(p)), [false, false, true, false, true])
+  const first6 = look(undefined, e, { steps: { done: 2, total: 8 } }, T0 + 2 * MIN, 2 * MIN)!
+  const same6 = look(first6, e, { steps: { done: 2, total: 3 } }, T0 + 2 * MIN + 5000, 2 * MIN + 5000)!
+  const more6 = look(first6, e, { steps: { done: 7, total: 8 } }, T0 + 2 * MIN + 5000, 2 * MIN + 5000)!
+  check('pace90: with nothing more finished it falls no faster than the clock', same6.left! >= first6.left! - 5000, `${first6.left} ${same6.left}`)
+  check('pace90: something finished may bring it down at once', more6.left! < first6.left! - 30_000, `${first6.left} ${more6.left}`)
+  same('pace90: at the end, what was said beside what it took', [estimateLine(10 * MIN, 6 * MIN), estimateLine(2 * MIN, 36_000), estimateLine(150 * MIN, 180 * MIN)], ['Estimated 10 min, took 6 min', 'Estimated 2 min, took 36 s', 'Estimated 2.5 h, took 3 h'])
 }
 
 // ───────────── in words ─────────────

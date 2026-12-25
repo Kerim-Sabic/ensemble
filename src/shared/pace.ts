@@ -331,6 +331,8 @@ export function remaining(g: Guess, at: number, p: Progress = {}): number | 'lon
 
 /** The amounts it is said in, in minutes. */
 const NOTCH = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 45, 50, 60, 90, 120, 150, 180, 240, 300, 360, 480, 600, 720, 960, 1440]
+/** The amount a notch stands for, in milliseconds. */
+export const NOTCH_MS = (notch: number): number => (NOTCH[notch] || 0) * MIN
 const notchOf = (ms: number): number => {
   const m = ms / MIN
   let best = 0
@@ -349,6 +351,18 @@ export interface Shown {
   wall: number
   skew: number
   waited: number
+  /** What was left at the last look, and how many plan steps and tasks were finished then. */
+  left?: number
+  done?: number
+}
+
+/** No time left is named before something of the work is finished: a step of the plan, or a task where there is no plan. */
+export const mayShowLeft = (p: Progress): boolean => (p.steps ? p.steps.done > 0 : !!p.tasks?.done.length)
+
+/** "Estimated 10 min, took 6 min": what was said beside what it came to, once the work has ended. */
+export function estimateLine(estimate: number, took: number): string {
+  const say = (ms: number): string => (ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : ms < 100 * MIN ? `${Math.round(ms / MIN)} min` : `${hours(ms / MIN)} h`)
+  return `Estimated ${say(estimate)}, took ${say(took)}`
 }
 
 const DOWN_MS = 4000
@@ -369,8 +383,11 @@ export function look(was: Shown | undefined, e: Expect, p: Progress, now: number
   }
   const held = e.hold ? Math.max(0, now - e.hold - Math.max(0, skew)) : 0
   const at = Math.max(0, now - e.from - e.waited - skew - held)
-  const left = remaining(e.guess, at, p)
-  const base = { itemId: e.itemId, mono, wall: now, skew, waited: e.waited }
+  const done = (p.steps?.done || 0) + (p.tasks?.done.length || 0)
+  let left = remaining(e.guess, at, p)
+  // It falls no faster than time passes, unless something was finished since: that is what explains a jump down.
+  if (left !== 'long' && old?.left !== undefined && done <= (old.done || 0)) left = Math.max(left, old.left - Math.max(0, mono - old.mono))
+  const base = { itemId: e.itemId, mono, wall: now, skew, waited: e.waited, left: left === 'long' ? undefined : left, done }
   const want = left === 'long' ? -1 : notchOf(left)
   if (!old) return { ...base, notch: want, moved: mono }
   const stay = { ...base, notch: old.notch, moved: old.moved }

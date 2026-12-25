@@ -1,18 +1,22 @@
 import { Children, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Check, LayoutGrid, PanelRight } from 'lucide-react'
+import { Check, Hand, LayoutGrid, PanelRight, Square } from 'lucide-react'
 import { restsOf, stretchAt } from '@shared/worktime'
 import { jobWords } from '@shared/own-work'
-import { agentKey, isBusy, useStore } from '@/store'
+import { agentKey, focusOf, isBusy, useStore } from '@/store'
 import { cn, duration } from '@/lib/util'
 import { columnsFor, interestOf, pickStage, sceneOf } from '@/lib/scene'
 import { teamBeats } from '@/lib/teamflow'
+import { askWords, endingOf, ENDINGS, offersResult, readyWords, worthShowing } from '@/lib/stage'
+import { useLazyStore } from '@/lib/lazy'
 import { clockOf } from '@/lib/timescale'
 import { Button, IconButton } from '../ui'
 import { useMeasured } from '../ultra/fit'
 import { useFacts } from '../team/facts'
-import { Since } from '../team/parts'
-import { PaceLeft } from '../pace/PaceLeft'
 import { revealItem } from '../chat/Transcript'
+import { useStagePick } from '../stage/pick'
+import { NeedLine } from './Answer'
+import { goToAsk, useAsk, useAskPlace } from './asks'
+import { Alone, OneTime, planLine, Together } from './Status'
 import { wroteOf } from '@/lib/streams'
 import { hiddenOf, liveOf } from './feed'
 import { RestRow, Stage, Tile, useScene } from './AgentWindow'
@@ -35,6 +39,14 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const showChat = useStore((s) => s.showChat)
   const [measure, width] = useMeasured<HTMLDivElement>()
   const narrow = width > 0 && width < 860
+  const beside = useStage((s) => s.both)
+  // Beside the chat the lead's words to the person are there already: its window here shows what it does, not says.
+  const inChat = useStore(focusOf) === leadId && beside
+  const quiet = useCallback((id: string) => inChat && id === leadId, [inChat, leadId])
+  const ask = useAsk(chatId)
+  const place = useAskPlace(ask?.accountId)
+  // Whoever waits for an answer given here has the large window, whatever was picked before.
+  const answering = ask && place === 'live' ? ask.accountId : null
 
   // Another chat: look at now, and at whoever is at work there.
   const chat = useRef(chatId)
@@ -60,13 +72,13 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const auto = useMemo(() => {
     const seen = working.map((a) => {
       const key = agentKey(chatId, a.id)
-      return { id: a.id, busy: true, interest: interestOf(sceneOf(rows[a.id] || [], at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key) } : { at })) }
+      return { id: a.id, busy: true, interest: interestOf(sceneOf(rows[a.id] || [], at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key), steps: quiet(a.id) } : { at, steps: quiet(a.id) })) }
     })
     const pick = pickStage(seen, held.current) || (held.current && inRun.has(held.current) ? held.current : leadId || null)
     held.current = pick
     return pick
-  }, [working, rows, at, chatId, inRun, leadId])
-  const stageId = who && team.some((a) => a.id === who) ? who : auto
+  }, [working, rows, at, chatId, inRun, leadId, quiet])
+  const stageId = answering || (who && team.some((a) => a.id === who) ? who : auto)
   const stage = team.find((a) => a.id === stageId)
 
   const begin = run?.from || 0
@@ -75,7 +87,6 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   // Someone who watched it to the end keeps the last window: the answer may be in it, and they may be reading. Beside
   // the chat the answer is there already, so this turns to what came out.
   const runId = run?.id
-  const beside = useStage((s) => s.both)
   useEffect(() => {
     if (live && runId) set({ watched: beside ? null : runId })
   }, [live, runId, beside, set])
@@ -88,6 +99,13 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   }, [ui.run, ui.tab, runId, live, set])
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
+  const ending = useMemo(() => (run && !run.live ? endingOf((leadId && rows[leadId]) || [], work.tasks, run.from, run.to) : 'done'), [run, rows, leadId, work.tasks])
+  const leadKey = leadId ? agentKey(chatId, leadId) : ''
+  const plan = useLazyStore((s) => planLine(s.items[leadKey] ?? []), leadKey)
+  const result = useStore((s) => worthShowing(s.results[chatId], run ? run.from - 2000 : 0))
+  const seenResult = useStage((s) => s.seen[chatId] || 0)
+  const ready = at === null && offersResult('live', result, seenResult) ? result : undefined
+  const pick = useStagePick()
   const gaps = useMemo(() => restsOf(lanes.map((l) => l.lane), begin, end), [lanes, begin, end])
   // Under the summary the timeline is a line of its own until it is asked for: the page above it needs the room.
   const [unfolded, setUnfolded] = useState(false)
@@ -133,7 +151,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const others = working.filter((a) => a.id !== stageId)
   // With nobody else at work, the room beside the large window goes to its plan and its steps.
   const steps = !others.length && !narrow
-  const grid = ui.layout === 'grid' && !over && working.length > 1
+  const grid = ui.layout === 'grid' && !over && working.length > 1 && !answering
   const n = working.length
   const rests = n ? undefined : team.find((a) => states[a.id]?.waitsFor?.length)
   const restLine = (id: string): string | undefined => {
@@ -146,36 +164,64 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
     <div ref={measure} className="lv" data-narrow={narrow || undefined}>
       <div className="lv-line">
         {tabs(over ? 'summary' : 'work')}
-        {ended ? (
-          !over && (
+        {/* The one status line while Live is on screen: who does what, or what it waits for, and one time. */}
+        <div className="lv-status">
+          {ask && at === null ? (
             <>
-              <span className="lv-live lv-done"><Check className="size-3.5" strokeWidth={2.8} />Done</span>
-              <span className="tabular text-ink-3">in {duration(run.to - run.from)}</span>
-              <Button size="sm" onClick={() => set({ tab: 'summary' })}>What came out</Button>
+              <span className="lv-need">
+                <Hand aria-hidden className="size-3.5" strokeWidth={2.2} />
+                {askWords(ask.name, ask.item.kind)}
+                {ask.more > 0 && <span className="font-normal">, and {ask.more} more</span>}
+              </span>
+              {place === 'transcript' && <Button size="sm" onClick={() => goToAsk(chatId, ask)}>Show</Button>}
+              <OneTime chatId={chatId} paused />
             </>
-          )
-        ) : at === null ? (
-          <>
-            <span className="lv-live"><i />Live</span>
-            <span className="truncate">
-              {n > 1 ? `${n} at work` : n === 1 ? `${working[0].name} is at work` : rests ? `${rests.name} is waiting for ${jobWords(states[rests.id]?.waitsFor || [])}` : 'Getting started'}
-              <span className="text-ink-3"> · <Since at={begin} /></span>
-              <PaceLeft chatId={chatId} dot />
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="lv-live lv-past"><i />{playing ? 'Replay' : 'Earlier'}</span>
-            <span className="tabular truncate">
-              {clockOf(at - begin)}
-              <span className="text-ink-3"> of {clockOf(end - begin)}</span>
-            </span>
-            <Button size="sm" onClick={() => set({ at: null, playing: false, who: null })}>{run.live ? 'Back to live' : 'Back to the end'}</Button>
-          </>
+          ) : ended ? (
+            !over && (
+              <>
+                <span className="lv-ended" data-ending={ending}>
+                  {ending === 'done' ? <Check aria-hidden className="size-3.5" strokeWidth={2.8} /> : <Square aria-hidden className="size-2.5 fill-current" strokeWidth={0} />}
+                  {ENDINGS[ending]} <span className="tabular">{duration(run.to - run.from)}</span>
+                </span>
+                <Button size="sm" onClick={() => set({ tab: 'summary' })}>What came out</Button>
+              </>
+            )
+          ) : at === null ? (
+            <>
+              <span className="lv-doing-line">
+                {n > 1 ? (
+                  <Together names={working.map((a) => a.name)} step={plan.split('|')[2] || ''} />
+                ) : n === 1 && states[working[0].id] ? (
+                  <Alone chatId={chatId} run={states[working[0].id]!} account={working[0]} />
+                ) : rests ? (
+                  <>
+                    <span className="ld-who">{rests.name}</span>
+                    <span className="ld-what">is waiting for {jobWords(states[rests.id]?.waitsFor || [])}</span>
+                  </>
+                ) : (
+                  <span className="ld-what">Getting started</span>
+                )}
+              </span>
+              <OneTime chatId={chatId} since={begin} />
+            </>
+          ) : (
+            <>
+              <span className="lv-live lv-past"><i />{playing ? 'Replay' : 'Earlier'}</span>
+              <span className="tabular truncate">
+                {clockOf(at - begin)}
+                <span className="text-ink-3"> of {clockOf(end - begin)}</span>
+              </span>
+              <Button size="sm" onClick={() => set({ at: null, playing: false, who: null })}>{run.live ? 'Back to now' : 'Back to the end'}</Button>
+            </>
+          )}
+        </div>
+        {ready && (
+          <button type="button" className="ld-act ld-ready" onClick={() => pick('result')}>
+            {readyWords(ready)}: <b>Show</b>
+          </button>
         )}
-        <span className="flex-1" />
-        {!over && working.length > 1 && !narrow && (
-          <span className="flex items-center gap-0.5">
+        {!over && working.length > 1 && !narrow && !ask && (
+          <span className="flex shrink-0 items-center gap-0.5">
             <IconButton label="One large, the rest beside it" onClick={() => set({ layout: 'focus' })} className={cn(ui.layout === 'focus' && 'bg-hover text-ink')}>
               <PanelRight className="size-[15px]" />
             </IconButton>
@@ -185,13 +231,13 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           </span>
         )}
       </div>
+      <NeedLine chatId={chatId} />
       {over ? (
         <After
           chatId={chatId}
           work={work}
           rests={gaps}
           cwd={cwd}
-          onPlay={play}
           onLook={(id, t) => set({ who: id, at: t, playing: false, tab: 'work' })}
           onAnswer={(id) => {
             if (!leadId) return
@@ -209,7 +255,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
       ) : (
         <div className="lv-focus">
           {stage && (
-            <Stage key={stage.id} chatId={chatId} account={stage} lead={stage.id === leadId} fact={facts.get(stage.id)} at={at} cwd={cwd} pinned={!!who} steps={steps} onFollow={() => set({ who: null })} onLook={lookAt} />
+            <Stage key={stage.id} chatId={chatId} account={stage} lead={stage.id === leadId} fact={facts.get(stage.id)} at={at} cwd={cwd} pinned={!!who} steps={steps} quiet={quiet(stage.id)} onFollow={() => set({ who: null })} onLook={lookAt} />
           )}
           <aside className="lv-side" aria-label={steps ? 'What it has done' : 'The others'}>
             {steps && stage ? <StepsOf chatId={chatId} id={stage.id} at={at} onLook={lookAt} /> : others.map((a) => (
@@ -226,7 +272,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
         </div>
       )}
       <Ribbon folded={over && !unfolded} onFold={over ? (v) => setUnfolded(!v) : undefined} rests={gaps} lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
-      <span className="sr-only" aria-live="polite">{live ? `${n} at work` : over ? `Done in ${duration(run.to - run.from)}` : ''}</span>
+      <span className="sr-only" aria-live="polite">{ask ? askWords(ask.name, ask.item.kind) : live ? `${n} at work` : over && ended ? `${ENDINGS[ending]} ${duration(run.to - run.from)}` : ''}</span>
     </div>
   )
 }

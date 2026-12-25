@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from 'react'
 import type { Item, Task } from '@shared/types'
-import { leftTip, leftWords, look, type Expect, type Progress, type Shown } from '@shared/pace'
+import { leftTip, leftWords, look, mayShowLeft, NOTCH_MS, type Expect, type Progress, type Shown } from '@shared/pace'
 import { agentKey, leadOf, useStore } from '@/store'
 import { planFrom } from './derive'
 
@@ -19,6 +19,33 @@ export interface PaceLeft {
 
 const EVERY = 5000
 const shown = new Map<string, { e: Expect; at: Shown; left: PaceLeft }>()
+
+/** What was first said for each request, so the end can put it beside what the work took. Kept over restarts, never a word of the work. */
+const SAID = 'ensemble.pace.said'
+interface Said { chat: string; item: string; from: number; total: number }
+let saidList: Said[] | null = null
+const said = (): Said[] => {
+  if (saidList) return saidList
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAID) || '[]') as unknown
+    saidList = Array.isArray(raw) ? raw.filter((x): x is Said => !!x && typeof (x as Said).total === 'number' && typeof (x as Said).from === 'number') : []
+  } catch {
+    saidList = []
+  }
+  return saidList
+}
+function keep(one: Said): void {
+  if (said().some((x) => x.chat === one.chat && x.item === one.item)) return
+  saidList = [...said().slice(-39), one]
+  try {
+    localStorage.setItem(SAID, JSON.stringify(saidList))
+  } catch {
+    /* this window only */
+  }
+}
+
+/** How long the work that ran from `from` to `to` was said to take, or nothing if no time was ever named for it. */
+export const saidFor = (chatId: string, from: number, to: number): number | undefined => said().findLast((x) => x.chat === chatId && x.from >= from - 15_000 && x.from <= to)?.total
 
 function progressOf(chatId: string, e: Expect, now: number): Progress {
   const s = useStore.getState()
@@ -50,8 +77,12 @@ export function paceLeft(chatId: string): PaceLeft | null {
   const mono = performance.now()
   if (was && was.e === e && mono - was.at.mono < EVERY - 100) return was.left
   const now = Date.now()
-  const at = look(was?.at, e, progressOf(chatId, e, now), now, mono)
+  const progress = progressOf(chatId, e, now)
+  // Nothing is promised before something is finished. Once a time has been named it stays on show.
+  if (was?.e.itemId !== e.itemId && !mayShowLeft(progress)) return null
+  const at = look(was?.at, e, progress, now, mono)
   if (!at) return null
+  if (at.notch >= 0) keep({ chat: chatId, item: e.itemId, from: e.from, total: Math.max(0, now - e.from - e.waited) + NOTCH_MS(at.notch) })
   const text = leftWords(at)
   // The same object for the same words: whoever shows it is not drawn again.
   const left = was && was.left.text === text ? was.left : { text, tip: leftTip(e.guess, at), long: at.notch < 0 }
