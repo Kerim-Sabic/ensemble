@@ -39,6 +39,7 @@ import { forgetFrames, startFrames } from './lib/frames'
 import { drafts, newSlot } from './components/chat/drafts'
 import { settleMoves } from './components/chat/moves'
 import { appendStream, takeStream } from './lib/streams'
+import { takeLive } from './components/live/feed'
 
 /**
  * 'flow' is the Team view (who is talking to whom); 'team' is everyone's chat side by side;
@@ -408,6 +409,9 @@ export const useStore = create<State>((set, get) => {
         const { [ev.id]: _gone, ...studyRecords } = s.studyRecords
         return { studies: s.studies.filter((x) => x.id !== ev.id), studyRecords }
       }
+      case 'step-live':
+        takeLive(ev.id, ev.live)
+        return null
       case 'screen':
         return { screens: { ...s.screens, [screenKey(ev.screen.chatId, ev.screen.accountId, ev.screen.kind)]: ev.screen } }
       case 'screen-closed': {

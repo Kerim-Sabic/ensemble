@@ -72,6 +72,18 @@ export interface ModelOption {
   defaultEffort?: string
   /** The model the provider picks when none is chosen. */
   isDefault?: boolean
+  /** The faster speeds this account may run the model at, as the provider lists them. Absent: standard speed only. */
+  speeds?: SpeedOption[]
+}
+
+/** A speed tier of a model. The same model and quality, sooner, for more of the plan's allowance or for money. */
+export interface SpeedOption {
+  /** The provider's own id, handed back to it as it is. */
+  id: string
+  name: string
+  description?: string
+  /** Paid with money beyond the plan (Claude's usage credits), so it is never chosen without the person's own yes. */
+  extra?: boolean
 }
 
 /** A slash command or skill the account's agent understands, e.g. /review. */
@@ -1294,6 +1306,8 @@ export type HubEvent =
   | { type: 'item'; chatId: string; accountId: string; item: Item }
   | { type: 'item-patch'; chatId: string; accountId: string; id: string; patch: Record<string, unknown> }
   | { type: 'item-delta'; chatId: string; accountId: string; id: string; text: string }
+  /** What a running step is writing or printing right now, for the live view; null once it has ended. Never saved. */
+  | { type: 'step-live'; chatId: string; accountId: string; id: string; live: import('./live').StepLive | null }
   | { type: 'task'; task: Task }
   | { type: 'memory'; notes: MemoryNote[] }
   | { type: 'skills'; skills: import('./skills').SkillInfo[] }

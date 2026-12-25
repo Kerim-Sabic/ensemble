@@ -64,6 +64,8 @@ export type RuntimeEvent =
   | { type: 'thinking-end'; id: string; text?: string }
   | { type: 'tool-start'; id: string; name: string; input?: unknown; parentId?: string }
   | { type: 'tool-input'; id: string; input: unknown }
+  /** What a running step is writing or printing right now (src/shared/live.ts). The session passes it on at a calm pace and keeps nothing. */
+  | { type: 'tool-live'; id: string; live: import('@shared/live').StepLive }
   | { type: 'tool-end'; id: string; output: string; isError: boolean }
   | { type: 'image'; path: string }
   /**
@@ -171,6 +173,8 @@ export interface RuntimeOptions {
   /** What the account runs when no model is chosen, when that is known. Only for showing it. */
   defaultModel?: string
   effort?: string | null
+  /** The speed this account runs at: one of the chosen model's `speeds` (ModelOption). null or absent is the provider's standard speed. */
+  speed?: string | null
   /** Folders besides the working one that the agent may read and write (the knowledge vault). */
   extraDirs?: string[]
   resumeId?: string

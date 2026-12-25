@@ -4,6 +4,7 @@ import type { TurnUsage } from '@shared/usage'
 import { SOCIAL_DEADLINE, SOCIAL_NAMES, socialAction, type SocialReview } from '@shared/social'
 import type { SocialHost } from './social'
 import type { ParallelPreview } from '@shared/parallel'
+import { LIVE_GAP_MS, type StepLive } from '@shared/live'
 import { LoopWatch, type TaskLimits } from '@shared/runaway'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -297,6 +298,10 @@ export class AgentSession implements RuntimeHost {
   private appClosing = false
   private deltas = new Map<string, string>()
   private deltaTimer: NodeJS.Timeout | null = null
+  /** What running steps are writing or printing, waiting for the next moment the window may hear of it (src/shared/live.ts). */
+  private stepLive = new Map<string, StepLive>()
+  private stepLiveShown = new Set<string>()
+  private stepLiveTimer: NodeJS.Timeout | null = null
   private started = new Map<string, number>()
   private hidden = new Set<string>()
   private idleTimer: NodeJS.Timeout | null = null
@@ -569,6 +574,30 @@ export class AgentSession implements RuntimeHost {
       this.host.emit({ type: 'item-delta', chatId: this.chat.id, accountId: this.account.id, id, text })
     }
     this.deltas.clear()
+  }
+
+  /** Passes on what a running step writes or prints, the latest state only and at most every LIVE_GAP_MS. */
+  private showLive(id: string, live: StepLive): void {
+    this.stepLive.set(id, live)
+    if (!this.stepLiveTimer) this.stepLiveTimer = setTimeout(() => this.flushLive(), LIVE_GAP_MS)
+  }
+
+  private flushLive(): void {
+    if (this.stepLiveTimer) clearTimeout(this.stepLiveTimer)
+    this.stepLiveTimer = null
+    for (const [id, live] of this.stepLive) {
+      this.stepLiveShown.add(id)
+      this.host.emit({ type: 'step-live', chatId: this.chat.id, accountId: this.account.id, id, live })
+    }
+    this.stepLive.clear()
+  }
+
+  /** The step has ended (or, without an id, everything has): nothing of it is live any more. */
+  private endLive(id?: string): void {
+    for (const x of id ? [id] : [...new Set([...this.stepLive.keys(), ...this.stepLiveShown])]) {
+      this.stepLive.delete(x)
+      if (this.stepLiveShown.delete(x)) this.host.emit({ type: 'step-live', chatId: this.chat.id, accountId: this.account.id, id: x, live: null })
+    }
   }
 
   /** What the last reply was there for: helpers it started may still be at work. */
@@ -1502,8 +1531,14 @@ export class AgentSession implements RuntimeHost {
         return
       }
 
+      case 'tool-live':
+        // Only a step that is under way and has a row of its own: anything later is an echo.
+        if (this.byId.get(ev.id)?.kind === 'tool' && this.started.has(ev.id)) this.showLive(ev.id, ev.live)
+        return
+
       case 'tool-end': {
         this.signal('tool-end')
+        this.endLive(ev.id)
         if (this.hidden.delete(ev.id)) {
           this.toolDone(ev.id)
           return
@@ -1585,6 +1620,7 @@ export class AgentSession implements RuntimeHost {
         this.hidden.clear()
         this.liveTools.clear()
         this.started.clear()
+        this.endLive()
         // A failure the app is about to put right by itself is told as what it is doing about it.
         const retry = ev.status === 'error' && pending && !ev.noReplay ? this.host.retryNote(this, pending, ev) : null
         if (retry) {
