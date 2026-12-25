@@ -682,7 +682,7 @@ function registerIpc(): void {
     // The Operator's calls: main talks to its engine, the window never gets its port or token.
     ...(operatorHandlers(() => hub?.operator ?? null) as Record<string, (...args: never[]) => unknown>),
     bootstrap: () => ({ ...hub.bootstrap(), update: updateStatus }),
-    checkUpdates: () => updates?.check(),
+    checkUpdates: () => beginUpdates?.()?.check(),
     switchDemo: (on: boolean) => switchDemo(!!on),
     updateSettings: (patch: Partial<Settings>) => {
       if (patch.theme) applyTheme(patch.theme)
@@ -1057,6 +1057,8 @@ function mimeOfMedia(p: string): string {
  * of the team's work; the window offers a restart for whoever wants it sooner.
  */
 let updates: ReturnType<typeof startUpdateChecks> | undefined
+/** Starts the checks, once. They begin a moment after the window: their library takes a while to read, and the first look for a new version is 20 seconds away anyway. */
+let beginUpdates: (() => typeof updates) | undefined
 let updateStatus: UpdateStatus | undefined
 /** Whether this start has told the installer that it opened. */
 let settled = false
@@ -1091,7 +1093,7 @@ function startUpdates(): void {
     }))
     return roomShort(size, drives)
   }
-  updates = startUpdateChecks(updaterSdk().autoUpdater, {
+  beginUpdates = () => updates ??= startUpdateChecks(updaterSdk().autoUpdater, {
     createToken: () => new (updaterSdk().CancellationToken)(),
     prepareInstall: async () => {
       await stopOperator()
@@ -1116,6 +1118,8 @@ function startUpdates(): void {
       send({ type: 'update', ...status })
     },
   })
+  // On a clock of its own, whatever becomes of the window: a version whose window is broken must still find the next one.
+  setTimeout(() => { if (!quitting) beginUpdates?.() }, 1500)
 }
 
 function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {

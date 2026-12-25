@@ -1,4 +1,5 @@
 import { googleConsent, googleGrant, type googleClient } from './google-youtube'
+import { mcpAuth } from './lazy'
 import http from 'node:http'
 import crypto from 'node:crypto'
 import type { AddressInfo } from 'node:net'
@@ -134,7 +135,7 @@ export async function renew(url: string, s: OAuthState, save: (s: OAuthState) =>
   const p = new Provider(s, save, s.redirect, null)
   // The shared rotation has its own deadline, independent of a cancelled turn.
   const timeout = AbortSignal.timeout(60_000)
-  const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
+  const { auth } = await mcpAuth()
   const r = await auth(p, {
     serverUrl: url,
     fetchFn: (endpoint, init) => fetch(endpoint, { ...init, signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout }),
@@ -245,7 +246,7 @@ export async function signIn(
       save(next)
       return
     }
-    const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
+    const { auth } = await mcpAuth()
     const first = await auth(provider, { serverUrl: url, fetchFn })
     signal.throwIfAborted()
     if (first !== 'AUTHORIZED') {

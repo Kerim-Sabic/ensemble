@@ -1,4 +1,4 @@
-import { startTransition, memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { memo, startTransition, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { History } from 'lucide-react'
 import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
