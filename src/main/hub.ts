@@ -103,6 +103,8 @@ import type { LiveStudy } from '@shared/live-study'
 import { MemoryReview } from './memreview'
 import { Recall, historyLines } from './recall'
 import { faithfulTo, quoteIn, receiptLine, rankNotes, type NoteKind } from '@shared/memory'
+import { OwnWork } from './own-work'
+import { jobWords } from '@shared/own-work'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
 import { previewFile } from './deliverable-preview'
@@ -1396,6 +1398,7 @@ export class Hub implements SessionHost {
       this.sessions.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
+      this.own.forget(s.key)
     }
     this.accounts.remove(id)
     if (this.settings.leadId === id) this.updateSettings({ leadId: null })
@@ -1552,6 +1555,7 @@ export class Hub implements SessionHost {
       this.sessions.delete(s.key)
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
+      this.own.forget(s.key)
     }
     this.quiet.delete(id)
     this.colabOk.delete(id)
@@ -5167,7 +5171,15 @@ ${task.brief}`.slice(0, 3000)
   private setTask(task: Task, status: TaskStatus, result?: string): boolean {
     this.awaitingBrief.delete(task.to)
     task.status = status
-    if (status !== 'running') task.holding = undefined
+    if (status !== 'running') {
+      task.holding = undefined
+      // Over, however it ended: nothing its agent left running is waited for on its account any more.
+      const s = this.sessions.get(`${task.chatId}:${task.to}`)
+      const ran = !!s && this.own.waits(s.key, task.id)
+      if (s) this.own.drop(s, task.id)
+      // Called off: the command it was waiting for goes too, with the program it runs in.
+      if (s && ran && status === 'cancelled' && !s.busy && !s.state.queued && !this.own.waits(s.key)) s.recycle(true)
+    }
     if (status === 'running') task.startedAt = Date.now()
     if (status === 'done' || status === 'failed' || status === 'cancelled') task.finishedAt = Date.now()
     // How long work of this kind takes, for the record of what agents cost (resources.ts).
@@ -5598,10 +5610,39 @@ ${task.brief}`.slice(0, 3000)
 
   onStep(session: AgentSession, ev: RuntimeEvent): void {
     this.studies.step(session.key, ev)
+    // Stopped by the person: nothing is waited for any more. Otherwise what still runs decides.
+    if (ev.type === 'background' && ev.stopped) this.own.forget(session.key)
+    else if (ev.type === 'background' || ev.type === 'exit') this.own.changed(session)
   }
 
   waits(session: AgentSession): boolean {
-    return this.studies.waits(session.key)
+    return this.studies.waits(session.key) || this.own.waits(session.key)
+  }
+
+  /** Work that goes on while something an agent started itself still runs. */
+  private readonly own = new OwnWork({
+    wait: (ms) => this.wait(ms),
+    open: (s, taskId) => {
+      if (!this.chats.has(s.chat.id) || !this.accounts.get(s.account.id) || this.quiet.has(s.chat.id)) return false
+      const task = taskId ? this.findTask(s.chat.id, taskId) : undefined
+      return !taskId || (task?.status === 'running' && !!task.holding && task.to === s.account.id)
+    },
+    wake: (s, text, taskId) => {
+      const task = taskId ? this.findTask(s.chat.id, taskId) : undefined
+      s.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: task?.cause ?? s.lastCause, taskId, run: task ? this.runOfTask(s.account, task) : undefined })
+    },
+  })
+
+  /** The turn an agent's program began by itself, when something of its own ended: it belongs to the task that waited for that. */
+  ownTurn(session: AgentSession, taskId?: string): Pending | null {
+    const task = taskId ? this.findTask(session.chat.id, taskId) : undefined
+    // Nobody wants it any more.
+    if (task?.status === 'cancelled' || this.quiet.has(session.chat.id)) return null
+    const held = task?.status === 'running' && task.holding && task.to === session.account.id ? task : undefined
+    return {
+      kind: 'team', text: '(Something you had left running ended, and you went on with your work.)', origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [],
+      cause: held?.cause ?? session.lastCause, taskId: held?.id, study: session.lastStudy, run: held ? this.runOfTask(session.account, held) : undefined,
+    }
   }
 
   private studyFacts(session: AgentSession, p: Pending): TurnFacts {
@@ -5675,6 +5716,7 @@ ${task.brief}`.slice(0, 3000)
       if (from && to) pending.text = `<recovery>\n${this.movedNote({ from, to, memory: this.memoryOf(session.chat, a) }, 'even')}\n</recovery>\n\n${pending.text}`
     }
     // Written once the agent is where this turn really runs: an agent that just moved shows its new account.
+    this.own.drop(session, pending.taskId)
     this.tracer.turnStart({ chatId: session.chat.id, agent: session.account, depth: this.depthOf(session.chat, session.account), kind: pending.kind, taskId: pending.taskId, cause: pending.cause, model: pending.run?.model, effort: pending.run?.effort })
     if (!task) return
     if (task.handoff) {
@@ -5700,7 +5742,7 @@ ${task.brief}`.slice(0, 3000)
   private underWay(chat: Chat, account: Account): { tasks: number; agents: number } {
     const tasks = this.tasksOf(chat.id).filter((t) => t.status === 'running' || t.status === 'queued').length
     let agents = 0
-    for (const s of this.sessionsOf(chat.id)) if (s.account.id !== account.id && (s.busy || s.state.queued > 0)) agents++
+    for (const s of this.sessionsOf(chat.id)) if ((s.account.id !== account.id && (s.busy || s.state.queued > 0)) || this.own.waits(s.key)) agents++
     return { tasks, agents }
   }
 
@@ -5723,7 +5765,7 @@ ${task.brief}`.slice(0, 3000)
       }
       const to = this.accounts.get(t.to)
       const s = this.sessions.get(`${chat.id}:${t.to}`)
-      const alive = !!to && (!!s?.busy || (s?.state.queued || 0) > 0 || (this.waiting.get(`${chat.id}:${t.to}`) || []).length > 0 || this.outFrom(chat, to).some((x) => x.id !== t.id))
+      const alive = !!to && (!!s?.busy || (s?.state.queued || 0) > 0 || (this.waiting.get(`${chat.id}:${t.to}`) || []).length > 0 || this.outFrom(chat, to).some((x) => x.id !== t.id) || this.own.waits(`${chat.id}:${t.to}`, t.id))
       if (alive) {
         this.staleSince.delete(key)
         continue
@@ -5874,12 +5916,15 @@ ${task.brief}`.slice(0, 3000)
     const handed = ev.reason === 'limit' && this.lead(chat)?.id !== session.account.id && chat.cover?.from === session.account.id
     pending.onDone?.(ev)
     if (!this.chats.has(chat.id)) return
+    // Not the end of it: something the agent started itself for this still runs, and its program goes on when that ends.
+    const goesOn = this.own.turnEnded(session, pending, ev)
+    if (goesOn) session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: `${session.account.name} is waiting for ${jobWords(session.state.waitsFor || [])}, and goes on when that ends.` })
     if (pending.taskId) {
       const task = this.findTask(chat.id, pending.taskId)
       if (task && session.state.model) task.ranOn = session.state.model
       if (task && (task.status === 'running' || task.status === 'queued')) {
         // A finished task, or one that failed at its work, says something about the model. A stop or a limit does not.
-        const waiting = ev.status === 'done' && this.outFrom(chat, session.account).length > 0
+        const waiting = goesOn || (ev.status === 'done' && this.outFrom(chat, session.account).length > 0)
         const unsaid = ev.status === 'done' && !incompleteReport(ev.resultText) && !!task.nearLimit?.past && task.nearLimit.to === session.account.id && !saysDone(ev.resultText)
         const incomplete = ev.status === 'done' && (unsaid || incompleteReport(ev.resultText))
         if (ev.status === 'done' && !waiting && !incomplete) {
@@ -5954,10 +5999,10 @@ ${task.brief}`.slice(0, 3000)
     this.crazyFloor(session, pending, ev)
     // Memory with receipts: once the chat goes quiet, one look back (the lead's turns only; never a watch's chat).
     if (ev.status === 'done' && !session.account.spawned) this.reviewer.soon(chat, session.account.id)
-    if (session.account.id === lead?.id && ev.status === 'done' && this.ultraRun.has(chat.id) && !session.busy && !session.state.queued && !this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')) this.markUltra(chat, null)
+    if (session.account.id === lead?.id && ev.status === 'done' && this.ultraRun.has(chat.id) && !goesOn && !session.busy && !session.state.queued && !this.tasksOf(chat.id).some((t) => t.status === 'running' || t.status === 'queued')) this.markUltra(chat, null)
     // A goal in play, or a loop's run, brings its own news: the check's verdict, the loop ending.
     const ownNews = this.auto.afterTurn(session, pending, ev) || pending.auto?.of === 'loop'
-    const worthTelling = !ownNews && !handed && (pending.kind === 'user' || session.account.id === lead?.id)
+    const worthTelling = !ownNews && !handed && !goesOn && (pending.kind === 'user' || (pending.own && !pending.taskId) || session.account.id === lead?.id)
     if (worthTelling && ev.status !== 'interrupted' && this.settings.notifications && !this.host.isFocused()) {
       this.host.notify(
         ev.status === 'done' ? `${session.account.name} finished` : `${session.account.name} stopped with a problem`,
@@ -6765,6 +6810,7 @@ ${task.brief}`.slice(0, 3000)
       s.recycle()
       this.toolServer.unregister(s.key)
       this.dropWaiting(s.key)
+      this.own.forget(s.key)
     }
     agent.spawned.gone = true
     this.awaitingBrief.delete(agent.id)
@@ -8824,6 +8870,7 @@ ${task.brief}`.slice(0, 3000)
     this.fullAccess.flush()
     this.reviewer.dispose()
     this.watches.dispose()
+    this.own.dispose()
     this.resources.dispose()
     this.failover.dispose()
     if (this.renewTimer) clearInterval(this.renewTimer)

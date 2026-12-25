@@ -593,6 +593,8 @@ export interface AgentState {
   steps?: number
   /** Why the app chose the model this agent is running, when it chose one. */
   modelWhy?: string
+  /** Its reply has ended, but the work goes on: what it started itself (a command, a watch, a helper) and waits for. */
+  waitsFor?: { what: string; since: number }[]
 }
 
 export interface Attachment {

@@ -59,6 +59,18 @@ class Fake implements AgentRuntime {
       if (i.ref) this.say({ type: 'steered', ref: i.ref })
     }
   }
+  /** What it has left running in the background, the whole list each time. */
+  runs(...jobs: { id: string; what: string; command: string; more?: object; type?: string }[]): void {
+    for (const j of jobs) if (!this.known.has(j.id)) {
+      this.known.add(j.id)
+      this.say({ type: 'tool-start', id: `s-${j.id}`, name: 'Bash', input: { command: j.command, description: j.what, run_in_background: true, ...j.more } })
+      this.say({ type: 'tool-end', id: `s-${j.id}`, output: 'Running in the background', isError: false })
+    }
+    this.say({ type: 'background', helpers: [], waking: null, jobs: jobs.map((j) => ({ id: j.id, by: `s-${j.id}`, type: j.type || 'local_bash', what: j.what })) })
+  }
+  private known = new Set<string>()
+  /** The program goes on by itself, because `job` ended. */
+  wakes(job: string): void { this.open = true; this.say({ type: 'woke', job }) }
   /** The reply ends. `unread`: what it was given last came too late to be read. */
   finish(text = 'Done.', unread = false): void {
     const missed = unread ? this.given.flatMap((i) => i.ref || []) : undefined
@@ -144,6 +156,7 @@ async function parts(c: Ctx): Promise<void> {
   const only = process.env.NOWAIT90_PART // one part on its own while working on it
   if (!only || only === '1') { await joining(c); await claudeWords(c) }
   if (!only || only === '2') await waking(c)
+  if (!only || only === '3') { await ownWork(c); await claudeAlone(c) }
 }
 
 // ───────────── 1. reports and notes join the turn under way ─────────────
@@ -454,4 +467,143 @@ async function claudeWords(c: Ctx): Promise<void> {
   } finally {
     ClaudeRuntime.steerWaitMs = wait
   }
+}
+
+// ───────────── 3. work goes on while a command of the agent's own runs ─────────────
+
+async function ownWork(c: Ctx): Promise<void> {
+  const { check, same } = c
+  opts.atStep = true
+  const b = await bench(c, 'own')
+  const { lead, mates: [x, y, z] } = b
+  const own = b.hub['own']
+  const suite = { id: 'j1', what: 'the full test run', command: 'npm test' }
+  const state = (t: Task): unknown => { const n = b.hub.tasksOf(b.chat.id).find((q) => q.id === t.id)!; return [n.status, !!n.holding] }
+  const first = ask(b, 'Build the Northwind stock page and test all of it.')
+  const t = b.give(lead, x, 'Test the stock page')
+  b.run(lead).finish('Out.')
+  b.run(x).runs(suite)
+  b.run(x).finish('The tests are running. I will go on when they end.')
+  same('nowait: a task stays open while its agent\'s own command runs', [state(t), b.s(x).busy, b.s(x).state.waitsFor?.map((w) => w.what)], [['running', true], false, ['the full test run']])
+  check('nowait: and the chat says what it waits for', b.s(x).items.some((i) => i.kind === 'notice' && i.text.includes('is waiting for the full test run')))
+  same('nowait: nothing is reported yet', b.times(lead, 'I will go on when they end'), 0)
+  b.run(x).runs()
+  b.run(x).wakes('j1')
+  same('nowait: the program sets it going again: a turn on the same task and the same request, with nothing sent',
+    [b.s(x).busy, b.s(x).currentTaskId, b.s(x).cause, b.run(x).turns, b.s(x).state.waitsFor], [true, t.id, [first], 1, undefined])
+  b.run(x).finish('Outcome: done. SUITE-1: 40 passed.')
+  same('nowait: and its last message is the report', [state(t), b.hub.tasksOf(b.chat.id).find((q) => q.id === t.id)?.result, b.times(lead, 'SUITE-1')], [['done', false], 'Outcome: done. SUITE-1: 40 passed.', 1])
+
+  // Not everything that runs is waited for.
+  const u = b.give(lead, y, 'Look at the page in a browser')
+  b.run(y).runs({ id: 'd1', what: 'the site', command: 'npm run dev' }, { id: 'd2', what: 'changes', command: 'x', type: 'monitor', more: { persistent: true } })
+  b.run(y).finish('It looks right.')
+  same('nowait: a dev server or an endless watch holds nothing open', state(u), ['done', false])
+  const v = b.give(lead, z, 'Measure the page')
+  b.run(z).runs({ id: 'm1', what: 'a long measurement', command: 'node measure.js' })
+  b.run(z).finish('Outcome: done. FAST-1, and the long one is not needed.')
+  b.run(lead).take()
+  same('nowait: a report that says it is the report closes the task, whatever still runs', [state(v), b.times(lead, 'FAST-1')], [['done', false], 1])
+  b.run(lead).finish()
+
+  // The lead's own reply.
+  b.run(lead).runs()
+  const told: string[] = []
+  const host = b.hub['host'] as { notify(title: string): void; isFocused(): boolean }
+  const was = { notify: host.notify, isFocused: host.isFocused }
+  host.notify = (title) => { told.push(title) }
+  host.isFocused = () => false
+  try {
+    ask(b, 'Now build the whole Northwind site and tell me when it is ready.')
+    b.run(lead).runs({ id: 'b1', what: 'the build', command: 'npm run build', more: { timeout: 600_000 } })
+    b.run(lead).finish('The build is running.')
+    same('nowait: the lead has not finished while its own command runs', [told.length, b.s(lead).state.waitsFor?.length, b.hub['underWay'](b.chat, lead).agents], [0, 1, 1])
+    b.run(lead).runs()
+    b.run(lead).wakes('b1')
+    b.run(lead).finish('It is ready.')
+    same('nowait: it has once that has ended and it has said so', [told.length, b.s(lead).state.waitsFor], [1, undefined])
+  } finally {
+    Object.assign(host, was)
+  }
+
+  // The program ended the command and never came back to it, or the command goes on for ever.
+  await atSpeed('200', async () => {
+    const w = b.give(lead, x, 'Convert the pictures')
+    b.run(x).runs({ id: 'p1', what: 'the pictures', command: 'node convert.js' })
+    b.run(x).finish('Converting.')
+    b.run(x).runs()
+    await c.until('the app to wake it', () => b.s(x).busy, 5000)
+    same('nowait: when its command ended and nothing came of it, the app wakes it for that task', [b.s(x).currentTaskId, b.times(x, 'What you were waiting for is no longer running: the pictures')], [w.id, 1])
+    b.run(x).finish('Outcome: done. PICTURES-1.')
+    same('nowait: which ends as always', state(w), ['done', false])
+    const q = b.give(lead, y, 'Count the visitors')
+    b.run(y).runs({ id: 'c1', what: 'the count', command: 'node count.js', more: { timeout: 30_000 } })
+    b.run(y).finish('Counting.')
+    await c.until('its time to be over', () => b.s(y).busy, 5000)
+    same('nowait: a command that outlives its time holds nothing open for ever', [b.s(y).currentTaskId, b.times(y, 'Nobody waits for it any longer')], [q.id, 1])
+    b.run(y).finish('Still counting.')
+    same('nowait: and is not waited for twice', state(q), ['done', false])
+  })
+  if (b.s(lead).busy) b.run(lead).finish()
+
+  // Stop, a cancelled task, a program that is gone.
+  const r = b.give(lead, x, 'Draw the map')
+  b.run(x).runs({ id: 'r1', what: 'the map', command: 'node map.js' })
+  b.run(x).finish('Drawing.')
+  const program = b.run(x)
+  await b.hub.stop(b.chat.id, x.id)
+  same('nowait: Stop ends the wait, the task and the program with the command in it', [state(r), own.waits(b.s(x).key), b.s(x).state.waitsFor, program.gone], [['cancelled', false], false, undefined, true])
+  const k = b.give(lead, y, 'Draw the chart')
+  b.run(y).runs({ id: 'k1', what: 'the chart', command: 'node chart.js' })
+  b.run(y).finish('Drawing.')
+  await b.hub.cancelTask(b.chat.id, k.id)
+  b.run(y).runs()
+  b.run(y).wakes('k1')
+  same('nowait: a cancelled task is not taken up again when its command ends', [state(k), own.waits(b.s(y).key), b.s(y).busy, b.run(y).gone, b.hub.ownTurn(b.s(y), k.id)], [['cancelled', false], false, false, true, null])
+  const g = b.give(lead, z, 'Draw the logo')
+  b.run(z).runs({ id: 'g1', what: 'the logo', command: 'node logo.js' })
+  b.run(z).finish('Drawing.')
+  await atSpeed('200', async () => {
+    b.s(z).recycle()
+    await c.until('the app to wake it again', () => b.s(z).busy, 5000)
+    same('nowait: when the program is gone, and the command with it, the agent is told and goes on', [b.s(z).currentTaskId, b.times(z, 'start it again if it was cut short')], [g.id, 1])
+    b.run(z).finish('Outcome: done. LOGO-1.')
+  })
+  same('nowait: with its report where it belongs', state(g), ['done', false])
+  if (b.s(lead).busy) b.run(lead).finish()
+}
+
+async function claudeAlone(c: Ctx): Promise<void> {
+  const { same } = c
+  const human = { kind: 'human' } as const
+  const sys = (subtype: string, more: object): object => ({ type: 'system', subtype, ...more })
+  const list = (r: Claude): unknown => { const e = r.said.filter((q): q is Extract<RuntimeEvent, { type: 'background' }> => q.type === 'background').at(-1); return [e?.jobs?.map((j) => [j.id, j.by, j.what]), e?.helpers] }
+  const kinds = (r: Claude): string[] => r.said.flatMap((e) => (e.type === 'woke' ? [`woke ${e.job}`] : e.type === 'turn-end' ? [`end ${e.resultText}`] : []))
+  const a = claude(c)
+  a.send({ text: 'Go', origin: human })
+  const u1 = a.pushed[0].uuid
+  a.onMessage(sys('background_tasks_changed', { tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'the tests' }, { task_id: 'n1', task_type: 'local_bash', ambient: true }, { task_id: 'n2', task_type: 'local_bash', parent_task_id: 'h1' }] }))
+  a.onMessage(sys('task_started', { task_id: 'b1', tool_use_id: 'tool1', description: 'the tests' }))
+  same('nowait claude: a command left running is named with the step that started it, and is no helper', list(a), [[['b1', 'tool1', 'the tests']], []])
+  a.onMessage(words('Waiting for the tests.', { user_message_uuids: [u1] }))
+  a.onMessage(result('Waiting for the tests.'))
+  a.onMessage(sys('background_tasks_changed', { tasks: [] }))
+  a.onMessage(sys('task_notification', { task_id: 'b1', tool_use_id: 'tool1', status: 'completed', output_file: '', summary: '' }))
+  same('nowait claude: its end is seen', [list(a), kinds(a)], [[[], []], ['end Waiting for the tests.']])
+  a.onMessage(words('They passed.'))
+  a.onMessage(result('They passed.'))
+  same('nowait claude: what the program does about it is a turn of its own', kinds(a), ['end Waiting for the tests.', 'woke b1', 'end They passed.'])
+
+  // It went on by itself in the instant our next message was on its way.
+  a.onMessage(sys('background_tasks_changed', { tasks: [{ task_id: 'b2', task_type: 'local_bash', description: 'the build' }] }))
+  a.onMessage(sys('task_started', { task_id: 'b2', tool_use_id: 'tool2', description: 'the build' }))
+  a.onMessage(sys('task_notification', { task_id: 'b2', tool_use_id: 'tool2', status: 'completed', output_file: '', summary: '' }))
+  a.send({ text: 'And now?', origin: human })
+  a.onMessage(words('The build ended.'))
+  a.onMessage(result('The build ended.'))
+  same('nowait claude: the end of that is not taken for the answer to it', kinds(a).length, 3)
+  a.onMessage(words('Now this.', { user_message_uuids: [a.pushed.at(-1)!.uuid] }))
+  a.onMessage(result('Now this.'))
+  same('nowait claude: which comes after', kinds(a).at(-1)?.endsWith('Now this.'), true)
+  a.dispose()
 }
