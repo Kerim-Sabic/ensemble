@@ -771,6 +771,7 @@ export class Hub implements SessionHost {
       lead: (chat) => this.lead(chat) || undefined,
       rows: (chatId, accountId) => this.sessions.get(`${chatId}:${accountId}`)?.items,
       records: (chatId, from, budget) => this.tracer.recent(chatId, from, budget).then((r) => r.recs),
+      look: (chatId, since) => this.results.lookSince(chatId, since),
     })
     this.fullAccess = new FullAccess({
       dataDir: this.dataDir,
