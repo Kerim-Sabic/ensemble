@@ -762,7 +762,7 @@ export class AgentSession implements RuntimeHost {
     this.queue = this.queue.filter((p) => !took.includes(p))
     for (const p of took) {
       // A report is work of its own: the turn is now there for what it was handed out for as well. A note only comes along.
-      if (!p.joins?.note) cur.cause = [...new Set([...(cur.cause || []), ...(this.host.causeOf?.(this, p) || [])])]
+      if (!p.joins?.note) cur.cause = [...new Set([...(cur.cause || []), ...(p.joins?.cause || [])])]
       // Another go at this turn carries the words with it, as it does the person's.
       cur.parts ??= [{ text: cur.text, itemIds: [...cur.itemIds], user: cur.kind === 'user', images: cur.images }]
       cur.parts.push(...(p.parts || [{ text: p.text, itemIds: p.itemIds }]))
@@ -815,6 +815,11 @@ export class AgentSession implements RuntimeHost {
   /** Those whose step is known, and with it the command and its time. The list can name one before that. */
   private jobSteps = new Set<string>()
 
+  /** When each was first seen, and when the person last stopped this agent: what is older than that starts nothing. */
+  private jobSince = new Map<string, number>()
+  private stoppedAt = 0
+  private allOff = false
+
   private trackJobs(ev: Extract<RuntimeEvent, { type: 'background' }>): void {
     if (ev.gone) this.jobs = []
     if (ev.gone || !ev.jobs) return
@@ -824,6 +829,7 @@ export class AgentSession implements RuntimeHost {
       if (before && (this.jobSteps.has(j.id) || step?.kind !== 'tool')) return before
       if (step?.kind === 'tool') this.jobSteps.add(j.id)
       if (!this.jobTasks.has(j.id)) this.jobTasks.set(j.id, this.current?.taskId)
+      if (!this.jobSince.has(j.id)) this.jobSince.set(j.id, Date.now())
       return ownJob(j, step?.kind === 'tool' ? step.input : undefined, before?.since ?? Date.now(), this.jobTasks.get(j.id))
     })
   }
@@ -831,7 +837,9 @@ export class AgentSession implements RuntimeHost {
   /** The program is at work by itself: a turn like any other from here on, except that nothing is sent. */
   private woke(job?: string): void {
     if (this.ended || this.current || this.restoring || !this.runtime || !this.host.ownTurn) return
-    const turn = this.host.ownTurn(this, job ? this.jobTasks.get(job) : undefined)
+    const since = job ? this.jobSince.get(job) : undefined
+    const old = since === undefined ? this.afterStop : since <= this.stoppedAt
+    const turn = old ? null : this.host.ownTurn(this, job ? this.jobTasks.get(job) : undefined)
     if (turn) this.begin({ ...turn, own: true })
     else void this.runtime.interrupt().catch(() => {})
   }
@@ -1391,7 +1399,10 @@ export class AgentSession implements RuntimeHost {
     return (p.held = true)
   }
 
-  async stop(): Promise<void> {
+  /** `only`: the one task that is called off. Other work of this agent's goes on, and hears if a command of its own was lost. */
+  async stop(only?: string): Promise<void> {
+    if (!only) this.stoppedAt = Date.now()
+    this.allOff = !only
     const queue = this.queue
     this.queue = []
     for (const p of queue) {
@@ -1432,8 +1443,11 @@ export class AgentSession implements RuntimeHost {
     // Nothing is being written, but helpers it started are still at work: Stop is for them too.
     else if (this.host.waits?.(this)) {
       this.host.onStep?.(this, { type: 'background', helpers: [], gone: true, stopped: true })
-      this.recycle()
+      this.recycle(true)
     }
+    // Commands it had left running end with the program, also those no work waits for: their end would set it going again.
+    if (this.jobs.length) this.recycle(true)
+    this.allOff = false
   }
 
   /**
@@ -1842,8 +1856,11 @@ export class AgentSession implements RuntimeHost {
         if (stopped) {
           const runtime = this.runtime
           this.runtime = null
+          const ran = this.jobs.length > 0
           this.jobs = []
           try { runtime?.dispose() } catch { /* the provider may already have exited */ }
+          // The commands in it went too. Other work that waited for one is told (own-work.ts), unless the person stopped the agent.
+          if (ran) this.host.onStep?.(this, { type: 'background', helpers: [], gone: true, stopped: this.allOff })
           this.host.letGo?.(this)
           // Old callbacks keep their aborted signal. A new tool set can be built even
           // before the next message starts, as soon as the old address is gone.

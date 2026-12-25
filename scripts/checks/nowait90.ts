@@ -162,6 +162,7 @@ async function parts(c: Ctx): Promise<void> {
   if (!only || only === '2') await waking(c)
   if (!only || only === '3') { await ownWork(c); await claudeAlone(c) }
   if (!only || only === '4') { timeRules(c); await timeLimit(c) }
+  if (!only || only === '5') await stopHolds(c)
 }
 
 // ───────────── 1. reports and notes join the turn under way ─────────────
@@ -198,12 +199,13 @@ async function joining(c: Ctx): Promise<void> {
   const later = ask(b, 'Plan the Harbor Audio budget for the next quarter.')
   b.run(lead).begin()
   b.run(x).finish('Outcome: done. LAUNCH-1 drafted.')
-  same('nowait: until it is read, the reply is for its own message only', b.s(lead).cause, [later])
   b.run(lead).end()
-  same('nowait: once it is, for the message the work was handed out for as well', b.s(lead).cause, [later, early])
+  same('nowait: a report for one request is not read inside the reply to another', [b.times(lead, 'LAUNCH-1'), b.row(lead, 'LAUNCH-1')?.queued, b.s(lead).cause], [0, true, [later]])
   b.hub['deliver'](b.chat, y, { to: lead.name, text: 'NOTE-2: nothing to do with it.' })
   b.run(lead).take()
-  same('nowait: a note changes nothing about that', b.s(lead).cause, [later, early])
+  same('nowait: a note is, and changes nothing about what the reply is for', [b.times(lead, 'NOTE-2'), b.s(lead).cause], [1, [later]])
+  b.run(lead).finish('The budget is planned.')
+  same('nowait: the report gets a reply of its own at once, for its own request', [b.s(lead).busy, b.times(lead, 'LAUNCH-1'), b.s(lead).cause], [true, 1, [early]])
   b.run(lead).finish()
 
   // Too late: the reply was over before it was read.
@@ -213,7 +215,7 @@ async function joining(c: Ctx): Promise<void> {
   b.run(x).finish('Outcome: done. TERMS-1 read.')
   b.run(lead).end(false)
   b.run(lead).finish('My first view.', true)
-  same('nowait: a reply that ended before reading it is followed by one that does, once', [b.run(lead).turns, b.times(lead, 'TERMS-1'), b.row(lead, 'TERMS-1')?.queued, b.s(lead).busy], [4 + 1, 1, false, true])
+  same('nowait: a reply that ended before reading it is followed by one that does, once', [b.run(lead).turns, b.times(lead, 'TERMS-1'), b.row(lead, 'TERMS-1')?.queued, b.s(lead).busy], [5 + 1, 1, false, true])
   b.run(lead).finish()
 
   // Stop.
@@ -417,6 +419,18 @@ async function waking(c: Ctx): Promise<void> {
   same('nowait: chosen, a report waits for the others', [e.s(e.lead).busy, due(e.lead, e)], [false, 720])
   e.run(e.mates[1]).finish('Outcome: done. WORDS-1.')
   same('nowait: and all of them come with the last', [e.times(e.lead, 'COLOUR-1'), e.times(e.lead, 'WORDS-1'), e.run(e.lead).turns], [1, 1, 2])
+  e.run(e.lead).finish()
+  // Busy with something else, the lead could not take it into that reply: the others are waited for all the same.
+  ask(e, 'Build the Northwind banner and check the size of it.')
+  e.give(e.lead, e.mates[0], 'The cloth')
+  e.give(e.lead, e.mates[1], 'The poles')
+  e.run(e.lead).finish('Out.')
+  ask(e, 'Plan the Harbor Audio picnic for the summer.')
+  e.run(e.mates[0]).finish('Outcome: done. CLOTH-1.')
+  e.run(e.lead).finish('The picnic is planned.')
+  same('nowait: chosen, that holds after a reply about something else too', [e.s(e.lead).busy, e.times(e.lead, 'CLOTH-1')], [false, 0])
+  e.run(e.mates[1]).finish('Outcome: done. POLES-1.')
+  same('nowait: and both come with the last', [e.s(e.lead).busy, e.times(e.lead, 'CLOTH-1'), e.times(e.lead, 'POLES-1')], [true, 1, 1])
   e.run(e.lead).finish()
 }
 
@@ -832,4 +846,174 @@ async function timeLimit(c: Ctx): Promise<void> {
   await restarted(c, e)
   send(e, 'And quickly: what colour is it?', undefined, e.mates[1])
   same('time: a teammate asked directly is not told of the lead\'s time', e.notes(e.mates[1]).length, 0)
+}
+
+// ───────────── 5. Stop holds ─────────────
+
+async function stopHolds(c: Ctx): Promise<void> {
+  const { same, check } = c
+  opts.atStep = true
+  let ahead = 0
+  const real = Date.now
+  const timed = async (name: string): Promise<Bench & { box(): Chat['timeBox']; pass(min: number): void; send(text: string, readyIn?: number): string }> => {
+    const b = await bench(c, name)
+    ahead = 0
+    const clock = b.hub['clockwork']
+    clock.now = () => real() + ahead
+    return { ...b, box: () => b.hub['need'](b.chat.id).timeBox, pass: (min) => { ahead += min * MIN; clock.look(b.hub['need'](b.chat.id)) },
+      send: (text, readyIn) => { b.hub.send({ chatId: b.chat.id, to: b.lead.id, text, readyIn }); return b.s(b.lead).items.filter((i) => i.kind === 'user').at(-1)!.id } }
+  }
+  const woken = (b: Bench): number => b.times(b.lead, 'Some of the work is still out')
+  const box = (chat: Chat): string => chat.timeBox?.ended || 'running'
+
+  // The time is over, the lead is woken, and the person stops it.
+  const b = await timed('stop-woken')
+  const { lead, mates: [x, y] } = b
+  b.send('Build the Northwind fair page and check it.', 20)
+  const t = b.give(lead, x, 'Collect the fair prices')
+  b.run(lead).finish('Out.')
+  await c.pause(600) // what is handed out in the reply being stopped is taken back with it, to half a second
+  b.pass(21)
+  same('stop: the end of the time wakes the lead, once', [b.s(lead).busy, woken(b)], [true, 1])
+  await b.hub.stop(b.chat.id, lead.id)
+  b.pass(1)
+  await c.pause(60)
+  same('stop: stopped, it stays stopped', [b.s(lead).busy, woken(b), b.hub.tasksOf(b.chat.id).find((q) => q.id === t.id)?.status, box(b.hub['need'](b.chat.id))], [false, 1, 'running', 'running'])
+  // Closed and opened again with the time still running on the disk: known there as well.
+  same('stop: which is kept with the chat', b.box()?.hush, 'told')
+  b.hub['clockwork'].resume([b.hub['need'](b.chat.id)])
+  await c.pause(30)
+  same('stop: and holds when the app is opened again', [b.s(lead).busy, woken(b)], [false, 1])
+  b.run(x).finish('Outcome: done. FAIR-1.')
+  same('stop: the report still comes, with the word that the time is over', [b.s(lead).busy, b.times(lead, 'FAIR-1'), b.times(lead, 'Deliver what works now')], [true, 1, 2])
+  b.run(lead).finish('Here it is.')
+  same('stop: and the time ends as always', b.box()?.ended, 'late')
+
+  // The person stopped the lead before the time was over.
+  const early = await timed('stop-before')
+  early.send('Build the Northwind stall and check that it stands.', 20)
+  early.give(early.lead, early.mates[0], 'Cut the wood')
+  early.run(early.lead).finish('Out.')
+  await c.pause(600)
+  early.send('How far is the stall by now, and what is left to do on it?')
+  await early.hub.stop(early.chat.id, early.lead.id)
+  early.pass(21)
+  same('stop: a lead stopped before the time was over is not woken when it is', [early.s(early.lead).busy, woken(early), early.box()?.hush], [false, 0, 'stopped'])
+  const again = await timed('stop-spoken')
+  again.send('Build the Northwind stall and check that it stands.', 20)
+  again.give(again.lead, again.mates[0], 'Cut the wood')
+  again.run(again.lead).finish('Out.')
+  await c.pause(600)
+  again.send('How far is the stall by now, and what is left to do on it?')
+  await again.hub.stop(again.chat.id, again.lead.id)
+  again.send('Go on, please, and make the stall a little wider.')
+  again.run(again.lead).finish('It goes on.')
+  again.pass(21)
+  same('stop: once the person has spoken to it again, it is', [again.s(again.lead).busy, woken(again)], [true, 1])
+  await again.hub.stop(again.chat.id)
+
+  // The reply that the end of the time set off fails, again and again.
+  const f = await timed('stop-fails')
+  f.send('Build the Northwind tent and check every pole of it.', 20)
+  f.give(f.lead, f.mates[0], 'Count the poles')
+  f.run(f.lead).finish('Out.')
+  f.pass(21)
+  let fails = 0
+  for (; fails < 6 && f.s(f.lead).busy; fails++) {
+    f.run(f.lead).fail('other', 'API Error: 529 overloaded')
+    await c.pause(40)
+  }
+  same('stop: a reply that failed is not started over and over', [fails, woken(f), f.s(f.lead).busy], [1, 1, false])
+
+  // The time of one message is not the time of the next.
+  const g = await timed('stop-spill')
+  const first = g.send('Build the Northwind fair page and check it.', 20)
+  g.send('Separately: write the long yearly report, and take the time it needs.')
+  g.pass(12)
+  g.run(g.lead).take()
+  g.run(g.lead).finish('The fair page is ready.')
+  same('time: the reply to its message ends it, with another message in the line', [g.box()?.ended, g.box()?.itemId, g.s(g.lead).busy], ['met', first, true])
+  const told = g.times(g.lead, '<time-limit>')
+  g.pass(20)
+  g.run(g.lead).begin()
+  g.run(g.lead).end()
+  same('time: and the reply to that one hears nothing of it', g.times(g.lead, '<time-limit>'), told)
+  g.run(g.lead).finish()
+  g.send('Build the Northwind map page with all the roads on it.', 20)
+  g.give(g.lead, g.mates[0], 'Draw the roads')
+  g.send('Separately: count the letters in the yearly report, all of them.')
+  g.run(g.lead).finish('The roads are being drawn.')
+  same('time: with work for it still out it goes on', g.box()?.ended, undefined)
+  g.run(g.mates[0]).finish('Outcome: done. ROADS-7.')
+  g.run(g.lead).finish('Many letters.')
+  same('time: an unread report is work still out', [g.box()?.ended, g.times(g.lead, 'ROADS-7')], [undefined, 1])
+  g.run(g.lead).finish('The map is ready.')
+  same('time: until it is read and answered', !!g.box()?.ended, true)
+
+  // Commands an agent left running, whether or not its work waits for them.
+  const h = await timed('stop-commands')
+  h.send('Build the Northwind stock page and test all of it.')
+  h.give(h.lead, h.mates[0], 'Measure the page')
+  h.run(h.mates[0]).runs({ id: 'm1', what: 'the full test run', command: 'npm test' })
+  h.run(h.mates[0]).finish('Outcome: done. FAST-1, the long run is not needed.')
+  h.run(h.lead).finish('All done.')
+  const px = h.run(h.mates[0])
+  check('stop: nothing waits for the command, and it still runs', !px.gone && h.s(h.mates[0]).jobs.length === 1 && !h.hub['own'].waits(h.s(h.mates[0]).key))
+  await h.hub.stop(h.chat.id)
+  same('stop: Stop all ends an idle agent’s own command with its program', [px.gone, h.s(h.mates[0]).jobs.length], [true, 0])
+  h.send('Test the Northwind stock page once more, all of it.')
+  h.run(h.lead).runs({ id: 'l1', what: 'the site', command: 'npm run dev' })
+  const pl = h.run(h.lead)
+  await h.hub.stop(h.chat.id, h.lead.id)
+  same('stop: so does stopping one agent in the middle of a reply', [pl.gone, h.s(h.lead).jobs.length, h.s(h.lead).busy], [true, 0, false])
+  // One that had ended just before Stop, with its program about to act on it.
+  h.send('Test the Northwind stock page for the last time.')
+  h.run(h.lead).runs({ id: 'l2', what: 'the tests', command: 'npm test' })
+  h.run(h.lead).finish('Outcome: done. It works.')
+  h.run(h.lead).runs()
+  await h.hub.stop(h.chat.id, h.lead.id)
+  h.run(h.lead).wakes('l2')
+  same('stop: a command from before it sets nothing going, however late', [h.s(h.lead).busy, h.run(h.lead).open], [false, false])
+  h.send('And now test the Northwind price page, please.')
+  h.run(h.lead).runs({ id: 'l3', what: 'the new tests', command: 'npm test' })
+  h.run(h.lead).finish('Running.')
+  h.run(h.lead).runs()
+  h.run(h.lead).wakes('l3')
+  same('stop: one started after it does', h.s(h.lead).busy, true)
+  h.run(h.lead).finish()
+  // One task called off: what the same agent left running for another goes on.
+  const one = h.give(h.lead, h.mates[1], 'Convert the pictures')
+  h.run(h.mates[1]).runs({ id: 'k1', what: 'the pictures', command: 'node convert.js' })
+  h.run(h.mates[1]).finish('Converting.')
+  const two = h.give(h.lead, h.mates[1], 'Name the pictures')
+  await atSpeed('200', async () => {
+    await h.hub.cancelTask(h.chat.id, two.id)
+    same('stop: calling off one task leaves the other one open', [one.status, two.status, h.hub['own'].waits(h.s(h.mates[1]).key, one.id)], ['running', 'cancelled', true])
+    // Its command went with the program of the stopped reply: said soon, and not when the command's time would be over.
+    await c.until('the other task to go on', () => h.s(h.mates[1]).busy, 1500)
+  })
+  same('stop: and it is told that its command was cut short', [h.s(h.mates[1]).currentTaskId, h.times(h.mates[1], 'start it again if it was cut short')], [one.id, 1])
+  await h.hub.stop(h.chat.id)
+
+  // Everything that could set somebody going by itself, all at once, and then Stop all.
+  const q = await timed('stop-everything')
+  q.hub.updateSettings({ holdReports: true })
+  q.hub.send({ chatId: q.chat.id, to: q.lead.id, text: 'Build the Northwind harbour page until every check passes.', readyIn: 20, goal: { text: 'The harbour page passes every check' } })
+  q.hub.send({ chatId: q.chat.id, to: q.lead.id, text: 'Look at the harbour page', loop: { prompt: 'Look at the harbour page', every: 1 } })
+  q.give(q.lead, q.mates[0], 'Draw the harbour')
+  q.give(q.lead, q.mates[1], 'Name the ships')
+  q.run(q.lead).runs({ id: 'q1', what: 'the harbour tests', command: 'npm test', more: { timeout: 30_000 } })
+  q.run(q.lead).finish('Under way.')
+  q.run(q.mates[0]).finish('Outcome: done. HARBOUR-1.')
+  q.hub['deliver'](q.chat, q.mates[1], { to: q.lead.name, text: 'NOTE-9: nothing to do.' })
+  await q.hub.stop(q.chat.id)
+  const replies = (): number => q.hub['sessionsOf'](q.chat.id).reduce((n, s) => n + s.items.filter((i) => i.kind === 'turn').length, 0)
+  const then = replies()
+  await atSpeed('200', async () => {
+    await c.pause(4300) // past the quiet time after Stop all; at this speed every hold and wait is long over
+    q.pass(30)
+    await q.hub['auto']['tick']()
+    await c.pause(400)
+  })
+  same('stop: after Stop all nothing starts by itself: no time, goal, loop, held report, note or command', [q.hub['sessionsOf'](q.chat.id).filter((s) => s.busy || s.state.queued).length, replies() - then, box(q.hub['need'](q.chat.id)), q.hub['need'](q.chat.id).goal?.status], [0, 0, 'cleared', 'paused'])
 }
