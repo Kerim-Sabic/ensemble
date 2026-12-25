@@ -6,9 +6,11 @@ import { screenKey, useAccount, useStore } from '@/store'
 import type { Scene, WebAsk } from '@/lib/scene'
 import { Markdown } from '../Markdown'
 import { plain } from '../auto/plain'
-import { PermissionCard, QuestionCard, SignInCard } from '../chat/Cards'
+import { Button } from '../ui'
 import { LiveFrame, Pointer, StepMark } from '../screen/Screen'
 import { viewFrom } from '../Viewer'
+import { AnswerCard } from './Answer'
+import { goToAsk, useAskPlace } from './asks'
 import { Code, FilePage } from './Code'
 import { Terminal } from './Terminal'
 
@@ -266,12 +268,23 @@ function ScreenPage({ scene, small, chatId, accountId, now }: { scene: Of<'scree
 
 function Need({ scene, small, chatId, accountId }: { scene: Of<'need'>; small?: boolean; chatId: string; accountId: string }) {
   const { item } = scene
+  const place = useAskPlace(accountId)
   const line = useMemo(() => (item.kind === 'permission' ? item.title : item.kind === 'question' ? item.questions[0]?.question : 'It needs you to sign in to go on.'), [item])
   if (small) return <div className="ln ln-small ln-need">{line}</div>
+  // With a chat on screen the answer is given there: a second card would look like a second request.
+  if (place !== 'live') {
+    return (
+      <div className="ln ln-elsewhere">
+        <p className="ln-elsewhere-title">{item.kind === 'permission' ? 'Waits for your OK' : item.kind === 'question' ? 'Has a question' : 'Needs you to sign in'}</p>
+        <p className="ln-elsewhere-what">{line}</p>
+        {place === 'transcript' ? <Button size="sm" onClick={() => goToAsk(chatId, { accountId, item })}>Show it in the chat</Button> : <p className="ln-elsewhere-where">Answer it in the chat, beside this.</p>}
+      </div>
+    )
+  }
   return (
     <div className="ln">
       <div className="lc-body mx-auto w-full max-w-[640px]">
-        {item.kind === 'permission' ? <PermissionCard item={item} /> : item.kind === 'question' ? <QuestionCard item={item} accountId={accountId} /> : <SignInCard item={item} chatId={chatId} accountId={accountId} />}
+        <AnswerCard chatId={chatId} accountId={accountId} item={item} />
       </div>
     </div>
   )

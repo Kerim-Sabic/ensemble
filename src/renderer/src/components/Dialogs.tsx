@@ -1010,6 +1010,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
       { keys: ['Ctrl', '2'], what: 'Live: watch the work' },
       { keys: ['Ctrl', '3'], what: 'Result: what the team made' },
       { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
+      { keys: ['Ctrl', '5'], what: 'Sources: what the answer stands on' },
       { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
       { keys: ['Esc'], what: 'Stop the reply (twice when several work)' },
     ],
@@ -1325,6 +1326,9 @@ export function Palette() {
             </Command.Item>
             <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs" onSelect={go(() => setView('flow'))}>
               <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '4']} />
+            </Command.Item>
+            <Command.Item className={itemClass} value="sources pages cited links where the answer comes from research" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('sources') })}>
+              <Globe /> <span className="flex-1">Sources: what the answer stands on</span> <Hint keys={['Ctrl', '5']} />
             </Command.Item>
             <Command.Item className={itemClass} value="team view everyone side by side transcripts" onSelect={go(() => setView('team'))}>
               <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span>

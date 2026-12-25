@@ -74,7 +74,7 @@
   pointer-events: none;
 }
 .ws[data-both] .ws-stage {
-  animation: ws-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: ws-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes ws-in {
   from {
@@ -86,4 +86,14 @@
   .ws[data-both] .ws-stage {
     animation: none;
   }
+}
+/* A view fills the stage; a line that waits for the person sits above it and takes only its own height. */
+.ws-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ws-view > :last-child {
+  flex: 1;
+  min-height: 0;
 }

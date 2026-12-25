@@ -124,28 +124,31 @@ export function Segmented<T extends string>({
 }: {
   value: T
   onChange(v: T): void
-  options: { value: T; label: ReactNode; badge?: number }[]
+  /** `dim`: nothing in it yet; it keeps its place and stays pressable. `tip`: what it is, on hover. */
+  options: { value: T; label: ReactNode; badge?: number; dim?: boolean; tip?: { label: ReactNode; kbd?: string } }[]
   className?: string
 }) {
   return (
     <div className={cn('no-drag inline-flex h-7 items-center gap-0.5 rounded-[9px] bg-hover p-0.5', className)} role="tablist">
       {options.map((o) => {
         const on = o.value === value
-        return (
+        const tab = (
           <button
             key={o.value}
             role="tab"
             aria-selected={on}
+            data-dim={(o.dim && !on) || undefined}
             onClick={() => onChange(o.value)}
             className={cn(
               'relative inline-flex h-6 items-center gap-1.5 rounded-[7px] px-2.5 text-[12.5px] font-medium transition-all duration-150',
-              on ? 'bg-surface text-ink shadow-[0_0_0_0.5px_var(--line-2),0_1px_2px_rgba(0,0,0,0.08)]' : 'text-ink-2 hover:text-ink',
+              on ? 'bg-surface text-ink shadow-[0_0_0_0.5px_var(--line-2),0_1px_2px_rgba(0,0,0,0.08)]' : o.dim ? 'text-ink-4 hover:text-ink-2' : 'text-ink-2 hover:text-ink',
             )}
           >
             {o.label}
             {!!o.badge && <span className="tabular rounded-full bg-active px-1.5 text-[10.5px] leading-[15px] text-ink-2">{o.badge}</span>}
           </button>
         )
+        return o.tip ? <Tip key={o.value} label={o.tip.label} kbd={o.tip.kbd}>{tab}</Tip> : tab
       })}
     </div>
   )

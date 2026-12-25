@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Tooltip } from 'radix-ui'
-import { useStore, type View } from './store'
+import { useStore } from './store'
+import { tabForKey } from './lib/stage'
 import { api } from './lib/util'
 import { ImportDialog } from './components/ImportDialog'
 import { FolderDialog } from './components/FolderDialog'
@@ -8,7 +9,8 @@ import { BrowserSetupDialog } from './components/BrowserSetup'
 import { ConnectorsDialog } from './components/ConnectorsDialog'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
-import { useStagePick, Workspace } from './components/stage/Workspace'
+import { useStagePick } from './components/stage/pick'
+import { Workspace } from './components/stage/Workspace'
 import { CortexSearch } from './components/cortex/Search'
 import { BringKnowledge } from './components/cortex/BringKnowledge'
 import { useCortex } from './components/cortex/cortexStore'
@@ -123,10 +125,10 @@ export function App() {
         // Mission control: every chat that is being worked on, at once.
         e.preventDefault()
         s.setView(s.view === 'now' ? 'chat' : 'now')
-      } else if (s.chatId && (k === '1' || k === '2' || k === '3' || k === '4')) {
+      } else if (s.chatId && tabForKey(k)) {
         // The same key again closes what it opened.
         e.preventDefault()
-        const to = ({ 1: 'chat', 2: 'live', 3: 'result', 4: 'flow' } as Record<string, View>)[k]
+        const to = tabForKey(k)!
         pick(s.view === to ? 'chat' : to)
       }
     }
