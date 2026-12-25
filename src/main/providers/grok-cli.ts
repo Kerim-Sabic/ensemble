@@ -42,8 +42,9 @@ export function findGrok(data: string, p: Plat = here()): string | null {
 
 /**
  * One folder per account (`GROK_HOME`), so several Grok accounts stay apart. Grok's own sign-in is used, never a key
- * inherited from the terminal that started Ensemble. Grok also reads the hooks and tool servers set up for Claude, Cursor
- * and Codex on this computer: that is switched off here, because each account is given its own connections by the app.
+ * inherited from the terminal that started Ensemble. Grok also reads what is set up for Claude, Cursor and Codex on this
+ * computer: hooks, tool servers, skills, rules, agents, past chats. All of that is switched off here (its compat.rs names
+ * the switches), because each account is given its own connections by the app and asks by the chat's own access level.
  */
 export function grokEnv(configDir: string | null): Record<string, string> {
   const env = cleanEnv()
@@ -54,12 +55,53 @@ export function grokEnv(configDir: string | null): Record<string, string> {
   env.GROK_DISABLE_AUTOUPDATER = '1'
   env.GROK_TELEMETRY_ENABLED = 'false'
   env.GROK_TELEMETRY_TRACE_UPLOAD = 'false'
-  for (const other of ['CLAUDE', 'CURSOR', 'CODEX']) {
-    env[`GROK_${other}_HOOKS_ENABLED`] = 'false'
-    env[`GROK_${other}_MCPS_ENABLED`] = 'false'
-  }
+  for (const other of ['CLAUDE', 'CURSOR', 'CODEX'])
+    for (const what of ['HOOKS', 'MCPS', 'SKILLS', 'RULES', 'AGENTS', 'SESSIONS']) env[`GROK_${other}_${what}_ENABLED`] = 'false'
+  // The same as the mark that `keepApart` writes, for its permission rules, also when config.toml cannot be read.
+  env._GROK_CLAUDE_MARKER_OVERRIDE = '1'
   return env
 }
+
+/**
+ * The mark in Grok's config.toml after which it leaves Claude's settings alone. Without it Grok takes over the permission
+ * rules and the "never ask" mode of ~/.claude/settings.json, whatever a session is told (its permission-rules/resolution.rs).
+ * Null: the file says something about it that cannot be put right here.
+ */
+export function markApart(text: string): string | null {
+  const lines = text.split(/\r?\n/)
+  const heads = lines.flatMap((l, i) => (/^\s*\[\s*claude_compat\s*\]\s*(?:#.*)?$/.test(l) ? [i] : []))
+  const elsewhere = lines.some((l) => /^\s*(?:\[\s*)?["']?claude_compat["']?\s*[.=\]]/.test(l) && !/^\s*\[\s*claude_compat\s*[.\]]/.test(l))
+  if (heads.length > 1 || elsewhere) return null
+  if (!heads.length) return text.replace(/\s*$/, text.trim() ? '\n\n' : '') + '[claude_compat]\nimported = true\n'
+  const next = lines.findIndex((l, i) => i > heads[0] && /^\s*\[/.test(l))
+  const at = lines.findIndex((l, i) => i > heads[0] && (next < 0 || i < next) && /^\s*["']?imported["']?\s*=/.test(l))
+  if (at >= 0 && /^\s*imported\s*=\s*true\s*(?:#.*)?$/.test(lines[at])) return text
+  if (at >= 0) lines[at] = 'imported = true'
+  else lines.splice(heads[0] + 1, 0, 'imported = true')
+  return lines.join('\n')
+}
+
+/** Before every start for a chat. No mark, no start: the person would not be asked before a command runs. */
+export function keepApart(configDir: string | null): void {
+  // ~/.grok belongs to the Grok the person uses in a terminal: nothing is written there, so nothing is started on it.
+  if (!configDir) throw new Error('Grok needs a folder of its own here. Remove this account and add it again.')
+  const file = path.join(configDir, 'config.toml')
+  let text = ''
+  try { text = fs.readFileSync(file, 'utf8') } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw apartFailed() }
+  const marked = markApart(text)
+  if (marked === null) throw apartFailed()
+  if (marked === text) return
+  const next = `${file}.${randomUUID()}.tmp`
+  try {
+    fs.mkdirSync(configDir, { recursive: true })
+    fs.writeFileSync(next, marked, { mode: 0o600 })
+    fs.renameSync(next, file)
+  } catch {
+    fs.rmSync(next, { force: true })
+    throw apartFailed()
+  }
+}
+const apartFailed = (): Error => new Error('Grok was not started: its settings file (config.toml) could not be changed so that it asks you first. Remove this account and add it again.')
 
 /** An empty directory for account operations. Don't load a project's settings or hooks. */
 export function grokCheckDir(data: string): string {

@@ -382,10 +382,11 @@ export class AccountManager {
         const exe = findCodex()
         if (exe) jobs.push(codexLoginStatus(exe, dir).then((s) => void (c.signedIn = s.signedIn)))
       } else if (grok && exists(path.join(full, 'auth.json'))) {
-        const dir = n === '.grok' ? null : full
-        if (have('grok', dir)) continue
+        // ~/.grok is the person's own, for the terminal: a Grok account here gets a folder of its own (grok-cli.ts, keepApart).
+        const dir = full
+        if (n === '.grok' || have('grok', dir)) continue
         const suffix = (grok[1] || '').slice(1)
-        const c: AccountCandidate = { provider: 'grok', configDir: dir, suggestedName: suffix ? prettyName(suffix) : 'Grok', signedIn: false }
+        const c: AccountCandidate = { provider: 'grok', configDir: dir, suggestedName: prettyName(suffix), signedIn: false }
         out.push(c)
         const exe = this.grok.find(this.host.dataDir)
         if (exe) jobs.push(this.askGrok(exe, dir, 20000).then((s) => { c.signedIn = !!s; c.email = s?.email; c.plan = s?.plan }, () => { /* an old program must not block adding another account */ }))
@@ -415,11 +416,12 @@ export class AccountManager {
     const name = input.name.trim() || PROVIDER_NAMES[input.provider]
     const id = this.uniqueId(name)
     let configDir = input.configDir ?? null
+    const create = input.create || (input.provider === 'grok' && !configDir)
     if (google) {
       configDir = null
-    } else if (input.create && this.host.demo) {
+    } else if (create && this.host.demo) {
       configDir = `demo://${id}`
-    } else if (input.create) {
+    } else if (create) {
       const base = input.provider === 'claude' ? '.claude-' : input.provider === 'grok' ? '.grok-' : '.codex-'
       let dir = path.join(os.homedir(), base + id)
       let n = 2

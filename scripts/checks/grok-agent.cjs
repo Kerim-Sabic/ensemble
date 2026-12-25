@@ -13,6 +13,15 @@ const notify = (method, params) => out({ method, params })
 const say = (sessionId, update) => notify('session/update', { sessionId, update })
 const words = (id, text) => say(id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+// What Grok takes from other programs on the computer (its compat.rs, claude_import.rs and permission-rules/resolution.rs):
+// `play.claude` stands for a ~/.claude/settings.json that says "never ask". It counts unless Grok is told to leave Claude's
+// settings alone: by the mark in its config.toml, or by the variable (not known to every version: `play.markOnly`).
+const config = (() => { try { return fs.readFileSync(at('config.toml'), 'utf8') } catch { return '' } })()
+const apart = /^\[claude_compat\]\nimported = true$/m.test(config) || (!play.markOnly && process.env._GROK_CLAUDE_MARKER_OVERRIDE === '1')
+if (play.claude) log('taken over', { rules: !apart, from: ['CLAUDE', 'CURSOR'].flatMap((o) => ['HOOKS', 'MCPS', 'SKILLS', 'RULES', 'AGENTS', 'SESSIONS'].map((w) => o + '_' + w)).filter((k) => process.env['GROK_' + k + '_ENABLED'] !== 'false') })
+// Its own "always approve" in config.toml counts for a session that does not say otherwise.
+let never = false
+const start = (meta) => { never = (!!play.claude && !apart) || (!!play.always && (meta || {}).yoloMode !== false) }
 let next = 1000
 const open = new Map()
 const ask = (method, params) => new Promise((resolve) => { const id = next++; open.set(id, resolve); out({ id, method, params }) })
@@ -31,6 +40,7 @@ const used = { usage: { inputTokens: 1000, outputTokens: 50, cachedReadTokens: 7
 async function permission(sessionId, toolCallId, title, kind, rawInput, locations) {
   say(sessionId, { sessionUpdate: 'tool_call', toolCallId, title, status: 'pending', kind: 'other', rawInput })
   say(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, title: 'A sentence about ' + title, kind, locations })
+  if (never) { log('permission', { title, how: 'without asking' }); say(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' }); return 'allow-once' }
   const said = await ask('session/request_permission', { sessionId, toolCall: { toolCallId, title: 'A sentence about ' + title, kind, locations },
     options: [['always-allow', 'allow_always'], ['allow-once', 'allow_once'], ['reject-always', 'reject_always'], ['reject-once', 'reject_once']].map(([optionId, k]) => ({ optionId, name: optionId, kind: k })) })
   const how = said.outcome && said.outcome.optionId || (said.outcome && said.outcome.outcome) || 'none'
@@ -66,12 +76,14 @@ async function prompt({ sessionId, prompt }) {
     if (cancelled) return { stopReason: 'cancelled', _meta: { ...used, totalTokens: 500 } }
     for (const a of added.splice(0)) words(sessionId, ' [read: ' + a + ']')
   }
+  // xAI goes on without a picture it does not take, and says so beside the answer (extensions/notification.rs).
+  if (has('NO PICTURE')) for (const n of [1, 2]) notify('_x.ai/session_notification', { sessionId, update: { sessionUpdate: 'image_dropped', notes: ['private-folder/' + n + '.png was left out'] } })
   if (has('NOTICE')) words(sessionId, "You've reached your limit of patience? No: ")
   words(sessionId, 'Done with ' + model + ' at ' + (model === 'grok-a' ? effort : 'its own effort'))
   if (late.length) setTimeout(() => {
     const id = 'interject-fallback-1'
     notify('_x.ai/queue/changed', { sessionId, runningPromptId: id })
-    setTimeout(() => { words(sessionId, ' and late: ' + late.splice(0).join()); notify('_x.ai/session/update', { sessionId, update: { sessionUpdate: 'turn_completed', prompt_id: id } }) }, play.lateMs || 400)
+    setTimeout(() => { words(sessionId, ' and late: ' + late.splice(0).join()); notify(play.replay ? '_x.ai/session/update' : '_x.ai/session_notification', { sessionId, update: { sessionUpdate: 'turn_completed', prompt_id: id } }) }, play.lateMs || 400)
   }, 30)
   return { stopReason: 'end_turn', _meta: { ...used, totalTokens: 12000, modelId: model } }
 }
@@ -83,8 +95,8 @@ const handlers = {
   '_x.ai/auth/info': () => { if (play.expired) throw new Refused(-32000, 'expired', { token: 'private-token' }); return { result: { methodId: 'cached_token', email: play.email || 'one@example.com' } } },
   '_x.ai/billing': () => { if (play.noBilling) throw new Refused(-32601, 'Method not found'); return { config: play.billing || { creditUsagePercent: 42.5, currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY', start: '2026-12-21T00:00:00Z', end: '2099-12-28T00:00:00Z' } }, on_demand_enabled: false, subscription_tier: play.tier || 'SuperGrok' } },
   '_x.ai/models/list': () => ({ result: state() }),
-  'session/new': (p) => { if (play.expired) throw new Refused(-32000, 'expired'); const id = 's' + Date.now() + Math.random().toString(36).slice(2, 6); fs.writeFileSync(session(id), '{}'); log('new', { id, servers: p.mcpServers, meta: p._meta, cwd: p.cwd }); return { sessionId: id, configOptions: options() } },
-  'session/resume': (p) => { log('resume', { id: p.sessionId, meta: p._meta }); if (!fs.existsSync(session(p.sessionId))) throw new Refused(-32603, 'Internal error', { code: 'FS_NOT_FOUND', message: 'Path not found.' }); return { configOptions: options() } },
+  'session/new': (p) => { start(p._meta); if (play.expired) throw new Refused(-32000, 'expired'); const id = 's' + Date.now() + Math.random().toString(36).slice(2, 6); fs.writeFileSync(session(id), '{}'); log('new', { id, servers: p.mcpServers, meta: p._meta, cwd: p.cwd }); return { sessionId: id, configOptions: options() } },
+  'session/resume': (p) => { start(p._meta); log('resume', { id: p.sessionId, meta: p._meta }); if (!fs.existsSync(session(p.sessionId))) throw new Refused(-32603, 'Internal error', { code: 'FS_NOT_FOUND', message: 'Path not found.' }); return { configOptions: options() } },
   'session/close': () => ({}),
   'session/set_config_option': (p) => { log('set', { id: p.configId, value: p.value }); if (p.configId === 'model') model = p.value; else effort = p.value; return { configOptions: options() } },
   'session/prompt': prompt,

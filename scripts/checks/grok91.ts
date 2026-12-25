@@ -9,7 +9,7 @@ import { speakAcp } from '../../src/main/providers/acp-client'
 import type { AcpConnect } from '../../src/main/providers/acp-runtime'
 import { GrokRuntime, grokTool } from '../../src/main/providers/grok'
 import { grokModels, grokUsage, probeGrok } from '../../src/main/providers/grok-acp'
-import { canDownloadGrok, downloadGrok, findGrok, grokDir, grokEnv, readGrokCode } from '../../src/main/providers/grok-cli'
+import { canDownloadGrok, downloadGrok, findGrok, grokDir, grokEnv, keepApart, markApart, readGrokCode } from '../../src/main/providers/grok-cli'
 import type { PermissionAsk, RuntimeEvent, RuntimeOptions, TurnInput } from '../../src/main/providers/types'
 import { GrokBot } from '../../src/main/grok-bot'
 import { botLink } from '../../src/shared/grok-bot'
@@ -60,7 +60,7 @@ const checkGrok: Checks = async (c) => {
   process.env.GROK_HOME = 'somebody-elses-folder'
   const clean = grokEnv('one'), usual = grokEnv(null)
   same('Each account has its own folder, and a key from the terminal is never used', [clean.GROK_HOME, clean.XAI_API_KEY, usual.GROK_HOME, usual.XAI_API_KEY], ['one', undefined, undefined, undefined])
-  same("Another tool's hooks and servers on this computer stay out, and so do updates and telemetry", [clean.GROK_CLAUDE_HOOKS_ENABLED, clean.GROK_CLAUDE_MCPS_ENABLED, clean.GROK_DISABLE_AUTOUPDATER, clean.GROK_TELEMETRY_ENABLED], ['false', 'false', '1', 'false'])
+  same('Updates and telemetry are off', [clean.GROK_DISABLE_AUTOUPDATER, clean.GROK_TELEMETRY_ENABLED], ['1', 'false'])
   for (const k of ['XAI_API_KEY', 'GROK_HOME']) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k] }
   same('The page and the code are read from what the sign-in prints', readGrokCode('To sign in, open:\n  \u001b[1mhttps://accounts.x.ai/device?code=1\u001b[0m\nConfirm this code in your browser:\n  ABCD-EFGH\n'), { url: 'https://accounts.x.ai/device?code=1', code: 'ABCD-EFGH' })
   same('A page that is not xAI’s is never offered', readGrokCode('open https://x.ai.example.com/device or https://evil.example/x.ai/'), {})
@@ -148,6 +148,31 @@ const checkGrok: Checks = async (c) => {
   await q.turn(human('QUESTION and PLAN'))
   same('A question from Grok comes to the person as a card, and the answer goes back', [(q.questions[0] as { question: string }[])[0].question, ask.of('answer').at(-1)?.said], ['Which colour?', { outcome: 'accepted', answers: { 'Which colour?': ['Blue'] } }])
   same('A plan is put to the person before it is carried out', [q.asks.at(-1)?.toolName, ask.of('plan').at(-1)?.said], ['ExitPlanMode', { outcome: 'approved' }])
+  // Approvals rest on this: a computer where Claude (or Grok itself) is set to never ask.
+  const loose = home({ claude: true, always: true })
+  const l = make(loose.dir)
+  await l.turn(human('RUN'))
+  same('Hooks, tool servers, skills, rules, agents and chats of Claude and Cursor on this computer stay out', loose.of('taken over')[0]?.from, [])
+  same('Claude set to never ask, and Grok set to always approve: the person is still asked', [l.asks.map((x) => x.toolName), loose.of('permission').map((p) => p.how)], [['Shell'], ['allow-once']])
+  const marked = home({ claude: true, markOnly: true })
+  fs.writeFileSync(path.join(marked.dir, 'config.toml'), '# mine\n[ui]\ntheme = "dark"\n')
+  const mk = make(marked.dir)
+  await mk.turn(human('RUN'))
+  same('The mark in Grok’s own settings file alone is enough, and the rest of that file stays', [mk.asks.length, marked.of('permission')[0]?.how, fs.readFileSync(path.join(marked.dir, 'config.toml'), 'utf8')], [1, 'allow-once', '# mine\n[ui]\ntheme = "dark"\n\n[claude_compat]\nimported = true\n'])
+  same('And the variable alone, for a settings file Grok cannot read', [grokEnv('one')._GROK_CLAUDE_MARKER_OVERRIDE, grokEnv(null)._GROK_CLAUDE_MARKER_OVERRIDE], ['1', '1'])
+  const good2 = '[claude_compat]\nimported = true\n'
+  same('A mark that was taken back is set again; what cannot be put right is refused', [
+    markApart(''), markApart(good2), markApart('[claude_compat]\r\nimported = false # no\r\n[ui]\r\na = 1'), markApart('[claude_compat]\n[ui]\nimported = true'),
+    markApart('claude_compat.imported = false'), markApart('claude_compat = { imported = false }'), markApart(good2 + good2),
+  ], [good2, good2, '[claude_compat]\nimported = true\n[ui]\na = 1', '[claude_compat]\nimported = true\n[ui]\nimported = true', null, null, null])
+  const stuck = home({ claude: true })
+  fs.writeFileSync(path.join(stuck.dir, 'config.toml'), 'claude_compat = { imported = false }')
+  const st = make(stuck.dir)
+  const never = await st.turn(human('RUN'))
+  check('Without the mark nothing is started, and the chat says why', never.status === 'error' && /was not started/.test(never.error!) && !stuck.read().length && !never.error!.includes(stuck.dir), never.error)
+  let own = ''
+  try { keepApart(null) } catch (e) { own = (e as Error).message }
+  check('Grok’s own folder for the terminal is never used or changed', /folder of its own/.test(own))
   let guarded = ''
   try { make(ask.dir, { guard: { shell: false, network: false, check: async () => ({ allow: false }) } }) } catch (e) { guarded = (e as Error).message }
   check('Work nobody watches is never given to Grok', /attended chat/.test(guarded))
@@ -160,6 +185,18 @@ const checkGrok: Checks = async (c) => {
   fs.writeFileSync(picture, Buffer.from('iVBORw0KGgo=', 'base64'))
   await q.turn(human('Look', { images: [picture] }))
   check('A picture goes in with the message', /\[image image\/png \d+\]/.test(String(ask.of('prompt').at(-1)?.text)))
+
+  same('A picture that goes along is not talked about', q.events.filter((e) => e.type === 'notice').length, 0)
+  const left = await q.turn(human('Look, NO PICTURE', { images: [picture] }))
+  const notes = q.events.filter((e): e is Extract<RuntimeEvent, { type: 'notice' }> => e.type === 'notice')
+  check('A picture that Grok leaves out is said once, in plain words, beside the answer', left.status === 'done' && notes.length === 1 && notes[0].level === 'warn' && /picture did not reach Grok/.test(notes[0].text) && !secret(q.events), JSON.stringify(notes))
+  const prompts = ask.of('prompt').length
+  const words = path.join(root, 'note.txt'), huge = path.join(root, 'huge.png')
+  fs.writeFileSync(words, 'no picture')
+  fs.writeFileSync(huge, '')
+  fs.truncateSync(huge, 21 * 1024 * 1024)
+  const not = [await q.turn(human('Look', { images: [path.join(root, 'gone.png')] })), await q.turn(human('Look', { images: [words] })), await q.turn(human('Look', { images: [huge] }))]
+  check('A picture that is gone, is none or is too big: the chat says that the message was not sent, and it was not', not.every((t) => t.status === 'error' && /was not sent: a picture/.test(t.error!) && !t.error!.includes(root)) && ask.of('prompt').length === prompts, JSON.stringify(not.map((t) => t.error)))
 
   // ───────────── Stop, and words in the middle ─────────────
   const mid = home({ long: 15000 })
@@ -182,12 +219,19 @@ const checkGrok: Checks = async (c) => {
   s.rt.steer(human('too late?', { ref: 'row-2' }))
   await until('the late words answered', () => s.ends().length === 3, 8000)
   check('Words that came as the reply ended are still answered, in the same turn', /and late: too late\?/.test(s.ends()[2].resultText), s.ends()[2].resultText)
-  mid.play({ long: 700, deaf: true })
+  mid.play({ long: 15000, late: true, lateMs: 300, replay: true })
+  s.rt.send(human('LONG and once more'))
+  await until('one more reply', () => s.events.filter((e) => e.type === 'session').length === 4 && s.events.at(-1)?.type === 'text-delta')
+  s.rt.steer(human('later still', { ref: 'row-2b' }))
+  await until('the later words answered', () => s.ends().length === 4, 8000)
+  check('Also when Grok says it under its other name', /and late: later still/.test(s.ends()[3].resultText), s.ends()[3].resultText)
+  mid.play({ long: 1500, deaf: true })
   s.rt.send(human('LONG fourth'))
-  await until('a fourth reply', () => s.events.filter((e) => e.type === 'session').length === 4 && s.events.at(-1)?.type === 'text-delta')
+  await until('a fourth reply', () => s.events.filter((e) => e.type === 'session').length === 5 && s.events.at(-1)?.type === 'text-delta')
+  const lostPicture = s.rt.steer(human('with a lost picture', { ref: 'row-4', images: [path.join(root, 'gone.png')] }))
   s.rt.steer(human('unheard', { ref: 'row-3' }))
-  await until('the fourth end', () => s.ends().length === 4, 8000)
-  same('Words Grok did not take are reported, so they are sent again and not lost', s.ends()[3].missed, ['row-3'])
+  await until('the fourth end', () => s.ends().length === 5, 8000)
+  same('Words Grok did not take, or with a picture that cannot be read, are reported: they are sent again and not lost', [lostPicture, s.ends()[4].missed], [true, ['row-4', 'row-3']])
 
   // ───────────── what goes wrong ─────────────
   const bad = home()
@@ -207,7 +251,7 @@ const checkGrok: Checks = async (c) => {
   const o = make(out.dir)
   const signedOut = await o.turn(human('Hello'))
   same('A chat never opens a sign-in by itself', [signedOut.reason, out.read().length], ['auth', 0])
-  for (const x of [a, back, lost, b, no, edits, quiet, q, s, f, gone, o]) x.rt.dispose()
+  for (const x of [a, back, lost, b, no, edits, quiet, q, s, f, gone, o, l, mk, st]) x.rt.dispose()
 
   // ───────────── accounts ─────────────
   const store = path.join(root, 'store')

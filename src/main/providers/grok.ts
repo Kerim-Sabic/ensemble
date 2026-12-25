@@ -8,6 +8,7 @@ import { uid } from '../util'
 import { acpServers, authError, selectSetting, setting, values } from './acp-client'
 import { AcpRuntime, acpStep, type AcpCaps, type AcpConnect, type AcpEnd, type AcpWords, type ActiveTurn } from './acp-runtime'
 import { connectGrok, grokContext, initializeGrok } from './grok-acp'
+import { keepApart } from './grok-cli'
 import type { RuntimeOptions, TurnInput } from './types'
 
 type Fields = Record<string, unknown>
@@ -19,8 +20,8 @@ const WORDS: AcpWords = {
   starting: 'Connecting to Grok',
   slowStart: 'Grok took too long to start. Check your connection and try again.',
   forgotten: 'Grok no longer has this conversation. Starting a fresh one.',
-  noImages: 'Grok did not take the picture. Remove it and try again.',
-  badImages: 'Pictures for Grok must be image files totalling at most 20 MB.',
+  noImages: 'Your message was not sent: Grok does not take the picture. Remove it and send again.',
+  badImages: 'Your message was not sent: a picture could not be read, is no image, or the pictures are over 20 MB together. Change them and send again.',
   declined: 'Grok declined the request.',
   unfinished: 'Grok reached the end of its turn before finishing.',
   levelFailed: 'Grok could not apply the new access level. Stopping this turn.',
@@ -56,9 +57,11 @@ function failure(e: unknown): Pick<AcpEnd, 'error' | 'reason'> {
     return { reason: 'other', error: 'Grok could not finish the request. Check the Grok account and connection, then try again.' }
   }
   // Filesystem and wire errors may carry file paths or untrusted output.
-  const safe = e instanceof Error && e.constructor === Error && /^(?:Grok |That Grok |Update Grok |Pictures for Grok )/.test(e.message)
+  const safe = e instanceof Error && e.constructor === Error && /^(?:Grok |That Grok |Update Grok |Your message was not sent: )/.test(e.message)
   return { reason: 'other', error: safe ? e.message : 'The connection to Grok stopped. Try again, or check Grok Build in the account.' }
 }
+
+const NO_PICTURE = 'A picture did not reach Grok, so this answer was made without it. Attach it again as PNG or JPEG, or give it to another teammate.'
 
 /** Words sent into the turn, and what Grok says of the replies it runs because of them. */
 interface Added {
@@ -77,13 +80,17 @@ export class GrokRuntime extends AcpRuntime {
   protected override readonly showThoughts = true
   private added = new WeakMap<ActiveTurn, Added>()
   private names = new Map<string, string>()
+  private toldOfPicture?: ActiveTurn
   private models: unknown
   private model = ''
 
   constructor(o: RuntimeOptions, connect: AcpConnect = connectGrok(o.configDir), private lateMs = 1500) {
     if (o.guard) throw new Error('Grok needs an attended chat. Choose a different account for unattended work.')
     if (!o.executable) throw new Error('Open the Grok account to set up Grok Build.')
-    super(o, connect)
+    super(o, (exe, cwd, app) => {
+      keepApart(o.configDir)
+      return connect(exe, cwd, app)
+    })
   }
 
   protected failure = failure
@@ -176,12 +183,20 @@ export class GrokRuntime extends AcpRuntime {
   protected override listen(app: ClientApp, stop: AbortController): ClientApp {
     const same = (p: unknown): p is Fields => this.active?.stop === stop && !stop.signal.aborted && fields(p).sessionId === this.sessionId
     const any = (p: unknown): unknown => p
+    const told = ({ params }: { params: unknown }): void => {
+      const u = fields(fields(params).update)
+      if (!same(params) || !this.active) return
+      // Grok goes on without a picture that it or xAI's server does not take, and says so only here. Its own words may name files.
+      if (u.sessionUpdate === 'image_dropped' && this.toldOfPicture !== this.active) {
+        this.toldOfPicture = this.active
+        this.emit({ type: 'notice', level: 'warn', text: NO_PICTURE })
+      }
+      if (u.sessionUpdate === 'turn_completed' && String(u.prompt_id || u.promptId || '').startsWith('interject-fallback-')) this.extra(this.active).over()
+    }
+    // Live it uses the first name; the second is the one it keeps on disk and plays back.
     return app
-      .onNotification('_x.ai/session/update', any, ({ params }) => {
-        const u = fields(fields(params).update)
-        if (!same(params) || !this.active || u.sessionUpdate !== 'turn_completed') return
-        if (String(u.prompt_id || u.promptId || '').startsWith('interject-fallback-')) this.extra(this.active).over()
-      })
+      .onNotification('_x.ai/session_notification', any, told)
+      .onNotification('_x.ai/session/update', any, told)
       .onNotification('_x.ai/queue/changed', any, ({ params }) => {
         if (same(params) && this.active && String(params.runningPromptId || '').startsWith('interject-fallback-')) this.extra(this.active).stirred()
       })

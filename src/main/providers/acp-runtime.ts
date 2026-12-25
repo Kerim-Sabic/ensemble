@@ -264,9 +264,9 @@ export abstract class AcpRuntime implements AgentRuntime {
     let bytes = 0
     for (const file of images || []) {
       if (!imageSupport) throw new Error(this.words.noImages)
-      const stat = await fs.promises.stat(file)
-      bytes += stat.size
-      if (!stat.isFile() || !mimeOf(file).startsWith('image/') || bytes > 20 * 1024 * 1024) throw new Error(this.words.badImages)
+      const stat = await fs.promises.stat(file).catch(() => undefined)
+      bytes += stat?.size || 0
+      if (!stat?.isFile() || !mimeOf(file).startsWith('image/') || bytes > 20 * 1024 * 1024) throw new Error(this.words.badImages)
       blocks.push({ type: 'image', mimeType: mimeOf(file), data: await fs.promises.readFile(file, 'base64') })
     }
     return blocks
