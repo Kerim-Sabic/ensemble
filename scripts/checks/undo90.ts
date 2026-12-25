@@ -915,14 +915,14 @@ export default async function (c: Ctx): Promise<void> {
         const second = hub.createChat({ cwd: other }) as Chat
         const lead = accounts.find((a) => a.id === second.leadId) || team[0]
         said.length = 0
-        hub.send({ chatId: second.id, to: lead.id, text: 'What is in this folder?' })
+        hub.send({ chatId: second.id, to: lead.id, text: 'Which day is best to send a newsletter?' })
         await hub.undo.settled()
         const refusedNow = await hub.undoApply(second.id, 'none', [], 'undo')
         put(other, 'x.txt', 'changed while the team worked\n')
         await c.until('the second request to close', () => said.length > 0, 60_000)
         const two = await hub.undo.list(second.id)
         check('hub: nothing is put back while an agent works there', /still working/.test(refusedNow.error || ''), refusedNow.error)
-        same('hub: a real turn gives one entry, and a file nobody on the record touched is unticked', [two.length, two[0]?.title, two[0] ? by((await hub.undo.preview(second.id, two[0].id)).files)['x.txt'] : ''], [1, 'What is in this folder?', 'changed/ready/unticked/-'])
+        same('hub: a real turn gives one entry, and a file nobody on the record touched is unticked', [two.length, two[0]?.title, two[0] ? by((await hub.undo.preview(second.id, two[0].id)).files)['x.txt'] : ''], [1, 'Which day is best to send a newsletter?', 'changed/ready/unticked/-'])
         // A goal's next round is the same request; a loop's run is a new one.
         const goalChat = inner.chats.get(chat.id)!
         await c.until('the chat to be quiet again', () => sessions.every((s) => !(s as unknown as { busy: boolean }).busy))

@@ -216,7 +216,7 @@ function Whole({ request, working }: { request: UndoRequest; working: boolean })
         <div className="flex items-center justify-between gap-2">
           {request.turnId ? <Button variant="ghost" onClick={() => void jump()}>View reply <ArrowUpRight className="size-4" /></Button> : <span />}
           <span className="flex gap-2">
-          {request.state === 'undone' && <Button variant={request.rest ? 'ghost' : 'primary'} disabled={working} onClick={() => void bringBack(request.chatId, request.id)}><Redo2 className="size-4" />Bring them back</Button>}
+          {request.state === 'undone' && <Button variant={request.rest ? 'ghost' : 'primary'} disabled={working} onClick={() => void bringBack(request.chatId, request.id)}><Redo2 className="size-4" />Bring changes back</Button>}
           {request.rest > 0 && <Button variant="primary" disabled={working} onClick={() => useStore.getState().setModal({ kind: 'undo', chatId: request.chatId, reqId: request.id })}><Undo2 className="size-4" />{request.state === 'undone' ? 'Undo the rest…' : 'Undo changes…'}</Button>}
           </span>
         </div>
