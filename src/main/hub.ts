@@ -1686,8 +1686,19 @@ export class Hub implements SessionHost {
     // the chat above also closes the gate to subsequent activity from its workers.
     await this.tracer.flush(id)
     await this.results.forget(id)
-    fs.rmSync(path.join(this.dataDir, 'chats', id), { recursive: true, force: true })
+    await this.wipe(path.join(this.dataDir, 'chats', id))
     this.emit({ type: 'chat-removed', chatId: id })
+  }
+
+  /** Takes a deleted chat's folder away. A program of its team that was just ended can still write its last file there: then once more, a moment later. */
+  private async wipe(folder: string, waits = [400, 3_000, 15_000]): Promise<void> {
+    try {
+      await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 60 })
+    } catch (e) {
+      const [next, ...rest] = waits
+      if (next === undefined) return console.warn('[a deleted chat left files]', (e as NodeJS.ErrnoException).code || 'unknown')
+      setTimeout(() => void this.wipe(folder, rest), next).unref()
+    }
   }
 
   private touch(chat: Chat, snippet?: string): void {

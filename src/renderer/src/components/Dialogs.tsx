@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
-import { Clapperboard, Files, History, Zap } from 'lucide-react'
+import { AppWindow, Clapperboard, Files, History, Zap } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
@@ -10,6 +10,7 @@ import { isBusy, leadOf, useStore } from '@/store'
 import { api, baseName, cn, PERMISSIONS, relative, tildify } from '@/lib/util'
 import { openAway } from './away/state'
 import { openWork } from './live/open'
+import { useStage } from './stage/state'
 import { goNeedsMe, goStep } from '@/lib/goto'
 import { friendlyError } from '@/lib/friendlyError'
 import { Button, Kbd, Modal, Row, Segmented, Tip, Toggle, inputClass } from './ui'
@@ -953,8 +954,8 @@ const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = 
   { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
   { keys: ['Ctrl', '1'], what: 'Chat' },
   { keys: ['Ctrl', '2'], what: 'Live: watch the work, or go back to any moment of it' },
-  { keys: ['Ctrl', '3'], what: 'Team: who is talking to whom' },
-  { keys: ['Ctrl', '4'], what: 'Everyone’s chats side by side' },
+  { keys: ['Ctrl', '3'], what: 'Result: what the team made, to try and to point at' },
+  { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
   { keys: ['Ctrl', '0'], what: 'Mission control: every chat being worked on' },
   { keys: ['Alt', '↓'], what: 'Next chat' },
   { keys: ['Alt', '↑'], what: 'Previous chat' },
@@ -962,9 +963,13 @@ const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = 
   { keys: ['Space'], what: 'In Live: replay the work, or pause' },
   { keys: ['1', '…', '9'], what: 'In Live: an agent’s window large' },
   { keys: ['←', '→'], what: 'In Live: the step before, or the next one' },
+  { keys: ['P'], what: 'In Result: point at what should change' },
+  { keys: ['B'], what: 'In Result: hold to see how it was before' },
   { keys: ['Ctrl', ','], what: 'Settings' },
   { keys: ['Enter'], what: 'Send' },
   { keys: ['Shift', 'Enter'], what: 'New line' },
+  { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
+  { keys: ['Alt', 'Shift', 'Enter'], what: 'Send after the reply that is being written' },
   { keys: ['Tab'], what: 'Take the suggested message' },
   { keys: ['Esc'], what: 'Stop the current reply (twice when several agents work)' },
   { keys: ['Alt', 'G'], what: 'Make the message a goal' },
@@ -1091,6 +1096,7 @@ export function Palette() {
   const env = useStore((s) => s.env)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
   const worktreesOn = useStore((s) => s.settings.worktrees !== false)
+  const hasResult = useStore((s) => !!s.chatId && !!s.results[s.chatId]?.shown.length)
   const busyHere = useStore((s) => !!s.chatId && Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error'))
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -1233,6 +1239,11 @@ export function Palette() {
             <Command.Item className={itemClass} value="live view watch the work code terminal timeline replay what is it doing" onSelect={go(() => openWork())}>
               <Radio /> <span className="flex-1">Live: watch the work</span> <Hint keys={['Ctrl', '2']} />
             </Command.Item>
+            {hasResult && (
+              <Command.Item className={itemClass} value="result page preview open what the team made point at change compare" onSelect={go(() => { const s = useStage.getState(); s.set({ held: { ...s.held, [chatId]: 'picked' } }); setView('result') })}>
+                <AppWindow /> <span className="flex-1">Result: what the team made</span> <Hint keys={['Ctrl', '3']} />
+              </Command.Item>
+            )}
             <Command.Item className={itemClass} value="where the time went what came out results how long replay" onSelect={go(() => openWork({ tab: 'summary' }))}>
               <Timer /> <span className="flex-1">What came out, and where the time went</span>
             </Command.Item>
@@ -1240,10 +1251,10 @@ export function Palette() {
               <MousePointerClick /> <span className="flex-1">Live: the screens agents use</span>
             </Command.Item>
             <Command.Item className={itemClass} value="team map flow communication who is talking to whom handoffs" onSelect={go(() => setView('flow'))}>
-              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '3']} />
+              <Waypoints /> <span className="flex-1">Team: see how they work together</span> <Hint keys={['Ctrl', '4']} />
             </Command.Item>
             <Command.Item className={itemClass} value="team view everyone side by side transcripts" onSelect={go(() => setView('team'))}>
-              <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span> <Hint keys={['Ctrl', '4']} />
+              <LayoutGrid /> <span className="flex-1">Everyone’s chats side by side</span>
             </Command.Item>
             <Command.Item className={itemClass} value="activity panel plan tasks changes files" onSelect={go(toggleInspector)}>
               <PanelRight /> <span className="flex-1">Show or hide the activity panel</span> <Hint keys={['Ctrl', 'I']} />
