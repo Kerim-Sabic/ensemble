@@ -164,6 +164,8 @@ interface CdpError {
 class Watch {
   /** Something from the web was asked for that the page may need to run or to be laid out. */
   web = false
+  /** A page opened as a file asked a server for something, and there is none here. */
+  server = false
   letters = false
   pictures = false
   /** Something else that only happens here: nothing good can be said for certain. */
@@ -196,7 +198,9 @@ class Watch {
 
   /** A file or address of its own that answered "not found". */
   miss(url: string, type = ''): void {
-    if (this.missing.size < EVENTS && this.own(url)) this.missing.set(url, type)
+    if (this.missing.size >= EVENTS || !this.own(url)) return
+    this.missing.set(url, type)
+    if (this.kind === 'page' && !path.posix.extname(new URL(url).pathname)) this.server = true
   }
 
   /** Something that does not load here. What that can break decides what may be said. */
@@ -225,7 +229,8 @@ class Watch {
     this.errors.set(e.exceptionId, {
       kind: 'error', ...(file ? { file } : {}), ...(line ? { line } : {}),
       text: said.replace(/^(Uncaught )?(\(in promise\) )?[A-Za-z]*(Error|Exception): /, '').replace(/\bensemble-site:\/\/[a-f0-9]+\//g, '').replace(/^(Object|Error)$/, ''),
-      parse: x?.className === 'SyntaxError' && !frames.length,
+      // A script that cannot be read at all, whatever else did not load. An answer that is no JSON comes as a promise.
+      parse: x?.className === 'SyntaxError' && !frames.length && !/in promise/.test(e.text || ''),
     })
   }
 
@@ -242,7 +247,7 @@ class Watch {
 
   /** What is certain by now. `there`: a file that is on the disk after all, and was held back for another reason. */
   async found(there: (url: string) => Promise<boolean>): Promise<Finding[]> {
-    const out: Finding[] = [...this.errors.values()].filter((e) => !this.web || e.parse).map(({ parse: _p, ...f }) => f)
+    const out: Finding[] = [...this.errors.values()].filter((e) => !(this.web || this.server) || e.parse).map(({ parse: _p, ...f }) => f)
     for (const [url, type] of [...this.missing].slice(0, 20)) {
       let p = ''
       try { p = decodeURIComponent(new URL(url).pathname) } catch { continue }
@@ -365,8 +370,8 @@ async function open(kind: Kind, url: string, there: (url: string) => Promise<boo
     const at = still && load.state === 'loaded' ? await phone(w, seen) : { found: [], sure: false }
     const found = await seen.found(there)
     if (seen.gone) return { jpg: null }
-    const sure = at.sure && !seen.web && !seen.odd && wc.debugger.isAttached()
-    if (nothing && !seen.web && !seen.odd) found.push({ kind: 'blank' })
+    const sure = at.sure && !seen.web && !seen.server && !seen.odd && wc.debugger.isAttached()
+    if (nothing && !seen.web && !seen.server && !seen.odd) found.push({ kind: 'blank' })
     const clean = cleanFindings([...found, ...at.found])
     return { jpg, ...(clean.length || (sure && !seen.pictures && (jpg || nothing)) ? { found: clean } : {}) }
   } catch (e) {
