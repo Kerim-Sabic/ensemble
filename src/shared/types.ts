@@ -686,7 +686,7 @@ export type Item =
   /** withdrawn: the user took it back before it started; it is not shown and was never sent.
    * unsent: the work was stopped while this waited its turn; the agent never read it, and nothing sends it again by itself.
    * work: sent from a Work move, with the app's record of the work. control: an answer given with a control in a reply (a choice, a form). */
-  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean })
+  | (ItemBase & { kind: 'user'; text: string; /** The row this is a copy of, in the chat's earlier lead. */ copyOf?: string; /** Moves (src/main/moves.ts) that ended with this message. */ movedIn?: string[]; direct?: boolean; /** Spots in a page this message is about, with what should change. */ marks?: import('./preview').PageMarks; /** The person wants it ready by then (Chat.timeBox). Moves with the time while that work runs; 0 once the limit is off. */ readyBy?: number; scope?: import('./request-scope').RequestScope; inputOnly?: boolean; attachments?: Attachment[]; queued?: boolean; awaitingReply?: boolean; withdrawn?: boolean; /** Sent here by mistake and carried to another chat as a draft (chatId null: a new one). Always withdrawn too, so it is never run again here. */ moved?: { chatId: string | null; title: string; at: number; /** What became of the work here, in words. */ note: string; /** A reply here had begun on it: what followed was that message's work, not this chat's. */ ran?: boolean }; steered?: boolean; delivery?: 'pending' | 'unconfirmed' | 'confirmed'; unsent?: boolean; work?: boolean; control?: boolean })
   | (ItemBase & {
       kind: 'peer'
       from: string
@@ -1374,8 +1374,12 @@ export type HubEvent =
   | { type: 'copies' }
   /** The window was brought up from the tray or the global shortcut. */
   | { type: 'summon'; fresh?: boolean }
+  /** What a chat has to show beside the conversation changed (src/shared/preview.ts). */
+  | { type: 'result'; result: import('./preview').ResultState }
 
 export interface SendRequest {
+  /** What the person pointed at in a page of this chat, and what should change there. The words of the message may be empty. */
+  marks?: import('./preview').PageMarks
   /** Messages moved here whose draft this was (OpenMove): with this they have arrived. */
   moves?: string[]
   /** Chosen locally for this message. Carries no approvals. */
@@ -1464,6 +1468,23 @@ export interface RemoteInfo {
 export interface EnsembleApi extends OperatorBridge {
   bootstrap(): Promise<Bootstrap>
   onEvent(cb: (ev: HubEvent) => void): () => void
+
+  /** What a chat has to show, pages and programs open beside it, and pointing at them (src/shared/preview.ts). */
+  result(chatId: string): Promise<import('./preview').ResultState>
+  previewOpen(chatId: string, shownId: string): Promise<import('./preview').OpenPreview | { error: string }>
+  previewClose(id: string): Promise<void>
+  /** Lets an open page load things from the web, or keeps it offline again. Reloads it. */
+  previewOnline(id: string, on: boolean): Promise<import('./preview').OpenPreview>
+  /** The element at a spot in the open page, in the page's own pixels. */
+  previewPoint(id: string, at: { x: number; y: number }): Promise<import('./preview').PointedAt | null>
+  previewScroll(id: string, by: { x: number; y: number }): Promise<void>
+  /** Tries styles or words on the page itself. Nothing is saved; null puts the element back. */
+  previewTry(id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null): Promise<void>
+  /** A picture of the open page, or of one spot in it (in the window's own pixels), kept with the chat. */
+  previewShot(id: string, box?: import('./preview').Box): Promise<string | null>
+  /** Starts one of the project's own scripts, as the person asked. */
+  devStart(chatId: string, script: string): Promise<import('./preview').DevRun>
+  devStop(chatId: string): Promise<void>
 
   updateSettings(patch: Partial<Settings>): Promise<Settings>
   previewPlacement(chatId: string): Promise<Placement | null>

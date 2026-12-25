@@ -16,6 +16,9 @@ import { CortexSearch } from './components/cortex/Search'
 import { BringKnowledge } from './components/cortex/BringKnowledge'
 import { useCortex } from './components/cortex/cortexStore'
 import { LiveHub } from './components/live/LiveHub'
+import { ResultView } from './components/result/ResultView'
+import { SourcesView } from './components/sources/SourcesView'
+import { SideView } from './components/side/SideView'
 import { LibraryView } from './components/LibraryView'
 import { InboxView } from './components/watches/InboxView'
 import { WatchEditor } from './components/watches/WatchEditor'
@@ -154,6 +157,9 @@ export function App() {
               {effectiveView === 'chat' && <ChatView />}
               {effectiveView === 'flow' && <TeamFlow />}
               {(effectiveView === 'live' || effectiveView === 'team') && <LiveHub />}
+              {effectiveView === 'result' && chatId && <ResultView chatId={chatId} />}
+              {effectiveView === 'sources' && chatId && <SourcesView chatId={chatId} />}
+              {effectiveView === 'side' && chatId && <SideView chatId={chatId} />}
               {effectiveView === 'memory' && <CortexView />}
               {effectiveView === 'library' && <LibraryView />}
               {effectiveView === 'now' && <NowView />}

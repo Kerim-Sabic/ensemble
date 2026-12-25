@@ -15,6 +15,7 @@ import electronUpdater from 'electron-updater'
 import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
+import { previewHandlers } from './preview'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -789,6 +790,7 @@ function registerIpc(): void {
     },
     videoCapability: (id: string) => hub.videoCapability(id),
     previewPlacement: (id: string) => hub.previewPlacement(id),
+    ...previewHandlers(),
     clipSizes: (paths: string[]) => clipSizes(paths),
     estimateClips: (id: string, paths: string[]) => estimates.start(id, paths),
     cancelEstimate: (id: string) => estimates.cancel(id),
