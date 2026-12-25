@@ -131,10 +131,10 @@ export function BudgetMeter({ budget, className }: { budget: Budget; className?:
   )
 }
 
-/** A word on how an allowance is doing against the time it has to last. */
-export function PaceChip({ pace }: { pace: Pace }) {
-  const tone = pace === 'spend' ? 'bg-ok-soft text-ok' : pace === 'save' ? 'bg-warn-soft text-warn' : pace === 'out' ? 'bg-bad-soft text-bad' : 'bg-hover text-ink-3'
-  return <span className={cn('rounded-full px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap', tone)}>{paceWord(pace)}</span>
+/** A word on how an allowance is doing against the time it has to last. `model`: it is one model's own, and the others still work. */
+export function PaceChip({ pace, model }: { pace: Pace; model?: string }) {
+  const tone = model ? 'bg-hover text-ink-3' : pace === 'spend' ? 'bg-ok-soft text-ok' : pace === 'save' ? 'bg-warn-soft text-warn' : pace === 'out' ? 'bg-bad-soft text-bad' : 'bg-hover text-ink-3'
+  return <span className={cn('rounded-full px-1.5 py-px text-[10.5px] font-medium whitespace-nowrap', tone)}>{model ? `${model} ${paceWord(pace)}` : paceWord(pace)}</span>
 }
 
 export function UsageBar({ window: w, label, sub, pace }: { window?: UsageWindow; label: string; sub?: string; pace?: Pace }) {

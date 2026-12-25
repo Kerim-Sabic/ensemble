@@ -21,9 +21,9 @@ export const wantKey = (w: Want): string => (w.kind === 'inbox' ? 'inbox' : `${w
 /**
  * One place where the user is wanted, as a row: the chat and its project, what is asked of them, and the step it
  * leads to. One click opens the chat on the teammate concerned with the row in question in view. It never answers,
- * retries or sends anything.
+ * retries or sends anything. `named`: the question itself stands right below, so the row only says which chat it is.
  */
-export function NeedsYouRow({ want, dense }: { want: Want; dense?: boolean }) {
+export function NeedsYouRow({ want, dense, named }: { want: Want; dense?: boolean; named?: boolean }) {
   const chat = useStore((s) => (want.kind === 'chat' ? s.chats.find((c) => c.id === want.chatId) : undefined))
   const who = useStore((s) => (want.kind === 'chat' && want.accountId ? s.members[want.accountId]?.name : undefined))
   const folder = useStore((s) => (chat?.folderId ? s.folders.find((f) => f.id === chat.folderId)?.name : undefined))
@@ -41,10 +41,10 @@ export function NeedsYouRow({ want, dense }: { want: Want; dense?: boolean }) {
       type="button"
       data-want={wantKey(want)}
       onClick={() => goWant(want)}
-      aria-label={`${title}, ${project}. ${d.reason}. ${d.action}.`}
+      aria-label={`${title}, ${project}. ${d.reason}. ${named ? 'Open' : d.action}.`}
       className={cn(
         'group/want grid w-full items-center gap-x-3 rounded-[10px] px-2.5 text-left transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--link)]',
-        dense ? 'grid-cols-[16px_minmax(0,1fr)_auto] py-1.5' : 'grid-cols-[16px_minmax(0,1fr)_auto] py-2 @[760px]/needs:grid-cols-[16px_minmax(0,1fr)_minmax(0,22%)_176px]',
+        dense ? 'grid-cols-[16px_minmax(0,1fr)_auto] py-1.5' : 'grid-cols-[16px_minmax(0,1fr)_auto] py-2 @[760px]/needs:grid-cols-[16px_minmax(0,1fr)_72px_minmax(0,20%)_150px]',
       )}
     >
       <Icon aria-hidden className={cn('size-[15px] shrink-0', d.tone === 'warn' ? 'text-warn' : d.tone === 'bad' ? 'text-bad' : 'text-ink-3')} strokeWidth={1.9} />
@@ -52,14 +52,14 @@ export function NeedsYouRow({ want, dense }: { want: Want; dense?: boolean }) {
         <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="min-w-0 truncate text-[13px] font-medium text-ink">{title}</span>
           {/* Where it is, small and quiet beside the title, whenever the project column is not there to say it. */}
-          <span data-project className={cn('max-w-[45%] shrink-0 truncate text-[11.5px] text-ink-4', !dense && '@[760px]/needs:hidden')}>{project}</span>
+          <span data-project className={cn('max-w-[45%] shrink-0 truncate text-[11.5px] text-ink-4', !dense && '@[760px]/needs:hidden')}>{at && <span className="tabular">{at} · </span>}{project}</span>
         </span>
-        <span className={cn('block truncate text-[12px]', d.tone === 'warn' ? 'text-warn' : d.tone === 'bad' ? 'text-bad' : 'text-ink-3')}>{d.reason}</span>
+        {!named && <span className={cn('block truncate text-[12px]', d.tone === 'warn' ? 'text-warn' : d.tone === 'bad' ? 'text-bad' : 'text-ink-3')}>{d.reason}</span>}
       </span>
+      {!dense && <span className="tabular hidden text-right text-[12px] text-ink-4 @[760px]/needs:block">{at}</span>}
       {!dense && <span className="hidden truncate text-[12px] text-ink-3 @[760px]/needs:block">{project}</span>}
       <span className="flex shrink-0 items-center justify-end gap-2 text-[12px]">
-        {at && <span className="tabular text-ink-4">{at}</span>}
-        <span className="font-medium text-ink-2 group-hover/want:text-ink">{d.action}</span>
+        <span className="font-medium text-ink-2 group-hover/want:text-ink">{named ? 'Open' : d.action}</span>
         <ArrowUpRight aria-hidden className="size-3.5 text-ink-4 group-hover/want:text-ink-2" />
       </span>
     </button>

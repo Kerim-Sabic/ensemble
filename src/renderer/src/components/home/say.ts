@@ -1,6 +1,7 @@
 // The one sentence that matters most right now (9.0): the start page says it above the message box, and Mission
 // control as its headline. Sums only, so every mix can be checked without a window (scripts/checks/home90.ts).
 import { needCount, needWords, wantDetail, wantSentence, type Want } from '../../lib/travel'
+import { plain } from '../auto/plain'
 
 export interface Moment {
   /** What needs the person (needs.ts), most pressing first. */
@@ -52,10 +53,52 @@ export function sayNow(m: Moment): Said {
   const n = needCount(m.needs)
   if (n) {
     const first = m.needs[0]
-    const one = m.needs.length === 1 && n === 1
-    return { kind: 'needs', title: one ? about(first) : needWords(n), sub: line(one ? also : [`First: ${about(first)}`, ...(on.length ? [work] : [])]), act: { label: wantDetail(first).action, want: first } }
+    // Said by its name only when nothing under the box says it: several have their rows there, and an OK or a question its card.
+    const one = m.needs.length === 1 && n === 1 && !(first.kind === 'chat' && first.why === 'ok')
+    return { kind: 'needs', title: one ? about(first) : needWords(n), sub: line(m.needs.length === 1 ? also : on.length ? [work] : []), act: { label: wantDetail(first).action, want: first } }
   }
   if (m.ready.length) return { kind: 'ready', title: read, sub: line([...(m.ready.length > 1 ? [`First: ${about(m.ready[0])}`] : []), ...(on.length ? [work] : [])]) || 'Nothing needs you.', act: { label: 'Read it', want: m.ready[0] } }
   if (on.length) return { kind: 'work', title: work, sub: 'Nothing needs you.', act: { label: 'Watch', watch: on[0] } }
   return { kind: 'quiet', title: greeting(m.hour), sub: line(['Nothing needs you', ...(m.last ? [`You were last in “${name(m.last)}”`] : [])]), ...(m.last ? { act: { label: 'Go back to it', open: m.last } } : {}) }
+}
+
+/** Too short to say anything: "Done.", "All set." */
+const says = (t: string): boolean => t.split(/\s+/).length > 2
+
+/**
+ * The first real sentence of what somebody wrote, for a small window. Headings, code and tables are passed over, and so
+ * is a bare "Done." when something follows. Of a text that is only a list its first point, never the points in a row.
+ * `more`: the text is still being written, so its last sentence may not be whole yet and is left out.
+ */
+export function firstSentence(text: string, more = false, max = 200): string {
+  const body = text
+    .slice(0, 4000)
+    .replace(/^\s*outcome:\s*\w+\s*\.?[ \t]*(\n|$)/i, '')
+    .replace(/```[\s\S]*?(```|$)/g, '\n\n')
+  const lead: string[] = []
+  const prose: string[] = []
+  const points: string[] = []
+  // Lines of prose that follow one another are one paragraph.
+  let run: string[] = []
+  const close = (whole: boolean): void => {
+    const t = plain(run.join(' '))
+    run = []
+    if (!t) return
+    const parts = t.split(/(?<=[.!?…])\s+(?=[^\p{Ll}])/u)
+    if (!whole && !/[.!?…]$/.test(parts[parts.length - 1])) parts.pop()
+    // "Here is what I found:" promises what is not shown.
+    for (const p of parts) (/:$/.test(p) ? lead : prose).push(p)
+  }
+  const lines = body.split('\n')
+  lines.forEach((l, i) => {
+    const last = more && i === lines.length - 1
+    const point = /^\s*(?:[-*+]|\d+[.)])\s+(.*)/.exec(l)
+    const skip = !l.trim() || /^\s*(\||#{1,6}\s|([-*_]\s*){3,}$)/.test(l) || /^\s*(\*\*|__)[^*_]+\1:?\s*$/.test(l)
+    if (!skip && !point) return void run.push(l)
+    close(true)
+    if (point && !last) points.push(plain(point[1]))
+  })
+  close(!more)
+  const found = prose.find(says) || points.find(says) || lead.find(says)?.replace(/:$/, '.') || prose[0] || points[0] || ''
+  return found.length > max ? shortName(found, max) : found
 }

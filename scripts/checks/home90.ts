@@ -6,7 +6,7 @@ import { addedIn, branchesIn, changedIn, emptyFolder, fromRecord, NextSteps, run
 import { ago, askedOf, branchWords, chatStep, CHAT_FRESH, dismiss, DISMISSED_MAX, finishedLine, gitSteps, NEXT_MAX, planOf, plainName, rankSteps, readDismissed, type ChatFacts, type GitFacts } from '../../src/shared/next-steps'
 import { gitBeyond, startupMark, StartupSeen } from '../../src/main/startup'
 import { firstTime, MOST, ORDER, pageOf, readyToRead, ROOM } from '../../src/renderer/src/components/home/order'
-import { sayNow, shortName } from '../../src/renderer/src/components/home/say'
+import { firstSentence, sayNow, shortName } from '../../src/renderer/src/components/home/say'
 import { FIRST, FIRST_EMPTY } from '../../src/renderer/src/components/home/starters'
 import { needRows } from '../../src/renderer/src/components/watches/words'
 import { needCount, needsPerson, needWords, wantChip, wants as wantsOf, wantSentence, wantSignature, type Want, type WantInput } from '../../src/renderer/src/lib/travel'
@@ -619,14 +619,26 @@ export default async function (c: Ctx): Promise<void> {
       return [s.title, s.sub, s.act?.label]
     }
     same('sentence: one thing is said by its name, with its own step', say({ needs: [chatWant('Checkout', 'review', 3)], working: ['Search'] }), ['“Checkout” has 3 changes to review', '“Search” is at work.', 'Review'])
-    same('sentence: several are counted, and the first is named', say({ needs: [chatWant('Checkout', 'ok'), chatWant('Search', 'review', 1)] }), ['2 need you', 'First: “Checkout” needs your OK.', 'Decide'])
+    same('sentence: several are counted, and their rows below name them', say({ needs: [chatWant('Checkout', 'ok'), chatWant('Search', 'review', 1)] }), ['2 need you', '', 'Decide'])
+    same('sentence: one OK is counted too, its card right below says the rest', say({ needs: [chatWant('Checkout', 'ok')], working: ['Search'] }), ['1 needs you', '“Search” is at work.', 'Decide'])
     same('sentence: then what is ready to read', say({ ready: [chatWant('Report', 'reply')] }), ['“Report” is ready to read', 'Nothing needs you.', 'Read it'])
     same('sentence: then who is at work', say({ working: ['Search', 'Docs'] }), ['2 chats are at work', 'Nothing needs you.', 'Watch'])
-    same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['“Checkout” needs your OK', '', 'Decide'])
-    same('sentence: whatever it needs, no chat is said as needing the person and as at work', say({ needs: [chatWant('Search', 'ok'), chatWant('Checkout', 'review', 1)], working: ['Checkout', 'Search', 'Docs'] })[1], 'First: “Search” needs your OK. “Docs” is at work.')
+    same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['1 needs you', '', 'Decide'])
+    same('sentence: whatever it needs, no chat is said as needing the person and as at work', say({ needs: [chatWant('Search', 'ok'), chatWant('Checkout', 'review', 1)], working: ['Checkout', 'Search', 'Docs'] })[1], '“Docs” is at work.')
     same('sentence: otherwise a quiet greeting, by the hour', [say({ hour: 9 })[0], say({ hour: 14 })[0], say({ hour: 23 })[0], say({ hour: 3 })[0]], ['Good morning', 'Good afternoon', 'Good evening', 'Good evening'])
     same('sentence: with the way back to the last chat', say({ last: 'Docs' }), ['Good morning', 'Nothing needs you. You were last in “Docs”.', 'Go back to it'])
     same('sentence: a long name is cut between words', [shortName('Rewrite the onboarding emails so that each one says a single thing'), shortName('Build the checkout: a cart, a payment form and the tests')], ['Rewrite the onboarding emails…', 'Build the checkout: a cart…'])
+    const table = '| Product | Tiers | Source |\n| --- | --- | --- |\n| Example.com | $0 / $29 / $99 | example.com/pricing |'
+    same('at work: the first real sentence, never a table, a list, a heading or code', [
+      firstSentence(`Done.\n${table}\n\nThe middle tier is the cheapest at Example.org. It has more seats.`),
+      firstSentence(`## Result\nOutcome of the work\nis **good**. More follows.`),
+      firstSentence('Outcome: done\n```ts\nconst a = 1\n```\nThe page is ready to look at. Tests pass.'),
+      firstSentence('Here is what I did:\n- Wrote the `pricing` page\n- Added the route'),
+      firstSentence('It works in other shops, e.g. in Norway. Next.'),
+    ], ['The middle tier is the cheapest at Example.org.', 'Outcome of the work is good.', 'The page is ready to look at.', 'Wrote the pricing page', 'It works in other shops, e.g. in Norway.'])
+    same('at work: with nothing but a table its word before it, or nothing', [firstSentence(`Done.\n${table}`), firstSentence(table), firstSentence('Prices of three products:\n' + table), firstSentence('')], ['Done.', '', 'Prices of three products.', ''])
+    same('at work: a sentence still being written waits until it is whole', [firstSentence('The page is rea', true), firstSentence('The page is ready. Now the te', true), firstSentence('- Wrote the pric', true), firstSentence('The page is rea')], ['', 'The page is ready.', '', 'The page is rea'])
+    check('at work: a long one is cut between words', /\w…$/.test(firstSentence('many words '.repeat(60))) && firstSentence('many words '.repeat(60)).length <= 201)
     check('sentence: and never to a stump, or past its room', [shortName('x'.repeat(80)), shortName('A supercalifragilisticexpialidocious name')].every((x) => x.length <= 35 && x.length > 20))
   }
 }

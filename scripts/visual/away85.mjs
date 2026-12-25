@@ -43,7 +43,7 @@ const setup = `
     const p = page(); const out = []
     if (p.scrollWidth > p.clientWidth + 1) out.push('sideways ' + p.scrollWidth + '>' + p.clientWidth)
     for (const el of p.querySelectorAll('h1,h2,h3,p')) { const r = el.getBoundingClientRect(); if (r.width && r.right > p.getBoundingClientRect().right) out.push('over the edge: ' + el.textContent.slice(0, 40)) }
-    const h = [...p.querySelectorAll('h2')].find(e => e.textContent === 'Decide here')
+    const h = [...p.querySelectorAll('h2')].find(e => e.textContent === 'Needs you')
     return (out.length ? 'LAYOUT ' + out.join('; ') : 'layout ok, ' + p.scrollHeight + ' high') + (h ? ', needs you at ' + Math.round(h.getBoundingClientRect().top + p.scrollTop) : '') + ', chips: ' + p.querySelectorAll('[data-away-chip]').length + ', rows with a title: ' + [...p.querySelectorAll('[data-away-row]')].filter(e => e.title).length + '/' + p.querySelectorAll('[data-away-row]').length + ', wide figures on words: ' + [...p.querySelectorAll('.tabular')].filter(e => /[a-z]-|-[a-z]/i.test(e.textContent)).length + ', key: ' + (p.querySelector('[data-away-key]')?.innerText.replace(/\\s*\\n\\s*/g, ', ') || 'none')
   }
 `

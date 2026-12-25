@@ -64,6 +64,8 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
   }, [budget])
   const tier = advice ? modelForTier(status?.models || [], advice.tier)?.label || (advice.tier === 'top' ? budget.top?.label || 'its strongest model' : advice.tier === 'strong' ? 'the next model down' : 'its everyday model') : null
   const runs = tier ? `Runs ${tier}${advice?.effort ? ', high effort' : ''}: ${advice?.why}.` : account.model ? `Set to ${status?.models?.find((m) => m.value === account.model)?.label || account.model}.` : ''
+  // The strongest model's own allowance is gone and the others go on: no reason for red.
+  const spent = tight && tight.w === budget.top && tight.w.pace === 'out' ? budget.top.label : undefined
   const pct = tight ? Math.round(tight.w.left * 100) : 0
   return (
     <button
@@ -86,7 +88,7 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
         ) : tight ? (
           <>
             <span className="block h-[4px] w-[96px] shrink-0 overflow-hidden rounded-full bg-line" aria-hidden>
-              <span className={cn('block h-full rounded-full', tight.w.pace === 'save' ? 'bg-warn' : tight.w.pace === 'out' ? 'bg-bad' : 'bg-ink-3')} style={{ width: `${Math.max(pct, 2)}%` }} />
+              <span className={cn('block h-full rounded-full', tight.w.pace === 'save' ? 'bg-warn' : tight.w.pace === 'out' && !spent ? 'bg-bad' : 'bg-ink-3')} style={{ width: `${Math.max(pct, 2)}%` }} />
             </span>
             <span className="min-w-0 truncate text-[12px] text-ink-3">
               <span className="tabular font-medium text-ink-2">{pct}% left</span> {tight.label}
@@ -99,8 +101,8 @@ function AccountLine({ account, lead }: { account: Account; lead: boolean }) {
       </span>
       <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-3">
         {/* An account with nothing left does no work: its agents wait until it refills. */}
-        {working > 0 && !(tight && tight.w.pace === 'out') && <span className="tabular">{working} working</span>}
-        {!out && tight && (tight.w.pace === 'save' || tight.w.pace === 'out') && <PaceChip pace={tight.w.pace} />}
+        {working > 0 && !(tight && tight.w.pace === 'out' && !spent) && <span className="tabular">{working} working</span>}
+        {!out && tight && (tight.w.pace === 'save' || tight.w.pace === 'out') && <PaceChip pace={tight.w.pace} model={spent} />}
         <ChevronRight aria-hidden className="size-3.5 text-ink-4 opacity-0 transition-opacity group-hover/acc:opacity-100 group-focus-visible/acc:opacity-100" />
       </span>
     </button>

@@ -43,11 +43,11 @@ const ICON: Record<AwayEnd, typeof Check> = { waiting: CircleDot, broke: CircleA
 const MOST = 9
 
 /**
- * The note a good colleague would leave: what needs the person, what went wrong, what got done, what is still going.
+ * The note a good colleague would leave: what needs the person (`children`, whole and with its buttons), what went wrong, what got done, what is still going.
  * One line per chat, each leading to its place below, with the hours it was worked on beside it in the colours of
  * those who did it.
  */
-export function Note({ digest, title, when, corner, lines, onLine }: { digest: AwayDigest; title: string; when: string; corner?: ReactNode; lines: NoteLine[]; onLine(id: string): void }) {
+export function Note({ digest, title, when, corner, lines, onLine, children }: { digest: AwayDigest; title: string; when: string; corner?: ReactNode; children?: ReactNode; lines: NoteLine[]; onLine(id: string): void }) {
   const { from, to } = digest
   // What asks for something always has its line. What got done takes the room that is left.
   const first = lines.filter((l) => l.end === 'waiting' || l.end === 'broke')
@@ -68,6 +68,7 @@ export function Note({ digest, title, when, corner, lines, onLine }: { digest: A
         </div>
         {corner}
       </div>
+      {children && <div className="mt-8 mb-10">{children}</div>}
       {shown.length > 0 && (
         <div className="away-note" data-away-lines={shown.length}>
           <div aria-hidden className="away-hours tabular">

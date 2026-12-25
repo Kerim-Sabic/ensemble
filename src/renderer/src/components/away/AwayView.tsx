@@ -6,7 +6,7 @@ import { reviewWords } from '@shared/work-copies'
 import { awayFor, countsOf, endOf, headline, opening, partWords, type AwayBefore, type AwayDigest, type AwayMade, type AwayStory, type AwayTask } from '@shared/away'
 import { agentKey, leadOf, useStore, type Modal } from '@/store'
 import { goWant, openInbox, useWants } from '@/lib/goto'
-import { wantSentence, type Want } from '@/lib/travel'
+import type { Want } from '@/lib/travel'
 import { accentVars, api, baseName, cn, folderLabel, relative } from '@/lib/util'
 import { friendlyError } from '@/lib/friendlyError'
 import { plain } from '../auto/plain'
@@ -140,45 +140,60 @@ export function AwayView() {
     el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
   }
 
-  // The note under the headline: who needs the person, then what went wrong, then what got done, in the order of the
-  // lists below, each in a line.
-  const about = (s: AwayStory | undefined, id: string): string => {
-    const w = needs.fresh.find((x) => x.kind === 'chat' && x.chatId === id)
-    if (w) return cap(wantSentence(w, '').replace(/^“”\s*/, ''))
-    const n = s?.tasks.filter((t) => t.review).length || 0
-    return n ? `Has ${reviewWords(n)}` : 'Needs you'
-  }
+  // The note: what went wrong, then what got done, each in a line. What needs the person stands above it, whole and with
+  // its buttons, so it has no line here.
   const lines: NoteLine[] = [
-    ...(needs.loose ? [{ id: 'inbox', title: 'Inbox', end: 'waiting' as const, says: several(needs.loose, 'question for you', 'questions for you') }] : []),
-    ...[...needs.chats].map((id) => {
-      const story = stories.find((s) => s.chatId === id)
-      return { id, story, at: story?.at, title: story?.title || useStore.getState().chats.find((c) => c.id === id)?.title || 'A chat', end: 'waiting' as const, says: about(story, id) }
-    }),
     ...broke.map((s) => ({ id: s.chatId, story: s, at: s.at, title: s.title, end: 'broke' as const, says: s.state === 'failed' && !s.part ? friendlyError(s.why).text : s.why || 'It was stopped before it finished.' })),
     ...done.map((s) => ({ id: s.chatId, story: s, at: s.at, title: s.title, end: ends.get(s.chatId)!, says: s.words ? plain(opening(s.words.text, 160).text) : s.fileCount ? several(s.fileCount, 'file changed', 'files changed') : 'Finished' })),
     ...running.map((s) => ({ id: s.chatId, story: s, title: s.title, end: 'running' as const, says: s.resumesAt ? `Out of allowance. Goes on by itself at ${clock(s.resumesAt)}` : s.later ? 'It ended after you came back' : 'Not done yet' })),
   ]
 
+  // Beside whatever comes first on the page.
+  const aside = (
+    <aside className="min-w-0 space-y-10 @[900px]:sticky @[900px]:top-6 @[900px]:self-start">
+      {running.length > 0 && (
+        <Section title={running.some((s) => s.later) ? 'Running when you came back' : 'Still running'} small>
+          <ul className="-mx-2 space-y-0.5">
+            {running.map((s) => (
+              <Running key={s.chatId} story={s} />
+            ))}
+          </ul>
+        </Section>
+      )}
+      {digest.workers.length > 0 && <Workers digest={digest} />}
+      {needs.older > 0 && (
+        <button type="button" onClick={openInbox} className="block w-full rounded-[10px] bg-surface-2 px-3 py-2.5 text-left text-[12.5px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
+          {several(needs.older, 'chat', 'chats')} needed you before you left. <span className="font-medium text-ink">See {needs.older === 1 ? 'it' : 'them'} in the Inbox</span>
+        </button>
+      )}
+    </aside>
+  )
+  const columns = 'grid grid-cols-1 gap-x-14 gap-y-10 @[900px]:grid-cols-[minmax(0,1fr)_264px]'
+
   return (
     <div ref={page} tabIndex={-1} role="region" aria-label="While you were away" className="h-full overflow-y-auto bg-surface outline-none" data-away-page data-view-scope>
       <div className="@container mx-auto w-full max-w-[1120px] px-4 pt-3 pb-16 sm:px-6">
-        <Note digest={digest} title={title} when={note} lines={lines} onLine={(id) => go(id)} corner={<ScopePick scope={scope} onPick={(v) => void load(v)} />} />
+        <Note digest={digest} title={title} when={note} lines={lines} onLine={(id) => go(id)} corner={(absence || scope === 'day') && <ScopePick scope={scope} onPick={(v) => void load(v)} />}>
+          {waits && (
+            <div className={columns}>
+              <Section title="Needs you">
+                <div className="space-y-8">
+                  {needs.fresh.filter((w) => w.kind === 'inbox').map((w) => <Need key={wantKey(w)} want={w} first />)}
+                  {[...needs.chats].map((id, k) => (
+                    <Waiting key={id} first={!k && !needs.loose} wants={needs.fresh.filter((w) => w.kind === 'chat' && w.chatId === id)} story={stories.find((s) => s.chatId === id)} names={names} atWork={needs.on.includes(id)} />
+                  ))}
+                </div>
+              </Section>
+              {aside}
+            </div>
+          )}
+        </Note>
 
         {nothing && !running.length ? (
           <Quiet absence={!!absence} before={digest.before || []} names={names} />
         ) : (
-          <div className="mt-9 grid grid-cols-1 gap-x-14 gap-y-10 @[900px]:grid-cols-[minmax(0,1fr)_264px]">
+          <div className={cn('mt-9', columns)}>
             <div className="min-w-0 space-y-12">
-              {waits && (
-                <Section title="Decide here">
-                  <div className="space-y-8">
-                    {needs.fresh.filter((w) => w.kind === 'inbox').map((w) => <Need key={wantKey(w)} want={w} first />)}
-                    {[...needs.chats].map((id, k) => (
-                      <Waiting key={id} first={!k && !needs.loose} wants={needs.fresh.filter((w) => w.kind === 'chat' && w.chatId === id)} story={stories.find((s) => s.chatId === id)} names={names} atWork={needs.on.includes(id)} />
-                    ))}
-                  </div>
-                </Section>
-              )}
               {broke.length > 0 && (
                 <Section title="Did not finish">
                   <div className="divide-y divide-line">
@@ -202,23 +217,7 @@ export function AwayView() {
               )}
               {!waits && !broke.length && !done.length && <p className="text-[14px] text-ink-2">Nothing has finished yet, and nothing needs you.</p>}
             </div>
-            <aside className="min-w-0 space-y-10 @[900px]:sticky @[900px]:top-6 @[900px]:self-start">
-              {running.length > 0 && (
-                <Section title={running.some((s) => s.later) ? 'Running when you came back' : 'Still running'} small>
-                  <ul className="-mx-2 space-y-0.5">
-                    {running.map((s) => (
-                      <Running key={s.chatId} story={s} />
-                    ))}
-                  </ul>
-                </Section>
-              )}
-              {digest.workers.length > 0 && <Workers digest={digest} />}
-              {needs.older > 0 && (
-                <button type="button" onClick={openInbox} className="block w-full rounded-[10px] bg-surface-2 px-3 py-2.5 text-left text-[12.5px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
-                  {several(needs.older, 'chat', 'chats')} needed you before you left. <span className="font-medium text-ink">See {needs.older === 1 ? 'it' : 'them'} in the Inbox</span>
-                </button>
-              )}
-            </aside>
+            {!waits && aside}
           </div>
         )}
       </div>
@@ -226,6 +225,7 @@ export function AwayView() {
   )
 }
 
+/** Which stretch the page tells. Only where there are two: with no absence on record it is the last 24 hours, and the line says so. */
 function ScopePick({ scope, onPick }: { scope: AwayScope; onPick(v: AwayScope): void }) {
   return (
     <span role="group" aria-label="Which time to show">
@@ -400,8 +400,8 @@ function Pending({ want, accountId, itemId }: { want: Extract<Want, { kind: 'cha
   if (item?.kind !== 'permission' && item?.kind !== 'question') return <div className="mt-2"><NeedsYouRow want={{ ...want, accountId, itemId, more: undefined }} dense /></div>
   return (
     <div>
-      {/* A question says itself who asks. */}
-      {item.kind === 'permission' && (
+      {/* A question says itself who asks, and so does a step that waits for an OK. */}
+      {item.kind === 'permission' && !!item.social && (
         <p className="mt-3 -mb-1.5 flex items-center gap-1.5 text-[12.5px] text-ink-2">
           <Orb account={asker} size={15} /> {asker?.name || 'A teammate'} asks
         </p>
