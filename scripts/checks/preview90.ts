@@ -90,6 +90,11 @@ export default async (c: Ctx): Promise<void> => {
   const flood = new Request('http://x/', { method: 'POST', duplex: 'half', body: new ReadableStream({ pull(c) { handed++; c.enqueue(new Uint8Array(1024 * 1024).fill(97)) } }) } as RequestInit)
   check('preview90: of what a page posts only the first bytes are read', (await firstBytes(flood, 200)) === 'a'.repeat(200) && handed <= 3 && (await firstBytes(new Request('http://x/'), 200)) === '', `${handed} MB`)
 
+  const left: string[] = []
+  const goes = (body: string, method = 'POST'): Promise<Response> => serveSite(site, { url: `ensemble-site://${site.id}/.ensemble/out`, method, body: async (most) => body.slice(0, most), onOut: (u) => left.push(u) })
+  same('preview90: a page may say it would go elsewhere, and only say it', [(await goes('https://example.com/x')).status, (await goes('')).status, (await goes('', 'GET')).status, left], [204, 204, 404, ['https://example.com/x', '']])
+  check('preview90: no page beside the chat can take the window with it', /'sandbox allow-scripts allow-same-origin allow-forms'/.test(fs.readFileSync('src/main/preview/index.ts', 'utf8')) && /append\('Content-Security-Policy', IN_ITS_FRAME\)/.test(fs.readFileSync('src/main/preview/index.ts', 'utf8')))
+
   // ----- which folder a page is served from -----
   put('web/pages/deep/shop.html', '<link href="../../css/x.css"><img src="/img/logo.png">')
   put('web/css/x.css', 'a{}')

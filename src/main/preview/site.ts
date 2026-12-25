@@ -122,13 +122,18 @@ const HEADERS = {
 
 const ASKED = '/.ensemble/asked'
 const ASKED_BYTES = 200
+/** Where a page says that it would go elsewhere: with the address for a link (point.ts), without one when it left by itself. */
+const OUT = '/.ensemble/out'
+const OUT_CHARS = 4_000
 
 // Runs before anything of the page's own and takes itself out again. It tells which hosts the policy kept away (the
 // person can then allow the web for this page) and takes away WebRTC, so a page that only looks for it goes on without
-// it. What really keeps WebRTC in is REACH: a page can get at it again through a frame of its own. On one line, so a
-// line number in an error of the page is the one in its file.
+// it. What really keeps WebRTC in is REACH: a page can get at it again through a frame of its own. And a page that sends
+// itself elsewhere stays as it is: what REACH stops would leave an error page in its place. On one line, so a line
+// number in an error of the page is the one in its file.
 const PRELUDE = `<script>(()=>{const f=window.fetch,seen=new Set();for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceTransport'])try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})}catch(e){}
 document.addEventListener('securitypolicyviolation',e=>{try{const u=new URL(e.blockedURI);if(!/^(https?|wss?):$/.test(u.protocol)||seen.has(u.host)||seen.size>${SITE_LIMITS.asked})return;seen.add(u.host);f('${ASKED}',{method:'POST',body:u.host}).catch(()=>{})}catch(x){}},true);
+try{navigation.addEventListener('navigate',e=>{try{const u=new URL(e.destination.url);if(u.protocol!=='about:'&&(u.protocol!==location.protocol||u.host!==location.host)){e.preventDefault();if(/^https?:$/.test(u.protocol))f('${OUT}',{method:'POST'}).catch(()=>{})}}catch(x){}})}catch(e){}
 document.currentScript.remove()})()</script>`.replace(/\n/g, '')
 
 /** Our script goes first in the page, after its doctype so the page keeps its layout mode (shared/page-start.ts). */
@@ -142,7 +147,7 @@ const words = (status: number, text: string): Response =>
     status, headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" },
   })
 
-export interface SiteRequest { url: string; method: string; range?: string | null; body?: (most: number) => Promise<string>; onAsked?: (host: string) => void }
+export interface SiteRequest { url: string; method: string; range?: string | null; body?: (most: number) => Promise<string>; onAsked?: (host: string) => void; onOut?: (url: string) => void }
 
 /** The first bytes of what a page posted, as text. The rest is never read: a page may send as much as it likes. */
 export async function firstBytes(req: Request, most: number): Promise<string> {
@@ -175,6 +180,10 @@ export async function serveSite(site: Site, req: SiteRequest): Promise<Response>
       site.asked.add(host)
       req.onAsked?.(host)
     }
+    return new Response(null, { status: 204, headers: HEADERS })
+  }
+  if (u.pathname === OUT && req.method === 'POST') {
+    req.onOut?.((await req.body?.(OUT_CHARS)) || '')
     return new Response(null, { status: 204, headers: HEADERS })
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return words(405, 'Not available here')

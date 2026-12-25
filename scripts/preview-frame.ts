@@ -39,6 +39,7 @@ async function main(): Promise<void> {
     if (req.url === '/go') { res.setHeader('content-type', 'text/html'); return res.end('<title>Elsewhere</title>elsewhere') }
     res.setHeader('content-type', 'text/html')
     res.setHeader('x-frame-options', 'DENY')
+    res.setHeader('connection-allowlist', '(response-origin)')
     res.setHeader('content-security-policy', "default-src * 'unsafe-inline'; frame-ancestors 'none'")
     if (req.url === '/') res.setHeader('set-cookie', ['session=abc; Path=/; HttpOnly; SameSite=Lax'])
     if (req.url === '/who') return res.end(req.headers.cookie || 'nobody')
@@ -192,6 +193,35 @@ async function main(): Promise<void> {
   wc.debugger.detach()
   if (real) check('after a click it opens in the browser, and the page stays', await until(() => outside.includes('https://example.com/x'), 2000) && (await inPage('document.title')) === 'Pricing', `${outside.join()} ${await inPage('document.title')} ${JSON.stringify(at)} ${await inPage('window.hit')}`)
   outside.length = 0
+  // The same with a press that is only said to be one, so it is seen without a real mouse too, offline and allowed online.
+  for (const online of [false, true]) {
+    results.online(o.id, online)
+    await pause(1_100)
+    await until(async () => (await inPage('document.readyState')) === 'complete')
+    await inPage('window.mark=1')
+    await inApp("document.getElementById('f').focus()")
+    await child().executeJavaScript("document.getElementById('out').click()", true).catch(() => undefined)
+    check(`a pressed link opens in the browser, and the page stays as it is (${online ? 'online' : 'offline'})`, await until(() => outside.length > 0, 2000) && outside.join() === 'https://example.com/x' && (await inPage('document.title+window.mark')) === 'Pricing1' && wc.getURL().startsWith('file:'), `${outside.join()} ${await inPage('document.title+window.mark')} ${wc.getURL().slice(0, 40)}`)
+    outside.length = 0
+  }
+  results.online(o.id, false)
+  await until(async () => (await inPage('document.title+window.mark')) === 'Pricingundefined')
+  await inPage("window.mark=2;location.href='https://example.com/z'")
+  await pause(700)
+  check('a page that sends itself to the web is there afterwards', (await inPage('document.title')) === 'Pricing' && !outside.length, `${await inPage('document.title+window.mark')} ${child().url.slice(0, 60)}`)
+
+  // One that gets around all that and takes a press for it: at worst its own frame, never the window.
+  for (const [how, js] of Object.entries({
+    'the window by its address': "top.location.href='https://example.com/top'",
+    'the window by a form': "(()=>{const f=document.createElement('form');f.action='https://example.com/form';f.target='_top';document.body.append(f);HTMLFormElement.prototype.submit.call(f)})()",
+    'the window by a link in a frame of its own': "(()=>{const f=document.createElement('iframe');document.body.append(f);const a=f.contentDocument.createElement('a');a.href='https://example.com/a';a.target='_top';f.contentDocument.body.append(a);a.click()})()",
+    'its own frame at most, with the script gone around': "window.URL=null;location.href='https://example.com/own'",
+  })) {
+    void child()?.executeJavaScript(js, true).catch(() => undefined)
+    await pause(900)
+    check(`a hostile page with a press takes ${how.startsWith('its own') ? how : `neither the app nor ${how}`}`, wc.getURL().startsWith('file:') && (how.startsWith('its own') || !!child()?.url.startsWith(`${SITE_SCHEME}://`)) && !outside.length, `${wc.getURL().slice(0, 50)} ${child()?.url.slice(0, 50)} ${outside.join()}`)
+  }
+  await load(o)
 
   // ----- allowing the web -----
   await inPage('window.mark=2')
@@ -223,6 +253,12 @@ async function main(): Promise<void> {
   const buy = await frames.point(prog.id, await inPage<{ x: number; y: number }>("(()=>{const r=document.getElementById('buy').getBoundingClientRect();return{x:r.x+4,y:r.y+4}})()") as { x: number; y: number })
   check('and can be pointed at', buy?.selector === '#buy', JSON.stringify(buy))
   check('its sign-in works in the frame', (await inPage("fetch('/who').then(r=>r.text())")) === 'session=abc', String(await inPage("fetch('/who').then(r=>r.text())")))
+  outside.length = 0
+  await pause(1_100)
+  await inApp("document.getElementById('f').focus()")
+  void child().executeJavaScript("(()=>{const a=document.createElement('a');a.href='https://example.com/prog';document.body.append(a);a.click()})()", true).catch(() => undefined)
+  check('a pressed link in it opens in the browser, and the app stays, whatever the program says of its connections', await until(() => outside.length > 0, 2000) && outside.join() === 'https://example.com/prog' && wc.getURL().startsWith('file:') && (await inPage('document.title')) === 'Shop', `${outside.join()} ${wc.getURL().slice(0, 40)}`)
+  outside.length = 0
   await inApp(`document.getElementById('f').src='${away}/other'`)
   await pause(400)
   check('another port of this computer is not loaded', !reached.includes('other/other'), reached.join())

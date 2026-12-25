@@ -205,6 +205,20 @@ export class PreviewFrames implements FrameSide {
     return true
   }
 
+  /**
+   * A served page says a link to elsewhere was pressed: it opens in the person's browser. The page may say so at any time,
+   * so the window is asked: a press in a frame counts as one in the window around it, and leaves the focus in that frame.
+   */
+  async out(id: string, url: string): Promise<void> {
+    const to = elsewhere(url)
+    const main = this.contents()?.mainFrame
+    if (!to || !main || this.holds(to) || Date.now() - this.left <= APART) return
+    const pressed = await this.run<boolean>(main, `(()=>{const f=document.activeElement;return !!navigator.userActivation&&navigator.userActivation.isActive&&f instanceof HTMLIFrameElement&&f.src.startsWith(${JSON.stringify(`${SITE_SCHEME}://${id}/`)})})()`)
+    if (pressed !== true || Date.now() - this.left <= APART) return
+    this.left = Date.now()
+    this.host.openExternal(to)
+  }
+
   /** Goes over one window: what its frames may load, and what they may start. */
   guard(contents: WebContents): void {
     if (this.guarded.has(contents)) return
@@ -248,6 +262,8 @@ export class PreviewFrames implements FrameSide {
       for (const [k, v] of Object.entries(d.responseHeaders || {})) {
         const name = k.toLowerCase()
         if (name === 'x-frame-options' && d.resourceType === 'subFrame') continue
+        // With this one a pressed link would put an error page where the app is, before anyone here is asked.
+        if (name === 'connection-allowlist') continue
         if (name === 'content-security-policy' && d.resourceType === 'subFrame') headers[k] = v.map((x) => x.replace(/(^|;)\s*frame-ancestors[^;]*/gi, '$1'))
         else if (name === 'set-cookie') headers[k] = v.map((x) => `${x.replace(/;\s*(samesite=[^;]*|secure)(?=;|$)/gi, '')}; SameSite=None; Secure`)
         else headers[k] = v

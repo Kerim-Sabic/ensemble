@@ -64,7 +64,7 @@ async function makeRoom(kind: Kind): Promise<Session> {
     ses.protocol.handle(SITE_SCHEME, async (req) => {
       const site = sites.get(new URL(req.url).hostname)
       if (!site) return new Response(null, { status: 404 })
-      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most) })
+      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onOut: () => { if (watch) watch.web = true } })
       if (res.status === 404) watch?.miss(req.url)
       res.headers.append('Content-Security-Policy', SANDBOX)
       return res
