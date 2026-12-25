@@ -39,7 +39,8 @@ export function fakeEngine(setup: FakeSetup): Engine {
   const open = new Map<string, OpenPreview & { online: boolean }>()
   const waiting = new Map<number, (v: unknown) => void>()
   let rid = 0
-  const chat = (): string => setup.shown[0]?.chatId || ''
+  let asked = ''
+  const chat = (): string => asked || setup.shown[0]?.chatId || ''
   const state = (chatId: string): ResultState => ({
     chatId,
     shown: setup.shown.map(({ html: _h, hangs: _n, asks: _a, ...s }) => ({ ...s, chatId })).sort((a, b) => b.at - a.at),
@@ -66,6 +67,7 @@ export function fakeEngine(setup: FakeSetup): Engine {
   const pub = (o: OpenPreview): OpenPreview => ({ ...o, asked: [...o.asked] })
   return {
     result: async (chatId) => {
+      asked = chatId
       setup.shown.forEach((s) => { s.chatId = chatId })
       return state(chatId)
     },

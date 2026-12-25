@@ -88,7 +88,8 @@ export function onPage(frame: () => HTMLIFrameElement | null, cb: (n: PageNote) 
 // in progress until it is sent, and then the message has it.
 
 /** A version as it was shown: a picture of the page on disk, or the picture itself kept in memory. */
-export interface Was { version: number; path?: string; bitmap?: ImageBitmap }
+/** A picture of one version as it was shown, and how far the page was scrolled then. */
+export interface Was { version: number; path?: string; bitmap?: ImageBitmap; scroll?: { x: number; y: number } }
 
 interface PinState {
   pins: Record<string, Pin[]>
@@ -99,7 +100,7 @@ interface PinState {
   /** A picture of each version of a page as it was shown, newest last: for "Before and now". Per thing on show. */
   shots: Record<string, Was[]>
   setPins(chatId: string, change: (pins: Pin[]) => Pin[]): void
-  addShot(shownId: string, version: number, what: { path?: string; bitmap?: ImageBitmap }): void
+  addShot(shownId: string, version: number, what: { path?: string; bitmap?: ImageBitmap; scroll?: { x: number; y: number } }): void
   clearSpot(): void
 }
 

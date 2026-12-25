@@ -75,14 +75,33 @@ export function pinSpot(box: Box, f: Fit): PinSpot {
   return { x: f.x + cx * f.scale, y: f.y + cy * f.scale, off }
 }
 
-/** Where the small name of the outlined element goes: above its corner, inside it when there is no room above. */
+/**
+ * Pins that are out of view wait at the edge as one count for each side, not as a pile of numbers on one spot.
+ * `near` is the one closest to what is in view: a click goes there.
+ */
+export function gathered<T extends { box: Box }>(list: T[], f: Fit): { off: NonNullable<PinSpot['off']>; near: T; count: number }[] {
+  const out: { off: NonNullable<PinSpot['off']>; near: T; count: number }[] = []
+  for (const side of ['above', 'below', 'left', 'right'] as const) {
+    const these = list.filter((x) => pinSpot(x.box, f).off === side)
+    if (!these.length) continue
+    const far = (x: T): number => (side === 'above' ? -(x.box.y + x.box.h) : side === 'below' ? x.box.y - f.h : side === 'left' ? -(x.box.x + x.box.w) : x.box.x - f.w)
+    out.push({ off: side, near: these.reduce((a, b) => (far(b) < far(a) ? b : a)), count: these.length })
+  }
+  return out
+}
+
+/**
+ * Where the small name of the outlined element goes: above its corner; under it when there is no room above (a
+ * button in the top bar), so the name never covers the words it names; inside only when the element fills the view.
+ */
 export function labelSpot(box: Box, f: Fit, height = 20): { x: number; y: number; inside: boolean } {
   const s = toStage(box, f)
   const top = f.y
-  const above = s.y - height - 2 >= top
-  const y = above ? s.y - height - 2 : Math.max(top + 2, Math.min(s.y + 2, f.y + f.h * f.scale - height - 2))
+  const bottom = f.y + f.h * f.scale
   const x = Math.max(f.x + 2, Math.min(s.x - 1, f.x + f.w * f.scale - 60))
-  return { x, y, inside: !above }
+  if (s.y - height - 2 >= top) return { x, y: s.y - height - 2, inside: false }
+  if (s.y + s.h + 2 + height <= bottom) return { x, y: s.y + s.h + 2, inside: false }
+  return { x, y: Math.max(top + 2, Math.min(s.y + 2, bottom - height - 2)), inside: true }
 }
 
 export type Side = 'right' | 'left' | 'below' | 'above' | 'over'
@@ -97,15 +116,31 @@ export function placeBubble(anchor: Box, size: Area, stage: Area, keep = { top: 
   const maxY = Math.max(keep.top, stage.h - size.h - keep.bottom)
   const cx = (v: number): number => Math.round(Math.max(m, Math.min(maxX, v)))
   const cy = (v: number): number => Math.round(Math.max(keep.top, Math.min(maxY, v)))
+  // Each side is taken only when the bubble fits there whole: an element scrolled out of view never drags it outside.
   const right = anchor.x + anchor.w + gap
-  if (right + size.w + m <= stage.w) return { x: Math.round(right), y: cy(anchor.y), side: 'right' }
+  if (right >= m && right + size.w + m <= stage.w) return { x: Math.round(right), y: cy(anchor.y), side: 'right' }
   const left = anchor.x - gap - size.w
-  if (left >= m) return { x: Math.round(left), y: cy(anchor.y), side: 'left' }
+  if (left >= m && left + size.w + m <= stage.w) return { x: Math.round(left), y: cy(anchor.y), side: 'left' }
   const below = anchor.y + anchor.h + gap
-  if (below + size.h + keep.bottom <= stage.h) return { x: cx(anchor.x), y: Math.round(below), side: 'below' }
+  if (below >= keep.top && below + size.h + keep.bottom <= stage.h) return { x: cx(anchor.x), y: Math.round(below), side: 'below' }
   const above = anchor.y - gap - size.h
-  if (above >= keep.top) return { x: cx(anchor.x), y: Math.round(above), side: 'above' }
+  if (above >= keep.top && above + size.h + keep.bottom <= stage.h) return { x: cx(anchor.x), y: Math.round(above), side: 'above' }
   return { x: cx(anchor.x + anchor.w - size.w - gap), y: cy(anchor.y + gap), side: 'over' }
+}
+
+export const CROP = { ratio: 3 / 2, min: 150, max: 300, pad: 10 }
+/**
+ * The part of the stage a spot's small picture shows: the whole element when it is small, the part that was clicked
+ * when it is large. Always the same shape, and never so wide that words in it stop being readable in a row of the chat.
+ * `hit` is where the click fell inside the element, from 0 to 1.
+ */
+export function cropOf(box: Box, f: Fit, hit?: { x: number; y: number }): Box {
+  const s = toStage(box, f)
+  const w = Math.max(CROP.min, Math.min(CROP.max, Math.max(s.w + CROP.pad * 2, (s.h + CROP.pad * 2) * CROP.ratio)))
+  const h = w / CROP.ratio
+  const along = (start: number, len: number, size: number, at: number): number =>
+    len + CROP.pad * 2 <= size ? start + len / 2 - size / 2 : Math.max(start - CROP.pad, Math.min(start + len + CROP.pad - size, start + len * Math.max(0, Math.min(1, at)) - size / 2))
+  return { x: Math.round(along(s.x, s.w, w, hit?.x ?? 0.5)), y: Math.round(along(s.y, s.h, h, hit?.y ?? 0.5)), w: Math.round(w), h: Math.round(h) }
 }
 
 /** Two corners of a drag, as a box. */
@@ -135,6 +170,8 @@ export interface Pin {
   state: 'draft' | 'sent' | 'done'
   /** The version that was on show when it was sent. */
   sentVersion?: number
+  /** Where the click fell inside the element, from 0 to 1: the small picture is taken around it. */
+  hit?: { x: number; y: number }
   shot?: string
 }
 
@@ -211,6 +248,8 @@ export function toMarks(shown: Pick<Shown, 'id' | 'title' | 'path' | 'url' | 'fu
 /** The words that go with the marks: short, so the row in the chat reads well even where marks are not drawn. */
 export const sayMarks = (m: Pick<PageMarks, 'title' | 'marks'>): string => `${changes(m.marks.length)} to ${m.title}`
 export const changes = (n: number): string => (n === 1 ? '1 change' : `${n} changes`)
+/** The message says nothing beyond its marks: the words are the ones put there for it, by the window or by the app. */
+export const onlyMarks = (text: string, m: Pick<PageMarks, 'title' | 'marks'>): boolean => text === sayMarks(m) || /^Change (this|these \d+ things) in ".*"\.$/.test(text)
 
 /** Sent pins are done once a newer version of their page is on show. */
 export function settle(pins: Pin[], shownId: string, version: number): Pin[] {
@@ -313,7 +352,7 @@ export function shortValue(prop: Quick, v: string | undefined): string {
   if (prop === 'padding') {
     const s = v.split(/\s+/).map((x) => Math.round(px(x) ?? 0))
     const [t, r = t, b = t, l = r] = s
-    return t === b && r === l ? (t === r ? String(t) : `${t} · ${r}`) : s.join(' ')
+    return t === b && r === l ? (t === r ? String(t) : `${t}·${r}`) : s.join(' ')
   }
   return String(Math.round(px(v) ?? 0))
 }
@@ -403,7 +442,9 @@ export function parseTable(text: string, maxRows = 400, maxCols = 40): { rows: s
 /** Why a start failed, in one line: the last line that names an error, else the last line it printed. */
 export function whyFailed(tail: string | undefined): string {
   const lines = (tail || '').replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  const hit = [...lines].reverse().find((l) => /error|cannot|not found|failed|missing|denied|EADDRINUSE|ENOENT/i.test(l)) || lines[lines.length - 1]
+  // Lines of a stack trace ("at Server.onError (…)") name a place, not the trouble.
+  const said = lines.filter((l) => !/^at\s+\S/.test(l))
+  const hit = [...said].reverse().find((l) => /error|cannot|not found|failed|missing|denied|EADDRINUSE|ENOENT/i.test(l)) || said[said.length - 1] || lines[lines.length - 1]
   return hit ? cut(hit, 180) : 'It stopped without saying why.'
 }
 

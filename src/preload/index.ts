@@ -23,6 +23,7 @@ const METHODS = [
   'previewClose',
   'previewOnline',
   'previewPoint',
+  'previewWhere',
   'previewScroll',
   'previewTry',
   'previewShot',
