@@ -66,5 +66,6 @@ export function saveText(dataDir: string, text: string): Attachment | null {
   for (let n = 2; fs.existsSync(path.join(dir, name)); n++) name = `pasted-${stamp}-${n}.txt`
   const file = path.join(dir, name)
   fs.writeFileSync(file, text, 'utf8')
-  return { path: file, name, kind: 'file' }
+  // On its chip and to the agents it is what it is; the time stays in the file's own name.
+  return { path: file, name: 'Pasted text.txt', kind: 'file' }
 }

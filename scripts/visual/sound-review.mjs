@@ -76,7 +76,7 @@ async function busy() {
     await pauseDemo(450)
   }
   await show('gpt-6.3-astra')
-  if (!document.querySelector('button[aria-label^="Steer"]')) throw Error('A matching turn should take this message now')
+  if (!document.querySelector('.send-task[data-steers]')) throw Error('A matching turn should take this message now')
   await show('gpt-6.1-sol')
   if (!document.querySelector('button[aria-label^="Queue"]')) throw Error('A different model should queue this message')
   return 'The label matches the model already working.'

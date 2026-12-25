@@ -343,7 +343,7 @@ export function Quick() {
   const composer = (
     <div className={cn('q-drag shrink-0 px-3', started ? 'border-t border-line pt-2.5 pb-3' : 'pt-3 pb-3')}>
       <div className="flex items-end gap-2">
-        {!started && <Orb account={who} size={24} live={!sending} phase={sending ? 'thinking' : undefined} className="mb-1 ml-0.5" />}
+        {!started && <Orb account={who} size={24} live={!sending} phase={sending ? 'thinking' : undefined} className="mt-[5px] ml-0.5 self-start" />}
         <textarea
           ref={box}
           rows={1}

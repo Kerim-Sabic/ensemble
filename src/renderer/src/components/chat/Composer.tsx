@@ -611,12 +611,12 @@ export function Composer() {
   /** Asks on the side of this chat, or only opens it. The work is not touched. False: it holds files, which only the work can take. */
   const onTheSide = useCallback((question: string): boolean => {
     if (!chatId) return false
-    if (attachments.length) {
+    if (question && attachments.length) {
       toast('Files cannot go with a question on the side. Your files are still here.', 'warn')
       return false
     }
-    // The box is emptied where it is kept too: opening the side can take this one off the screen.
-    drafts.clearBox(slot)
+    // The box is emptied where it is kept too. Only opened: what is in it waits there.
+    if (question) drafts.clearBox(slot)
     openSide(chatId)
     // One that could not be asked waits in the box there.
     if (question) void askSide(chatId, question).then((ok) => ok || setSideDraft(chatId, question))
@@ -1197,7 +1197,7 @@ export function Composer() {
             <span className="cu-spin" />
           </span>
         )}
-        {popup && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} who={target?.name} box={card} />}
+        {popup && !sideOpen && <ComposerPopup popup={popup} index={index} onPick={choose} onHover={setAt} who={target?.name} box={card} />}
         <AnimatePresence initial={false}>
           {extras.kind && (
             <motion.div

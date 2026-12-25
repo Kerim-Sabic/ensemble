@@ -69,5 +69,5 @@ export default async function calmbox90(c: Ctx): Promise<void> {
   same('files: a project as git sees it, without what it ignores or is secret', (await fileNames(path.join(root, 'repo'))).sort(), ['.gitignore', 'src/page.tsx'])
   same('files: never the home folder, a whole drive or half a path', [await fileNames(process.env.USERPROFILE || process.env.HOME || ''), await fileNames(path.parse(root).root), await fileNames('src')], [[], [], []])
   const [one, two] = [saveText(root, 'first'), saveText(root, 'second')]
-  same('files: two texts pasted in one second are two files, a blank one is none', [one!.kind, one!.path !== two!.path, fs.readFileSync(one!.path, 'utf8'), fs.readFileSync(two!.path, 'utf8'), saveText(root, '  ')], ['file', true, 'first', 'second', null])
+  same('files: two texts pasted in one second are two files, a blank one is none', [one!.name, one!.path !== two!.path, fs.readFileSync(one!.path, 'utf8'), fs.readFileSync(two!.path, 'utf8'), saveText(root, '  ')], ['Pasted text.txt', true, 'first', 'second', null])
 }

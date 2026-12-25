@@ -131,7 +131,7 @@ function Sheet({ chatId }: { chatId: string }) {
     <section
       role="dialog"
       aria-label="On the side"
-      data-side
+      data-side-sheet
       className="no-drag fixed right-4 bottom-4 z-40 flex max-h-[min(560px,calc(100vh-72px))] w-[420px] max-w-[calc(100vw-32px)] animate-rise flex-col overflow-hidden rounded-[16px] bg-raised text-ink shadow-pop"
     >
       <header className="flex h-11 shrink-0 items-center gap-1 pr-1.5 pl-4">
@@ -205,7 +205,7 @@ function Sheet({ chatId }: { chatId: string }) {
 
 const writes = (t: Element | null): boolean => !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || (t as HTMLElement).isContentEditable)
 /** Something lies over the window and has the keys: a menu, a list, a dialog of its own. */
-const onTop = (): boolean => !!document.querySelector('[role="menu"], [role="listbox"], [role="alertdialog"], [role="dialog"]:not([data-side])')
+const onTop = (): boolean => !!document.querySelector('[role="menu"], [role="listbox"], [role="alertdialog"], [role="dialog"]:not([data-side-sheet])')
 
 /**
  * A question on the side: a small sheet over the work, which stays in view and goes on behind it. "?" opens it when

@@ -458,9 +458,11 @@ html[data-modal='true'] * {
   outline: 2px solid color-mix(in oklab, var(--action) 64%, transparent);
   outline-offset: 1px;
 }
-:where(.w-full, [role='tab'], [role='separator'], [data-ring='in']):where(:not([class*='focus-visible:shadow'], [class*='focus-visible:ring'], input, textarea)):focus-visible {
+:where(.w-full, [role='tab'], [role='separator'], [data-ring='in'], [data-sidebar] button, .agent-strip button):where(:not([class*='focus-visible:shadow'], [class*='focus-visible:ring'], input, textarea)):focus-visible {
   outline-offset: -2px;
 }
+/* Brought into view by the keyboard, a control keeps room for its ring at the edge of the list. */
+:where(.overflow-y-auto, .overflow-auto) { scroll-padding-block: 6px; }
 [data-sidebar] [data-chat-row]:has([data-open-chat]:focus-visible) {
   box-shadow: inset 0 0 0 2px var(--action);
 }
