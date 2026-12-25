@@ -63,7 +63,7 @@ const Row = memo(function Row({ watch, now }: { watch: Watch; now: number }) {
           </div>
         </button>
         <div className="flex shrink-0 flex-col items-end gap-0.5 pt-px text-right">
-          <span className={cn('text-[12px]', waiting ? 'font-medium text-warn' : paused ? 'text-ink-4' : 'text-ink-2')}>{waiting ? 'Waiting for your OK' : nextLine(watch, now)}</span>
+          <span className={cn('text-[12px]', waiting ? 'font-medium text-warn' : paused ? 'text-ink-4' : 'text-ink-2')}>{waiting ? 'Needs your OK' : nextLine(watch, now)}</span>
           <span className="text-[11px] text-ink-4">{costLine(watch, now)}</span>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">

@@ -4,7 +4,8 @@ import { awayFor, countsOf, headline } from '@shared/away'
 import { useStore } from '@/store'
 import { useWants } from '@/lib/goto'
 import { api } from '@/lib/util'
-import { Sky } from './Night'
+import { Button } from '../ui'
+import './away.css'
 import { dismissAway, openAway, useAway } from './state'
 
 /** No key pressed in a text box for this long: whoever was writing has paused. */
@@ -82,25 +83,22 @@ export function AwayOffer() {
       <section
         role="status"
         data-away-offer
-        className="away-offer away-sky no-drag pointer-events-auto rounded-[16px] shadow-[0_18px_44px_-14px_rgba(8,12,32,.55),0_2px_8px_rgba(8,12,32,.22)]"
+        className="away-offer no-drag pointer-events-auto rounded-[16px] bg-surface shadow-pop"
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return
           e.stopPropagation()
           dismissAway()
         }}
       >
-        <Sky from={offer.from} to={offer.to} />
         <div className="px-4 pt-3.5 pb-4">
           <div className="flex items-start justify-between gap-3">
-            <p className="pt-0.5 text-[12.5px] text-white/80">{offer.kind === 'gone' ? `You were away ${gone}` : `${gone} since you were last here`}</p>
-            <button type="button" aria-label="Dismiss. It stays in Mission control" title="Dismiss. It stays in Mission control" onClick={dismissAway} className="-mt-1 -mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-[8px] text-white/75 outline-none hover:bg-white/10 hover:text-white focus-visible:shadow-[0_0_0_2px_#fff]">
+            <p className="pt-0.5 text-[12.5px] text-ink-3">{offer.kind === 'gone' ? `You were away ${gone}` : `${gone} since you were last here`}</p>
+            <button type="button" aria-label="Dismiss. It stays in Mission control" title="Dismiss. It stays in Mission control" onClick={dismissAway} className="-mt-1 -mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-[8px] text-ink-3 outline-none hover:bg-hover hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--link)]">
               <X className="size-4" />
             </button>
           </div>
           <p className="mt-1 text-[17px] leading-snug font-semibold tracking-[-0.018em] text-balance">{headline(countsOf(offer.chats, waiting))}</p>
-          <button type="button" onClick={openAway} className="mt-3.5 inline-flex h-8 items-center gap-1.5 rounded-[9px] bg-white px-3 text-[13px] font-semibold text-[#141b38] outline-none transition-opacity hover:opacity-90 focus-visible:shadow-[0_0_0_2px_#141b38,0_0_0_4px_#fff]">
-            See what happened <ArrowRight className="size-3.5" />
-          </button>
+          <Button variant="primary" onClick={openAway} className="mt-3.5">See what happened <ArrowRight className="size-3.5" /></Button>
         </div>
       </section>
     </div>

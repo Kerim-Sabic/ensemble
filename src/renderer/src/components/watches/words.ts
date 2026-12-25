@@ -2,6 +2,7 @@
 // found and what it cost, and how the inbox groups and counts. Pure functions, no DOM and no store,
 // so the window and scripts/checks/inboxui.ts share them. No text here ever counts agents.
 import type { InboxItem, UnattendedCaps, Watch, WatchInput, WatchOutcome, WatchRun, WatchTrigger } from '@shared/watches'
+import type { Want } from '@/lib/travel'
 
 const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const WEEKDAYS = [1, 2, 3, 4, 5]
@@ -148,14 +149,40 @@ export function groupInbox(items: InboxItem[]): InboxGroups {
   }
 }
 
-/** The count beside "Inbox" in the sidebar: what needs the user. Unread findings show as a dot instead. */
-export function inboxCount(items: InboxItem[], now = Date.now()): { needs: number; unread: number } {
-  const open = items.filter((i) => !i.done)
-  return {
-    needs: open.filter((i) => i.kind === 'needs-you' && !(i.approval?.expiresAt && i.approval.expiresAt <= now)).length,
-    unread: open.filter((i) => i.kind !== 'needs-you' && !i.read).length,
-  }
+/** A question whose time to be answered has passed. */
+const lapsed = (i: InboxItem, now: number): boolean => !!i.approval?.expiresAt && i.approval.expiresAt <= now
+
+/** One place in the Inbox under "Needs you": a chat with whatever it asks, or one question that belongs to no chat. */
+export interface NeedRow {
+  key: string
+  /** The chat's own row, when its questions below do not say it all. */
+  want?: Want
+  /** The Inbox's questions, to be answered right here. */
+  items: InboxItem[]
 }
+
+/**
+ * Everything that needs the person, as the Inbox lists it. `needs` is the one list every place counts (home/needs.ts),
+ * and there is a row for each thing in it: rows here and needCount() are the same number, whatever the mix.
+ */
+export function needRows(needs: Want[], inbox: InboxItem[] | null, chats: ReadonlySet<string>, now = Date.now()): NeedRow[] {
+  const open = groupInbox(inbox || []).needsYou.filter((i) => !lapsed(i, now))
+  const chatOf = (i: InboxItem): string | undefined => {
+    const id = i.approval?.chatId || i.chatId
+    return id && chats.has(id) ? id : undefined
+  }
+  const loose = open.filter((i) => !chatOf(i))
+  return needs.flatMap((w): NeedRow[] => {
+    if (w.kind === 'inbox') return loose.map((i) => ({ key: i.id, items: [i] }))
+    const items = open.filter((i) => chatOf(i) === w.chatId)
+    // The teammate who waits and the question in the Inbox are the same thing asked, unless more than one waits.
+    const told = w.why === 'asked' || (w.why === 'ok' && !w.more && items.some((i) => i.approval)) || (w.why === 'goal' && items.some((i) => i.ref?.startsWith('goal:')))
+    return [{ key: w.chatId, ...(told && items.length ? {} : { want: w }), items }]
+  })
+}
+
+/** Questions that can no longer be answered. They need nobody, and are not counted. */
+export const tooLate = (inbox: InboxItem[], now = Date.now()): InboxItem[] => groupInbox(inbox).needsYou.filter((i) => lapsed(i, now))
 
 /** When an approval lapses: "Lapses in 38 min", "Lapses at 18:30", "Lapsed". */
 export function lapseLine(expiresAt: number | undefined, now = Date.now()): string | null {
