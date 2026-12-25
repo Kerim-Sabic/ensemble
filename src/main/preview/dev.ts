@@ -52,6 +52,18 @@ export function whyFailed(tail: string, manager: string, code: number | null): s
   return code === 0 ? 'It ended by itself without staying open.' : `It stopped while starting (${manager} ended with ${code ?? 'no code'}). Its last lines say more.`
 }
 
+const TASKKILL = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
+/** Ending a tree takes Windows a second or two, and longer on a busy computer. Cut short, it would leave the program running. */
+const PATIENCE = 15_000
+
+/** What Windows said it could not end, one process on each line: mostly gone by itself in that moment, and ended here if not. */
+function endRest(said: string): void {
+  for (const line of said.split('\n')) {
+    const pid = Number(/\d{2,}/.exec(line)?.[0])
+    if (pid && pid !== process.pid) try { process.kill(pid) } catch { /* it is gone */ }
+  }
+}
+
 /** Ends a program and everything it started. */
 export function endTree(child: ChildProcess): Promise<void> {
   return new Promise((resolve) => {
@@ -59,11 +71,14 @@ export function endTree(child: ChildProcess): Promise<void> {
     if (!pid || child.exitCode !== null) return resolve()
     let over = false
     const done = (): void => { if (!over) { over = true; clearTimeout(limit); resolve() } }
-    const limit = setTimeout(done, 5_000)
+    const limit = setTimeout(done, PATIENCE)
     child.once('close', done)
     if (process.platform === 'win32') {
-      const k = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+      const k = spawn(TASKKILL, ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+      let said = ''
+      k.stderr.on('data', (d: Buffer) => { said += d.toString('latin1') })
       k.on('error', () => child.kill())
+      k.on('close', () => endRest(said))
     } else {
       const signal = (s: NodeJS.Signals): void => { try { process.kill(-pid, s) } catch { child.kill(s) } }
       signal('SIGTERM')
@@ -160,7 +175,7 @@ export class DevRuns {
     for (const g of this.runs.values()) {
       if (g.ended || !g.child.pid) continue
       g.run.state = 'stopped'
-      if (process.platform === 'win32') spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(g.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 4_000 })
+      if (process.platform === 'win32') endRest(spawnSync(TASKKILL, ['/pid', String(g.child.pid), '/T', '/F'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'latin1', timeout: PATIENCE }).stderr || '')
       else try { process.kill(-g.child.pid, 'SIGKILL') } catch { /* it is gone */ }
     }
   }
