@@ -1,7 +1,7 @@
 // The same checks as `pnpm auto-test`, several at a time: minutes instead of half an hour.
 //   pnpm auto-test:fast                    everything
-//   ENSEMBLE_ONLY="nowait90, light90" ...  the main file's own checks, and the sections with these words in their names
-//   ENSEMBLE_ONLY=... ENSEMBLE_MAIN=off    those sections alone
+//   ENSEMBLE_ONLY="nowait90, light90" ...  the sections with these words in their names, alone: a minute or less
+//   ENSEMBLE_ONLY=... ENSEMBLE_MAIN=on     those, and the main file's own checks, which take the longest
 //   ENSEMBLE_JOBS=4                        how many side by side
 // A section that fails beside others is tried again with the computer to itself. What only fails in company is still
 // named at the end: a check that needs a quiet computer is worth knowing about.
@@ -70,7 +70,7 @@ const worker = (kind, alone) => new Promise((resolve) => {
   })
 })
 
-const main = process.env.ENSEMBLE_MAIN !== 'off'
+const main = process.env.ENSEMBLE_MAIN ? process.env.ENSEMBLE_MAIN !== 'off' : !process.env.ENSEMBLE_ONLY
 console.log(`${jobs} side by side`)
 await Promise.all(Array.from({ length: jobs }, (_, i) => worker(main && i === 0 ? 'main' : 'part')))
 const company = retry.map(([name]) => name)
