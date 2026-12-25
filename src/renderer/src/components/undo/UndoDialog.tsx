@@ -42,12 +42,9 @@ export function UndoUnder({ request }: { request: UndoRequest }) {
   const open = (): void => setModal({ kind: 'undo', chatId: request.chatId, reqId: request.id })
   if (request.state === 'undone') {
     return (
-      <>
-        <span className="shrink-0">Changes taken back</span>
-        <button type="button" className="end-act" disabled={working} onClick={() => void bringBack(request.chatId, request.id)} title="Put the files back as this request left them">
-          <Redo2 aria-hidden /> Bring them back
-        </button>
-      </>
+      <button type="button" className="end-act" data-redo disabled={working} onClick={() => void bringBack(request.chatId, request.id)} title="The changes were taken back. Put the files back as this request left them.">
+        <Redo2 aria-hidden /> Bring changes back
+      </button>
     )
   }
   return (
@@ -186,6 +183,9 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
 
 function lines(d: UndoDiff): Parameters<typeof DiffTable>[0]['lines'] {
   const plain = (s: string): string => s.replace(/\r\n/g, '\n').replace(/\n$/, '')
+  // A new or deleted file is all one colour: there are no lines on the other side to match.
+  if (!d.before) return plain(d.after).split('\n').map((text, i) => ({ kind: 'add' as const, text, b: i + 1 }))
+  if (!d.after) return plain(d.before).split('\n').map((text, i) => ({ kind: 'del' as const, text, a: i + 1 }))
   const all = diffLines(plain(d.before), plain(d.after))
   let a = 0
   let b = 0
@@ -198,7 +198,7 @@ function lines(d: UndoDiff): Parameters<typeof DiffTable>[0]['lines'] {
     if (row.type === 'add') return { kind: 'add' as const, text: row.text, b: ++b }
     if (row.type === 'del') return { kind: 'del' as const, text: row.text, a: ++a }
     return { kind: 'ctx' as const, text: row.text, a: ++a, b: ++b }
-  }).filter((l) => d.before || l.kind !== 'del').filter((l) => d.after || l.kind !== 'add')
+  })
 }
 
 /** The exact difference between before and after the request, for one file. */

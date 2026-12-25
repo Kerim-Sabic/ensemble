@@ -234,17 +234,13 @@ export default async function (c: Ctx): Promise<void> {
     {
       const names = Array.from({ length: 30 }, (_, i) => `f${String(i).padStart(2, '0')}.txt`)
       const root = repo('race', Object.fromEntries(names.map((p) => [p, `${p} before\n`])))
+      // No earlier picture of this folder: everything has to be read while the agent is already at work.
       const data = temp('data-race')
-      // The warm picture of an earlier request, as in real use.
-      const warm = new Engine({ dir: path.join(data, 'undo'), data })
-      await request(warm, 'w', root, () => [])
-      put(root, 'f00.txt', 'f00.txt before\n')
-      await later()
       let raced = false
       const engine = new Engine({ dir: path.join(data, 'undo'), data, hook: (step) => {
-        if (step !== 'read' || raced) return
+        if (step !== 'listed' || raced) return
         raced = true
-        // While the first file is read, an agent is already at work.
+        // Listed but not yet read, and an agent is already at work.
         put(root, 'f29.txt', 'f29.txt after\n')
         put(root, 'born.txt', 'born in the race\n')
         fs.unlinkSync(path.join(root, 'f28.txt'))
@@ -258,6 +254,15 @@ export default async function (c: Ctx): Promise<void> {
       same('race: what changed before its copy was made is not sure, unticked and named', [got['f29.txt'], got['born.txt'], got['f28.txt'], got['f01.txt']], ['changed/unsure/unticked/Ana', 'new/ready/ticked/Ana', 'deleted/unsure/unticked/Ana', 'changed/ready/ticked/Ana'])
       const done = engine.apply('r', 'race', ['f29.txt', 'born.txt', 'f28.txt', 'f01.txt'], 'undo')
       same('race: and is never put back to what was read too late', [done.done.sort(), fs.readFileSync(path.join(root, 'f29.txt'), 'utf8'), fs.existsSync(path.join(root, 'born.txt')), fs.existsSync(path.join(root, 'f28.txt'))], [['born.txt', 'f01.txt'], 'f29.txt after\n', false, false])
+      // With the copies of an earlier request, a file changed after it was looked at is known exactly.
+      const second = repo('race2', Object.fromEntries(names.map((p) => [p, `${p} before\n`])))
+      const kept = temp('data-race2')
+      await request(new Engine({ dir: path.join(kept, 'undo'), data: kept }), 'w', second, () => [])
+      let late = false
+      const quick = new Engine({ dir: path.join(kept, 'undo'), data: kept, hook: (step) => { if (step === 'listed' && !late) { late = true; put(second, 'f29.txt', 'f29.txt after\n') } } })
+      await quick.open({ chatId: 'r2', reqId: 'race2', root: second, title: 'Race', at: Date.now(), carry: false })
+      await quick.close({ chatId: 'r2', work: [edit('Ana', 'f29.txt')], others: [], shared: false, turnIds: [] })
+      same('race: with a copy already kept, it is put back to exactly what it was', [by(quick.preview('r2', 'race2').files)['f29.txt'], quick.apply('r2', 'race2', ['f29.txt'], 'undo').done, fs.readFileSync(path.join(second, 'f29.txt'), 'utf8')], ['changed/ready/ticked/Ana', ['f29.txt'], 'f29.txt before\n'])
     }
 
     // ───────────── a file that .gitignore let out is not the request's to delete ─────────────
@@ -338,7 +343,7 @@ export default async function (c: Ctx): Promise<void> {
       same(`stopped: at each of the ${steps.length} steps of putting back, the next start finishes it`, wrong, [])
 
       const takes: string[] = []
-      for (const where of ['read', 'kept', 'walked', 'closed']) {
+      for (const where of ['listed', 'read', 'kept', 'walked', 'closed']) {
         for (const phase of ['open', 'close']) {
           if (where === 'closed' && phase === 'open') continue
           const root = repo('take', start)

@@ -4,7 +4,7 @@ import { undoneNote, type UndoDiff, type UndoFile, type UndoPreview, type UndoRe
 import { apply, type Applied, type Journal, JOURNAL, now, type Step } from './apply'
 import { changes, type RecFile, type Work } from './record'
 import { Store, type Hook } from './store'
-import { NoWayBack, type Picture, take } from './take'
+import { NoWayBack, type Picture, take, TooSlow } from './take'
 
 /** Copies and records are thrown away after this long, or when they grow past this much. */
 export const KEEP_MS = 14 * 86400e3
@@ -80,6 +80,7 @@ export class Engine {
   }
 
   async open(o: Opening): Promise<void> {
+    let warm = false
     const prior = this.store.read<Open | null>(openName(o.chatId), null)
     if (o.carry && prior && prior.root === o.root) {
       // The same request goes on. What changed while nobody was at work is nobody's on the record.
@@ -94,9 +95,11 @@ export class Engine {
     } catch (e) {
       if (!(e instanceof NoWayBack)) throw e
       open.why = e.message
+      warm = e instanceof TooSlow && e.warm
     }
     this.store.write(openName(o.chatId), open)
-    if (open.why?.includes('took too long')) await take(this.store, o.root, { data: this.opts.data, home: this.opts.home, budget: WARM_MS }).catch(() => {})
+    // Read once in the background, so the next request has its way back; not again after it has been read whole.
+    if (warm) await take(this.store, o.root, { data: this.opts.data, home: this.opts.home, budget: WARM_MS }).catch(() => {})
   }
 
   async close(c: Closing): Promise<UndoRequest[]> {

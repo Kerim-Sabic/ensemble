@@ -4956,6 +4956,8 @@ ${task.brief}`.slice(0, 3000)
   private cutNow = new Map<string, { tasks: string[]; agents: string[]; at: number }>()
 
   private recover(): void {
+    // A put-back the app did not live to finish is finished now, not when the way back is next asked for.
+    if (fs.existsSync(path.join(this.dataDir, 'undo', 'journal.json'))) void this.undo
     const listed = readJson<Record<string, string[]>>(this.file('running.json'), {})
     const ids = new Set(Object.keys(listed))
     const recent = Date.now() - 3 * 86400e3

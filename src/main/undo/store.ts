@@ -13,6 +13,8 @@ export const sha = (bytes: Buffer): string => createHash('sha256').update(bytes)
 
 export class Store {
   private made = new Set<string>()
+  private kept = new Set<string>()
+  private n = 0
 
   constructor(readonly dir: string, public hook: Hook = () => {}) {}
 
@@ -49,6 +51,23 @@ export class Store {
     return id
   }
 
+  /** As `put`, for the many files of a picture: several at a time, off this thread where it can be. */
+  async keep(bytes: Buffer): Promise<string> {
+    const id = sha(bytes)
+    const file = this.at(id)
+    if (this.kept.has(id)) return id
+    this.folder(path.dirname(file))
+    const packed = await new Promise<Buffer>((done, no) => zlib.deflate(bytes, { level: 1 }, (e, out) => (e ? no(e) : done(out))))
+    const tmp = `${file}.${process.pid}.${this.n++}.tmp`
+    await fs.promises.writeFile(tmp, packed)
+    try { await fs.promises.rename(tmp, file) } catch (e) {
+      await fs.promises.rm(tmp, { force: true })
+      if (!fs.existsSync(file)) throw e
+    }
+    this.kept.add(id)
+    return id
+  }
+
   /** The bytes of that name, or null when they are gone or no longer what the name says. */
   get(id: string): Buffer | null {
     try {
@@ -80,6 +99,7 @@ export class Store {
   /** Throws away every copy that nothing names, and says how many bytes the rest take. */
   sweep(keep: Set<string>): number {
     let size = 0
+    this.kept.clear()
     for (const two of this.names('blobs')) {
       const dir = path.join(this.dir, 'blobs', two)
       for (const name of this.names(path.join('blobs', two))) {
