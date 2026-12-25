@@ -125,6 +125,7 @@ import ready180 from './ready180'
 import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
+import light90 from './light90'
 import iui85 from './iui85'
 import { going, staying } from './cleanup81'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
@@ -261,6 +262,7 @@ export const CHECKS: [string, Checks][] = [
   ['Local review estimate for picture and sound before a full pass', estimate],
   ['Native review handoff under stress: 16 clips picked up across replies, orders, renamed twins, replaced files, older receipts, accounts, offline and a restart', stress189],
   ['Keep 8.2: requests survive a crash, work near its limit is reported, costs in plain words', keep82],
+  ['A light app: only what changed is saved, and nothing is lost by it', light90],
   ['Live answers 8.5: priorities, asking about a point, kept answers, unfinished and hostile blocks, the locked box', iui85],
   ['Cleaning up old work copies, what stays: every reason to keep one, each with something to lose', staying],
   ['Cleaning up old work copies, what goes: links, races, crashes, and everything committed can come back', going],

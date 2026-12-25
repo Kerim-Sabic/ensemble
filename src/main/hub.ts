@@ -156,7 +156,7 @@ import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaw
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
-import { debounce, demoTime, exists, integrityLog, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
+import { debounce, demoTime, exists, foldLogs, integrityLog, readJson, removeJson, slugify, truncate, uid, writeJson } from './util'
 
 export interface HubHost {
   /** Bundled stdio adapter for a Gemini CLI without HTTP support. */
@@ -571,6 +571,7 @@ export class Hub implements SessionHost {
       onTeammate: (on, st) => this.accounts?.setOperator(on, { ...st, checkedAt: Date.now() }),
     })
     fs.mkdirSync(path.join(this.dataDir, 'chats'), { recursive: true })
+    setTimeout(() => void foldLogs(path.join(this.dataDir, 'chats'), (c, a) => this.sessions.has(`${c}:${a}`)), 8000).unref()
     const saved = readJson<Partial<Settings>>(this.file('settings.json'), {})
     this.settings = { ...DEFAULTS, ...saved }
     // First run: if Obsidian has a vault open on this computer, that is the team's library.
@@ -6179,7 +6180,7 @@ ${task.brief}`.slice(0, 3000)
 
   // Save pending writes without tearing down live sessions if the installer cannot start.
   flushBeforeUpdate(): void {
-    for (const session of this.sessions.values()) session.flush()
+    for (const session of this.sessions.values()) session.flush(true)
     this.saveRunning.flush()
     this.saveChats.flush()
     this.taskWrites.flush()
@@ -8636,7 +8637,7 @@ ${task.brief}`.slice(0, 3000)
   forgetMemory(id: string): void {
     const gone = this.memory.forget(id)
     if (!gone.length) return
-    for (const s of this.sessions.values()) if (scrubItems(s.items, gone)) s.flush()
+    for (const s of this.sessions.values()) if (scrubItems(s.items, gone)) s.flush(true)
     // The chat list's snippets are held in memory too: scrubbed there and saved, or the next save would write the words back.
     if (scrubItems([...this.chats.values()], gone)) {
       this.saveChats()
