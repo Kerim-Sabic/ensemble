@@ -125,7 +125,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
     >
       {line && unread && <span data-says="new" className="absolute top-1/2 left-[3px] -mt-[3px] size-1.5 rounded-full bg-link"><span className="sr-only">New reply</span></span>}
       {/* One line: the folder stands behind the name where there is room for it, and is left out whole where there is not. */}
-      <div className={cn(line ? 'mr-4 flex h-[18px] min-w-0 flex-1 flex-wrap gap-x-2 overflow-hidden' : 'flex min-h-[19px] items-start gap-2')}>
+      <div className={cn(line ? 'flex h-[18px] min-w-0 flex-1 flex-wrap gap-x-2 overflow-hidden group-focus-within/chat:mr-5 group-hover/chat:mr-5' : 'flex min-h-[19px] items-start gap-2', line && auto && 'mr-5')}>
         {chat.pinned && !line && <Pin className="mt-1 size-3 shrink-0 text-ink-3" />}
         {renaming ? (
           <input

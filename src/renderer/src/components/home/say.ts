@@ -30,7 +30,8 @@ export function shortName(title: string, max = 34): string {
   if (t.length <= max) return t
   const cut = t.slice(0, max)
   const at = cut.lastIndexOf(' ')
-  return `${(at > max * 0.5 ? cut.slice(0, at) : cut).replace(/[\s,.;:!?…-]+$/, '')}…`
+  // Not after "a", "of" or a comma either: those promise a word that is not there.
+  return `${(at > max * 0.5 ? cut.slice(0, at) : cut).replace(/(?:[\s,.;:!?…-]+(?:\w{1,2}|and|the|for|with|from|that))*[\s,.;:!?…-]*$/i, '')}…`
 }
 
 const greeting = (hour: number): string => (hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening')

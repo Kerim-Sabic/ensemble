@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, FileText, GitPullRequestArrow, ImageOff, Inbox, LayoutGrid, Play, RotateCcw, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
 import type { Account, Item } from '@shared/types'
 import { mediaKind } from '@shared/tools'
+import { reviewWords } from '@shared/work-copies'
 import { awayFor, countsOf, endOf, headline, opening, partWords, type AwayBefore, type AwayDigest, type AwayMade, type AwayStory, type AwayTask } from '@shared/away'
 import { agentKey, leadOf, useStore, type Modal } from '@/store'
-import { useWants } from '@/lib/goto'
-import type { Want } from '@/lib/travel'
+import { openInbox, useWants } from '@/lib/goto'
+import { wantSentence, type Want } from '@/lib/travel'
 import { accentVars, api, baseName, cn, folderLabel, relative } from '@/lib/util'
 import { friendlyError } from '@/lib/friendlyError'
 import { plain } from '../auto/plain'
@@ -15,10 +16,10 @@ import { deliverables, relativeTo } from '../deliverables'
 import { AudioPlayer, VideoPlayer } from '../Media'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
 import { Orb } from '../Orb'
-import { Button } from '../ui'
+import { Button, Segmented } from '../ui'
 import { viewFrom } from '../Viewer'
 import { startWatches, useWatches } from '../watches/state'
-import { clock, Night, stretch, Timed, type AwayChip } from './Night'
+import { clock, Note, stretch, Timed, type NoteLine } from './Note'
 import { openAt, useAway, type AwayScope } from './state'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
@@ -32,6 +33,7 @@ const openModal = (chatId: string, modal: Modal): void => {
   void s.ensureLoaded(chatId).then(() => s.setModal(modal), () => s.toast('That chat could not be opened.', 'error'))
 }
 const several = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
 /** "today", "yesterday", "on Sunday", "on 3 December". */
 function day(ts: number): string {
   const from = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
@@ -54,7 +56,7 @@ function useNeeds(digest: AwayDigest | null): { fresh: Want[]; chats: Set<string
     const loose = (inbox || []).filter((x) => !x.done && x.kind === 'needs-you' && !(x.approval?.chatId || x.chatId) && x.at >= from).length
     const fresh = open.filter((w) => (w.kind === 'inbox' ? loose > 0 : w.why === 'ok' || known.has(w.chatId) || (w.at ?? 0) >= from))
     const chats = new Set(fresh.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])))
-    // Changes that wait for a review hold their chat too, though nobody is held up by them.
+    // Changes that wait for a review hold their chat too, though nobody stands still over them.
     for (const s of digest?.stories || []) if (s.tasks.some((t) => t.review)) chats.add(s.chatId)
     return { fresh, chats, loose, older: open.length - fresh.length }
   }, [all, inbox, digest])
@@ -87,13 +89,6 @@ export function AwayView() {
 
   const needs = useNeeds(digest)
   const [every, setEvery] = useState(false)
-  const swept = useRef('')
-  const night = digest ? `${digest.from}-${digest.absence ? digest.to : 'day'}` : ''
-  const sweep = useMemo(() => {
-    const isNew = !!night && swept.current !== night
-    if (night) swept.current = night
-    return isNew
-  }, [night])
 
   // The button that opened the page is gone by now. Its keys go on here: Tab to the first action, Page Down to read.
   const page = useRef<HTMLDivElement>(null)
@@ -119,7 +114,7 @@ export function AwayView() {
 
   const { stories, names, absence } = digest
   const counts = countsOf(stories, needs.chats, needs.loose)
-  // Each chat stands in one place: the number that counts it, its mark in the night and its list are one decision.
+  // Each chat stands in one place: the number that counts it, its line in the note and its list are one decision.
   const ends = new Map(stories.map((s) => [s.chatId, endOf(s, needs.chats)]))
   const broke = stories.filter((s) => ends.get(s.chatId) === 'broke')
   const done = stories.filter((s) => ends.get(s.chatId) === 'done' || ends.get(s.chatId) === 'part')
@@ -143,17 +138,29 @@ export function AwayView() {
     el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
   }
 
-  // By name, right under the headline: who needs the person, then what did not finish, in the order of the lists below.
-  const chips: AwayChip[] = [
-    ...(needs.loose ? [{ id: 'inbox', title: 'Inbox', end: 'waiting' as const }] : []),
-    ...[...needs.chats].map((id) => ({ id, title: stories.find((s) => s.chatId === id)?.title || useStore.getState().chats.find((c) => c.id === id)?.title || 'A chat', end: 'waiting' as const })),
-    ...broke.map((s) => ({ id: s.chatId, title: s.title, end: 'broke' as const })),
+  // The note under the headline: who needs the person, then what went wrong, then what got done, in the order of the
+  // lists below, each in a line.
+  const about = (s: AwayStory | undefined, id: string): string => {
+    const w = needs.fresh.find((x) => x.kind === 'chat' && x.chatId === id)
+    if (w) return cap(wantSentence(w, '').replace(/^“”\s*/, ''))
+    const n = s?.tasks.filter((t) => t.review).length || 0
+    return n ? `Has ${reviewWords(n)}` : 'Needs you'
+  }
+  const lines: NoteLine[] = [
+    ...(needs.loose ? [{ id: 'inbox', title: 'Inbox', end: 'waiting' as const, says: several(needs.loose, 'question for you', 'questions for you') }] : []),
+    ...[...needs.chats].map((id) => {
+      const story = stories.find((s) => s.chatId === id)
+      return { id, story, at: story?.at, title: story?.title || useStore.getState().chats.find((c) => c.id === id)?.title || 'A chat', end: 'waiting' as const, says: about(story, id) }
+    }),
+    ...broke.map((s) => ({ id: s.chatId, story: s, at: s.at, title: s.title, end: 'broke' as const, says: s.state === 'failed' && !s.part ? friendlyError(s.why).text : s.why || 'It was stopped before it finished.' })),
+    ...done.map((s) => ({ id: s.chatId, story: s, at: s.at, title: s.title, end: ends.get(s.chatId)!, says: s.words ? plain(opening(s.words.text, 160).text) : s.fileCount ? several(s.fileCount, 'file changed', 'files changed') : 'Finished' })),
+    ...running.map((s) => ({ id: s.chatId, story: s, title: s.title, end: 'running' as const, says: s.resumesAt ? `Out of allowance. Goes on by itself at ${clock(s.resumesAt)}` : s.later ? 'It ended after you came back' : 'Not done yet' })),
   ]
 
   return (
     <div ref={page} tabIndex={-1} role="region" aria-label="While you were away" className="h-full overflow-y-auto bg-surface outline-none" data-away-page data-view-scope>
       <div className="@container mx-auto w-full max-w-[1120px] px-4 pt-3 pb-16 sm:px-6">
-        <Night digest={digest} title={title} note={note} ends={ends} chips={chips} sweep={sweep} onRow={(s) => go(s.chatId)} onChip={(id) => go(id)} corner={<ScopePick scope={scope} onPick={(v) => void load(v)} />} />
+        <Note digest={digest} title={title} when={note} lines={lines} onLine={(id) => go(id)} corner={<ScopePick scope={scope} onPick={(v) => void load(v)} />} />
 
         {nothing && !running.length ? (
           <Quiet absence={!!absence} before={digest.before || []} names={names} />
@@ -161,11 +168,11 @@ export function AwayView() {
           <div className="mt-9 grid grid-cols-1 gap-x-14 gap-y-10 @[900px]:grid-cols-[minmax(0,1fr)_264px]">
             <div className="min-w-0 space-y-12">
               {waits && (
-                <Section title="Needs you now">
+                <Section title="Decide here">
                   <div className="space-y-8">
-                    {needs.fresh.filter((w) => w.kind === 'inbox').map((w) => <Need key={wantKey(w)} want={w} />)}
-                    {[...needs.chats].map((id) => (
-                      <Waiting key={id} wants={needs.fresh.filter((w) => w.kind === 'chat' && w.chatId === id)} story={stories.find((s) => s.chatId === id)} names={names} />
+                    {needs.fresh.filter((w) => w.kind === 'inbox').map((w) => <Need key={wantKey(w)} want={w} first />)}
+                    {[...needs.chats].map((id, k) => (
+                      <Waiting key={id} first={!k && !needs.loose} wants={needs.fresh.filter((w) => w.kind === 'chat' && w.chatId === id)} story={stories.find((s) => s.chatId === id)} names={names} />
                     ))}
                   </div>
                 </Section>
@@ -191,7 +198,7 @@ export function AwayView() {
                   )}
                 </Section>
               )}
-              {!waits && !broke.length && !done.length && <p className="text-[14px] text-ink-2">Nothing has finished yet, and nothing waits for you.</p>}
+              {!waits && !broke.length && !done.length && <p className="text-[14px] text-ink-2">Nothing has finished yet, and nothing needs you.</p>}
             </div>
             <aside className="min-w-0 space-y-10 @[900px]:sticky @[900px]:top-6 @[900px]:self-start">
               {running.length > 0 && (
@@ -205,8 +212,8 @@ export function AwayView() {
               )}
               {digest.workers.length > 0 && <Workers digest={digest} />}
               {needs.older > 0 && (
-                <button type="button" onClick={() => setView('now')} className="block w-full rounded-[10px] bg-surface-2 px-3 py-2.5 text-left text-[12.5px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
-                  {several(needs.older, 'chat was', 'chats were')} already waiting for you before you left. <span className="font-medium text-ink">See {needs.older === 1 ? 'it' : 'them'} in Mission control</span>
+                <button type="button" onClick={openInbox} className="block w-full rounded-[10px] bg-surface-2 px-3 py-2.5 text-left text-[12.5px] leading-snug text-ink-2 shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover hover:text-ink">
+                  {several(needs.older, 'chat', 'chats')} needed you before you left. <span className="font-medium text-ink">See {needs.older === 1 ? 'it' : 'them'} in the Inbox</span>
                 </button>
               )}
             </aside>
@@ -219,19 +226,9 @@ export function AwayView() {
 
 function ScopePick({ scope, onPick }: { scope: AwayScope; onPick(v: AwayScope): void }) {
   return (
-    <div className="flex shrink-0 gap-0.5 rounded-[10px] bg-white/10 p-0.5 backdrop-blur-[5px]" role="group" aria-label="Which time to show">
-      {([['last', 'While away'], ['day', 'Last 24 hours']] as const).map(([v, label]) => (
-        <button
-          key={v}
-          type="button"
-          aria-pressed={scope === v}
-          onClick={() => scope !== v && onPick(v)}
-          className={cn('h-7 rounded-[8px] px-2.5 text-[12.5px] font-medium outline-none transition-colors focus-visible:shadow-[0_0_0_2px_#fff]', scope === v ? 'bg-white/20 text-white' : 'text-white/80 hover:bg-white/10 hover:text-white')}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <span role="group" aria-label="Which time to show">
+      <Segmented<AwayScope> value={scope} onChange={(v) => scope !== v && onPick(v)} options={[{ value: 'last', label: 'While away' }, { value: 'day', label: 'Last 24 hours' }]} />
+    </span>
   )
 }
 
@@ -250,7 +247,7 @@ function Quiet({ absence, before, names }: { absence: boolean; before: AwayBefor
   return (
     <div className="mt-12 text-center">
       <p className="mx-auto max-w-[44ch] text-[15px] leading-relaxed text-ink-2">
-        {absence ? 'No agent was at work, and nothing is waiting for you.' : 'Work that finishes, stops or waits for you shows up here, whichever chat it is in.'}
+        {absence ? 'No agent was at work, and nothing needs you.' : 'Work that finishes, stops or needs you shows up here, whichever chat it is in.'}
       </p>
       <div className="mt-5 flex justify-center gap-2">
         <Button variant="primary" onClick={() => newChat()}><SquarePen className="size-3.5" /> New chat</Button>
@@ -302,12 +299,12 @@ function useProject(cwd: string): string {
 // ───────────── what needs the person ─────────────
 
 /** One chat that waits for the person: what it asks first, then what it had finished, so nothing of it is told twice or lost. */
-function Waiting({ wants, story, names }: { wants: Want[]; story?: AwayStory; names: Names }) {
+function Waiting({ wants, story, names, first }: { wants: Want[]; story?: AwayStory; names: Names; /** The first of them has the one button in black. */ first: boolean }) {
   const reviews = story?.tasks.filter((t) => t.review) || []
   return (
     <div>
-      {wants.map((w) => <Need key={wantKey(w)} want={w} story={story} />)}
-      {story && reviews.map((t, n) => <Review key={t.id} story={story} task={t} by={who(names, t.agent)} bare={wants.length > 0 || n > 0} />)}
+      {wants.map((w, n) => <Need key={wantKey(w)} want={w} story={story} first={first && !n} />)}
+      {story && reviews.map((t, n) => <Review key={t.id} story={story} task={t} by={who(names, t.agent)} bare={wants.length > 0 || n > 0} first={first && !wants.length && !n} />)}
       {story && story.state !== 'running' && (
         <>
           {story.short && <Short story={story} ids={story.short} names={names} />}
@@ -321,7 +318,8 @@ function Waiting({ wants, story, names }: { wants: Want[]; story?: AwayStory; na
 }
 
 /** The question itself with its buttons, not a link to it. Anything that cannot be answered here opens at its row. */
-function Need({ want, story }: { want: Want; story?: AwayStory }) {
+function Need({ want, story, first }: { want: Want; story?: AwayStory; first: boolean }) {
+  const variant = first ? 'primary' : 'secondary'
   const chat = useStore((s) => (want.kind === 'chat' ? s.chats.find((c) => c.id === want.chatId) : undefined))
   const loaded = useStore((s) => (want.kind === 'chat' ? !!s.loaded[want.chatId] : true))
   const project = useProject(chat?.cwd || '')
@@ -337,8 +335,8 @@ function Need({ want, story }: { want: Want; story?: AwayStory }) {
   const waiting = useStore((s) => (inline ? Object.values(s.agents).filter((a) => a.chatId === want.chatId && a.phase === 'waiting' && a.pendingItemId).map((a) => `${a.accountId}\u0001${a.pendingItemId}`).sort().join('\u0002') : ''))
   if (want.kind === 'inbox') {
     return (
-      <Ask icon={Inbox} anchor="inbox" title="Inbox" meta="Across your watches" text={`${several(want.count || 1, 'question waits', 'questions wait')} for an answer.`}>
-        <Button variant="primary" size="sm" onClick={() => useStore.getState().setView('inbox')}>Open Inbox</Button>
+      <Ask icon={Inbox} anchor="inbox" title="Inbox" meta="Across your watches" text={`${several(want.count || 1, 'question', 'questions')} for you.`}>
+        <Button variant={variant} size="sm" onClick={openInbox}>Open Inbox</Button>
       </Ask>
     )
   }
@@ -356,7 +354,7 @@ function Need({ want, story }: { want: Want; story?: AwayStory }) {
     return (
       <Ask icon={RotateCcw} chatId={chat.id} title={chat.title} meta={[project, want.at ? `cut short at ${clock(want.at)}` : ''].filter(Boolean).join(' · ')} text={offer?.text || 'Ensemble was closed while the team was on this. What was finished until then is kept.'} more={offer?.action?.kind === 'resume' && offer.action.asks ? <CutAskList asks={offer.action.asks} chatId={chat.id} /> : null}>
         <Button
-          variant="primary"
+          variant={variant}
           size="sm"
           disabled={busy}
           onClick={() => {
@@ -374,13 +372,13 @@ function Need({ want, story }: { want: Want; story?: AwayStory }) {
   if (want.why === 'goal') {
     return (
       <Ask icon={Target} chatId={chat.id} title={chat.title} meta={[project, story?.state === 'stopped' ? `stopped at ${clock(story.at)}` : ''].filter(Boolean).join(' · ')} text={want.text ? plain(want.text) : 'The goal stopped and needs a decision from you.'}>
-        <Button variant="primary" size="sm" onClick={() => openAt(chat.id, want.accountId)}>Decide in the chat</Button>
+        <Button variant={variant} size="sm" onClick={() => openAt(chat.id, want.accountId)}>Decide in the chat</Button>
       </Ask>
     )
   }
   return (
     <Ask icon={Inbox} chatId={chat.id} title={chat.title} meta={project} text={want.text ? plain(want.text) : 'There is a question for you in the Inbox.'}>
-      <Button variant="primary" size="sm" onClick={() => useStore.getState().setView('inbox')}>Open Inbox</Button>
+      <Button variant={variant} size="sm" onClick={openInbox}>Answer in the Inbox</Button>
     </Ask>
   )
 }
@@ -411,7 +409,7 @@ function Ask({ icon: Icon, chatId, anchor, title, meta, text, more, bare, childr
           <p className="mt-1 text-[12.5px] text-ink-3">{meta}</p>
         </div>
       )}
-      <div className="mt-3 flex gap-2.5 rounded-[14px] bg-warn-soft p-4 text-[13px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_30%,transparent)]">
+      <div className="mt-3 flex gap-2.5 rounded-[14px] bg-surface-2 p-4 text-[13px] shadow-[inset_0_0_0_1px_var(--line)]">
         <Icon className="mt-px size-[17px] shrink-0 text-warn" strokeWidth={1.9} />
         <div className="min-w-0 flex-1">
           <p className="selectable leading-snug text-ink">{text}</p>
@@ -423,10 +421,10 @@ function Ask({ icon: Icon, chatId, anchor, title, meta, text, more, bare, childr
   )
 }
 
-function Review({ story, task, by, bare }: { story: AwayStory; task: AwayTask; by: { name: string }; bare: boolean }) {
+function Review({ story, task, by, bare, first }: { story: AwayStory; task: AwayTask; by: { name: string }; bare: boolean; first: boolean }) {
   return (
     <Ask icon={GitPullRequestArrow} chatId={story.chatId} title={story.title} meta={useProject(story.cwd)} bare={bare} text={`${by.name} finished “${task.title}”. The changes are kept apart until you have looked at them.`}>
-      <Button variant="primary" size="sm" onClick={() => openModal(story.chatId, { kind: 'review', chatId: story.chatId, taskId: task.id })}>Review the changes</Button>
+      <Button variant={first ? 'primary' : 'secondary'} size="sm" onClick={() => openModal(story.chatId, { kind: 'review', chatId: story.chatId, taskId: task.id })}>Review the changes</Button>
     </Ask>
   )
 }
@@ -457,7 +455,7 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
   return (
     <article data-story={story.chatId} className="scroll-mt-4 py-6 first:pt-0 last:pb-0">
       <Title size="mid" chatId={story.chatId} title={story.title} agent={agent} item={story.place?.item} meta={`${project} · ${failed ? 'failed' : 'stopped'} at ${clock(story.at)} after ${awayFor(story.worked)} of work`} />
-      <div className={cn('mt-3 flex gap-2.5 rounded-[14px] p-4 text-[13px]', failed ? 'bg-bad-soft shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--bad)_25%,transparent)]' : 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
+      <div className={cn('mt-3 flex gap-2.5 rounded-[14px] p-4 text-[13px]', 'bg-surface-2 shadow-[inset_0_0_0_1px_var(--line)]')}>
         {failed ? <CircleAlert className="mt-px size-[17px] shrink-0 text-bad" /> : <CircleDashed className="mt-px size-[17px] shrink-0 text-ink-3" />}
         <div className="min-w-0 flex-1">
           <p className="selectable leading-snug text-ink">{said.text}</p>
@@ -465,7 +463,7 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {again && (
               <Button
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 disabled={sent}
                 onClick={() => {
@@ -476,8 +474,8 @@ function Broke({ story, names }: { story: AwayStory; names: Names }) {
                 <RotateCcw className="size-3" /> Try again
               </Button>
             )}
-            {story.part && <Button variant="primary" size="sm" onClick={() => openModal(story.chatId, { kind: 'task', taskId: story.part! })}>Read its report</Button>}
-            <Button variant={again || story.part ? 'ghost' : 'primary'} size="sm" onClick={() => openAt(story.chatId, agent, story.part || story.later ? undefined : story.place?.item)}>{story.part || story.later ? 'Open the chat' : failed ? 'Open where it failed' : 'Open where it stopped'}</Button>
+            {story.part && <Button variant="secondary" size="sm" onClick={() => openModal(story.chatId, { kind: 'task', taskId: story.part! })}>Read its report</Button>}
+            <Button variant={again || story.part ? 'ghost' : 'secondary'} size="sm" onClick={() => openAt(story.chatId, agent, story.part || story.later ? undefined : story.place?.item)}>{story.part || story.later ? 'Open the chat' : failed ? 'Open where it failed' : 'Open where it stopped'}</Button>
             {again && <span className="text-[12px] text-ink-2">Sends your last message there again.</span>}
           </div>
         </div>

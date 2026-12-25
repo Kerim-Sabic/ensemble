@@ -20,7 +20,7 @@
 .launchpad.calm .welcome.hello { width: min(100%, 820px); margin: 0 auto; padding: 0 28px 16px; align-items: stretch; }
 .hello-row { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 2px; }
 .launchpad.calm .hello .overture-mark { flex: none; width: 28px; height: 28px; margin: 0; animation: none; }
-.launchpad.calm .hello h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.022em; text-align: left; }
+.launchpad.calm .welcome.hello h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.022em; text-align: left; }
 .hello p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 20px; margin: 1px 0 0; font-size: 13px; line-height: 20px; color: var(--ink-3); }
 .hello-act { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 13px; border-radius: 10px; font-size: 13px; font-weight: 550; color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); transition: background 0.15s, box-shadow 0.15s; }
 .dark .hello-act { background: #14171d; }
@@ -36,8 +36,9 @@
   .launchpad.calm:has(.home-side) > * { grid-column: 1; min-width: 0; }
   .launchpad.calm:has(.home-side) .shortcuts { display: contents; }
   .launchpad.calm:has(.home-side) .workspace-row { grid-column: 1; margin: 10px 22px 0; }
-  .launchpad.calm:has(.home-side) .home-main { grid-column: 1; margin: 22px 28px 0; }
-  .launchpad.calm:has(.home-side) .home-side { grid-column: 2; grid-row: 1 / span 5; margin: 10px 28px 0 0; padding-left: 12px; }
+  .launchpad.calm:has(.home-side) .home-main { grid-column: 1; margin: 20px 22px 0; }
+  /* Its first card starts level with the box. */
+  .launchpad.calm:has(.home-side) .home-side { grid-column: 2; grid-row: 1 / span 5; margin: 31px 22px 0 0; padding-left: 12px; }
 }
 .overture-mark {
   width: 56px;
@@ -136,7 +137,7 @@
 .lp-starters > button:hover svg { color: var(--action); }
 .lp-starters .t { display: block; font-size: 13px; font-weight: 520; color: var(--ink); }
 .lp-starters .d { display: block; margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
-.lp-more { margin-top: 10px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.lp-more { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
 
 @media (max-height: 760px) {
   .overture-mark { width: 54px; height: 54px; margin-bottom: 14px; }

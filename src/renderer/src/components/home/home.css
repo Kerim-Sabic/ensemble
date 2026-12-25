@@ -74,8 +74,9 @@
 .continue-row.home-done:is(:hover, :focus-visible) { background: var(--surface); box-shadow: 0 0 0 1px var(--line-2), 0 8px 20px -16px rgba(20, 16, 8, 0.4); }
 .dark .continue-row.home-done:is(:hover, :focus-visible) { background: #14171d; }
 .home-done-pic { flex: none; width: 76px; height: 52px; border-radius: 8px; object-fit: cover; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); }
-.continue-row.home-done svg { opacity: 1; }
+.continue-row.home-done .home-done-mark svg:last-child { opacity: 1; }
 .home-done-mark { display: flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 0 2px 0 4px; border-radius: 50%; color: var(--ok); background: color-mix(in srgb, var(--ok) 11%, transparent); }
+.home-done-mark[data-new] { color: var(--link); background: color-mix(in srgb, var(--link) 11%, transparent); }
 .home-done-mark:has(.lucide-triangle-alert) { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .continue-row.home-done span.home-done-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 520; color: var(--ink); }
 .continue-row.home-done span.home-done-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; font-size: 12px; color: var(--ink-2); }

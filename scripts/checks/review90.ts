@@ -3,7 +3,7 @@
 import path from 'node:path'
 import { Hub } from '../../src/main/hub'
 import { awaitsReview, reviewsDue, reviewsIn, reviewWords } from '../../src/shared/work-copies'
-import { blocking, wantDetail, wants, wantWords } from '../../src/renderer/src/lib/travel'
+import { needCount, wantDetail, wants, wantWords } from '../../src/renderer/src/lib/travel'
 import type { Chat, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
 
@@ -20,7 +20,7 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('review: how many, and since when the last one', reviewsIn([task('a', copy('active')), task('b', { ...copy('active'), finishedAt: T + 9000 }), task('c', copy('merged'))]), { n: 2, at: T + 9000 })
   c.same('review: none is nothing', [reviewsIn([]), reviewsIn([task('a')])], [undefined, undefined])
   c.same('review: a chat calls for it for a week, and then leaves the person alone', [reviewsDue({ toReview: { n: 3, at: T } }, T + DAY), reviewsDue({ toReview: { n: 3, at: T } }, T + 8 * DAY), reviewsDue({}, T)], [3, 0, 0])
-  c.same('review: one and several, in words', [reviewWords(1), reviewWords(3)], ['1 change waits for your review', '3 changes wait for your review'])
+  c.same('review: one and several, in words', [reviewWords(1), reviewWords(3)], ['1 change to review', '3 changes to review'])
 
   // ---- where the person is wanted ----
   const chat = (id: string, more: Partial<Chat> = {}): Chat => ({ id, title: id, updatedAt: T, ...more }) as Chat
@@ -29,9 +29,9 @@ export default async function checks(c: Ctx): Promise<void> {
     chats: [chat('a'), chat('b', { toReview: { n: 2, at: T } }), chat('c', { toReview: { n: 1, at: T } })],
   })
   c.same('review: after a question that waits, before a reply nobody read, and one entry for a chat', list.map((w) => (w.kind === 'chat' ? `${w.chatId}:${w.why}` : 'inbox')), ['c:ok', 'b:review', 'a:reply'])
-  c.same('review: nobody is held up by it', blocking(list), 1)
+  c.same('review: it counts as one thing that needs the person, a reply to read does not', needCount(list), 2)
   const want = list[1]
-  c.same('review: said in words, with a button that opens it', [wantWords(want), wantDetail(want).reason, wantDetail(want).action], ['Here 2 changes wait for your review.', '2 changes wait for your review', 'Review'])
+  c.same('review: said in words, with a button that opens it', [wantWords(want), wantDetail(want).reason, wantDetail(want).action], ['This chat has 2 changes to review.', '2 changes to review', 'Review'])
 
   // ---- the chat keeps count ----
   const { hub, dataDir } = await c.freshHub('review90')

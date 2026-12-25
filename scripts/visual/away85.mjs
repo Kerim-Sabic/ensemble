@@ -43,7 +43,7 @@ const setup = `
     const p = page(); const out = []
     if (p.scrollWidth > p.clientWidth + 1) out.push('sideways ' + p.scrollWidth + '>' + p.clientWidth)
     for (const el of p.querySelectorAll('h1,h2,h3,p')) { const r = el.getBoundingClientRect(); if (r.width && r.right > p.getBoundingClientRect().right) out.push('over the edge: ' + el.textContent.slice(0, 40)) }
-    const h = [...p.querySelectorAll('h2')].find(e => e.textContent === 'Needs you now')
+    const h = [...p.querySelectorAll('h2')].find(e => e.textContent === 'Decide here')
     return (out.length ? 'LAYOUT ' + out.join('; ') : 'layout ok, ' + p.scrollHeight + ' high') + (h ? ', needs you at ' + Math.round(h.getBoundingClientRect().top + p.scrollTop) : '') + ', chips: ' + p.querySelectorAll('[data-away-chip]').length + ', rows with a title: ' + [...p.querySelectorAll('[data-away-row]')].filter(e => e.title).length + '/' + p.querySelectorAll('[data-away-row]').length + ', wide figures on words: ' + [...p.querySelectorAll('.tabular')].filter(e => /[a-z]-|-[a-z]/i.test(e.textContent)).length + ', key: ' + (p.querySelector('[data-away-key]')?.innerText.replace(/\\s*\\n\\s*/g, ', ') || 'none')
   }
 `
@@ -191,7 +191,7 @@ function busy(n, { broke = true, needs = true } = {}) {
     .task('t1', 'Pages 1 to 120', C, n.at(0, 35), n.at(1, 50))
     .task('t2', 'Pages 121 to 214', HE, n.at(0, 35), n.at(2, 35), { status: 'failed', stopped: 'limit', result: 'The app stopped this task because it ran for 120 minutes. It is not finished.' })
   if (needs) {
-    n.chat('login', 'Sign-in with a passkey', 'northwind', 'Add passkeys next to the password sign-in.')
+    n.chat('login', 'Sign-in with a passkey', 'northwind', 'Add passkeys next to the password sign-in.', { toReview: { n: 1, at: n.at(3, 5) } })
       .turn(M, n.at(1, 40), n.at(1, 52), { said: 'Handed to Claude 3.' })
       .turn(C, n.at(1, 53), n.at(3, 5), { wrote: ['src/auth/passkey.ts', 'src/pages/SignIn.tsx'], said: 'Outcome: done\n\nPasskeys work.' })
       .turn(M, n.at(3, 6), n.at(3, 20), { said: 'Passkeys work next to the password, and people who have none see no difference. The changes are on a branch of their own until you have looked at them, since they touch sign-in.' })
@@ -217,7 +217,7 @@ function busy(n, { broke = true, needs = true } = {}) {
 
 // ───────────── the scenes ─────────────
 
-const open = (o = '') => `await until(() => st().chats.length > 0, 'the chats'); st().setView('now'); await until(() => find('[data-open-away]'), 'the way in'); find('[data-open-away]').click(); await until(() => page() && find('.away-sky'), 'the page'); await sl(1500); ${o}`
+const open = (o = '') => `await until(() => st().chats.length > 0, 'the chats'); st().setView('now'); await until(() => find('[data-open-away]'), 'the way in'); find('[data-open-away]').click(); await until(() => page() && find('.away-top'), 'the page'); await sl(1500); ${o}`
 const top = `page().scrollTo(0, 0); await sl(120);`
 const sizes = { wide: [1440, 900], full: [1920, 1080], small: [960, 660] }
 
@@ -231,7 +231,7 @@ const scenes = {
         const r = await ensemble.createChat({ title: 'Every page read once more', cwd: st().chats[0].cwd }); await ensemble.send({ chatId: r.id, to: st().settings.leadId, text: 'Ask a teammate to read every page without stopping' }); await sl(4200)` },
       { js: `${open()} return fits()`, shot: 'busy-light-1440.png' },
       // Each name under the headline leads to its place below.
-      { js: `const to = []; for (const chip of page().querySelectorAll('[data-away-chip]')) { const name = chip.textContent.trim(); chip.click(); await sl(900); const on = document.activeElement; const r = on.getBoundingClientRect(); to.push(name + ' -> ' + (on.textContent.trim() === name && r.top >= 0 && r.bottom < innerHeight ? 'there' : 'NOT THERE: ' + on.textContent.slice(0, 40))) } page().scrollTo(0, 0); await sl(700); return to.join(' | ')` },
+      { js: `const to = []; for (const chip of page().querySelectorAll('[data-away-chip]')) { const name = chip.dataset.title; chip.click(); await sl(900); const on = document.activeElement; const r = on.getBoundingClientRect(); to.push(name + ' -> ' + (on.textContent.trim() === name && r.top >= 0 && r.bottom < innerHeight ? 'there' : 'NOT THERE: ' + on.textContent.slice(0, 40))) } page().scrollTo(0, 0); await sl(700); return to.join(' | ')` },
       { js: `page().scrollTo(0, 560); await sl(700)`, shot: 'busy-light-1440-b.png' },
       { js: `page().scrollTo(0, 1250); await sl(700)`, shot: 'busy-light-1440-c.png' },
       { js: `page().scrollTo(0, 99999); await sl(700); button(/parts? finished/)?.click(); await sl(300)`, shot: 'busy-light-1440-d.png' },
@@ -264,7 +264,7 @@ const scenes = {
     },
     steps: [
       { size: sizes.wide, theme: 'light', wait: 1200 }, { js: setup },
-      { js: `st().setView('now'); await until(() => find('[data-open-away]'), 'the way in'); find('[data-open-away]').click(); await until(() => page() && find('.away-sky'), 'the page'); await sl(900); return fits()`, shot: 'quiet-light-1440.png' },
+      { js: `st().setView('now'); await until(() => find('[data-open-away]'), 'the way in'); find('[data-open-away]').click(); await until(() => page() && find('.away-top'), 'the page'); await sl(900); return fits()`, shot: 'quiet-light-1440.png' },
       { theme: 'dark', wait: 400, shot: 'quiet-dark-1440.png' },
       { js: `button(/Last 24 hours/).click(); await sl(900); return find('h1').textContent`, shot: 'quiet-day-dark-1440.png' },
     ],
@@ -277,7 +277,7 @@ const scenes = {
       { theme: 'dark', wait: 400, shot: 'offer-dark-1440.png' },
       { size: sizes.small, wait: 500, shot: 'offer-dark-small.png' },
       { size: sizes.wide, wait: 300 },
-      { js: `button(/See what happened/).click(); await until(() => page() && find('.away-sky h1'), 'the page'); await sl(1500); st().setView('chat'); await sl(1500); return 'after opening: offer ' + (find('[data-away-offer]') ? 'STILL THERE' : 'gone') + ', main says ' + JSON.stringify(await ensemble.awayOffer())` },
+      { js: `button(/See what happened/).click(); await until(() => page() && find('.away-top h1'), 'the page'); await sl(1500); st().setView('chat'); await sl(1500); return 'after opening: offer ' + (find('[data-away-offer]') ? 'STILL THERE' : 'gone') + ', main says ' + JSON.stringify(await ensemble.awayOffer())` },
     ],
   },
   move: {
@@ -323,7 +323,7 @@ const scenes = {
       { js: `await sl(300); return 'typing goes to the chat, not the card: sent ' + (st().items['cover:' + st().settings.leadId] || Object.entries(st().items).filter(([k]) => k.startsWith('cover:')).flatMap(([, v]) => v)).filter(i => i.kind === 'user' && i.text === 'hi').length + ' · view ' + st().view + ' · offer ' + (find('[data-away-offer]') ? 'still offered' : 'gone')` },
       { js: `await until(() => find('[data-move-hint]') || true, 'x'); button(/See what happened/)?.focus(); return 'on: ' + at()` },
       { keys: ['Enter'] },
-      { js: `await until(() => page() && find('.away-sky h1'), 'the page'); await sl(60); return 'page open, moving: ' + moving() + ' · focus: ' + at()` },
+      { js: `await until(() => page() && find('.away-top h1'), 'the page'); await sl(60); return 'page open, moving: ' + moving() + ' · focus: ' + at()` },
       { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()', shot: 'keys-focus-light-1440.png' },
       { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' }, { keys: ['Tab'] }, { js: 'return at()' },
       { js: `const all = [...page().querySelectorAll('button,a[href],input,textarea,[tabindex="0"]')].filter(e => !e.disabled && e.offsetParent); const bare = all.filter(e => /(^| )outline-none( |$)/.test(e.className) && !/focus(-visible)?:(shadow|ring|bg|text)/.test(e.className) && !e.closest('[class*="focus-within:"]') && !e.classList.contains('away-row')); return all.length + ' stops, without a focus style of their own or the app\\'s: ' + JSON.stringify(bare.map(e => (e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30)))` },

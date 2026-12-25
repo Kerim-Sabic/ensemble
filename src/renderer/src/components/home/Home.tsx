@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ArrowRight, ArrowUpFromLine, ArrowUpRight, Check, ChevronDown, Clapperboard, FileDiff, GitMerge, History, LayoutGrid, ListChecks, MessageCircleQuestion, PenLine, RotateCcw, StickyNote, TriangleAlert, X } from 'lucide-react'
+import { ArrowRight, ArrowUpFromLine, ArrowUpRight, Check, ChevronDown, Clapperboard, FileDiff, GitMerge, History, LayoutGrid, ListChecks, MessageCircleQuestion, MessageSquareText, PenLine, RotateCcw, StickyNote, TriangleAlert, X } from 'lucide-react'
 import type { Account, Chat, Item } from '@shared/types'
 import { finishedLine, type Finished, type NextKind, type NextStep } from '@shared/next-steps'
 import { agentKey, leadOf, useLiveByChat, useStore, useTeam } from '@/store'
@@ -98,7 +98,7 @@ function Greeting() {
         <Overture />
         <div className="min-w-0 flex-1">
           <h1 title={said.title}>{said.title}</h1>
-          <p>{said.sub}{only && <PaceLeft chatId={only} dot />}</p>
+          <p>{only ? said.sub.replace(/\.$/, '') : said.sub}{only && <PaceLeft chatId={only} dot />}</p>
         </div>
         {act && (
           <button type="button" className="hello-act" onClick={go}>
@@ -297,12 +297,12 @@ function DoneCard({ chat, done, fresh }: { chat: Chat; done: Finished; /** Its r
       {picture ? (
         <img className="home-done-pic" src={api.fileUrl(picture)} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} />
       ) : (
-        <span className="home-done-mark" aria-hidden>{done.status === 'done' ? <Check className="size-3.5" strokeWidth={2.4} /> : <TriangleAlert className="size-3.5" strokeWidth={2} />}</span>
+        <span className="home-done-mark" data-new={fresh || undefined} aria-hidden>{fresh ? <MessageSquareText className="size-3.5" strokeWidth={2} /> : done.status === 'done' ? <Check className="size-3.5" strokeWidth={2.4} /> : <TriangleAlert className="size-3.5" strokeWidth={2} />}</span>
       )}
       <span className="min-w-0">
         <span className="home-done-title">{chat.title}</span>
-        <span className="home-done-line">{line || (picture ? 'Made a picture' : fresh ? 'New reply' : 'Finished')}</span>
-        <span className="home-done-when">{fresh && <span className="home-new">New · </span>}{folderLabel(chat.cwd, home)} · {relative(done.at)}</span>
+        <span className="home-done-line">{line || picture || !fresh ? line || (picture ? 'Made a picture' : 'Finished') : <span className="home-new">New reply</span>}</span>
+        <span className="home-done-when">{fresh && (line || picture) && <span className="home-new">New · </span>}{folderLabel(chat.cwd, home)} · {relative(done.at)}</span>
       </span>
     </button>
   )

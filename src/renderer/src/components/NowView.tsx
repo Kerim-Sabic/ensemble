@@ -289,7 +289,7 @@ function ChatRow({ chat, want, working }: { chat: Chat; want?: Want; working: nu
           <span className="truncate text-[13px] font-medium">{chat.title}</span>
           <span className="hidden min-w-0 shrink truncate text-[11.5px] text-ink-3 sm:inline">{[folder, folderLabel(chat.cwd, home)].filter(Boolean).join(' · ')}</span>
         </span>
-        <span className={cn('block truncate text-[12px]', d?.tone === 'warn' ? 'text-warn' : d?.tone === 'bad' ? 'text-bad' : working ? 'shimmer-text' : 'text-ink-3')}>{state || 'No messages yet'}</span>
+        <span className={cn('block truncate text-[12px]', d?.tone === 'warn' ? 'text-warn' : d?.tone === 'bad' ? 'text-bad' : working ? 'text-ink-2' : 'text-ink-3')}>{state || 'No messages yet'}</span>
       </span>
       <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-ink-4">
         <span className="tabular">{relative(chat.updatedAt)}</span>
@@ -451,7 +451,7 @@ function InboxTab({ tab }: { tab: 'inbox' | 'watches' }) {
   const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || s.settings.defaultCwd)
   const repo = useRepo(cwd, tab === 'watches' && !!watches && !watches.length)
   return (
-    <div className="mx-auto mt-5 w-full max-w-[760px]" data-inbox-tab={tab}>
+    <div className="mt-5 w-full" data-inbox-tab={tab}>
       {tab === 'inbox' ? (
         <>
           <InboxList now={now} />
@@ -491,6 +491,7 @@ export function MissionControl({ at }: { at: Here }) {
   const needs = needCount(wants)
   const inboxOpen = useInboxOpen()
   const inboxItems = useWatches((s) => s.inbox)
+  const found = useMemo(() => (inboxItems ? groupInbox(inboxItems).found.length : 0), [inboxItems])
   const wanted = useMemo(() => wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : [])), [wants])
   const wantOf = useMemo(() => new Map(wants.flatMap((w) => (w.kind === 'chat' ? [[w.chatId, w] as const] : []))), [wants])
   const activeWatches = useWatches((s) => s.watches?.filter((w) => w.status === 'active').length || 0)
@@ -527,7 +528,7 @@ export function MissionControl({ at }: { at: Here }) {
 
   const [query, setQuery] = useState('')
   const searching = query.trim().length > 0
-  const found = useMemo(() => (searching ? findChats(chats, query, { folders, wanted, live: liveIds }) : []), [searching, chats, query, folders, wanted, liveIds])
+  const hits = useMemo(() => (searching ? findChats(chats, query, { folders, wanted, live: liveIds }) : []), [searching, chats, query, folders, wanted, liveIds])
   const operators = team.filter(isOperator)
   const people = team.filter((a) => !isOperator(a))
 
@@ -538,14 +539,12 @@ export function MissionControl({ at }: { at: Here }) {
     tab === 'usage'
       ? 'Cost and tokens by day, teammate, model and task, with where the month is heading.'
       : tab === 'inbox'
-        ? needs
-          ? `${needWords(needs)}. What your watches found is here too.`
-          : 'Nothing needs you. What your watches found is here too.'
+        ? `${[needs ? needWords(needs) : 'Nothing needs you', ...(ready.length ? [`${ready.length} ready to read`] : []), ...(found ? [`${found} found by your watches`] : [])].join(', ')}.`
         : tab === 'watches'
           ? 'What the team keeps an eye on for you, and tells you about when it changes.'
           : needs
             ? live.length
-              ? `${chatsAt}, with ${working} ${working === 1 ? 'agent' : 'agents'}.`
+              ? `${chatsAt}${working > 1 ? `, with ${working} agents` : ''}.`
               : 'Nobody is at work.'
             : live.length
               ? `Nothing needs you. ${working === 1 ? 'One agent is' : `${working} agents are`} on it.`
@@ -622,16 +621,16 @@ export function MissionControl({ at }: { at: Here }) {
                   )}
                 </label>
                 <span className="tabular text-[12px] text-ink-3" aria-live="polite">
-                  {searching ? `${found.length} of ${chats.length} chats · Esc clears` : `${live.length} at work · ${quiet.length} recent · ${chats.length} in all`}
+                  {searching ? `${hits.length} of ${chats.length} chats · Esc clears` : `${chats.length} chats`}
                 </span>
               </div>
             )}
 
             {searching ? (
               <div id="now-found" data-found className="mt-3 rounded-[14px] bg-surface p-1.5 shadow-card">
-                {found.length ? (
+                {hits.length ? (
                   <ul aria-label="Chats found">
-                    {found.slice(0, FOUND_MAX).map((c) => (
+                    {hits.slice(0, FOUND_MAX).map((c) => (
                       <li key={c.id}>
                         <ChatRow chat={c} want={wantOf.get(c.id)} working={workingIn.get(c.id) || 0} />
                       </li>
@@ -640,7 +639,7 @@ export function MissionControl({ at }: { at: Here }) {
                 ) : (
                   <p className="px-3 py-3 text-[12.5px] text-ink-3">No chat matches “{query.trim()}”.</p>
                 )}
-                {found.length > FOUND_MAX && <p className="px-3 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
+                {hits.length > FOUND_MAX && <p className="px-3 pt-1 pb-2 text-[12px] text-ink-4">Showing the first {FOUND_MAX}. Add a word to narrow it down.</p>}
               </div>
             ) : (
               <>

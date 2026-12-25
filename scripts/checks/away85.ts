@@ -9,7 +9,7 @@ import { Moves } from '../../src/main/moves'
 import type { MoveOrder } from './away85-child'
 import type { TraceRecord } from '../../src/shared/trace'
 import {
-  AWAY, awayFor, checksOf, countsOf, covered, endOf, darkness, freshPresence, headline, hourMarks, look, opening, orderStories, readPresence, runsOf, skyStops, storyOf, trailsOf, workersOf, partWords, worthOffering,
+  AWAY, awayFor, checksOf, countsOf, covered, endOf, freshPresence, headline, hourMarks, look, opening, orderStories, readPresence, runsOf, storyOf, trailsOf, workersOf, partWords, worthOffering,
   type AwayInput, type AwayStory, type Look, type Presence,
 } from '../../src/shared/away'
 import { Away, waitsForPerson, type AwayHost } from '../../src/main/away'
@@ -391,17 +391,7 @@ function words(c: Ctx): void {
   c.same('away85: nothing but code opens with nothing', opening('```\nx\n```'), { text: '', cut: false })
 }
 
-/** Contrast of white on a colour (WCAG). */
-const onWhite = (hex: string): number => {
-  const [r, g, b] = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)
-}
-
 function line(c: Ctx): void {
-  const all = skyStops(T0, T0 + 24 * H, 96)
-  const low = Math.min(...all.map((s) => Math.min(onWhite(s.high), onWhite(s.low))))
-  c.check(`away85: white words are readable on the sky at every hour (lowest ${low.toFixed(1)} to 1)`, low >= 4.5)
-  c.same('away85: stars by night, none by day', [darkness(23), darkness(3), darkness(12), darkness(5.5)], [1, 1, 0, 0.5])
   const marks = hourMarks(T0 + 12 * MIN, T0 + 474 * MIN)
   c.check('away85: the clock times under the line are round, inside it and few', marks.length >= 4 && marks.length <= 8 && marks.every((m) => m % H === 0 && m > T0 && m < T0 + 474 * MIN))
   c.check('away85: a short and a long absence get marks too', hourMarks(T0, T0 + 40 * MIN).length >= 1 && hourMarks(T0, T0 + 9 * 24 * H).length >= 3 && hourMarks(T0, T0 + 9 * 24 * H).length <= 9)

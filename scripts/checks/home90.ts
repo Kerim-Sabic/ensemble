@@ -4,7 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { addedIn, branchesIn, changedIn, fromRecord, NextSteps, runGit, type NextHost } from '../../src/main/next-steps'
 import { ago, askedOf, branchWords, chatStep, CHAT_FRESH, dismiss, DISMISSED_MAX, finishedLine, gitSteps, NEXT_MAX, planOf, plainName, rankSteps, readDismissed, type ChatFacts, type GitFacts } from '../../src/shared/next-steps'
-import { firstTime, MOST, needing, ORDER, pageOf, ROOM } from '../../src/renderer/src/components/home/order'
+import { firstTime, MOST, ORDER, pageOf, readyToRead, ROOM } from '../../src/renderer/src/components/home/order'
+import { sayNow, shortName } from '../../src/renderer/src/components/home/say'
+import { needRows } from '../../src/renderer/src/components/watches/words'
+import { needCount, needsPerson, needWords, wantChip, wants as wantsOf, wantSentence, type Want, type WantInput } from '../../src/renderer/src/lib/travel'
+import type { InboxItem } from '../../src/shared/watches'
 import type { TraceRecord } from '../../src/shared/trace'
 import type { Chat, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -423,9 +427,102 @@ export default async function (c: Ctx): Promise<void> {
     check('page: never more than eight things, whatever there is', worst === ROOM, String(worst))
     check('page: every part that has something shows at least one, none more than its share, and nothing is lost behind “Show all”', bad === '', bad)
     same('page: the first-time page is for someone with no chats and no drafts', [firstTime(0, 0), firstTime(1, 0), firstTime(0, 1)], [true, false, false])
-    // No chat is said twice: a reply nobody has read from a chat still at work is not yet something that needs the person.
-    const wants = [{ kind: 'chat' as const, chatId: 'a', why: 'ok' }, { kind: 'chat' as const, chatId: 'b', why: 'reply' }, { kind: 'chat' as const, chatId: 'c', why: 'reply' }, { kind: 'chat' as const, chatId: 'b2', why: 'review' }, { kind: 'inbox' as const }]
-    same('page: a reply from a chat that is still at work waits until it is done; a question, a review and the inbox never do', needing(wants, new Set(['a', 'b', 'b2'])).map((w) => (w.kind === 'chat' ? `${w.chatId}:${w.why}` : 'inbox')), ['a:ok', 'c:reply', 'b2:review', 'inbox'])
-    same('page: with nobody at work the list is whole', needing(wants, new Set()).length, 5)
+    // No chat is said twice: a reply nobody has read from a chat still at work is not yet ready to read.
+    const some = ['a:ok', 'b:reply', 'c:reply', 'b2:review'].map((x) => ({ kind: 'chat' as const, chatId: x.split(':')[0], why: x.split(':')[1] }))
+    same('page: a reply from a chat that is still at work waits until it is done', readyToRead([...some, { kind: 'inbox' as const }], new Set(['a', 'b'])).map((w) => w.chatId), ['c'])
+    same('page: with nobody at work, both replies are ready to read, and nothing else is', readyToRead([...some, { kind: 'inbox' as const }], new Set()).map((w) => w.chatId), ['b', 'c'])
+  }
+
+  // ───────────── one number, always true ─────────────
+  {
+    // Every mix of what can go on, each in a chat of its own and all in one chat: approval, question, an approval of a
+    // run nobody watches, a question of a watch, a goal that stopped, work cut short, a failed reply, changes to
+    // review, and what does not need the person: a part that failed (its lead deals with it), an agent that waits for
+    // its allowance to come back, a reply to read, a chat at work.
+    const KINDS = ['approval', 'question', 'inboxApproval', 'watch', 'goal', 'cut', 'failed', 'review', 'failedTask', 'reset', 'reply', 'busy'] as const
+    type Kind = (typeof KINDS)[number]
+    const CALLS = new Set<Kind>(['approval', 'question', 'inboxApproval', 'goal', 'cut', 'failed', 'review'])
+    const build = (on: Kind[], together: boolean): WantInput & { inbox: InboxItem[] } => {
+      const id = (k: Kind): string => (together ? 'all' : k)
+      const has = (k: Kind): boolean => on.includes(k)
+      const agents: Record<string, unknown> = {}
+      const agent = (k: Kind, account: string, more: object): void => void (agents[`${id(k)}:${account}`] = { chatId: id(k), accountId: account, ...more })
+      if (has('approval')) agent('approval', 'mate', { phase: 'waiting', activity: 'Waiting for your OK', pendingItemId: 'p1' })
+      if (has('question')) agent('question', 'other', { phase: 'waiting', activity: 'Waiting for your answer', pendingItemId: 'q1' })
+      if (has('failed')) agent('failed', 'lead', { phase: 'error' })
+      if (has('failedTask')) agent('failedTask', 'worker', { phase: 'error' })
+      if (has('reset')) agent('reset', 'tired', { phase: 'idle', waitsFor: [{ kind: 'reset', at: now + HOUR }] })
+      if (has('busy')) agent('busy', 'busy', { phase: 'tool', activity: 'Reading' })
+      const inbox = [
+        ...(has('inboxApproval') ? [{ id: 'i-ok', kind: 'needs-you', title: 'Run the deploy check?', body: '', at: now, read: false, done: false, approval: { chatId: id('inboxApproval'), requestId: 'r', expiresAt: now + HOUR } }] : []),
+        ...(has('watch') ? [{ id: 'i-watch', kind: 'needs-you', title: 'Turn on this watch?', body: '', at: now, read: false, done: false }] : []),
+        // Always there, and never counted: a question whose time has passed, one that was answered, a finding.
+        { id: 'i-late', kind: 'needs-you', title: 'Too late', body: '', at: now, read: false, done: false, approval: { chatId: id('busy'), requestId: 'x', expiresAt: now - 1 } },
+        { id: 'i-done', kind: 'needs-you', title: 'Answered', body: '', at: now, read: true, done: true },
+        { id: 'i-found', kind: 'found', title: 'Found', body: '', at: now, read: false, done: false },
+      ] as InboxItem[]
+      const ids = [...new Set(on.filter((k) => k !== 'watch').map(id))]
+      const mine = (x: string, k: Kind): boolean => has(k) && id(k) === x
+      const chats = ids.map((x) => ({
+        id: x, updatedAt: now,
+        ...(mine(x, 'goal') ? { goal: { id: 'g', text: 'Ship it', status: 'blocked', note: 'Needs a decision' } } : {}),
+        ...(mine(x, 'cut') ? { recovery: { at: now - HOUR, tasks: [], agents: ['lead'] } } : {}),
+        ...(mine(x, 'review') ? { toReview: { n: 3, at: now - HOUR } } : {}),
+      })) as unknown as WantInput['chats']
+      return { order: ids, agents: agents as WantInput['agents'], inbox, chats, unread: new Set(ids.filter((x) => mine(x, 'failed') || mine(x, 'reply'))), leads: Object.fromEntries(ids.map((x) => [x, 'lead'])), now }
+    }
+    let mixes = 0
+    const wrong: string[] = []
+    for (let bits = 0; bits < 2 ** KINDS.length; bits++) for (const together of [false, true]) {
+      const on = KINDS.filter((_, i) => bits & (1 << i))
+      const input = build(on, together)
+      const list = wantsOf(input)
+      const calls = on.filter((k) => CALLS.has(k))
+      const truth = (together ? Math.min(1, calls.length) : calls.length) + (on.includes('watch') ? 1 : 0)
+      const needs = list.filter(needsPerson)
+      const known = new Set(input.order)
+      const said = sayNow({ needs, ready: readyToRead(list, new Set(on.includes('busy') ? [together ? 'all' : 'busy'] : [])), working: on.includes('busy') ? [together ? 'all' : 'busy'] : [], title: (x) => x, hour: 9 })
+      const inbox = needRows(needs, input.inbox, known, now)
+      // The sidebar's own row and the badge of the Inbox say needCount; its chats say what each needs.
+      const rows = needs.filter((w) => w.kind === 'chat')
+      const places = {
+        number: needCount(list), listed: needCount(needs), inbox: inbox.length,
+        start: said.kind !== 'needs' ? 0 : said.title === needWords(truth) ? truth : needs.length === 1 && !/^\d+ needs? you$/.test(said.title) ? 1 : -1,
+        sidebar: rows.length + (on.includes('watch') ? 1 : 0),
+      }
+      mixes++
+      if (Object.values(places).some((n) => n !== truth)) wrong.push(`${on.join('+') || 'nothing'}${together ? ' in one chat' : ''}: ${truth} but ${JSON.stringify(places)}`)
+      if (rows.some((w) => !wantChip(w) || wantChip(w) === 'New reply')) wrong.push(`${on.join('+')}: a chat that needs you says nothing`)
+      if ((truth === 0) !== (inbox.length === 0)) wrong.push(`${on.join('+')}: the Inbox says nothing needs you while something does`)
+      if (inbox.some((r) => !r.want && !r.items.length)) wrong.push(`${on.join('+')}: an empty row in the Inbox`)
+    }
+    check(`one number: the start page, the sidebar, Mission control and the Inbox agree in all ${mixes} mixes of what can wait`, wrong.length === 0, wrong.slice(0, 4).join(' | '))
+
+    // The parts of the window take it from the one place and never count for themselves.
+    const src = (f: string): string => fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components', f), 'utf8')
+    const own = ['Sidebar.tsx', 'NowView.tsx', 'home/Home.tsx', 'watches/InboxList.tsx'].filter((f) => !/home\/needs'|'\.\/needs'/.test(src(f)) || /\buseWants\b|\.needsYou\.length|reviewsDue\(/.test(src(f)))
+    same('one number: every place that says it reads it from home/needs.ts', own, [])
+    same('one number: a question and an approval are called by their names, from the words the engine writes', [/'Waiting for your answer'/, /'Waiting for your OK'/].map((re) => re.test(fs.readFileSync(path.join(process.cwd(), 'src/main/session.ts'), 'utf8'))), [true, true])
+    const ok = (text: string): Want => ({ kind: 'chat', chatId: 'c', why: 'ok', text })
+    same('words: in a chip', [wantChip(ok('Waiting for your OK')), wantChip(ok('Waiting for your answer')), wantChip({ kind: 'chat', chatId: 'c', why: 'review', more: 3 }), needWords(1), needWords(2)], ['Needs your OK', 'Has a question', '3 to review', '1 needs you', '2 need you'])
+    same('words: in a sentence', [wantSentence(ok('Waiting for your OK'), 'Checkout'), wantSentence(ok('Waiting for your answer'), 'Checkout'), wantSentence({ kind: 'chat', chatId: 'c', why: 'review', more: 1 }, 'Checkout')], ['“Checkout” needs your OK', '“Checkout” has a question', '“Checkout” has 1 change to review'])
+  }
+
+  // ───────────── the one sentence ─────────────
+  {
+    const chatWant = (chatId: string, why: 'ok' | 'review' | 'reply', more?: number): Want => ({ kind: 'chat', chatId, why, ...(more ? { more } : {}) })
+    const say = (m: Partial<Parameters<typeof sayNow>[0]>): [string, string, string | undefined] => {
+      const s = sayNow({ needs: [], ready: [], working: [], title: (x) => x, hour: 9, ...m })
+      return [s.title, s.sub, s.act?.label]
+    }
+    same('sentence: one thing is said by its name, with its own step', say({ needs: [chatWant('Checkout', 'review', 3)], working: ['Search'] }), ['“Checkout” has 3 changes to review', '“Search” is at work.', 'Review'])
+    same('sentence: several are counted, and the first is named', say({ needs: [chatWant('Checkout', 'ok'), chatWant('Search', 'review', 1)] }), ['2 need you', 'First: “Checkout” needs your OK.', 'Review'])
+    same('sentence: then what is ready to read', say({ ready: [chatWant('Report', 'reply')] }), ['“Report” is ready to read', 'Nothing needs you.', 'Read it'])
+    same('sentence: then who is at work', say({ working: ['Search', 'Docs'] }), ['2 chats are at work', 'Nothing needs you.', 'Watch'])
+    same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['“Checkout” needs your OK', '', 'Review'])
+    same('sentence: otherwise a quiet greeting, by the hour', [say({ hour: 9 })[0], say({ hour: 14 })[0], say({ hour: 23 })[0], say({ hour: 3 })[0]], ['Good morning', 'Good afternoon', 'Good evening', 'Good evening'])
+    same('sentence: with the way back to the last chat', say({ last: 'Docs' }), ['Good morning', 'Nothing needs you. You were last in “Docs”.', 'Go back to it'])
+    same('sentence: a long name is cut between words', [shortName('Rewrite the onboarding emails so that each one says a single thing'), shortName('Build the checkout: a cart, a payment form and the tests')], ['Rewrite the onboarding emails…', 'Build the checkout: a cart…'])
+    check('sentence: and never to a stump, or past its room', [shortName('x'.repeat(80)), shortName('A supercalifragilisticexpialidocious name')].every((x) => x.length <= 35 && x.length > 20))
   }
 }

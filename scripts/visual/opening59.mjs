@@ -89,7 +89,12 @@ async function plan() {
   await write($('.composer textarea'), 'Keep the original palette.')
 
   window.button = label => [...document.querySelectorAll('[data-director] button')].find(b => b.innerText.includes(label)).click()
-  ;[...document.querySelectorAll('.lp-quiet')].find(b => b.textContent.includes('Plan a film')).click()
+  window.planFilm = async () => {
+    if (!$('#lp-starters')) $('[aria-controls="lp-starters"]').click()
+    await sl(250)
+    ;[...document.querySelectorAll('#lp-starters button')].find(b => b.textContent.includes('Plan a film')).click()
+  }
+  await planFilm()
   await sl(430)
   expect(S().modal.chatId === null, 'Opened existing chat plan')
   await write($('[data-director] input'), 'Harbor Audio')
@@ -104,7 +109,7 @@ async function plan() {
   for (const cwd of [demoDir+'Atlas', home]) {
     S().setDraftCwd(cwd)
     await sl(200)
-    ;[...document.querySelectorAll('.lp-quiet')].find(b => b.textContent.includes('Plan a film')).click()
+    await planFilm()
     await sl(350)
     expect(($('[data-director] input').value === 'Harbor Audio') === (home === cwd), 'Cross-project film plan')
     $('[aria-label="Close planner"]').click()

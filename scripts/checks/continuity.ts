@@ -1,7 +1,7 @@
 import type { Ctx } from './ctx'
 import type { AgentState, Chat, Folder } from '../../src/shared/types'
 import type { InboxItem } from '../../src/shared/watches'
-import { blocking, chatOrder, nextWant, wantDetail, wantSignature, wants, type Want, type WantInput } from '../../src/renderer/src/lib/travel'
+import { needCount, chatOrder, nextWant, wantDetail, wantSignature, wants, type Want, type WantInput } from '../../src/renderer/src/lib/travel'
 import { boardOf, findChats, pruneQuiet, RECENT_MAX, RECENT_MS } from '../../src/renderer/src/lib/board'
 import { ASIDE_KEPT, createDrafts, draftLine, DRAFTS_KEPT, DRAFTS_KEY, failedTarget, hasBox, LEGACY_NEW, newSlot, onSlotChange, pathKey, restoreMode, type Draft } from '../../src/renderer/src/components/chat/drafts'
 import { NO_EXTRAS } from '../../src/renderer/src/components/chat/composer/extras'
@@ -66,7 +66,7 @@ export default async function checks(c: Ctx): Promise<void> {
   same('attention: work cut short carries when it was cut, a failed reply the chat\'s last change', [list[2].kind === 'chat' && list[2].at, list[3].kind === 'chat' && list[3].at], [NOW - 3 * H, NOW - 20 * 60_000])
   same('attention: a stopped goal says why it stopped', list[1].kind === 'chat' && list[1].text, 'Needs the API keys page signed off')
   check('attention: work under way, an old quiet chat and a chat nobody waits on are not listed', !show(list).some((s) => /^(search|old):/.test(s)))
-  same('attention: only what holds someone up counts as held up (not a reply or a failure)', blocking(list), 3)
+  same('attention: everything but a reply to read needs the person, one per chat', needCount(list), 4)
   same('attention: a new user with nothing going on sees nothing', wants({ order: [], agents: {}, inbox: null, unread: new Set(), chats: [], leads: {}, now: NOW }), [])
   same('attention: the Inbox unavailable (offline) or empty changes nothing else', show(wants({ ...input, inbox: null })), show(list))
 
@@ -84,7 +84,7 @@ export default async function checks(c: Ctx): Promise<void> {
   const inbox = [item('perm', { approval: { chatId: 'pricing', requestId: 'r', expiresAt: NOW + H }, title: 'Allow a deploy preview?' }), item('w1'), item('w2'), item('lapsed', { approval: { chatId: 'old', requestId: 'x', expiresAt: NOW - 1 } }), item('done', { done: true })]
   const withInbox = wants({ ...input, inbox })
   same('attention: Inbox questions tied to a chat sit with the chat; the rest are one counted row after the decisions', show(withInbox), ['plan:ok', 'pricing:asked', 'guide:goal', 'inbox:2', 'audit:resume', 'a11y:failed'])
-  same('attention: held up counts each Inbox question', blocking(withInbox), 6)
+  same('attention: each question of the Inbox counts by itself, a chat once', needCount(withInbox), 7)
   same('attention: Alt+J still steps past the chat already open', show([nextWant(list, { chatId: 'plan', view: 'chat' })!]), ['guide:goal'])
   same('attention: Alt+J from Mission control goes to the first', show([nextWant(list, { chatId: 'plan', view: 'now' })!]), ['plan:ok'])
   same('attention: consecutive jumps reach every item and wrap', list.map(w => nextWant(list, { chatId: w.kind === 'chat' ? w.chatId : null, view: 'chat' })), [...list.slice(1), list[0]])
@@ -94,9 +94,9 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // How a row reads.
   same('attention: rows say what is asked and the step it leads to', [wantDetail(plan, 'Hello'), wantDetail(list[3], 'Main'), wantDetail({ kind: 'inbox', count: 2 })], [
-    { reason: 'Hello: Wants to run "pnpm test --filter checkout" · 1 more waiting', action: 'Review', tone: 'warn' },
+    { reason: 'Hello needs your OK: Wants to run "pnpm test --filter checkout" · 1 more here', action: 'Review', tone: 'warn' },
     { reason: "Main's last reply ended with a problem", action: 'See why', tone: 'bad' },
-    { reason: '2 questions wait in the Inbox', action: 'Open Inbox', tone: 'warn' },
+    { reason: '2 questions in the Inbox', action: 'Open Inbox', tone: 'warn' },
   ])
 
   // Redraws: the list's signature ignores what streams in, and follows what matters.

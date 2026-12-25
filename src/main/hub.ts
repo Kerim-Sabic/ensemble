@@ -3955,7 +3955,7 @@ ${task.brief}`.slice(0, 3000)
     const p = found.pending
     const status = this.accounts.statuses.get(account.id)
     if (account.spawned?.gone) throw new Error(`${account.name} was sent home and no longer takes messages.`)
-    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
+    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in under Accounts first.`)
     // An approval for native review holds for the account it was given on, while that account can use it.
     if (p.mediaExpired) return 'edit'
     if (p.nativeVideoFor && (p.nativeVideoFor !== account.id || this.accounts.limitedUntil(account.id) || status?.state !== 'ready')) return 'edit'
@@ -4204,7 +4204,7 @@ ${task.brief}`.slice(0, 3000)
     if (!account) throw new Error('That teammate is no longer on the team.')
     if (account.spawned?.parallel) throw Error('Use Ask for changes in the task review or steer this worker while it is working.')
     const status = this.accounts.statuses.get(account.id)
-    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in from the team panel first.`)
+    if (status?.state === 'signed-out') throw new Error(`${account.name} is signed out. Sign in under Accounts first.`)
     if (account.spawned?.gone) throw new Error(`${account.name} was sent home and no longer takes messages.`)
     let text = req.text.trim()
     const attachments = req.attachments || []

@@ -36,16 +36,18 @@ async function seeAll() {
   S().newChat()
   S().setView('chat')
   await sl(500)
-  const link = $$('button').find((b) => /See all .*in Mission/i.test(b.innerText))
+  const link = $$('button').find((b) => /See all .*in the Inbox/i.test(b.innerText))
   expect(link, 'No see-all link')
   link.click()
   await sl(800)
-  const shown = [S().view, $('h1')?.innerText, $$('[data-waiting] [data-want]').length]
-  expect(shown[0] === 'now' && !/used/.test(shown[1]) && shown[2] === 5, 'See all: ' + JSON.stringify(shown))
-  const top = $('[data-waiting]').getBoundingClientRect().top
+  const shown = [S().view, $('h1')?.innerText, $$('[data-inbox-part="needs"] [data-need]').length]
+  // Four need the person; the fifth is a reply that is ready to read, which the Inbox lists by itself.
+  const read = $$('[data-inbox-part="ready"] [data-need]').length
+  expect(!/used/.test(shown[1]) && shown[2] === 4 && read === 1 && !$('[data-inbox-empty]'), 'See all: ' + JSON.stringify([...shown, read]))
+  const top = $('[data-inbox-part="needs"]').getBoundingClientRect().top
   expect(top >= 0 && top < 200, 'Waiting list not scrolled into view: ' + top)
   expect(sessionStorage.getItem('ensemble.now.tab') === 'usage', 'See all forgot the tab the person chose')
-  return 'See all: Now, all 5 waiting in view, the chosen Usage tab still remembered'
+  return 'See all: the Inbox, all 4 that need you in view and 1 to read, the chosen Usage tab still remembered'
 }
 
 async function usageRemembered() {
