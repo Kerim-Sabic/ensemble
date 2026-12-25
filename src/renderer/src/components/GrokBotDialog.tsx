@@ -71,7 +71,7 @@ export function GrokBotDialog() {
       <div className="space-y-4 overflow-y-auto px-6 pt-3 pb-6">
         <div>
           <label htmlFor="bot-words" className="mb-1.5 block text-[12px] font-medium text-ink-2">What should it do?</label>
-          <textarea id="bot-words" autoFocus rows={5} value={text} onChange={(e) => { setText(e.target.value); setSaid(null) }} placeholder="For example: check our prices against these three shops every Monday"
+          <textarea id="bot-words" autoFocus rows={5} value={text} onChange={(e) => { setText(e.target.value); setSaid(null) }} placeholder="For example: check our prices against these three shops"
             className={cn(inputClass, 'h-auto resize-y py-2 leading-relaxed')} />
           <p className="mt-1.5 text-[12px] leading-snug text-ink-3">Only these words are sent. Nothing else from the chat goes along.</p>
         </div>
