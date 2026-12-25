@@ -1357,7 +1357,7 @@ export function Palette() {
               <History /> Time machine
             </Command.Item>
             <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
-              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['/side']} />
+              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['Alt', 'Enter']} />
             </Command.Item>
             <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
               <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />

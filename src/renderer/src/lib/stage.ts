@@ -3,6 +3,8 @@
 
 import type { ResultState, Shown } from '@shared/preview'
 import type { Item, Task } from '@shared/types'
+import { stoppedAfter } from '../../../shared/work'
+import { begins } from '../components/chat/settle'
 import type { View } from '@/store'
 
 /** Views about the open chat that are shown on the stage: beside the chat, or alone where there is no room for both. */
@@ -89,8 +91,11 @@ export function nextStage(f: StageFacts): View | null {
   return null
 }
 
-/** Whether to say "The page is ready: Show": there is a result nobody has seen, and it is not on screen. */
-export const offersResult = (view: View, result: Shown | undefined, seen: number): boolean => !!result && result.at > seen && view !== 'result'
+/**
+ * Whether to say "The page is ready: Show": there is a result nobody has seen, and no chat is on screen, whose own card
+ * would show it. With the chat there, the dot on the Result tab is enough.
+ */
+export const offersResult = (view: View, result: Shown | undefined, seen: number, chatShown: boolean): boolean => !chatShown && !!result && result.at > seen && view !== 'result'
 
 // ───────────── how a piece of work ended ─────────────
 
@@ -98,21 +103,40 @@ export const offersResult = (view: View, result: Shown | undefined, seen: number
 export type Ending = 'done' | 'stopped' | 'failed'
 export const ENDINGS: Record<Ending, string> = { done: 'Done in', stopped: 'Stopped after', failed: 'Ended after' }
 
-/** From the lead's last word on it and what became of the tasks handed out: a task taken back and then answered for is no stop. */
-export function endingOf(leadRows: readonly Item[], tasks: readonly Pick<Task, 'status' | 'createdAt' | 'finishedAt'>[], from: number, to: number): Ending {
+/**
+ * How the lead's last reply in the work between `from` and `to` ended, and what it took. Counted as the card under that
+ * reply counts it (chat/EndRow.tsx), so both say the same word and the same time: from the message that asked for it
+ * (or the end of the work before it), and on past it when a task was stopped after the lead's last word.
+ */
+export function replyOf(leadRows: readonly Item[], tasks: Task[], from: number, to: number): { ending: Ending; took: number } {
+  let asked: Item | null = null
+  let idle = true
+  let before = 0
+  let since = 0
+  let start = 0
   let turn: Extract<Item, { kind: 'turn' }> | undefined
-  for (let i = leadRows.length - 1; i >= 0; i--) {
-    const it = leadRows[i]
-    if (it.ts < from) break
-    if (it.kind === 'turn' && it.ts <= to + 1500) {
-      turn = it
-      break
-    }
+  for (const it of leadRows) {
+    if (it.ts > to + 1500) break
+    if (begins(it, asked, idle)) {
+      asked = it
+      since = before
+      idle = false
+    } else if (it.kind === 'turn') {
+      idle = true
+      before = it.ts
+      if (it.ts >= from) {
+        turn = it
+        start = asked ? Math.max(asked.ts, since) : 0
+      }
+    } else if (it.kind !== 'peer' && it.kind !== 'notice') idle = false
   }
-  if (turn?.status === 'interrupted') return 'stopped'
-  if (turn?.status === 'error') return 'failed'
-  const calledOff = tasks.some((t) => t.status === 'cancelled' && t.createdAt >= from && t.createdAt <= to && (!turn || (t.finishedAt ?? t.createdAt) > turn.ts))
-  return calledOff ? 'stopped' : 'done'
+  // Stopped before the lead had said a word.
+  if (!turn) return { ending: tasks.some((t) => (t.status === 'cancelled' || t.status === 'interrupted') && t.createdAt >= from && t.createdAt <= to) ? 'stopped' : 'done', took: to - from }
+  const last = turn
+  const next = leadRows.find((i) => i.kind === 'user' && i.ts > last.ts)?.ts
+  const cut = stoppedAfter(last, tasks, next)
+  const took = (start ? Math.max(last.durationMs, last.ts - start) : last.durationMs) + (cut ? cut - last.ts : 0)
+  return { ending: cut || last.status === 'interrupted' ? 'stopped' : last.status === 'error' ? 'failed' : 'done', took }
 }
 
 // ───────────── no disk paths in words ─────────────

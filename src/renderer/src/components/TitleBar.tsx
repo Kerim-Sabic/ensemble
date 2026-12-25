@@ -34,9 +34,9 @@ export function TitleBar() {
   const working = useStore((s) => workingIn(s, s.chatId))
   const needs = !!useAsk(chat?.id)
   const inChat = view === 'chat' || onStage(view)
-  // The message box is on screen, and under it where the work happens and what it may do: not said twice.
+  // The message box is on screen (Live has one of its own while the chat is not beside it), and under it where the work happens and what it may do: not said twice.
   const both = useStage((s) => s.both)
-  const boxHere = view === 'chat' || (onStage(view) && both)
+  const boxHere = view === 'chat' || view === 'live' || (onStage(view) && both)
   // One Stop: the box has it while its own agent works alone, else it is here (composer/stop.ts).
   const boxStops = useBoxStops()
   const handedOut = useStore((s) => !!s.chatId && !!s.tasks[s.chatId]?.some((t) => t.status === 'running' || t.status === 'queued'))

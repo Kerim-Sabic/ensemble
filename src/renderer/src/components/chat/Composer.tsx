@@ -906,17 +906,18 @@ export function Composer() {
       // another text field, which uses Esc for itself.
       if (e.key === 'Escape') {
         if (e.isComposing || e.keyCode === 229 || !keys.current.working) return
-        if (!chatShown(s) && s.view !== 'flow' && s.view !== 'team') return
-        // Esc in the work beside the chat is about what is being looked at there.
-        if ((e.target as HTMLElement | null)?.closest?.('.ws-stage')) return
         const t = e.target as HTMLElement | null
-        if (t && t !== ref.current && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+        const here = !!t && t === ref.current
+        if (!here && !chatShown(s) && s.view !== 'flow' && s.view !== 'team') return
+        // Esc in the work beside the chat is about what is being looked at there. The message box under Live is the box.
+        if (!here && t?.closest?.('.ws-stage')) return
+        if (t && !here && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
         if (document.querySelector(OVER)) return
         e.preventDefault()
         // The same press, or one right after it, that closed something: not a word about the work.
         if (e.timeStamp - closed < 700) return
         // With the keys in the chats' list or the title bar it comes back to the message box first.
-        if (t && t !== document.body && !t.closest('.ws-chat')) return ref.current?.focus()
+        if (t && !here && t !== document.body && !t.closest('.ws-chat')) return ref.current?.focus()
         // A key held down is one press.
         if (!e.repeat) keys.current.escape()
         return

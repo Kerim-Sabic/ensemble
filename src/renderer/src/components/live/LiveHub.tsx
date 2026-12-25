@@ -9,7 +9,7 @@ import { WatchView } from './WatchView'
 import { useLiveUi, type LiveTab } from './ui'
 import { useStage } from '../stage/state'
 import { NeedLine } from './Answer'
-import { Say } from './Say'
+import { Composer } from '../chat/Composer'
 import './live.css'
 
 // "Live": the work as it happens, what came of it, the screens agents use, and their transcripts side by side. One
@@ -28,7 +28,7 @@ export function LiveHub() {
   const open = useStore((s) => (s.chatId ? Object.values(s.screens).filter((x) => x.chatId === s.chatId).length : 0))
   const active = useStore((s) => Object.values(s.screens).some((x) => x.chatId === s.chatId && x.active))
   const operator = !!useOperatorErrand(chatId)
-  // With no chat beside it, Live has a line to write in.
+  // With no chat beside it, the message box stands under Live: there is only ever one on screen.
   const beside = useStage((s) => s.both)
   const screens = hands || operator || open > 0
   const tabs = useCallback(
@@ -65,7 +65,7 @@ export function LiveHub() {
       ) : (
         <WatchView chatId={chatId} tabs={tabs} />
       )}
-      {!beside && page !== 'transcripts' && <Say key={chatId} chatId={chatId} />}
+      {!beside && page !== 'transcripts' && <div className="lv-box"><Composer /></div>}
     </div>
   )
 }

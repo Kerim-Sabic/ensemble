@@ -1,4 +1,4 @@
-import { Children, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Children, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, useLayoutEffect } from 'react'
 import { Check, Hand, LayoutGrid, PanelRight, Square } from 'lucide-react'
 import { restsOf, stretchAt } from '@shared/worktime'
 import { jobWords } from '@shared/own-work'
@@ -6,7 +6,7 @@ import { agentKey, focusOf, isBusy, useStore } from '@/store'
 import { cn, duration } from '@/lib/util'
 import { columnsFor, interestOf, pickStage, sceneOf } from '@/lib/scene'
 import { teamBeats } from '@/lib/teamflow'
-import { askWords, endingOf, ENDINGS, offersResult, readyWords, worthShowing } from '@/lib/stage'
+import { askWords, ENDINGS, offersResult, readyWords, replyOf, worthShowing } from '@/lib/stage'
 import { useLazyStore } from '@/lib/lazy'
 import { clockOf } from '@/lib/timescale'
 import { Button, IconButton } from '../ui'
@@ -29,6 +29,9 @@ import { useStage } from '../stage/state'
 import { useWork } from './useWork'
 
 /** The work itself: everyone's windows, now or at any moment since it began. */
+/** Under this height of Live the timeline starts folded. */
+const SHORT = 600
+
 export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' | 'summary'): ReactNode }) {
   const ui = useLiveUi()
   const { who, at, playing, watched, set } = ui
@@ -40,6 +43,19 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const showChat = useStore((s) => s.showChat)
   const [measure, width] = useMeasured<HTMLDivElement>()
   const narrow = width > 0 && width < 860
+  // A low window (the message box stands under Live there) gives its height to the large window: the timeline folds to
+  // one line until it is asked for.
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
+  const [short, setShort] = useState(false)
+  const root = useCallback((el: HTMLDivElement | null) => { measure(el); setBox(el) }, [measure])
+  useLayoutEffect(() => {
+    if (!box) return
+    const fit = (): void => setShort(box.clientHeight > 0 && box.clientHeight < SHORT)
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [box])
   const beside = useStage((s) => s.both)
   // Beside the chat the lead's words to the person are there already: its window here shows what it does, not says.
   const inChat = useStore(focusOf) === leadId && beside
@@ -100,12 +116,12 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   }, [ui.run, ui.tab, runId, live, set])
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
-  const ending = useMemo(() => (run && !run.live ? endingOf((leadId && rows[leadId]) || [], work.tasks, run.from, run.to) : 'done'), [run, rows, leadId, work.tasks])
+  const reply = useMemo(() => (run && !run.live ? replyOf((leadId && rows[leadId]) || [], work.tasks, run.from, run.to) : null), [run, rows, leadId, work.tasks])
   const leadKey = leadId ? agentKey(chatId, leadId) : ''
   const plan = useLazyStore((s) => planLine(s.items[leadKey] ?? []), leadKey)
   const result = useStore((s) => worthShowing(s.results[chatId], run ? run.from - 2000 : 0))
   const seenResult = useStage((s) => s.seen[chatId] || 0)
-  const ready = at === null && offersResult('live', result, seenResult) ? result : undefined
+  const ready = at === null && offersResult('live', result, seenResult, beside) ? result : undefined
   const pick = useStagePick()
   const gaps = useMemo(() => restsOf(lanes.map((l) => l.lane), begin, end), [lanes, begin, end])
   // Under the summary the timeline is a line of its own until it is asked for: the page above it needs the room.
@@ -163,7 +179,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
     return lane[lane.length - 1].to <= at ? 'Done' : 'Waiting'
   }
   return (
-    <div ref={measure} className="lv" data-narrow={narrow || undefined}>
+    <div ref={root} className="lv" data-narrow={narrow || undefined}>
       <div className="lv-line">
         {tabs(over ? 'summary' : 'work')}
         {/* The one status line while Live is on screen: who does what, or what it waits for, and one time. */}
@@ -179,11 +195,12 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
               <OneTime chatId={chatId} paused />
             </>
           ) : ended ? (
-            !over && (
+            // With the chat beside it, the card under the answer says how it ended.
+            !over && !beside && reply && (
               <>
-                <span className="lv-ended" data-ending={ending}>
-                  {ending === 'done' ? <Check aria-hidden className="size-3.5" strokeWidth={2.8} /> : <Square aria-hidden className="size-2.5 fill-current" strokeWidth={0} />}
-                  {ENDINGS[ending]} <span className="tabular">{duration(run.to - run.from)}</span>
+                <span className="lv-ended" data-ending={reply.ending}>
+                  {reply.ending === 'done' ? <Check aria-hidden className="size-3.5" strokeWidth={2.8} /> : <Square aria-hidden className="size-2.5 fill-current" strokeWidth={0} />}
+                  {ENDINGS[reply.ending]} <span className="tabular">{duration(reply.took)}</span>
                 </span>
                 <Button size="sm" onClick={() => set({ tab: 'summary' })}>What came out</Button>
               </>
@@ -272,8 +289,8 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           </aside>
         </div>
       )}
-      <Ribbon folded={over && !unfolded} onFold={over ? (v) => setUnfolded(!v) : undefined} rests={gaps} lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
-      <span className="sr-only" aria-live="polite">{ask ? askWords(ask.name, ask.item.kind) : live ? `${n} at work` : over && ended ? `${ENDINGS[ending]} ${duration(run.to - run.from)}` : ''}</span>
+      <Ribbon folded={(over || short) && !unfolded} onFold={over || short ? (v) => setUnfolded(!v) : undefined} rests={gaps} lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
+      <span className="sr-only" aria-live="polite">{ask ? askWords(ask.name, ask.item.kind) : live ? `${n} at work` : over && ended && reply ? `${ENDINGS[reply.ending]} ${duration(reply.took)}` : ''}</span>
     </div>
   )
 }
