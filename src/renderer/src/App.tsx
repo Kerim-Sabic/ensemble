@@ -171,9 +171,9 @@ export function App() {
       <Viewer />
       <DropFiles />
       <AwayOffer />
+      <SideSheet />
       <Toasts />
       <LaunchScene />
-      <SideSheet />
     </Tooltip.Provider>
   )
 }

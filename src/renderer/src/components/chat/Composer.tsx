@@ -30,10 +30,13 @@ import { useNames } from './composer/useNames'
 import { NudgeChip, PasteChip, PreviewChip, UndoChip } from './composer/Chips'
 import { NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
 import { openGithub } from '../github/FromGithub'
-import { openWatchEditor } from '../watches/state'
+import { openWatchEditor, useWatches } from '../watches/state'
+import { goNeedsMe, wantInput } from '@/lib/goto'
+import { wants } from '@/lib/travel'
 import { askSide, closeSide, openSide, setSideDraft, takeIntoChat, useSide } from '../side/thread'
 import { tellText } from '@shared/side'
 import './composer/ultra'
+import { useBoxStops } from './composer/stop'
 import { startVoice, VoiceButton } from './composer/VoiceButton'
 import { VOICE_READY_KEY } from './composer/voice'
 import { useClipSizes } from './composer/useClipSizes'
@@ -147,6 +150,7 @@ export function Composer() {
   const errored = useStore((s) => !!s.chatId && !!focusId && s.agents[agentKey(s.chatId, focusId)]?.phase === 'error')
   // Anyone at work in this chat, not only whoever the box is writing to: Stop stays in reach.
   const working = useStore((s) => workingIn(s, s.chatId))
+  const boxStops = useBoxStops()
   const leadBusy = useStore((s) => {
     const lead = leadOf(s)?.id
     return !!s.chatId && !!lead && isBusy(s.agents[agentKey(s.chatId, lead)])
@@ -1474,6 +1478,10 @@ export function Composer() {
                 e.preventDefault()
                 // Alt+Enter: a question on the side. Alt+Shift+Enter: after the reply.
                 if (e.altKey && !e.shiftKey && canAside) askAside()
+                // Nothing to send on the start page: Enter opens the first thing that needs the person, if there is one.
+                else if (!chatId && !hasBox({ text, attachments, extras })) {
+                  if (!e.repeat && wants(wantInput(useStore.getState(), useWatches.getState().inbox)).length) goNeedsMe()
+                }
                 else void submit(e.altKey)
               }
             }}
@@ -1583,8 +1591,8 @@ export function Composer() {
           )}
           <VoiceButton quiet={!voiceUsed} onHeard={heard} language={settings.voice?.language || 'english'} commands={settings.voice?.commands !== false} disabled={!target || gone} />
 
-          {/* One Stop on the screen: here while one agent is at work, in the title bar while several are. */}
-          {working === 1 && canSend && (
+          {/* One Stop on the screen: here while no team is out, else in the title bar (composer/stop.ts). */}
+          {boxStops && canSend && (
             <Tip label={stopLabel} kbd="Esc" side="top">
               <button
                 type="button"
@@ -1597,7 +1605,7 @@ export function Composer() {
               </button>
             </Tip>
           )}
-          {working === 1 && !canSend ? (
+          {boxStops && !canSend ? (
             <Tip label={stopLabel} kbd="Esc" side="top">
               <button
                 type="button"
