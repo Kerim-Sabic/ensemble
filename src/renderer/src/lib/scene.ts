@@ -8,6 +8,7 @@ import { lineCount, liveTail, screenText, type StepLive } from '@shared/live'
 import { describeTool, IMAGE_EXT, type ToolIcon } from '@shared/tools'
 import { runOf, runSummary } from '@shared/trace'
 import { firstAfter, progressAt } from '@shared/worktime'
+import { countRows, editRows, editSoFar, foldRows, type EditRow } from './edit-rows'
 
 type Of<K extends Item['kind']> = Extract<Item, { kind: K }>
 export type ToolItem = Of<'tool'>
@@ -24,8 +25,8 @@ export interface WebAsk {
 }
 
 export type Scene =
-  /** A file being written or changed. For an edit `old` is what goes. */
-  | { kind: 'code'; id: string; path: string; change: 'write' | 'edit' | 'patch'; text: string; lines: number; old: string; oldLines: number; writing: boolean; failed?: string }
+  /** A file being written or changed. For an edit `old` is what the model takes, and `rows` the edit line by line, when all of it is at hand. */
+  | { kind: 'code'; id: string; path: string; change: 'write' | 'edit' | 'patch'; text: string; lines: number; old: string; oldLines: number; rows?: EditRow[]; writing: boolean; failed?: string }
   /** A file being read. */
   | { kind: 'file'; id: string; path: string; text: string; first: number }
   | { kind: 'terminal'; id: string; command: string; about: string; output: string; state: 'writing' | 'running' | 'done' | 'failed'; since: number; ms?: number; sum?: string }
@@ -147,17 +148,20 @@ function stepScene(items: Item[], i: number, at: number | undefined, live: (id: 
     const whole = !!w && !!it.input && ![input.content, input.contents, input.old_string, input.new_string].some((v) => CUT.test(str(v)))
     // What was seen being written stays on show, unless the row holds the whole of it: then it can be read from the top.
     if (now?.kind === 'file' && (now.path || path) && !whole) {
-      return { kind: 'code', id: it.id, path: now.path || path, change: now.change, text: now.text, lines: now.lines, old: now.old || '', oldLines: now.oldLines || 0, writing: running && !it.input, ...(failed ? { failed: it.output || 'It could not be saved.' } : {}) }
+      const old = now.old || ''
+      // Of a very long edit only the ends travel: those cannot be laid side by side.
+      const all = now.change === 'edit' && lineCount(old) === (now.oldLines || 0) && lineCount(now.text) === now.lines
+      return { kind: 'code', id: it.id, path: now.path || path, change: now.change, text: now.text, lines: now.lines, old, oldLines: now.oldLines || 0, ...(all ? { rows: editSoFar(old, now.text) } : {}), writing: running && !it.input, ...(failed ? { failed: it.output || 'It could not be saved.' } : {}) }
     }
     if (!path || !w) return null
-    const text = part(w.text, p?.wrote)
     // The old text goes first, so for the first third of the time it is alone on the page.
     const f = p?.wrote ?? 1
+    const text = part(w.text, w.change === 'edit' && w.old && f < 1 ? Math.max(0, (f - 0.3) / 0.7) : p?.wrote)
+    const old = part(w.old, f / 0.3)
+    const rows = f < 1 && w.change === 'edit' ? editSoFar(old, text) : w.rows
     return {
-      kind: 'code', id: it.id, path, change: w.change,
-      text: w.change === 'edit' && w.old ? part(w.text, f <= 0.3 ? 0 : (f - 0.3) / 0.7) : text,
-      lines: w.change === 'edit' && f < 1 ? lineCount(part(w.text, f <= 0.3 ? 0 : (f - 0.3) / 0.7)) : f < 1 ? lineCount(text) : w.lines,
-      old: part(w.old, f / 0.3), oldLines: w.oldLines, writing: p ? p.wrote < 1 : running && !it.input, ...(failed ? { failed: it.output || 'It could not be saved.' } : {}),
+      kind: 'code', id: it.id, path, change: w.change, text, lines: f < 1 ? lineCount(text) : w.lines, old, oldLines: w.oldLines, ...(rows ? { rows } : {}),
+      writing: p ? p.wrote < 1 : running && !it.input, ...(failed ? { failed: it.output || 'It could not be saved.' } : {}),
     }
   }
 
@@ -229,7 +233,25 @@ function part(text: string, share: number | undefined, lines = false): string {
   return lines ? cut.slice(0, cut.lastIndexOf('\n') + 1) : cut
 }
 
-function written(input: Record<string, unknown>): { change: 'write' | 'edit'; text: string; old: string; lines: number; oldLines: number } | null {
+interface Written {
+  change: 'write' | 'edit'
+  text: string
+  old: string
+  lines: number
+  oldLines: number
+  rows?: EditRow[]
+}
+
+// A row keeps its input for good, and the same rows are looked at again with every step that follows.
+const known = new WeakMap<object, Written | null>()
+
+function written(input: Record<string, unknown>): Written | null {
+  let w = known.get(input)
+  if (w === undefined) known.set(input, (w = writtenIn(input)))
+  return w
+}
+
+function writtenIn(input: Record<string, unknown>): Written | null {
   const strip = (t: string): string => t.replace(CUT, '')
   const content = str(input.content) || str(input.contents)
   if (content) return { change: 'write', text: strip(content), old: '', lines: lineCount(strip(content)), oldLines: 0 }
@@ -239,7 +261,8 @@ function written(input: Record<string, unknown>): { change: 'write' | 'edit'; te
   const old = (e: Record<string, unknown>): string => strip(str(e.old_string) || str(e.oldText))
   if (!next(last) && !old(last)) return null
   const sum = (f: (e: Record<string, unknown>) => string): number => edits.reduce((n, e) => n + lineCount(f(e)), 0)
-  return { change: 'edit', text: next(last), old: old(last), lines: sum(next), oldLines: sum(old) }
+  const rows = edits.flatMap((e, i): EditRow[] => [...(i ? [{ sign: '@' as const, text: '' }] : []), ...foldRows(editRows(old(e), next(e)))])
+  return { change: 'edit', text: next(last), old: old(last), lines: sum(next), oldLines: sum(old), rows }
 }
 
 export function plusMinus(diff: string): { plus: number; minus: number } {
@@ -262,7 +285,7 @@ export function changeOf(it: Item): { plus: number; minus: number } | null {
   }
   if ([input.content, input.old_string, input.new_string].some((v) => CUT.test(str(v)))) return null
   const w = written(input)
-  return w ? { plus: w.lines, minus: w.oldLines } : null
+  return w ? (w.rows ? countRows(w.rows) : { plus: w.lines, minus: w.oldLines }) : null
 }
 
 /** A file as the read tool gives it: line numbers in front, and notes to the model behind. */
@@ -421,8 +444,9 @@ export function labelOf(s: Scene, cwd?: string, lead = true): Label {
   switch (s.kind) {
     case 'code': {
       const made = s.change === 'write'
+      const { plus, minus } = s.rows ? countRows(s.rows) : { plus: s.lines, minus: s.oldLines }
       return {
-        ...fileLabel(s.path, cwd), icon: made ? 'write' : 'edit', ...(s.lines ? { plus: s.lines } : {}), ...(s.oldLines ? { minus: s.oldLines } : {}),
+        ...fileLabel(s.path, cwd), icon: made ? 'write' : 'edit', ...(plus ? { plus } : {}), ...(minus ? { minus } : {}),
         word: s.failed ? 'Not saved' : s.writing ? (made ? 'Writing' : 'Editing') : made ? 'Written' : 'Changed', state: s.failed ? 'failed' : s.writing ? 'live' : 'done',
       }
     }
@@ -482,4 +506,16 @@ export function pickStage(who: { id: string; busy: boolean; interest: number }[]
   const best = who.filter((w) => w.busy).sort((a, b) => b.interest - a.interest)[0]
   if (!best) return held ? held.id : who[0]?.id || null
   return held?.busy && best.interest <= held.interest ? held.id : best.id
+}
+
+/** How many windows go side by side: each as near as can be to the shape of a page, with few places left empty. */
+export function columnsFor(n: number, w: number, h: number): number {
+  let best = { cols: 1, cost: Infinity }
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols)
+    const shape = Math.abs(Math.log((w - (cols - 1) * 12) / cols / Math.max(1, (h - (rows - 1) * 12) / rows) / 1.6))
+    const cost = shape + (0.35 * (cols * rows - n)) / cols
+    if (cost < best.cost) best = { cols, cost }
+  }
+  return best.cols
 }

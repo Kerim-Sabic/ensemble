@@ -96,7 +96,8 @@ export function outcomeOf(rows: Record<string, Item[]>, from: number, to: number
       }
     }
   }
-  // Written in the same piece of work, a file is new however often it was changed after that.
+  // A file made in this piece of work is new however often it was changed after that: what counts is how long it became.
+  for (const f of files.values()) if (f.made && f.counted) Object.assign(f, { plus: Math.max(0, f.plus - f.minus), minus: 0 })
   return {
     files: [...files.values()].sort((a, b) => b.plus + b.minus - (a.plus + a.minus) || a.path.localeCompare(b.path)),
     pictures: [...pictures.values()].sort((a, b) => a.at - b.at),

@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode } from 'react'
+import { memo, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
   Blocks,
@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { describeTool, type ToolIcon } from '@shared/tools'
+import { editRows, foldRows } from '@/lib/edit-rows'
 import { cn, duration } from '@/lib/util'
 import { Spinner } from '../ui'
 import { Markdown } from '../Markdown'
@@ -73,23 +74,19 @@ function Mono({ children, tone }: { children: ReactNode; tone?: 'bad' }) {
   )
 }
 
+const ROW_LOOK = { '': 'text-ink-2', '-': 'bg-bad-soft text-bad', '+': 'bg-ok-soft text-ok', '@': 'py-0.5 text-[11px] text-ink-4' }
+
 function DiffLines({ before, after }: { before: string; after: string }) {
-  const a = before.split('\n').slice(0, 40)
-  const b = after.split('\n').slice(0, 40)
+  const rows = useMemo(() => foldRows(editRows(before, after)), [before, after])
   return (
     <pre className="selectable max-h-[260px] overflow-auto rounded-[9px] bg-[var(--code-bg)] py-2 font-mono text-[12px] leading-[1.55] shadow-[inset_0_0_0_1px_var(--line)]">
-      {a.map((l, i) => (
-        <div key={`a${i}`} className="bg-bad-soft px-3 whitespace-pre-wrap text-bad">
-          <span className="mr-2 opacity-60 select-none">−</span>
-          {l || ' '}
+      {rows.slice(0, 120).map((r, i) => (
+        <div key={i} className={cn('px-3 whitespace-pre-wrap', ROW_LOOK[r.sign])}>
+          <span className="mr-2 inline-block w-[1ch] opacity-60 select-none">{r.sign === '-' ? '−' : r.sign === '+' ? '+' : ''}</span>
+          {r.text || ' '}
         </div>
       ))}
-      {b.map((l, i) => (
-        <div key={`b${i}`} className="bg-ok-soft px-3 whitespace-pre-wrap text-ok">
-          <span className="mr-2 opacity-60 select-none">+</span>
-          {l || ' '}
-        </div>
-      ))}
+      {rows.length > 120 && <div className="px-3 pt-1 text-[11px] text-ink-4">{rows.length - 120} more lines</div>}
     </pre>
   )
 }

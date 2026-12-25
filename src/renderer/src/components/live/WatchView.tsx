@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Children, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, LayoutGrid, PanelRight } from 'lucide-react'
 import { stretchAt } from '@shared/worktime'
 import { jobWords } from '@shared/own-work'
 import { agentKey, isBusy, useStore } from '@/store'
 import { cn, duration } from '@/lib/util'
-import { interestOf, pickStage, sceneOf } from '@/lib/scene'
+import { columnsFor, interestOf, pickStage, sceneOf } from '@/lib/scene'
 import { teamBeats } from '@/lib/teamflow'
 import { clockOf } from '@/lib/timescale'
 import { Button, IconButton } from '../ui'
-import { gridFor } from '../screen/LiveGrid'
 import { useMeasured } from '../ultra/fit'
 import { useFacts } from '../team/facts'
 import { Since } from '../team/parts'
@@ -208,7 +207,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           </aside>
         </div>
       )}
-      <Ribbon lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
+      <Ribbon lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
       <span className="sr-only" aria-live="polite">{live ? `${n} at work` : over ? `Done in ${duration(run.to - run.from)}` : ''}</span>
     </div>
   )
@@ -225,15 +224,17 @@ function Grid({ count, children }: { count: number; children: ReactNode }) {
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const fit = (): void => setCols(gridFor(count, el.clientWidth, el.clientHeight, 1.45).cols)
+    const fit = (): void => setCols(columnsFor(count, el.clientWidth, el.clientHeight))
     fit()
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
   }, [count])
+  // The windows of a last row that is not full share its whole width.
+  const last = count % cols || cols
   return (
-    <div ref={ref} className="lv-grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-      {children}
+    <div ref={ref} className="lv-grid" style={{ gridTemplateColumns: `repeat(${cols * last}, minmax(0, 1fr))` }}>
+      {Children.map(children, (c, i) => <div className="lv-cell" style={{ gridColumn: `span ${i < count - last ? last : cols}` }}>{c}</div>)}
     </div>
   )
 }

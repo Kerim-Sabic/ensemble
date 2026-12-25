@@ -1,6 +1,7 @@
 import type { Ctx } from './ctx'
 import type { Item } from '../../src/shared/types'
 import type { StepLive } from '../../src/shared/live'
+import { countRows, editRows, editSoFar, foldRows, type EditRow } from '../../src/renderer/src/lib/edit-rows'
 import { changeOf, passed, plusMinus, resultsIn, sceneOf, trailOf, type Scene } from '../../src/renderer/src/lib/scene'
 
 // What an agent's window shows at one moment, from made-up rows.
@@ -81,4 +82,39 @@ export default async function checks(c: Ctx): Promise<void> {
     ['Read 2 files', undefined, 'done'], ['Wrote a.ts', '+2', 'done'], ['Ran npm test', '14 passed', 'done'], ['Ran npm test', '2 failed', 'failed'], ['Running npm test', undefined, 'running'],
   ])
   c.check('scene: an odd row never breaks it', [null, 5, { file_path: 7, content: [] }, { edits: [null, 3] }, { changes: [null] }].every((input) => { sceneOf([tool(1, 'Write', input, 'x'), tool(2, 'Bash', input), tool(3, 'FileChange', input, '')]); trailOf([tool(1, 'Edit', input, 'x')]); return true }))
+
+  // ---- an edit, line by line ----
+  const say = (rows: EditRow[]): string => rows.map((r) => `${r.sign || (r.ahead ? '.' : ' ')}${r.text}${r.here ? '|' : ''}`).join('\n')
+  const five = 'const a = 1\nconst b = 2\n\nrun(a, b)\n}'
+  c.same('edit: only the line that changed is marked', say(editRows(five, five.replace('b = 2', 'b = 3'))), ' const a = 1\n-const b = 2\n+const b = 3\n \n run(a, b)\n }')
+  c.same('edit: a line put in between is all that is new', say(editRows('a\nb\n', 'a\nx\nb\n')), ' a\n+x\n b')
+  c.same('edit: what goes stands before what comes', say(editRows('one\ntwo\nthree', 'eins\nzwei\nthree')), '-one\n-two\n+eins\n+zwei\n three')
+  c.same('edit: nothing changed, all gone, all new', [countRows(editRows(five, five)), countRows(editRows('a\nb', '')), countRows(editRows('', 'a\nb\n'))], [{ plus: 0, minus: 0 }, { plus: 0, minus: 2 }, { plus: 2, minus: 0 }])
+  const many = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n')
+  c.same('edit: a long stretch that stays is left out, a few lines around the change are not', say(foldRows(editRows(many, many.replace('line 20', 'LINE 20')))), '@17 lines the same\n line 17\n line 18\n line 19\n-line 20\n+LINE 20\n line 21\n line 22\n line 23\n@6 lines the same')
+  c.same('edit: before the new text begins the old one stands there as it is', say(editSoFar('a\nb', '')), ' a\n b|')
+  c.same('edit: while a line is only typed again it stays plain, and the rest waits', say(editSoFar(five, 'const a = 1\ncon')), ' const a = 1\n const b = 2|\n.\n.run(a, b)\n.}')
+  c.same('edit: once it reads differently the old line goes and the new one comes', say(editSoFar(five, 'const a = 1\nconst b = 3')), ' const a = 1\n-const b = 2\n+const b = 3|\n.\n.run(a, b)\n.}')
+  c.same('edit: a new line takes nothing away', say(editSoFar(five, 'const a = 1\n// both\nconst b = 2\n')), ' const a = 1\n+// both\n const b = 2|\n.\n.run(a, b)\n.}')
+  c.same('edit: a bracket further down is not taken for the one being typed', say(editSoFar('if (x) {\n  go()\n}', 'if (x) {\n  if (y) {\n  }\n')), ' if (x) {\n+  if (y) {\n+  }|\n.  go()\n.}')
+  let seed = 7
+  const dice = (max: number): number => (seed = (seed * 48271) % 2147483647) % max
+  const wrong: string[] = []
+  for (let k = 0; k < 400; k++) {
+    const words = ['alpha', 'beta', '}', '', 'gamma()', 'x']
+    const from = Array.from({ length: dice(9) + 1 }, () => words[dice(6)])
+    const to = from.flatMap((l) => (dice(4) ? [l] : dice(2) ? [] : [l, words[dice(6)]]))
+    const read = (rows: EditRow[], skip: '+' | '-'): string => rows.filter((r) => r.sign !== skip && !(skip === '-' && r.ahead)).map((r) => r.text).join('\n')
+    const done = editRows(from.join('\n') + '\n', to.join('\n') + '\n')
+    const half = editSoFar(from.join('\n') + '\n', to.join('\n') + '\n')
+    if (to.length && [done, half].some((rows) => read(rows, '+') !== from.join('\n') || read(rows, '-') !== to.join('\n'))) wrong.push(JSON.stringify([from, to]))
+  }
+  c.same('edit: 400 made-up edits read back as exactly the old and the new text', wrong.slice(0, 2), [])
+  const kept = tool(9, 'Edit', { file_path: 'b.ts', old_string: five, new_string: five.replace('b = 2', 'b = 3') }, 'ok')
+  const both = tool(9, 'Edit', { file_path: 'b.ts', edits: [{ oldText: 'a\nb', newText: 'a\nc' }, { oldText: 'x', newText: 'x\ny' }] }, 'ok')
+  c.same('edit: lines that only stand around the change are not counted', [changeOf(kept), changeOf(both)], [{ plus: 1, minus: 1 }, { plus: 2, minus: 1 }])
+  const typing = sceneOf([tool(9, 'Edit', undefined)], { live: () => ({ kind: 'file', path: 'b.ts', change: 'edit', text: 'const a = 1\nconst b = 3', lines: 2, old: five, oldLines: 5 }) })
+  c.same('edit: the window shows it in place while it is written', typing?.kind === 'code' && typing.rows ? countRows(typing.rows) : null, { plus: 1, minus: 1 })
+  const ends = sceneOf([tool(9, 'Edit', undefined)], { live: () => ({ kind: 'file', path: 'b.ts', change: 'edit', text: 'z', lines: 900, old: five, oldLines: 700 }) })
+  c.same('edit: of a very long one only the ends are there, so it is not laid side by side', pick(ends, 'rows', 'lines', 'oldLines'), { rows: undefined, lines: 900, oldLines: 700 })
 }

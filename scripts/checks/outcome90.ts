@@ -3,7 +3,7 @@ import type { Item } from '../../src/shared/types'
 import { outcomeOf } from '../../src/renderer/src/lib/outcome'
 import { clockOf, roomFor, ticksOf } from '../../src/renderer/src/lib/timescale'
 import { colourLines, langOf, splitHtml, unclosed } from '../../src/renderer/src/lib/colour'
-import { interestOf, labelOf, pickStage, within, type Scene } from '../../src/renderer/src/lib/scene'
+import { columnsFor, interestOf, labelOf, pickStage, within, type Scene } from '../../src/renderer/src/lib/scene'
 
 // What came out of a piece of work, whose window is the large one, and the live view's scale and colours.
 export default async function checks(c: Ctx): Promise<void> {
@@ -37,7 +37,7 @@ export default async function checks(c: Ctx): Promise<void> {
     ],
   }
   const out = outcomeOf(rows, at(10), at(100), 'lead')
-  c.same('outcome: a file changed by two agents is one file, with every line counted once', out.files.map((f) => [f.path, f.plus, f.minus, f.counted, f.who.join()]), [['C:\\w\\src\\page.tsx', 6, 2, true, 'a,b'], ['C:\\w\\big.ts', 0, 0, false, 'b']])
+  c.same('outcome: a file made here and changed by two agents is one file, as long as it became', out.files.map((f) => [f.path, f.plus, f.minus, f.counted, f.who.join()]), [['C:\\w\\src\\page.tsx', 4, 0, true, 'a,b'], ['C:\\w\\big.ts', 0, 0, false, 'b']])
   c.same('outcome: the last run of a check is the one that counts', out.checks.map((x) => [x.sum, x.ok]), [['14 passed', true]])
   c.same('outcome: the answer is the lead’s last words within the work', out.answer?.text, 'All done.')
   c.same('outcome: pictures, commands and look-ups', [out.pictures.map((p) => p.path), out.commands, out.lookups], [['C:\\w\\hero.png'], 2, 1])
@@ -80,4 +80,8 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('stage: and moves on from one that only thinks', pickStage([w('a', 1), w('b', 7)], 'a'), 'b')
   c.same('stage: a question takes it over', pickStage([w('a', 7), w('b', 9)], 'a'), 'b')
   c.same('stage: nobody at work keeps the last one', [pickStage([w('a', 2, false)], 'a'), pickStage([], 'a')], ['a', null])
+
+  // ---- all the same size: the shape of a page, and no window left alone in a corner ----
+  c.same('grid: 1 to 9 windows on an ordinary window', [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => columnsFor(n, 1130, 620)), [1, 2, 2, 2, 3, 3, 3, 3, 3])
+  c.same('grid: a wide, low one puts more side by side, a tall one fewer', [columnsFor(4, 1900, 320), columnsFor(4, 520, 900)], [4, 1])
 }

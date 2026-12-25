@@ -44,6 +44,7 @@
 .lv-focus { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(248px, 27%, 340px); gap: 12px; padding: 0 16px 14px; }
 .lv-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; scrollbar-width: none; margin: -1px; padding: 1px; }
 .lv-grid { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; padding: 0 16px 14px; }
+.lv-cell { display: grid; min-width: 0; min-height: 0; }
 .lv-grid .lv-tile { min-height: 0; }
 
 .lv-stage {
@@ -128,6 +129,7 @@
 .lc-line[data-sign='-'] { background: color-mix(in oklab, var(--bad) 9%, transparent); }
 .lc-line[data-sign='+'] .lc-no { color: var(--ok); opacity: 1; }
 .lc-line[data-sign='-'] .lc-no { color: var(--bad); opacity: 1; }
+.lc-line[data-ahead] { opacity: 0.45; }
 .lc-line[data-sign='@'] { margin: 6px 0 2px; color: var(--ink-3); font-size: 11.5px; }
 .lc-line[data-sign='@']:first-child { margin-top: 0; }
 .lc-caret { display: inline-block; flex-shrink: 0; align-self: center; width: 2px; height: 1.25em; margin-left: 1px; border-radius: 1px; background: var(--a2); vertical-align: -0.22em; animation: lc-blink 1.06s steps(1) infinite; }

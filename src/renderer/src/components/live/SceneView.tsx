@@ -159,7 +159,7 @@ function Words({ scene, small }: { scene: Of<'words'>; small?: boolean }) {
 
 function Note({ scene, small }: { scene: Of<'note'>; small?: boolean }) {
   return (
-    <div className={cn('ln lc-end', small && 'ln-small')}>
+    <div className={cn('ln', scene.writing && 'lc-end', small && 'ln-small')}>
       <div className="lc-body">
         <article className="ln-card">
           {scene.about && <div className="ln-about">{scene.about}</div>}

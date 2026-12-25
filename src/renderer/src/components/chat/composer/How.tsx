@@ -150,7 +150,7 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
         value={String(readyIn ?? '')}
         options={READY_IN.map((r) => ({ value: String(r.minutes ?? ''), label: r.label, says: r.minutes ? `Ready in about ${r.label}` : 'No time limit' }))}
         onPick={(v) => onReadyIn(v ? Number(v) : null)}
-        says={readyIn ? 'The team plans for it. Nothing is cut off after that.' : undefined}
+        says={readyIn ? 'The team plans for it. Nothing is cut off.' : undefined}
       />
       {speeds && (
         <StripRow
@@ -158,7 +158,7 @@ export function HowPill({ mode, onChange, ultra, onUltra, chooseResult, speeds, 
           value={speed === 'fastest' && speeds.steps < 2 ? 'fast' : speed ?? ''}
           options={[{ value: '', label: 'Standard' }, { value: 'fast', label: 'Fast' }, ...(speeds.steps > 1 ? [{ value: 'fastest', label: 'Fastest' }] : [])]}
           onPick={(v) => onPace(v === 'fast' || v === 'fastest' ? v : null)}
-          says={speed ? `${nameList(speeds.names)} in this chat: ${speeds.says || 'the same models, for more allowance'}` : undefined}
+          says={speed ? `${nameList(speeds.names)}: ${speeds.says || 'the same models, for more allowance'}` : undefined}
         />
       )}
     </Menu>

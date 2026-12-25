@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react'
 import type { Scene } from '@/lib/scene'
+import type { EditRow } from '@/lib/edit-rows'
 import { colourLines, langOf } from '@/lib/colour'
 import { cn } from '@/lib/util'
 
@@ -14,11 +15,13 @@ interface Row {
   no: string
   html: string
   sign?: '+' | '-' | '@'
+  ahead?: boolean
+  here?: boolean
 }
 
-const Line = memo(function Line({ no, html, sign, caret }: { no: string; html: string; sign?: Row['sign']; caret?: boolean }) {
+const Line = memo(function Line({ no, html, sign, ahead, caret }: { no: string; html: string; sign?: Row['sign']; ahead?: boolean; caret?: boolean }) {
   return (
-    <div className="lc-line" data-sign={sign} data-now={caret || undefined}>
+    <div className="lc-line" data-sign={sign} data-ahead={ahead || undefined} data-now={caret || undefined}>
       <span className="lc-no">{no}</span>
       <span className="lc-src" dangerouslySetInnerHTML={{ __html: html }} />
       {caret && <span className="lc-caret" />}
@@ -43,6 +46,7 @@ function coloured(text: string, lang: string | undefined, most: number): string[
 function rowsOf(s: CodeScene, most: number): Row[] {
   const lang = langOf(s.path)
   if (s.change === 'patch') return patchRows(s.text, lang, most)
+  if (s.rows) return editInPlace(s.rows, lang, most)
   if (s.change === 'edit') {
     const old = s.old ? coloured(s.old, lang, most) : []
     const next = s.text ? coloured(s.text, lang, most) : []
@@ -58,6 +62,17 @@ function rowsOf(s: CodeScene, most: number): Row[] {
   const out = rows.map((html, i): Row => { const no = last - rows.length + i + 1; return { key: String(no), no: String(no), html } })
   if (open) out.push({ key: String(last + 1), no: String(last + 1), html: '' })
   return out.slice(-most)
+}
+
+const SIGN = { '': '', '+': '+', '-': '−', '@': '' }
+
+/** An edit as it is made: the old text stands there, and only what goes and what comes is marked. */
+function editInPlace(edit: EditRow[], lang: string | undefined, most: number): Row[] {
+  // The writing stays in sight: of the old text still to come only the next few lines are drawn.
+  const ahead = edit.findIndex((r) => r.ahead)
+  const rows = (ahead < 0 ? edit : edit.slice(0, ahead + (most < 50 ? 2 : 8))).slice(-most)
+  const html = colourLines(rows.map((r) => (r.sign === '@' ? '' : r.text)).join('\n'), lang)
+  return rows.map((r, i): Row => ({ key: String(i), no: SIGN[r.sign], html: r.sign === '@' ? r.text || '⋯' : html[i] || '', sign: r.sign || undefined, ahead: r.ahead, here: r.here }))
 }
 
 /** A patch: what goes and what comes, in the file's own colours. */
@@ -79,13 +94,13 @@ function patchRows(text: string, lang: string | undefined, most: number): Row[] 
 }
 
 export const Code = memo(function Code({ scene, small }: { scene: CodeScene; small?: boolean }) {
-  const rows = useMemo(() => rowsOf(scene, small ? 16 : 600), [scene, small])
+  const rows = useMemo(() => rowsOf(scene, small ? 32 : 600), [scene, small])
   const from = scene.change === 'patch' ? 0 : -1
   return (
     <div className={cn('lc lc-end', small && 'lc-small')} data-lang={langOf(scene.path)}>
       <div className="lc-body">
         {rows.map((r, i) => (
-          <Line key={from ? r.key : i} no={r.no} html={r.html} sign={r.sign} caret={scene.writing && i === rows.length - 1} />
+          <Line key={from ? r.key : i} no={r.no} html={r.html} sign={r.sign} ahead={r.ahead} caret={scene.writing && (scene.rows ? r.here : i === rows.length - 1)} />
         ))}
       </div>
     </div>

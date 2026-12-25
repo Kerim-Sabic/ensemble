@@ -561,15 +561,27 @@ export function Composer() {
   // A long draft: the box can grow to most of the window, and back. It goes back by itself once the box is empty.
   const [tall, setTall] = useState(false)
   const [overflow, setOverflow] = useState(false)
-  useLayoutEffect(() => {
+  const fit = useCallback(() => {
     const el = ref.current
     if (!el) return
     const cap = tall ? Math.round(window.innerHeight * 0.6) : 240
     el.style.height = '0px'
     el.style.height = `${Math.min(el.scrollHeight, cap)}px`
     setOverflow(el.scrollHeight > 240)
-    if (!text && tall) setTall(false)
-  }, [text, tall])
+  }, [tall])
+  // A narrower box needs more lines: a panel opened beside the chat, or the window made smaller.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    let width = el.clientWidth
+    const seen = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      fit()
+    })
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [fit])
 
   // Steering: the person's words reach the agent's work under way. Plain words only: a goal, a loop,
   // a way of working or a command is sent the usual way.
@@ -915,6 +927,11 @@ export function Composer() {
                   ? `Ask ${target.name} to solve and verify a task…`
                   : `Ask ${target.name} anything, or describe a task…`
                 : `Message ${target.name} directly`
+  // The words that stand in the empty box take room too, and they change with the chat.
+  useLayoutEffect(() => {
+    fit()
+    if (!text && tall) setTall(false)
+  }, [fit, text, tall, placeholder, extras.kind])
 
   // One quiet thing at a time beside the buttons: what is happening, or what could.
   const status = recalled && text ? (
@@ -1313,7 +1330,7 @@ export function Composer() {
               }
             }}
             className={cn(
-              'selectable block w-full resize-none bg-transparent px-[18px] pb-1 text-[14.5px] leading-[1.5] text-ink outline-none transition-[color,padding] duration-200 placeholder:text-ink-3',
+              'selectable block w-full resize-none bg-transparent px-[18px] pb-1 text-[14.5px] leading-[1.5] text-ink outline-none transition-colors duration-200 placeholder:text-ink-3',
               extras.kind ? 'pt-[9px]' : 'pt-[15px]',
               suggestion && 'pr-[70px] placeholder:text-ink-4',
               clipList ? (tall ? 'max-h-[32vh]' : 'max-h-[min(24vh,240px)]') : (tall ? 'max-h-[60vh]' : 'max-h-[240px]'),

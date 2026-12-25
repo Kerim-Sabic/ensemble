@@ -112,11 +112,21 @@ function demoPage(): string {
   return file
 }
 
+/** The demo's two small edits, as its agents make them and as the diff shows them. */
+const ROUTE_EDIT = {
+  old_string: "import { Home } from './pages/Home'\n\nexport const router = createBrowserRouter([\n  { path: '/', element: <Home /> },\n  { path: '/account', element: <Account /> }",
+  new_string: "import { Home } from './pages/Home'\nimport { Pricing } from './pages/Pricing'\n\nexport const router = createBrowserRouter([\n  { path: '/', element: <Home /> },\n  { path: '/account', element: <Account /> },\n  { path: '/pricing', element: <Pricing /> },",
+}
+const TEST_EDIT = { old_string: '    expect(res.status).toBe(401)', new_string: '    expect(res.status).toBe(401)\n    expect(activatePlan).not.toHaveBeenCalled()' }
+const TESTS = CHECKOUT_TEST.replace(TEST_EDIT.old_string, TEST_EDIT.new_string)
+
+const linesOf = (text: string): string[] => text.replace(/\n$/, '').split('\n')
+
 /** What the demo team "changed", for the Changes list. */
 const DEMO_FILES: ChangedFile[] = [
-  { path: 'src/pages/Pricing.tsx', status: 'untracked', added: 96, removed: 0 },
-  { path: 'src/api/checkout.ts', status: 'untracked', added: 58, removed: 0 },
-  { path: 'src/api/checkout.test.ts', status: 'untracked', added: 41, removed: 0 },
+  { path: 'src/pages/Pricing.tsx', status: 'untracked', added: linesOf(PRICING).length, removed: 0 },
+  { path: 'src/api/checkout.ts', status: 'untracked', added: linesOf(CHECKOUT).length, removed: 0 },
+  { path: 'src/api/checkout.test.ts', status: 'untracked', added: linesOf(TESTS).length, removed: 0 },
   { path: 'src/routes.tsx', status: 'modified', added: 3, removed: 1 },
   { path: 'public/hero.png', status: 'untracked' },
 ]
@@ -200,19 +210,7 @@ export function demoDiff(rel: string): string {
     ].join('\n')
   }
   if (/\.(png|jpg)$/.test(rel)) return ''
-  const body = [
-    "import { post } from './client'",
-    "import type { Plan, Session } from '../types'",
-    '',
-    'export async function createCheckout(plan: Plan) {',
-    "  return post<Session>('/api/checkout', { plan })",
-    '}',
-    '',
-    'export async function handleWebhook(event: WebhookEvent) {',
-    "  if (event.type !== 'checkout.completed') return",
-    '  await activatePlan(event.customer, event.plan)',
-    '}',
-  ]
+  const body = linesOf(rel.endsWith('.test.ts') ? TESTS : rel.endsWith('.tsx') ? PRICING : CHECKOUT)
   return [`--- /dev/null`, `+++ b/${rel}`, `@@ -0,0 +1,${body.length} @@`, ...body.map((l) => `+${l}`)].join('\n')
 }
 
@@ -1538,7 +1536,7 @@ export class DemoRuntime implements AgentRuntime {
     await this.tool('Write', { file_path: `${this.o.cwd}\\${file}`, content: tests ? CHECKOUT_TEST : api ? CHECKOUT : PRICING }, 'File created', 900)
     await this.tool(
       'Edit',
-      { file_path: `${this.o.cwd}\\${api ? 'src\\api\\checkout.test.ts' : 'src\\routes.tsx'}`, old_string: "{ path: '/account', element: <Account /> }", new_string: "{ path: '/account', element: <Account /> },\n  { path: '/pricing', element: <Pricing /> }," },
+      { file_path: `${this.o.cwd}\\${api ? 'src\\api\\checkout.test.ts' : 'src\\routes.tsx'}`, ...(api ? TEST_EDIT : ROUTE_EDIT) },
       'Applied 1 edit',
       600,
     )
