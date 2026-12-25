@@ -194,10 +194,13 @@ const WorkCard = memo(function WorkCard({ chat, live }: { chat: Chat; live: Acco
     <div className="home-work" data-work={chat.id} style={accentVars(shown.accent)}>
       <button type="button" className="home-work-head" onClick={() => void open(chat.id)} aria-label={`${chat.title}. ${who} at work. Open the chat`}>
         <span className="home-work-title">{chat.title}</span>
-        <span className="home-work-who">
-          <OrbStack accounts={live.map((a) => ({ ...a, live: true }))} size={13} max={3} />
-          <span className="truncate">{who}</span>
-        </span>
+        {/* One agent is named by its own window below. Several stand here, by name where the card has the room for it. */}
+        {live.length > 1 && (
+          <span className="home-work-who" title={who}>
+            <OrbStack accounts={live.map((a) => ({ ...a, live: true }))} size={13} max={3} />
+            <span>{who}</span>
+          </span>
+        )}
       </button>
       <Tile chatId={chat.id} account={shown} lead={shown.id === lead?.id} task={task} at={null} cwd={chat.cwd} onPick={pick} />
       <div className="home-work-foot">

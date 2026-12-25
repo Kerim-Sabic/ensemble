@@ -516,10 +516,10 @@ export default async function (c: Ctx): Promise<void> {
       return [s.title, s.sub, s.act?.label]
     }
     same('sentence: one thing is said by its name, with its own step', say({ needs: [chatWant('Checkout', 'review', 3)], working: ['Search'] }), ['“Checkout” has 3 changes to review', '“Search” is at work.', 'Review'])
-    same('sentence: several are counted, and the first is named', say({ needs: [chatWant('Checkout', 'ok'), chatWant('Search', 'review', 1)] }), ['2 need you', 'First: “Checkout” needs your OK.', 'Review'])
+    same('sentence: several are counted, and the first is named', say({ needs: [chatWant('Checkout', 'ok'), chatWant('Search', 'review', 1)] }), ['2 need you', 'First: “Checkout” needs your OK.', 'Decide'])
     same('sentence: then what is ready to read', say({ ready: [chatWant('Report', 'reply')] }), ['“Report” is ready to read', 'Nothing needs you.', 'Read it'])
     same('sentence: then who is at work', say({ working: ['Search', 'Docs'] }), ['2 chats are at work', 'Nothing needs you.', 'Watch'])
-    same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['“Checkout” needs your OK', '', 'Review'])
+    same('sentence: a chat at work that needs the person is said once', say({ needs: [chatWant('Checkout', 'ok')], working: ['Checkout'] }), ['“Checkout” needs your OK', '', 'Decide'])
     same('sentence: otherwise a quiet greeting, by the hour', [say({ hour: 9 })[0], say({ hour: 14 })[0], say({ hour: 23 })[0], say({ hour: 3 })[0]], ['Good morning', 'Good afternoon', 'Good evening', 'Good evening'])
     same('sentence: with the way back to the last chat', say({ last: 'Docs' }), ['Good morning', 'Nothing needs you. You were last in “Docs”.', 'Go back to it'])
     same('sentence: a long name is cut between words', [shortName('Rewrite the onboarding emails so that each one says a single thing'), shortName('Build the checkout: a cart, a payment form and the tests')], ['Rewrite the onboarding emails…', 'Build the checkout: a cart…'])

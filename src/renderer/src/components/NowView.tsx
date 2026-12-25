@@ -544,7 +544,7 @@ export function MissionControl({ at }: { at: Here }) {
           ? 'What the team keeps an eye on for you, and tells you about when it changes.'
           : needs
             ? live.length
-              ? `${chatsAt}${working > 1 ? `, with ${working} agents` : ''}.`
+              ? `${chatsAt}${working > live.length ? `, with ${working} agents` : ''}.`
               : 'Nobody is at work.'
             : live.length
               ? `Nothing needs you. ${working === 1 ? 'One agent is' : `${working} agents are`} on it.`

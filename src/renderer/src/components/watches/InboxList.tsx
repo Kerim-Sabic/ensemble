@@ -19,7 +19,7 @@ function Group({ title, count, hint, name, children }: { title: string; count: n
   if (!count) return null
   return (
     <section className="mb-7" aria-label={title} data-inbox-part={name} data-count={count}>
-      <h2 className="mb-2 flex items-baseline gap-2 px-1 text-[12px] font-semibold text-ink-2">
+      <h2 className="mb-2 flex items-baseline gap-2 text-[12px] font-semibold text-ink-2">
         {title}
         <span className="tabular font-normal text-ink-4">{count}</span>
         {hint && <span className="ml-auto text-[11.5px] font-normal text-ink-4">{hint}</span>}

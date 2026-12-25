@@ -236,8 +236,8 @@ export function wantDetail(w: Want, who?: string): { reason: string; action: str
   switch (w.why) {
     case 'ok': {
       const { kind, what } = askOf(w.text)
-      const says = kind === 'question' ? `${name} has a question` : kind === 'signin' ? `${name} needs you to sign in to ${what}` : `${name} needs your OK${what ? `: ${what}` : ''}`
-      return { reason: `${says}${w.more ? ` · ${w.more} more here` : ''}`, action: kind === 'question' ? 'Answer' : kind === 'signin' ? 'Sign in' : 'Review', tone: 'warn' }
+      const says = kind === 'question' ? `${name} has a question` : kind === 'signin' ? `${name} needs you to sign in to ${what}` : `${name} needs your OK${what ? `: ${what.replace(/^Wants\b/, 'wants')}` : ''}`
+      return { reason: `${says}${w.more ? ` · ${w.more} more here` : ''}`, action: kind === 'question' ? 'Answer' : kind === 'signin' ? 'Sign in' : 'Decide', tone: 'warn' }
     }
     case 'asked':
       return { reason: `In the Inbox: ${w.text || 'a question for you'}`, action: 'Open', tone: 'warn' }

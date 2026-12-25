@@ -151,7 +151,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, stands, short, folde
             data-open-chat
             aria-current={active ? 'page' : undefined}
             title={line ? `${chat.title}\n${folderLabel(chat.cwd, home)} · ${relative(chat.updatedAt)}` : chat.title}
-            className={cn('rounded text-left text-[13px] leading-[18px] text-ink', line ? 'max-w-full truncate' : 'line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] focus-visible:line-clamp-none', (active || unread) && 'font-medium')}
+            className={cn('rounded text-left text-[13px] leading-[18px] text-ink', line ? 'max-w-full truncate' : short ? 'min-w-0 flex-1 truncate' : 'line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] focus-visible:line-clamp-none', (active || unread) && 'font-medium')}
             onKeyDown={e => {
               if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
               if (e.key === 'Enter') {
