@@ -5,7 +5,7 @@ import integrity from './integrity'
 import nowait90 from './nowait90'
 import away85 from './away85'
 import codexlive90 from './codexlive90'
-import code90 from './code90'
+import code90, { code90chat } from './code90'
 import resources from './resources'
 import routing from './routing'
 import trace from './trace'
@@ -297,4 +297,5 @@ export const CHECKS: [string, Checks][] = [
   ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
   ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
   ['code90: the project map: which files a request is about, find_code, and a project that means harm', code90],
+  ['code90 in a chat: places with a request and with a task, the setting, and how long it takes here', code90chat],
 ]

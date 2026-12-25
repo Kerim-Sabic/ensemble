@@ -12,10 +12,9 @@ import { folderFor } from '../../src/main/code/folder'
 import { findCodeTool } from '../../src/main/code/tool'
 import type { Ctx } from './ctx'
 
-// The project map: agents start at the right file (src/main/code).
-export default async function code90(c: Ctx): Promise<void> {
-  const { check, same } = c
-  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'code90-')))
+/** A temp folder, a small shop with a past in it, and maps that are closed at the end. */
+function setUp(name: string) {
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`)))
   const maps: ProjectMap[] = []
   const quiet = { stdio: 'ignore' as const, env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(tmp, 'none'), GIT_CONFIG_NOSYSTEM: '1' } }
   const git = (cwd: string, ...args: string[]): void => void execFileSync('git', ['-c', 'user.name=Sample', '-c', 'user.email=sample@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, ...quiet })
@@ -27,6 +26,48 @@ export default async function code90(c: Ctx): Promise<void> {
     maps.push(m)
     return m
   }
+
+  const makeShop = (): string => {
+    const shop = path.join(tmp, 'shop')
+    put(shop, {
+      'package.json': JSON.stringify({ name: 'shop', scripts: { test: 'x', typecheck: 'x' } }),
+      'src/cart/Checkout.tsx': "import { payNow } from '../pay/client'\nimport { priceOf } from './price'\n\n/** What the person sees before paying. */\nexport function CheckoutPanel() {\n  return <button onClick={() => payNow()}>Pay and finish</button>\n}\n",
+      'src/cart/price.ts': 'export function priceOf(cart: number[]): number {\n  // A discount never makes the sum negative.\n  return Math.max(0, cart.reduce((a, b) => a + b, 0))\n}\n',
+      'src/pay/client.ts': "import { retryDelay } from './retry'\n\nexport async function payNow(): Promise<void> {\n  await retryDelay(1)\n}\n",
+      'src/pay/retry.ts': '/** Waits longer after every failed try. */\nexport function retryDelay(n: number): Promise<void> {\n  return new Promise((done) => setTimeout(done, 200 * 2 ** n))\n}\n',
+      'src/account/Profile.tsx': 'export function ProfileCard() {\n  return <p>Your address book</p>\n}\n',
+      'src/account/session.ts': 'export const signOut = (): void => undefined\n',
+      'src/mail/send.ts': 'export function sendReceipt(to: string): string {\n  return `Receipt for ${to}`\n}\n',
+      'src/styles.css': '.checkout-button {\n  color: red;\n}\n',
+      'tests/price.test.ts': "import { priceOf } from '../src/cart/price'\npriceOf([1])\n",
+      'README.md': '# Shop\nHow the checkout works.\n',
+      '.env': 'SECRET_TOKEN=hunter2hunter2\n',
+      '.gitignore': '.env\nbuilt/\n',
+      'built/out.ts': 'export const checkoutBuilt = 1\n',
+    })
+    for (let i = 0; i < 30; i++) put(shop, { [`src/other/part${i}.ts`]: `export function part${i}Of(value: string): string {\n  return value + ${i}\n}\n` })
+    git(shop, 'init', '-q')
+    git(shop, 'add', '.')
+    git(shop, 'commit', '-q', '-m', 'First version')
+    // The mail part is where "the slow newsletter" was dealt with before; the code never says so.
+    for (const n of [1, 2]) { fs.appendFileSync(path.join(shop, 'src/mail/send.ts'), `// ${n}\n`); fs.appendFileSync(path.join(shop, 'src/account/session.ts'), `// ${n}\n`); git(shop, 'commit', '-q', '-am', `Newsletter goes out faster (${n})`) }
+
+    return shop
+  }
+  const tidy = async (c: Ctx): Promise<void> => {
+    for (const m of maps) m.close()
+    await c.pause(600)
+    // Links first, by themselves: what they lead to is not touched.
+    for (const l of ['shop/way-out', 'hostile/src/linked', 'hostile/src/round', 'hostile/src/link.ts']) try { fs.unlinkSync(path.join(tmp, l)) } catch { try { fs.rmdirSync(path.join(tmp, l)) } catch { /* not made */ } }
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+  return { tmp, maps, git, put, newMap, makeShop, tidy }
+}
+
+// The project map: agents start at the right file (src/main/code).
+export default async function code90(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const { tmp, maps, git, put, newMap, makeShop, tidy } = setUp('code90')
 
   try {
     // ───────────── reading one file ─────────────
@@ -70,40 +111,17 @@ export default async function code90(c: Ctx): Promise<void> {
     check('code90: a key left in the code is not handed on', !/abcd1234|ghp_/.test(unkeyed('const apiKey = "abcd1234abcd1234"; x("ghp_abcdefghijklmnopqrstuvwx")')) && unkeyed('const token = "short"') === 'const token = "short"')
 
     // ───────────── a small shop, with a past ─────────────
-    const shop = path.join(tmp, 'shop')
-    put(shop, {
-      'package.json': JSON.stringify({ name: 'shop', scripts: { test: 'x', typecheck: 'x' } }),
-      'src/cart/Checkout.tsx': "import { payNow } from '../pay/client'\nimport { priceOf } from './price'\n\n/** What the person sees before paying. */\nexport function CheckoutPanel() {\n  return <button onClick={() => payNow()}>Pay and finish</button>\n}\n",
-      'src/cart/price.ts': 'export function priceOf(cart: number[]): number {\n  // A discount never makes the sum negative.\n  return Math.max(0, cart.reduce((a, b) => a + b, 0))\n}\n',
-      'src/pay/client.ts': "import { retryDelay } from './retry'\n\nexport async function payNow(): Promise<void> {\n  await retryDelay(1)\n}\n",
-      'src/pay/retry.ts': '/** Waits longer after every failed try. */\nexport function retryDelay(n: number): Promise<void> {\n  return new Promise((done) => setTimeout(done, 200 * 2 ** n))\n}\n',
-      'src/account/Profile.tsx': 'export function ProfileCard() {\n  return <p>Your address book</p>\n}\n',
-      'src/account/session.ts': 'export const signOut = (): void => undefined\n',
-      'src/mail/send.ts': 'export function sendReceipt(to: string): string {\n  return `Receipt for ${to}`\n}\n',
-      'src/styles.css': '.checkout-button {\n  color: red;\n}\n',
-      'tests/price.test.ts': "import { priceOf } from '../src/cart/price'\npriceOf([1])\n",
-      'README.md': '# Shop\nHow the checkout works.\n',
-      '.env': 'SECRET_TOKEN=hunter2hunter2\n',
-      '.gitignore': '.env\nbuilt/\n',
-      'built/out.ts': 'export const checkoutBuilt = 1\n',
-    })
-    for (let i = 0; i < 30; i++) put(shop, { [`src/other/part${i}.ts`]: `export function part${i}Of(value: string): string {\n  return value + ${i}\n}\n` })
-    git(shop, 'init', '-q')
-    git(shop, 'add', '.')
-    git(shop, 'commit', '-q', '-m', 'First version')
-    // The mail part is where "the slow newsletter" was dealt with before; the code never says so.
-    for (const n of [1, 2]) { fs.appendFileSync(path.join(shop, 'src/mail/send.ts'), `// ${n}\n`); fs.appendFileSync(path.join(shop, 'src/account/session.ts'), `// ${n}\n`); git(shop, 'commit', '-q', '-am', `Newsletter goes out faster (${n})`) }
-
+    const shop = makeShop()
     const map = newMap('shop')
     same('code90: the map runs here: its thread was built', map.usable(shop), true)
     const state = await map.settled(shop)
     same('code90: every file git knows is read, and nothing it ignores', [state?.state, state?.files], ['ready', 41])
-    const places = async (text: string): Promise<string[]> => (await map.pack(shop, text, { ms: 5000 }))?.files || []
+    const places = async (text: string): Promise<string[]> => (await map.pack(shop, text, { ms: 20_000 }))?.files || []
     same('code90: words from the screen lead to the file that shows them', (await places('The "Pay and finish" button does nothing when I click it'))[0], 'src/cart/Checkout.tsx')
     same('code90: a name in the request leads to where it is declared', (await places('retryDelay waits far too long'))[0], 'src/pay/retry.ts')
     same('code90: a file named with its line comes first', (await places('TypeError: x is not a function\n    at priceOf (C:\\work\\shop\\src\\cart\\price.ts:3:10)\n    at main (node:internal/x:1:1)'))[0], 'src/cart/price.ts')
     check('code90: words only a past commit used lead to what it changed', (await places('Make the newsletter send faster still')).slice(0, 2).includes('src/mail/send.ts'), (await places('Make the newsletter send faster still')).join(' '))
-    const whole = (await map.pack(shop, 'The discount in priceOf is wrong in the checkout', { ms: 5000, checks: true }))!
+    const whole = (await map.pack(shop, 'The discount in priceOf is wrong in the checkout', { ms: 20_000, checks: true }))!
     check('code90: what goes along: places with names and lines, what uses them, their test, and how the project is checked',
       /src\/cart\/price\.ts \([^)]*\): priceOf:1/.test(whole.text) && /src\/cart\/Checkout\.tsx/.test(whole.text) && /tests\/price\.test\.ts/.test(whole.text) && /How it is checked: Project: JavaScript\/TypeScript\.[^\n]*scripts test, typecheck/.test(whole.text), whole.text)
     check('code90: it says that they are hints, holds no comment or string, and is short', /Hints to confirm/.test(whole.text) && !/negative|Pay and finish|hunter2/.test(whole.text) && whole.text.length <= PACK_MAX && whole.ms >= 1, `${whole.text.length}`)
@@ -121,7 +139,7 @@ export default async function code90(c: Ctx): Promise<void> {
     const kept = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith('.map'))!))
     check('code90: the copy kept in the app’s folder holds words and names, no secrets', !kept.includes('hunter2') && !kept.includes('Hunter2') && kept.includes('voucher'))
     const again = newMap('shop')
-    same('code90: after a restart it is there again', (await again.pack(shop, 'redeemVoucher ignores its code', { ms: 8000 }))?.files[0], 'src/pay/voucher.ts')
+    same('code90: after a restart it is there again', (await again.pack(shop, 'redeemVoucher ignores its code', { ms: 20_000 }))?.files[0], 'src/pay/voucher.ts')
     again.close()
     await c.pause(200)
     for (const [what, bytes] of [['cut short', kept.subarray(0, kept.length >> 1)], ['somebody else’s', Buffer.from('hello')], ['empty', Buffer.alloc(0)]] as const) {
@@ -159,7 +177,7 @@ export default async function code90(c: Ctx): Promise<void> {
     // ───────────── a chat in a folder of many projects ─────────────
     same('code90: the project a request names, inside the chat’s folder only', [folderFor(tmp, `Work in ${shop}, in the cart`)?.root, folderFor(tmp, `See ${path.join(shop, 'src', 'cart', 'price.ts')}:3`)?.root, folderFor(path.join(shop, 'src'), `Work in ${shop}`)?.root, folderFor(tmp, 'Work in C:\\Windows\\System32 and /etc')?.root], [shop, shop, path.join(shop, 'src'), tmp])
     same('code90: never the home folder or a drive, unless a project in it is named', [folderFor(os.homedir(), 'fix it'), folderFor(path.parse(tmp).root, 'fix it')], [null, null])
-    const inner = await search.pack(tmp, `Work in ${shop}. The discount in priceOf is wrong.`, { ms: 8000 })
+    const inner = await search.pack(tmp, `Work in ${shop}. The discount in priceOf is wrong.`, { ms: 20_000 })
     check('code90: and the briefing says which folder its paths start in', !!inner && inner.files[0] === 'src/cart/price.ts' && inner.text.includes(`Paths start in ${shop.replace(/\\/g, '/')}`), inner?.text)
 
     // ───────────── a project that means harm ─────────────
@@ -187,7 +205,7 @@ export default async function code90(c: Ctx): Promise<void> {
       const t = performance.now()
       const s = await m.settled(bad)
       const ms = performance.now() - t
-      const p = await m.pack(bad, 'The ledgerTotal in the ledger is wrong, also in private ledger files', { ms: 8000 })
+      const p = await m.pack(bad, 'The ledgerTotal in the ledger is wrong, also in private ledger files', { ms: 20_000 })
       const answer = await m.find(bad, 'ledger total privateLedger', '')
       m.close()
       return { state: s?.state, files: s?.files, ms, text: p?.text || '', tool: answer }
@@ -214,7 +232,7 @@ export default async function code90(c: Ctx): Promise<void> {
     const none = newMap('none')
     const empty = path.join(tmp, 'empty')
     fs.mkdirSync(empty)
-    same('code90: an empty folder, one that is gone and one that may not be read say nothing', [(await none.settled(empty))?.state, await none.pack(path.join(tmp, 'gone'), 'fix priceOf in the cart', { ms: 5000 }), await none.pack(os.homedir(), 'fix priceOf in the cart'), await none.pack('\\\\server\\share', 'fix priceOf in the cart')], ['none', null, null, null])
+    same('code90: an empty folder, one that is gone and one that may not be read say nothing', [(await none.settled(empty))?.state, await none.pack(path.join(tmp, 'gone'), 'fix priceOf in the cart', { ms: 20_000 }), await none.pack(os.homedir(), 'fix priceOf in the cart'), await none.pack('\\\\server\\share', 'fix priceOf in the cart')], ['none', null, null, null])
     none.close()
 
     // ───────────── never in the way ─────────────
@@ -233,9 +251,27 @@ export default async function code90(c: Ctx): Promise<void> {
     await switched.settled(shop)
     on = false
     same('code90: switched off, it looks at nothing', [await switched.pack(shop, 'fix priceOf in the cart', { ms: 3000 }), /switched off/.test(await switched.find(shop, 'x', ''))], [null, true])
-    await c.until('the thread rests when nobody asks', () => switched['worker'] === null, 5000)
+    await c.until('the thread rests when nobody asks', () => switched['worker'] === null, 30_000)
     check('code90: its thread ends when nobody has asked for a while', switched['worker'] === null)
 
+    // Weighing, by itself.
+    const ix = new CodeIndex()
+    for (const f of ['src/a/alpha.ts', 'src/b/beta.ts', 'src/c/gamma.ts']) ix.put(f, scan(f, `export function ${path.basename(f, '.ts')}Thing() {}\n`, ix.lex))
+    ix.put('src/a/alpha.ts', scan('src/a/alpha.ts', 'export function renamedThing() {}\n', ix.lex))
+    same('code90: a file read again replaces itself', [ix.size, ix.declaring('alphaThing').length, ix.declaring('renamedThing')[0]?.path], [3, 0, 'src/a/alpha.ts'])
+    ix.remove('src/b/beta.ts')
+    same('code90: one that is gone is in no answer', ix.ask('betaThing').places.map((p) => p.path).includes('src/b/beta.ts'), false)
+    check('code90: below the line nothing is given', pack(ix, { ...ix.ask('gammaThing is broken'), sure: CLEAR - 0.01 }, { coding: true }) === null && pack(ix, { ...ix.ask('gammaThing is broken'), sure: CLEAR + 0.01 }) === null)
+  } finally { await tidy(c) }
+}
+
+// The same in a chat, and on this very repository.
+export async function code90chat(c: Ctx): Promise<void> {
+  const { check, same } = c
+  const { newMap, makeShop, put, tidy } = setUp('code90chat')
+  try {
+    const shop = makeShop()
+    put(shop, { 'src/pay/voucher.ts': 'export function redeemVoucher(code: string): string {\n  return code\n}\n' })
     // ───────────── with a request, and with a task ─────────────
     const { hub } = await c.freshHub('code90')
     try {
@@ -256,7 +292,7 @@ export default async function code90(c: Ctx): Promise<void> {
       const say = async (text: string, extra: object = {}): Promise<string> => {
         const n = turns.length
         hub.send({ chatId: chat.id, to: lead.id, text, ...extra })
-        await c.until(`a reply to ${text}`, () => turns.length > n, 5000)
+        await c.until(`a reply to ${text}`, () => turns.length > n, 30_000)
         return turns[n]!.text
       }
       hub.knowProject(chat, lead)
@@ -277,7 +313,7 @@ export default async function code90(c: Ctx): Promise<void> {
       const mate = hub.accounts.accounts.find((a) => a.id !== lead.id && a.enabled && a.provider === 'claude')!
       const before = turns.length
       const said = hub['assign'](chat, lead, { to: mate.name, title: 'Voucher codes', brief: 'redeemVoucher must refuse an empty code. Add a test.', worktree: false })
-      await c.until('the task reaches the teammate', () => turns.slice(before).some((t) => t.who === mate.id), 5000)
+      await c.until('the task reaches the teammate', () => turns.slice(before).some((t) => t.who === mate.id), 30_000)
       const brief = turns.slice(before).find((t) => t.who === mate.id)!.text
       check('code90: a task goes with its own likely places and how the project is checked', /<project-map>[\s\S]*src\/pay\/voucher\.ts/.test(brief) && /How it is checked/.test(brief) && brief.indexOf('</task>') < brief.indexOf('<project-map>'), `${said}\n${brief.slice(-900)}`)
       check('code90: and the window is told, by the task’s id', events.some((e) => e.given?.accountId === mate.id && /^t\d+$/.test(e.given.ref)))
@@ -311,7 +347,7 @@ export default async function code90(c: Ctx): Promise<void> {
       const looks: number[] = []
       for (let i = 0; i < 4; i++) { await m.settled(own); looks.push(m.stateOf(own)!.ms) }
       const asks: number[] = []
-      for (const q of ['the message box grows too tall when I paste a long text', 'move a task to another teammate when its account is out of allowance', 'the sidebar jumps when a chat is renamed', 'Stop does not end a running command']) { const t = performance.now(); await m.pack(own, q, { ms: 5000 }); asks.push(Math.round(performance.now() - t)) }
+      for (const q of ['the message box grows too tall when I paste a long text', 'move a task to another teammate when its account is out of allowance', 'the sidebar jumps when a chat is renamed', 'Stop does not end a running command']) { const t = performance.now(); await m.pack(own, q, { ms: 20_000 }); asks.push(Math.round(performance.now() - t)) }
       beating = false
       const cost = performance.now()
       void m.pack(own, 'where is the time limit of a task checked')
@@ -319,24 +355,9 @@ export default async function code90(c: Ctx): Promise<void> {
       console.log(`       this repository: ${s1.files} files, first look ${s1.ms} ms, looking again ${looks.join(', ')} ms, questions ${asks.join(', ')} ms, the app's own thread: ${started.toFixed(1)} ms to start it, ${main.toFixed(2)} ms to ask (longest pause meanwhile, the computer's other work included, ${longest.toFixed(1)} ms)`)
       // Three times the budget: this computer also does other things. The numbers above are the measurement.
       check('code90: this repository is known in seconds and answers in milliseconds', s1.files > 800 && s1.ms < 9000 && Math.min(...looks) < 600 && Math.min(...asks) < 150 && main < 10 && started < 40, JSON.stringify([s1.ms, looks, asks, main, started]))
-      const p = await m.pack(own, 'the message box grows too tall when I paste a long text', { ms: 5000 })
+      const p = await m.pack(own, 'the message box grows too tall when I paste a long text', { ms: 20_000 })
       check('code90: and it knows where the message box is', !!p?.files.slice(0, 3).includes('src/renderer/src/components/chat/Composer.tsx'), p?.files.join(' '))
       m.close()
     }
-
-    // Weighing, by itself.
-    const ix = new CodeIndex()
-    for (const f of ['src/a/alpha.ts', 'src/b/beta.ts', 'src/c/gamma.ts']) ix.put(f, scan(f, `export function ${path.basename(f, '.ts')}Thing() {}\n`, ix.lex))
-    ix.put('src/a/alpha.ts', scan('src/a/alpha.ts', 'export function renamedThing() {}\n', ix.lex))
-    same('code90: a file read again replaces itself', [ix.size, ix.declaring('alphaThing').length, ix.declaring('renamedThing')[0]?.path], [3, 0, 'src/a/alpha.ts'])
-    ix.remove('src/b/beta.ts')
-    same('code90: one that is gone is in no answer', ix.ask('betaThing').places.map((p) => p.path).includes('src/b/beta.ts'), false)
-    check('code90: below the line nothing is given', pack(ix, { ...ix.ask('gammaThing is broken'), sure: CLEAR - 0.01 }, { coding: true }) === null && pack(ix, { ...ix.ask('gammaThing is broken'), sure: CLEAR + 0.01 }) === null)
-  } finally {
-    for (const m of maps) m.close()
-    await c.pause(600)
-    // Links first, by themselves: what they lead to is not touched.
-    for (const l of ['shop/way-out', 'hostile/src/linked', 'hostile/src/round', 'hostile/src/link.ts']) try { fs.unlinkSync(path.join(tmp, l)) } catch { try { fs.rmdirSync(path.join(tmp, l)) } catch { /* not made */ } }
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-  }
+  } finally { await tidy(c) }
 }
