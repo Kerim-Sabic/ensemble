@@ -108,16 +108,22 @@ const keyOf = (t: { full?: string; url?: string }): string => {
 }
 
 /** Newest first, with a head start for what an agent put there and for what can be looked at as a whole. */
-export function order(list: Shown[]): Shown[] {
+export function order<T extends Shown>(list: T[]): T[] {
   const rank = (s: Shown): number => s.at + (s.from === 'shown' ? 20 * 60_000 : 0) + (s.kind === 'app' || s.kind === 'page' ? 10 * 60_000 : 0)
   return [...list].sort((a, b) => rank(b) - rank(a))
 }
 
+/** Gone from the disk since then: not shown, and kept for a day in case it comes back. */
+export type Kept = Shown & { away?: number }
+const DAY = 86_400_000
+
 export class ShownStore {
-  private lists = new Map<string, Shown[]>()
+  private lists = new Map<string, Kept[]>()
   private due = new Map<string, NodeJS.Timeout>()
   /** Deleted chats: something still being looked at when its chat went must not bring its folder back. */
   private gone = new Set<string>()
+  /** Lists that are all there: read from their file, or filled from the transcript. */
+  private whole = new Set<string>()
   /** Things an agent is changing right now, by chat: what it writes until it stops or shows it is one version. */
   private going = new Map<string, Map<string, string>>()
 
@@ -129,15 +135,24 @@ export class ShownStore {
 
   /** Whether this chat has a list of its own yet; without one it is worked out from the transcript, once. */
   known(chatId: string): boolean {
-    return this.lists.has(chatId) || fs.existsSync(this.file(chatId))
+    this.list(chatId)
+    return this.whole.has(chatId)
   }
 
-  list(chatId: string): Shown[] {
+  /** Everything the transcript has is on the list. */
+  filled(chatId: string): void {
+    if (this.gone.has(chatId)) return
+    this.whole.add(chatId)
+    this.save(chatId)
+  }
+
+  list(chatId: string): Kept[] {
     let list = this.lists.get(chatId)
     if (list) return list
     list = []
     try {
-      const raw = JSON.parse(fs.readFileSync(this.file(chatId), 'utf8')) as { shown?: unknown }
+      const raw = JSON.parse(fs.readFileSync(this.file(chatId), 'utf8')) as { shown?: unknown; part?: true }
+      if (Array.isArray(raw.shown) && !raw.part) this.whole.add(chatId)
       for (const s of Array.isArray(raw.shown) ? (raw.shown as Shown[]) : []) {
         if (s && typeof s.id === 'string' && typeof s.title === 'string' && typeof s.at === 'number' && (s.url ? localUrl(s.url) : typeof s.full === 'string')) list.push({ ...s, chatId })
       }
@@ -238,6 +253,17 @@ export class ShownStore {
     return true
   }
 
+  /** Its file is there, or not. True when it has been gone for a day and can go from the list. `home`: the folder it was in is there, so it is the file that is gone. */
+  seen(chatId: string, s: Kept, there: boolean, home = true, now = Date.now()): boolean {
+    if (!there && home && s.away && now - s.away >= DAY) return true
+    if (!there === !!s.away) return false
+    if (there) delete s.away
+    else if (home) s.away = now
+    else return false
+    this.save(chatId)
+    return false
+  }
+
   drop(chatId: string, ids: Set<string>): void {
     const list = this.list(chatId)
     const left = list.filter((s) => !ids.has(s.id))
@@ -246,14 +272,14 @@ export class ShownStore {
     this.save(chatId)
   }
 
-  save(chatId: string): void {
+  save(chatId: string, ms = 400): void {
     if (this.due.has(chatId) || this.gone.has(chatId)) return
-    const t = setTimeout(() => this.write(chatId), 400)
+    const t = setTimeout(() => this.write(chatId, true), ms)
     t.unref?.()
     this.due.set(chatId, t)
   }
 
-  private write(chatId: string): void {
+  private write(chatId: string, again = false): void {
     clearTimeout(this.due.get(chatId))
     this.due.delete(chatId)
     const list = this.lists.get(chatId)
@@ -261,10 +287,11 @@ export class ShownStore {
     try {
       const file = this.file(chatId)
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify({ shown: list }))
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify(this.whole.has(chatId) ? { shown: list } : { shown: list, part: true }))
       fs.renameSync(`${file}.tmp`, file)
     } catch {
-      /* the next change writes it again */
+      // A full disk, or a file in use: tried again until it is written.
+      if (again) this.save(chatId, 5_000)
     }
   }
 
@@ -277,6 +304,7 @@ export class ShownStore {
     clearTimeout(this.due.get(chatId))
     this.due.delete(chatId)
     this.lists.delete(chatId)
+    this.whole.delete(chatId)
     this.going.delete(chatId)
   }
 }

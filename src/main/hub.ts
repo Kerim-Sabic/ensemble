@@ -5567,7 +5567,8 @@ ${task.brief}`.slice(0, 3000)
       task.handoff.pendingReport ??= uid('g')
     }
     if (status === 'done' && task.worktree?.state === 'active') this.worktreeDone(task)
-    if (!this.commitTask(task)) return false
+    // Its end is on disk before anyone hears of it: a crash right after must not take back what was said.
+    if (!this.commitTask(task, status === 'done' || status === 'failed')) return false
     if (status === 'done' || status === 'failed' || status === 'cancelled') this.settle(task)
     return true
   }
@@ -5963,7 +5964,7 @@ ${task.brief}`.slice(0, 3000)
     this.emit({ type: 'chat', chat })
   }
 
-  private commitTask(task: Task): boolean {
+  private commitTask(task: Task, now = false): boolean {
     const chatId = task.chatId
     if (!this.chats.has(chatId) || !this.tasks.get(chatId)?.includes(task)) return false
     const file = path.join(this.dataDir, 'chats', chatId, 'tasks.json')
@@ -5975,6 +5976,7 @@ ${task.brief}`.slice(0, 3000)
     } else {
       this.handoffStore.ordinaryEdit(file)
       this.taskWrites.put(file, () => this.tasksOf(chatId))
+      if (now) this.taskWrites.flush(file)
     }
     this.emit({ type: 'task', task })
     this.countReviews(chatId)

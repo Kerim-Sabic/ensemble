@@ -3,6 +3,7 @@
 // it misreads loses a name or two, never more. It runs nothing and knows no project.
 import type { Lexicon } from './words'
 import { alone, isSyntax } from './words'
+import { hush, packed } from './hush'
 
 export type SymKind = 'function' | 'class' | 'type' | 'value' | 'method' | 'style' | 'heading'
 export interface Sym { n: string; k: SymKind; l: number; x?: 1 }
@@ -50,6 +51,12 @@ export const isSource = (lang: string): boolean => !['md', 'text', 'data'].inclu
 const HASH = new Set(['py', 'rb', 'sh', 'data', 'other'])
 const SLASH = new Set(['js', 'go', 'rs', 'java', 'kt', 'cs', 'c', 'php', 'swift', 'css', 'other', 'markup'])
 
+/** So many quotes or slashes without a partner on one line, and the rest of it is left out. */
+const VAIN = 60
+
+/** Where a value may stand without quotes. */
+const BARE = new Set(['data', 'md', 'text', 'sh'])
+
 interface Cut { code: string; shown: string[]; notes: string[] }
 
 /**
@@ -66,6 +73,12 @@ export function cut(text: string, lang: string, name?: (n: string) => void): Cut
   let from = 0
   let last = '' // the last thing that was not a space, to tell a division from a pattern
   const depth: number[] = [] // braces open inside each ${ } of a template
+  let line = -1, lost = 0 // looks for an end on one line that found none
+  /** Where to go on after a look that came to the end of the line in vain. A line that is one trap after another is given up. */
+  const vain = (i: number, end: number): number => {
+    if (end !== line) { line = end; lost = 0 }
+    return ++lost > VAIN ? end : i + 1
+  }
   const blank = (a: number, b: number): void => {
     out.push(text.slice(from, a))
     const gone = text.slice(a, b)
@@ -115,6 +128,7 @@ export function cut(text: string, lang: string, name?: (n: string) => void): Cut
           else if (k === 47 && !cls) break
         }
         if (text.charCodeAt(e) === 47 && last !== '>') { blank(i, e + 1); i = e + 1; last = 'x'; continue }
+        if (e >= n || text.charCodeAt(e) === 10) { last = '/'; i = vain(i, Math.min(e, n)); continue }
       }
       last = '/'
       i++
@@ -168,7 +182,7 @@ export function cut(text: string, lang: string, name?: (n: string) => void): Cut
         blank(i, e + 1)
         i = e + 1
         last = 'x'
-      } else i++
+      } else i = e >= n || text.charCodeAt(e) === 10 ? vain(i, Math.min(e, n)) : i + 1
       continue
     }
     if (c === 96 && ticks) {
@@ -216,7 +230,10 @@ type Rule = [RegExp, SymKind | 0]
 const W = '[A-Za-z_$][\\w$]*'
 const NOT_METHOD = /^(?:if|for|while|switch|catch|return|function|with|do|else|try|super|await|new|typeof|constructor|foreach|using|lock|sizeof|match|when|unless|until|elif|except|and|or|not|in|print|assert|defer|go|select|case|default|guard|repeat|init|throw|throws|fixed|unsafe|checked)$/
 
-/** The name is the last group that matched. Lines keep their place, so `^` is the start of a line. */
+/** A class or an id in a style sheet. It counts when a block follows, which symbolsOf looks for. */
+const SELECTOR = /(?:^|[\s,}>+~])[.#]([A-Za-z_][\w-]*)/gm
+
+/** The name is the last group that matched. Lines keep their place, so `^` is the start of a line. No rule reaches past its line. */
 const RULES: Record<string, Rule[]> = {
   js: [
     [new RegExp(`^[ \\t]*(?:export[ \\t]+)?(?:default[ \\t]+)?(?:declare[ \\t]+)?(?:async[ \\t]+)?function\\*?[ \\t]+(${W})`, 'gm'), 'function'],
@@ -252,7 +269,7 @@ const RULES: Record<string, Rule[]> = {
   ],
   java: [
     [/^[ \t]*(?:(?:public|private|protected|static|final|abstract|sealed|open|external)[ \t]+)*(?:class|interface|enum|record|mixin|extension|@interface)[ \t]+(\w+)/gm, 'class'],
-    [/^[ \t]+(?:(?:public|private|protected|static|final|abstract|synchronized|native|default|override|external)[ \t]+)+(?:<[^>\n]+>[ \t]*)?[\w<>[\],.? ]+[ \t]+(\w+)[ \t]*\(/gm, 'method'],
+    [/^[ \t]+(?:(?:public|private|protected|static|final|abstract|synchronized|native|default|override|external)[ \t]+)+(?:<[^>\n]+>[ \t]*)?[\w<>[\],.?][\w<>[\],.? ]*[ \t]+(\w+)[ \t]*\(/gm, 'method'],
     [/^[ \t]*[\w<>[\],.?]+[ \t]+(\w+)[ \t]*\([^;\n]*\)[ \t]*(?:async[ \t]*)?(?:throws[^{\n]+)?\{[ \t]*$/gm, 'method'],
     [/^[ \t]+(?:(?:public|private|protected|static|final)[ \t]+){2,}[\w<>[\],.?]+[ \t]+(\w+)[ \t]*[=;]/gm, 'value'],
   ],
@@ -263,7 +280,7 @@ const RULES: Record<string, Rule[]> = {
   ],
   cs: [
     [/^[ \t]*(?:\w+[ \t]+)*?(?:class|interface|struct|enum|record)[ \t]+(\w+)/gm, 'class'],
-    [/^[ \t]+(?:(?:public|private|protected|internal|static|virtual|override|abstract|async|sealed|extern|partial|new|unsafe)[ \t]+)+[\w<>[\],.? ]+[ \t]+(\w+)[ \t]*(?:<[^>\n]+>)?\(/gm, 'method'],
+    [/^[ \t]+(?:(?:public|private|protected|internal|static|virtual|override|abstract|async|sealed|extern|partial|new|unsafe)[ \t]+)+[\w<>[\],.?][\w<>[\],.? ]*[ \t]+(\w+)[ \t]*(?:<[^>\n]+>)?\(/gm, 'method'],
     [/^[ \t]+(?:(?:public|protected|internal|static|virtual|override|abstract|required)[ \t]+)+[\w<>[\],.?]+[ \t]+(\w+)[ \t]*(?:\{|=>|=)/gm, 'value'],
   ],
   c: [
@@ -290,7 +307,7 @@ const RULES: Record<string, Rule[]> = {
     [/^(?: {4}|\t)?(?:\w+(?:\([^)\n]*\))?[ \t]+)*?(?:let|var)[ \t]+(\w+)/gm, 'value'],
   ],
   css: [
-    [/(?:^|[\s,}>+~])[.#]([A-Za-z_][\w-]*)(?=[^;{}]*\{)/gm, 'style'],
+    [SELECTOR, 'style'],
     [/@(?:keyframes|mixin|layer)[ \t]+([\w-]+)/gm, 'style'],
     [/^[ \t]*(--[\w-]+)[ \t]*:/gm, 'style'],
   ],
@@ -305,28 +322,75 @@ const RULES: Record<string, Rule[]> = {
   ],
 }
 
-const EXPORT_LIST = /^[ \t]*export[ \t]*(?:type[ \t]*)?\{([^}]*)\}/gm
+const EXPORT_LIST = /^[ \t]*export[ \t]*(?:type[ \t]*)?\{/gm
+/** The rules see this much of a line: what is declared stands at its start, and a pattern on a line without end takes ages. */
+const LINE = 500
+/** They are given a file in pieces, and no more of it once they have had this long. */
+const PIECE = 16_000, RULES_MS = 1500
+
+/** What stands between each match of `open` and the next `close`. One pass, however many never close. */
+function between(text: string, open: RegExp, close: string, take: (inner: string, m: RegExpExecArray) => void): void {
+  open.lastIndex = 0
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    const end = text.indexOf(close, open.lastIndex)
+    if (end < 0) return
+    take(text.slice(open.lastIndex, end), m)
+    open.lastIndex = end
+  }
+}
+
+/** The same lines, none longer than LINE. */
+function short(text: string): string {
+  let out = '', from = 0
+  for (let at = 0; at < text.length; ) {
+    let end = text.indexOf('\n', at)
+    if (end < 0) end = text.length
+    if (end - at > LINE) { out += text.slice(from, at + LINE); from = end }
+    at = end + 1
+  }
+  return from ? out + text.slice(from) : text
+}
+
 const MAX_SYMS = 1500
 /** Past this, only the start of a file is read for words: a file that long is data or generated. */
 const MAX_TEXT = 1_200_000
 
-function symbolsOf(code: string, lang: string, original: string): Sym[] {
+function symbolsOf(code: string, lang: string): Sym[] {
   const rules = RULES[lang] || (lang === 'markup' ? RULES.js! : [])
+  // Those of a style sheet take one pass whatever the line.
+  const whole = code
+  if (lang !== 'css') code = short(code)
+  const pieces: number[] = [0]
+  while (code.length - pieces.at(-1)! > PIECE) {
+    const end = code.indexOf('\n', pieces.at(-1)! + PIECE)
+    if (end < 0) break
+    pieces.push(end + 1)
+  }
+  const until = performance.now() + RULES_MS
   const found: { at: number; n: string; k: SymKind; x?: 1 }[] = []
   const seen = new Set<string>()
   for (const [re, kind] of rules) {
-    re.lastIndex = 0
-    for (let m = re.exec(code); m && found.length < MAX_SYMS * 2; m = re.exec(code)) {
-      if (m.index === re.lastIndex) re.lastIndex++
-      const n = m[1]!
-      if (n.length > 80 || (kind === 'method' && NOT_METHOD.test(n)) || n === '_') continue
-      const at = m.index + m[0].lastIndexOf(n)
-      // A name inside a function of its own name is the same thing twice.
-      const key = kind === 'style' ? n : `${n}:${at}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      const line = m[0].trimStart()
-      found.push({ at, n, k: kind || 'value', x: line.startsWith('export') || line.startsWith('pub') || (lang === 'go' && /^[A-Z]/.test(n)) ? 1 : undefined })
+    let brace = -1 // the next ; { or } of a style sheet
+    for (const [i, start] of pieces.entries()) {
+      if (found.length >= MAX_SYMS * 2 || performance.now() > until) break
+      const piece = pieces.length > 1 ? code.slice(start, pieces[i + 1]) : code
+      re.lastIndex = 0
+      for (let m = re.exec(piece); m && found.length < MAX_SYMS * 2; m = re.exec(piece)) {
+        if (m.index === re.lastIndex) re.lastIndex++
+        const n = m[1]!
+        if (n.length > 80 || (kind === 'method' && NOT_METHOD.test(n)) || n === '_') continue
+        const at = start + m.index + m[0].lastIndexOf(n)
+        if (re === SELECTOR) {
+          for (brace = Math.max(brace, at); brace < code.length; brace++) { const c = code.charCodeAt(brace); if (c === 59 || c === 123 || c === 125) break }
+          if (code.charCodeAt(brace) !== 123) continue
+        }
+        // A name inside a function of its own name is the same thing twice.
+        const key = kind === 'style' ? n : `${n}:${at}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const line = m[0].trimStart()
+        found.push({ at, n, k: kind || 'value', x: line.startsWith('export') || line.startsWith('pub') || (lang === 'go' && /^[A-Z]/.test(n)) ? 1 : undefined })
+      }
     }
   }
   found.sort((a, b) => a.at - b.at)
@@ -334,16 +398,15 @@ function symbolsOf(code: string, lang: string, original: string): Sym[] {
   let line = 1, at = 0
   let previous = ''
   for (const f of found.slice(0, MAX_SYMS)) {
-    for (let next = original.indexOf('\n', at); next >= 0 && next < f.at; next = original.indexOf('\n', at)) { line++; at = next + 1 }
+    for (let next = code.indexOf('\n', at); next >= 0 && next < f.at; next = code.indexOf('\n', at)) { line++; at = next + 1 }
     const key = `${f.n}:${line}`
     if (key === previous) continue
     previous = key
     syms.push(f.x ? { n: alone(f.n), k: f.k, l: line, x: 1 } : { n: alone(f.n), k: f.k, l: line })
   }
   if (lang === 'js' && syms.length) {
-    EXPORT_LIST.lastIndex = 0
     const names = new Set<string>()
-    for (let m = EXPORT_LIST.exec(code); m; m = EXPORT_LIST.exec(code)) for (const part of m[1]!.split(',')) names.add(part.trim().split(/\s+/)[0]!)
+    between(whole, EXPORT_LIST, '}', (list) => { for (const part of list.split(',')) names.add(part.trim().split(/\s+/)[0]!) })
     if (names.size) for (const s of syms) if (names.has(s.n)) s.x = 1
   }
   return syms
@@ -359,11 +422,11 @@ function importsOf(text: string, lang: string): string[] {
   switch (lang) {
     case 'js': case 'markup':
       all(/(?:\bfrom|\bimport|\brequire[ \t]*\(|\bimport[ \t]*\()[ \t]*['"]([^'"\n]{1,200})['"]/g, (m) => out.add(m[1]!))
-      if (lang === 'markup') all(/<(?:script|link|img|iframe)\b[^>]*?\b(?:src|href)=["']([^"'\n]{1,200})["']/g, (m) => out.add(/^\w+:|^\/\//.test(m[1]!) ? '' : m[1]!.replace(/[?#].*$/, '').replace(/^(?![./])/, './')))
+      if (lang === 'markup') all(/<(?:script|link|img|iframe)\b[^>]{0,600}?\b(?:src|href)=["']([^"'\n]{1,200})["']/g, (m) => out.add(/^\w+:|^\/\//.test(m[1]!) ? '' : m[1]!.replace(/[?#].*$/, '').replace(/^(?![./])/, './')))
       break
     case 'css': all(/@(?:import|use|forward)[ \t]+(?:url\()?['"]?([^'")\s;]{1,200})/g, (m) => out.add(m[1]!.replace(/^(?![./@~])/, './'))); break
     case 'py':
-      all(/^[ \t]*from[ \t]+([.\w]+)[ \t]+import[ \t]+(?:\(([^)]*)\)|([^\n#]+))/gm, (m) => {
+      all(/^[ \t]*from[ \t]+([.\w]+)[ \t]+import[ \t]+(?:\(([^)]{0,3000})\)|([^\n#(][^\n#]*))/gm, (m) => {
         out.add(m[1]!)
         for (const name of (m[2] || m[3] || '').split(',').slice(0, 40)) {
           const n = name.replace(/#.*$/m, '').trim().split(/\s+/)[0]
@@ -374,7 +437,7 @@ function importsOf(text: string, lang: string): string[] {
       break
     case 'go':
       all(/^import[ \t]+(?:[\w.]+[ \t]+)?"([^"\n]+)"/gm, (m) => out.add(m[1]!))
-      all(/^import[ \t]*\(([^)]*)\)/gm, (m) => { for (const s of m[1]!.match(/"[^"\n]+"/g) || []) out.add(s.slice(1, -1)) })
+      between(text, /^import[ \t]*\(/gm, ')', (list) => { for (const s of list.match(/"[^"\n]+"/g) || []) out.add(s.slice(1, -1)) })
       break
     case 'rs':
       all(/^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?mod[ \t]+(\w+)[ \t]*;/gm, (m) => out.add(`mod ${m[1]!}`))
@@ -388,7 +451,7 @@ function importsOf(text: string, lang: string): string[] {
     case 'rb': all(/^[ \t]*(require|require_relative|load)[ \t(]+['"]([^'"\n]+)['"]/gm, (m) => out.add(m[1] === 'require_relative' ? './' + m[2]! : m[2]!)); break
     case 'php':
       all(/^[ \t]*use[ \t]+(?:function[ \t]+|const[ \t]+)?\\?([\w\\]+)/gm, (m) => out.add(m[1]!))
-      all(/\b(?:require|include)(?:_once)?\b[^'"\n;]*['"]([^'"\n]+)['"]/g, (m) => out.add('./' + m[1]!.replace(/^\//, '')))
+      all(/\b(?:require|include)(?:_once)?\b[^'"\n;]{0,200}['"]([^'"\n]+)['"]/g, (m) => out.add('./' + m[1]!.replace(/^\//, '')))
       break
   }
   out.delete('')
@@ -426,10 +489,22 @@ const roomFor = (a: Int32Array<ArrayBuffer>, at: number): Int32Array<ArrayBuffer
   return more
 }
 
+/** The words of a heading, without its marks. Empty for any other row, and for one too long to be one. */
+function headingOf(row: string): string {
+  const mark = row.startsWith('#') ? /^#{1,4}(?=\s)/.exec(row) : null
+  if (!mark) return ''
+  const said = row.slice(mark[0].length).trim()
+  let end = said.length
+  while (end > 0 && said.charCodeAt(end - 1) === 35) end--
+  const h = said.slice(0, end).trimEnd() || said.slice(0, 1)
+  return h.length <= 120 ? h : ''
+}
+
 /** Reads a file. `text` has no byte order mark problem: a mark is no letter, so it falls away. */
 export function scan(file: string, text: string, lex: Lexicon): Facts {
   const lang = langOf(file) || 'text'
   if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT)
+  text = hush(text, BARE.has(lang))
   let lines = 1
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines++
   const len: Facts['len'] = [0, 0, 0, 0]
@@ -450,10 +525,10 @@ export function scan(file: string, text: string, lex: Lexicon): Facts {
     for (const row of text.split('\n', 20_000)) {
       line++
       if (/^\s*(?:```|~~~)/.test(row)) { fence = !fence; continue }
-      const h = !fence && lang === 'md' ? /^#{1,4}\s+(.{1,120}?)\s*#*\s*$/.exec(row) : null
-      if (h && syms.length < 400) {
-        syms.push({ n: alone(h[1]!), k: 'heading', l: line })
-        for (const w of h[1]!.match(WORD_ANY) || []) add(w, SYM)
+      const h = !fence && lang === 'md' && syms.length < 400 ? headingOf(row) : ''
+      if (h) {
+        syms.push({ n: alone(h), k: 'heading', l: line })
+        for (const w of h.match(WORD_ANY) || []) add(w, SYM)
       } else words(row, fence ? USE : NOTE)
     }
   } else if (lang === 'data') {
@@ -465,18 +540,24 @@ export function scan(file: string, text: string, lex: Lexicon): Facts {
     let program = c.code
     if (lang === 'markup') {
       program = c.code.replace(/[^\n]/g, ' ')
-      for (const m of c.code.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script/g)) {
-        const at = m.index + m[0].indexOf('>') + 1
-        program = program.slice(0, at) + m[1]! + program.slice(at + m[1]!.length)
+      const parts: string[] = []
+      let had = 0
+      for (let at = c.code.indexOf('<script'); at >= 0; at = c.code.indexOf('<script', had)) {
+        const from = c.code.indexOf('>', at) + 1
+        const to = from ? c.code.indexOf('</script', from) : -1
+        if (to < 0) break
+        parts.push(program.slice(had, from), c.code.slice(from, to))
+        had = to
       }
+      program = parts.join('') + program.slice(had)
       for (const m of text.matchAll(/\bid=["']([\w-]{2,60})["']/g)) c.shown.push(m[1]!)
     }
-    syms = symbolsOf(program, lang, text)
+    syms = symbolsOf(program, lang)
     imports = importsOf(text, lang)
     for (const s of syms) add(s.n, SYM)
     if (lang === 'js' || lang === 'markup') for (const m of c.code.matchAll(JSX_TEXT)) if (/[A-Za-z]{2}/.test(m[1]!)) words(m[1]!, SHOWN)
-    for (const s of c.shown) if (s.length < 4000 && !/^[A-Za-z0-9+/=_-]{60,}$/.test(s)) words(s, SHOWN)
-    for (const s of c.notes) words(s, NOTE)
+    for (const s of c.shown) if (s.length < 4000 && !/^[A-Za-z0-9+/=_-]{60,}$/.test(s) && !packed(s)) words(s, SHOWN)
+    for (const s of c.notes) words(hush(s, true), NOTE)
   }
   const found: number[] = []
   for (const field of [SYM, USE, SHOWN, NOTE] as const) {
