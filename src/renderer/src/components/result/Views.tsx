@@ -17,6 +17,25 @@ export const KIND_ICON: Record<ShownKind, typeof PanelTop> = { page: PanelTop, a
 
 // ───────────── nothing yet ─────────────
 
+/**
+ * Puts words into the message box for the person to read and send. On a narrow window the result takes the place of
+ * the chat, so the chat is shown first and the words follow once its message box is there.
+ */
+function askInChat(text: string): void {
+  const box = (): boolean => !!document.querySelector('.composer textarea')
+  const was = box()
+  if (was) seedComposer(text)
+  useStore.getState().setView('chat')
+  if (was) return
+  let tries = 0
+  const wait = (): void => {
+    // One more frame, so the box is listening by then.
+    if (box()) requestAnimationFrame(() => seedComposer(text))
+    else if (tries++ < 90) requestAnimationFrame(wait)
+  }
+  requestAnimationFrame(wait)
+}
+
 export function Empty({ result, chatId, lead }: { result: ResultState; chatId: string; lead: string }) {
   const [asking, setAsking] = useState('')
   const [error, setError] = useState('')
@@ -55,7 +74,7 @@ export function Empty({ result, chatId, lead }: { result: ResultState; chatId: s
           <p className="mt-1 text-[12.5px] leading-[1.45] text-ink-2 [overflow-wrap:anywhere]">{whyFailed(run.tail)}</p>
           <code className="mt-1.5 block truncate font-mono text-[12px] text-ink-3">{run.command}</code>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" onClick={() => { seedComposer(fixRequest(run, lead)); useStore.getState().setView('chat') }}>
+            <Button size="sm" variant="primary" onClick={() => askInChat(fixRequest(run, lead))}>
               <MessageSquarePlus className="size-3.5" /> Ask {lead} to fix it
             </Button>
             <Button size="sm" disabled={!!asking} onClick={() => start(run.script)}>Try again</Button>

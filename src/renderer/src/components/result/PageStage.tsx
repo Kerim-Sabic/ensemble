@@ -12,7 +12,7 @@ import { Tray } from './Tray'
 import { Divider, Sides } from './Views'
 import { NONE, engine, onPage, usePins } from './engine'
 import {
-  PIN, areaNow, boxOf, cap, cropOf, dragged, empty, fit, labelSpot, outlineOf, palette, pinSpot, renumber, sameBox, sayMarks, seen, toMarks, toStage,
+  PIN, areaNow, boxOf, cap, cropOf, gathered, dragged, empty, fit, labelSpot, outlineOf, palette, pinSpot, renumber, sameBox, sayMarks, seen, toMarks, toStage,
   type Area, type Pin, type SizeKey,
 } from './logic'
 
@@ -588,27 +588,45 @@ export function PageStage({
           const b = areaNow(p) || p.box
           if (!b) return null
           const at = pinSpot(b, f)
+          // Out of view: it waits in the count at that edge, below.
+          if (at.off) return null
           const title = p.state === 'done' ? `Change ${p.n}: done` : p.state === 'sent' ? `Change ${p.n}: sent` : `Change ${p.n}`
           return (
             <button
               key={p.id}
               className="rv-pin"
               data-state={p.state}
-              data-off={at.off || undefined}
               data-rv-pin={p.n}
-              aria-label={at.off ? `${title}, ${at.off}. Go to it` : `${title}. Edit`}
+              aria-label={`${title}. Edit`}
               style={{ transform: `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)` }}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => {
-                if (at.off) return jump(p.id)
                 if (p.state !== 'draft') return
                 if (!sel.includes(p.id)) { closeBubble(false); setSel([p.id]) }
                 if (!pointing) setPointing(true)
               }}
             >
               {p.state === 'done' ? <Check className="size-3" strokeWidth={3.5} /> : p.n}
-              {at.off === 'above' && <ArrowUp className="size-2.5" strokeWidth={3} />}
-              {at.off === 'below' && <ArrowDown className="size-2.5" strokeWidth={3} />}
+            </button>
+          )
+        })}
+        {!compare && !peek && gathered(mine.flatMap((p) => { const box = areaNow(p) || p.box; return box ? [{ p, box }] : [] }), f).map((g) => {
+          const at = pinSpot(g.near.box, f)
+          const where = g.off === 'above' ? 'above' : g.off === 'below' ? 'below' : `to the ${g.off}`
+          return (
+            <button
+              key={g.off}
+              className="rv-pin"
+              data-state={g.count === 1 ? g.near.p.state : 'draft'}
+              data-off={g.off}
+              aria-label={g.count === 1 ? `Change ${g.near.p.n} is ${where}. Go to it` : `${g.count} changes are ${where}. Go to the nearest`}
+              style={{ transform: `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)` }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => jump(g.near.p.id)}
+            >
+              {g.off === 'above' && <ArrowUp className="size-2.5" strokeWidth={3} />}
+              {g.off === 'below' && <ArrowDown className="size-2.5" strokeWidth={3} />}
+              {g.count === 1 ? g.near.p.n : `${g.count} ${g.off === 'above' || g.off === 'below' ? g.off : 'more'}`}
             </button>
           )
         })}

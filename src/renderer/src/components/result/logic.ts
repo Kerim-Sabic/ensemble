@@ -75,6 +75,21 @@ export function pinSpot(box: Box, f: Fit): PinSpot {
   return { x: f.x + cx * f.scale, y: f.y + cy * f.scale, off }
 }
 
+/**
+ * Pins that are out of view wait at the edge as one count for each side, not as a pile of numbers on one spot.
+ * `near` is the one closest to what is in view: a click goes there.
+ */
+export function gathered<T extends { box: Box }>(list: T[], f: Fit): { off: NonNullable<PinSpot['off']>; near: T; count: number }[] {
+  const out: { off: NonNullable<PinSpot['off']>; near: T; count: number }[] = []
+  for (const side of ['above', 'below', 'left', 'right'] as const) {
+    const these = list.filter((x) => pinSpot(x.box, f).off === side)
+    if (!these.length) continue
+    const far = (x: T): number => (side === 'above' ? -(x.box.y + x.box.h) : side === 'below' ? x.box.y - f.h : side === 'left' ? -(x.box.x + x.box.w) : x.box.x - f.w)
+    out.push({ off: side, near: these.reduce((a, b) => (far(b) < far(a) ? b : a)), count: these.length })
+  }
+  return out
+}
+
 /** Where the small name of the outlined element goes: above its corner, inside it when there is no room above. */
 export function labelSpot(box: Box, f: Fit, height = 20): { x: number; y: number; inside: boolean } {
   const s = toStage(box, f)

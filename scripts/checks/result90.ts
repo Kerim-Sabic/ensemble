@@ -1,7 +1,7 @@
 // The result beside the chat: the parts that are arithmetic and words (src/renderer/src/components/result/logic.ts).
 import type { PointedAt, Shown } from '../../src/shared/preview'
 import {
-  CROP, ago, areaNow, arrival, boxOf, changes, cropOf, dragged, empty, fit, fixRequest, labelSpot, lineOf, onlyMarks, palette, parseColor, parseTable, pick, pinLine, pinSpot,
+  CROP, ago, areaNow, arrival, boxOf, changes, cropOf, dragged, gathered, empty, fit, fixRequest, labelSpot, lineOf, onlyMarks, palette, parseColor, parseTable, pick, pinLine, pinSpot,
   placeBubble, px, renumber, sayMarks, seen, settle, shortValue, step, toHex, toMarks, toPage, toStage, triedLine, triedOf, versionLine, whyFailed, type Pin,
 } from '../../src/renderer/src/components/result/logic'
 import type { Ctx } from './ctx'
@@ -58,6 +58,12 @@ export default async function result90({ check, same }: Ctx) {
       check(`result90: the bubble stays inside a ${st.w} px stage, above the tray`, b.x >= 8 && b.x + Math.min(304, st.w - 16) <= st.w - 8 + 0.5 && b.y >= 8 && b.y + 240 <= st.h - 64 + 0.5, JSON.stringify([a, b]))
     }
   }
+  // Twenty pins on a long page: what is out of view is one count at each edge, and a click goes to the nearest.
+  const page = fit('fill', { w: 700, h: 500 }, 0)
+  const far = [-900, -300, -40, 120, 300, 520, 900, 2400].map((y, i) => ({ n: i + 1, box: { x: 30, y, w: 200, h: 30 } }))
+  const sides = gathered(far, page)
+  same('result90: pins out of view are counted at each edge', sides.map((g) => [g.off, g.count, g.near.n]), [['above', 3, 3], ['below', 3, 6]])
+  same('result90: nothing waits at an edge when all pins are in view', gathered(far.slice(3, 5), page), [])
   // The small picture of a spot: one shape, the whole element when it is small, the clicked part when it is large.
   const whole = fit('fill', { w: 1000, h: 700 }, 0)
   const small = cropOf({ x: 400, y: 300, w: 120, h: 40 }, whole)
