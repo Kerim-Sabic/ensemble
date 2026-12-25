@@ -40,6 +40,8 @@ export interface UndoRequest {
   /** Every closing row this request covers: their own per-reply undo gives way to this one. */
   turnIds: string[]
   files: number
+  /** Their names, for looking a request up. */
+  names: string[]
   /** `undone`: the files were taken back (some or all); they can be brought back. */
   state: 'done' | 'undone'
   /** How many files the last undo put back. */

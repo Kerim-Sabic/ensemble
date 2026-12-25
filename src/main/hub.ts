@@ -7860,7 +7860,9 @@ ${task.brief}`.slice(0, 3000)
     const chat = this.chats.get(session.chat.id)
     if (!chat) return
     const others = this.sessionsOf(chat.id).some((s) => s !== session && s.busy)
-    const fresh = !others && (pending.kind === 'user' || (pending.kind === 'auto' && pending.auto?.of !== 'goal'))
+    // A person's message and a loop's run start a request; a goal's next round, a report coming in and the app's
+    // own nudges carry on the one there is.
+    const fresh = !others && (pending.kind === 'user' || pending.auto?.of === 'loop')
     const row = session.items.find((i) => pending.itemIds.includes(i.id))
     const said = (row?.kind === 'user' && row.text) || (row?.kind === 'peer' && (row.title || row.text)) || (pending.kind === 'user' ? pending.text : '') || chat.title
     this.undo.starting(chat, { fresh, title: truncate(said.trim().split('\n')[0].replace(/[*`#]/g, ''), 90), gather: (since) => this.undoRecord(chat.id, since) })

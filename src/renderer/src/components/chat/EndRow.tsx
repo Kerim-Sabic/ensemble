@@ -15,6 +15,7 @@ import { EvidenceDetail, rowsIn, useEvidence, WARN_PART } from '../evidence/Evid
 import { openWork } from '../live/open'
 import { runAt } from '../live/useWork'
 import { WorkMoves } from './WorkBar'
+import { UndoUnder } from '../undo/UndoDialog'
 import './rows.css'
 
 // The end of a piece of work, in one quiet line: how long it took from the message to the answer, and what the record
@@ -158,11 +159,14 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const parts = shown ? partsOf(evidenceLine(ev)) : []
 
   const took = from ? Math.max(item.durationMs, item.ts - from) : item.durationMs
-  const canUndo = !!item.checkpoint && !item.undone
+  // One undo for the whole request, under its closing row; the per-reply one stays for requests from before.
+  const request = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && r.files > 0))
+  const covered = useStore((s) => !!s.undos[chatId]?.some((r) => r.turnIds.includes(item.id)))
+  const canUndo = !covered && !!item.checkpoint && !item.undone
   // Plain talk needs no line of its own; what it took is there when pointed at.
-  const talk = item.status === 'done' && !item.steps && !canUndo && took < 20_000 && took < item.durationMs + 3000
-  const quiet = interim || (talk && !item.eased)
-  if (item.status === 'error' && !parts.length) return <div className="h-2" />
+  const talk = item.status === 'done' && !item.steps && !canUndo && !request && took < 20_000 && took < item.durationMs + 3000
+  const quiet = !request && (interim || (talk && !item.eased))
+  if (item.status === 'error' && !parts.length && !request) return <div className="h-2" />
 
   const bad = parts.some((p) => / failed$/.test(p))
   const Icon = item.status !== 'done' ? CircleStop : bad ? CircleAlert : CircleCheck
@@ -202,6 +206,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
         <span className="flex-1" />
         {again && <ThinkLonger words={again} accountId={accountId} />}
         {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} />}
+        {request && <UndoUnder request={request} />}
         {canCheck && !talk && <CheckButton accountId={accountId} />}
       </div>
       <AnimatePresence initial={false}>

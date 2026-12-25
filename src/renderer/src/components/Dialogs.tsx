@@ -679,6 +679,10 @@ export function SettingsDialog() {
             hint="Agents start with the files a request is most likely about. The map is made and kept on this computer.">
             <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
           </SRow>
+          <SRow label="Keep a way back" keywords="undo changes restore files time machine copies take back"
+            hint="Copies of a chat’s files are kept on this computer, so you can take back what a request changed.">
+            <Toggle checked={settings.keepUndo !== false} onChange={(keepUndo) => set({ keepUndo })} label="Keep a way back" />
+          </SRow>
           <SRow wide label="Use idle accounts" keywords="automatic routing balance spare worker Google sign in provider"
             hint="Shares automatic work among accounts that are free, which saves the lead’s allowance. Gemini only joins chats you are in.">
             <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
@@ -1350,6 +1354,9 @@ export function Toasts() {
           <span className="selectable min-w-0 flex-1 leading-snug" title={t.level === 'info' ? undefined : friendlyError(t.text).details}>
             {t.level === 'info' ? t.text : friendlyError(t.text).text}
           </span>
+          {t.action && (
+            <button type="button" onClick={() => { dismiss(t.id); t.action!.run() }} className="shrink-0 rounded-[5px] px-1.5 font-semibold underline-offset-2 hover:underline">{t.action.label}</button>
+          )}
           <button aria-label="Dismiss" onClick={() => dismiss(t.id)} className="flex size-5 shrink-0 items-center justify-center rounded-[5px] opacity-60 hover:opacity-100">
             <X className="size-3.5" />
           </button>

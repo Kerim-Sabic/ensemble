@@ -448,6 +448,24 @@ export default async function (c: Ctx): Promise<void> {
         const two = await hub.undo.list(second.id)
         check('hub: nothing is put back while an agent works there', /still working/.test(refusedNow.error || ''), refusedNow.error)
         same('hub: a real turn gives one entry, and a file nobody on the record touched is unticked', [two.length, two[0]?.title, two[0] ? by((await hub.undo.preview(second.id, two[0].id)).files)['x.txt'] : ''], [1, 'What is in this folder?', 'changed/ready/unticked/-'])
+        // A goal's next round is the same request; a loop's run is a new one.
+        const goalChat = inner.chats.get(chat.id)!
+        await c.until('the chat to be quiet again', () => sessions.every((s) => !(s as unknown as { busy: boolean }).busy))
+        const counted = async (turnOf: object, file: string): Promise<number> => {
+          said.length = 0
+          inner.undoTurn(inner.session(goalChat, team[0]), turnOf)
+          await hub.undo.settled()
+          await later()
+          put(root, file, `${file}\n`)
+          ;(hub as unknown as { undo: { turnOver(id: string, q: () => boolean): void } }).undo.turnOver(chat.id, () => true)
+          await c.until('the round to close', () => said.length > 0, 20_000)
+          return (await hub.undo.list(chat.id)).length
+        }
+        const n0 = await counted({ kind: 'user', text: 'Ship it', itemIds: [], origin: { kind: 'human' } }, 'g1.txt')
+        const n1 = await counted({ kind: 'auto', text: '<goal-check>', itemIds: [], origin: { kind: 'human' } }, 'g2.txt')
+        const n2 = await counted({ kind: 'auto', auto: { of: 'loop', ref: 'l' }, text: 'run', itemIds: [], origin: { kind: 'human' } }, 'g3.txt')
+        same('hub: a goal’s next round stays in its request, a loop’s run is a new one', [n1 - n0, n2 - n1, (await hub.undo.list(chat.id)).find((r) => r.title === 'Ship it')?.files], [0, 1, 2])
+
         await hub.deleteChat(second.id)
         same('hub: deleting the chat drops its entries', await hub.undo.list(second.id), [])
       } finally {
