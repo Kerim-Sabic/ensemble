@@ -42,6 +42,7 @@
 .home-work .lv-tile-head { height: 28px; padding: 0 9px; font-size: 11.5px; }
 .home-work .lv-tile-bar { height: 23px; padding: 0 9px; font-size: 11px; }
 .home-work-foot { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 8px 0 12px; font-size: 12px; color: var(--ink-3); }
+.home-work-foot .pace-left { margin-right: 4px; }
 .home-progress { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .home-track { display: block; flex: none; width: 56px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
 .home-track i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width 0.5s var(--ease-out, ease-out); }

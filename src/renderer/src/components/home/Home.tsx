@@ -19,6 +19,7 @@ import { GithubStarter } from '../github/FromGithub'
 import { JoinStarter } from '../rooms/Rooms'
 import { Tile } from '../live/AgentWindow'
 import { TimeLeft } from '../live/TimeLeft'
+import { PaceLeft } from '../pace/PaceLeft'
 import '../live/live.css'
 import { DraftFolder, FolderPicker } from './FolderPicker'
 import { FIRST, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
@@ -155,7 +156,8 @@ const WorkCard = memo(function WorkCard({ chat, live }: { chat: Chat; live: Acco
         ) : (
           <span className="min-w-0 truncate">{folderLabel(chat.cwd, home)}</span>
         )}
-        <span className="ml-auto shrink-0"><TimeLeft chatId={chat.id} /></span>
+        {/* The time the person gave, or else about how long is left: never both. */}
+        <span className="ml-auto shrink-0"><TimeLeft chatId={chat.id} /><PaceLeft chatId={chat.id} /></span>
       </div>
     </div>
   )

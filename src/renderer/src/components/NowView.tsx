@@ -18,6 +18,7 @@ import { isOperator } from '@shared/operator-ui'
 import { OperatorCard } from './operator/OperatorCard'
 import { NeedsYouList, wantKey } from './NeedsYou'
 import { TimeLeft } from './live/TimeLeft'
+import { PaceLeft } from './pace/PaceLeft'
 import { openAway } from './away/state'
 import { InboxList, markAllDone } from './watches/InboxList'
 import { WatchList } from './watches/WatchList'
@@ -215,6 +216,7 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
           </div>
         </div>
         <TimeLeft chatId={chat.id} />
+        <span className="flex h-7 shrink-0 items-center text-[12px] empty:hidden"><PaceLeft chatId={chat.id} /></span>
         <Tip label="Who is doing what in this chat, as a drawing" side="top">
           <button onClick={() => go(undefined, 'flow')} className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink">
             Team
