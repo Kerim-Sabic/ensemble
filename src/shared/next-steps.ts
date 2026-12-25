@@ -78,6 +78,8 @@ export interface Finished {
 
 export interface HomeFacts {
   cwd: string
+  /** Nothing of anybody's is in the folder (or it cannot be read): a request about "this folder" would be about nothing. */
+  empty?: boolean
   steps: NextStep[]
   done: Finished[]
   /** How long the answer took, and each part of it, in milliseconds. `git`: time waited for git, not time on the app's thread. */

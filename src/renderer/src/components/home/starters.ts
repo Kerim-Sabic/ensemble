@@ -1,4 +1,4 @@
-import { Bug, GitCompareArrows, Globe, ImagePlus, ListChecks, ListTree, Map as MapIcon, Monitor, Repeat, Search, Target, Telescope, UsersRound } from 'lucide-react'
+import { Bug, FileText, GitCompareArrows, Globe, ImagePlus, ListChecks, ListTree, Map as MapIcon, Monitor, Repeat, Search, Store, Table2, Target, Telescope, UsersRound } from 'lucide-react'
 
 // The ways to start a chat. Each puts words in the message box; nothing is sent until the person sends it.
 
@@ -26,10 +26,18 @@ export const RESEARCH_FILED = 'Research this in depth, one teammate per angle. C
 
 /**
  * For someone with no chats yet: the three requests that show best what a team is for. Each is complete as it
- * stands, changes nothing in the folder, and can be sent without a word added.
+ * stands, can be sent without a word added, and needs no knowledge of code to be understood. These are about what is
+ * in the chosen folder, and change nothing in it.
  */
 export const FIRST = [
   { icon: MapIcon, title: 'Get shown around', says: 'Walk me through this folder: the main parts, how they fit together, and where I would look to change something.' },
-  { icon: Search, title: 'Find what is unfinished', says: 'Look through this folder for unfinished work: TODO notes, failing tests, half-done changes. Give me a short list, most useful first. Change nothing.' },
-  { icon: GitCompareArrows, title: 'Get a second opinion', says: 'Have two teammates review this folder independently, one for bugs and one for how it is built. Give me one list, most important first. Change nothing.' },
+  { icon: Search, title: 'Find what is unfinished', says: 'Look through this folder for what is unfinished: notes of things to do, parts that do not work, changes only half made. Give me a short list, most useful first. Change nothing.' },
+  { icon: GitCompareArrows, title: 'Get a second opinion', says: 'Have two teammates review this folder independently, one for mistakes and one for how it is put together. Give me one list, most important first. Change nothing.' },
+] as const
+
+/** The same for a folder with nothing in it: three things to make from nothing, with details to be changed later. */
+export const FIRST_EMPTY = [
+  { icon: Store, title: 'Make a small website', says: 'Make a one-page website for a small flower shop: what it sells, three prices, the opening hours and how to get in touch. Make up the details, and show me the page when it is ready.' },
+  { icon: FileText, title: 'Write a one-page plan', says: 'Write a one-page plan for opening a weekend market stall: what to do first, what it costs and what could go wrong. Save it as a document I can print.' },
+  { icon: Table2, title: 'Add up the costs', says: 'Make a spreadsheet that adds up what a household spends in a month: rent, food, travel and savings. Fill in example amounts I can change, and let the total add itself up.' },
 ] as const

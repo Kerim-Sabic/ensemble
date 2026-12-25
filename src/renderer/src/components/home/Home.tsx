@@ -24,7 +24,7 @@ import { PaceLeft } from '../pace/PaceLeft'
 import '../live/live.css'
 import { WhereLine } from '../chat/composer/Where'
 import { DraftFolder } from './FolderPicker'
-import { FIRST, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
+import { FIRST, FIRST_EMPTY, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './starters'
 import { firstTime, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
@@ -313,12 +313,13 @@ function DoneCard({ chat, done, fresh }: { chat: Chat; done: Finished; /** Its r
 
 // ───────────── the first day ─────────────
 
-function FirstPart() {
+/** `empty`: nothing is in the chosen folder, so nothing is asked about it. Undefined until that is known: the place is kept, and nothing moves. */
+function FirstPart({ empty }: { empty: boolean | undefined }) {
   return (
-    <section className="home-part" data-part="first" aria-label="Ways to start">
+    <section className={cn('home-part', empty === undefined ? 'invisible' : 'home-in')} data-part="first" data-empty={empty} aria-label="Ways to start">
       <h2 className="home-label">Three good ways to start</h2>
       <div className="home-first">
-        {FIRST.map((f) => (
+        {(empty === false ? FIRST : FIRST_EMPTY).map((f) => (
           <button key={f.title} type="button" onClick={() => seedComposer(f.says)} aria-label={`${f.title}. Puts this in the message box: ${f.says}`}>
             <f.icon aria-hidden size={16} strokeWidth={1.7} />
             <span className="t">{f.title}</span>
@@ -361,7 +362,7 @@ function Parts({ ways }: { ways: ReactNode }) {
   const wanted = useMemo(() => new Set(wants.flatMap((w) => (w.kind === 'chat' ? [w.chatId] : []))), [wants])
   const unread = useMemo(() => new Set(ready.map((w) => w.chatId)), [ready])
   const busy = useMemo(() => new Set(chats.filter((c) => (live.get(c.id)?.live.length || 0) > 0).map((c) => c.id)), [chats, live])
-  // A chat that waits for the person is said under "Needs you", and not again as a chat at work, unless the work goes on.
+  // A chat that waits for the person is said under "Needs you", and not again as a chat at work.
   const working = useMemo(() => {
     const held = heldUp(wants)
     return chats.filter((c) => busy.has(c.id) && !held.has(c.id))
@@ -419,7 +420,7 @@ function Parts({ ways }: { ways: ReactNode }) {
   const beside = useRef(false)
   beside.current = wide && (beside.current || working.length > 0 || rested.length > 0)
 
-  if (firstTime(chats.length, elsewhere.length)) return <div className="home-parts">{ways || <FirstPart />}</div>
+  if (firstTime(chats.length, elsewhere.length)) return <div className="home-parts">{ways || <FirstPart empty={!cwd || (facts ? facts.empty : settled || undefined)} />}</div>
 
   const two = beside.current
   const page = pageOf({ needs: wants.length, work: working.length, next: steps.length, done: done.length || rows.length }, two ? ROOM + 3 : ROOM)

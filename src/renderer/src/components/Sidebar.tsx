@@ -1,4 +1,4 @@
-import { memo, startTransition, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { memo, startTransition, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent } from 'react'
 import { History } from 'lucide-react'
 import { Activity, LibraryBig, ChevronRight, Plug, ScrollText, Download, Ellipsis, Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Images, PanelLeft, Pencil, Pin, PinOff, Plus, Repeat, Search, Settings2, SquarePen, Target, Trash2 } from 'lucide-react'
 import { goalLine, goalOpen, liveLoops } from '@shared/auto'
@@ -826,6 +826,16 @@ function TeamDock() {
   )
 }
 
+/** One of the places at the foot of the sidebar, always with its name. */
+function Foot({ icon: Icon, label, on, ...rest }: { icon: typeof Plug; label: string; on?: boolean } & ComponentProps<'button'>) {
+  return (
+    <button type="button" {...rest} className={cn('flex h-[30px] min-w-0 items-center gap-2 rounded-[9px] px-2 text-[12.5px] transition-colors', on ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink')}>
+      <Icon aria-hidden className="size-[15px] shrink-0" />
+      <span className="truncate">{label}</span>
+    </button>
+  )
+}
+
 export function Sidebar() {
   rendered('Sidebar')
   const collapsed = useStore((s) => s.settings.sidebarCollapsed)
@@ -874,44 +884,14 @@ export function Sidebar() {
 
         <div className="shrink-0 border-t border-line">
           <TeamDock />
-          <div className="flex gap-1 px-2 pt-1.5 pb-2">
-            <button
-              onClick={() => setView(view === 'memory' ? 'chat' : 'memory')}
-              className={cn(
-                'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[9px] px-2 text-[12.5px] transition-colors',
-                view === 'memory' ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink',
-              )}
-            >
-              <LibraryBig className="size-[15px]" />
-              Cortex
-            </button>
-            <button
-              onClick={() => setView(view === 'library' ? 'chat' : 'library')}
-              className={cn(
-                'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[9px] px-2 text-[12.5px] transition-colors',
-                view === 'library' ? 'bg-active text-ink' : 'text-ink-2 hover:bg-hover hover:text-ink',
-              )}
-            >
-              <Images className="size-[15px]" />
-              Library
-            </button>
-            <Tip label="Connectors: GitHub, databases, search and more" side="top">
-              <button
-                aria-label="Connectors"
-                onClick={() => setModal({ kind: 'connectors' })}
-                className="flex size-8 shrink-0 items-center justify-center rounded-[9px] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-              >
-                <Plug className="size-[15px]" />
-              </button>
+          <div className="grid grid-cols-2 gap-x-1 px-2 pt-1 pb-2" data-sidebar-foot>
+            <Foot icon={LibraryBig} label="Cortex" on={view === 'memory'} onClick={() => setView(view === 'memory' ? 'chat' : 'memory')} />
+            <Foot icon={Images} label="Library" on={view === 'library'} onClick={() => setView(view === 'library' ? 'chat' : 'library')} />
+            <Tip label="GitHub, databases, search and more" side="top">
+              <Foot icon={Plug} label="Connectors" onClick={() => setModal({ kind: 'connectors' })} />
             </Tip>
             <Tip label="Settings" kbd="Ctrl ," side="top">
-              <button
-                aria-label="Settings"
-                onClick={() => setModal({ kind: 'settings' })}
-                className="flex size-8 shrink-0 items-center justify-center rounded-[9px] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-              >
-                <Settings2 className="size-[15px]" />
-              </button>
+              <Foot icon={Settings2} label="Settings" onClick={() => setModal({ kind: 'settings' })} />
             </Tip>
           </div>
         </div>

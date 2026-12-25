@@ -368,7 +368,7 @@ export default async function operatorShell(c: Ctx): Promise<void> {
     const messy = operatorInboxWords({ title: 'Operator wants to pay', input: { action: ['  a   line\nwith breaks ', 7, ''], site: 'x'.repeat(300), lapses: 5 } })
     check('Inbox: odd input gives clean lines, never a crash', messy.operator?.action.length === 1 && messy.operator.action[0] === 'a line with breaks' && (messy.operator.site || '').length === 80 && messy.operator.lapses === '')
     // The window and the phone page lay the same parts out.
-    const list = fs.readFileSync(path.join(process.cwd(), 'src', 'renderer', 'src', 'components', 'watches', 'InboxList.tsx'), 'utf8')
+    const list = fs.readFileSync(path.join(process.cwd(), 'src', 'renderer', 'src', 'components', 'watches', 'AskRow.tsx'), 'utf8')
     const phone = fs.readFileSync(path.join(process.cwd(), 'resources', 'remote', 'index.html'), 'utf8')
     check('the Inbox draws the parts (where, errand, action block, lapse line)', /item\.operator/.test(list) && /op\.errand/.test(list) && /op\.action/.test(list) && /op\.lapses/.test(list))
     check('the phone page draws the same parts', /it\.operator/.test(phone) && /op\.action/.test(phone) && /op\.lapses/.test(phone) && /\.opblock/.test(phone))

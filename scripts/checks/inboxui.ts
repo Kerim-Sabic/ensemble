@@ -1,10 +1,16 @@
 // Watches and Inbox in the window (Canvas): the plain words the window shows, and how the inbox
 // groups and counts. Everything here is the pure helpers the components draw with.
 import type { Ctx } from './ctx'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import type { InboxItem, Watch, WatchRun } from '../../src/shared/watches'
-import { DEFAULT_CAPS } from '../../src/shared/watches'
+import { ASKS_OK, CALL_KEPT, callOf, DEFAULT_CAPS } from '../../src/shared/watches'
+import { operatorInboxWords } from '../../src/main/operator/inbox'
+import { AskRow } from '../../src/renderer/src/components/watches/AskRow'
 import { APP_COMMANDS, parseCommand } from '../../src/shared/auto'
-import { capsLine, costLine, groupInbox, modelLooksToday, lapseLine, nameFrom, nextLine, outcomeLine, problemOf, needRows, readyMade, tooLate, triggerLine, triggerOf, whenOf } from '../../src/renderer/src/components/watches/words'
+import { answersOf, capsLine, costLine, groupInbox, modelLooksToday, lapseLine, nameFrom, nextLine, outcomeLine, problemOf, needRows, readyMade, tooLate, triggerLine, triggerOf, whenOf } from '../../src/renderer/src/components/watches/words'
 
 export default async function checks(c: Ctx): Promise<void> {
   const { same, check } = c
@@ -107,6 +113,30 @@ export default async function checks(c: Ctx): Promise<void> {
   same('under "Needs you": one place for a chat whatever it asks, one for a question of no chat, none for a lapsed approval', needRows([{ kind: 'chat', chatId: 'c', why: 'asked' }, { kind: 'inbox', count: 1 }], items, new Set(['c']), now).map((r) => [r.key, r.items.map((i) => i.id), !!r.want]), [['c', ['approve-soon', 'approve-late'], false], ['goal-question', ['goal-question'], false]])
   same('and the lapsed one apart, as too late to answer', tooLate(items, now).map((i) => i.id), ['lapsed'])
   same('when an approval lapses', [lapseLine(now + 38 * 60_000, now), lapseLine(new Date(2026, 10, 20, 18, 30).getTime(), now), lapseLine(new Date(2026, 10, 21, 2, 52).getTime(), now), lapseLine(new Date(2026, 10, 23, 9, 0).getTime(), now), lapseLine(now - 1, now), lapseLine(undefined, now)], ['Lapses in 38 min', 'Lapses at 18:30', 'Lapses tomorrow at 02:52', 'Lapses Mon at 09:00', 'Lapsed', null])
+
+  // Nobody says yes to what they cannot see: the row shows the command itself, or leads to the chat.
+  {
+    const ask = (input: unknown, more: { social?: unknown; unattended?: boolean } = {}, over: Partial<InboxItem> = {}): InboxItem => {
+      const call = callOf({ input, ...more })
+      return item('ask', 'needs-you', 0, { title: ASKS_OK, body: 'Main wants to run a command', approval: { chatId: 'c', requestId: 'r', ...(call ? { call } : {}) }, ...over })
+    }
+    const html = (i: InboxItem): string => renderToStaticMarkup(createElement(AskRow, { item: i, chat: 'Put the shop online', now, acts: { openerOf: () => () => undefined, done: async () => undefined, confirm: async () => undefined, change: () => undefined } }))
+    const buttons = (i: InboxItem): string[] => [...html(i).matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&#x27;/g, "'").trim())
+    const long = Array.from({ length: 40 }, (_, k) => `copy page-${k}.html old/page-${k}.html`).join('\n')
+    const shown = html(ask({ command: long }))
+    check('ask: the command stands there word for word, in a box that scrolls', shown.includes(`>${long}</pre>`) && /<pre[^>]*max-h-40[^>]*overflow-auto[^>]*font-mono/.test(shown))
+    same('ask: with the name of its chat to press, and the words of its card in the chat', buttons(ask({ command: 'npm run deploy' })), ['Put the shop online', "Don't allow", 'Allow'])
+    const card = fs.readFileSync(path.join(process.cwd(), 'src/renderer/src/components/chat/Cards.tsx'), 'utf8')
+    check('ask: those are the words of that card', /: 'Allow'\}/.test(card) && />\s*Don't allow\s*</.test(card))
+    same('ask: a file is named in full, and a run nobody watched shows the whole call', [callOf({ input: { file_path: 'C:\\site\\prices.html', content: 'x' } }), callOf({ input: { title: 'Prices are wrong' }, unattended: true })], [{ text: 'C:\\site\\prices.html' }, { text: '{\n  "title": "Prices are wrong"\n}' }])
+    const blind = [ask({}), ask(undefined), ask({ url: 'https://shop.example' }), ask({ plan: '# Plan' }), ask({ command: 'post' }, { social: { service: 'buffer' } }), ask({ command: 'x'.repeat(CALL_KEPT + 1) }), ask({ command: 'x\n… 3400 more characters' })]
+    same('ask: where that is not known, or not all of it, there is nothing to allow: only the way to the chat', blind.map((i) => buttons(i).slice(1).join('/')), blind.map(() => 'Open the chat'))
+    check('ask: what is left out is said, with how much', html(blind[5]).includes('>1 more character is not shown here.') && html(blind[6]).includes('3,400 more characters are not shown here'))
+    const shop = (action: string[]): InboxItem => item('op', 'needs-you', 0, { ...operatorInboxWords({ title: 'Operator wants to pay', input: { site: 'shop.example', action, lapses: '' } }), approval: { chatId: 'c', requestId: 'r' } })
+    same('ask: the Operator’s keeps the words of its own card, and is answered here only when every line of it is', [answersOf(shop(['to · Shop'])), answersOf(shop(['note · ' + 'x'.repeat(300)])), answersOf(shop(Array.from({ length: 9 }, (_, k) => `line ${k}`))), answersOf(shop([]))], [{ yes: 'Approve', no: 'Deny' }, null, null, null])
+    const guarded = html(ask({ command: 'git push' }, {}, { title: 'Run git push', body: 'It asks because it sends your work out.' }))
+    check('ask: a run nobody watched says what it asks, and then why', guarded.indexOf('Run git push') > 0 && guarded.indexOf('Run git push') < guarded.indexOf('It asks because'))
+  }
 
   same('the daily limits in a sentence', capsLine(DEFAULT_CAPS), 'At most 60 looks a day, 30 per account; no looks on an account with less than 30% left')
 

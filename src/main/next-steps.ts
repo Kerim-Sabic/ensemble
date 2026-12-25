@@ -104,6 +104,19 @@ async function known(cwd: string, chats: Chat[]): Promise<boolean> {
   return false
 }
 
+/** What a system or a tool leaves in a folder by itself. */
+const NOBODYS = /^(?:\.|desktop\.ini$|thumbs\.db$)/i
+
+/** Whether a folder holds nothing of anybody's. Only as many names are read as it takes to know. */
+export async function emptyFolder(cwd: string): Promise<boolean> {
+  try {
+    for await (const e of await fs.promises.opendir(cwd)) if (!NOBODYS.test(e.name)) return false
+  } catch {
+    /* Not there, or not to be read: there is nothing in it that could be shown. */
+  }
+  return true
+}
+
 export class NextSteps {
   private dismissed: Dismissed | null = null
   private chatCache = new Map<string, { key: string; facts: ChatFacts; done: Finished | null; began: number }>()
@@ -174,6 +187,8 @@ export class NextSteps {
     const others = wanted.filter((id) => !ids.has(id)).map((id) => all.find((c) => c.id === id)).filter((c): c is Chat => !!c)
 
     const git = here ? known(cwd, all).then((yes) => (yes ? this.git(cwd, cost) : null)) : Promise.resolve(null)
+    // Asked for the first day only: with chats, the page is about them.
+    const empty = all.length ? undefined : here ? emptyFolder(cwd) : Promise.resolve(true)
     const t = performance.now()
     const read = await Promise.all([...mine, ...others].map((c) => this.chat(c, now, cost).catch(() => null)))
     cost.chats = performance.now() - t
@@ -197,7 +212,7 @@ export class NextSteps {
     })
     cost.thread = this.thread
     for (const k of Object.keys(cost)) cost[k] = Math.round(cost[k] * 100) / 100
-    return { cwd, steps, done, ms: Math.round((performance.now() - began) * 10) / 10, cost, ...(late ? { late } : {}) }
+    return { cwd, ...(empty ? { empty: await empty } : {}), steps, done, ms: Math.round((performance.now() - began) * 10) / 10, cost, ...(late ? { late } : {}) }
   }
 
   // ───────────── one chat ─────────────
