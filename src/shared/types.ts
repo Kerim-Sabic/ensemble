@@ -1916,6 +1916,8 @@ export interface EnsembleApi extends OperatorBridge {
   quickSize(height: number): Promise<void>
   quickWatch(chatId: string | null, answering: boolean): Promise<void>
   quickScreen(text: string): Promise<Attachment | null>
+  /** What was copied, read only when the person asks for it. */
+  quickClip(): Promise<string>
   quickMain(chatId: string): Promise<void>
   quickTell(chatId: string): Promise<void>
   /** Restarts Ensemble on the downloaded version. */
@@ -1935,6 +1937,10 @@ export interface EnsembleApi extends OperatorBridge {
   saveFilmProject(idea: import('./director').FilmIdea): Promise<string | null>
   /** Saves a pasted picture so it can be attached. */
   saveImage(bytes: ArrayBuffer, mime: string): Promise<Attachment | null>
+  /** Saves a long pasted text so it can be attached. */
+  saveText(text: string): Promise<Attachment | null>
+  /** The names of the files in a folder, for "@" in the message box. Never those that hold keys or passwords. */
+  fileNames(cwd: string): Promise<string[]>
   openPath(path: string): Promise<void>
   /**
    * A link in a reply that points at something on this computer: opens it with its usual app,

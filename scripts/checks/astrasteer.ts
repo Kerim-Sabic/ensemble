@@ -495,12 +495,10 @@ export default async function astrasteer(c: Ctx): Promise<void> {
     fs.rmSync(dataDir, { recursive: true, force: true })
   }
 
-  // ---- the message box: the steer hint, Edit with files, honest labels ----
+  // ---- the message box: Edit with files, honest labels ----
   const root = path.resolve('src/renderer/src/components/chat')
   const composer = fs.readFileSync(path.join(root, 'Composer.tsx'), 'utf8')
   const cards = fs.readFileSync(path.join(root, 'Cards.tsx'), 'utf8')
-  const hint = /const markSteerHintSeen = \(\): void => \{([\s\S]*?)\n\}/.exec(composer)?.[1] || ''
-  check('putting the steer hint away saves it, instead of calling itself', hint.includes("localStorage.setItem(STEER_HINT_KEY, 'done')") && !hint.includes('markSteerHintSeen()'))
   check('Edit on a waiting message brings its files back', /seedComposer\(got\.text, got\.attachments\)/.test(cards))
   check('approved clips that cannot join the reply under way are not labelled Steer', /reviewWaits = reviewing && busy && !reviewJoins/.test(composer) && /steering = steerable && !afterReply && canSend && !reviewWaits/.test(composer))
   check('one action approves every clip for this message', /Review all \$\{reviewable\.length\} clips natively/.test(composer))

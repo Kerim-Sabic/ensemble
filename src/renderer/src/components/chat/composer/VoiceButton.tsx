@@ -18,7 +18,10 @@ type Phase =
   | { kind: 'writing' }
 
 // The button that is on screen, so a test can feed it speech the way the microphone would.
-let active: { heard(h: Heard): void; language: string; commands: boolean } | null = null
+let active: { heard(h: Heard): void; language: string; commands: boolean; press(): void } | null = null
+
+/** The same as pressing the microphone, for the menu that offers it while the button itself is not in the box. */
+export const startVoice = (): void => active?.press()
 
 declare global {
   interface Window {
@@ -46,17 +49,19 @@ const mb = (n: number): string => `${Math.round(n / 1e6)}`
 /** A download size as a person reads it: "105 MB", "1.6 GB". */
 const size = (megabytes: number): string => (megabytes >= 1000 ? `${(megabytes / 1000).toFixed(1)} GB` : `${megabytes} MB`)
 
-export function VoiceButton({ onHeard, language, commands, disabled }: { onHeard(h: Heard): void; language: string; commands: boolean; disabled?: boolean }) {
+/** `quiet`: only what it is doing is shown, not the button to start it. */
+export function VoiceButton({ onHeard, language, commands, disabled, quiet }: { onHeard(h: Heard): void; language: string; commands: boolean; disabled?: boolean; quiet?: boolean }) {
   const toast = useStore((s) => s.toast)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [level, setLevel] = useState(0)
   const [, tick] = useState(0)
   const rec = useRef<Listening | null>(null)
   const phaseRef = useRef(phase)
+  const pressRef = useRef<() => unknown>(() => undefined)
   phaseRef.current = phase
 
   useEffect(() => {
-    active = { heard: onHeard, language, commands }
+    active = { heard: onHeard, language, commands, press: () => void pressRef.current() }
     return () => {
       active = null
     }
@@ -160,7 +165,6 @@ export function VoiceButton({ onHeard, language, commands, disabled }: { onHeard
   }, [finish, startListening, disabled])
 
   // Alt+V from anywhere; Esc cancels listening (before anything else hears it, so it does not also stop the agent).
-  const pressRef = useRef(press)
   pressRef.current = press
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -278,7 +282,7 @@ export function VoiceButton({ onHeard, language, commands, disabled }: { onHeard
   return (
     <span className="relative flex shrink-0">
       {card}
-      <IconButton
+      {!quiet && <IconButton
         label={phase.kind === 'downloading' ? 'Getting the speech model' : 'Speak instead of typing. Audio stays on this computer'}
         kbd="Alt+V"
         side="top"
@@ -288,7 +292,7 @@ export function VoiceButton({ onHeard, language, commands, disabled }: { onHeard
         className={cn(phase.kind === 'asking' && 'bg-hover text-ink')}
       >
         <Mic className="size-[15px]" strokeWidth={1.75} />
-      </IconButton>
+      </IconButton>}
     </span>
   )
 }
