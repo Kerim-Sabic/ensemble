@@ -8,7 +8,10 @@ const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7ffffff
 const pick = (a) => a[Math.floor(rnd() * a.length)]
 const WORDS = 'the parser reads each line of the table and keeps what it found so the next step can check it against the plan before anything is written back to the page while a second pass looks for rows that were left out or counted twice'.split(' ')
 export const words = (n) => Array.from({ length: n }, () => pick(WORDS)).join(' ')
+/** Shrinks what tools gave back, for a chat with fewer and shorter outputs. */
+let scale = 1
 const code = (chars) => {
+  chars *= scale
   let s = ''
   for (let i = 1; s.length < chars; i++) s += `${String(i).padStart(5)}\t  const ${pick(WORDS)}${i} = read(${pick(WORDS)}, { from: ${Math.floor(rnd() * 9000)}, to: '${words(3)}' })\n`
   return s
@@ -53,9 +56,10 @@ function rowsOf(agent, count, start, cwd, others) {
 
 const account = (id, name, i, more = {}) => ({ id, name, provider: 'claude', configDir: i ? 'demo://hello' : 'demo://claude-3', accent: ['clay', 'teal', 'violet', 'amber', 'rose', 'blue'][i % 6], model: null, effort: null, role: null, enabled: true, createdAt: 1797962585036 + i, ...more })
 
-/** Writes the data folder. `rows`: how many in all; the lead has two in five of them. */
-export function makeFixture(data, { rows = 12000, agents = 12, oneLine = false, others = 0 } = {}) {
+/** Writes the data folder. `rows`: how many in all; the lead has two in five of them. `output`: how long what tools gave back is, 1 for long. */
+export function makeFixture(data, { rows = 12000, agents = 12, oneLine = false, others = 0, output = 1 } = {}) {
   seed = 7
+  scale = output
   fs.mkdirSync(data, { recursive: true })
   const now = Date.now()
   const cwd = path.join(data, 'project').replace(/\\/g, '/')
