@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Command } from 'cmdk'
-import { Clapperboard, Files, History } from 'lucide-react'
+import { Clapperboard, Files, History, Zap } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
+import { Activity, MoonStar, Bot, Gauge, Globe, Monitor, ShieldCheck, SlidersHorizontal, Smartphone, Plug, LibraryBig, Radio, Timer, Check, ChevronDown, ChevronUp, CircleAlert, Download, FolderInput, Images, Info, Keyboard, LayoutGrid, MessageCircleQuestion, MessageSquare, Moon, MousePointerClick, PanelRight, Pin, PinOff, Repeat, Search, Settings2, ShieldQuestion, Square, SquarePen, Sun, Target, UserPlus, Users, Waypoints, X, GitBranch } from 'lucide-react'
 import type { GoalCheck, ModelRecord, PermissionLevel, SearchHit, Settings, VaultInfo } from '@shared/types'
 import { ROUND_PRESETS } from '@shared/auto'
 import { TASK_LIMITS, limitsOf, type TaskLimits } from '@shared/runaway'
@@ -27,6 +27,7 @@ import { PlacementPreview } from './settings/PlacementPreview'
 import { UpdateRowControls, useUpdateHint } from './UpdateUI'
 import { Picker } from './Accounts'
 import { seedComposer } from './chat/Composer'
+import { openSide } from './side/thread'
 import { plain } from './auto/plain'
 import { UltraGlyph } from './ultra/Ultra'
 import { RemoteSection } from './remote/RemoteSection'
@@ -82,8 +83,10 @@ function LearnedRow() {
   const open = useStore((s) => s.modal?.kind === 'settings')
   const run = useStore((s) => s.run)
   const [list, setList] = useState<ModelRecord[]>([])
+  const [timed, setTimed] = useState(0)
   useEffect(() => {
     if (open) void api.learning().then(setList, () => undefined)
+    if (open) void api.paceKnown().then(setTimed, () => undefined)
   }, [open])
   const rows = list.filter((r) => r.done + r.failed + r.enough + r.weak + r.more > 0)
   return (
@@ -91,13 +94,13 @@ function LearnedRow() {
       <div className="flex items-baseline gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium">What it has learned</div>
-          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one.</div>
+          <div className="mt-0.5 text-[12px] leading-snug text-ink-3">After each task, whoever handed it out says whether the model was right for it. A model that keeps falling short stops getting that work; one that is always more than enough is swapped for a cheaper one. How long work takes is kept too, as numbers and never its words, so a new request can say how long it will take{timed ? ` (${timed} ${timed === 1 ? 'job' : 'jobs'} so far)` : ''}.</div>
         </div>
-        {rows.length > 0 && (
+        {(rows.length > 0 || timed > 0) && (
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void run(api.resetLearning()).then(() => setList([]))}
+            onClick={() => void run(api.resetLearning()).then(() => { setList([]); setTimed(0) })}
           >
             Start over
           </Button>
@@ -621,6 +624,9 @@ export function SettingsDialog() {
           <SRow label="Name chats automatically" keywords="titles rename naming" hint="A quick, tiny request to the lead account writes a short title.">
             <Toggle checked={settings.smartTitles} onChange={(smartTitles) => set({ smartTitles })} label="Name chats automatically" />
           </SRow>
+          <SRow label="Open the work beside the chat" keywords="live result preview split side by side panel stage automatic open by itself" hint="When there is something to watch or a result to see, it opens next to the chat by itself. Off, you open it.">
+            <Toggle checked={settings.autoStage !== false} onChange={(autoStage) => set({ autoStage })} label="Open the work beside the chat" />
+          </SRow>
           <SRow label="Suggest my next message" keywords="suggestions autocomplete follow-up predict prompt completion" hint="After a reply, the lead offers a likely follow-up. Press Tab to take it.">
             <Toggle checked={settings.suggestions} onChange={(suggestions) => set({ suggestions })} label="Suggest my next message" />
           </SRow>
@@ -669,6 +675,10 @@ export function SettingsDialog() {
             hint="In Auto, greetings, short questions and small follow-ups get a quick, light answer. An effort you chose stays.">
             <Toggle checked={settings.quickReplies !== false} onChange={(quickReplies) => set({ quickReplies })} label="Quick replies" />
           </SRow>
+          <SRow label="Know my projects" keywords="code index search files map find context faster start"
+            hint="Agents start with the files a request is most likely about. The map is made and kept on this computer.">
+            <Toggle checked={settings.projectMap !== false} onChange={(projectMap) => set({ projectMap })} label="Know my projects" />
+          </SRow>
           <SRow wide label="Use idle accounts" keywords="automatic routing balance spare worker Google sign in provider"
             hint="Shares automatic work among accounts that are free, which saves the lead’s allowance. Gemini only joins chats you are in.">
             <PlacementPreview enabled={settings.idleAccounts === true} change={(idleAccounts) => set({ idleAccounts })} />
@@ -676,6 +686,10 @@ export function SettingsDialog() {
           <SRow label="Protect handoffs" keywords="recovery crash retry deduplicate tasks disk failure"
             hint="Saves each task before it starts, and asks you before it retries one that was cut off. Adds a small delay.">
             <Toggle checked={settings.protectedHandoffs === true} onChange={(protectedHandoffs) => set({ protectedHandoffs })} label="Protect handoffs" />
+          </SRow>
+          <SRow label="Notice when an agent goes in circles" keywords="loop stuck repeat same error failing test step back second look"
+            hint="When an agent repeats the same failing step, Ensemble asks it to step back. If it goes on, whoever gave it the work hears of it, or a teammate takes a second look.">
+            <Toggle checked={settings.noticeCircles !== false} onChange={(noticeCircles) => set({ noticeCircles })} label="Notice when an agent goes in circles" />
           </SRow>
           <SRow label="Review parallel work" keywords="swarm plan group approval tasks sign-ins branches worktrees"
             hint="The lead proposes coding tasks that can run side by side, and you approve the accounts and files before they start.">
@@ -912,8 +926,8 @@ export function SettingsDialog() {
           <SRow label="Keep working when the window is closed" keywords="background tray menu bar minimize minimise close quit exit keep running hide" hint={mac ? 'Ensemble stays in the menu bar so the team can finish. Press Command+Q to quit.' : 'Ensemble stays in the system tray so the team can finish. Quit from the tray icon.'}>
             <Toggle checked={settings.keepRunning} onChange={(keepRunning) => set({ keepRunning })} label="Keep working when the window is closed" />
           </SRow>
-          <SRow label="Bring Ensemble up from anywhere" keywords="hotkey global keyboard shortcuts keys summon show window quick open" hint={`${mac ? 'Option' : 'Alt'} + Shift + Space shows the window, ready to type.`}>
-            <Toggle checked={settings.globalHotkey} onChange={(globalHotkey) => set({ globalHotkey })} label="Bring Ensemble up from anywhere" />
+          <SRow label="Ask from anywhere" keywords="quick bar ask bring up ensemble hotkey global keyboard shortcuts keys summon show window quick open" hint={`${mac ? 'Option' : 'Alt'} + Shift + Space opens a small ask bar over whatever you are doing. The same keys or Esc close it.`}>
+            <Toggle checked={settings.globalHotkey} onChange={(globalHotkey) => set({ globalHotkey })} label="Ask from anywhere" />
           </SRow>
           <SRow label={loginLabel} keywords="startup start up autostart auto start boot login log in launch at login run at startup" hint="Starts with your computer.">
             <Toggle checked={settings.launchAtLogin} onChange={(launchAtLogin) => set({ launchAtLogin })} label={loginLabel} />
@@ -959,7 +973,7 @@ const SHORTCUTS: { keys: string[]; what: string; desktopControl?: boolean }[] = 
   { keys: ['Ctrl', 'Shift', 'E'], what: 'Rewrite my message more clearly' },
   { keys: ['@'], what: 'Message one teammate directly' },
   { keys: ['/'], what: 'Run a command the teammate knows' },
-  { keys: ['Alt', 'Shift', 'Space'], what: 'Bring Ensemble up from anywhere' },
+  { keys: ['Alt', 'Shift', 'Space'], what: 'Ask from anywhere, in a small bar' },
   { keys: ['Esc'], what: 'Anywhere on the computer: stop a teammate who has the mouse', desktopControl: true },
 ]
 
@@ -1155,6 +1169,9 @@ export function Palette() {
           <Command.Item className={itemClass} value="new chat" onSelect={go(() => newChat())}>
             <SquarePen /> <span className="flex-1">New chat</span> <Hint keys={['Ctrl', 'N']} />
           </Command.Item>
+          <Command.Item className={itemClass} value="quick ask bar small window question anywhere" onSelect={go(() => void api.quickOpen())}>
+            <Zap /> <span className="flex-1">Quick ask, in a small bar</span> <Hint keys={['Alt', 'Shift', 'Space']} />
+          </Command.Item>
           <Command.Item className={itemClass} value="needs me waiting for you ok approval inbox jump next" onSelect={go(goNeedsMe)}>
             <ShieldQuestion /> <span className="flex-1">Jump to what is waiting for you</span> <Hint keys={['Alt', 'J']} />
           </Command.Item>
@@ -1245,6 +1262,9 @@ export function Palette() {
             </Command.Item>
             <Command.Item className={itemClass} value="time machine history restore checkpoint changes undo files" onSelect={() => setModal({ kind: 'history', chatId })}>
               <History /> Time machine
+            </Command.Item>
+            <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
+              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['/side']} />
             </Command.Item>
             <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
               <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />

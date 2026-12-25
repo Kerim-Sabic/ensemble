@@ -1,0 +1,133 @@
+// The window's side of the engine that runs pages beside the chat (src/main/preview, shapes in src/shared/preview.ts).
+// Everything the result view asks of it goes through here, so the view itself never knows whether the page is the
+// real thing or the stand-in used for pictures of the demo (fake.ts).
+import { create } from 'zustand'
+import type { Box, DevRun, OpenPreview, PageMarks, PointedAt, ResultState } from '@shared/preview'
+import { cleanBox } from '@shared/preview'
+import { api } from '@/lib/util'
+import { useStore } from '@/store'
+import { fakeEngine, type FakeSetup } from './fake'
+import type { Pin } from './logic'
+
+export interface Engine {
+  result(chatId: string): Promise<ResultState>
+  onResult(cb: (r: ResultState) => void): () => void
+  open(chatId: string, shownId: string): Promise<OpenPreview | { error: string }>
+  close(id: string): void
+  online(id: string, on: boolean): Promise<OpenPreview>
+  /** The element at a spot, or `up` parents above it. */
+  point(id: string, at: { x: number; y: number; up?: number }): Promise<PointedAt | null>
+  /** Where these elements are now. Null when the engine cannot say. */
+  where(id: string, selectors: string[]): Promise<(Box | null)[] | null>
+  scroll(id: string, by: { x: number; y: number }): Promise<void>
+  attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null): Promise<void>
+  shot(id: string, box?: Box): Promise<string | null>
+  devStart(chatId: string, script: string): Promise<DevRun>
+  devStop(chatId: string): Promise<void>
+  /** What the frame is allowed. */
+  sandbox: string
+}
+
+type Where = (id: string, selectors: string[]) => Promise<(Box | null)[]>
+
+const real: Engine = {
+  result: (chatId) => api.result(chatId),
+  onResult: (cb) => api.onEvent((ev) => { if (ev.type === 'result') cb(ev.result) }),
+  open: (chatId, shownId) => api.previewOpen(chatId, shownId),
+  close: (id) => void api.previewClose(id).catch(() => undefined),
+  online: (id, on) => api.previewOnline(id, on),
+  point: (id, at) => api.previewPoint(id, at).catch(() => null),
+  where: async (id, selectors) => {
+    const ask = (api as unknown as { previewWhere?: Where }).previewWhere
+    if (!ask) return null
+    try {
+      const got = await ask(id, selectors)
+      return Array.isArray(got) ? selectors.map((_, i) => (got[i] ? cleanBox(got[i]) : null)) : null
+    } catch {
+      return null
+    }
+  },
+  scroll: (id, by) => api.previewScroll(id, by).catch(() => undefined),
+  attempt: (id, selector, change) => api.previewTry(id, selector, change).catch(() => undefined),
+  shot: (id, box) => api.previewShot(id, box).catch(() => null),
+  devStart: (chatId, script) => api.devStart(chatId, script),
+  devStop: (chatId) => api.devStop(chatId),
+  sandbox: 'allow-scripts allow-same-origin allow-forms',
+}
+
+let chosen: Engine | null = null
+/** The engine in use. A demo's picture script may put a stand-in page in its place before the view first opens. */
+export function engine(): Engine {
+  if (chosen) return chosen
+  const setup = (window as unknown as { __resultFake?: FakeSetup }).__resultFake
+  chosen = setup && useStore.getState().env.demo ? fakeEngine(setup) : real
+  return chosen
+}
+
+export interface PageNote { kind: 'moved' | 'ready'; scroll: { x: number; y: number }; page: { w: number; h: number } }
+
+/**
+ * What the page in a frame says about itself: that it has loaded, and that something in it moved. Only words from
+ * this very frame are heard, and they are a reason to ask again, never a fact to act on.
+ */
+export function onPage(frame: () => HTMLIFrameElement | null, cb: (n: PageNote) => void): () => void {
+  const hear = (e: MessageEvent): void => {
+    const f = frame()
+    const d = e.data as { ensemblePreview?: unknown; kind?: unknown; scroll?: unknown; page?: unknown } | null
+    if (!f || e.source !== f.contentWindow || !d || d.ensemblePreview !== 1 || (d.kind !== 'moved' && d.kind !== 'ready')) return
+    const s = cleanBox(d.scroll)
+    const p = cleanBox(d.page)
+    cb({ kind: d.kind, scroll: { x: s.x, y: s.y }, page: { w: p.w, h: p.h } })
+  }
+  window.addEventListener('message', hear)
+  return () => window.removeEventListener('message', hear)
+}
+
+// ───────────── what is pinned, per chat ─────────────
+// Kept outside the view so that leaving it and coming back loses nothing. Never written to disk: a pin is a thought
+// in progress until it is sent, and then the message has it.
+
+/** A version as it was shown: a picture of the page on disk, or the picture itself kept in memory. */
+/** A picture of one version as it was shown, and how far the page was scrolled then. */
+export interface Was { version: number; path?: string; bitmap?: ImageBitmap; scroll?: { x: number; y: number } }
+
+interface PinState {
+  pins: Record<string, Pin[]>
+  /** A spot from a sent message that the person wants to see again. */
+  spot: { chatId: string; marks: PageMarks; n: number; at: number } | null
+  /** The thing on show the person asked for from elsewhere (the card under an answer). */
+  want: { chatId: string; shownId: string } | null
+  /** A picture of each version of a page as it was shown, newest last: for "Before and now". Per thing on show. */
+  shots: Record<string, Was[]>
+  setPins(chatId: string, change: (pins: Pin[]) => Pin[]): void
+  addShot(shownId: string, version: number, what: { path?: string; bitmap?: ImageBitmap; scroll?: { x: number; y: number } }): void
+  clearSpot(): void
+}
+
+export const usePins = create<PinState>((set) => ({
+  pins: {},
+  spot: null,
+  want: null,
+  shots: {},
+  setPins: (chatId, change) =>
+    set((s) => {
+      const was = s.pins[chatId] || NONE
+      const next = change(was)
+      return next === was ? s : { pins: { ...s.pins, [chatId]: next } }
+    }),
+  addShot: (shownId, version, what) =>
+    set((s) => ({ shots: { ...s.shots, [shownId]: [...(s.shots[shownId] || []).filter((x) => x.version !== version), { version, ...what }].sort((x, y) => x.version - y.version).slice(-6) } })),
+  clearSpot: () => set({ spot: null }),
+}))
+
+export const NONE: Pin[] = []
+
+/** From the card under an answer: the view shows this thing as soon as it is open. */
+export const showThing = (chatId: string, shownId: string): void => usePins.setState({ want: { chatId, shownId } })
+
+/** From the row of a sent message: opens the result and shows the spot it was about. */
+export function showSpot(chatId: string, marks: PageMarks, n: number): void {
+  usePins.setState({ spot: { chatId, marks, n, at: Date.now() } })
+  const s = useStore.getState()
+  if (s.chatId === chatId) s.setView('result')
+}

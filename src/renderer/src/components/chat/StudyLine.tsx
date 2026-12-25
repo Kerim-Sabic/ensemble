@@ -55,7 +55,7 @@ export const StudyLine = memo(function StudyLine({ chatId }: { chatId: string })
     setAway(next)
   }
   return (
-    <div className="mx-auto w-full max-w-[820px] px-7 pb-1.5" data-study-line={study.state}>
+    <div className="ws-side mx-auto w-full max-w-[820px] px-7 pb-1.5" data-study-line={study.state}>
       <div className="learning-line">
         {study.state === 'finished' ? <Check size={14} className="shrink-0 text-ok" /> : <Brain size={14} className={cn('shrink-0', live ? 'learning-line-live' : 'text-ink-3')} />}
         <span className="learning-line-text" title={issue || study.why || undefined}>

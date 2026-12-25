@@ -77,8 +77,8 @@
 /* The last two lines of a thought, however long it is. */
 .lv-thought-box { flex: 1; min-width: 0; max-height: 36px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
 
-/* The latest step stays in sight: laid out from the right, and moved to the left for as long as there is room. */
-.lv-trail { display: flex; flex-direction: row-reverse; align-items: center; gap: 2px; height: 44px; flex-shrink: 0; padding: 0 10px; overflow: hidden; }
+/* The latest step stays in sight: laid out from the right, and moved to the left for as long as there is room. What does not fit whole goes to a second line, out of sight. */
+.lv-trail { display: flex; flex-flow: row-reverse wrap; align-content: flex-start; gap: 20px 2px; height: 44px; flex-shrink: 0; padding: 9px 10px 0; overflow: hidden; }
 .lv-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; max-width: 270px; flex-shrink: 0; padding: 0 8px; border-radius: 8px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; animation: fade-in 0.2s var(--ease-out) both; }
 .lv-chip[data-last] { margin-right: auto; color: var(--ink-2); font-weight: 500; }
 .lv-chip:hover { background: var(--hover); color: var(--ink); }
@@ -327,11 +327,17 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .lv[data-narrow] .lv-focus { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
 .lv[data-narrow] .lv-side { flex-direction: row; overflow-x: auto; }
 .lv[data-narrow] .lv-tile { flex: 1 0 168px; min-height: 112px; max-height: 112px; }
-.lv[data-narrow] .lv-resting { flex: 0 0 150px; margin: 0; max-height: 112px; overflow-y: auto; }
-/* Beside small windows there is room for who they are, and not for what they last said. */
-.lv[data-narrow] .lv-resting:not(:only-child) .lv-rest-said { display: none; }
-/* Nobody else at work: the room goes to the others' names, in as many columns as fit. */
-.lv[data-narrow] .lv-resting:only-child { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); column-gap: 4px; }
+.lv[data-narrow] .lv-side { flex-wrap: wrap; }
+/* Those with nothing going on are a line of names under the windows. */
+.lv[data-narrow] .lv-resting { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 2px 4px; margin: 0; padding: 0; box-shadow: none; }
+.lv[data-narrow] .lv-rest { width: auto; max-width: 260px; height: 26px; padding: 0 8px 0 5px; }
+.lv[data-narrow] .lv-rest-said { display: none; }
+
+/* a screen on its own: with little room, its steps go under it */
+@container (max-width: 760px) {
+  .scr { flex-direction: column; }
+  .scr-steps { width: 100%; height: 158px; border-left: 0; border-top: 1px solid var(--line); }
+}
 
 /* the strip above the message box */
 .ld { container-type: inline-size; margin: 1px 1px 9px; border-radius: 16px; background: var(--lv-card); box-shadow: 0 0 0 1px var(--line), 0 6px 18px -14px rgba(0, 0, 0, 0.22); overflow: hidden; }

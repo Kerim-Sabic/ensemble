@@ -60,6 +60,8 @@ export interface Pending {
   eased?: 'talk' | 'question' | 'followup'
   /** Scoped to a direct user request for project work, never saved to chat history. */
   project?: { root: string; read: ReadProject }
+  /** Looks up the likely places for this work in the project (src/main/code). In time or not at all, and never saved. */
+  places?: () => Promise<{ text: string; files: string[] } | null>
   /** What the model reads. */
   text: string
   images?: string[]
@@ -214,6 +216,8 @@ export interface SessionHost {
   onHalt?(session: AgentSession, pending: Pending, why: string, limit: boolean): void
   /** Between two steps, with no limit reached: the moment to tell the agent that one is close. */
   nearLimit?(session: AgentSession, pending: Pending): void
+  /** A step of its own ended: notices when the agent goes in circles and tells it (src/shared/circles.ts). How many more repeats it gets before the app stops it. */
+  circles?(session: AgentSession, pending: Pending, step: Item): number
   /**
    * At Full access: the decision made at once for a permission card, so nothing waits for the
    * person (src/main/fullaccess.ts). Null when this one still goes to them (a level below Full, or
@@ -293,6 +297,8 @@ export class AgentSession implements RuntimeHost {
   /** Aborted when the turn under way is stopped: what its tools are waiting on lets go at once. */
   private turnAbort = new AbortController()
   private preparing: Pending | null = null
+  /** Files this conversation was already given as likely places. */
+  private toldPlaces = new Set<string>()
   private priorProject?: { root: string; hint: string }
   /** This turn's tool calls, watched for a loop (src/shared/runaway.ts). */
   private loops = new LoopWatch()
@@ -879,15 +885,16 @@ export class AgentSession implements RuntimeHost {
       void this.prepareMedia(next, review)
       return
     }
-    const project = next.project
-    if (project && next.kind === 'user' && !this.jsonOnly && !this.direct) {
-      if (project.root !== this.chat.cwd) return this.folderChanged()
+    const project = next.kind === 'user' && !this.jsonOnly && !this.direct ? next.project : undefined
+    const places = this.jsonOnly ? undefined : next.places
+    if (project || places) {
+      if (project && project.root !== this.chat.cwd) return this.folderChanged()
       this.preparing = next
-      void readProject(project.root, project.read).then(hint => {
+      void Promise.all([project ? readProject(project.root, project.read) : '', places ? places().catch(() => null) : null]).then(([hint, found]) => {
         if (this.ended || this.preparing !== next || this.current !== next) return
         this.preparing = null
-        if (project.root !== this.chat.cwd) return this.folderChanged()
-        this.dispatch(next, hint)
+        if (project && project.root !== this.chat.cwd) return this.folderChanged()
+        this.dispatch(next, hint, found)
       })
       return
     }
@@ -917,7 +924,7 @@ export class AgentSession implements RuntimeHost {
     this.emit({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 0 })
   }
 
-  private dispatch(next: Pending, hint = ''): void {
+  private dispatch(next: Pending, hint = '', found: { text: string; files: string[] } | null = null): void {
     try {
       // A new task on another model starts a fresh conversation with a short handover, rather than
       // the whole history being read again, uncached, by the new model (hub freshStart).
@@ -956,7 +963,11 @@ export class AgentSession implements RuntimeHost {
       const now = this.host.turnContext?.(this)
       const fresh = hint && (this.priorProject?.root !== this.chat.cwd || this.priorProject.hint !== hint || typeof handover === 'string')
       if (next.project) this.priorProject = hint ? { root: this.chat.cwd, hint } : undefined
-      const context = [fresh ? hint : '', now].filter(Boolean).join('\n\n')
+      if (typeof handover === 'string') this.toldPlaces.clear()
+      // Mostly the same places as before in this conversation: they are not told twice.
+      const places = found && found.files.filter((f) => !this.toldPlaces.has(f)).length * 3 > found.files.length ? found : null
+      for (const f of places?.files || []) this.toldPlaces.add(f)
+      const context = [fresh ? hint : '', places?.text, now].filter(Boolean).join('\n\n')
       // A message waiting from before the chat went offline keeps its words; its media stays local.
       const offline = !!this.chat.videoOffline || !!next.offline
       let video = next.kind === 'user' && next.nativeVideoFor === this.account.id && !offline
@@ -1732,7 +1743,8 @@ export class AgentSession implements RuntimeHost {
         if (it?.kind === 'tool' && !it.parentId) this.toolDone(ev.id)
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
         if (it?.kind === 'tool' && this.current && !this.haltWhy) {
-          const loop = this.loops.record(it.name, it.input, ev.isError)
+          const spare = it.parentId ? 0 : this.host.circles?.(this, this.current, this.byId.get(ev.id) || it) || 0
+          const loop = this.loops.record(it.name, it.input, ev.isError, spare)
           const over = loop ? null : this.host.overLimit?.(this, this.current, !!it.parentId) || null
           if (loop || over) void this.halt((loop || over)!, !loop)
           else if (!this.stopping) this.host.nearLimit?.(this, this.current)
@@ -1788,6 +1800,7 @@ export class AgentSession implements RuntimeHost {
         if (stopped) this.afterStop = true
         this.preparing = null
         if (ev.status !== 'done' && this.current?.project) this.priorProject = undefined
+        if (ev.status !== 'done' && this.current?.places) this.toldPlaces.clear()
         this.flushDeltas()
         const pending = this.current
         for (const it of this.items) {

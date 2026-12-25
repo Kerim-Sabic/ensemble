@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, Navigation2, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, Maximize2, Minimize2, Clock, CornerDownLeft, FileText, Flame, Folder, MessageCircleQuestion, Navigation2, Repeat, Square, Target, TriangleAlert, WandSparkles, X } from 'lucide-react'
 import type { Attachment, Pace, WorkMode } from '@shared/types'
 import { limitedWindow, videoOptions, type VideoChoice } from '@shared/video-accounts'
 import { VideoReviewers } from './composer/VideoReviewers'
@@ -10,7 +10,7 @@ import { GeminiReviewRow, useGeminiReview } from './composer/GeminiReview'
 import { goalOpen, parseEvery } from '@shared/auto'
 import { localVideoOnly, nativeClip, selectedModel, videoFile, videoModel, asksNativeReview, requestsTimeline } from '@shared/astra'
 import { soundFile, type SoundReach } from '@shared/media'
-import { agentKey, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
+import { agentKey, chatShown, focusOf, isBusy, leadOf, uiBus, useStore, useTeam, workingIn, type SendOptions } from '@/store'
 import { localStatusQuestion } from '@shared/conversation'
 import { accentVars, api, baseName, cn, errorText, until } from '@/lib/util'
 import { LeadHint } from './composer/LeadHint'
@@ -18,6 +18,7 @@ import { IconButton, Kbd, Menu, MenuItem, MenuLabel, Spinner, Tip } from '../ui'
 import { Orb } from '../Orb'
 import { ModelPill } from './composer/ModelPill'
 import { AddMenu, HowPill, ReadyChip, useSpeeds } from './composer/How'
+import { TightLine, UsualTime, useUsual } from './composer/Usual'
 import { GoalOptions, LoopOptions } from './composer/Options'
 import { runsMax, showsModelPicker } from './composer/modes'
 import { ComposerPopup, popupFor } from './composer/Popup'
@@ -25,6 +26,7 @@ import { NudgeChip, PreviewChip, UndoChip } from './composer/Chips'
 import { NO_EXTRAS, commandOf, goalOf, gocrazyAllowed, loopOf, nudgeOf, previewOf, type Extras } from './composer/extras'
 import { openGithub } from '../github/FromGithub'
 import { openWatchEditor } from '../watches/state'
+import { askSide, openSide, setSideDraft } from '../side/thread'
 import './composer/ultra'
 import { VoiceButton } from './composer/VoiceButton'
 import { useClipSizes } from './composer/useClipSizes'
@@ -588,6 +590,21 @@ export function Composer() {
   const steerable = busy && !!chatId && !result.value && !activity && !extras.kind && extras.mode === 'chat' && !commandOf(text.trim()) && !gone && !signedOut &&
     !(target?.provider === 'gemini' && (attachments.length || text.trimStart().startsWith('/') || workRef?.slot === slot))
 
+  /** Asks on the side of this chat, or only opens it. The work is not touched. False: it holds files, which only the work can take. */
+  const onTheSide = useCallback((question: string): boolean => {
+    if (!chatId) return false
+    if (attachments.length) {
+      toast('Files cannot go with a question on the side. Your files are still here.', 'warn')
+      return false
+    }
+    // The box is emptied where it is kept too: opening the side can take this one off the screen.
+    drafts.clearBox(slot)
+    openSide(chatId)
+    // One that could not be asked waits in the box there.
+    if (question) void askSide(chatId, question).then((ok) => ok || setSideDraft(chatId, question))
+    return true
+  }, [chatId, attachments.length, toast, slot])
+
   const submit = useCallback(async (wait = false) => {
     // Keep a local activity check local even when the last worker finishes just before Send.
     if (activity && attachments.length) {
@@ -613,6 +630,12 @@ export function Composer() {
     if (gh?.kind === 'watch') {
       openWatchEditor(undefined, gh.text ? { prompt: gh.text } : undefined)
       setText('')
+      return
+    }
+    // "/side" (and a question) opens the questions on the side; nothing reaches the work.
+    if (gh?.kind === 'side') {
+      if (!chatId) toast('Start the chat first. Then you can ask on the side.', 'warn')
+      else if (onTheSide(gh.text)) setText('')
       return
     }
     // "@Name do this" sends straight to that teammate.
@@ -704,7 +727,7 @@ export function Composer() {
         if (target !== showing) toast('Your message didn’t send. Open the original chat or project to recover it.', 'warn')
       }
     }
-  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows])
+  }, [text, activity, attachments, extras, undo, team, send, slot, draftCwd, chatId, leadId, ultra, settings.goalRounds, settings.goalCheck, steerable, afterReply, steerHint, offerReview, approved, timeline, videoAccount, reviewModel?.value, reviewJoins, toast, canHear, heardOk, reach, soundWaits, target, gemini, workRef, result, windows, onTheSide])
 
   // Whoever you are writing to, if they are at work; otherwise the lead; otherwise everyone in the chat.
   const stop = useCallback(() => {
@@ -844,7 +867,9 @@ export function Composer() {
       // another text field, which uses Esc for itself.
       if (e.key === 'Escape') {
         if (e.isComposing || e.keyCode === 229 || !keys.current.working) return
-        if (s.view !== 'chat' && s.view !== 'flow' && s.view !== 'team') return
+        if (!chatShown(s) && s.view !== 'flow' && s.view !== 'team') return
+        // Esc in the work beside the chat is about what is being looked at there.
+        if ((e.target as HTMLElement | null)?.closest?.('.ws-stage')) return
         const t = e.target as HTMLElement | null
         if (t && t !== ref.current && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
         if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return
@@ -895,6 +920,10 @@ export function Composer() {
       setText('')
       return
     }
+    if (popup.kind === 'command' && popup.items[i].name === 'side' && text.trim().toLowerCase() === '/side' && chatId) {
+      if (onTheSide('')) setText('')
+      return
+    }
     if (popup.kind === 'mention') setText(`@${popup.items[i].name} `)
     else setText(`/${popup.items[i].name} `)
     setAt(0)
@@ -902,6 +931,11 @@ export function Composer() {
   }
 
   const canSend = (!!text.trim() || attachments.length > 0) && !!target && !signedOut && !gone && !enhancing && !preview?.incomplete
+  // While anyone here works, plain words can also be a question on the side.
+  const canAside = working > 0 && canSend && !!chatId && !!text.trim() && !attachments.length && !extras.kind && !activity && !text.trimStart().startsWith('/')
+  const askAside = (): void => {
+    if (onTheSide(text.trim())) setText('')
+  }
   const canEnhance = text.trim().length >= ENHANCE_MIN && !!target && !gone
   const kind = command ? null : extras.kind
   // Max for this message, Max pinned for the chat, or Go crazy: the composer wears Max's ring.
@@ -934,6 +968,7 @@ export function Composer() {
   }, [fit, text, tall, placeholder, extras.kind])
 
   // One quiet thing at a time beside the buttons: what is happening, or what could.
+  const usual = useUsual({ text, files: attachments, way: ultra && extras.mode === 'chat' ? 'ultra' : extras.mode, readyIn: extras.readyIn, chatId, to: focusId ?? undefined, cwd: chatId ? null : draftCwd, off: working > 0 || !!extras.kind || hasGoal || enhancing })
   const status = recalled && text ? (
     <Tip label="Taken back before it started. Change it and send it again" side="top">
       <span className="flex h-6 min-w-0 animate-fade-in items-center gap-1.5 rounded-full bg-hover px-2 text-[11.5px] font-medium whitespace-nowrap text-ink-2">
@@ -986,7 +1021,7 @@ export function Composer() {
   const SendIcon = kind === 'goal' ? Target : kind === 'loop' ? Repeat : ArrowUp
 
   return (
-    <div className="prompt-wrap mx-auto w-full max-w-[820px] px-7 pb-5">
+    <div className="ws-side prompt-wrap mx-auto w-full max-w-[820px] px-7 pb-5">
       {/* Right after a failed reply the transcript already offers the way out. */}
       {limited && target && !errored && (
         <div className="mb-2 flex animate-rise items-center gap-2.5 rounded-[14px] bg-warn-soft py-2 pr-2 pl-3.5 text-[12.5px] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warn)_28%,transparent)]">
@@ -1044,7 +1079,7 @@ export function Composer() {
           <span className="min-w-0 flex-1 leading-snug text-ink-2">
             {afterReply
               ? <>Enter queues this message. To steer now, click <span className="font-medium text-ink">After the reply</span>, then press Enter.</>
-              : <>Enter sends a correction now. <span className="whitespace-nowrap"><Kbd>Alt</Kbd> <Kbd>Enter</Kbd></span> waits for the reply.</>}
+              : <>Enter sends a correction now. <span className="whitespace-nowrap"><Kbd>Alt</Kbd> <Kbd>Enter</Kbd></span> {canAside ? 'asks on the side.' : 'waits for the reply.'}</>}
           </span>
           <button
             type="button"
@@ -1323,10 +1358,11 @@ export function Composer() {
                 setText(suggestion)
                 return
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && (!e.shiftKey || e.altKey) && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                // Alt+Enter: send it for after the reply, as before steering existed.
-                void submit(e.altKey)
+                // Alt+Enter while the lead works: a question on the side. Alt+Shift+Enter: after the reply, as before steering existed.
+                if (e.altKey && !e.shiftKey && canAside) askAside()
+                else void submit(e.altKey)
               }
             }}
             className={cn(
@@ -1360,7 +1396,8 @@ export function Composer() {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
+        <TightLine guess={usual} readyIn={extras.readyIn} />
+        <div className="@container flex items-center gap-0.5 px-2.5 pt-1 pb-2.5">
           <AddMenu
             onFiles={() => void api.pickFiles().then(attach)}
             onImprove={() => void enhance()}
@@ -1418,11 +1455,17 @@ export function Composer() {
             onReadyIn={(readyIn) => patch({ readyIn })}
           />
           {extras.readyIn && <ReadyChip minutes={extras.readyIn} onClear={() => { patch({ readyIn: null }); ref.current?.focus() }} />}
+          <UsualTime guess={usual} readyIn={extras.readyIn} />
 
           {/* The model pill gives way first (down to its icon and a few letters), then this. */}
           <span className="flex min-w-0 flex-1 basis-auto items-center justify-end pl-1.5">{status}</span>
+          {canAside && !status && (
+            <IconButton label="Ask on the side. The work goes on and never sees it" kbd="Alt+Enter" side="top" data-aside onClick={askAside} className="ml-1 animate-fade-in text-ink-3">
+              <MessageCircleQuestion className="size-[15px]" strokeWidth={1.75} />
+            </IconButton>
+          )}
           {busy && canSend && !status && steerable && !reviewWaits && (
-            <Tip label={afterReply ? 'Sends when the reply ends. Click to steer the work under way instead' : 'Reaches the work under way at its next step. Click to wait for the reply instead'} kbd={afterReply ? undefined : 'Alt+Enter waits'} side="top">
+            <Tip label={afterReply ? 'Sends when the reply ends. Click to steer the work under way instead' : 'Reaches the work under way at its next step. Click to wait for the reply instead'} kbd={afterReply ? undefined : 'Alt+Shift+Enter waits'} side="top">
               <button
                 type="button"
                 aria-pressed={afterReply}

@@ -18,6 +18,8 @@ import { rendered, timed, useRenderTime } from '@/lib/perf'
 import { sameRows, windowOf } from '@/lib/windowing'
 import { build, guess, keepSame, NO_KIDS, withCounts, type Block } from './blocks'
 import { EndRow } from './EndRow'
+import { Made } from '../result/MadeCards'
+import { requestStart } from '../ultra/activity'
 import { FoldRow } from './FoldRow'
 import { inOrder, settle, type FoldBlock, type ViewBlock } from './settle'
 
@@ -150,7 +152,12 @@ const Row = memo(function Row({
     case 'auto':
       return <AutoRow item={it} />
     case 'turn':
-      return <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} />
+      return (
+        <>
+          {!interim && !compact && <Made chatId={chatId} from={from || it.ts - it.durationMs} to={it.ts} by={isLead ? undefined : account?.name} />}
+          <EndRow item={it} chatId={chatId} accountId={accountId} interim={interim} from={from} due={due} compact={compact} />
+        </>
+      )
     default:
       return null
   }
@@ -196,7 +203,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   const account = useStore((s) => s.members[accountId])
   const isLead = useStore((s) => leadOf(s)?.id === accountId)
   const setFocus = useStore((s) => s.setFocus)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
 
   // Blocks that did not change are the very same objects as last time, so their rows are not drawn again.
   const last = useRef<{ k: string; blocks: Block[] }>({ k: '', blocks: [] })
@@ -353,9 +360,9 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   const open = useCallback(
     (id: string) => {
       setFocus(id)
-      setView('chat')
+      showChat()
     },
-    [setFocus, setView],
+    [setFocus, showChat],
   )
 
   const toggle = useCallback((key: string, open: boolean) => {
@@ -426,6 +433,9 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
   }, [view, span, reveal])
 
   const lastIndex = view.length - 1
+  // The last reply is not the end of it yet: what was made so far stands under what is there.
+  const lastEnd = items.findLast((i) => i.kind === 'turn')
+  const going = busy || (!!out && !!lastEnd && !!ends.get(lastEnd.id)?.interim)
   const drawn = view.slice(span.start, span.end)
   let before = drawnBefore.get(k)
   if (!before) drawnBefore.set(k, (before = new Set()))
@@ -442,7 +452,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
       style={fadeTop ? { maskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 20px)' } : undefined}
     >
       <div ref={ref} className="h-full overflow-y-auto [scrollbar-gutter:stable_both-edges]" style={accentVars(account?.accent)}>
-        <div ref={inner} data-view-scope className={cn('mx-auto w-full', compact ? 'px-4 pt-3 pb-4' : 'max-w-[780px] px-7 pt-6 pb-10')}>
+        <div ref={inner} data-view-scope className={cn('mx-auto w-full', compact ? 'px-4 pt-3 pb-4' : 'ws-side max-w-[780px] px-7 pt-6 pb-10')}>
           {span.top > 0 && <div aria-hidden style={{ height: span.top }} />}
           {drawn.map((b, n) => {
             const end = b.type === 'item' && b.item.kind === 'turn' ? ends.get(b.item.id) : undefined
@@ -453,6 +463,7 @@ export const Transcript = memo(function Transcript({ chatId, accountId, compact,
             )
           })}
           <div data-end aria-hidden style={span.bottom > 0 ? { height: span.bottom } : undefined} />
+          {!compact && going && <Made chatId={chatId} from={requestStart(items) || 0} by={isLead ? undefined : account?.name} />}
           {compact && busy && state && (!runningRow || state.queued > 0) && state.phase !== 'responding' && state.phase !== 'waiting' && <WorkingLine account={account} state={state} />}
         </div>
       </div>

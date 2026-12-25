@@ -62,7 +62,7 @@ export function openAt(chatId: string, accountId?: string, itemId?: string): voi
   void s.openChat(chatId, accountId).then(() => {
     const now = useStore.getState()
     if (now.chatId !== chatId || isGlobalView(now.view)) return
-    if (now.view !== 'chat') now.setView('chat')
+    now.showChat()
     const who = accountId || leadOf(now, chatId)?.id
     if (who && itemId && now.items[agentKey(chatId, who)]?.some((i) => i.id === itemId)) revealItem(chatId, who, itemId)
   })

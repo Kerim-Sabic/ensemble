@@ -335,7 +335,7 @@ export const WorkBar = memo(function WorkBar({ chatId }: { chatId: string }) {
   }
   const first = state.next[0]
   return (
-    <div className="work-wrap mx-auto flex w-full max-w-[820px] shrink-0 items-center gap-1 px-7 pb-1.5" data-work={state.tone}>
+    <div className="ws-side work-wrap mx-auto flex w-full max-w-[820px] shrink-0 items-center gap-1 px-7 pb-1.5" data-work={state.tone}>
       <span role="status" className="sr-only">Work in this chat: {state.headline}</span>
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>

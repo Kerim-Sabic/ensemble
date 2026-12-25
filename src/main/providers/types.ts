@@ -213,6 +213,12 @@ export interface RuntimeOptions {
    * strictest settings and asks nobody: every tool call it can see first goes through `check`.
    */
   guard?: ToolGate
+  /**
+   * A question on the side (src/main/side.ts): with `resumeId` and `forkSession` it carries on a copy of that conversation.
+   * It may only read, whatever the chat's access level, and nothing of it is kept by the provider's program.
+   * `tools`: the team tools it may use. `web`: whether it may look things up.
+   */
+  side?: { tools: ReadonlySet<string>; web: boolean }
   host: RuntimeHost
 }
 

@@ -834,7 +834,7 @@ export function TaskDialog() {
   const moved = useStore((s) => (task?.movedFrom ? s.members[task.movedFrom] : undefined))
   const setModal = useStore((s) => s.setModal)
   const setFocus = useStore((s) => s.setFocus)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
   const live = task?.status === 'running'
   const elapsed = useElapsed(live ? task?.startedAt : undefined)
   const close = (): void => setModal(null)
@@ -930,7 +930,7 @@ export function TaskDialog() {
             onClick={() => {
               close()
               setFocus(task.to)
-              setView('chat')
+              showChat()
             }}
           >
             {to ? `See ${to.name}'s work` : 'See the work'}

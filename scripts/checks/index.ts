@@ -3,8 +3,12 @@
 import type { Checks } from './ctx'
 import integrity from './integrity'
 import nowait90 from './nowait90'
+import pace90 from './pace90'
+import side90 from './side90'
+import circles90 from './circles90'
 import away85 from './away85'
 import codexlive90 from './codexlive90'
+import code90, { code90chat } from './code90'
 import resources from './resources'
 import routing from './routing'
 import trace from './trace'
@@ -41,13 +45,17 @@ import colab86 from './colab86'
 import update86 from './update86'
 import handoff8 from './handoff8'
 import live90 from './live90'
+import stage90 from './stage90'
+import result90 from './result90'
 import timeline90 from './timeline90'
 import preview90 from './preview90'
+import made90 from './made90'
 import scene90 from './scene90'
 import outcome90 from './outcome90'
 import settle90 from './settle90'
 import box90 from './box90'
 import review90 from './review90'
+import quick90 from './quick90'
 import models90 from './models90'
 import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
@@ -137,7 +145,9 @@ import estimate from './review-estimate8'
 import stress189 from './stress189'
 import keep82 from './keep82'
 import light90 from './light90'
+import home90 from './home90'
 import iui85 from './iui85'
+import sources90 from './sources90'
 import { going, staying } from './cleanup81'
 import { aside, days30, fullDisk, killed, roundTrips } from './cleanup81-aside'
 import { losses, noFreeze } from './cleanup81-loss'
@@ -229,14 +239,18 @@ export const CHECKS: [string, Checks][] = [
   ['phone from anywhere', reach],
   ['memory with receipts', recall],
   ['watches and inbox in the window', inboxui],
+  ['the room beside the chat: how it is shared, what opens there and when (stage90)', stage90],
   ['the result beside the chat: pages, programs and pointing (preview90)', preview90],
+  ['the result beside the chat: versions, their pictures and the card under an answer (made90)', made90],
   ['watch it work: code, commands and output as they happen (live90)', live90],
+  ['the result beside the chat: scaling, pins, versions and the words of a message (result90)', result90],
   ['watch it work: who did what when, and where the time went (timeline90)', timeline90],
   ['watch it work: what an agent\'s window shows at a moment (scene90)', scene90],
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
   ['watch it work: finished work folds, and where it ended (settle90)', settle90],
   ['watch it work: the message box, the time you give, and an agent that waits (box90)', box90],
   ['watch it work: finished changes that wait for a review (review90)', review90],
+  ['ask from anywhere: the quick bar (quick90)', quick90],
   ['the model list an agent chooses from (models90)', models90],
   ['links in replies', links],
   ['picture work', images],
@@ -296,5 +310,12 @@ export const CHECKS: [string, Checks][] = [
   ['Cleaning up old work copies, back again: staged work, a cut-off return, the same answer twice, a renamed project', backAgain],
   ['away85: while you were away, and a message moved to another chat', away85],
   ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
+  ['pace90: how long it usually takes and about how much is left: what is kept, the estimate, the words', pace90],
+  ['side90: a question on the side knows the chat and leaves the work alone', side90],
+  ['circles90: an agent that goes in circles is told once, then someone else hears of it', circles90],
   ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
+  ['sources90: where an answer comes from: every search and page of the three programs, and only words that were really read', sources90],
+  ['code90: the project map: which files a request is about, find_code, and a project that means harm', code90],
+  ['code90 in a chat: places with a request and with a task, the setting, and how long it takes here', code90chat],
+  ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
 ]

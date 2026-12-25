@@ -18,7 +18,13 @@ import { ACCOUNT, CHECKOUT, CHECKOUT_TEST, design, found, numbered, PRICING, PRI
 // approvals) so the interface can be exercised without using anyone's allowance.
 // Only used when the app is started with ENSEMBLE_DEMO=1.
 
-const SPEED = demoSpeed()
+export let SPEED = demoSpeed()
+/** For the checks: plays the demo faster for a while. Returns the speed it had. */
+export function playAt(speed: number): number {
+  const was = SPEED
+  SPEED = speed
+  return was
+}
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms / SPEED))
 
 /** The first line of a message, short enough to quote. */
@@ -28,6 +34,18 @@ const truncateLine = (text: string): string => {
 }
 
 type Step = { content: string; status: 'pending' | 'in_progress' | 'completed'; activeForm: string }
+
+/** The demo's answer to check: three pages Scout opened, one the lead opened, one only listed and one nobody met. */
+const COMPARED =
+  'All three sell a small, a middle and a large plan, and take 15 to 20% off for paying a year at once.\n\n' +
+  '| Product | Middle plan | Paid yearly | Source |\n| --- | --- | --- | --- |\n' +
+  '| Example.com | Team, $29 a month | two months free | [Pricing](https://www.example.com/pricing) |\n' +
+  '| Example.org | Pro, $24 a month | save 20% | [Plans](https://www.example.org/plans) |\n' +
+  '| Example.net | Plus, $32 a month | 15% off | [Pricing](https://www.example.net/pricing) |\n\n' +
+  'Three tiers is the most common layout, used by 27 of 40 pricing pages in [one review](https://research.example.org/pricing-pages). ' +
+  'A yearly discount is said to cut cancellations by a third ([a write-up](https://blog.example.com/annual-discount)), and ' +
+  'the usual discount is now 20% according to [a 2026 survey](https://www.example.org/discount-survey).\n\n' +
+  'For us, 20% would be generous without standing out.'
 
 const PLAN: Step[] = [
   { content: 'Look at how the project is set up', status: 'pending', activeForm: 'Looking at the project' },
@@ -239,6 +257,8 @@ export class DemoRuntime implements AgentRuntime {
   private used = 18000
   /** Whether the turn in progress wrote files, which is what gives it an undo point. */
   private wrote = false
+  /** The comparison asked for with sources is out with the team. */
+  private comparing = false
   private readonly editedPaths = new Set<string>()
 
   constructor(
@@ -659,6 +679,31 @@ export class DemoRuntime implements AgentRuntime {
     const text = pick ? `Going with the ${pick} voice for the narration.` : 'No voice chosen yet. Say which one when you are ready.'
     await this.say(text)
     return text
+  }
+
+  /**
+   * The same test failing the same way, run again and again. Told to step back, it lists what it knows and finds the
+   * cause; asked to go on regardless, it plays an agent that does not listen until someone else is brought in.
+   */
+  private async inCircles(input: TurnInput): Promise<string> {
+    const deaf = /regardless/i.test(input.text)
+    const bad = ' FAIL  src/pricing/total.test.ts > adds the yearly discount once\nAssertionError: expected 96 to be 80\n\n Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)'
+    await this.say('One test fails: the yearly discount. I will run it again to be sure.')
+    let told = 0
+    for (let n = 0; n < 12 && told < (deaf ? 2 : 1); n++) {
+      try {
+        await this.tool('Bash', { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }, bad, 900, true)
+        await this.think('Still 96. Perhaps it was a stale build. Once more.', 300)
+      } catch (e) {
+        if (!(e instanceof Steered)) throw e
+      }
+      told += this.steerIn.splice(0).length
+    }
+    await this.say('Stepping back. What I know: the total is 96 every time, so nothing random is behind it. Two causes are left: the discount is taken before the months are added up, or it is taken twice. 96 is 120 less 20% once, so the test itself may expect a third. I will read the price list.')
+    await this.tool('Read', { file_path: `${this.o.cwd}\\src\\pricing\\plans.ts` }, 'yearly: { months: 12, off: 0.2 }\n// The spring offer ends on 1 March.', 400)
+    await this.tool('Edit', { file_path: `${this.o.cwd}\\src\\pricing\\total.test.ts`, old_string: 'toBe(80)', new_string: 'toBe(96)' }, 'Applied 1 edit', 400)
+    await this.tool('Bash', { command: 'npx vitest run src/pricing/total.test.ts', description: 'Run the discount test' }, ' Test Files  1 passed (1)\n      Tests  7 passed (7)', 900)
+    return this.said('The code was right. The test still expected the price from the spring offer, which has ended. It now expects 96, and all 7 tests pass.')
   }
 
   /**
@@ -1294,6 +1339,9 @@ export class DemoRuntime implements AgentRuntime {
       if (done !== null) return done
     }
     if (input.origin.kind === 'human' && /voice/i.test(input.text)) return this.voices()
+    if (input.origin.kind === 'human' && /go(?:es|ing)? in circles/i.test(input.text)) return this.inCircles(input)
+    // "Compare how three products price their plans, with sources": research with something to check.
+    if (input.origin.kind === 'human' && /compare\b[^\n]*\bpric[^\n]*\bsources\b/i.test(input.text) && this.o.tools.some((t) => t.name === 'spawn_agent')) return this.compare()
     if (input.origin.kind === 'human' && /ask me before you deploy/i.test(input.text)) return this.deploy()
     // "Ask a teammate to check every page of the docs": handed on as one task with that title.
     const asked = input.origin.kind === 'human' && this.o.tools.some((t) => t.name === 'assign_task') ? /(?:^|\n)ask a teammate to ([^\n]+?)\.?(?:\n|$)/i.exec(input.text)?.[1] : undefined
@@ -1306,6 +1354,11 @@ export class DemoRuntime implements AgentRuntime {
     if (input.origin.kind === 'human' && /sign in/i.test(input.text) && this.o.tools.some((t) => t.name === 'browser')) return this.signIn()
     if (input.origin.kind === 'peer') {
       const status = await this.call('task_status', {})
+      if (this.comparing) {
+        if (/^t\d+ · (?:running|queued) · /m.test(status)) return this.said('Got it. The other report is still on its way.')
+        this.comparing = false
+        return this.said(COMPARED)
+      }
       // The angles of a study are back (or one of them is, while the other is still out).
       const about = readAngle(/<task-result[^>]* title="(Study: [^"]*)"/.exec(input.text)?.[1] || '')
       if (about) return /^t\d+ · (?:running|queued) · /m.test(status) ? this.said('Got it. The other angle is still out.') : this.studyWrite(about.topic)
@@ -1387,6 +1440,12 @@ export class DemoRuntime implements AgentRuntime {
       await this.pause(400)
       await this.call('computer', { action: 'key', text: 'ctrl+s' })
       const text = 'Done. The note is written and saved in Notes.'
+      await this.say(text)
+      return text
+    }
+    // A small question, as the quick ask bar sends one: answered at once, nobody started.
+    if (/(?:^|\n)which day is best to send a newsletter\?\s*$/i.test(input.text)) {
+      const text = '**Tuesday or Thursday, mid-morning** is the usual pick: people have cleared Monday and are not yet winding down.\n\nSend to half your list on each for two weeks and keep the day with more clicks.'
       await this.say(text)
       return text
     }
@@ -1473,6 +1532,20 @@ export class DemoRuntime implements AgentRuntime {
     return text
   }
 
+  private async compare(): Promise<string> {
+    await this.think('Three pricing pages to read, and a source for every figure.', 700)
+    await this.say("I'll put Scout on the three pricing pages and have a teammate look at yearly discounts. I'll see what others have written meanwhile.")
+    this.comparing = true
+    await this.call('spawn_agent', { name: 'Scout', role: 'researches how competitors price their plans', title: 'Competitor pricing research', brief: 'Read the public pricing pages of three products like ours. Give every figure its source link.' })
+    const mate = /^- (.+?) \(ChatGPT(?![^\n]*\byou\b)/m.exec(await this.call('roster', {}))?.[1]
+    if (mate) await this.call('assign_task', { to: mate, title: 'Research: yearly discounts', brief: 'What is usual for paying yearly? Link what you read.', worktree: false })
+    const query = 'how many pricing tiers do software products offer'
+    await this.tool('WebSearch', { query }, found(query, [PRICING_PAGES[4], PRICING_PAGES[3], PRICING_PAGES[5]]), 1200)
+    await this.tool('WebFetch', { url: PRICING_PAGES[4][1], prompt: 'How many tiers, and how many pages have them?' }, 'Notes from forty pricing pages. Published 4 November 2026.\n\nThree tiers is the most common layout: 27 of the 40 pages use it. Four tiers usually hides a free plan.', 1600)
+    await this.tool('WebFetch', { url: PRICING_PAGES[5][1], prompt: 'Which plan names are clearest?' }, 'The server returned HTTP 404 Not Found.', 900)
+    return this.said('Scout is reading the pricing pages. I will write it up when the reports are in.')
+  }
+
   private async memberTurn(input: TurnInput): Promise<string> {
     if (this.o.guard && /read the release notes page/i.test(input.text)) return this.unwatched()
     if (/<loop /.test(input.text)) return this.loopRun(input)
@@ -1509,14 +1582,19 @@ export class DemoRuntime implements AgentRuntime {
       await this.say(text)
       return text
     }
+    // A second angle, read the way ChatGPT's program reports it: where it went, and nothing of what was there.
+    if (/title="Research: yearly discounts/i.test(input.text)) {
+      await this.readPages('usual discount for paying yearly software', [{ url: 'https://example.net/discounts', title: 'Yearly discounts', says: 'Most discounts for a year paid at once are between 15% and 20%.' }])
+      return this.said('Done. Fifteen to twenty percent off for a year paid at once is usual ([notes on discounts](https://example.net/discounts)).')
+    }
     if (/title="[^"]*research/i.test(input.text)) {
       await this.think('Three comparable products, their public pricing pages, and a source for every figure.', 800)
       await this.tool('WebSearch', { query: 'SaaS pricing page three tiers annual discount' }, found('SaaS pricing page three tiers annual discount', PRICING_PAGES), 900)
-      await this.tool('WebFetch', { url: 'https://www.example.com/pricing' }, '**Starter** $0 · **Team** $29 · **Scale** $99, per month.\n\nPay for a year and two months are free. Every plan has a 14-day trial, and no card is asked for.', 800)
-      await this.tool('WebFetch', { url: 'https://www.example.org/plans' }, '**Free** $0 · **Pro** $24 · **Business** $79, per month.\n\nSave 20% when billed yearly. Pro is marked as the most popular plan.', 800)
-      await this.tool('WebFetch', { url: 'https://www.example.net/pricing' }, '**Basic** $12 · **Plus** $32 · **Enterprise**: contact us.\n\n15% off for paying yearly. No free plan; a demo is offered instead.', 800)
+      await this.tool('WebFetch', { url: 'https://www.example.com/pricing' }, '**Starter** $0, **Team** $29 and **Scale** $99 a month.\n\nTeam is $29 a month, and paying for a year gets two months free. Every plan has a 14-day trial, and no card is asked for.', 1800)
+      await this.tool('WebFetch', { url: 'https://www.example.org/plans' }, '**Free** $0, **Pro** $24 and **Business** $79 a month.\n\nPro is $24 a month, and you save 20% when billed yearly. Pro is marked as the most popular plan.', 2200)
+      await this.tool('WebFetch', { url: 'https://www.example.net/pricing' }, '**Basic** $12, **Plus** $32, and Enterprise on request.\n\nPlus is $32 a month, with 15% off for paying yearly. No free plan; a demo is offered instead.', 2600)
       const text =
-        'Done.\n\n| Product | Tiers | Annual discount | Source |\n| --- | --- | --- | --- |\n| Example.com | $0 / $29 / $99 | about 17% (two months free) | example.com/pricing, read today |\n| Example.org | $0 / $24 / $79 | 20% | example.org/plans, read today |\n| Example.net | $12 / $32 / custom | 15% | example.net/pricing, read today |\n\nAll three offer 15 to 20% for paying yearly, so 20% puts us at the generous end without standing out. The enterprise price at Example.net could not be confirmed.'
+        'Done.\n\n| Product | Tiers | Annual discount | Source |\n| --- | --- | --- | --- |\n| Example.com | $0 / $29 / $99 | about 17% (two months free) | [example.com/pricing](https://www.example.com/pricing) |\n| Example.org | $0 / $24 / $79 | 20% | [example.org/plans](https://www.example.org/plans) |\n| Example.net | $12 / $32 / custom | 15% | [example.net/pricing](https://www.example.net/pricing) |\n\nAll three offer 15 to 20% for paying yearly, so 20% puts us at the generous end without standing out. The enterprise price at Example.net could not be confirmed.'
       await this.say(text)
       return text
     }

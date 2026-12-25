@@ -1,5 +1,5 @@
 import { cannotOpen, closedEarly, opening, START_CHECK } from './first-start'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerSaveBlocker, protocol, safeStorage, screen, session, shell, Tray, desktopCapturer } from 'electron'
 import { spawnSync } from 'node:child_process'
 import { clipSizes } from './clip-sizes'
 import { ReviewEstimator } from './review-estimator'
@@ -16,6 +16,7 @@ import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
+import { drawLook } from './preview/look'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -36,6 +37,7 @@ import { createBraveBridge, type BraveBridge } from './hands/brave/bridge'
 import { createDemoBrave } from './hands/brave/demo'
 import { hudHtml, ScreenHud } from './hands/hud'
 import { guardFrames, IUI_PRIVILEGES, registerIui } from './iui'
+import { QuickBar } from './quick'
 import { Github } from './github'
 import { firstFolders, folderProbe, homeToList, makeAppFolder } from './firstrun'
 import { blankFrame, guiPath, here, iconFile, loginShellPath, macInstaller, windowChrome } from './platform'
@@ -147,6 +149,7 @@ const send = (ev: HubEvent): void => {
     if ((before === 0) !== (working.size === 0)) showActivity()
   }
   toWindow('hub', ev)
+  quick.event(ev)
 }
 
 /** Sends to the window only while it and its page still exist: work that ends after the window
@@ -154,6 +157,30 @@ const send = (ev: HubEvent): void => {
 function toWindow(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload)
 }
+
+// Quick ask (quick.ts): a small window of its own, made the first time it is opened.
+const quick: QuickBar = new QuickBar({
+  electron: { app, BrowserWindow, clipboard, desktopCapturer, ipcMain, nativeImage, nativeTheme, screen, shell },
+  guard: guardFrames,
+  preload: path.join(__dirname, '../preload/index.cjs'),
+  icon: ICON,
+  load: (w) => QuickBar.load(w, __dirname, isDev ? process.env.ELECTRON_RENDERER_URL : undefined),
+  hidden: HIDDEN,
+  testing: TESTING,
+  chat: (id) => hub?.chats.get(id),
+  busy: (id) => [...working].some((k) => k.startsWith(id + ':')),
+  saveImage: (bytes, mime) => hub.saveImage(bytes, mime),
+  notify: (title, body, target) => {
+    if (hub.settings.notifications) notify(title, body, target)
+  },
+  showMain: (chatId) => {
+    reveal()
+    if (chatId) toWindow('hub', { type: 'focus-chat', chatId } satisfies HubEvent)
+  },
+  log: (words) => {
+    if (process.env.ENSEMBLE_SCRIPT) console.log('[script]', words)
+  },
+})
 
 function showActivity(): void {
   if (working.size && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension')
@@ -184,6 +211,7 @@ function applyDesktop(s: Settings): void {
       tray.setContextMenu(
         Menu.buildFromTemplate([
           { label: 'Open Ensemble', click: reveal },
+          { label: 'Quick ask', click: () => quick.show() },
           {
             label: 'New chat',
             click: () => {
@@ -215,13 +243,7 @@ function applyDesktop(s: Settings): void {
   // A test or demo run never takes the summon key or the start-up entry from the installed app.
   if (s.globalHotkey && !TESTING) {
     try {
-      globalShortcut.register(HOTKEY, () => {
-        if (win && win.isVisible() && win.isFocused()) win.minimize()
-        else {
-          reveal()
-          send({ type: 'summon' })
-        }
-      })
+      globalShortcut.register(HOTKEY, () => quick.toggle())
     } catch {
       /* another app owns the shortcut */
     }
@@ -444,6 +466,8 @@ function createWindow(): void {
 
   // Agents' browsers are windows too, hidden ones. When ours is gone for good, so are they.
   win.on('closed', () => {
+    // A hidden quick window must not keep the app alive.
+    quick.dispose()
     filmJobs.stopAll()
     estimates.cancel()
     win = null
@@ -503,7 +527,7 @@ function createWindow(): void {
  * the page, wait, save a screenshot) so the interface can be checked unattended.
  */
 async function runScript(w: BrowserWindow, file: string): Promise<void> {
-  const steps = readJson<{ js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
+  const steps = readJson<{ quick?: boolean; blurQuick?: boolean; js?: string; keys?: string[]; appClick?: string; wait?: number; shot?: string; screen?: string; hud?: string; size?: [number, number]; theme?: Settings['theme'] }[]>(file, [])
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
   const outDir = path.dirname(file)
   // A step script can check that a key press did not close the window (Ctrl+W in the default menu).
@@ -511,6 +535,8 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
   w.on('close', () => !ending && console.log('[script]', 'window: close asked'))
   for (const s of steps) {
     try {
+      // As if the person clicked elsewhere while the quick bar was open.
+      if (s.blurQuick) quick.window?.emit('blur')
       if (s.size) w.setContentSize(s.size[0], s.size[1])
       if (s.theme) applyTheme(s.theme)
       // Exercise an isolated page without granting the renderer access to its document.
@@ -539,12 +565,17 @@ async function runScript(w: BrowserWindow, file: string): Promise<void> {
         console.log('[script]', `keys ${s.keys.join(', ')}: window ${w.isDestroyed() ? 'gone' : w.isVisible() || HIDDEN ? 'open' : 'hidden'}`)
       }
       if (s.js) {
-        const r = await w.webContents.executeJavaScript(`(async () => { ${s.js} })()`, true)
+        // `quick: true` plays the step in the quick ask bar.
+        const page = s.quick ? quick.window : w
+        if (!page) throw new Error('The quick bar is not open')
+        const r = await page.webContents.executeJavaScript(`(async () => { ${s.js} })()`, true)
         if (r !== undefined) console.log('[script]', typeof r === 'string' ? r : JSON.stringify(r))
       }
       if (s.wait) await new Promise((r) => setTimeout(r, s.wait))
       if (s.shot) {
-        const img = await w.webContents.capturePage()
+        const page = s.quick ? quick.window : w
+        if (!page) throw new Error('The quick bar is not open')
+        const img = await page.webContents.capturePage()
         if (img.isEmpty() || blankFrame(img.resize({ width: 160, height: 100 }).toBitmap())) console.log('[blank frame]', s.shot)
         fs.writeFileSync(path.join(outDir, s.shot), img.toPNG())
         console.log('[shot]', s.shot)
@@ -708,9 +739,15 @@ function registerIpc(): void {
       }
     },
     learning: () => hub.learning.list(),
-    resetLearning: () => hub.learning.reset(),
+    resetLearning: () => hub.resetLearning(),
+    paceFor: (ask: Parameters<typeof hub.paceFor>[0]) => hub.paceFor(ask),
+    paceKnown: () => hub.pace.log.count,
     removeAgent: (chatId: string, agentId: string) => hub.removeAgent(chatId, agentId).then(() => undefined),
-    openChat: (id: string, first?: string) => parts.begin(hub.aboutChat(id), first),
+    openChat: (id: string, first?: string) => {
+      const about = hub.aboutChat(id)
+      hub.knowProject(about.chat, hub.lead(about.chat))
+      return parts.begin(about, first)
+    },
     openChatPart: (key: string) => parts.next(key),
     checkActivity: (chatId: string, accountId: string, includeSettled?: boolean) => hub.checkActivity(chatId, accountId, includeSettled === true),
     updateChat: (id: string, patch: Parameters<typeof hub.updateChat>[1]) => hub.updateChat(id, patch),
@@ -759,6 +796,8 @@ function registerIpc(): void {
     steer: async (req: Parameters<typeof hub.steer>[0]) => hub.steer(req?.marks ? await hub.results.marked(req) : req),
     resumeChat: (id: string) => hub.resumeChat(id).then(() => undefined),
     dismissRecovery: (id: string) => hub.dismissRecovery(id),
+    homeFacts: (cwd: string, recent?: string[]) => hub.next.home(String(cwd || ''), Array.isArray(recent) ? recent.map(String).slice(0, 12) : []),
+    dismissNextStep: (id: string) => hub.next.dismiss(String(id || '')),
     resumeClips: async (chatId: string, noticeId: string, clips?: number[]) => hub.resumeClips(String(chatId), String(noticeId), Array.isArray(clips) ? clips.filter((n) => Number.isInteger(n)).slice(0, 64) : undefined),
     olderClips: async (chatId: string, noticeId: string) => hub.olderClips(String(chatId), String(noticeId)),
     reuseClips: async (chatId: string, accountId: string, itemId: string) => hub.reuseClips(String(chatId), String(accountId), String(itemId)),
@@ -796,6 +835,12 @@ function registerIpc(): void {
     videoCapability: (id: string) => hub.videoCapability(id),
     previewPlacement: (id: string) => hub.previewPlacement(id),
     ...previewHandlers(() => hub.results),
+    side: (chatId: string) => hub.side.thread(String(chatId)),
+    sidePrepare: (chatId: string) => hub.side.prepare(String(chatId)),
+    sideAsk: (chatId: string, question: string) => hub.side.ask(String(chatId), String(question || '')),
+    sideStop: (chatId: string, id?: string) => hub.side.stop(String(chatId), id ? String(id) : undefined),
+    sideClear: (chatId: string) => hub.side.clear(String(chatId)),
+    sideTold: (chatId: string, id: string) => hub.side.passedOn(String(chatId), String(id)),
     clipSizes: (paths: string[]) => clipSizes(paths),
     estimateClips: (id: string, paths: string[]) => estimates.start(id, paths),
     cancelEstimate: (id: string) => estimates.cancel(id),
@@ -1074,6 +1119,7 @@ function startUpdates(): void {
 }
 
 function notify(title: string, body: string, target: { chatId: string; accountId?: string }): void {
+  if (quick.told(target.chatId)) return
   if (!Notification.isSupported() || HIDDEN) return
   const n = new Notification({ title, body, silent: false })
   n.on('click', () => {
@@ -1104,6 +1150,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
   })
 
   app.on('before-quit', (event) => {
+    quick.dispose()
     filmJobs.stopAll()
     hub?.results.dev.endNow()
     estimates.cancel()
@@ -1143,7 +1190,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       // Only the app's own page asks: not a mini app's frame inside it, not a web page.
       const url = details.requestingUrl || ''
       const page = url.startsWith('file:') || (isDev && !!process.env.ELECTRON_RENDERER_URL && url.startsWith(process.env.ELECTRON_RENDERER_URL))
-      const ours = !!win && !win.isDestroyed() && wc === win.webContents && details.isMainFrame && page
+      const ours = ((!!win && !win.isDestroyed() && wc === win.webContents) || (!!quick.window && !quick.window.isDestroyed() && wc === quick.window.webContents)) && details.isMainFrame && page
       const sound = (details as { mediaTypes?: string[] }).mediaTypes?.every((t) => t === 'audio') ?? false
       cb(ours && sound)
     })
@@ -1186,6 +1233,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     hub = new Hub({
       geminiRelay: !TESTING && exists(relay) ? relay : undefined,
       projectSignals: DEMO ? undefined : projectSignals,
+      projectMap: !DEMO,
       dataDir,
       version: app.getVersion(),
       demo: DEMO,
@@ -1228,7 +1276,9 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     })
     applyTheme(hub.settings.theme)
     previews = startPreviews(() => hub.results, { window: () => win, openExternal: (url) => void shell.openExternal(url) })
+    hub.results.draw = drawLook
     registerIpc()
+    quick.register((e) => !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame)
     createWindow()
     if (START_CHECK) return app.exit(await startCheck(win!, hub.start(), START_CHECK, app.getVersion()))
     applyDesktop(hub.settings)
@@ -1242,11 +1292,12 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
       if (!win || win.isDestroyed()) return
       drawWindowButtons()
       if (!MICA) win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#090B10' : '#F3F2EF')
+      quick.window?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#171A22' : '#FFFFFF')
       send({ type: 'theme', dark: nativeTheme.shouldUseDarkColors })
     })
     win?.on('focus', () => win?.flashFrame(false))
     // A scripted or hidden run has nobody at the keyboard to come back.
-    if (win && !TESTING) watchPresence(win, (l) => void hub.away.see(l).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
+    if (win && !TESTING) watchPresence(win, (l) => void (hub.pace.sleep(l.slept), hub.away.see(l)).catch((e) => note('away', e)), { driven: () => hub.hands.states().some((s) => s.kind === 'desktop' && s.active) })
   }).catch((e) => { note('unhandled', e); cannotOpen() })
 
   app.on('window-all-closed', () => {

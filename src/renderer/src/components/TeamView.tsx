@@ -16,7 +16,7 @@ function Pane({ chatId, account, isLead }: { chatId: string; account: Account; i
   const task = useStore((s) => (state?.taskId ? s.tasks[chatId]?.find((t) => t.id === state.taskId) : undefined))
   const send = useStore((s) => s.send)
   const setFocus = useStore((s) => s.setFocus)
-  const setView = useStore((s) => s.setView)
+  const showChat = useStore((s) => s.showChat)
   const [text, setText] = useState('')
   const busy = !!state && state.phase !== 'idle' && state.phase !== 'error'
   const elapsed = useElapsed(busy ? state?.turnStartedAt : undefined)
@@ -63,7 +63,7 @@ function Pane({ chatId, account, isLead }: { chatId: string; account: Account; i
           label="Open full chat"
           onClick={() => {
             setFocus(account.id)
-            setView('chat')
+            showChat()
           }}
         >
           <Maximize2 className="size-[14px]" />

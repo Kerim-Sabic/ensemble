@@ -192,6 +192,40 @@ export function guarded(options: Options, gate: NonNullable<RuntimeOptions['guar
   }
 }
 
+/** What a question on the side may use of the program's own tools. */
+const SIDE_READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'ToolSearch'])
+const SIDE_WEB = new Set(['WebSearch', 'WebFetch'])
+
+/**
+ * A question on the side (src/main/side.ts). The tools stay listed as the conversation knows them, so what it has read
+ * is not read again at full price; every one that is not a reading one is refused before it runs, whatever the
+ * account's own rules allow. If the refusal itself fails, the call is blocked. Nothing is written to the account's history.
+ */
+export function sideOnly(options: Options, side: NonNullable<RuntimeOptions['side']>): void {
+  const reads = (tool: string): boolean => SIDE_READS.has(tool) || (side.web && SIDE_WEB.has(tool)) || (tool.startsWith('mcp__team__') && side.tools.has(tool.slice(11)))
+  options.permissionMode = 'default'
+  options.allowDangerouslySkipPermissions = false
+  options.persistSession = false
+  options.enableFileCheckpointing = false
+  options.canUseTool = async (tool, input) => (reads(tool) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: SIDE_REFUSED })
+  options.hooks = {
+    ...options.hooks,
+    PreToolUse: [
+      {
+        onFailure: 'block',
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name !== 'PreToolUse') return {}
+            const ok = reads(input.tool_name)
+            return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: ok ? 'allow' : 'deny', permissionDecisionReason: ok ? 'Reading is allowed.' : SIDE_REFUSED } }
+          },
+        ],
+      },
+    ],
+  }
+}
+const SIDE_REFUSED = 'Not done: this is a question on the side, where nothing is changed, run or handed out. Answer the question.'
+
 export class ClaudeRuntime implements AgentRuntime {
   static effortWaitMs = 1500
   static steerWaitMs = 20_000
@@ -311,6 +345,7 @@ export class ClaudeRuntime implements AgentRuntime {
       },
     }
     if (o.guard) guarded(options, o.guard)
+    if (o.side) sideOnly(options, o.side)
     if (o.jsonOnly) {
       options.tools = []
       options.allowedTools = []

@@ -96,7 +96,7 @@ function Reviews({ chatId, compact }: { chatId: string; compact?: boolean }) {
   if (!n) return null
   return (
     <button type="button" className="end-act end-review" onClick={() => openReviews(chatId)} title="Finished in copies of their own. Your project has them once you merge them.">
-      <GitMerge aria-hidden /> {compact ? `Review ${n}` : reviewWords(n)}
+      <GitMerge aria-hidden /> {compact ? `Review ${n}` : <><span className="end-long">{reviewWords(n)}</span><span className="end-short">{n} to review</span></>}
     </button>
   )
 }
