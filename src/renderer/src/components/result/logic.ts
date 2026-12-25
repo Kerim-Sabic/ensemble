@@ -476,14 +476,16 @@ export function step(prop: Quick, current: string | undefined, dir: 1 | -1): str
   return sides.map((s) => `${s === 0 && !all ? 0 : next(SPACE_STEPS, s, dir)}px`).join(' ')
 }
 
-/** A look as a person reads it: "16", "600", "12 · 24", "Round". */
+/** A look as a person reads it: "16", "Bold", "24", "Round". Of a space with several sides, the widest. */
 export function shortValue(prop: Quick, v: string | undefined): string {
   if (!v) return '–'
   if (prop === 'border-radius') return /%/.test(v) || (px(v) ?? 0) >= 999 ? 'Round' : String(Math.round(px(v) ?? 0))
   if (prop === 'padding') {
-    const s = v.split(/\s+/).map((x) => Math.round(px(x) ?? 0))
-    const [t, r = t, b = t, l = r] = s
-    return t === b && r === l ? (t === r ? String(t) : `${t}·${r}`) : s.join(' ')
+    return String(Math.max(...v.split(/\s+/).map((x) => Math.round(px(x) ?? 0))))
+  }
+  if (prop === 'font-weight') {
+    const n = px(v) ?? 400
+    return n < 350 ? 'Light' : n < 450 ? 'Normal' : n < 550 ? 'Medium' : n < 650 ? 'Half bold' : n < 750 ? 'Bold' : 'Heavy'
   }
   return String(Math.round(px(v) ?? 0))
 }
