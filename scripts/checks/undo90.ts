@@ -565,6 +565,7 @@ export default async function (c: Ctx): Promise<void> {
         const files = engine.preview('t', req).files
         same('own work: what the team surely did alone is ticked: edits, patches, and files a command names', files.filter((f) => !f.ticked).map((f) => `${f.path} ${f.doubt}`), [])
         same('own work: and all of it goes back', [files.length, takeBack(engine, 't', req).left, git(root, 'status', '--porcelain')], [13, [], ''])
+        same('own work: a copy only names where it goes', ['cp a.ts b.ts', 'cp -r -t out a.ts c.ts', 'Copy-Item -Destination b.ts -Path a.ts', 'cp a.ts', 'mv a.ts b.ts'].map((x) => writesTo(x, root).map((p) => path.relative(root, p)).join()), ['b.ts', 'out', 'b.ts', '', 'a.ts,b.ts'])
         same('own work: a command’s words', [writesTo('cat a.ts | grep x; npm test b.ts 2>&1 | tee log.txt; cd sub && rm -f c.ts "d e.ts"; prettier --check f.ts; prettier -w g.ts', root).map((p) => path.relative(root, p).replace(/\\/g, '/')), patched('a\nB\nc\n', diff, true)], [['log.txt', 'sub/c.ts', 'sub/d e.ts', 'sub/g.ts'], 'a\nb\nc\n'])
       })
 
@@ -703,6 +704,7 @@ export default async function (c: Ctx): Promise<void> {
 
       await part('copies', async () => {
         const data = temp('data-copies')
+        const engineFolders = (dir: string): number => { try { return fs.readdirSync(path.join(dir, 'undo', 'folders')).length } catch { return 0 } }
         const blobs = (dir: string): number => { try { return fs.readdirSync(path.join(dir, 'undo', 'blobs'), { recursive: true }).filter((f) => String(f).length > 40).length } catch { return 0 } }
         const engine = new Engine({ dir: path.join(data, 'undo'), data })
         const plain = temp('secret')
@@ -714,6 +716,14 @@ export default async function (c: Ctx): Promise<void> {
         const between = blobs(data)
         engine.forget('c2')
         same('copies: the folder’s go with its last chat, not before', [between > 0, blobs(data)], [true, 0])
+        // Its chat moves to another folder and is deleted there: the first folder's go too.
+        const first = temp('moved-a'), second = temp('moved-b')
+        put(first, 'one.ts', '1\n')
+        put(second, 'two.ts', '2\n')
+        await request(engine, 'm', first, () => [])
+        await request(engine, 'm', second, () => [])
+        engine.forget('m')
+        same('copies: a chat that worked in two folders leaves nothing of either', [blobs(data), engineFolders(data)], [0, 0])
         // Taken back lately: kept from then on.
         const req = await one('c3')
         engine.apply('c3', req, ['a.ts'], 'undo')
@@ -867,6 +877,13 @@ export default async function (c: Ctx): Promise<void> {
         await engine.warmed()
         const next = await request(engine, 'l', large, () => { put(large, 'd1/f100.ts', 'x\n'); return [edit('Ana', 'd1/f100.ts')] })
         same('a large project: the next one has its way back', takeBack(engine, 'l', next).done, ['d1/f100.ts'])
+        // Deleted while it is still being read: what was read by then goes too.
+        const gone = engineIn('large-gone')
+        ;(gone as unknown as { opts: { budget?: number } }).opts.budget = 60
+        await gone.run('open', [{ chatId: 'g', reqId: 'g1', root: large, row: 'Big', at: Date.now(), carry: false }])
+        void gone.run('forget', ['g'])
+        await gone.warmed()
+        same('a large project: a chat deleted while it is being read leaves no copies', gone.list('g').length + (gone as unknown as { store: { sizes(): Map<string, number>; names(d: string): string[] } }).store.sizes().size + (gone as unknown as { store: { names(d: string): string[] } }).store.names('folders').length, 0)
       })
 
       await part('killed', async () => {

@@ -1414,7 +1414,7 @@ export class DemoRuntime implements AgentRuntime {
       }
       await this.mark([5], [])
       const text =
-        'Everything is in and the tests pass.\n\n' +
+        'The pricing page is built and the tests pass.\n\n' +
         '**What changed**\n\n' +
         '- `src/pages/Pricing.tsx` has the new three-tier layout, with the annual toggle wired to `usePlan()`\n' +
         '- `src/api/checkout.ts` creates the session and handles the webhook\n' +

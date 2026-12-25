@@ -18,7 +18,7 @@ import { runAt } from '../live/useWork'
 import { useMade } from '../result/MadeCards'
 import { seedWork } from './Composer'
 import { FinishCard } from './FinishCard'
-import { COPIES, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
+import { apartWords, COPIES, offersOf, placeFiles, placeWords, reviewLabel } from './finish'
 import { WorkMoves } from './WorkBar'
 import { UndoUnder } from '../undo/UndoDialog'
 import './rows.css'
@@ -164,6 +164,8 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const facts = shown ? factsOf(ev) : []
   const things = useMade(chatId, interim || compact ? 0 : from || item.ts - item.durationMs, item.ts, by)
   const waiting = useStore((s) => (latest && !newer && isLead && !interim ? s.tasks[chatId]?.filter(awaitsReview).length || 0 : 0))
+  /** All of them were there before this piece of work began. */
+  const earlier = useStore((s) => waiting > 0 && from > 0 && !!s.tasks[chatId]?.filter(awaitsReview).every((t) => !!t.finishedAt && t.finishedAt < from))
   // The copies those changes are in, for saying where the changed files are.
   const copies = useStore((s) => (waiting > 0 ? JSON.stringify(s.tasks[chatId]?.filter(awaitsReview).map((t) => ({ path: t.worktree?.path || '', by: s.members[t.to]?.name || '' }))) : ''))
   const cwd = useStore((s) => (waiting > 0 ? s.chats.find((c) => c.id === chatId)?.cwd || '' : ''))
@@ -240,10 +242,11 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
           const m = moveFor(d, onlyLooking([asked.text]))
           return m && { label: m.label, run: () => seedWork(chatId, m.prompt, asked.id) }
         }}
+        apart={waiting > 0 && !earlier ? apartWords(waiting) : undefined}
         open={open && shown} onOpen={wanted ? () => setOpen(!open) : undefined} fresh={fresh} old={!now}
         actions={now ? (
           <>
-            {waiting > 0 && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting)}</button>}
+            {waiting > 0 && <button type="button" className="fin-act fin-act-first" onClick={() => openReviews(chatId)} title={COPIES}><GitMerge aria-hidden /> {reviewLabel(waiting, earlier)}</button>}
             {offers.check === 'card' && <CheckButton accountId={accountId} className="fin-act" />}
             {again && <ThinkLonger words={again} accountId={accountId} />}
             {canUndo && <UndoButton item={item} chatId={chatId} accountId={accountId} className="fin-act fin-act-quiet" />}

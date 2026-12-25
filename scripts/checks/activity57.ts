@@ -34,7 +34,7 @@ export default async function activityChecks(c: Ctx): Promise<void> {
   same(
     'activity: each need says what to do in plain words',
     w.needs.map((n) => needLine(n, 'Ada')),
-    ['Wants to run the deploy script', 'Ada could not finish it', 'Cut short when the app closed. It can pick up again', 'Ada stopped with a problem', 'Finished in its own copy. Review and merge, or throw it away'],
+    ['Wants to run the deploy script', 'Ada could not finish it', 'Cut short when the app closed. It can pick up again', 'Ada stopped with a problem', 'Finished in its own copy. Review it and add it to your project, or throw it away'],
   )
   same('activity: an approval with no words still says what it waits for', needLine({ kind: 'approval', accountId: 'scout', at: 0 }, 'Scout'), 'Scout is waiting for your OK')
   same('activity: an empty chat has nothing to show', [workOf([], [], null).total, workOf([], [], null).needs.length], [0, 0])

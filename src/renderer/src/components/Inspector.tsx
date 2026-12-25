@@ -917,14 +917,14 @@ export function TaskDialog() {
               <span className="font-mono text-[12px]">{task.worktree.branch}</span>
               <span className="ml-2 text-ink-3">
                 {task.worktree.state === 'merged'
-                  ? `merged into ${task.worktree.base}`
+                  ? 'added to your project'
                   : task.worktree.state === 'discarded'
                     ? 'discarded'
                     : task.worktree.state === 'kept'
-                      ? task.worktree.cleanedAt ? 'folder cleaned up, its work is kept' : 'set aside with its branch and files'
+                      ? task.worktree.cleanedAt ? 'cleaned up, its work is kept' : 'set aside, with all its files'
                     : awaitsReview(task)
-                      ? `waiting for your review before it goes into ${task.worktree.base}`
-                      : `its own worktree, from ${task.worktree.base}`}
+                      ? 'waits for your review before it goes into your project'
+                      : 'works in a copy of its own'}
               </span>
             </span>
           </div>
@@ -932,7 +932,7 @@ export function TaskDialog() {
         <div className="mt-6 flex gap-2">
           {task.worktree && (
             <Button variant={awaitsReview(task) ? 'primary' : 'secondary'} onClick={() => setModal({ kind: 'review', chatId: task.chatId, taskId: task.id })}>
-              {awaitsReview(task) ? 'Review and merge' : 'See the changes'}
+              {awaitsReview(task) ? 'Review the change' : 'See the changes'}
             </Button>
           )}
           <Button

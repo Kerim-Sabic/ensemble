@@ -94,7 +94,7 @@ export function needLine(n: Need, name: string): string {
     case 'stopped':
       return `${name} stopped with a problem`
     case 'review':
-      return 'Finished in its own copy. Review and merge, or throw it away'
+      return 'Finished in its own copy. Review it and add it to your project, or throw it away'
   }
 }
 

@@ -185,7 +185,7 @@ export function ReviewDialog() {
                 {purpose && <span className="truncate" title={purpose}>· {purpose}</span>}
               </>
             )}
-            <button type="button" aria-pressed={names} onClick={() => setNames(!names)} className="ml-1 shrink-0 rounded-[5px] px-1 text-ink-4 transition-colors hover:bg-hover hover:text-ink">{names ? 'Hide branch names' : 'Branch names'}</button>
+            <button type="button" aria-pressed={names} onClick={() => setNames(!names)} className="ml-1 shrink-0 rounded-[5px] px-1 text-ink-4 transition-colors hover:bg-hover hover:text-ink">{names ? 'Hide details' : 'Details'}</button>
           </div>
         </div>
         {review && (added > 0 || removed > 0) && (
@@ -215,7 +215,7 @@ export function ReviewDialog() {
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'changes', label: 'Changes', badge: review?.files.length || undefined },
+            { value: 'changes', label: 'Files', badge: review?.files.length || undefined },
             { value: 'checks', label: 'Checks' },
             { value: 'commits', label: 'History', badge: review?.commits.length || undefined },
           ]}

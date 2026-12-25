@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowRight, ArrowUp, Check, CircleCheck, CircleHelp, FileCode2, Minus, MousePointer2, PanelTop, Play, Plus, Redo2, ShieldCheck, Undo2, X } from 'lucide-react'
+import { ArrowRight, ArrowUp, Check, CircleCheck, CircleHelp, FileCode2, Minus, MousePointer2, PanelTop, Play, Plus, Redo2, Undo2, X } from 'lucide-react'
 import type { ChapterId } from './tries'
 import { Keys, Line, Moved, On, OrderPage, PAGE, Pointer, Typed, Who } from './parts'
 
@@ -90,7 +90,7 @@ const Card: Scene = () => (
         </div>
         <On at={1.7} className="wn-fact"><CircleCheck className="wn-ok" /><b>Done in 4m 12s</b><span className="wn-ok">Tests passed</span><span>Reviewed by Claude 2</span></On>
         <On at={2.9} className="wn-fact wn-doubt"><CircleHelp /><p><b>Not verified:</b> no test covers an order with nothing in it</p><span className="wn-btn wn-btn-sm">Fix it</span></On>
-        <On at={3.9} className="wn-acts"><span className="wn-btn wn-btn-first">Review 3 changes</span><span className="wn-btn"><ShieldCheck />Have it checked</span></On>
+        <On at={3.9} className="wn-acts"><span className="wn-btn wn-btn-first">Review 3 changes</span><span className="wn-btn"><Undo2 />Undo changes</span></On>
       </On>
     </div>
     <Pointer x={581} y={253} legs={[{ at: 4.6, for: 0.9, x: 100, y: 70 }]} />

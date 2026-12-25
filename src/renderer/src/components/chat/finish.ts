@@ -20,7 +20,11 @@ export function offersOf(s: FinishState): { first: 'review' | 'check' | null; ch
   return { first: s.waiting > 0 ? 'review' : check === 'card' ? 'check' : null, check }
 }
 
-export const reviewLabel = (n: number): string => (n === 1 ? 'Review the change' : `Review ${n} changes`)
+/** `earlier`: they were finished before this piece of work began, so they are not what it made. */
+export const reviewLabel = (n: number, earlier = false): string => (n === 1 ? `Review the ${earlier ? 'earlier ' : ''}change` : `Review ${n} ${earlier ? 'earlier ' : ''}changes`)
+
+/** Under "Done": what is done is not in the project yet. */
+export const apartWords = (n: number): string => (n === 1 ? '1 change is kept apart until you have looked at it.' : `${n} changes are kept apart until you have looked at them.`)
 
 /** Said when "Review 3 changes" is pointed at. */
 export const COPIES = 'Made in copies of your project. They go into your project once you have looked at them and added them.'

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { build, keepSame, withCounts, type Block } from '../../src/renderer/src/components/chat/blocks'
 import { inOrder, settle, type FoldBlock, type Settled, type ViewBlock } from '../../src/renderer/src/components/chat/settle'
-import { offersOf, placeFiles, placeWords, reviewLabel } from '../../src/renderer/src/components/chat/finish'
+import { apartWords, offersOf, placeFiles, placeWords, reviewLabel } from '../../src/renderer/src/components/chat/finish'
 import { restingWords } from '../../src/renderer/src/components/team/model'
 import type { Item, Task } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -36,7 +36,8 @@ export default async function settle90(c: Ctx): Promise<void> {
   const offer = (o: Partial<Parameters<typeof offersOf>[0]>): (string | null)[] => Object.values(offersOf({ waiting: 0, canCheck: true, known: true, reviewed: false, ...o }))
   same('card: a review comes first, and a check by someone else is on the card only while nobody made one', [offer({ waiting: 3, reviewed: true }), offer({ waiting: 3 }), offer({}), offer({ reviewed: true })], [['review', 'details'], ['review', 'card'], ['check', 'card'], [null, 'details']])
   same('card: nothing is said of a check until the record is read, or when nobody could make it', [offer({ known: false }), offer({ canCheck: false }), offer({ waiting: 1, known: false })], [[null, null], [null, null], ['review', null]])
-  same('card: one change and several', [reviewLabel(1), reviewLabel(3)], ['Review the change', 'Review 3 changes'])
+  same('card: one change and several, and ones from before this work', [reviewLabel(1), reviewLabel(3), reviewLabel(3, true)], ['Review the change', 'Review 3 changes', 'Review 3 earlier changes'])
+  same('card: what is done is not in the project yet, and it says so', [apartWords(1), apartWords(3)], ['1 change is kept apart until you have looked at it.', '3 changes are kept apart until you have looked at them.'])
   const by = (at: string, who = 'Ada'): { path: string; by: string[] } => ({ path: at, by: [who] })
   const undo = { files: 2, names: ['site/page.html', 'site/page.css'] }
   const copies = [{ path: 'C:\\w\\shop-t2', by: 'Ada' }]
