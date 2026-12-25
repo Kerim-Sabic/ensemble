@@ -2,6 +2,7 @@
 // lives in the project. What the page says about itself is a description, and is marked as one.
 import fs from 'node:fs'
 import path from 'node:path'
+import { untagged } from '@shared/tags'
 import { cleanBox, cleanPoint, MARK_LIMITS, type PageMark, type PageMarks, type Shown } from '@shared/preview'
 
 const clip = (v: unknown, n: number): string => {
@@ -38,8 +39,8 @@ export function cleanMarks(raw: unknown, shots: string): PageMarks | null {
 /** What stands for the person's words when they only pointed. */
 export const markWords = (m: PageMarks): string => (m.marks.length === 1 ? `Change this in "${m.title}".` : `Change these ${m.marks.length} things in "${m.title}".`)
 
-/** A value the page wrote can never look like the end of the block it stands in. */
-const said = (s: string): string => s.replace(/<(?=\/?page-marks)/gi, '‹')
+/** A value the page wrote can never look like the end of the block it stands in, or like the beginning of another. */
+const said = untagged
 
 /** The block that goes to the agent after the person's words. `places`: for each mark, where its element likely is in the project. */
 export function marksNote(m: PageMarks, shown: Shown | undefined, places: string[][] = []): string {
@@ -64,7 +65,7 @@ export function marksNote(m: PageMarks, shown: Shown | undefined, places: string
     }
     if (k.area) out.push(`   Area: ${Math.round(k.area.w)}×${Math.round(k.area.h)} px, ${Math.round(k.area.x)} from the left and ${Math.round(k.area.y)} from the top of what was visible`)
     const found = places[k.n - 1]
-    if (found?.length) out.push(`   Likely in: ${found.join(', ')}`)
+    if (found?.length) out.push(`   Likely in: ${said(found.join(', '))}`)
     if (k.shot) out.push(`   Picture: ${k.shot}`)
   }
   const tries = m.marks.some((k) => k.tried || k.words)

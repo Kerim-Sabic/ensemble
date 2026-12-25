@@ -171,6 +171,7 @@ import { UsageLedger } from './ledger'
 import { demoSpendHistory, Spend } from './spend'
 import { limitsOf, nearLimits, overLimits, type TaskLimits } from '@shared/runaway'
 import { askerNote, circleLine, circleNote, CircleWatch, secondLookNote, type Circle } from '@shared/circles'
+import { untagged } from '@shared/tags'
 import { pastLimitNote, stoppedReport, WRAP_UP_STEPS, wrapUpNote } from '@shared/limit-report'
 import { askLeft, askNote, askSummary, isAsk } from '@shared/asks'
 import { hasAsks } from './ask-journal'
@@ -1730,8 +1731,8 @@ export class Hub implements SessionHost {
   private unreadText(row: Extract<Item, { kind: 'peer' }>): string {
     const name = esc(this.accounts.get(row.from)?.name || 'a teammate')
     return row.tag === 'result'
-      ? `<task-result id="${row.taskId || ''}" from="${name}" title="${esc(row.title || '')}" status="${row.status || 'done'}">\n${row.text}\n</task-result>`
-      : `<team-message from="${name}">\n${row.text}\n</team-message>`
+      ? `<task-result id="${row.taskId || ''}" from="${name}" title="${esc(row.title || '')}" status="${row.status || 'done'}">\n${untagged(row.text)}\n</task-result>`
+      : `<team-message from="${name}">\n${untagged(row.text)}\n</team-message>`
   }
 
   private sessionsOf(chatId: string): AgentSession[] {
@@ -2197,7 +2198,7 @@ export class Hub implements SessionHost {
     if (!this.settings.memoryEnabled || this.rooms?.shared(chat.id)) return undefined
     const picked = this.memory.core({ scope: chat.cwd, about: this.aboutOf(chat) }).picked.filter((n) => n.kind === 'preference' || (!n.kind && !n.scope))
     if (!picked.length) return undefined
-    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => `- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`), '</memory>'].join('\n')
+    return ['<memory>', "The user's saved preferences (follow them as the user's own words):", ...picked.map((n) => untagged(`- ${n.title}: ${n.body.replace(/\s+/g, ' ')}`)), '</memory>'].join('\n')
   }
 
   private briefingContext(chat: Chat, account: Account, hasTools: boolean): BriefingContext {
@@ -2664,7 +2665,7 @@ export class Hub implements SessionHost {
     session.add({ id: uid('n'), kind: 'notice', ts: Date.now(), level: 'info', text: circleLine(c, session.account.name, { asker: from?.asker.name, other: other?.name }) })
     if (!from) return
     const asker = this.session(session.chat, from.asker)
-    const text = `<team-message from="Ensemble">\n${askerNote(c, session.account.name, from.task.title)}\n</team-message>`
+    const text = `<team-message from="Ensemble">\n${untagged(askerNote(c, session.account.name, from.task.title))}\n</team-message>`
     // At work: read at its next step. Otherwise with whatever reaches it next, or in a minute: it may know the cause.
     if (asker.busy) asker.enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], joins: { note: true } })
     else this.hold(session.chat, from.asker, { text, itemIds: [] }, NOTE_MS)
@@ -3595,7 +3596,7 @@ export class Hub implements SessionHost {
         for (const r of e.rows) {
           const account = this.accounts.get(r.agent)
           if (account)
-            this.hold(chat, account, { text: `<note>The person moved this message of theirs to another chat, because they had sent it here by mistake: "${e.text.replace(/\s+/g, ' ').trim().slice(0, 240)}" Do not work on it here. Leave what you already changed as it is unless they ask.</note>`, itemIds: [] }, false)
+            this.hold(chat, account, { text: `<note>The person moved this message of theirs to another chat, because they had sent it here by mistake: "${untagged(e.text.replace(/\s+/g, ' ').trim().slice(0, 240))}" Do not work on it here. Leave what you already changed as it is unless they ask.</note>`, itemIds: [] }, false)
         }
     }
     this.moves.mark(e.id, { left: true })
@@ -5349,7 +5350,7 @@ ${task.brief}`.slice(0, 3000)
     if (!restarted && cut.length) {
       lines.push(`Cut short and not started again: ${cut.map((t) => `${t.id} (${name(t.to)}, "${t.title}")`).join(', ')}. resume_work restarts the entire queue with the original briefs. Only use it if the user wants all that work carried on unchanged. Respect new restrictions first.`)
     }
-    return `<recovery>\n${[...lines, ...extra].join('\n')}\n</recovery>`
+    return `<recovery>\n${untagged([...lines, ...extra].join('\n'))}\n</recovery>`
   }
 
   /**
@@ -5648,7 +5649,7 @@ ${task.brief}`.slice(0, 3000)
     const name = (id: string): string => this.accounts.get(id)?.name || 'a teammate'
     const earlier = (task.after || []).map((id) => this.findTask(chat.id, id)).filter((t): t is Task => !!t)
     const reports = earlier.length
-      ? `\n\nReports from the tasks this one was waiting for:\n${earlier.map((d) => `<task-result id="${d.id}" from="${esc(name(d.to))}" title="${esc(d.title)}" status="${d.status}">\n${boundedReport(d.result || '', 6000)}\n</task-result>`).join('\n')}`
+      ? `\n\nReports from the tasks this one was waiting for:\n${earlier.map((d) => `<task-result id="${d.id}" from="${esc(name(d.to))}" title="${esc(d.title)}" status="${d.status}">\n${untagged(boundedReport(d.result || '', 6000))}\n</task-result>`).join('\n')}`
       : ''
     task.kind ||= kindOf(task.title, task.brief)
     // Nobody named a model: the app picks one for this task, by how far down the team it is,
@@ -5680,7 +5681,7 @@ ${task.brief}`.slice(0, 3000)
     const seen = refs.length ? `\n\nNote from the app: the ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} this brief names ${refs.length === 1 ? 'is' : 'are'} attached to it, in this order: ${refs.map((p, i) => `Image ${i + 1}: ${path.basename(p)}`).join('; ')}. Use ${refs.length === 1 ? 'it' : 'them'} as the brief says (reference, edit target, or a screen to reproduce), naming each by its number in your image prompts.` : ''
     target.enqueue({
       kind: 'task',
-      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${task.brief}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
+      text: `${pre.text}${note || task.parallel ? '' : this.recalledFor(chat, this.recall(`${task.title} ${task.brief.slice(0, 500)}`, 4))}<task id="${task.id}" from="${esc(from.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}${reports}${branch}${seen}${this.worktreeNote(task)}${this.clockwork.forTask(task)}${note ? `\n\nNote from the app: ${note}` : ''}\n</task>${task.parallel ? '' : this.boardHint(chat)}`,
       images: refs.length ? refs : undefined,
       origin: { kind: 'peer', name: from.name },
       itemIds: [...pre.itemIds, item.id],
@@ -6513,7 +6514,7 @@ ${task.brief}`.slice(0, 3000)
     }
     const open = this.tasksOf(chat.id).filter((t) => t.from === from.id && (t.status === 'running' || t.status === 'queued'))
     const used = usedLine(task.usage)
-    const block = `<task-result id="${task.id}" from="${esc(to.name)}" title="${esc(task.title)}" status="${task.status}"${used ? ` used="${esc(used)}"` : ''}>\n${result}\n</task-result>`
+    const block = `<task-result id="${task.id}" from="${esc(to.name)}" title="${esc(task.title)}" status="${task.status}"${used ? ` used="${esc(used)}"` : ''}>\n${untagged(result)}\n</task-result>`
     // No allowance left to read it with: it waits for the refill, or for a new lead.
     const dry = this.accounts.limitedUntil(from.id)
     if (dry) {
@@ -6613,7 +6614,7 @@ ${task.brief}`.slice(0, 3000)
     target.add(item)
     target.enqueue({
       kind: 'task',
-      text: `<task id="${task.id}" from="${esc(assigner.name)}" title="${esc(task.title)}">\n${task.brief}\n\nNote from the app: ${from.name} started this task and ran out of usage allowance partway. Some of it may already be done on disk. Check what exists before redoing anything.${memory.replace('What you had done so far', `What ${from.name} had done so far`)}${this.clockwork.forTask(task)}\n</task>`,
+      text: `<task id="${task.id}" from="${esc(assigner.name)}" title="${esc(task.title)}">\n${untagged(task.brief)}\n\nNote from the app: ${from.name} started this task and ran out of usage allowance partway. Some of it may already be done on disk. Check what exists before redoing anything.${untagged(memory.replace('What you had done so far', `What ${from.name} had done so far`))}${this.clockwork.forTask(task)}\n</task>`,
       origin: { kind: 'peer', name: assigner.name },
       itemIds: [item.id],
       taskId: task.id,
@@ -6742,7 +6743,7 @@ ${task.brief}`.slice(0, 3000)
 
   /** What an agent that moved accounts is told before anything else on its new account. */
   private movedNote(m: { from: Account; to: Account; memory: string }, why: 'out' | 'even' = 'out'): string {
-    return `You were moved from ${m.from.name}'s account to ${m.to.name}'s ${why === 'even' ? "so that the team's accounts share the work evenly" : `because ${m.from.name} ran out of usage`}. Your earlier conversation stayed behind, so this is a fresh one. Files you wrote are still on disk: look at what exists before redoing anything.${m.memory || '\n\n(No record of earlier work in this chat.)'}`
+    return `You were moved from ${m.from.name}'s account to ${m.to.name}'s ${why === 'even' ? "so that the team's accounts share the work evenly" : `because ${m.from.name} ran out of usage`}. Your earlier conversation stayed behind, so this is a fresh one. Files you wrote are still on disk: look at what exists before redoing anything.${untagged(m.memory) || '\n\n(No record of earlier work in this chat.)'}`
   }
 
   /** A started agent's task, after its account ran out partway: the agent moves to an account with room and starts the task again there. */
@@ -7331,7 +7332,7 @@ ${task.brief}`.slice(0, 3000)
       return ''
     }
     if (!hits.length) return ''
-    return `<recalled from="${esc(v.name)}">\nNotes in the user's vault that may bear on this, found by searching for: ${q}. They are reference material from earlier work. Read the ones that matter with vault_read before relying on them, and ignore the rest.\n${hits.map((h) => `- ${h.path}${h.updated ? ` (updated ${h.updated})` : ''}: ${truncate(h.snippet.replace(/\s+/g, ' '), 220)}`).join('\n')}\n</recalled>\n\n`
+    return `<recalled from="${esc(v.name)}">\nNotes in the user's vault that may bear on this, found by searching for: ${untagged(q)}. They are reference material from earlier work. Read the ones that matter with vault_read before relying on them, and ignore the rest.\n${untagged(hits.map((h) => `- ${h.path}${h.updated ? ` (updated ${h.updated})` : ''}: ${truncate(h.snippet.replace(/\s+/g, ' '), 220)}`).join('\n'))}\n</recalled>\n\n`
   }
 
   /** Brings a chat's vault note up to date a little after the work goes quiet, so a busy chat is written once, not after every reply. */
@@ -7778,7 +7779,7 @@ ${task.brief}`.slice(0, 3000)
     // What the new lead was doing as a teammate is now part of leading: nobody else will report on it.
     const one = h.own?.length === 1
     const mine = h.own?.length ? `\n\nYou were on ${one ? 'this task' : 'these tasks'} when you took over. ${one ? 'It is' : 'They are'} now part of leading: finish ${one ? 'it' : 'them'} yourself, and hand out again anything that was lined up behind ${one ? 'it' : 'them'}:\n${h.own.map((t) => `- ${t}`).join('\n')}` : ''
-    return `<handoff from="${esc(from.name)}">\nYou now lead this chat. ${why}. This is what happened so far, oldest first, so you can carry on without asking the user to repeat anything. File changes already made are on disk in the working folder.\n\n${kept.join('\n\n') || '(nothing was said yet)'}${tasks}${mine}\n</handoff>\n\n${this.auto.brief(chat)}`
+    return `<handoff from="${esc(from.name)}">\nYou now lead this chat. ${why}. This is what happened so far, oldest first, so you can carry on without asking the user to repeat anything. File changes already made are on disk in the working folder.\n\n${untagged(`${kept.join('\n\n') || '(nothing was said yet)'}${tasks}${mine}`)}\n</handoff>\n\n${this.auto.brief(chat)}`
   }
 
   /**
@@ -7921,21 +7922,21 @@ ${task.brief}`.slice(0, 3000)
     if (dry) {
       item.queued = true
       target.add(item)
-      this.holdDry(chat, to, { text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`, itemIds: [item.id] }, dry)
+      this.holdDry(chat, to, { text: `<team-message from="${esc(from.name)}">\n${untagged(text)}\n</team-message>`, itemIds: [item.id] }, dry)
       return `Left for ${to.name}, who has no usage allowance left until ${clock(dry)}. They read it then${this.lead(chat)?.id === to.id ? ', or whoever takes over as lead reads it' : ''}.`
     }
     if (this.settings.lightTalk && !target.busy) {
       // Reading a note is not work. It waits for whatever reaches them next rather than costing a reply of its own.
       item.queued = true
       target.add(item)
-      this.hold(chat, to, { text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`, itemIds: [item.id] }, NOTE_MS)
+      this.hold(chat, to, { text: `<team-message from="${esc(from.name)}">\n${untagged(text)}\n</team-message>`, itemIds: [item.id] }, NOTE_MS)
       return `Left for ${to.name}. They are not in the middle of anything: they read it with the next thing that reaches them, or in a minute at the latest.`
     }
     target.add(item)
     const wasBusy = target.busy
     target.enqueue({
       kind: 'team',
-      text: `<team-message from="${esc(from.name)}">\n${text}\n</team-message>`,
+      text: `<team-message from="${esc(from.name)}">\n${untagged(text)}\n</team-message>`,
       origin: { kind: 'peer', name: from.name },
       itemIds: [item.id],
       joins: { note: true },
@@ -7985,14 +7986,14 @@ ${task.brief}`.slice(0, 3000)
         clearTimeout(timer)
         if (this.asking.get(me) === them) this.asking.delete(me)
         asker.patch(card.id, { status: ok ? 'answered' : 'failed', answer: truncate(answer, 12000), durationMs: Date.now() - now })
-        resolve(ok ? `<answer from="${esc(to.name)}">\n${answer}\n</answer>` : answer)
+        resolve(ok ? `<answer from="${esc(to.name)}">\n${untagged(answer)}\n</answer>` : answer)
       }
       const timer = setTimeout(() => finish(`${to.name} has not answered after ${Math.round(ASK_WAIT_MS / 60000)} minutes and may be deep in other work. Carry on with your best judgment and say what you assumed.`, false), this.wait(ASK_WAIT_MS))
       target.enqueue(
         {
           kind: 'ask',
           study: this.studies.of(this.session(chat, from).key),
-          text: `${pre.text}<question from="${esc(from.name)}">\n${text}\n</question>\n\n${from.name} has paused their work to wait for your answer. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
+          text: `${pre.text}<question from="${esc(from.name)}">\n${untagged(text)}\n</question>\n\n${from.name} has paused their work to wait for your answer. Answer directly and briefly, from what you know or can check quickly: your reply goes back to them exactly as you write it. This is a question, not a task, so do not start other work for it.`,
           origin: { kind: 'peer', name: from.name },
           itemIds: [...pre.itemIds, item.id],
           run: run?.model ? run : undefined,
