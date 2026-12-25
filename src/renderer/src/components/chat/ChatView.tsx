@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { ArrowUpRight, Clapperboard, History, PenLine } from 'lucide-react'
+import { ArrowUpRight, Check, Clapperboard, History, PenLine } from 'lucide-react'
 import { recentWork } from './continue'
 import { draftLine, drafts, holdsMoved, isNewSlot, newSlot } from './drafts'
 import { NeedsYouList } from '../NeedsYou'
@@ -59,9 +59,11 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
   const focused = team.find((a) => a.id === focusId)
   const phases = usePhases(chatId, team)
   const [rowRef, rowWidth] = useMeasured<HTMLDivElement>()
-  // Who has a reply you have not seen, as one string: the tabs redraw when that changes, not on every event.
-  const dotSig = useStore((s) => (chatId ? team.filter((a) => s.unread[agentKey(chatId, a.id)]).map((a) => a.id).join('|') : ''))
-  const dots = useMemo(() => new Set(dotSig.split('|').filter(Boolean)), [dotSig])
+  // Who finished something you have not looked at, as one string: the tabs redraw when that changes, not on every event.
+  const newSig = useStore((s) => (chatId ? team.filter((a) => s.unread[agentKey(chatId, a.id)]).map((a) => a.id).join('|') : ''))
+  const news = useMemo(() => new Set(newSig.split('|').filter(Boolean)), [newSig])
+  // A mark after the name either way: a beating dot while someone is at work, a tick for what has come in since.
+  const dots = useMemo(() => new Set([...news, ...team.filter((a) => working(phases.get(a.id))).map((a) => a.id)]), [news, team, phases])
   // The lead and the agents that matter now get tabs, as many as fit; the rest share one chip.
   const { shown, hidden } = useMemo(
     () => fitTabs(team, rowWidth, { leadId, focusId, phases, dots }),
@@ -76,7 +78,7 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
           const on = a.id === focusId
           const st = { phase: phases.get(a.id) }
           const out = statuses[a.id]?.state === 'signed-out'
-          const dot = dots.has(a.id)
+          const at = working(st.phase) && st.phase !== 'waiting'
           const tab = (
             <button
               key={a.id}
@@ -93,7 +95,11 @@ function AgentTabs({ canInspect }: { canInspect: boolean }) {
               <Orb account={a} size={a.spawned ? 16 : 18} phase={st?.phase} off={out} />
               {a.name}
               {a.id === leadId && <span className="text-[11px] font-normal text-ink-3">Lead</span>}
-              {!!dot && !on && <span className="size-1.5 rounded-full bg-[var(--a2)]" />}
+              {at ? (
+                <span className="size-1.5 animate-pulse-soft rounded-full bg-[var(--a2)]" title="At work" />
+              ) : news.has(a.id) && !on ? (
+                <span className="flex text-ink-4" title="Finished. You have not looked at it yet"><Check aria-label="Finished, not looked at yet" className="-mx-px size-3" strokeWidth={2.6} /></span>
+              ) : null}
             </button>
           )
           if (!a.spawned) return tab

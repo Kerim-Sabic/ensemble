@@ -276,8 +276,9 @@ export interface Longest {
 export interface Spent {
   /** From the message to the end, by the clock. */
   wall: number
-  /** All agents' time added up. */
+  /** All agents' time at work added up. Waiting is no work: it is counted on its own. */
   work: number
+  waited: number
   /** The most agents at work at one moment. */
   most: number
   shares: Share[]
@@ -286,7 +287,7 @@ export interface Spent {
 }
 
 const zero = (): Record<WorkKind, number> => ({ think: 0, write: 0, run: 0, look: 0, screen: 0, wait: 0 })
-const sharesOf = (by: Record<WorkKind, number>): Share[] => WORK_KINDS.map((kind) => ({ kind, ms: by[kind] })).filter((s) => s.ms > 0)
+const sharesOf = (by: Record<WorkKind, number>): Share[] => WORK_KINDS.map((kind) => ({ kind, ms: by[kind] })).filter((s) => s.ms > 0 && s.kind !== 'wait')
 
 /** Adds up what every agent spent between two moments. */
 export function spentOn(lanes: Record<string, Stretch[]>, from: number, to: number): Spent {
@@ -303,8 +304,10 @@ export function spentOn(lanes: Record<string, Stretch[]>, from: number, to: numb
       const b = Math.min(s.to, to)
       if (b <= a) continue
       own[s.kind] += b - a
-      ms += b - a
-      edges.push([a, 1], [b, -1])
+      if (s.kind !== 'wait') {
+        ms += b - a
+        edges.push([a, 1], [b, -1])
+      }
       // Thinking is no step of its own, and the answer is what it was all for.
       if (s.kind === 'think' || /^(?:Wrote|Writing) the answer$/.test(s.text)) continue
       const key = `${s.kind}\u0000${s.text}`
@@ -316,8 +319,8 @@ export function spentOn(lanes: Record<string, Stretch[]>, from: number, to: numb
         if (b - a > had.top) Object.assign(had, { top: b - a, item: s.id, who, at: a })
       }
     }
-    if (!ms) continue
     for (const k of WORK_KINDS) all[k] += own[k]
+    if (!ms) continue
     people.push({ who, ms, shares: sharesOf(own) })
     work += ms
   }
@@ -330,11 +333,53 @@ export function spentOn(lanes: Record<string, Stretch[]>, from: number, to: numb
   return {
     wall: Math.max(0, to - from),
     work,
+    waited: all.wait,
     most,
     shares: sharesOf(all),
     people: people.sort((a, b) => b.ms - a.ms),
     longest: [...steps.values()].sort((a, b) => b.ms - a.ms).slice(0, 5).map(({ top: _top, ...s }) => s),
   }
+}
+
+/** A stretch in which nobody worked: everyone waited, or had nothing to do. */
+export interface Rest {
+  from: number
+  to: number
+  /** What most of it was spent waiting for, in the words of a lane: "Waited for you". */
+  why?: string
+}
+
+/** Where nobody worked for `min` or longer, between two moments. A command that only sits and waits is no work. */
+export function restsOf(lanes: Stretch[][], from: number, to: number, min = 15_000): Rest[] {
+  // Each lane is in order already: its pieces that follow one another are one, so there is little left to sort.
+  const busy: [number, number][] = []
+  for (const lane of lanes) {
+    let last: [number, number] | undefined
+    for (const s of lane) {
+      if (s.kind === 'wait' || s.to <= from || s.from >= to) continue
+      if (last && s.from <= last[1] + 1) last[1] = Math.max(last[1], s.to)
+      else busy.push((last = [s.from, s.to]))
+    }
+  }
+  busy.sort((a, b) => a[0] - b[0])
+  const out: Rest[] = []
+  let at = from
+  const gap = (end: number): void => {
+    if (end - at < min) return
+    const by = new Map<string, number>()
+    for (const lane of lanes) for (const s of lane) {
+      const ms = Math.min(s.to, end) - Math.max(s.from, at)
+      if (s.kind === 'wait' && ms > 0) by.set(s.text, (by.get(s.text) || 0) + ms)
+    }
+    const why = [...by].sort((a, b) => b[1] - a[1])[0]?.[0]
+    out.push({ from: at, to: end, ...(why ? { why } : {}) })
+  }
+  for (const [a, b] of busy) {
+    if (a > at) gap(a)
+    at = Math.max(at, b)
+  }
+  if (to > at) gap(to)
+  return out
 }
 
 /** The stretch under way at a moment, or the last one before it. */

@@ -20,6 +20,12 @@ export default async function checks(c: Ctx): Promise<void> {
   const think = row(1, { kind: 'thinking', text: 'Hm', streaming: true })
   c.same('scene: thoughts show while there is nothing else', pick(sceneOf([task, think], names), 'kind', 'of', 'streaming'), { kind: 'words', of: 'thinking', streaming: true })
 
+  const blank = row(1, { kind: 'thinking', text: '', streaming: true })
+  const reply = row(1, { kind: 'assistant', text: '', streaming: true })
+  c.same('scene: a thought or an answer without its first word hides nothing', [blank, reply].map((r) => sceneOf([task, r])?.kind), ['note', 'note'])
+  c.same('scene: with its first word it shows, though the words themselves go another way', [blank, reply].map((r) => pick(sceneOf([task, r], { wrote: (x) => x === r.id }), 'kind', 'of', 'streaming')), [{ kind: 'words', of: 'thinking', streaming: true }, { kind: 'words', of: 'answer', streaming: true }])
+  c.same('scene: and with nothing before it, it thinks', pick(sceneOf([reply]), 'kind', 'of'), { kind: 'words', of: 'thinking' })
+
   // ---- a file ----
   const write = tool(3, 'Write', undefined)
   const half: StepLive = { kind: 'file', path: 'src/a.ts', change: 'write', text: 'one\ntw', lines: 2 }

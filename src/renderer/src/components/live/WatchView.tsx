@@ -1,6 +1,6 @@
 import { Children, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, LayoutGrid, PanelRight } from 'lucide-react'
-import { stretchAt } from '@shared/worktime'
+import { restsOf, stretchAt } from '@shared/worktime'
 import { jobWords } from '@shared/own-work'
 import { agentKey, isBusy, useStore } from '@/store'
 import { cn, duration } from '@/lib/util'
@@ -12,6 +12,7 @@ import { useMeasured } from '../ultra/fit'
 import { useFacts } from '../team/facts'
 import { Since } from '../team/parts'
 import { revealItem } from '../chat/Transcript'
+import { wroteOf } from '@/lib/streams'
 import { hiddenOf, liveOf } from './feed'
 import { RestRow, Stage, Tile, useScene } from './AgentWindow'
 import { After } from './After'
@@ -57,7 +58,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   const auto = useMemo(() => {
     const seen = working.map((a) => {
       const key = agentKey(chatId, a.id)
-      return { id: a.id, busy: true, interest: interestOf(sceneOf(rows[a.id] || [], at === null ? { live: liveOf, hidden: hiddenOf(key) } : { at })) }
+      return { id: a.id, busy: true, interest: interestOf(sceneOf(rows[a.id] || [], at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key) } : { at })) }
     })
     const pick = pickStage(seen, held.current) || (held.current && inRun.has(held.current) ? held.current : leadId || null)
     held.current = pick
@@ -76,8 +77,11 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
   }, [live, runId, set])
   const ended = !!run && !run.live && at === null
   const over = at === null && (ui.tab === 'summary' || (ui.tab === null && ended && watched !== run.id))
+  const gaps = useMemo(() => restsOf(lanes.map((l) => l.lane), begin, end), [lanes, begin, end])
+  // Under the summary the timeline is a line of its own until it is asked for: the page above it needs the room.
+  const [unfolded, setUnfolded] = useState(false)
 
-  usePlay(playing, begin, end, at, useCallback((t: number) => set({ at: t }), [set]), useCallback(() => set({ playing: false, at: null }), [set]))
+  usePlay(playing, begin, end, gaps, at, useCallback((t: number) => set({ at: t }), [set]), useCallback(() => set({ playing: false, at: null }), [set]))
   const play = useCallback(() => set(playing ? { playing: false } : { playing: true, tab: 'work', ...(useLiveUi.getState().at === null ? { at: begin } : {}) }), [playing, begin, set])
 
   useEffect(() => {
@@ -171,7 +175,9 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
       </div>
       {over ? (
         <After
+          chatId={chatId}
           work={work}
+          rests={gaps}
           cwd={cwd}
           onPlay={play}
           onLook={(id, t) => set({ who: id, at: t, playing: false, tab: 'work' })}
@@ -207,7 +213,7 @@ export function WatchView({ chatId, tabs }: { chatId: string; tabs(now: 'work' |
           </aside>
         </div>
       )}
-      <Ribbon lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
+      <Ribbon folded={over && !unfolded} onFold={over ? (v) => setUnfolded(!v) : undefined} rests={gaps} lanes={lanes} run={run} runs={runs} now={now} at={at} playing={playing} beats={beats} active={over || grid ? null : stageId || null} leadId={leadId} onAt={onAt} onWho={onWho} onPlay={play} onRun={(id) => set({ ...freshLook, run: id })} />
       <span className="sr-only" aria-live="polite">{live ? `${n} at work` : over ? `Done in ${duration(run.to - run.from)}` : ''}</span>
     </div>
   )

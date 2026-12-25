@@ -37,7 +37,7 @@ export function groupCount(g: AgentGroup, phases: Map<string, AgentPhase>): Reac
   return (
     <span className="tabular">
       {g.members.length}
-      {asks ? <span className="text-warn"> · {asks} needs you</span> : busy ? <span> · {busy} working</span> : <span> · free</span>}
+      {asks ? <span className="text-warn"> · {asks} needs you</span> : busy ? <span> · {busy} working</span> : <span> · idle</span>}
     </span>
   )
 }
@@ -57,7 +57,7 @@ function MemberItem({ chatId, account, phase, onPick }: { chatId: string; accoun
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{account.name}</span>
         <span className={cn('block truncate text-[11.5px] leading-snug', phase === 'waiting' ? 'text-warn' : busy ? 'text-ink-2' : 'text-ink-3')}>
-          {phase === 'waiting' ? 'Needs your OK' : busy ? activity || 'Working' : account.role || (account.spawned?.gone ? 'Sent home' : 'Free')}
+          {phase === 'waiting' ? 'Needs your OK' : busy ? activity || 'Working' : account.role || (account.spawned?.gone ? 'Sent home' : 'Idle')}
         </span>
       </span>
     </DropdownMenu.Item>

@@ -19,7 +19,7 @@ export function tabWidth(a: Account, lead: boolean, dot: boolean): number {
   let w = 7 + (a.spawned ? 16 : 18) + 8 + textWidth(a.name, 13) + 12
   if (a.spawned) w += 16 // the small "started by" arrow in front, and its gap
   if (lead) w += 8 + textWidth('Lead', 11, 400)
-  if (dot) w += 8 + 6
+  if (dot) w += 8 + 10
   return Math.ceil(w)
 }
 

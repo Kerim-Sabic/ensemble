@@ -170,7 +170,7 @@ export function describeTool(name: string, input: unknown): ToolSummary {
       case 'skill_propose':
         return { icon: 'note', doing: 'Proposing a skill', done: 'Proposed a skill', target: oneLine(str(i.name), 60) }
       case 'vault_search':
-        return { icon: 'note', doing: 'Searching the vault', done: 'Searched the vault', target: oneLine(str(i.query), 60) }
+        return { icon: 'note', doing: 'Searching the notes', done: 'Searched the notes', target: oneLine(str(i.query), 60) }
       case 'vault_read':
         return { icon: 'note', doing: 'Reading note', done: 'Read note', target: noteName(str(i.note)) }
       case 'vault_save':

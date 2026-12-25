@@ -1,6 +1,6 @@
 import type { Ctx } from './ctx'
 import type { AgentState, Item } from '../../src/shared/types'
-import { kindOfStep, progressAt, runsOf, spentOn, stretchAt, stretchesOf, waitsInCommand } from '../../src/shared/worktime'
+import { kindOfStep, progressAt, restsOf, runsOf, spentOn, stretchAt, stretchesOf, waitsInCommand } from '../../src/shared/worktime'
 
 // Who did what when, from rows already on record. Made-up rows, exact times.
 export default async function checks(c: Ctx): Promise<void> {
@@ -69,6 +69,15 @@ export default async function checks(c: Ctx): Promise<void> {
   c.same('timeline: the longest step is one line however often it ran', spent.longest.map((x) => [x.text, x.ms, x.times, x.who]), [['Ran npm test', 100_000, 2, 'mate']])
   c.check('timeline: the shares add up to the work', spent.shares.reduce((a, x) => a + x.ms, 0) === spent.work && spent.people.every((p) => p.shares.reduce((a, x) => a + x.ms, 0) === p.ms))
   c.same('timeline: two at once are counted as two', spentOn({ a: stretchesOf([turn(10, 10)], undefined, s(99)), b: stretchesOf([turn(12, 6)], undefined, s(99)) }, s(0), s(20)).most, 2)
+
+  // ---- when nobody worked ----
+  const waited = spentOn({ a: stretchesOf(ask, st('idle'), s(99)) }, s(0), s(23))
+  c.same('timeline: waiting is no work, and is counted on its own', [waited.work, waited.waited, waited.shares.some((x) => x.kind === 'wait'), waited.longest[0].text], [6000, 17_000, false, 'Waited for you'])
+  const span = (from: number, to: number, kind: 'think' | 'run' | 'wait', text = 'x'): ReturnType<typeof stretchesOf>[number] => ({ id: id(), kind, from: s(from), to: s(to), text })
+  const quiet = [[span(0, 20, 'run'), span(20, 90, 'wait', 'Waited for you'), span(90, 95, 'think')], [span(5, 40, 'think'), span(200, 230, 'run')]]
+  c.same('timeline: where nobody was at work, for how long, and what for', restsOf(quiet, s(0), s(240)).map((r) => [(r.from - T) / 1000, (r.to - T) / 1000, r.why]), [[40, 90, 'Waited for you'], [95, 200, undefined]])
+  c.same('timeline: a short gap is no rest, and one at the end counts', restsOf(quiet, s(0), s(250)).length + restsOf([[span(0, 10, 'run'), span(20, 30, 'run')]], s(0), s(30)).length, 3)
+  c.same('timeline: a command that only waits is a rest too', restsOf([stretchesOf([user(0, 'x'), tool(1, 60, 'Bash', { command: 'sleep 60' }, 0), turn(63, 63)], st('idle'), s(99))], s(0), s(63)).map((r) => r.to - r.from), [60_000])
 
   // ---- going back ----
   c.same('timeline: what was under way at a moment', [stretchAt(lane, s(15))?.text, stretchAt(lane, s(35))?.text, stretchAt(lane, s(-5))], ['Wrote b.ts', 'Ran npm test', null])

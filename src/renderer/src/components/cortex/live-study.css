@@ -17,7 +17,7 @@
 .live-head { display: flex; align-items: center; gap: 10px; padding: 10px 18px 8px 12px; flex: none }
 .live-state { color: var(--ink-3); font-weight: 600 }
 .live-state.is-live { color: var(--topic) }
-.live-state.is-ok { color: var(--ok) }
+.live-state.is-ok { color: var(--ok-ink) }
 .live-replay { display: flex; align-items: center; gap: 8px; flex: none }
 .live-replay input { width: clamp(80px, 16cqw, 220px); accent-color: var(--topic) }
 .live-grid { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) clamp(262px, 27cqw, 340px); gap: 14px; padding: 0 16px 12px; min-height: 0 }

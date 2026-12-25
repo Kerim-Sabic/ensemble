@@ -5,6 +5,7 @@ import { goalLine, goalOpen, liveLoops } from '@shared/auto'
 import type { Account, AgentState, Chat, Folder } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, paceWord, type WindowBudget } from '@shared/budget'
 import { supplyNow, supplyWords } from '@shared/failover'
+import { reviewsDue, reviewWords } from '@shared/work-copies'
 import { leadOf, useAccounts, useLiveByChat, useStore, useWorkByAccount, useWorkSummary } from '@/store'
 import { accentVars, api, cn, dayBucket, folderLabel, relative } from '@/lib/util'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator, Tip } from './ui'
@@ -82,6 +83,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
     if (active) seenReplies.set(chat.id, replies)
   }, [active, chat.id, replies])
   const unread = !active && replies > (seenReplies.get(chat.id) ?? 0)
+  const reviews = reviewsDue(chat)
   const openChat = useStore((s) => s.openChat)
   const setModal = useStore((s) => s.setModal)
   const run = useStore((s) => s.run)
@@ -166,6 +168,7 @@ const ChatRow = memo(function ChatRow({ chat, active, live, waiting, folders, on
           <span className="flex shrink-0 items-center gap-1.5">
             <AutoMarks chat={chat} />
             {waiting && <span className="font-medium text-warn">Needs your OK</span>}
+            {!waiting && !live.length && reviews > 0 && <span className="tabular font-medium text-warn" title={reviewWords(reviews)}>{reviews} to review</span>}
             {unread && !waiting && (
               <Tip label="New reply" side="right">
                 <span className="size-[7px] rounded-full bg-link" aria-label="New reply" />
@@ -548,6 +551,8 @@ function NowButton() {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
   const { working, chats, waiting } = useWorkSummary()
+  const all = useStore((s) => s.chats)
+  const reviews = useMemo(() => all.reduce((n, c) => n + reviewsDue(c), 0), [all])
   const on = view === 'now'
   return (
     <button
@@ -556,9 +561,12 @@ function NowButton() {
     >
       <Activity className={cn('size-[15px] shrink-0', working > 0 && 'text-ok')} strokeWidth={1.9} />
       <span className="min-w-0 flex-1 truncate text-left font-medium whitespace-nowrap">Mission control</span>
-      {waiting && <span className="size-[7px] animate-pulse-soft rounded-full bg-warn" title="Something needs your OK" />}
-      <span title={working ? `${working} working in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : undefined} className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', working ? 'text-ink-2' : 'text-ink-4')}>
-        {working ? (chats > 1 ? `${working} in ${chats} chats` : `${working} working`) : 'All quiet'}
+      {waiting > 0 && <span aria-hidden className="size-[7px] animate-pulse-soft rounded-full bg-warn" />}
+      <span
+        title={[working ? `${working} at work in ${chats} ${chats === 1 ? 'chat' : 'chats'}` : '', waiting ? `${waiting} of them ${waiting === 1 ? 'waits' : 'wait'} for your answer` : '', reviews ? reviewWords(reviews) : ''].filter(Boolean).join(' · ') || undefined}
+        className={cn('tabular shrink-0 text-[11px] whitespace-nowrap', waiting || (reviews && !working) ? 'font-medium text-warn' : working ? 'text-ink-2' : 'text-ink-3')}
+      >
+        {waiting ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} you` : working ? `${working} working` : reviews ? `${reviews} to review` : 'All quiet'}
       </span>
     </button>
   )

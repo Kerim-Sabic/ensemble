@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, CircleAlert, GitBranch, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, CircleAlert, GitBranch, GitCommitHorizontal, HardDrive, X } from 'lucide-react'
 import type { WorktreeReview } from '@shared/types'
-import { lossWords, MERGE_WORDS, type Loss } from '@shared/work-copies'
+import { awaitsReview, lossWords, MERGE_WORDS, type Loss } from '@shared/work-copies'
 import { useStore } from '@/store'
 import { accentVars, api, cn, errorText, relative } from '@/lib/util'
 import { Button, IconButton, Modal, Segmented, Spinner, Tip, inputClass } from './ui'
@@ -19,6 +19,8 @@ export function ReviewDialog() {
   const target = useStore((s) => (s.modal?.kind === 'review' ? s.modal : null))
   const task = useStore((s) => (target ? s.tasks[target.chatId]?.find((t) => t.id === target.taskId) : undefined))
   const to = useStore((s) => (task ? s.members[task.to] : undefined))
+  // The other finished changes of this chat, so that one look leads to the next.
+  const line = useStore((s) => (target ? (s.tasks[target.chatId] || []).filter((t) => awaitsReview(t) || t.id === target.taskId).map((t) => t.id).join('|') : ''))
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const [review, setReview] = useState<WorktreeReview | null | undefined>(undefined)
@@ -31,7 +33,7 @@ export function ReviewDialog() {
   const [feedback, setFeedback] = useState('')
   const [discarding, setDiscarding] = useState(false)
   const [loss, setLoss] = useState<Loss | null>(null)
-  const [busy, setBusy] = useState<'merge' | 'changes' | 'discard' | null>(null)
+  const [busy, setBusy] = useState<'merge' | 'changes' | 'discard' | 'all' | null>(null)
   const [problem, setProblem] = useState<{ text: string; files?: string[] } | null>(null)
   const close = (): void => setModal(null)
 
@@ -85,6 +87,9 @@ export function ReviewDialog() {
   const open = wt.state === 'active'
   const working = task.status === 'running' || task.status === 'queued'
   const conflicts = review?.conflicts || []
+  const ids = line.split('|')
+  const place = ids.indexOf(target.taskId)
+  const turn = (by: 1 | -1): void => setModal({ kind: 'review', chatId: target.chatId, taskId: ids[(place + by + ids.length) % ids.length] })
   const added = review?.files.reduce((n, f) => n + (f.added || 0), 0) || 0
   const removed = review?.files.reduce((n, f) => n + (f.removed || 0), 0) || 0
 
@@ -111,7 +116,35 @@ export function ReviewDialog() {
         load()
         return
       }
+      const next = ids.find((id, i) => i > place) || ids.find((id) => id !== target.taskId)
       toast(kind === 'merge' ? (found ? 'Existing merge recorded. Branch and files kept.' : `Merged into ${wt.base}.${r.kept ? ` Its folder stays: ${r.kept}` : r.aside ? ` ${r.aside}` : ''}`) : kind === 'changes' ? `Sent back to ${to?.name || 'the teammate'}.` : task.parallel ? 'Set aside. Branch and files kept.' : `Discarded. ${r.aside || 'It can be brought back for 30 days, in Settings, Work copies.'}`)
+      if (next) setModal({ kind: 'review', chatId: target.chatId, taskId: next })
+      else close()
+    } catch (e) {
+      setProblem({ text: errorText(e) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** One after the other, as if each had been merged by hand. It stops at the first that cannot go in, and shows that one. */
+  const all = useStore.getState().tasks[target.chatId]?.filter(awaitsReview) || []
+  const mergeAll = async (): Promise<void> => {
+    setBusy('all')
+    setProblem(null)
+    let n = 0
+    try {
+      for (const t of all) {
+        const r = await api.worktreeMerge(target.chatId, t.id)
+        if (!r.ok) {
+          toast(`${n ? `Merged ${n} of ${all.length}. ` : ''}“${t.title}” could not go in: ${r.error || 'it needs a look.'}`, 'warn')
+          if (t.id === target.taskId) load()
+          else setModal({ kind: 'review', chatId: target.chatId, taskId: t.id })
+          return
+        }
+        n++
+      }
+      toast(`Merged all ${n} into ${wt.base}.`)
       close()
     } catch (e) {
       setProblem({ text: errorText(e) })
@@ -137,8 +170,19 @@ export function ReviewDialog() {
         </div>
         {review && (added > 0 || removed > 0) && (
           <span className="tabular shrink-0 font-mono text-[11.5px]">
-            <span className="text-ok">+{added}</span>
-            <span className="ml-1.5 text-bad">−{removed}</span>
+            {added > 0 && <span className="text-ok">+{added}</span>}
+            {removed > 0 && <span className="ml-1.5 text-bad">−{removed}</span>}
+          </span>
+        )}
+        {ids.length > 1 && (
+          <span className="flex shrink-0 items-center text-[12px] text-ink-3">
+            <IconButton label="The one before" disabled={!!busy} onClick={() => turn(-1)}>
+              <ChevronLeft className="size-[15px]" />
+            </IconButton>
+            <span className="tabular px-0.5">{place + 1} of {ids.length} to review</span>
+            <IconButton label="The next one" disabled={!!busy} onClick={() => turn(1)}>
+              <ChevronRight className="size-[15px]" />
+            </IconButton>
           </span>
         )}
         <IconButton label="Close" onClick={close}>
@@ -354,6 +398,11 @@ export function ReviewDialog() {
                   {!wt.accepting && <Button variant="secondary" disabled={working || !!busy} onClick={() => setAsking(true)}>
                     Ask for changes
                   </Button>}
+                  {all.length > 1 && !all.some((t) => t.parallel) && !working && (
+                    <Button variant="secondary" disabled={!!busy} onClick={() => void mergeAll()} title={`${all.map((t) => t.title).join('\n')}\n\nOne after the other. It stops at the first that does not go in cleanly.`}>
+                      {busy === 'all' ? <Spinner className="size-3.5" /> : null} Merge all {all.length}
+                    </Button>
+                  )}
                   {wt.accepting && !found ? (
                     <Button variant="secondary" disabled={!!busy || review === undefined} onClick={() => { setProblem(null); load() }}>Check Git again</Button>
                   ) : (

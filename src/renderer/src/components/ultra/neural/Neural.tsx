@@ -158,7 +158,7 @@ export const WORD: Record<NeuronState, string> = {
   waiting: 'Waiting',
   done: 'Done',
   trouble: 'Needs attention',
-  idle: 'Free',
+  idle: 'Idle',
   gone: 'Sent home',
 }
 

@@ -42,7 +42,7 @@ import { drafts, newSlot } from './components/chat/drafts'
 import { settleMoves } from './components/chat/moves'
 import { beatNow } from './lib/beat'
 import { appendStream, takeStream, tell } from './lib/streams'
-import { takeLive } from './components/live/feed'
+import { stir, takeLive } from './components/live/feed'
 import { useLiveUi } from './components/live/ui'
 
 /**
@@ -475,7 +475,7 @@ export const useStore = create<State>((set, get) => {
     if (ev.type === 'item-delta') {
       // Text being written goes straight to the row that shows it, not through the store:
       // putting it here would redraw the whole chat a dozen times a second per agent.
-      if (s.loaded[ev.chatId] || arrived.has(k)) appendStream(ev.id, ev.text)
+      if ((s.loaded[ev.chatId] || arrived.has(k)) && appendStream(ev.id, ev.text)) stir(k)
       return null
     }
     if (ev.type === 'item') {
@@ -1090,21 +1090,21 @@ export function useLiveByChat(): Map<string, { live: Account[]; waiting: boolean
 }
 
 /** How much is going on across every chat. Exported for measuring. */
-export function workSummary(s: Pick<State, 'agents'>): { working: number; chats: number; waiting: boolean } {
+export function workSummary(s: Pick<State, 'agents'>): { working: number; chats: number; waiting: number } {
   let working = 0
-  let waiting = false
+  let waiting = 0
   const chats = new Set<string>()
   for (const st of Object.values(s.agents)) {
     if (!atWork(st)) continue
     working++
     chats.add(st.chatId)
-    if (st.phase === 'waiting') waiting = true
+    if (st.phase === 'waiting') waiting++
   }
   return { working, chats: chats.size, waiting }
 }
 
-/** How much is going on across every chat: agents at work, in how many chats, and whether one waits for you. */
-export const useWorkSummary = (): { working: number; chats: number; waiting: boolean } => useStore(useShallow(workSummary))
+/** How much is going on across every chat: agents at work, in how many chats, and how many of them wait for you. */
+export const useWorkSummary = (): { working: number; chats: number; waiting: number } => useStore(useShallow(workSummary))
 
 /** What each sign-in is doing, as text. Exported for measuring. */
 export function accountWorkSignature(s: Pick<State, 'agents' | 'members'>): string {

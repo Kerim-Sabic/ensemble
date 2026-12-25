@@ -45,6 +45,11 @@ export function takeLive(ev: LiveEvent): void {
       if (kept.size > KEEP) kept.delete(kept.keys().next().value as string)
     }
   }
+  stir(key)
+}
+
+/** Something new to see in an agent's window. Its first words count too, though the words themselves go their own way. */
+export function stir(key: string): void {
   version.set(key, (version.get(key) || 0) + 1)
   if (!heard.get(key)?.size) return
   dirty.add(key)

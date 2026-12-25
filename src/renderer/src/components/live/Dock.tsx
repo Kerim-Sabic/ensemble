@@ -7,7 +7,7 @@ import { jobWords } from '@shared/own-work'
 import { agentKey, focusOf, isBusy, isWaiting, leadOf, useChatAgents, useStore } from '@/store'
 import { accentVars, cn } from '@/lib/util'
 import { planFrom } from '@/lib/derive'
-import { labelOf } from '@/lib/scene'
+import { labelOf, type Scene } from '@/lib/scene'
 import { useLazyStore } from '@/lib/lazy'
 import { rendered } from '@/lib/perf'
 import { Orb, OrbStack } from '../Orb'
@@ -24,6 +24,8 @@ import './live.css'
 
 // Above the message box while anyone is at work: who is on what, how far it is, and a small live window for each of
 // them. The one place in a chat that says so; the transcript keeps what was said and what came of it.
+
+type Asked = Extract<Scene, { kind: 'need' }>['item']
 
 const NO_TASKS: Task[] = []
 const NO_ITEMS: Item[] = []
@@ -81,45 +83,54 @@ function useQuiet(run: AgentState | undefined): string {
   return text
 }
 
-function Progress({ done, total, what }: { done: number; total: number; what: string }) {
+function Progress({ done, total, of, what }: { done: number; total: number; of: 'tasks' | 'steps'; what: string }) {
   return (
     <span className="ld-progress" title={what}>
       <span className="ld-track" aria-hidden><i style={{ width: `${(100 * done) / Math.max(1, total)}%` }} /></span>
-      <span className="tabular">{done} of {total}</span>
+      <span className="tabular">{done} of {total} {of}</span>
     </span>
   )
 }
 
-/** What a lone agent is making, across the whole width. Nothing until there is something to see. */
-const Peek = memo(function Peek({ chatId, account }: { chatId: string; account: Account }) {
-  const { scene } = useScene(chatId, account.id, null, true, true)
-  if (!scene) return null
+/** The question itself, answered here: whoever asks is in another part of the chat, and nobody should have to go and look. */
+const AskHere = memo(function AskHere({ chatId, accountId, item }: { chatId: string; accountId: string; item: Asked }) {
+  const account = useStore((s) => s.members[accountId])
+  const scene = useMemo(() => ({ kind: 'need' as const, id: item.id, item }), [item])
   return (
-    <button type="button" className="ld-peek" style={accentVars(account.accent)} onClick={() => openWork({ who: account.id })} aria-label={`Watch ${account.name}`}>
-      <SceneView scene={scene} small chatId={chatId} accountId={account.id} now />
-    </button>
+    <div className="ld-ask" style={accentVars(account?.accent)}>
+      <SceneView scene={scene} chatId={chatId} accountId={accountId} now />
+    </div>
   )
 })
 
-/** "Writing Pricing.tsx +42" for a lone agent: what it is on, from its window where that knows more than its last word. */
-function Now({ chatId, run, account }: { chatId: string; run: AgentState; account: Account | undefined }) {
+/** The request itself, in a line: what it wants to run, what it asks, where to sign in. */
+const askLine = (it: Asked): string => (it.kind === 'permission' ? it.title : it.kind === 'question' ? it.questions[0]?.question || '' : it.site)
+
+const ASKS: Record<Asked['kind'], string> = { permission: 'needs your OK', question: 'has a question for you', signin: 'needs you to sign in' }
+
+/** "Build the pricing page · Writing Pricing.tsx +42" for a lone agent: its task, and what it is on, from its window where that knows more than its last word. */
+function Now({ chatId, run, account, task }: { chatId: string; run: AgentState; account: Account | undefined; task?: string }) {
   const { scene } = useScene(chatId, run.accountId, null, true, true)
   const cwd = useStore((s) => s.chats.find((c) => c.id === chatId)?.cwd)
   const label = scene?.kind === 'code' && scene.writing ? labelOf(scene, cwd) : null
   return (
     <>
       <span className="shrink-0 font-medium text-ink">{account?.name || 'Teammate'}</span>
+      {task && <span className="ld-task" title={task}>{task}</span>}
       <span className={cn('min-w-0 truncate', run.phase !== 'waiting' && 'shimmer-text')}>{label ? `${label.word} ${label.title}` : run.activity || 'Working'}</span>
       {label && <Counts plus={label.plus} minus={label.minus} className="text-[11.5px]" />}
     </>
   )
 }
 
+const pick = (who: string): void => openWork({ who })
+
 /** `rests`: agents whose reply has ended while something they left running goes on. They are named when nobody is at work. */
 function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[]; rests: AgentState[]; slim?: boolean }) {
   rendered('LiveDock')
   const members = useStore((s) => s.members)
   const lead = useStore((s) => leadOf(s, chatId))
+  const focus = useStore(focusOf)
   const setFocus = useStore((s) => s.setFocus)
   const tasks = useStore((s) => s.tasks[chatId] ?? NO_TASKS)
   const leadKey = lead ? agentKey(chatId, lead.id) : ''
@@ -148,6 +159,14 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
   const rest = first ? undefined : rests[0]
   const quiet = useQuiet(busy.length === 1 ? first : undefined)
   const needs = runs.filter((r) => r.phase === 'waiting')
+  const asks = needs[0]
+  const asked = useStore((s) => {
+    const it = asks?.pendingItemId ? s.items[agentKey(chatId, asks.accountId)]?.find((i) => i.id === asks.pendingItemId) : undefined
+    return it && (it.kind === 'permission' || it.kind === 'question' || it.kind === 'signin') && it.status === 'pending' ? it : undefined
+  })
+  // In the chat that is open the question is right above; one from another agent is put here.
+  const here = !slim && asks && asked && asks.accountId !== focus ? asked : undefined
+  const taskOf = (r: AgentState): string | undefined => (r.taskId ? tasks.find((t) => t.id === r.taskId)?.title : undefined)
   const who = first && members[first.accountId]
   const [done, total, step] = plan.split('|')
   const steps = Number(total) || 0
@@ -158,8 +177,10 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
     if (r.pendingItemId) revealItem(r.chatId, r.accountId, r.pendingItemId)
   }
   const many = shown.length > 1
-  const windows = open && !slim && shown.length > 0
-  const says = needs.length ? `${members[needs[0].accountId]?.name || 'A teammate'} needs you` : many ? `${shown.length} at work` : ''
+  // One window that belongs to whoever waits for an answer has nothing to show but the question.
+  const windows = open && !slim && !here && shown.length > 0 && (many || !needs.length)
+  const names = shown.map((id) => members[id]?.name || 'a teammate')
+  const says = asks ? `${members[asks.accountId]?.name || 'A teammate'} ${asked ? ASKS[asked.kind] : 'needs your OK'}` : names.length === 2 ? `${names[0]} and ${names[1]}` : many ? `${shown.length} at work` : ''
   return (
     <section className="ld" data-needs={needs.length > 0 || undefined} data-many={many || undefined} aria-label="At work now">
       <span role="status" className="sr-only">{says || (who ? `${who.name} is at work` : rest ? `${members[rest.accountId]?.name || 'A teammate'} is waiting for something it started` : '')}</span>
@@ -179,7 +200,8 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
           {needs.length > 0 ? (
             <>
               <span className="shrink-0 font-medium text-ink">{says}</span>
-              <span className="min-w-0 truncate">{needs[0].activity}</span>
+              {!here && <span className="min-w-0 truncate">{asked ? askLine(asked) : asks.activity}</span>}
+              {needs.length > 1 && <span className="shrink-0">{needs.length - 1} more waiting</span>}
             </>
           ) : rest ? (
             <>
@@ -190,28 +212,34 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
             <span className="truncate">{waiting ? taskLabel(waiting) : 'Nothing under way'}</span>
           ) : many ? (
             <>
-              <span className="shrink-0 font-medium text-ink">{says}</span>
-              <span className="min-w-0 truncate">{step || work.headline}</span>
+              <span className="shrink-0 font-medium text-ink" title={names.length > 2 ? names.join(', ') : undefined}>{says}</span>
+              {/* The plan's step is what they are all there for. What each of them is on is in its own window. */}
+              <span className="min-w-0 truncate">{step || (work.issues ? work.headline : '')}</span>
             </>
           ) : (
-            <Now chatId={chatId} run={first} account={who} />
+            <Now chatId={chatId} run={first} account={who} task={taskOf(first)} />
           )}
         </div>
         {quiet && !needs.length && <span className="ld-quiet">{quiet}</span>}
         {rest && <span className="ld-quiet">Goes on by itself</span>}
-        {needs.length > 0 && (
-          <button type="button" className="ld-act ld-act-first" onClick={() => show(needs[0])}>
+        {asks && (here ? (
+          <button type="button" className="ld-act" title={`Go to ${members[asks.accountId]?.name || 'its'} chat, with what led up to this`} onClick={() => show(asks)}>
+            See why <ArrowUpRight className="size-3.5" />
+          </button>
+        ) : (
+          <button type="button" className="ld-act ld-act-first" onClick={() => show(asks)}>
             Answer <ArrowUpRight className="size-3.5" />
           </button>
-        )}
+        ))}
         {!needs.length && queuedId && first && (
           <button type="button" className="ld-act" title="Your waiting message: send it now, change it or take it back" onClick={() => { setFocus(first.accountId); revealItem(first.chatId, first.accountId, queuedId) }}>
             Your message waits
           </button>
         )}
-        {work.count > 1 ? <Progress done={work.done} total={work.count} what={`${work.summary} · tasks handed out`} /> : steps > 1 ? <Progress done={Number(done) || 0} total={steps} what="Steps of the plan" /> : null}
-        <TimeLeft chatId={chatId} />
-        {first && begin ? (
+        {/* While someone waits for an answer, how far and how long can wait too. */}
+        {asks ? null : work.count > 1 ? <Progress of="tasks" done={work.done} total={work.count} what={`${work.summary} · tasks handed out`} /> : steps > 1 ? <Progress of="steps" done={Number(done) || 0} total={steps} what="Steps of the plan" /> : null}
+        {!asks && <TimeLeft chatId={chatId} />}
+        {asks ? null : first && begin ? (
           <RunDetails runs={runs}>
             <button type="button" className="ld-clock" aria-label="Run details" title="How each of them is getting on">
               <Since at={begin} />
@@ -226,22 +254,23 @@ function Dock({ chatId, runs, rests, slim }: { chatId: string; runs: AgentState[
             Live
           </button>
         </Tip>
-        {!slim && shown.length > 0 && (
+        {!slim && !here && shown.length > 0 && (many || !needs.length) && (
           <IconButton label={open ? 'Hide the windows' : 'Show what they are doing'} side="top" aria-expanded={open} onClick={() => setOpen(!open)} className="-ml-0.5 size-6 rounded-[7px] text-ink-3">
             <ChevronDown className={cn('size-3.5 transition-transform duration-200', !open && 'rotate-180')} />
           </IconButton>
         )}
       </div>
-      {windows && (many ? (
+      {here && <AskHere key={here.id} chatId={chatId} accountId={asks!.accountId} item={here} />}
+      {/* The same windows for one as for many: whoever is there stays in place as others come and go. */}
+      {windows && (
         <div className="ld-windows">
           {shown.slice(0, FEW).map((id) => {
             const a = members[id]
-            return a ? <Tile key={id} chatId={chatId} account={a} lead={id === lead?.id} at={null} onPick={(x) => openWork({ who: x })} /> : null
+            const run = busy.find((r) => r.accountId === id)
+            return a ? <Tile key={id} chatId={chatId} account={a} lead={id === lead?.id} task={run && taskOf(run)} doing={run?.activity || 'Thinking'} alone={!many} at={null} onPick={pick} /> : null
           })}
         </div>
-      ) : who ? (
-        <Peek key={who.id} chatId={chatId} account={who} />
-      ) : null)}
+      )}
     </section>
   )
 }

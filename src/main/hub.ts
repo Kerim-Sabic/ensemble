@@ -152,7 +152,7 @@ import { createWorktree, diffOf, freeGb, mergeWorktree, reviewWorktree } from '.
 import { WorkCopies } from './copies'
 import { breathe, dropMerged, insideOf, type Loss } from './worktree-clean'
 import { gitRoot } from './repository'
-import { asideWords } from '@shared/work-copies'
+import { asideWords, reviewsIn } from '@shared/work-copies'
 import { addUsage, costDelta, nextBase, usageDelta, type TurnUsage } from '@shared/usage'
 import { paidBy, paidWords, usedLine } from '@shared/billing'
 import type { LedgerRow } from '@shared/usage-report'
@@ -1524,7 +1524,9 @@ export class Hub implements SessionHost {
 
   // The same for the window, one agent at a time (open-parts.ts).
   aboutChat(id: string): { chat: Chat; tasks: Task[] } {
-    return { chat: this.need(id), tasks: this.tasksOf(id) }
+    const tasks = this.tasksOf(id)
+    this.countReviews(id)
+    return { chat: this.need(id), tasks }
   }
   agentsIn(id: string): string[] {
     return this.inChat(this.need(id)).map((a) => a.id)
@@ -5637,7 +5639,21 @@ ${task.brief}`.slice(0, 3000)
       this.taskWrites.put(file, () => this.tasksOf(chatId))
     }
     this.emit({ type: 'task', task })
+    this.countReviews(chatId)
     return true
+  }
+
+  /** How much finished work in this chat waits for the person, kept on the chat: the sidebar and Mission control say it without its tasks. */
+  private countReviews(chatId: string): void {
+    const chat = this.chats.get(chatId)
+    const list = this.tasks.get(chatId)
+    if (!chat || !list) return
+    const next = reviewsIn(list)
+    if (chat.toReview?.n === next?.n && chat.toReview?.at === next?.at) return
+    if (next) chat.toReview = next
+    else delete chat.toReview
+    this.saveChats()
+    this.emit({ type: 'chat', chat })
   }
 
   /** Tasks are numbered within their chat (t1, t2, …), so a task is always looked up in its chat. */
@@ -8512,6 +8528,7 @@ ${task.brief}`.slice(0, 3000)
           return {ok:false,error:'Git merged the changes. Check storage and reopen this review to record the existing merge.'}
         }
         this.emit({type:'task',task})
+        this.countReviews(chatId)
         if (r.recovered) {
           this.worktreeTold(task,'Recorded existing merge '+r.sha.slice(0,12)+' on '+wt.base+'. The branch and worktree were left untouched.')
           return {ok:true}
@@ -8866,6 +8883,7 @@ ${task.brief}`.slice(0, 3000)
       for (const id of [...this.chats.keys()]) {
         const first = !this.tasks.has(id)
         if (this.chats.has(id)) this.tasksOf(id)
+        this.countReviews(id)
         if (first || ++n % 50 === 0) await breathe()
       }
     },

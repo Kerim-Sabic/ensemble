@@ -22,13 +22,18 @@ export function tell(): void {
   beatNow()
 }
 
-/** More text for a row that is being written. */
-export function appendStream(id: string, text: string): void {
-  extra.set(id, (extra.get(id) || '') + text)
+/** More text for a row that is being written. True for the first of it. */
+export function appendStream(id: string, text: string): boolean {
+  const had = extra.get(id) || ''
+  extra.set(id, had + text)
   dirty.add(id)
   // A window nobody can see draws no frames, so nothing is redrawn until it is looked at again.
   if (!frame) frame = requestAnimationFrame(tell)
+  return !had && !!text
 }
+
+/** Whether any words have come for a row since the store last heard about it. */
+export const wroteOf = (id: string): boolean => !!extra.get(id)
 
 /** The row is finished or was replaced: hand back what was held for it and forget it. */
 export function takeStream(id: string): string {

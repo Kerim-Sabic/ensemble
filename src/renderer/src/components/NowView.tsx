@@ -1,7 +1,7 @@
 import { PROVIDER_NAMES } from '@shared/types'
 import { ActivityLabel } from './ActivityLabel'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Activity, MoonStar, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, ListChecks, Maximize2, MessageSquareText, Pause, Play, Repeat, RotateCcw, Search, ShieldQuestion, Sparkles, Square, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
+import { Activity, MoonStar, ArrowUpRight, Check, CircleDashed, CornerDownRight, FolderOpen, GitMerge, ListChecks, Maximize2, MessageSquareText, Pause, Play, Repeat, RotateCcw, Search, ShieldQuestion, Sparkles, Square, SquarePen, Target, TriangleAlert, X } from 'lucide-react'
 import { countdown, goalLine, goalOpen, liveLoops, loopLine } from '@shared/auto'
 import type { Account, AgentState, Chat, Item, Task } from '@shared/types'
 import { adviseModel, budgetOf, hoursLabel, modelForTier, type WindowBudget } from '@shared/budget'
@@ -159,7 +159,7 @@ const AgentCard = memo(function AgentCard({ chatId, account, lead, by, onOpen }:
         ) : st?.phase === 'error' ? (
           <span className="text-bad">Stopped with a problem</span>
         ) : (
-          <span className="text-ink-4">Free</span>
+          <span className="text-ink-4">Idle</span>
         )}
       </div>
       {busy && earlier.length > 0 && (
@@ -348,7 +348,7 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
           <div className="flex items-baseline justify-between gap-3 text-[11.5px]">
             <span className={cn('min-w-0 truncate', current ? 'text-ink-2' : 'text-ink-3')}>{current ? current.active || current.text : done === plan.length ? 'Plan finished' : 'Plan'}</span>
             <span className="tabular shrink-0 text-ink-3">
-              {done} of {plan.length}
+              {done} of {plan.length} steps
             </span>
           </div>
           <div className="mt-1.5 flex gap-[3px]">
@@ -401,7 +401,7 @@ function ChatCard({ chat, accounts, leadId, want }: { chat: Chat; accounts: Acco
   )
 }
 
-const WHY_ICON = { ok: ShieldQuestion, asked: ShieldQuestion, goal: Target, resume: RotateCcw, failed: TriangleAlert, reply: MessageSquareText }
+const WHY_ICON = { ok: ShieldQuestion, asked: ShieldQuestion, goal: Target, resume: RotateCcw, failed: TriangleAlert, review: GitMerge, reply: MessageSquareText }
 
 /** What this chat waits on from the user, as the first thing in its card: one click opens it at the very row. */
 function NextStep({ want }: { want: Want }) {

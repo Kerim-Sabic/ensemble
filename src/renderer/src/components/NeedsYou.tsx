@@ -1,4 +1,4 @@
-import { ArrowUpRight, Inbox, MessageSquareText, RotateCcw, ShieldQuestion, Target, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, GitMerge, Inbox, MessageSquareText, RotateCcw, ShieldQuestion, Target, TriangleAlert } from 'lucide-react'
 import { useStore } from '@/store'
 import { cn, folderLabel, relative } from '@/lib/util'
 import { goWant } from '@/lib/goto'
@@ -10,6 +10,7 @@ const ICON: Record<WantWhy | 'inbox', typeof Inbox> = {
   goal: Target,
   resume: RotateCcw,
   failed: TriangleAlert,
+  review: GitMerge,
   reply: MessageSquareText,
   inbox: Inbox,
 }

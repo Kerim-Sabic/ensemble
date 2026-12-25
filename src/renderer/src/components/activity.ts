@@ -3,6 +3,9 @@
 // (and how much of it finished while they were away). Pure, so scripts/checks/activity57.ts holds it.
 
 import type { AgentPhase, Task } from '@shared/types'
+import { awaitsReview } from '@shared/work-copies'
+
+export { awaitsReview }
 
 /** Something only the person can move on. Most urgent first, in the order of `NEED_ORDER`. */
 export interface Need {
@@ -38,9 +41,6 @@ export interface Work {
   fresh: Set<string>
   total: number
 }
-
-/** A task that waits for the person: finished in its own worktree, not merged or thrown away yet. */
-export const awaitsReview = (t: Task | undefined): boolean => !!t && t.status === 'done' && t.worktree?.state === 'active'
 
 /**
  * `away`: from the last time this chat's panel was looked at to when it was opened now; null the first

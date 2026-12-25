@@ -44,6 +44,8 @@ export interface SceneFrom {
   /** The moment to look at. Left out: now. */
   at?: number
   live?(id: string): StepLive | undefined
+  /** Whether a row that is still being written has words by now: they do not go through its row. */
+  wrote?(id: string): boolean
   /** A brief or a question being written, which has no row yet. */
   hidden?: { id: string; name: string }
   /** What a teammate is called, for the words around a brief. */
@@ -60,7 +62,7 @@ const CUT = /\n… \d+ more characters$/
 const REACH = 400
 
 export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
-  const { at, live = () => undefined, hidden, nameOf = (x) => x, steps } = from
+  const { at, live = () => undefined, wrote = () => false, hidden, nameOf = (x) => x, steps } = from
   if (hidden && at === undefined && !steps) {
     const w = live(hidden.id)
     if (w?.kind === 'input' && (w.text || w.title)) {
@@ -71,6 +73,9 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
   }
   const end = at === undefined ? items.length : firstAfter(items, at + 1)
   let words: Scene | null = null
+  let spoken = false
+  // A row without its first word yet hides nothing: the window keeps what it had.
+  const says = (it: { id: string; text: string; streaming?: boolean }): boolean => !!it.text.trim() || (!!it.streaming && at === undefined && wrote(it.id))
   for (let i = end - 1; i >= Math.max(0, end - REACH); i--) {
     const it = items[i]
     if (steps && !/^(?:tool|screen|image)$/.test(it.kind)) {
@@ -85,11 +90,14 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
         break
       case 'assistant': {
         // Words between two steps count too: they stay until the next step has something to show.
-        if (it.text.trim() || it.streaming) return { kind: 'words', id: it.id, of: 'answer', text: it.text, streaming: !!it.streaming && at === undefined }
+        if (says(it)) return { kind: 'words', id: it.id, of: 'answer', text: it.text, streaming: !!it.streaming && at === undefined }
+        if (!words && it.streaming) words = { kind: 'words', id: it.id, of: 'thinking', text: '', streaming: at === undefined }
         break
       }
       case 'thinking':
-        if (!words && (it.text.trim() || it.streaming)) words = { kind: 'words', id: it.id, of: 'thinking', text: it.text, streaming: !!it.streaming && at === undefined }
+        if (spoken || !(says(it) || (!words && it.streaming))) break
+        words = { kind: 'words', id: it.id, of: 'thinking', text: it.text, streaming: !!it.streaming && at === undefined }
+        spoken = says(it)
         break
       case 'tool': {
         if (it.parentId) break
@@ -110,11 +118,11 @@ export function sceneOf(items: Item[], from: SceneFrom = {}): Scene | null {
         return { kind: 'note', id: it.id, icon: 'ask', title: it.text.length > 90 ? `Question for ${nameOf(it.to)}` : it.text, about: it.status === 'answered' ? `${nameOf(it.to)} answered` : `Asked ${nameOf(it.to)}`, text: it.answer || (it.text.length > 90 ? it.text : ''), writing: false, to: it.to }
       case 'peer':
         // Where its present work began: until it has something of its own to show, the window shows what it was asked.
-        if (words) return words
+        if (spoken) return words
         return { kind: 'note', id: it.id, icon: it.tag === 'question' ? 'ask' : 'brief', title: it.title || (it.tag === 'message' ? `Note from ${nameOf(it.from)}` : it.tag === 'question' ? `Question from ${nameOf(it.from)}` : 'A report'), about: it.tag === 'task' ? `Task from ${nameOf(it.from)}` : `From ${nameOf(it.from)}`, text: it.text, writing: false, from: it.from }
       case 'user':
         if (it.withdrawn || it.queued || it.steered) break
-        if (words) return words
+        if (spoken) return words
         return { kind: 'note', id: it.id, icon: 'brief', title: '', about: 'You asked', text: it.text, writing: false }
     }
   }

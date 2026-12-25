@@ -50,7 +50,7 @@ function Pane({ chatId, account, isLead }: { chatId: string; account: Account; i
             ) : state?.phase === 'error' ? (
               <span className="text-bad">Stopped with a problem</span>
             ) : (
-              <span className="text-ink-3">{task ? task.title : 'Free'}</span>
+              <span className="text-ink-3">{task ? task.title : 'Idle'}</span>
             )}
           </div>
         </div>

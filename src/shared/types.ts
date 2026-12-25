@@ -410,6 +410,8 @@ export interface Chat {
   pace?: Pace
   /** The time the person gave for the work in hand, when they gave one. It stays, with how it ended, until the next one. */
   timeBox?: TimeBox
+  /** Finished work that waits for the person's review in copies of its own: how many, and when the last of it finished. Set by the app. */
+  toReview?: { n: number; at: number }
   /**
    * True while the lead works in Go crazy: a Go crazy run under way, or a goal set in Go crazy that
    * is not over yet. Set by the app; arrives with the usual `chat` event.

@@ -38,7 +38,7 @@
 .lv-live { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; flex-shrink: 0; }
 .lv-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); animation: pulse-soft 1.8s ease-in-out infinite; }
 .lv-past i { background: var(--ink-4); animation: none; }
-.lv-done { color: var(--ok); }
+.lv-done { color: var(--ok-ink); }
 
 /* one large, the rest beside it */
 .lv-focus { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(248px, 27%, 340px); gap: 12px; padding: 0 16px 14px; }
@@ -58,6 +58,8 @@
 }
 .lv-follow { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; font-weight: 500; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); flex-shrink: 0; }
 .lv-follow:hover { background: var(--hover); color: var(--ink); }
+.lv-stop { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-2); flex-shrink: 0; }
+.lv-stop:hover { background: var(--hover); color: var(--ink); }
 .lv-window { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 12px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line-2); background: var(--lv-pane); }
 .lv-bar { display: flex; align-items: center; gap: 8px; height: 34px; flex-shrink: 0; padding: 0 12px; background: var(--lv-bar); border-bottom: 1px solid var(--line); }
 .lv-body { flex: 1; min-height: 0; position: relative; }
@@ -67,7 +69,7 @@
 .lv-state[data-state='live'] { color: var(--ink-2); }
 .lv-state[data-state='done'] svg { color: var(--ok); }
 .lv-state[data-state='failed'] { color: var(--bad); }
-.lv-state[data-state='need'] { color: var(--warn); }
+.lv-state[data-state='need'] { color: var(--warn-ink); }
 
 .lv-thought { display: flex; gap: 8px; padding: 10px 16px 0; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
 .lv-thought[data-live] { color: var(--ink-2); }
@@ -86,7 +88,15 @@
 .lv-tile:hover { box-shadow: 0 0 0 1px color-mix(in oklab, var(--a2) 50%, var(--line)), 0 10px 24px -18px color-mix(in oklab, var(--a2) 70%, transparent); }
 .lv-tile:active { transform: scale(0.992); }
 .lv-tile[data-need] { box-shadow: 0 0 0 1.5px var(--warn); }
-.lv-tile-head { display: flex; align-items: center; gap: 7px; height: 32px; flex-shrink: 0; padding: 0 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.lv-tile-head { display: flex; align-items: center; gap: 7px; height: 32px; flex-shrink: 0; padding: 0 10px; font-size: 12px; }
+.lv-tile-head:not(:has(+ .lv-tile-bar)) { border-bottom: 1px solid var(--line); }
+.lv-tile-bar { display: flex; align-items: center; gap: 6px; height: 25px; flex-shrink: 0; padding: 0 10px; font-size: 11.5px; color: var(--ink-3); background: var(--lv-bar); border-block: 1px solid var(--line); }
+.lv-tile-bar .lv-state { font-size: 11px; }
+.lv-tile-bar { container-type: inline-size; }
+.lv-what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-doing { flex: 0 1 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Where both do not fit, what the agent does now is worth more than the name of what it did last. */
+@container (max-width: 250px) { .lv-tile-bar[data-long] .lv-what { display: none; } .lv-tile-bar[data-long] .lv-doing { flex: 1 1 0; max-width: none; } }
 .lv-tile-body { display: block; flex: 1; min-height: 0; position: relative; pointer-events: none; }
 .lv-resting { flex-shrink: 0; margin-top: auto; padding: 4px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
 .lv-rest { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding: 0 8px; border-radius: 8px; font-size: 12px; text-align: left; }
@@ -101,6 +111,10 @@
 .lv-side h3 { display: flex; align-items: center; gap: 9px; height: 34px; flex-shrink: 0; font-size: 12px; font-weight: 600; }
 .lv-side h3 > .tabular { margin-left: auto; font-weight: 400; color: var(--ink-3); }
 .ls-steps h3 { padding: 0 8px; }
+.ls-plan[data-over] { padding-bottom: 0; }
+.ls-plan[data-over] > ol { padding-bottom: 10px; }
+.ls-plan h3 > button { display: flex; align-items: center; gap: 7px; width: 100%; height: 34px; font-weight: 600; }
+.ls-plan h3 > button > .tabular { margin-left: auto; font-weight: 400; color: var(--ink-3); }
 .ls-bar { display: block; width: 64px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
 .ls-bar i { display: block; height: 100%; border-radius: 2px; background: var(--ok); transition: width 0.4s var(--ease-out); }
 .ls-plan li { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; font-size: 12px; line-height: 17px; color: var(--ink-3); }
@@ -127,7 +141,7 @@
 .lc-line[data-now] { background: linear-gradient(90deg, color-mix(in oklab, var(--a2) 9%, transparent), transparent 75%); }
 .lc-line[data-sign='+'] { background: color-mix(in oklab, var(--ok) 11%, transparent); }
 .lc-line[data-sign='-'] { background: color-mix(in oklab, var(--bad) 9%, transparent); }
-.lc-line[data-sign='+'] .lc-no { color: var(--ok); opacity: 1; }
+.lc-line[data-sign='+'] .lc-no { color: var(--ok-ink); opacity: 1; }
 .lc-line[data-sign='-'] .lc-no { color: var(--bad); opacity: 1; }
 .lc-line[data-ahead] { opacity: 0.45; }
 .lc-line[data-sign='@'] { margin: 6px 0 2px; color: var(--ink-3); font-size: 11.5px; }
@@ -214,6 +228,7 @@
 .lp-making::before { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--surface) 65%, transparent) 50%, transparent 70%); background-size: 220% 100%; animation: shimmer 2.6s linear infinite; }
 .lp-making > span { position: relative; }
 .lv-tile .lp { padding: 6px; }
+.lv-tile .lp-making { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 6px; }
 .lv-tile .lp > img, .lv-tile .lp-shot { max-width: calc(100cqw - 12px); max-height: calc(100cqh - 12px); border-radius: 5px; }
 
 /* the timeline */
@@ -244,6 +259,7 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .lr-axis > span { position: absolute; top: 0; transform: translateX(-50%); }
 .lr-axis > span[data-first] { transform: none; }
 .lr-axis > span[data-ahead] { opacity: 0.55; }
+.lr-axis > .lr-rest { color: var(--ink-3); white-space: nowrap; }
 .lr-now b { display: block; padding: 0 5px; border-radius: 5px; line-height: 16px; margin-top: 1px; font-weight: 600; color: var(--inverse); background: var(--ink); }
 .lr-over { position: absolute; top: 42px; right: 16px; margin-left: 16px; pointer-events: none; }
 .lr-line { position: absolute; top: -3px; bottom: -4px; left: -0.75px; width: 1.5px; border-radius: 1px; background: var(--ink); }
@@ -271,6 +287,8 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .la-tick { display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; color: var(--ok); background: var(--ok-soft); }
 .la-tick-bad { color: var(--bad); background: var(--bad-soft); }
 .la-sum { padding: 6px 0 4px; font-size: 12px; color: var(--ink-3); }
+.la-still { padding-block: 5px; }
+.la-still:hover { background: none; }
 .la-pics { display: flex; gap: 8px; margin-bottom: 8px; }
 .la-pics button { flex: 1 1 0; min-width: 0; max-width: 260px; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); cursor: zoom-in; }
 .la-pics img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.3s var(--ease-out); }
@@ -282,7 +300,8 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .la-split > span { min-width: 2px; border-radius: 2.5px; }
 .la-split[data-tall] { height: 26px; margin-bottom: 10px; }
 .la-split[data-tall] > span { border-radius: 5px; }
-.la-kinds li { display: flex; align-items: center; gap: 9px; min-height: 26px; font-size: 12.5px; }
+.la-kinds li, .la-wait { display: flex; align-items: center; gap: 9px; min-height: 26px; font-size: 12.5px; }
+.la-wait { margin-top: 5px; padding-top: 6px; border-top: 1px solid var(--line); }
 .la-people li { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12.5px; }
 .la-name { width: 84px; flex-shrink: 0; }
 @container (max-width: 780px) { .la-cols { grid-template-columns: minmax(0, 1fr); } }
@@ -307,8 +326,10 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 /* narrow: the others run along the bottom */
 .lv[data-narrow] .lv-focus { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
 .lv[data-narrow] .lv-side { flex-direction: row; overflow-x: auto; }
-.lv[data-narrow] .lv-tile { flex: 1 0 190px; min-height: 112px; max-height: 112px; }
-.lv[data-narrow] .lv-resting { flex: 1 1 auto; margin: 0; min-width: 210px; max-height: 112px; overflow-y: auto; }
+.lv[data-narrow] .lv-tile { flex: 1 0 168px; min-height: 112px; max-height: 112px; }
+.lv[data-narrow] .lv-resting { flex: 0 0 150px; margin: 0; max-height: 112px; overflow-y: auto; }
+/* Beside small windows there is room for who they are, and not for what they last said. */
+.lv[data-narrow] .lv-resting:not(:only-child) .lv-rest-said { display: none; }
 /* Nobody else at work: the room goes to the others' names, in as many columns as fit. */
 .lv[data-narrow] .lv-resting:only-child { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); column-gap: 4px; }
 
@@ -326,25 +347,32 @@ button.lr-pick:hover { background: var(--hover); color: var(--ink); }
 .ld-since { flex-shrink: 0; padding: 0 6px; color: var(--ink-2); }
 .ld-left { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; height: 24px; padding: 0 8px 0 7px; border-radius: 12px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-2); background: var(--surface-2); }
 .ld-left:hover, .ld-left[data-state='open'] { background: var(--surface-3); color: var(--ink); }
-.ld-left[data-tone='near'], .ld-left[data-tone='over'] { color: var(--warn); background: var(--warn-soft); }
+.ld-left[data-tone='near'], .ld-left[data-tone='over'] { color: var(--warn-ink); background: var(--warn-soft); }
 .ld-act { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .ld-act:hover { background: var(--hover); color: var(--ink); }
 .ld-act-first { background: var(--ink); color: var(--inverse); box-shadow: none; }
 .ld-act-first:hover { background: color-mix(in oklab, var(--ink) 86%, var(--inverse)); color: var(--inverse); }
 .ld-watch i { width: 6px; height: 6px; border-radius: 50%; background: var(--bad); animation: pulse-soft 1.8s ease-in-out infinite; }
+.ld-task { min-width: 0; flex-shrink: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .ld-windows { display: flex; gap: 8px; padding: 0 8px 8px; }
-.ld-windows .lv-tile { flex: 1 1 0; height: 106px; min-height: 0; border-radius: 10px; background: var(--lv-pane); animation: fade-in 0.24s var(--ease-out) both; }
-.ld-windows .lv-tile-head { height: 27px; padding: 0 8px; gap: 6px; font-size: 11.5px; background: var(--lv-bar); }
-.ld-peek { display: block; position: relative; width: calc(100% - 16px); height: 96px; margin: 0 8px 8px; border-radius: 10px; overflow: hidden; text-align: left; background: var(--lv-pane); box-shadow: 0 0 0 1px var(--line); animation: fade-in 0.24s var(--ease-out) both; transition: box-shadow 0.15s var(--ease-out); }
-.ld-peek > * { pointer-events: none; }
-.ld-peek:hover { box-shadow: 0 0 0 1px color-mix(in oklab, var(--a2) 50%, var(--line)); }
+.ld-windows:empty { display: none; }
+/* A window that is new comes up from half: it is never an empty box, however slow the first picture is. */
+.ld-windows .lv-tile { flex: 1 1 0; height: 122px; min-height: 0; border-radius: 10px; background: var(--lv-pane); animation: ld-in 0.24s var(--ease-out); }
+.ld-windows .lv-tile[data-alone] { height: 96px; }
+.ld-windows .lv-tile-head { height: 27px; padding: 0 8px; gap: 6px; font-size: 11.5px; }
+.ld-windows .lv-tile-bar { height: 22px; padding: 0 8px; font-size: 11px; }
+@keyframes ld-in { from { opacity: 0.5; } }
+.ld-ask { max-height: min(46vh, 380px); overflow-y: auto; padding: 0 8px 8px; }
+.ld-ask .ln { height: auto; overflow: visible; }
+.ld-ask .ln > .lc-body { max-width: none; padding: 0; }
+.ld-ask .ln > .lc-body > * { margin: 0; animation: none; background: var(--lv-pane); box-shadow: 0 0 0 1px var(--line); }
 .ld :is(button, [role='slider']):focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
 @container (max-width: 640px) { .ld-windows .lv-tile:nth-child(n + 4) { display: none; } .ld-track { display: none; } }
 /* Two times side by side say too much on a narrow strip: the one that was asked for stays. */
 @container (max-width: 560px) { .ld-left ~ .ld-clock { display: none; } }
 @container (max-width: 480px) { .ld-windows .lv-tile:nth-child(n + 3) { display: none; } .ld-quiet, .ld-progress { display: none; } }
 /* On a low window the chat needs the room more. */
-@media (max-height: 640px) { .ld-windows, .ld-peek { display: none; } }
+@media (max-height: 640px) { .ld-windows { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   :is(.lv, .ld) *, .lv *::before { animation: none !important; transition: none !important; }

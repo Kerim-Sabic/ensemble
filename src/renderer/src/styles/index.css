@@ -35,6 +35,9 @@
   --link: #2f62e0;
   --ok: #1c9a55;
   --warn: #b97509;
+  /* The same two for words: as marks they may be bright, as small text they have to be read. */
+  --ok-ink: #177a45;
+  --warn-ink: #8a5a00;
   --bad: #d0382d;
   --warn-soft: #fbf3e2;
   --bad-soft: #fceeec;
@@ -76,6 +79,8 @@
   --link: #86a9ff;
   --ok: #45c985;
   --warn: #e3a743;
+  --ok-ink: #45c985;
+  --warn-ink: #e3a743;
   --bad: #f0695e;
   --warn-soft: rgba(227, 167, 67, 0.12);
   --bad-soft: rgba(240, 105, 94, 0.12);
@@ -126,6 +131,9 @@
   --color-ok-soft: var(--ok-soft);
   --color-accent: var(--a2);
   --color-accent-soft: var(--a-soft);
+  --text-color-ok: var(--ok-ink);
+  --text-color-warn: var(--warn-ink);
+  --text-color-accent: color-mix(in oklab, var(--a2) 74%, var(--ink));
 
   --shadow-card: var(--shadow-card);
   --shadow-float: var(--shadow-float);
@@ -572,6 +580,22 @@ html[data-modal='true'] * {
   display: block;
   overflow-x: auto;
   max-width: 100%;
+}
+/* A table that goes on to the side fades there, so it does not look cut off. Nothing happens to one that fits. */
+@property --more-left { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --more-right { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes table-sides {
+  0% { --more-left: 0px; --more-right: 30px; }
+  5% { --more-left: 30px; }
+  95% { --more-right: 30px; }
+  100% { --more-left: 30px; --more-right: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  .md table {
+    mask-image: linear-gradient(to right, transparent, #000 var(--more-left), #000 calc(100% - var(--more-right)), transparent);
+    animation: table-sides linear both;
+    animation-timeline: scroll(self inline);
+  }
 }
 .md th, .md td {
   border-bottom: 1px solid var(--line);

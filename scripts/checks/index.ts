@@ -46,6 +46,7 @@ import scene90 from './scene90'
 import outcome90 from './outcome90'
 import settle90 from './settle90'
 import box90 from './box90'
+import review90 from './review90'
 import models90 from './models90'
 import mediaIntervals8 from './mediaIntervals8'
 import signin65 from './signin65'
@@ -233,6 +234,7 @@ export const CHECKS: [string, Checks][] = [
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
   ['watch it work: finished work folds, and where it ended (settle90)', settle90],
   ['watch it work: the message box, the time you give, and an agent that waits (box90)', box90],
+  ['watch it work: finished changes that wait for a review (review90)', review90],
   ['the model list an agent chooses from (models90)', models90],
   ['links in replies', links],
   ['picture work', images],

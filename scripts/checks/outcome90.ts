@@ -1,7 +1,7 @@
 import type { Ctx } from './ctx'
 import type { Item } from '../../src/shared/types'
 import { outcomeOf } from '../../src/renderer/src/lib/outcome'
-import { clockOf, roomFor, ticksOf } from '../../src/renderer/src/lib/timescale'
+import { clockOf, liveScale, marksOf, restWords, roomFor, scaleOf } from '../../src/renderer/src/lib/timescale'
 import { colourLines, langOf, splitHtml, unclosed } from '../../src/renderer/src/lib/colour'
 import { columnsFor, interestOf, labelOf, pickStage, within, type Scene } from '../../src/renderer/src/lib/scene'
 
@@ -47,11 +47,31 @@ export default async function checks(c: Ctx): Promise<void> {
 
   // ---- the scale ----
   c.same('scale: time as a clock says it', [clockOf(0), clockOf(42_400), clockOf(725_000), clockOf(3_800_000), clockOf(-5)], ['0:00', '0:42', '12:05', '1:03:20', '0:00'])
-  c.same('scale: there is room ahead, and it stays put for a while', [roomFor(5_000), roomFor(29_000), roomFor(40_000), roomFor(3 * 86_400_000)].map((x) => x / 1000), [30, 60, 60, 4 * 86_400])
-  const ticks = ticksOf(33_000, 1000)
-  c.same('scale: marks are round and far enough apart', ticks, [0, 5000, 10000, 15000, 20000, 25000, 30000])
-  c.check('scale: never closer than asked, for any length', [31_000, 240_000, 3_000_000, 40_000_000, 400_000_000].every((span) => { const t = ticksOf(span, 700, 84); return t.length >= 1 && t.length <= 9 }))
-  c.same('scale: no width, no marks', ticksOf(1000, 0), [])
+  c.same('scale: there is a little room ahead, and it stays put for a while', [5_000, 26_000, 29_000, 40_000, 3 * 86_400_000].map((x) => roomFor(x) / 1000), [20, 30, 35, 50, 3.25 * 86_400])
+  const spans = Array.from({ length: 400 }, (_, i) => 20_000 * 1.03 ** i)
+  c.check('scale: once it is under way, never more than a quarter of it is empty', spans.filter((s) => s < 86_400_000).every((s) => roomFor(s) > s && roomFor(s) < s * 1.36 && (s < 60_000 || roomFor(s) < s * 1.31)), spans.map((s) => (roomFor(s) / s).toFixed(2)).join(' ').slice(0, 300))
+  const M = 60_000
+  const plain = scaleOf(T, T + 33_000, 1000)
+  c.same('scale: marks are round and far enough apart', marksOf(plain).map((m) => m.t), [0, 5000, 10000, 15000, 20000, 25000, 30000])
+  c.check('scale: never closer than asked, for any length', [31_000, 240_000, 3_000_000, 40_000_000, 400_000_000].every((span) => { const t = marksOf(scaleOf(T, T + span, 700)); return t.length >= 1 && t.length <= 9 }))
+  c.same('scale: no width, no marks', marksOf(scaleOf(T, T + 1000, 0)), [])
+  // Ten minutes of work with two hours of nobody in the middle, and a short rest that has room as it is.
+  const rests = [{ from: T + 4 * M, to: T + 124 * M, why: 'Waited for you' }, { from: T + 126 * M, to: T + 126.3 * M }]
+  const s = scaleOf(T, T + 130 * M, 1000, rests)
+  c.same('scale: a long rest is folded, a short one is not', s.pieces.map((p) => [(p.from - T) / M, (p.to - T) / M, !!p.rest]), [[0, 4, false], [4, 124, true], [124, 130, false]])
+  c.same('scale: folded, it is a narrow strip, and the work has the rest of the room', s.pieces.map((p) => Math.round(p.x1 - p.x0)), [382, 46, 572])
+  const there = [0, 1, 3.99, 4, 60, 123.9, 124, 127.5, 130].map((m) => T + m * M)
+  c.check('scale: a moment is where the eye finds it, there and back, and in order', there.every((t, i) => Math.abs(s.at(s.x(t)) - t) < 2 && (!i || s.x(t) >= s.x(there[i - 1]))) && Math.abs(s.x(T + 130 * M) - 1000) < 0.01, there.map((t) => s.x(t).toFixed(1)).join(' '))
+  const marks = marksOf(s)
+  c.check('scale: marks keep telling the time by the clock, and leave room for the length of the rest', marks.some((m) => m.t < 4 * M) && marks.some((m) => m.t > 124 * M) && marks.every((m, i) => Math.abs(m.x - 405) >= 44 && (!i || m.x - marks[i - 1].x >= 56)), JSON.stringify(marks))
+  const dozens = Array.from({ length: 40 }, (_, i) => ({ from: T + (i * 30 + 2) * M, to: T + (i * 30 + 29) * M }))
+  const worn = scaleOf(T, T + 1200 * M, 800, dozens)
+  c.check('scale: with many rests the work still has most of the room', worn.pieces.filter((p) => !p.rest).reduce((w, p) => w + p.x1 - p.x0, 0) >= 479, String(worn.pieces.length))
+  c.check('scale: nothing but waiting is not folded away', scaleOf(T, T + 60 * M, 800, [{ from: T, to: T + 60 * M }]).pieces.length === 1)
+  const going = liveScale(T, T + 124 * M, 1000, [rests[0]])
+  const later = liveScale(T, T + 144 * M, 1000, [{ from: T + 4 * M, to: T + 144 * M }])
+  c.check('scale: while everyone waits, now stays where it is', Math.abs(going.x(T + 124 * M) - later.x(T + 144 * M)) < 1 && going.x(T + 124 * M) > 700, `${going.x(T + 124 * M)} ${later.x(T + 144 * M)}`)
+  c.same('scale: how long a rest was, in a word or two', [42_000, 5 * M, 95 * M, 150 * M, 50 * 60 * M].map(restWords), ['42 s', '5 min', '95 min', '3 h', '2 days'])
 
   // ---- colours ----
   const page = 'export function A() {\n  return (\n    <main className="a">\n      <h1>Hi</h1>\n      <p>'

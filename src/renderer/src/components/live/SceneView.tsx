@@ -14,8 +14,8 @@ import { Terminal } from './Terminal'
 
 type Of<K extends Scene['kind']> = Extract<Scene, { kind: K }>
 
-/** What an agent's window shows. `small`: one of the little ones, to look at and not to use. */
-export const SceneView = memo(function SceneView({ scene, small, chatId, accountId, now }: { scene: Scene; small?: boolean; chatId: string; accountId: string; now: boolean }) {
+/** What an agent's window shows. `small`: one of the little ones, to look at and not to use. `titled`: the line above it has said its name. */
+export const SceneView = memo(function SceneView({ scene, small, titled, chatId, accountId, now }: { scene: Scene; small?: boolean; titled?: boolean; chatId: string; accountId: string; now: boolean }) {
   switch (scene.kind) {
     case 'code':
       return <Code scene={scene} small={small} />
@@ -24,13 +24,13 @@ export const SceneView = memo(function SceneView({ scene, small, chatId, account
     case 'terminal':
       return <Terminal scene={scene} small={small} />
     case 'web':
-      return <Web scene={scene} small={small} />
+      return <Web scene={scene} small={small} titled={titled} />
     case 'found':
       return <Found scene={scene} small={small} />
     case 'words':
       return <Words scene={scene} small={small} />
     case 'note':
-      return <Note scene={scene} small={small} />
+      return <Note scene={scene} small={small} titled={titled} />
     case 'picture':
       return <Picture scene={scene} small={small} />
     case 'screen':
@@ -70,12 +70,12 @@ function Waiting({ rows, page }: { rows: number; page: boolean }) {
   )
 }
 
-const Ask = memo(function Ask({ ask, open, small }: { ask: WebAsk; open: boolean; small?: boolean }) {
+const Ask = memo(function Ask({ ask, open, small, titled }: { ask: WebAsk; open: boolean; small?: boolean; titled?: boolean }) {
   const page = !ask.query
   const n = ask.results.length
   return (
     <section className="lw-ask" data-open={open || undefined}>
-      <div className="lw-bar" data-running={ask.running || undefined}>
+      {!titled && <div className="lw-bar" data-running={ask.running || undefined}>
         {page ? <Globe className="size-3.5 shrink-0 text-ink-3" strokeWidth={1.8} /> : <Search className="size-3.5 shrink-0 text-ink-3" strokeWidth={2} />}
         <span className="min-w-0 flex-1 truncate">
           {page ? (
@@ -88,7 +88,7 @@ const Ask = memo(function Ask({ ask, open, small }: { ask: WebAsk; open: boolean
           )}
         </span>
         {!small && !ask.running && !page && n > 0 && <span className="tabular shrink-0 text-[11.5px] text-ink-3">{n} {n === 1 ? 'result' : 'results'}</span>}
-      </div>
+      </div>}
       {open && ask.running && <Waiting rows={small ? 3 : 5} page={page} />}
       {open && n > 0 && (
         <div className="lw-rows">
@@ -118,15 +118,15 @@ const pathOf = (url?: string): string => {
   }
 }
 
-function Web({ scene, small }: { scene: Of<'web'>; small?: boolean }) {
-  // Those still under way and the newest one are open; the ones before it are a line each.
-  const asks = small ? scene.asks.slice(-2) : scene.asks
+function Web({ scene, small, titled }: { scene: Of<'web'>; small?: boolean; titled?: boolean }) {
+  // Those still under way and the newest one are open; the ones before it are a line each. A little window has room for one.
+  const asks = small ? scene.asks.slice(titled ? -1 : -2) : scene.asks
   const running = asks.some((a) => a.running)
   return (
-    <div className={cn('lw lc-end', small && 'lw-small')}>
+    <div className={cn('lw', !small && 'lc-end', small && 'lw-small')}>
       <div className="lc-body">
         {asks.map((a, i) => (
-          <Ask key={a.id} ask={a} small={small} open={running ? a.running : i === asks.length - 1} />
+          <Ask key={a.id} ask={a} small={small} titled={titled} open={running ? a.running : i === asks.length - 1} />
         ))}
       </div>
     </div>
@@ -135,20 +135,32 @@ function Web({ scene, small }: { scene: Of<'web'>; small?: boolean }) {
 
 // ───────────── words ─────────────
 
+const GLIMPSE = 420
+
+/** The end of an answer for a small window: its words, and of a table a line per row with the first cells of it. */
+function glimpse(text: string): string {
+  const lines = text.slice(-GLIMPSE).split('\n')
+  // A long text starts in the middle of a line: that piece says nothing.
+  if (text.length > GLIMPSE && lines.length > 1) lines.shift()
+  return lines
+    .map((l) => (!/^\s*\|/.test(l) ? plain(l) : /^[\s|:-]+$/.test(l) ? '' : plain(l.split('|').map((c) => c.trim()).filter(Boolean).slice(0, 3).join('   '))))
+    .filter(Boolean)
+    .join('\n')
+}
+
 function Words({ scene, small }: { scene: Of<'words'>; small?: boolean }) {
   const text = useStreamed(scene.id, scene.text, scene.streaming)
-  const shown = small ? text.slice(-420) : text
   return (
     <div className={cn('lx lc-end', small && 'lx-small')} data-of={scene.of}>
       <div className="lc-body">
         {!text.trim() ? (
           <span className="shimmer-text">Thinking</span>
         ) : scene.of === 'answer' && !small ? (
-          <Markdown text={shown} streaming={scene.streaming} />
+          <Markdown text={text} streaming={scene.streaming} />
         ) : (
           <>
             {/* In a small window an answer is its words: a table or a heading has no room there. */}
-            <span className="whitespace-pre-wrap">{scene.of === 'answer' ? plain(shown) : shown.trimStart()}</span>
+            <span className="whitespace-pre-wrap">{scene.of === 'answer' ? glimpse(text) : (small ? text.slice(-GLIMPSE) : text).trimStart()}</span>
             {scene.streaming && <span className="lc-caret" />}
           </>
         )}
@@ -157,13 +169,13 @@ function Words({ scene, small }: { scene: Of<'words'>; small?: boolean }) {
   )
 }
 
-function Note({ scene, small }: { scene: Of<'note'>; small?: boolean }) {
+function Note({ scene, small, titled }: { scene: Of<'note'>; small?: boolean; titled?: boolean }) {
   return (
     <div className={cn('ln', scene.writing && 'lc-end', small && 'ln-small')}>
       <div className="lc-body">
         <article className="ln-card">
-          {scene.about && <div className="ln-about">{scene.about}</div>}
-          {scene.title && <h3 className="ln-title">{scene.title}</h3>}
+          {scene.about && !(titled && scene.title) && <div className="ln-about">{scene.about}</div>}
+          {scene.title && !titled && <h3 className="ln-title">{scene.title}</h3>}
           {scene.text && (
             <div className="ln-text">
               {small ? plain(scene.text.slice(scene.writing ? -300 : 0, scene.writing ? undefined : 300)) : <Markdown text={scene.text} compact streaming={scene.writing} />}
@@ -214,9 +226,8 @@ function Picture({ scene, small }: { scene: Of<'picture'>; small?: boolean }) {
   if (!scene.path) {
     return (
       <div className="lp">
-        <div className="lp-making">
-          <span className="shimmer-text">Drawing</span>
-        </div>
+        {/* The line above a small window says it already. */}
+        <div className="lp-making">{!small && <span className="shimmer-text">Drawing</span>}</div>
       </div>
     )
   }

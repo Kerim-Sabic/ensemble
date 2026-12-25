@@ -137,7 +137,9 @@ export function EvidenceDetail({ chatId, ev }: { chatId: string; ev: Evidence })
               <span className="min-w-0 truncate font-mono text-[12px] text-ink">{sp.shown}</span>
               {st && (st.added || st.removed) ? (
                 <span className="tabular shrink-0 text-[11px]">
-                  <span className="text-ok">+{st.added || 0}</span> <span className="text-bad">-{st.removed || 0}</span>
+                  {!!st.added && <span className="text-ok">+{st.added}</span>}
+                  {!!st.added && !!st.removed && ' '}
+                  {!!st.removed && <span className="text-bad">−{st.removed}</span>}
                 </span>
               ) : null}
               <span className="ml-auto shrink-0 text-[11px] text-ink-4">

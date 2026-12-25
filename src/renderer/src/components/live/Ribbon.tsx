@@ -1,16 +1,17 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as Pointer } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as Pointer } from 'react'
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Pause, Play } from 'lucide-react'
-import { stretchAt, WORK_KINDS, WORK_NAMES, type Run, type Stretch, type WorkKind } from '@shared/worktime'
+import { stretchAt, WORK_KINDS, WORK_NAMES, type Rest, type Run, type Stretch, type WorkKind } from '@shared/worktime'
 import { useStore } from '@/store'
 import { accentVars, cn, duration, relative } from '@/lib/util'
 import type { Beat } from '@/lib/teamflow'
-import { clockOf, roomFor, ticksOf } from '@/lib/timescale'
+import { clockOf, liveScale, marksOf, restWords, scaleOf, type Scale } from '@/lib/timescale'
 import { Orb } from '../Orb'
 import { Button, IconButton, Menu, MenuItem, MenuLabel } from '../ui'
 import type { Lane } from './useWork'
 
 // Who did what when: a lane for each agent, a colour for each kind of work, and a line you can take hold of to go
-// back to any moment. Drawn on one canvas, because hours of work are thousands of little pieces.
+// back to any moment. Long stretches in which nobody worked are folded, with their length under them. Drawn on one
+// canvas, because hours of work are thousands of little pieces.
 
 const LANE = 22
 const BAR = 11
@@ -21,8 +22,9 @@ const SHORT: Record<WorkKind, string> = { write: 'Writing', run: 'Running', look
 
 export const KindMark = ({ kind, className }: { kind: WorkKind; className?: string }) => <i className={cn('lr-kind', className)} data-kind={kind} />
 
-function paint(canvas: HTMLCanvasElement, lanes: Lane[], active: string | null, beats: Beat[], from: number, span: number, width: number): void {
+function paint(canvas: HTMLCanvasElement, lanes: Lane[], active: string | null, beats: Beat[], scale: Scale): void {
   const dpr = window.devicePixelRatio || 1
+  const { x, width } = scale
   const height = lanes.length * LANE
   if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
     canvas.width = Math.round(width * dpr)
@@ -36,13 +38,31 @@ function paint(canvas: HTMLCanvasElement, lanes: Lane[], active: string | null, 
   const thread = css.getPropertyValue('--wk-thread').trim()
   c.setTransform(dpr, 0, 0, dpr, 0, 0)
   c.clearRect(0, 0, width, height)
-  const x = (ts: number): number => ((ts - from) / span) * width
-  lanes.forEach(({ account }, i) => {
-    c.fillStyle = track
-    c.globalAlpha = active === account.id ? 1 : 0.55
-    c.fillRect(0, i * LANE + (LANE - 1) / 2, width, 1)
-    c.globalAlpha = 1
-  })
+  c.fillStyle = track
+  c.strokeStyle = track
+  c.lineWidth = 1
+  for (const p of scale.pieces) {
+    if (!p.rest) {
+      lanes.forEach(({ account }, i) => {
+        c.globalAlpha = active === account.id ? 1 : 0.55
+        c.fillRect(p.x0, i * LANE + (LANE - 1) / 2, p.x1 - p.x0, 1)
+      })
+      c.globalAlpha = 1
+      continue
+    }
+    // Time that is folded away: a hatched strip across all lanes.
+    c.save()
+    c.beginPath()
+    c.rect(p.x0 + 3, 2, Math.max(0, p.x1 - p.x0 - 6), height - 4)
+    c.clip()
+    c.beginPath()
+    for (let d = p.x0 - height; d < p.x1; d += 6) {
+      c.moveTo(d, height)
+      c.lineTo(d + height, 0)
+    }
+    c.stroke()
+    c.restore()
+  }
   // Who handed what to whom: a thread between two lanes, behind the work.
   const row = new Map(lanes.map((l, i) => [l.account.id, i]))
   c.strokeStyle = thread
@@ -100,9 +120,11 @@ interface Seen {
 }
 
 export const Ribbon = memo(function Ribbon({
-  lanes, run, runs, now, at, playing, beats, active, leadId, onAt, onWho, onPlay, onRun,
+  lanes, rests, run, runs, now, at, playing, beats, active, leadId, folded, onAt, onWho, onPlay, onRun, onFold,
 }: {
   lanes: Lane[]
+  /** Where nobody worked. */
+  rests: Rest[]
   run: Run
   runs: Run[]
   now: number
@@ -111,10 +133,13 @@ export const Ribbon = memo(function Ribbon({
   beats: Beat[]
   active: string | null
   leadId?: string
+  /** Only its first line. Given together with `onFold`, where there is a page above it to read. */
+  folded?: boolean
   onAt(at: number | null): void
   onWho(id: string): void
   onPlay(): void
   onRun(id: string): void
+  onFold?(folded: boolean): void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const plot = useRef<HTMLDivElement>(null)
@@ -123,9 +148,9 @@ export const Ribbon = memo(function Ribbon({
   const [seen, setSeen] = useState<Seen | null>(null)
   const dark = useStore((s) => s.dark)
   const from = run.from
-  const span = Math.max(1000, run.live ? roomFor(now - from) : run.to - from)
   const end = run.live ? now : run.to
-  const x = useCallback((ts: number): number => ((ts - from) / span) * width, [from, span, width])
+  const scale = useMemo(() => (run.live ? liveScale(from, now, width, rests) : scaleOf(from, Math.max(from + 1000, run.to), width, rests)), [run.live, run.to, from, now, width, rests])
+  const { x } = scale
   const head = at ?? end
   // With many agents: the lead, whoever is in the large window, those at work at this moment, and then who did most.
   const about = Math.round(head / 4000)
@@ -150,22 +175,21 @@ export const Ribbon = memo(function Ribbon({
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [folded])
   useLayoutEffect(() => {
-    if (canvas.current && width) paint(canvas.current, shown, active, beats, from, span, width)
-  }, [shown, active, beats, from, span, width, dark])
+    if (canvas.current && width) paint(canvas.current, shown, active, beats, scale)
+  }, [shown, active, beats, scale, width, dark])
 
   const look = (e: Pointer): Seen | null => {
     const box = plot.current?.getBoundingClientRect()
     if (!box) return null
     const px = Math.min(box.width, Math.max(0, e.clientX - box.left))
-    const ts = Math.min(end, from + (px / Math.max(1, box.width)) * span)
+    const ts = Math.min(end, scale.at(px))
     const i = Math.floor((e.clientY - box.top) / LANE)
     const l = shown[i]
     if (!l) return { x: px, y: e.clientY - box.top, who: '', s: null, ts }
     // A piece can be a pixel wide: look a few pixels to each side for one.
-    const near = (3 / Math.max(1, box.width)) * span
-    const s = [ts, ts - near, ts + near].map((t) => stretchAt(l.lane, t)).find((v, n) => v && v.to >= [ts, ts - near, ts + near][n]) || null
+    const s = [ts, scale.at(px - 3), Math.min(end, scale.at(px + 3))].map((t) => ({ t, v: stretchAt(l.lane, t) })).find(({ t, v }) => v && v.to >= t)?.v || null
     return { x: px, y: i * LANE, who: l.account.id, s, ts }
   }
   const held = useRef(false)
@@ -189,7 +213,7 @@ export const Ribbon = memo(function Ribbon({
     e.currentTarget.releasePointerCapture(e.pointerId)
     // Let go at the very end of work that is still going on: back to now.
     const l = look(e)
-    if (run.live && l && l.ts >= end - span * 0.004) onAt(null)
+    if (run.live && l && l.x >= x(end) - 4) onAt(null)
   }
 
   const lane = lanes.find((l) => l.account.id === active) || lanes[0]
@@ -214,6 +238,8 @@ export const Ribbon = memo(function Ribbon({
     return WORK_KINDS.filter((k) => has.has(k))
   }, [lanes])
   const name = seen?.who ? lanes.find((l) => l.account.id === seen.who)?.account.name : ''
+  const rest = seen && scale.pieces.find((p) => p.rest && seen.x >= p.x0 && seen.x < p.x1)?.rest
+  const marks = useMemo(() => marksOf(scale), [scale])
   return (
     <section className="lr" aria-label="Timeline">
       <header className="lr-head">
@@ -240,21 +266,28 @@ export const Ribbon = memo(function Ribbon({
           </Menu>
         ) : null}
         <span className="min-w-2 flex-1" />
-        <span className="lr-legend" aria-label="What the colours mean">
-          {kinds.map((k) => (
-            <span key={k}>
-              <KindMark kind={k} />
-              {SHORT[k]}
-            </span>
-          ))}
-        </span>
-        {lanes.length > FEW && (
-          <IconButton label={all ? 'Show fewer' : `Show all ${lanes.length}`} side="top" onClick={() => setAll(!all)}>
+        {!folded && (
+          <span className="lr-legend" aria-label="What the colours mean">
+            {kinds.map((k) => (
+              <span key={k}>
+                <KindMark kind={k} />
+                {SHORT[k]}
+              </span>
+            ))}
+          </span>
+        )}
+        {onFold && (
+          <Button size="sm" variant="ghost" aria-expanded={!folded} onClick={() => onFold(!folded)}>
+            {folded ? 'Timeline' : 'Hide'}
+            <ChevronDown className={cn('size-3.5 text-ink-3 transition-transform duration-200', folded && 'rotate-180')} />
+          </Button>
+        )}
+        {!folded && lanes.length > FEW && (          <IconButton label={all ? 'Show fewer' : `Show all ${lanes.length}`} side="top" onClick={() => setAll(!all)}>
             {all ? <ChevronsDownUp className="size-3.5" /> : <ChevronsUpDown className="size-3.5" />}
           </IconButton>
         )}
       </header>
-      <div className="lr-area" style={{ maxHeight: all ? 'min(38vh, 330px)' : undefined }}>
+      {!folded && <><div className="lr-area" style={{ maxHeight: all ? 'min(38vh, 330px)' : undefined }}>
         <div className="lr-names" style={{ width: NAMES }}>
           {shown.map(({ account }) => (
             <button key={account.id} type="button" onClick={() => onWho(account.id)} data-on={account.id === active || undefined} style={{ height: LANE, ...accentVars(account.accent) }} title={`${account.name}${account.id === leadId ? ', the lead' : ''}`}>
@@ -286,8 +319,11 @@ export const Ribbon = memo(function Ribbon({
         </div>
       </div>
       <div className="lr-axis" style={{ marginLeft: NAMES }}>
-        {ticksOf(span, width).filter((t) => Math.abs(x(from + t) - x(head)) > 40).map((t) => (
-          <span key={t} style={{ left: x(from + t) }} data-first={t === 0 || undefined} data-ahead={run.live && from + t > now ? true : undefined}>{clockOf(t)}</span>
+        {marks.filter((m) => Math.abs(m.x - x(head)) > 40).map((m) => (
+          <span key={m.t} style={{ left: m.x }} data-first={m.t === 0 || undefined} data-ahead={run.live && from + m.t > now ? true : undefined}>{clockOf(m.t)}</span>
+        ))}
+        {scale.pieces.map((p) => p.rest && p.x1 - p.x0 > 34 && Math.abs((p.x0 + p.x1) / 2 - x(head)) > 42 && (
+          <span key={`rest-${p.from}`} className="lr-rest" style={{ left: (p.x0 + p.x1) / 2 }}>{restWords(p.to - p.from)}</span>
         ))}
         <span className="lr-now" data-live={at === null && run.live ? true : undefined} style={{ left: x(head) }}>
           <b>{clockOf(head - from)}</b>
@@ -296,12 +332,18 @@ export const Ribbon = memo(function Ribbon({
       <div className="lr-over" style={{ left: NAMES, height: shown.length * LANE }}>
         <span className="lr-line" data-live={at === null && run.live ? true : undefined} style={{ transform: `translateX(${x(head)}px)` }} />
       </div>
-      {seen && (
+      </>}
+      {seen && !folded && (
         <div className="lr-tip" style={{ left: NAMES + Math.min(Math.max(seen.x, 60), Math.max(60, width - 118)), top: Math.max(0, Math.min(seen.y, FEW * LANE)) }} role="presentation">
           {seen.s ? (
             <>
               <span className="lr-tip-text"><b>{duration(seen.s.to - seen.s.from)}</b> {seen.s.text}</span>
               <span className="lr-tip-sub"><KindMark kind={seen.s.kind} />{name} · {WORK_NAMES[seen.s.kind]} · at {clockOf(seen.ts - from)}</span>
+            </>
+          ) : rest ? (
+            <>
+              <span className="lr-tip-text"><b>{duration(rest.to - rest.from)}</b> with nobody at work</span>
+              <span className="lr-tip-sub">{rest.why ? `${rest.why} · ` : ''}at {clockOf(rest.from - from)}</span>
             </>
           ) : (
             <span className="lr-tip-sub">{name ? `${name} · ` : ''}{clockOf(seen.ts - from)}</span>
@@ -318,20 +360,22 @@ export const takesKeys = (t: EventTarget | null): boolean => {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable || !!el.closest?.('[role=menu],[role=dialog]'))
 }
 
-/** Plays a stretch of time: calls back with each moment, about twenty times a second, and once more at the end. */
-export function usePlay(on: boolean, from: number, to: number, start: number | null, give: (at: number) => void, done: () => void): void {
-  const state = useRef({ give, done, start })
-  state.current = { give, done, start }
+/** Plays a stretch of time without its rests: calls back with each moment, about twenty times a second, and once more at the end. */
+export function usePlay(on: boolean, from: number, to: number, rests: Rest[], start: number | null, give: (at: number) => void, done: () => void): void {
+  const state = useRef({ give, done, start, rests })
+  state.current = { give, done, start, rests }
   useEffect(() => {
     if (!on || to <= from) return
     // The whole of it in forty seconds, and never slower than it was.
-    const speed = Math.max(1, (to - from) / 40_000)
+    const speed = Math.max(1, (to - from - state.current.rests.reduce((ms, r) => ms + r.to - r.from, 0)) / 40_000)
     let at = state.current.start !== null && state.current.start < to - 50 ? state.current.start : from
     let last = performance.now()
     let shown = 0
     let frame = requestAnimationFrame(function tick(t: number) {
       at += (t - last) * speed
       last = t
+      // Nothing happens while nobody works: on to where they went on.
+      for (const r of state.current.rests) if (at > r.from + 600 && at < r.to) at = r.to
       if (at >= to) {
         state.current.give(to)
         state.current.done()

@@ -33,10 +33,12 @@ export function TitleBar() {
   const room = width - (collapsed ? 70 : 0) - (chat?.shared ? 65 : 0)
   const compact = room < 970
   const narrow = room < 820
+  // Which view is open, and stopping, stay in sight for as long as there is any room for them.
+  const tiny = room < 600
   const views = [
     { value: 'chat', label: 'Chat' },
     { value: 'live', label: 'Live' },
-    { value: 'flow', label: 'Team', badge: agentCount ? teamSize : undefined },
+    { value: 'flow', label: 'Team', badge: agentCount && !narrow ? teamSize : undefined },
   ] satisfies { value: View; label: string; badge?: number }[]
   // Transcripts side by side are one of the live view's pages.
   const shownView: View = view === 'team' ? 'live' : view
@@ -179,15 +181,15 @@ export function TitleBar() {
           <button
             aria-label="Stop all work in this chat"
             onClick={() => void run(api.stop(chat.id))}
-            className="no-drag flex h-7 animate-fade-in items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+            className="no-drag flex h-7 shrink-0 animate-fade-in items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
           >
             <Square className="size-2.5 fill-current" strokeWidth={0} />
-            {!narrow && 'Stop all'}
+            {working > 1 && !narrow ? 'Stop all' : 'Stop'}
           </button>
         </Tip>
       )}
 
-      {chat && inChat && (compact ? (
+      {chat && inChat && (tiny ? (
         <Menu align="end" trigger={
           <button data-view-menu aria-label={`Switch view, ${currentView}`}
             className="no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] bg-hover px-2.5 text-[12.5px] font-medium hover:bg-active">
@@ -215,13 +217,16 @@ export function TitleBar() {
           width={300}
           trigger={
             <button
+              aria-label={`How much the team can do on its own: ${permissionLabel(permission)}`}
+              title={narrow ? permissionLabel(permission) : undefined}
               className={cn(
-                'no-drag flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium transition-colors hover:bg-hover',
+                'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12.5px] font-medium whitespace-nowrap transition-colors hover:bg-hover',
                 permission === 'full' ? 'text-warn' : 'text-ink-2 hover:text-ink',
               )}
             >
               <ShieldCheck className="size-3.5" />
-              {permissionLabel(permission)}
+              {/* Full access is always said in words. */}
+              {(!narrow || permission === 'full') && permissionLabel(permission)}
               <ChevronDown className="size-3 opacity-60" />
             </button>
           }

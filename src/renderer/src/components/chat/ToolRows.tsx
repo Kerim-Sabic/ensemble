@@ -229,7 +229,7 @@ function summarize(items: ActivityItem[]): string {
   if (n('browser')) parts.push(plural(n('browser'), 'used the browser', 'took # steps in the browser'))
   if (n('brave')) parts.push(plural(n('brave'), 'used your browser', 'took # steps in your browser'))
   if (n('desktop')) parts.push(plural(n('desktop'), 'used the computer', 'took # steps on the computer'))
-  if (n('note')) parts.push(plural(n('note'), 'used the vault', 'used the vault # times'))
+  if (n('note')) parts.push(plural(n('note'), 'used the notes', 'used the notes # times'))
   const other = n('todo') + n('team') + n('memory') + n('plug') + n('skill') + n('tool')
   if (other) parts.push(plural(other, 'used a tool', 'used # tools'))
   if (!parts.length) return items.some(i => i.kind !== 'thinking') ? 'Step details' : 'Thought it through'

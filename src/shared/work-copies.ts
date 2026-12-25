@@ -1,5 +1,25 @@
 /** Old work copies (git worktrees the app made for tasks): what the window is told about them. */
 
+import type { Chat, Task } from './types'
+
+/** A task that waits for the person: finished in its own copy, not merged or thrown away yet. */
+export const awaitsReview = (t: Task | undefined): boolean => !!t && t.status === 'done' && t.worktree?.state === 'active'
+
+/** What a chat's tasks leave for the person to review, or nothing. */
+export function reviewsIn(tasks: Task[]): Chat['toReview'] {
+  const waiting = tasks.filter(awaitsReview)
+  return waiting.length ? { n: waiting.length, at: Math.max(...waiting.map((t) => t.finishedAt || t.createdAt)) } : undefined
+}
+
+/** Work nobody looked at for a week is left alone by the person: it stays in its chat, and is no longer called for elsewhere. */
+const CALLED_FOR = 7 * 24 * 3600_000
+
+/** How many finished changes a chat still calls the person for. */
+export const reviewsDue = (chat: Pick<Chat, 'toReview'>, now = Date.now()): number => (chat.toReview && now - chat.toReview.at < CALLED_FOR ? chat.toReview.n : 0)
+
+/** "3 changes wait for your review". */
+export const reviewWords = (n: number): string => `${n} ${n === 1 ? 'change waits' : 'changes wait'} for your review`
+
 export type CopyVerdict = 'safe' | 'keep' | 'ask'
 
 /** Why a copy is kept or left to the person. The words shown are `why`; the code is for tests and grouping. */

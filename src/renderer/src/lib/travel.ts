@@ -1,6 +1,7 @@
 // Moving between chats from the keyboard. Pure sums over what the window already holds, so they can be checked
 // without a window: the order the sidebar draws the chats in, the next or previous one, and "what needs me".
 import type { AgentState, Chat, Folder } from '@shared/types'
+import { reviewsDue, reviewWords } from '@shared/work-copies'
 import type { InboxItem } from '@shared/watches'
 import type { View } from '@/store'
 
@@ -33,9 +34,10 @@ export function stepChat(order: string[], chatId: string | null, dir: 1 | -1): s
  * Why the user is wanted somewhere, most pressing first:
  * 'ok' a teammate waits for an OK or an answer · 'asked' the Inbox holds a question tied to this chat ·
  * 'goal' the chat's goal stopped and asks for a decision · 'resume' work was cut short and waits for Continue ·
- * 'failed' the lead's last reply ended with a problem not yet seen · 'reply' the lead replied while the user was elsewhere.
+ * 'failed' the lead's last reply ended with a problem not yet seen · 'review' finished changes wait to be merged or
+ * thrown away · 'reply' the lead replied while the user was elsewhere.
  */
-export type WantWhy = 'ok' | 'asked' | 'goal' | 'resume' | 'failed' | 'reply'
+export type WantWhy = 'ok' | 'asked' | 'goal' | 'resume' | 'failed' | 'review' | 'reply'
 
 /** Somewhere the user is wanted. Every field comes from what the window already holds; nothing is guessed. */
 export type Want =
@@ -50,7 +52,7 @@ export type Want =
       text?: string
       /** When it happened, only where that is recorded (an interruption, the chat's last change). */
       at?: number
-      /** Other teammates in the same chat who also wait for an OK. */
+      /** Other teammates in the same chat who also wait for an OK, or how many changes wait for a review. */
       more?: number
     }
   | { kind: 'inbox'; count?: number }
@@ -62,18 +64,18 @@ export interface WantInput {
   /** Chats whose lead has replied while the user was elsewhere. */
   unread: Set<string>
   /** The chats themselves, for a goal that needs a decision and work that was cut short. Optional: without them only agents, the Inbox and replies count. */
-  chats?: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt'>[]
+  chats?: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview'>[]
   /** Who leads each chat, so a failed reply and a stopped goal open on the lead. */
   leads?: Record<string, string | undefined>
   now?: number
 }
 
-const ORDER: WantWhy[] = ['ok', 'asked', 'goal', 'resume', 'failed', 'reply']
+const ORDER: WantWhy[] = ['ok', 'asked', 'goal', 'resume', 'failed', 'review', 'reply']
 
 /**
  * Everywhere the user is wanted, most pressing first: a teammate waiting for an OK, what the Inbox holds for a chat,
- * a goal that stopped to ask, then (the Inbox's other questions), work cut short, a failed reply, and a reply not yet
- * seen. One entry per chat, for its most pressing reason.
+ * a goal that stopped to ask, then (the Inbox's other questions), work cut short, a failed reply, finished changes to
+ * look at, and a reply not yet seen. One entry per chat, for its most pressing reason.
  */
 export function wants(i: WantInput): Want[] {
   const now = i.now ?? Date.now()
@@ -107,6 +109,8 @@ export function wants(i: WantInput): Want[] {
   for (const c of i.chats ?? []) {
     if (c.goal?.status === 'blocked') add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'goal', text: c.goal.note || c.goal.text })
     if (c.recovery) add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'resume', at: c.recovery.at })
+    const due = reviewsDue(c, now)
+    if (due) add({ kind: 'chat', chatId: c.id, accountId: i.leads?.[c.id], why: 'review', at: c.toReview!.at, more: due })
   }
   const updated = new Map(i.chats?.map((c) => [c.id, c.updatedAt]) ?? [])
   for (const id of i.unread) {
@@ -124,7 +128,7 @@ export function wants(i: WantInput): Want[] {
 }
 
 /** The count of things that hold someone up until the user acts: an OK, an Inbox question, a stopped goal, cut-short work. */
-export const blocking = (list: Want[]): number => list.reduce((n, w) => n + (w.kind === 'inbox' ? w.count || 1 : w.why === 'failed' || w.why === 'reply' ? 0 : 1), 0)
+export const blocking = (list: Want[]): number => list.reduce((n, w) => n + (w.kind === 'inbox' ? w.count || 1 : w.why === 'failed' || w.why === 'review' || w.why === 'reply' ? 0 : 1), 0)
 
 /** Move in displayed order, wrapping at the end. From outside the list, start at the first item. */
 export function nextWant(list: Want[], here: { chatId: string | null; view: View }): Want | null {
@@ -150,6 +154,8 @@ export function wantWords(w: Want): string {
       return 'Work here was cut short. Continue picks it up when you are ready.'
     case 'failed':
       return 'The last reply here ended with a problem.'
+    case 'review':
+      return `Here ${reviewWords(w.more || 1)}.`
     default:
       return 'A reply here is waiting for you.'
   }
@@ -173,6 +179,8 @@ export function wantDetail(w: Want, who?: string): { reason: string; action: str
       return { reason: 'Cut short. Continue picks it up when you choose', action: 'See what stopped', tone: 'warn' }
     case 'failed':
       return { reason: `${name}'s last reply ended with a problem`, action: 'See why', tone: 'bad' }
+    case 'review':
+      return { reason: reviewWords(w.more || 1), action: 'Review', tone: 'warn' }
     default:
       return { reason: `${name} replied`, action: 'Read', tone: 'quiet' }
   }
@@ -187,7 +195,7 @@ const ROW = '\u0002'
  * every word an agent writes; this does not, so nothing that lists wants redraws while text streams in.
  */
 export function wantSignature(
-  s: { agents: WantInput['agents']; unread: Record<string, number>; chats: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt'>[] },
+  s: { agents: WantInput['agents']; unread: Record<string, number>; chats: Pick<Chat, 'id' | 'goal' | 'recovery' | 'updatedAt' | 'toReview'>[] },
   leadOf: (chatId: string) => string | undefined,
 ): string {
   const out: string[] = []
@@ -199,7 +207,7 @@ export function wantSignature(
     const lead = leadOf(c.id) || ''
     const unseen = lead && (s.unread[`${c.id}:${lead}`] || 0) > 0 ? 1 : 0
     const goal = c.goal?.status === 'blocked' ? c.goal.note || c.goal.text : ''
-    if (unseen || goal || c.recovery) out.push(['c', c.id, lead, unseen, goal, c.recovery?.at || '', c.updatedAt].join(SEP))
+    if (unseen || goal || c.recovery || c.toReview) out.push(['c', c.id, lead, unseen, goal, c.recovery?.at || '', c.toReview ? `${c.toReview.n}:${c.toReview.at}` : '', c.updatedAt].join(SEP))
   }
   return out.join(ROW)
 }

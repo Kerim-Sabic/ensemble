@@ -1,5 +1,5 @@
-import { memo, useMemo } from 'react'
-import { Check, CircleDashed, X } from 'lucide-react'
+import { memo, useMemo, useState } from 'react'
+import { Check, ChevronDown, CircleDashed, X } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { cn, duration } from '@/lib/util'
 import { planFrom, type PlanStep } from '@/lib/derive'
@@ -25,9 +25,36 @@ const StepRow = memo(function StepRow({ mark, onLook }: { mark: Mark; onLook(id:
 
 function Plan({ steps }: { steps: PlanStep[] }) {
   const done = steps.filter((s) => s.status === 'completed').length
+  const [open, setOpen] = useState(false)
+  const over = done === steps.length
   // The part of a long plan that matters now: a little of what is done, what is under way, and what comes next.
   const at = Math.max(0, steps.findIndex((s) => s.status !== 'completed'))
   const from = steps.length <= 7 ? 0 : Math.min(Math.max(0, at - 2), steps.length - 7)
+  // A plan that is done has nothing left to say: one line, and the steps when asked for.
+  if (over) {
+    return (
+      <section className="ls-plan" aria-label="Its plan" data-over>
+        <h3>
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            Plan
+            <span className="tabular">{done} of {steps.length}</span>
+            <Check className="size-3 text-ok" strokeWidth={2.8} />
+            <ChevronDown className={cn('size-3.5 text-ink-4 transition-transform duration-200', open && 'rotate-180')} />
+          </button>
+        </h3>
+        {open && (
+          <ol>
+            {steps.map((s, i) => (
+              <li key={i} data-status={s.status}>
+                <Check className="size-3 text-ok" strokeWidth={2.8} />
+                <span>{s.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    )
+  }
   return (
     <section className="ls-plan" aria-label="Its plan">
       <h3>

@@ -520,7 +520,7 @@ export function Stage({ chatId, team, leadId, tasks, facts, packets, replaying, 
                       <button data-team-stop={a.id} tabIndex={stopId === a.id ? 0 : -1} aria-label={speak(a, f, false)} onClick={() => onOpen(a.id)} className="flex h-7 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 hover:bg-hover hover:text-ink">
                         <Ball account={a} size={16} calm={!f.carriesBusy} />
                         <span className="font-medium text-ink-2">{a.name}</span>
-                        {(f.now !== 'Free' || f.trouble) && <span className={cn(f.trouble || f.status === 'off' ? 'text-warn' : '')}>{f.now}</span>}
+                        {(f.now !== 'Idle' || f.trouble) && <span className={cn(f.trouble || f.status === 'off' ? 'text-warn' : '')}>{f.now}</span>}
                       </button>
                     </Hover>
                   )

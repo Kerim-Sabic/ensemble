@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { agentKey, isGlobalView, leadOf, useStore, type State } from '@/store'
 import { revealItem } from '@/components/chat/Transcript'
 import { startWatches, useWatches } from '@/components/watches/state'
+import { awaitsReview } from '@shared/work-copies'
 import { chatOrder, nextWant, stepChat, wantSignature, wantWords, wants, type Want, type WantInput } from './travel'
 
 /** The next (1) or previous (-1) chat, in the order the sidebar shows them. */
@@ -62,10 +63,13 @@ export function goWant(w: Want): void {
     s.setView('inbox')
     return
   }
+  // On to the next place: a review left open belongs to the one before.
+  if (s.modal?.kind === 'review') s.setModal(null)
   void s.openChat(w.chatId, w.accountId).then(() => {
     const now = useStore.getState()
     if (now.chatId !== w.chatId || isGlobalView(now.view)) return
     if (now.view !== 'chat') now.setView('chat')
+    if (w.why === 'review') return openReviews(w.chatId)
     const who = w.accountId || leadOf(now, w.chatId)?.id
     if (!who) return
     if (w.itemId) return revealItem(w.chatId, who, w.itemId)
@@ -78,6 +82,13 @@ export function goWant(w: Want): void {
       if (w.why === 'failed' && it.level === 'error') return revealItem(w.chatId, who, it.id)
     }
   })
+}
+
+/** The changes of a chat that wait for the person, the first of them; the window leads on to the others. */
+export function openReviews(chatId: string): void {
+  const s = useStore.getState()
+  const first = s.tasks[chatId]?.find(awaitsReview)
+  if (first) s.setModal({ kind: 'review', chatId, taskId: first.id })
 }
 
 // Reading a reply immediately removes it from the list. Keep the next destination by id

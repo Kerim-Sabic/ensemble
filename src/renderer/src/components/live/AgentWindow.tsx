@@ -4,7 +4,7 @@ import type { Account, Item } from '@shared/types'
 import { agentKey, useStore } from '@/store'
 import { accentVars, api, cn, duration } from '@/lib/util'
 import { labelOf, sceneOf, trailOf, type Label, type Mark, type Scene } from '@/lib/scene'
-import { useStreamed } from '@/lib/streams'
+import { useStreamed, wroteOf } from '@/lib/streams'
 import { rendered } from '@/lib/perf'
 import { Orb } from '../Orb'
 import { IconButton, Tip } from '../ui'
@@ -29,7 +29,7 @@ export function useScene(chatId: string, id: string, at: number | null, small?: 
   const v = useLiveVersion(key, small ? 220 : 0)
   const nameOf = useNames()
   const scene = useMemo(
-    () => sceneOf(items, at === null ? { live: liveOf, hidden: hiddenOf(key), nameOf, steps } : { at, nameOf }),
+    () => sceneOf(items, at === null ? { live: liveOf, wrote: wroteOf, hidden: hiddenOf(key), nameOf, steps } : { at, nameOf }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [items, v, at, nameOf, key, steps],
   )
@@ -192,9 +192,12 @@ export const Stage = memo(function Stage({
           </Tip>
         )}
         {at === null && fact?.status === 'working' && !waiting && (
-          <IconButton label={`Stop ${account.name}`} onClick={() => void api.stop(chatId, account.id)}>
-            <Square className="size-2.5 fill-current" strokeWidth={0} />
-          </IconButton>
+          <Tip label={`Stop ${account.name}. The others carry on`}>
+            <button type="button" onClick={() => void api.stop(chatId, account.id)} className="lv-stop">
+              <Square aria-hidden className="size-2 fill-current" strokeWidth={0} />
+              Stop
+            </button>
+          </Tip>
         )}
         <IconButton
           label={`Open ${account.name}'s chat`}
@@ -217,22 +220,46 @@ export const Stage = memo(function Stage({
   )
 })
 
-/** A small window: enough to see what an agent is at, and a click away from the large one. */
-export const Tile = memo(function Tile({ chatId, account, lead, fact, at, cwd, onPick, number }: { chatId: string; account: Account; lead: boolean; fact?: Fact; at: number | null; cwd?: string; onPick(id: string): void; number?: number }) {
+/**
+ * A small window: who, on what, and what they are making at this moment. A click away from the large one.
+ * `task`: what the agent is on, and `doing`: its last word, where no `fact` is at hand. `alone`: the only one at work,
+ * under a line that says all of that already: the picture alone, across the whole width, and nothing until there is one.
+ */
+export const Tile = memo(function Tile({ chatId, account, lead, fact, task = fact?.task, doing = fact?.now, alone, at, cwd, onPick, number }: { chatId: string; account: Account; lead: boolean; fact?: Fact; task?: string; doing?: string; alone?: boolean; at: number | null; cwd?: string; onPick(id: string): void; number?: number }) {
   rendered('LiveTile')
-  const { scene } = useScene(chatId, account.id, at, true)
+  const { scene } = useScene(chatId, account.id, at, true, alone)
   const label = scene && labelOf(scene, cwd, lead)
   const need = scene?.kind === 'need'
+  if (alone && !scene) return null
+  // What was made last stays in the window while the agent thinks about what comes next, and the line says which it is.
+  const between = at === null && !need && label?.state !== 'live'
+  const thinks = scene?.kind === 'words' && scene.of === 'thinking'
+  const what = !scene || !label ? '' : scene.kind === 'terminal' ? 'Terminal' : scene.kind === 'note' && label.title === task ? 'The brief' : label.title || label.word
   return (
-    <button type="button" className="lv-tile" data-need={need || undefined} style={accentVars(account.accent)} onClick={() => onPick(account.id)} aria-label={`${account.name}${label ? `: ${label.word} ${label.title}` : ''}. Show large`} aria-keyshortcuts={number ? String(number) : undefined}>
-      <span className="lv-tile-head">
-        <Orb account={account} size={16} live={!need} phase={need ? 'waiting' : undefined} />
-        <span className="shrink-0 font-medium text-ink">{account.name}</span>
-        {lead && <span className="shrink-0 text-[11px] text-ink-3">Lead</span>}
-        <span className={cn('min-w-0 flex-1 truncate text-ink-3', label?.mono && 'font-mono text-[11px]')}>{label ? label.title || label.word : fact?.now}</span>
-        {label && (label.plus || label.minus) ? <Counts plus={label.plus} minus={label.minus} className="font-mono text-[11px]" /> : label && scene && scene.kind === 'terminal' ? <State label={label} scene={scene} at={at} /> : null}
-      </span>
-      <span className="lv-tile-body">{scene ? <SceneView scene={scene} small chatId={chatId} accountId={account.id} now={at === null} /> : <Blank><span className="shimmer-text">{fact?.now || 'Getting started'}</span></Blank>}</span>
+    <button type="button" className="lv-tile" data-need={need || undefined} data-alone={alone || undefined} style={accentVars(account.accent)} onClick={() => onPick(account.id)} aria-label={`${[account.name, task, label && `${label.word} ${label.title}`].filter(Boolean).join(': ')}. Show large`} aria-keyshortcuts={number ? String(number) : undefined}>
+      {!alone && (
+        <span className="lv-tile-head">
+          <Orb account={account} size={16} live={!need} phase={need ? 'waiting' : undefined} />
+          <span className="shrink-0 font-medium text-ink">{account.name}</span>
+          {lead && <span className="shrink-0 text-[11px] text-ink-3">Lead</span>}
+          <span className="min-w-0 flex-1 truncate text-ink-2">{task}</span>
+        </span>
+      )}
+      {!alone && scene && label && (
+        <span className="lv-tile-bar" data-long={(between && what.length + (doing?.length || 0) > 22) || undefined}>
+          <LabelIcon icon={label.icon} className="size-3 shrink-0" />
+          {thinks ? (
+            <span className="shimmer-text min-w-0 flex-1 truncate">{(at === null && doing) || 'Thinking'}</span>
+          ) : (
+            <>
+              <span className={cn('lv-what', label.mono && scene.kind !== 'terminal' && 'font-mono text-[11px]')}>{what}</span>
+              <Counts plus={label.plus} minus={label.minus} className="font-mono text-[11px]" />
+              {between ? doing !== what && <span className="lv-doing shimmer-text">{doing}</span> : <State label={label} scene={scene} at={at} />}
+            </>
+          )}
+        </span>
+      )}
+      <span className="lv-tile-body">{scene ? <SceneView scene={scene} small titled={!alone} chatId={chatId} accountId={account.id} now={at === null} /> : <Blank><span className="shimmer-text">{doing || 'Getting started'}</span></Blank>}</span>
     </button>
   )
 })
@@ -246,7 +273,7 @@ export const RestRow = memo(function RestRow({ account, lead, fact, line, onPick
       <Orb account={account} size={16} live={false} phase={status === 'problem' ? 'error' : undefined} />
       <span className="shrink-0 font-medium text-ink-2">{account.name}</span>
       {lead && <span className="shrink-0 text-[11px] text-ink-3">Lead</span>}
-      <span className={cn('min-w-0 flex-1 truncate text-right', status === 'problem' ? 'text-bad' : 'text-ink-3')}>{said}</span>
+      <span className={cn('lv-rest-said min-w-0 flex-1 truncate text-right', status === 'problem' ? 'text-bad' : 'text-ink-3')}>{said}</span>
       {(status === 'done' || /^Done/.test(said)) && <Check className="size-3 shrink-0 text-ok" strokeWidth={2.6} />}
       {status === 'queued' && <AlarmClock className="size-3 shrink-0 text-ink-4" />}
     </button>

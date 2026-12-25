@@ -1,12 +1,14 @@
 import { memo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ChevronRight, CircleAlert, CircleCheck, CircleStop, ShieldCheck, Undo2 } from 'lucide-react'
+import { ChevronRight, CircleAlert, CircleCheck, CircleStop, GitMerge, ShieldCheck, Undo2 } from 'lucide-react'
 import type { Item } from '@shared/types'
 import { clockTime, minutes } from '@shared/timebox'
 import { evidenceLine, evidenceShown, evidenceStamp, evidenceWanted } from '@shared/trace'
+import { awaitsReview, reviewWords } from '@shared/work-copies'
 import { agentKey, leadOf, useStore } from '@/store'
 import { api, baseName, cn, duration, effortLabel } from '@/lib/util'
 import { compactNumber } from '@/lib/derive'
+import { openReviews } from '@/lib/goto'
 import { rendered } from '@/lib/perf'
 import { Tip } from '../ui'
 import { EvidenceDetail, rowsIn, useEvidence, WARN_PART } from '../evidence/Evidence'
@@ -84,6 +86,17 @@ function CheckButton({ accountId }: { accountId: string }) {
       className="end-act"
     >
       <ShieldCheck aria-hidden /> {sent ? 'Checking…' : 'Have it checked'}
+    </button>
+  )
+}
+
+/** Finished work that is still in copies of its own: "Done" would sound as if it were in. The way to look at it is right there. */
+function Reviews({ chatId, compact }: { chatId: string; compact?: boolean }) {
+  const n = useStore((s) => s.tasks[chatId]?.filter(awaitsReview).length || 0)
+  if (!n) return null
+  return (
+    <button type="button" className="end-act end-review" onClick={() => openReviews(chatId)} title="Finished in copies of their own. Your project has them once you merge them.">
+      <GitMerge aria-hidden /> {compact ? `Review ${n}` : reviewWords(n)}
     </button>
   )
 }
@@ -170,6 +183,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
           <button type="button" className="end-time tabular" onClick={show}>{said}</button>
         </Tip>
         {item.undone && <span className="shrink-0">changes undone</span>}
+        {latest && isLead && !interim && <Reviews chatId={chatId} compact={compact} />}
         {parts.length > 0 ? (
           <button type="button" className="end-sum" aria-expanded={open} aria-label={`Evidence: ${parts.join(', ')}`} title={parts.join(' · ')} onClick={() => setOpen(!open)}>
             <span className="min-w-0 truncate">

@@ -91,16 +91,16 @@ export function useFacts(chatId: string, team: Account[], leadId: string | undef
       else if (status === 'working') now = isBusy(st) ? st?.activity || 'Thinking' : own?.length ? `Waiting for ${jobWords(own)}` : task?.holding || out.has(a.id) ? `Waiting for ${helpers() || 'its helpers'}` : 'Getting started'
       else if (status === 'problem') now = friendlyError(st?.error).text || 'Stopped before it finished'
       else if (status === 'queued') now = waits() ? `Waiting for ${waits()}` : task?.parkedUntil ? `Starts at ${clock(task.parkedUntil)}` : 'Next in line'
-      else if (status === 'done') now = 'Reported back'
+      else if (status === 'done') now = 'Done'
       else if (status === 'gone') now = 'Sent home'
       else if (trouble) now = trouble
       else if (out.has(a.id)) now = `Waiting for ${helpers()}`
       else if (a.id === leadId && tasks.length && tasks.every((t) => t.status === 'done')) now = 'All the work is back'
       else if (a.id === leadId && tasks.length && tasks.every((t) => t.status === 'done' || t.status === 'cancelled')) now = tasks.some((t) => t.status === 'done') ? 'Some of the work was stopped' : 'The work was stopped'
-      else if (task?.status === 'done' && a.id !== leadId && !carriesBusy) now = 'Done, and free for more'
-      else if (task?.status === 'cancelled' && a.id !== leadId && !carriesBusy) now = 'Stopped, and free for more'
+      else if (task?.status === 'done' && a.id !== leadId && !carriesBusy) now = 'Done'
+      else if (task?.status === 'cancelled' && a.id !== leadId && !carriesBusy) now = 'Stopped'
       else if (carries) now = `${carries} ${carries === 1 ? 'agent' : 'agents'} on this account${carriesBusy ? `, ${carriesBusy} working` : ''}`
-      else now = a.id === leadId ? 'Ready when you are' : 'Free'
+      else now = a.id === leadId ? 'Ready when you are' : 'Idle'
       const effort = task?.effort || a.effort
       const model = (a.id !== leadId && task?.modelLabel) || prettyModel(st?.model || task?.ranOn || task?.model || a.model) || login?.models?.find((m) => m.isDefault)?.label || PROVIDER_NAMES[a.provider]
       const f: Fact = {
