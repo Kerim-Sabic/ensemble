@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { feel } from './feel.mjs'
 import { makeFixture } from './fixture.mjs'
 
 const args = process.argv.slice(2)
@@ -32,7 +33,7 @@ function ready(dir) {
 async function run({ name, dir }, n) {
   ready(dir)
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-light90-'))
-  const made = makeFixture(data, { oneLine: args.includes('--one-line') })
+  const made = makeFixture(data, { oneLine: args.includes('--one-line'), others: want('feel') ? 6 : 0 })
   const env = { ...process.env, ENSEMBLE_DEMO: '1', ENSEMBLE_DATA: data, ENSEMBLE_NO_MICA: '1' }
   for (const k of Object.keys(env)) if (/^(CLAUDECODE$|CLAUDE_|ELECTRON_RUN_AS_NODE$|ENSEMBLE_SCRIPT$|ENSEMBLE_HIDDEN$)/.test(k)) delete env[k]
   const child = spawn(createRequire(import.meta.url)('electron'), ['--remote-debugging-port=0', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion', dir], { env, windowsHide: true })
@@ -128,6 +129,8 @@ async function run({ name, dir }, n) {
       out.type.keys = await js(`const s = lag.sort((a, b) => a - b); return { slow: s.length, p95: s[Math.floor(s.length * 0.95)] || 0, max: s.at(-1) || 0 }`)
       await door('stop'); await wait(1500)
     }
+    // What a person does with a long chat, and must not notice any change in. Only with --only feel.
+    if (ONLY && want('feel')) out.feel = await feel({ js, door, cdp })
     await cdp('HeapProfiler.enable'); await cdp('HeapProfiler.collectGarbage'); await cdp('HeapProfiler.collectGarbage'); await wait(3000)
     const s = await door('stats')
     out.memory = Object.fromEntries(Object.entries(s.cpu).map(([k, v]) => [k, Math.round(v.mb)]))

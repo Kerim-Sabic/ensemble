@@ -54,7 +54,7 @@ function rowsOf(agent, count, start, cwd, others) {
 const account = (id, name, i, more = {}) => ({ id, name, provider: 'claude', configDir: i ? 'demo://hello' : 'demo://claude-3', accent: ['clay', 'teal', 'violet', 'amber', 'rose', 'blue'][i % 6], model: null, effort: null, role: null, enabled: true, createdAt: 1797962585036 + i, ...more })
 
 /** Writes the data folder. `rows`: how many in all; the lead has two in five of them. */
-export function makeFixture(data, { rows = 12000, agents = 12 , oneLine = false } = {}) {
+export function makeFixture(data, { rows = 12000, agents = 12, oneLine = false, others = 0 } = {}) {
   seed = 7
   fs.mkdirSync(data, { recursive: true })
   const now = Date.now()
@@ -63,10 +63,11 @@ export function makeFixture(data, { rows = 12000, agents = 12 , oneLine = false 
   const accounts = [account('ada', 'Ada', 0), account('grace', 'Grace', 1)]
   const spawned = Array.from({ length: agents - 2 }, (_, i) => account(`helper${i}`, `Helper ${i + 1}`, i + 2, { configDir: i % 2 ? 'demo://hello' : 'demo://claude-3', role: words(3), spawned: { chatId: 'c_long', base: i % 2 ? 'grace' : 'ada', by: 'ada', depth: 1, at: now - 9e6 } }))
   const chat = (id, title, more = {}) => ({ id, title, titleLocked: true, cwd, createdAt: now - 9e7, updatedAt: now - 1000, permission: 'full', sessions: {}, folderId: null, leadId: 'ada', ...more })
+  const more = Array.from({ length: others }, (_, i) => `c_more${i}`)
   const write = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const s = Array.isArray(v) && !oneLine ? `[${v.map((x) => JSON.stringify(x)).join(',\n')}]` : JSON.stringify(v); fs.writeFileSync(f, s); return s.length }
   write(path.join(data, 'accounts.json'), accounts)
   write(path.join(data, 'settings.json'), { onboarded: true, theme: 'light', leadId: 'ada', smartTitles: false, worktrees: false, memoryEnabled: false, notifications: false, browser: false, computer: 'off', cleanup: false })
-  write(path.join(data, 'chats.json'), [chat('c_long', 'A long busy chat', { agents: spawned }), chat('c_small', 'A small chat')])
+  write(path.join(data, 'chats.json'), [chat('c_long', 'A long busy chat', { agents: spawned }), chat('c_small', 'A small chat'), ...more.map((id, i) => chat(id, `Another chat ${i + 1}`))])
   const all = [...accounts, ...spawned]
   let bytes = 0
   let total = 0
@@ -78,6 +79,7 @@ export function makeFixture(data, { rows = 12000, agents = 12 , oneLine = false 
   })
   write(path.join(data, 'chats', 'c_long', 'tasks.json'), Array.from({ length: 80 }, (_, i) => ({ id: `task_${i}`, chatId: 'c_long', title: words(5), brief: words(150), from: 'ada', to: all[1 + (i % (all.length - 1))].id, status: 'done', createdAt: now - 7e7 + i * 1e5, startedAt: now - 7e7 + i * 1e5 + 900, finishedAt: now - 7e7 + i * 1e5 + 9e4, result: words(200) })))
   write(path.join(data, 'chats', 'c_small', 'ada.json'), rowsOf('small', 40, now - 1e6, cwd, ['grace']))
+  for (const id of more) write(path.join(data, 'chats', id, 'ada.json'), rowsOf(id, 30, now - 1e6, cwd, ['grace']))
   write(path.join(data, 'window.json'), { width: 1440, height: 900, x: 12000, y: 200 })
   return { rows: total, bytes, agents: all.map((a) => a.id) }
 }
