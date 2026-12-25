@@ -10,7 +10,7 @@ export interface ClockHost {
   session(chat: Chat, accountId: string): AgentSession | undefined
   tasks(chatId: string): Task[]
   name(accountId: string): string
-  /** Anything under way or waiting besides a reply of the lead's own. */
+  /** Anything under way or waiting besides a reply of the lead's own and the person's next messages. */
   out(chat: Chat, lead: Account): boolean
   /** The chat was stopped, or its lead has no allowance: nobody is told anything now. */
   mute(chat: Chat, lead: Account): boolean
@@ -171,7 +171,11 @@ export class Clock {
   turnStart(session: AgentSession, pending: Pending): void {
     const s = this.all.get(session.chat.id)
     if (!s) return
-    if (this.host.lead(s.chat)?.id === session.account.id) s.delivered = undefined
+    if (this.host.lead(s.chat)?.id === session.account.id) {
+      s.delivered = undefined
+      // The person has spoken to it again since they stopped it.
+      if (pending.kind === 'user' && s.box.hush === 'stopped') s.box.hush = undefined
+    }
     const t = pending.taskId ? s.tasks.get(pending.taskId) : undefined
     // Handed out before there was a time, or since the app was started: its share counts from now.
     if (pending.taskId && !t && !s.box.ended) s.tasks.set(pending.taskId, { start: this.now(), told: new Set() })
@@ -219,6 +223,14 @@ export class Clock {
     if (s && !s.box.ended) this.end(s, 'cleared')
   }
 
+  /** The person stopped the lead's reply: the end of the time does not set it going again. */
+  halted(chatId: string): void {
+    const s = this.all.get(chatId)
+    if (!s || s.box.ended || s.box.hush) return
+    s.box.hush = 'stopped'
+    this.host.changed(s.chat)
+  }
+
   private end(s: State, how: NonNullable<TimeBox['ended']>): void {
     s.chat.timeBox = { ...s.box, ended: how, endedAt: this.now() }
     this.forget(s.chat.id)
@@ -242,14 +254,19 @@ export class Clock {
     }
     if (s.box.ended) return
     const mine = lead ? this.host.session(chat, lead.id) : undefined
-    const how = lead && s.delivered ? boxEnd(s.box, { delivered: !mine?.busy, out: this.host.out(chat, lead) }, s.delivered) : null
+    const how = lead && s.delivered ? boxEnd(s.box, { delivered: !mine?.busy, out: this.host.out(chat, lead) || (!s.box.itemId && !!mine?.linedUp((p) => p.kind === 'user')) }, s.delivered) : null
     if (how) return this.end(s, how)
     if (now >= s.box.at && lead && !mine?.busy && !s.told.has('over')) {
       // The end of the time, and the lead sits waiting. With work still out it is time to deliver; with nothing under way
       // (stopped, or never begun) there is nobody to tell and nothing to be in time with.
       if (!this.host.out(chat, lead)) return this.end(s, 'cleared')
-      // The words about the time go ahead of these when the reply begins (turnStart).
-      if (mine && !mine.state.queued && !this.host.mute(chat, lead)) return this.host.wake(chat, lead, 'Some of the work is still out. Answer the person now.')
+      // Once for each time given, however that reply ends (kept with the chat, so also after a restart). The words about the
+      // time go ahead of these when the reply begins (turnStart).
+      if (mine && !s.box.hush && !mine.state.queued && !this.host.mute(chat, lead)) {
+        s.box.hush = 'told'
+        this.host.changed(chat)
+        return this.host.wake(chat, lead, 'Some of the work is still out. Answer the person now.')
+      }
     }
     const next = [nextMark(marksOf(s.box), now), ...list.filter((t) => s.tasks.has(t.id)).map((t) => nextMark(shareMarks(this.share(s, t)), now))].filter((x): x is number => x !== null)
     if (!next.length) return

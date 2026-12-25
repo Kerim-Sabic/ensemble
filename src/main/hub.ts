@@ -107,6 +107,7 @@ import { OwnWork } from './own-work'
 import { Clock } from './timebox'
 import { boxLine } from '@shared/timebox'
 import { jobWords } from '@shared/own-work'
+import { sameRequest } from '@shared/join'
 import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHost, type TurnEnd } from './session'
 import { cannotRestore, foldersOverlap } from './restore'
 import { previewFile } from './deliverable-preview'
@@ -4530,6 +4531,7 @@ ${task.brief}`.slice(0, 3000)
     if (!accountId && stopped?.protectedHistory) this.stopProtectedBatch(stopped)
     // The goal is paused here, whatever the lead is doing, and a stop of the whole chat holds its loops too.
     if (stopped) this.auto.userStopped(stopped, accountId)
+    if (stopped && accountId && this.lead(stopped)?.id === accountId) this.clockwork.halted(chatId)
     // Stopping the lead in the middle of a reply also takes back what that reply set off: the
     // tasks it handed out since it began, and whatever those agents handed on. A swarm left
     // running behind a stopped lead would spend allowance on work nobody is waiting for.
@@ -5697,10 +5699,13 @@ ${task.brief}`.slice(0, 3000)
     out: (chat, lead) => {
       const { tasks, agents } = this.underWay(chat, lead)
       const key = `${chat.id}:${lead.id}`
-      return tasks + agents > 0 || !!this.sessions.get(key)?.state.queued || !!this.waiting.get(key)?.length || chat.goal?.status === 'active'
+      const s = this.sessions.get(key)
+      // A report it has not read is work still out. The person's next message is not: it has a time of its own, or none.
+      return tasks + agents > 0 || !!s?.linedUp((p) => this.reportsIn(s, p.itemIds).length > 0) ||
+        !!this.waiting.get(key)?.some((w) => this.reportsIn(s, w.itemIds).length > 0) || chat.goal?.status === 'active'
     },
     mute: (chat, lead) => this.quiet.has(chat.id) || !!this.unavailable(lead),
-    wake: (chat, lead, text) => this.session(chat, lead).enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: this.session(chat, lead).lastCause }),
+    wake: (chat, lead, text) => this.session(chat, lead).enqueue({ kind: 'team', text, origin: { kind: 'peer', name: 'Ensemble' }, itemIds: [], cause: chat.timeBox?.itemId ? [chat.timeBox.itemId] : this.session(chat, lead).lastCause }),
     changed: (chat) => {
       this.saveChats()
       this.emit({ type: 'chat', chat })
@@ -6139,7 +6144,10 @@ ${task.brief}`.slice(0, 3000)
     // An idle reader is woken at once: a report that follows joins the reply this one sets off. Where it could not,
     // the ones that finish close together are waited for. Only a person who chose to have reports held until all of
     // them are in (settings.holdReports) saves the replies in between. The last one, and trouble, never wait.
-    const gather = task.status !== 'done' || !open.length || s.busy ? 0 : this.settings.holdReports ? HOLD_MS : s.readsAtStep ? 0 : GATHER_MS
+    // Nor does a reply under way that can take it in. One about another request cannot: the setting holds there too.
+    const cause = task.cause?.length ? task.cause : [task.id]
+    const joinable = s.busy && (!this.settings.holdReports || sameRequest(cause, s.cause))
+    const gather = task.status !== 'done' || !open.length || joinable ? 0 : this.settings.holdReports ? HOLD_MS : s.readsAtStep ? 0 : GATHER_MS
     if (gather) {
       item.queued = true
       recordReport()
@@ -6163,7 +6171,7 @@ ${task.brief}`.slice(0, 3000)
       // The turn belongs to that task, so it runs on the model and effort the task was given, not on the agent's default.
       run: held ? this.runOfTask(from, held) : undefined,
       // In the middle of the very work this was handed out from: read there, at the next step, rather than after it.
-      joins: held ? undefined : { work: task.parentTaskId },
+      joins: held ? undefined : { work: task.parentTaskId, cause: [...new Set([...cause, ...this.reportsIn(s, pre.itemIds).flatMap((id) => { const t = this.findTask(chat.id, id); return t?.cause?.length ? t.cause : [id] })])] },
     })
   }
 
@@ -7636,7 +7644,7 @@ ${task.brief}`.slice(0, 3000)
     if (s.currentTaskId === taskId) {
       // Only this task is muted, not the whole chat: other tasks' news still gets through.
       if (!byUser) this.stoppedBy.set(`${chat.id}:${taskId}`, this.accounts.get(task.from)?.name || by?.name || 'the lead')
-      await s.stop()
+      await s.stop(taskId)
       return `Task ${taskId} is being stopped.`
     }
     this.setTask(task, 'cancelled')

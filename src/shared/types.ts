@@ -435,6 +435,8 @@ export interface TimeBox {
   /** How it ended: the lead delivered in time ('met') or after it ('late'), or the person took the limit off ('cleared'). */
   ended?: 'met' | 'late' | 'cleared'
   endedAt?: number
+  /** The lead is not set going by the end of the time: it was once already ('told'), or the person stopped it and has not spoken since. */
+  hush?: 'told' | 'stopped'
 }
 
 // ───────────── goals, loops and ways of working ─────────────
