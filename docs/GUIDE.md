@@ -276,10 +276,10 @@ Ensemble opens every page and program the team puts on show, out of sight, at de
 
 When a request changed files, **Undo changes** sits under the lead's answer. It covers what agents and commands changed in the chat's folder.
 
-- **Look first.** You see the files and who changed each, and **What changed** shows the lines. Files the team changed are ticked. A file nobody on record touched is not, and one changed since is left alone and named.
-- **Take it back, or take that back.** **Undo** puts the ticked files back. **Bring changes back** under the answer reverses it. Later, **Time machine** has **Bring them back** (press **Ctrl+K** and type its name). Wait until nobody is working in that folder.
+- **Look first.** You see the files and who changed each, and **What changed** shows the lines. Only files Ensemble saw the team write are ticked. The rest stay unticked, because the change may be yours, and a file changed since is left alone and named.
+- **Take it back, or take that back.** **Undo** puts the ticked files back. **Bring changes back** under the answer reverses it. Later, **Time machine** has it too (press **Ctrl+K** and type its name). Wait until nobody is working in that folder.
 - **The team is told**, so agents read the files again before they edit them.
-- **The switch.** **Settings → Team → Advanced → Keep a way back**, on by default. Copies stay on your computer for 14 days, at most 1 GB, and go when you delete the chat. Nothing is written into your project's Git.
+- **The switch.** **Settings → Team → Advanced → Keep a way back**, on by default. Copies stay on your computer for 14 days, at most 1 GB. They go when you delete the folder's last chat, or when you switch this off. Nothing is written into your project's Git.
 - **Not covered:** work you merge from a task's own copy, files your `.gitignore` leaves out (such as `.env` and `node_modules`), files over 5 MB and Git projects inside your project. There is no undo for a home folder, a whole drive, or a folder without Git that holds more than 5,000 files or 200 MB. In a very large project the first request may have none either. The card can then say **No undo for this folder**.
 
 ## Check the sources
