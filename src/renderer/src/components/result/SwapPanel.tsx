@@ -18,7 +18,7 @@ export function SwapPanel({ chatId, value, not, onPick }: { chatId: string; valu
       {all.map((m) => {
         const on = value?.path === m.path
         return (
-          <button key={m.path} title={m.name} aria-label={`Use ${m.name}`} aria-pressed={on} onClick={() => onPick(on ? null : m)} className={cn('rv-focus relative h-10 w-[60px] overflow-hidden rounded-[6px] bg-surface shadow-[inset_0_0_0_1px_var(--line)]', on && 'shadow-[0_0_0_2px_var(--rv-mark)]')}>
+          <button key={m.path} title={m.name} aria-label={`Use ${m.name}`} aria-pressed={on} onClick={() => onPick(on ? null : m)} className={cn('rv-focus relative h-10 w-[60px] overflow-hidden rounded-[6px] bg-surface', on ? 'shadow-[0_0_0_2px_var(--rv-mark)]' : 'shadow-[0_0_0_1px_var(--line)]')}>
             <img src={api.fileUrl(m.path)} alt="" className="size-full object-cover" />
             {on && <span className="absolute top-0.5 right-0.5 grid size-4 place-items-center rounded-full bg-black/65 text-white"><X className="size-2.5" strokeWidth={3} /></span>}
           </button>

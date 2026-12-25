@@ -94,7 +94,7 @@ export function Tray({
             </span>
           ) : sent.length ? <Clock className="size-4 shrink-0 text-ink-3" /> : <Check className={cn('size-4 shrink-0', seen ? 'text-ok' : 'text-ink-3')} strokeWidth={2.4} />}
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" role="status">
-            {drafts.length ? changes(drafts.length) : sent.length ? `${changes(sent.length)} asked for` : done.some((p) => !p.changed) ? 'A newer version is here' : seen === done.length ? `${changes(seen)} here` : seen ? `${seen} of ${changes(done.length)} here` : 'No change found at these spots'}
+            {drafts.length ? changes(drafts.length) : sent.length ? `${changes(sent.length)} asked for` : done.some((p) => !p.changed) ? 'A newer version is here' : seen === done.length ? (seen === 1 ? 'Your change is here' : `All ${seen} changes are here`) : seen ? `${seen} of ${changes(done.length)} here` : 'No change found at these spots'}
             {!drafts.length && !narrow && sent.length > 0 && <span className="ml-1.5 font-normal text-ink-3">{lead} has {sent.length > 1 ? 'them' : 'it'}</span>}
           </span>
           <ChevronUp className={cn('size-3.5 shrink-0 text-ink-3 transition-transform duration-150', open && 'rotate-180')} />

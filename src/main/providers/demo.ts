@@ -7,7 +7,7 @@ import { JOIN_NOTE } from '@shared/join'
 import { demoSpeed, uid } from '../util'
 import { toolText, type AgentRuntime, type RuntimeEvent, type RuntimeOptions, type TurnInput } from './types'
 import { runGit } from '../worktrees'
-import { applyMarks, demoPicture, demoSitePage, fitDemoSite, planMarks, writeDemoSite } from './demo-site'
+import { applyMarks, demoPictures, demoSitePage, fitDemoSite, planMarks, writeDemoSite } from './demo-site'
 import { WINNER_PAGE } from './northwind'
 import { angleTitle, demoStudy, finalSources, readAngle, results, type DemoPage } from './demo-study'
 import { PartialInput } from '@shared/partial-input'
@@ -1612,11 +1612,11 @@ export class DemoRuntime implements AgentRuntime {
     this.wrote = this.o.account.provider === 'claude'
     if (this.o.account.provider === 'chatgpt') {
       await this.think('A calm, minimal composition will sit well behind the headline.', 600)
-      await this.tool('ImageGen', {}, 'Generated 1 image', 1600)
+      await this.tool('ImageGen', {}, 'Generated 2 images', 1600)
       // The drawing the page puts at its top a moment later, so the picture in the chat and the page tell one story.
-      this.emit({ type: 'image', path: demoPicture(this.o.cwd) })
+      for (const file of demoPictures(this.o.cwd)) this.emit({ type: 'image', path: file })
       await this.tool('Shell', { command: 'Copy-Item paper-boat.svg site/hero.svg' }, '', 400)
-      const text = 'Done. Saved the illustration to `site/hero.svg`: a paper boat on still water at dusk, flat colours, with room for the headline below it.'
+      const text = 'Done. Saved the illustration to `site/hero.svg`: a paper boat on still water at dusk, flat colours, with room for the headline below it. The same boat at night is there to swap it for.'
       await this.say(text)
       return text
     }

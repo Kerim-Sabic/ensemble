@@ -36,12 +36,16 @@ const HERO = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" 
 </svg>
 `
 
-/** The picture the image teammate hands over: the same drawing the page puts at its top, so the demo tells one story. */
-export function demoPicture(cwd: string): string {
-  const file = path.join(besideDir(cwd), 'paper-boat.svg')
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, HERO, 'utf8')
-  return file
+/** The pictures the image teammate hands over: the drawing the page puts at its top, so the demo tells one story, and the same boat at night to swap it for. */
+export function demoPictures(cwd: string): [string, string] {
+  const dir = besideDir(cwd)
+  fs.mkdirSync(dir, { recursive: true })
+  const put = (name: string, svg: string): string => {
+    const file = path.join(dir, name)
+    fs.writeFileSync(file, svg, 'utf8')
+    return file
+  }
+  return [put('paper-boat.svg', HERO), put('paper-boat-at-night.svg', repaint(HERO, 'at night')!.svg)]
 }
 
 /** The drawing's colours by part, for a wish such as "a night sky" or "make the boat red". */
