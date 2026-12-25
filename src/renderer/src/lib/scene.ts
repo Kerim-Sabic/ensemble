@@ -483,7 +483,7 @@ export function labelOf(s: Scene, cwd?: string, lead = true): Label {
     case 'screen':
       return { icon: 'screen', title: s.item.label, word: s.item.status === 'running' ? 'Working' : s.item.status === 'error' ? 'Did not work' : '', state: s.item.status === 'running' ? 'live' : s.item.status === 'error' ? 'failed' : 'done' }
     case 'need':
-      return { icon: 'need', title: s.item.kind === 'permission' ? 'Wants your OK' : s.item.kind === 'signin' ? 'Needs you to sign in' : 'Has a question', word: 'Needs you', state: 'need' }
+      return { icon: 'need', title: s.item.kind === 'permission' ? 'Needs your OK' : s.item.kind === 'signin' ? 'Needs you to sign in' : 'Has a question', word: '', state: 'need' }
   }
 }
 

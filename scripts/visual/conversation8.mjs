@@ -34,6 +34,8 @@ async function setup() {
   window.key = ch.id + ':' + lead.id
   window.__settingsAt('Team')
   await sl(600)
+  document.querySelector('[data-st-advanced]').click()
+  await sl(300)
   const toggle = by('[role=switch][aria-label="Quick replies"]')
   const on = () => toggle.getAttribute('aria-checked') === 'true'
   if (!toggle || st().settings.quickReplies !== undefined || !on()) throw Error('Expected the switch on by default')
@@ -54,7 +56,7 @@ async function picker() {
   trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, button:0, pointerType:'mouse' }))
   await sl(420)
   window.quick = () => [...document.querySelectorAll('[role^=menuitem]')].find(b => b.textContent.startsWith('Quick'))
-  if (!quick() || !quick().textContent.includes('lighter effort')) throw Error('Missing primary Quick option')
+  if (!quick() || !quick().textContent.includes('short question')) throw Error('Missing primary Quick option')
   return 'PASS picker'
 }
 async function select() {
@@ -74,10 +76,12 @@ async function select() {
   return 'PASS selective'
 }
 async function running() {
+  // Typing makes the agent ready, which tells the window its real state: the pretended one comes after.
+  await edit('What’s the progress?')
   window.previous = st().agents[key]
   window.__ensemble.setState({ agents: { ...st().agents, [key]: { ...previous, accountId:owner, chatId:st().chatId, phase:'thinking', queued:0 } } })
-  await edit('What’s the progress?')
-  if (!by('[aria-label="Check activity locally"]') || by('button[aria-label^="Steer:"]')) throw Error('Wrong busy action')
+  await sl(200)
+  if (!by('[aria-label="Check activity locally"]') || by('.send-task[data-steers]')) throw Error('Wrong busy action: ' + by('.send-task')?.getAttribute('aria-label') + ', ' + box().value)
   return 'PASS active'
 }
 async function sendStatus() {

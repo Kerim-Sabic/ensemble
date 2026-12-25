@@ -1043,7 +1043,7 @@ export function DiffDialog() {
         {raw !== null && (added > 0 || removed > 0) && (
           <span className="tabular shrink-0 font-mono text-[11.5px]">
             <span className="text-ok">+{added}</span>
-            <span className="ml-1.5 text-bad">−{removed}</span>
+            {removed > 0 && <span className="ml-1.5 text-bad">−{removed}</span>}
           </span>
         )}
         <IconButton label="Open the file" onClick={() => void api.openPath(full)}>

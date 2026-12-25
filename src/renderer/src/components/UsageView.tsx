@@ -78,7 +78,7 @@ export function UsageView() {
       <div className="flex flex-wrap items-center gap-3">
         <Segmented<string> value={String(range)} onChange={(v) => pick(v === 'all' ? 'all' : (Number(v) as Range))} options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }, { value: 'all', label: 'All time' }]} />
         <span className="flex-1" />
-        <span className="text-[12px] text-ink-3">Every account, every model, every kind of token</span>
+        <span className="text-[12px] text-ink-3">Every account and every model</span>
       </div>
 
       <Spend range={range} recordedFrom={firstRecorded(rows)} />

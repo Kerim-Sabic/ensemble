@@ -69,7 +69,7 @@ export function NeedsYouList({ wants, limit, more, dense, className }: { wants: 
   const shown = limit ? wants.slice(0, limit) : wants
   return (
     <div className={cn('@container/needs', className)}>
-      <ul className="space-y-px" aria-label="Waiting for you">
+      <ul className="space-y-px" aria-label="Needs you">
         {shown.map((w) => (
           <li key={wantKey(w)}>
             <NeedsYouRow want={w} dense={dense} />

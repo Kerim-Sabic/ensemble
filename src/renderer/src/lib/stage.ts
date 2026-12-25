@@ -1,13 +1,29 @@
-// The stage: what opens beside the chat on a window with room for both. Pure, so scripts/checks/stage90.ts can hold it.
+// The stage: what opens beside the chat on a window with room for both, the title bar's tabs, and where an agent that
+// waits for the person is answered. Pure, so scripts/checks/stage90.ts can hold every rule.
 
 import type { ResultState, Shown } from '@shared/preview'
+import type { Item, Task } from '@shared/types'
 import type { View } from '@/store'
 
 /** Views about the open chat that are shown on the stage: beside the chat, or alone where there is no room for both. */
-const STAGE = new Set<View>(['live', 'team', 'flow', 'result', 'sources', 'side'])
+const STAGE = new Set<View>(['live', 'team', 'flow', 'result', 'sources'])
 export const onStage = (v: View): boolean => STAGE.has(v)
-/** These draw who is at work themselves, so the chat's own strip above the message box can rest. */
+/** These draw who is at work themselves, so the chat's own line above the message box can rest. */
 export const showsWork = (v: View | null | undefined): boolean => v === 'live' || v === 'team' || v === 'flow'
+
+/** The title bar's tabs: always these, always in this order, each with its key. An empty one is dimmed, never left out. */
+export const STAGE_TABS = [
+  { value: 'chat', label: 'Chat', key: '1', what: 'What you and the team said' },
+  { value: 'live', label: 'Live', key: '2', what: 'Watch the work' },
+  { value: 'result', label: 'Result', key: '3', what: 'What the team made' },
+  { value: 'flow', label: 'Team', key: '4', what: 'Who is talking to whom' },
+  { value: 'sources', label: 'Sources', key: '5', what: 'What the answer stands on' },
+] as const satisfies readonly { value: View; label: string; key: string; what: string }[]
+
+export type Tab = (typeof STAGE_TABS)[number]['value']
+export const tabForKey = (key: string): Tab | undefined => STAGE_TABS.find((t) => t.key === key)?.value
+/** Which tab is lit for a view: transcripts side by side are one of Live's pages. */
+export const tabOf = (view: View): View => (view === 'team' ? 'live' : view)
 
 export const GAP = 6
 const CHAT_MIN = 372
@@ -27,14 +43,24 @@ export function worthShowing(r: ResultState | undefined, since = 0): Shown | und
   return r?.shown.find((s) => s.at >= since && (s.from === 'shown' || s.kind === 'app' || s.kind === 'page' || s.kind === 'picture' || s.kind === 'video'))
 }
 
+/** The small line that says a result has come while the person is looking at something else. */
+export function readyWords(s: Pick<Shown, 'kind'>): string {
+  const what = s.kind === 'page' ? 'page' : s.kind === 'app' ? 'app' : s.kind === 'picture' ? 'picture' : s.kind === 'video' ? 'video' : 'result'
+  return `The ${what} is ready`
+}
+
 export interface StageFacts {
   view: View
   /** There is room for both, and the person has not given the stage the whole window. */
   both: boolean
   /** The person closed the stage in this chat, or chose what it shows: then it stays as they left it. */
   held: 'closed' | 'picked' | null
-  /** Work the size of which makes it worth watching: a file written, a task handed out, a screen used, a plan. */
+  /** Anything is under way in this chat: an agent at work or waiting for the person, a task out, a command waited for. */
   working: boolean
+  /** Work of a size that makes it worth watching: a file written, a task handed out, a screen used, a plan. */
+  worth: boolean
+  /** Live has already been opened once for the present request. */
+  opened: boolean
   /** Something came on show since this work began. */
   result: Shown | undefined
   /** What the person has already seen of it. */
@@ -43,18 +69,89 @@ export interface StageFacts {
   sourced: boolean
   /** They are using the stage at this moment. */
   touching: boolean
+  /** They are looking at something in particular in Live: one agent's window, an earlier moment, a page of it. */
+  looking: boolean
 }
 
 /**
- * Where the stage goes by itself, or null to leave it. It opens when there is work to watch, and turns to the result
- * when there is one: what was made, or the pages an answer stands on.
+ * Where the stage goes by itself, or null to leave it. Two moves and no more:
+ *   1. work starts, and Live opens beside the chat, once;
+ *   2. the work has ended, and what came of it takes its place: the result, or the pages the answer stands on.
+ * While the work goes on the view never changes by itself. A view the person picked is never taken from them.
  */
 export function nextStage(f: StageFacts): View | null {
   if (!f.both || f.touching || f.held) return null
+  if (f.working) return !f.opened && f.worth && (f.view === 'chat' || f.view === 'sources') ? 'live' : null
+  if (f.looking) return null
   const fresh = !!f.result && f.result.at > f.seen
-  // The sources stand there by themselves only once work is over, so new work takes their place.
   if (fresh && (f.view === 'chat' || f.view === 'live' || f.view === 'sources')) return 'result'
-  if ((f.view === 'chat' || f.view === 'sources') && f.working) return 'live'
   if (f.view === 'live' && f.sourced) return 'sources'
   return null
+}
+
+/** Whether to say "The page is ready: Show": there is a result nobody has seen, and it is not on screen. */
+export const offersResult = (view: View, result: Shown | undefined, seen: number): boolean => !!result && result.at > seen && view !== 'result'
+
+// ───────────── how a piece of work ended ─────────────
+
+/** Work that was stopped is never called done. */
+export type Ending = 'done' | 'stopped' | 'failed'
+export const ENDINGS: Record<Ending, string> = { done: 'Done in', stopped: 'Stopped after', failed: 'Ended after' }
+
+/** From the lead's last word on it and what became of the tasks handed out: a task taken back and then answered for is no stop. */
+export function endingOf(leadRows: readonly Item[], tasks: readonly Pick<Task, 'status' | 'createdAt' | 'finishedAt'>[], from: number, to: number): Ending {
+  let turn: Extract<Item, { kind: 'turn' }> | undefined
+  for (let i = leadRows.length - 1; i >= 0; i--) {
+    const it = leadRows[i]
+    if (it.ts < from) break
+    if (it.kind === 'turn' && it.ts <= to + 1500) {
+      turn = it
+      break
+    }
+  }
+  if (turn?.status === 'interrupted') return 'stopped'
+  if (turn?.status === 'error') return 'failed'
+  const calledOff = tasks.some((t) => t.status === 'cancelled' && t.createdAt >= from && t.createdAt <= to && (!turn || (t.finishedAt ?? t.createdAt) > turn.ts))
+  return calledOff ? 'stopped' : 'done'
+}
+
+// ───────────── no disk paths in words ─────────────
+
+/** A path from the chat's folder on, and only the name of one that lies elsewhere: a sentence never prints where things are on disk. */
+export function plainPaths(text: string, cwd?: string): string {
+  let out = text
+  const root = cwd?.replace(/[\\/]+$/, '')
+  if (root) {
+    const any = root.split(/[\\/]/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\\\/]+')
+    out = out.replace(new RegExp(`${any}[\\\\/]+`, 'gi'), '').replace(new RegExp(any, 'gi'), 'the project folder')
+  }
+  return out.replace(/(?:\b[A-Za-z]:[\\/]|(?<![\w.])\/(?:Users|home|tmp|var|private)\/)[^\s"'()<>|,;]*/g, (p) => p.split(/[\\/]+/).filter(Boolean).pop() || '')
+}
+
+// ───────────── an agent that waits for the person ─────────────
+
+export type AskKind = 'permission' | 'question' | 'signin'
+const ASKS: Record<AskKind, string> = { permission: 'waits for your OK', question: 'has a question', signin: 'needs you to sign in' }
+/** "Main waits for your OK". */
+export const askWords = (name: string, kind: AskKind): string => `${name} ${ASKS[kind]}`
+
+/**
+ * Where the buttons that answer it are. They are on screen exactly once:
+ *   'transcript'  the card in the conversation that asked, which is the one on screen;
+ *   'chat'        the card in the line above the message box, because the chat on screen is another agent's;
+ *   'live'        the asking agent's window in Live, because no chat is on screen;
+ *   'line'        the status line itself, because neither is on screen.
+ */
+export type AskPlace = 'transcript' | 'chat' | 'live' | 'line'
+
+export function askPlace(f: {
+  /** A conversation of this chat is on screen. */
+  chatShown: boolean
+  /** It is the one that asks (or all of them are side by side). */
+  askerShown: boolean
+  /** Live shows the agents' windows now, not a summary, a screen or an earlier moment. */
+  liveShown: boolean
+}): AskPlace {
+  if (f.chatShown) return f.askerShown ? 'transcript' : 'chat'
+  return f.liveShown ? 'live' : 'line'
 }

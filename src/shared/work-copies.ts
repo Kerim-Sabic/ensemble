@@ -17,8 +17,8 @@ const CALLED_FOR = 7 * 24 * 3600_000
 /** How many finished changes a chat still calls the person for. */
 export const reviewsDue = (chat: Pick<Chat, 'toReview'>, now = Date.now()): number => (chat.toReview && now - chat.toReview.at < CALLED_FOR ? chat.toReview.n : 0)
 
-/** "3 changes wait for your review". */
-export const reviewWords = (n: number): string => `${n} ${n === 1 ? 'change waits' : 'changes wait'} for your review`
+/** "3 changes to review". */
+export const reviewWords = (n: number): string => `${n} ${n === 1 ? 'change' : 'changes'} to review`
 
 export type CopyVerdict = 'safe' | 'keep' | 'ask'
 

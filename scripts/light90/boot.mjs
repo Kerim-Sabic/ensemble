@@ -6,6 +6,8 @@ import http from 'node:http'
 import inspector from 'node:inspector'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import path from 'node:path'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 
@@ -13,7 +15,17 @@ const { app, BrowserWindow, ipcMain } = createRequire(import.meta.url)('electron
 if (process.env.ENSEMBLE_DEMO !== '1' || !process.env.ENSEMBLE_DATA) process.exit(2)
 
 // ---- the window: drawn like any other, never in the way ----
-BrowserWindow.prototype.show = function () { this.showInactive() }
+const at = { spawned: Number(process.env.BENCH_AT) || Date.now(), code: Date.now() }
+app.once('ready', () => { at.ready = Date.now() })
+BrowserWindow.prototype.show = function () { at.shown ??= Date.now(); this.showInactive() }
+// When the message box can be typed in: there, laid out, and drawn.
+app.once('browser-window-created', (_e, w) => {
+  at.window = Date.now()
+  w.webContents.once('dom-ready', () => {
+    at.page = Date.now()
+    w.webContents.executeJavaScript(`new Promise((r) => { const f = () => { const b = document.querySelector('textarea, [contenteditable=true]'); if (b && b.getClientRects().length && !document.getElementById('opening')) requestAnimationFrame(() => setTimeout(() => r([performance.timeOrigin + performance.now(), performance.getEntriesByType('longtask').length]), 0)); else setTimeout(f, 4) }; f() })`).then(([t]) => { at.box = t; if (process.env.BENCH_PROFILE) fs.writeFileSync(process.env.BENCH_PROFILE, JSON.stringify(ask('Profiler.stop').profile)) }, () => 0)
+  })
+})
 
 // ---- bytes written ----
 const io = { bytes: 0, writes: 0, files: {} }
@@ -83,11 +95,18 @@ function program(kindNow, host) {
   return {
     prepare() {},
     send() {
+      sent.push(Date.now())
       kind = kindNow() || 'talk'
       begun = Date.now()
       host.emit({ type: 'session', sessionId: 'made-up', model: 'made-up' })
       if (kind === 'step') { start(); every(200, print) }
       else if (kind === 'talk') { begin(); every(50, say) }
+      // Writes a file: its text arrives bit by bit, as when an agent writes code.
+      else if (kind === 'code') {
+        const next = () => { step = `bs${++serial}`; printed = ''; host.emit({ type: 'tool-start', id: step, name: 'Write', input: { file_path: `${process.env.ENSEMBLE_DATA}/project/src/new${serial}.ts` } }) }
+        next()
+        every(60, () => { printed += `  const ${some(1).trim()}${++serial} = read('${some(4).trim()}')\n`; host.emit({ type: 'tool-live', id: step, live: { kind: 'file', path: 'src/new.ts', change: 'write', text: printed.slice(-6000), lines: printed.split('\n').length - 1 } }); if (printed.length > 9000) { host.emit({ type: 'tool-end', id: step, output: 'ok', isError: false }); next() } })
+      }
       else {
         begin()
         let n = 0
@@ -102,9 +121,12 @@ function program(kindNow, host) {
   }
 }
 const running = new Map()
+const everyone = new Set()
+/** When requests left for a program. */
+const sent = []
 let kinds = {}
 const routes = {
-  hub() { const hub = globalThis.__hub || findHub(); hub.buildRuntime = (s) => { const p = program(() => kinds[s.account.id], s.runtimeHost()); running.set(s.account.id, p); return p }; return { chats: hub.chats.size } },
+  hub() { const hub = globalThis.__hub || findHub(); hub.buildRuntime = (s) => { const p = program(() => kinds[s.account.id], s.runtimeHost()); running.set(s.account.id, p); everyone.add(p); return p }; return { chats: hub.chats.size } },
   /** Starts agents: { ada: 'work', helper0: 'step' }. */
   start(q) {
     kinds = q
@@ -116,7 +138,7 @@ const routes = {
     }
     return { running: [...running.keys()] }
   },
-  stop() { for (const p of running.values()) p.stop(); return { busy: [...globalThis.__hub.sessions.values()].filter((s) => s.busy).length } },
+  stop() { for (const p of everyone) p.stop(); return { busy: [...globalThis.__hub.sessions.values()].filter((s) => s.busy).length } },
   stats() {
     const cpu = {}
     for (const m of app.getAppMetrics()) {
@@ -133,6 +155,16 @@ const routes = {
     if (q.on) { ask('Profiler.enable'); ask('Profiler.setSamplingInterval', { interval: 500 }); ask('Profiler.start'); return {} }
     return ask('Profiler.stop').profile
   },
+  /** When things came during the start, in ms after the program was asked for. */
+  begin() { return at.box ? Object.fromEntries(Object.entries(at).filter(([k]) => k !== 'spawned').map(([k, v]) => [k, Math.round(v - at.spawned)])) : null },
+  /** Demo mode leaves the project map out: here it is part of what is measured. */
+  map() { const h = globalThis.__hub || findHub(); if (!h.map) return { map: false }; h.host.projectMap = true; return { map: true } },
+  sent(q) { if (q.clear) sent.length = 0; return sent },
+  kinds(q) { kinds = q; return {} },
+  minimise(q) { const w = BrowserWindow.getAllWindows()[0]; q.on ? w.minimize() : w.restore(); return {} },
+  /** What is still held after everything unused was thrown away. */
+  async kept() { v8.setFlagsFromString('--expose-gc'); const gc = vm.runInNewContext('gc'); gc(); await new Promise((r) => setTimeout(r, 200)); gc(); const m = process.memoryUsage(); return { heap: m.heapUsed / 1e6, outside: m.external / 1e6 } },
+  active() { const n = {}; for (const r of process.getActiveResourcesInfo()) n[r] = (n[r] || 0) + 1; return n },
   quit() { setTimeout(() => app.quit(), 50); return {} },
 }
 const delay = monitorEventLoopDelay({ resolution: 5 })
@@ -146,4 +178,6 @@ http.createServer(async (req, res) => {
   } catch (e) { res.statusCode = 500; res.end(String(e.stack || e)) }
 }).listen(0, '127.0.0.1', function () { process.stderr.write(`BENCH DOOR ${this.address().port}\n`) })
 
+if (process.env.BENCH_PROFILE) { ask('Profiler.enable'); ask('Profiler.setSamplingInterval', { interval: 300 }); ask('Profiler.start') }
 await import(pathToFileURL(path.join(import.meta.dirname, 'out/main/index.js')).href)
+at.loaded = Date.now()

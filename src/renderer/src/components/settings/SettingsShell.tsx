@@ -152,7 +152,7 @@ export function SettingsShell({ pages, page, onPage, find, onFind, searching, co
   return (
     // The outer box is the container the layout answers to; a box cannot answer to its own width.
     <div className="@container/st w-full min-w-0">
-    <div ref={shell} className="st relative flex h-[min(680px,86vh)] w-full min-w-0 flex-col @min-[720px]/st:flex-row">
+    <div ref={shell} className="st relative flex h-[calc(100vh-80px)] w-full min-w-0 flex-col @min-[720px]/st:flex-row">
       <aside className="flex shrink-0 flex-col gap-2.5 border-b border-line bg-surface-2 px-4 pt-3.5 pb-2.5 @min-[720px]/st:min-h-0 @min-[720px]/st:w-[236px] @min-[720px]/st:gap-3 @min-[720px]/st:border-r @min-[720px]/st:border-b-0 @min-[720px]/st:px-3 @min-[720px]/st:pt-5 @min-[720px]/st:pb-3">
         {/* The strip has no room to spare: its search box sits on the top line, beside the close button. */}
         <div className="hidden h-7 items-center px-1 text-[15px] font-semibold tracking-[-0.01em] @min-[720px]/st:flex" aria-hidden>

@@ -47,11 +47,10 @@ export const NO_EXTRAS: Extras = {
 
 /** "Ready in": the times on offer. */
 export const READY_IN: { minutes: number | null; label: string }[] = [
-  { minutes: null, label: 'No limit' },
+  { minutes: null, label: 'No rush' },
   { minutes: 10, label: '10 min' },
   { minutes: 20, label: '20 min' },
   { minutes: 45, label: '45 min' },
-  { minutes: 90, label: '1.5 h' },
 ]
 export const readyLabel = (minutes: number): string => READY_IN.find((r) => r.minutes === minutes)?.label || (minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 6) / 10} h`)
 

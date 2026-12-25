@@ -679,59 +679,6 @@ export function opening(text: string, max = 280): { text: string; cut: boolean }
 
 // ───────────── the night as a line ─────────────
 
-/**
- * The sky over an hour of the day, always deep enough to carry white words (see away85's contrast check).
- * [hour, colour high up, colour at the horizon]
- */
-const SKY: [number, string, string][] = [
-  [0, '#0b1026', '#141d40'],
-  [4.5, '#10163a', '#22295a'],
-  [6, '#25275a', '#6a4166'],
-  [7, '#34427e', '#96565a'],
-  [8.5, '#2c5586', '#3f73a0'],
-  [13, '#245a92', '#3a77ab'],
-  [17, '#2c5384', '#5a6a94'],
-  [18.5, '#333869', '#92544f'],
-  [20, '#1f2350', '#4a3463'],
-  [22, '#0f1534', '#1b2350'],
-  [24, '#0b1026', '#141d40'],
-]
-
-const hex = (c: string): number[] => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16))
-const mix = (a: string, b: string, t: number): string => {
-  const [x, y] = [hex(a), hex(b)]
-  return `#${x.map((v, k) => Math.round(v + (y[k] - v) * t).toString(16).padStart(2, '0')).join('')}`
-}
-
-export function skyAt(hour: number): { high: string; low: string } {
-  const h = ((hour % 24) + 24) % 24
-  const k = SKY.findIndex(([at], n) => n > 0 && h <= at)
-  const [a, b] = [SKY[Math.max(0, k - 1)], SKY[Math.max(1, k)]]
-  const t = b[0] === a[0] ? 0 : (h - a[0]) / (b[0] - a[0])
-  return { high: mix(a[1], b[1], t), low: mix(a[2], b[2], t) }
-}
-
-/** How dark it is, 0 by day to 1 at night: how strongly the stars show. */
-export function darkness(hour: number): number {
-  const h = ((hour % 24) + 24) % 24
-  if (h >= 21.5 || h <= 4.5) return 1
-  if (h > 4.5 && h < 6.5) return (6.5 - h) / 2
-  if (h > 19.5 && h < 21.5) return (h - 19.5) / 2
-  return 0
-}
-
-const hourOf = (ts: number): number => {
-  const d = new Date(ts)
-  return d.getHours() + d.getMinutes() / 60
-}
-
-/** The sky across a stretch of time, as stops for a gradient from left (0) to right (1). */
-export function skyStops(from: number, to: number, steps = 16): { at: number; high: string; low: string }[] {
-  // Longer than two days the hours would only flicker: one calm night stands for them.
-  if (to - from > 48 * 60 * MIN) return [{ at: 0, ...skyAt(23) }, { at: 1, ...skyAt(5.6) }]
-  return Array.from({ length: steps + 1 }, (_, k) => ({ at: k / steps, ...skyAt(hourOf(from + ((to - from) * k) / steps)) }))
-}
-
 /** Round clock times to write under the line: as many as fit, never crowded, never on top of either end. */
 export function hourMarks(from: number, to: number, most = 8): number[] {
   const span = to - from

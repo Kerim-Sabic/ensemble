@@ -7,12 +7,10 @@ import { youtubeTools, testYoutube } from './youtube70'
 import { testGeminiReview, type GeminiAccess } from './gemini-review'
 import { vercelTools, testVercel } from './vercel70'
 import type { TeamTool } from './providers/types'
+import { mcpClient } from './lazy'
 import os from 'node:os'
 import path from 'node:path'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { LOOKS_SECRET, appOnly, toSlug, type Connector, type ConnectorInput, type ConnectorSpec, type ConnectorTest, type ConnectorView, type FoundConnector } from '@shared/connectors'
 import type { Account } from '@shared/types'
 import { readJson, uid, writeJson } from './util'
@@ -82,6 +80,7 @@ export const TOOL_LIMIT = 2000
 
 /** The real connection: an MCP client over the connector's transport. */
 const realConnect: ConnectFn = async (s, headers, wait) => {
+  const { Client, getDefaultEnvironment, StdioClientTransport, StreamableHTTPClientTransport, SSEClientTransport } = await mcpClient()
   const client = new Client({ name: 'ensemble', version: '1.0.0' })
   const transport =
     s.kind === 'stdio'

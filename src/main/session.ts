@@ -2008,7 +2008,7 @@ export class AgentSession implements RuntimeHost {
       return why + ' Check what was done before resending. Ensemble did not retry.'
     }
     if (ev.reason === 'limit') return `${this.account.name} has used up its allowance for now. It will be available again when the limit resets.`
-    if (ev.reason === 'auth') return `${this.account.name} is signed out. Sign in again from the team panel, then resend.`
+    if (ev.reason === 'auth') return `${this.account.name} is signed out. Sign in again under Accounts, then resend.`
     return ev.error || 'Something went wrong and the reply stopped.'
   }
 

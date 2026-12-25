@@ -94,13 +94,30 @@
   margin-top: 0;
 }
 .onb { scroll-padding-bottom: 102px; }
-@media (max-height: 820px) {
+/* A window that is not tall: the accounts found here sit side by side, so all three kinds are in sight above
+   Continue. The address each one is signed in with is on the row you rest on. */
+@media (max-height: 960px) {
+  .onb .onb-card { padding: 12px 16px; }
+  .onb .onb-found { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; margin-top: 8px; }
+  .onb .onb-found > * { margin-top: 0; }
+  .onb .onb-found-head { flex-basis: 100%; }
+  .onb .onb-found-row { width: auto; margin-left: -8px; padding-top: 4px; padding-bottom: 4px; }
+  .onb .onb-found .onb-email { display: none; }
   .onb main { padding-top: 36px; }
   .onb main > div:first-child { flex-direction: row; justify-content: center; margin-bottom: 10px; }
   .onb-mark > * { width: 40px; height: 40px; }
   .onb .onb-lede { margin-top: 6px; line-height: 1.4; }
   .onb .onb-steps { margin-top: 9px; }
   .onb main > .mt-8 { margin-top: 14px; }
+}
+/* The smallest window: the mark steps aside for the three cards. */
+@media (max-height: 760px) {
+  .onb main { padding-top: 30px; }
+  .onb main > div:first-child { display: none; }
+  .onb main > .mt-8 { margin-top: 12px; }
+  .onb main > .mt-8 > * + * { margin-top: 6px; }
+  .onb .onb-card { padding: 10px 16px; }
+  .onb .onb-next { padding: 14px 0 8px; margin-top: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .onb-steps i, .onb-task .onb-go { transition: none; }

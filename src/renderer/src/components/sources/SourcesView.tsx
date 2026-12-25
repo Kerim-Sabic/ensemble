@@ -93,7 +93,7 @@ function Reference({ cite, chatId, name, unnamed }: { cite: Numbered; chatId: st
       <div className="min-w-0">
         <Title url={s?.url || cite.url} className="text-[14px] leading-[1.4] font-semibold text-ink">{title}</Title>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-3">
-          <SiteLetter site={cite.site} className="size-4 text-[9.5px]" />
+          <SiteLetter site={cite.site} />
           <span className="max-w-full truncate">{cite.site}</span>
           {s?.date && <span>· {s.date}</span>}
           <span aria-hidden>·</span>
@@ -103,7 +103,7 @@ function Reference({ cite, chatId, name, unnamed }: { cite: Numbered; chatId: st
           <div className={cn('mt-2.5 grid gap-2.5', cite.claim && passage && '@4xl:grid-cols-2 @4xl:gap-6')}>
             {cite.claim && (
               <p className="text-[12.5px] leading-[1.55] break-words text-ink-2">
-                <span className="mr-1.5 text-[11px] font-medium text-ink-3">Supports</span>
+                <span className="mr-1 text-[11px] font-medium text-ink-3">Used for:</span>
                 {cite.claim}
               </p>
             )}
@@ -246,7 +246,7 @@ export function SourcesView({ chatId }: { chatId: string }) {
       <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 px-8 text-center" data-sources="none">
         <BookOpen className="size-5 text-ink-3" strokeWidth={1.6} />
         <p className="text-[13.5px] font-medium text-ink">{busy ? 'No pages yet' : 'No sources yet'}</p>
-        <p className="max-w-[320px] text-[12.5px] leading-[1.55] text-ink-3">{busy ? 'The team is at work. Searches and pages show here as they happen.' : 'When an agent searches the web or opens a page for this chat, you see it here, with who opened it and what it backs.'}</p>
+        <p className="max-w-[320px] text-[12.5px] leading-[1.55] text-ink-3">{busy ? 'The team is at work. Searches and pages show here as they happen.' : 'When an agent searches the web or opens a page for this chat, you see it here, with who opened it and what it was used for.'}</p>
       </div>
     )
   }

@@ -4,7 +4,7 @@ import type { Ctx } from './ctx'
 import type { InboxItem, Watch, WatchRun } from '../../src/shared/watches'
 import { DEFAULT_CAPS } from '../../src/shared/watches'
 import { APP_COMMANDS, parseCommand } from '../../src/shared/auto'
-import { capsLine, costLine, groupInbox, modelLooksToday, inboxCount, lapseLine, nameFrom, nextLine, outcomeLine, problemOf, readyMade, triggerLine, triggerOf, whenOf } from '../../src/renderer/src/components/watches/words'
+import { capsLine, costLine, groupInbox, modelLooksToday, lapseLine, nameFrom, nextLine, outcomeLine, problemOf, needRows, readyMade, tooLate, triggerLine, triggerOf, whenOf } from '../../src/renderer/src/components/watches/words'
 
 export default async function checks(c: Ctx): Promise<void> {
   const { same, check } = c
@@ -104,7 +104,8 @@ export default async function checks(c: Ctx): Promise<void> {
   const g = groupInbox(items)
   same('needs you first, what lapses soonest on top', g.needsYou.map((i) => i.id), ['lapsed', 'approve-soon', 'approve-late', 'goal-question'])
   same('found for you, newest first; failed apart; done apart', [g.found.map((i) => i.id), g.failed.map((i) => i.id), g.done.map((i) => i.id)], [['found-new', 'found-old'], ['failed'], ['done']])
-  same('the sidebar counts what needs you (not a lapsed approval), and new findings separately', inboxCount(items, now), { needs: 3, unread: 2 })
+  same('under "Needs you": one place for a chat whatever it asks, one for a question of no chat, none for a lapsed approval', needRows([{ kind: 'chat', chatId: 'c', why: 'asked' }, { kind: 'inbox', count: 1 }], items, new Set(['c']), now).map((r) => [r.key, r.items.map((i) => i.id), !!r.want]), [['c', ['approve-soon', 'approve-late'], false], ['goal-question', ['goal-question'], false]])
+  same('and the lapsed one apart, as too late to answer', tooLate(items, now).map((i) => i.id), ['lapsed'])
   same('when an approval lapses', [lapseLine(now + 38 * 60_000, now), lapseLine(new Date(2026, 10, 20, 18, 30).getTime(), now), lapseLine(new Date(2026, 10, 21, 2, 52).getTime(), now), lapseLine(new Date(2026, 10, 23, 9, 0).getTime(), now), lapseLine(now - 1, now), lapseLine(undefined, now)], ['Lapses in 38 min', 'Lapses at 18:30', 'Lapses tomorrow at 02:52', 'Lapses Mon at 09:00', 'Lapsed', null])
 
   same('the daily limits in a sentence', capsLine(DEFAULT_CAPS), 'At most 60 looks a day, 30 per account; no looks on an account with less than 30% left')

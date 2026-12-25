@@ -5,6 +5,7 @@ import integrity from './integrity'
 import nowait90 from './nowait90'
 import pace90 from './pace90'
 import side90 from './side90'
+import speed90 from './speed90'
 import circles90 from './circles90'
 import away85 from './away85'
 import codexlive90 from './codexlive90'
@@ -56,6 +57,7 @@ import scene90 from './scene90'
 import outcome90 from './outcome90'
 import settle90 from './settle90'
 import box90 from './box90'
+import calmbox90 from './calmbox90'
 import review90 from './review90'
 import quick90 from './quick90'
 import models90 from './models90'
@@ -149,6 +151,7 @@ import keep82 from './keep82'
 import light90 from './light90'
 import home90 from './home90'
 import tour90 from './tour90'
+import undo90 from './undo90'
 import iui85 from './iui85'
 import sources90 from './sources90'
 import { going, staying } from './cleanup81'
@@ -253,6 +256,7 @@ export const CHECKS: [string, Checks][] = [
   ['watch it work: what came out, whose window is large, the scale and the colours (outcome90)', outcome90],
   ['watch it work: finished work folds, and where it ended (settle90)', settle90],
   ['watch it work: the message box, the time you give, and an agent that waits (box90)', box90],
+  ['a quiet message box: its lists, what was pasted, and files by name (calmbox90)', calmbox90],
   ['watch it work: finished changes that wait for a review (review90)', review90],
   ['ask from anywhere: the quick bar (quick90)', quick90],
   ['the model list an agent chooses from (models90)', models90],
@@ -315,6 +319,7 @@ export const CHECKS: [string, Checks][] = [
   ['away85: while you were away, and a message moved to another chat', away85],
   ['nowait90: reports land at once, and work keeps to the time it was given', nowait90],
   ['pace90: how long it usually takes and about how much is left: what is kept, the estimate, the words', pace90],
+  ['speed90: large libraries are read when they are needed, not before the window opens', speed90],
   ['side90: a question on the side knows the chat and leaves the work alone', side90],
   ['circles90: an agent that goes in circles is told once, then someone else hears of it', circles90],
   ['codexlive90: ChatGPT agents over one lasting program: words mid-reply, live steps, Stop, and the older way when needed', codexlive90],
@@ -324,4 +329,5 @@ export const CHECKS: [string, Checks][] = [
   ['clock90: how long each project’s commands take: the same command, the usual time, the warning, the line and the row', clock90],
   ['home90: the start page knows what is next from facts on this computer, and keeps its order', home90],
   ['tour90: what is new as a tour: when it comes first, what each button does, and only what the notes say', tour90],
+  ['undo90: what a whole request changed is taken back, byte for byte', undo90],
 ]

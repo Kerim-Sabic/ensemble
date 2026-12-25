@@ -30,7 +30,7 @@ export default async function checks(c: Ctx): Promise<void> {
   c.check('errors: a locked file', /in use by another program/.test(friendlyError("EBUSY: resource busy or locked, open 'notes/y.md'").text))
   c.check('errors: the agent program quitting', /stopped unexpectedly/.test(friendlyError('Claude Code process exited with code 1').text))
   c.check('errors: a bare JSON body is not shown as the message', /did not explain/.test(friendlyError('{"type":"error","error":{"type":"api_error","message":"Internal server error"}}').text))
-  const own = friendlyError('Main is signed out. Sign in again from the team panel, then resend.')
+  const own = friendlyError('Main is signed out. Sign in again under Accounts, then resend.')
   c.check('errors: a sentence that is already plain is left alone, with no details', own.text.startsWith('Main is signed out') && own.details === undefined, JSON.stringify(own))
   c.same('errors: nothing in, nothing out', friendlyError(undefined), { text: '' })
 }

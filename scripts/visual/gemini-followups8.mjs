@@ -19,6 +19,14 @@ async function setup() {
     box().dispatchEvent(new Event('input', { bubbles: true }))
     await sl(360)
   }
+  // "When it is read", behind its one button beside Send.
+  window.now = async () => {
+    by('[data-timing=wait]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+    await sl(250)
+    const row = [...document.querySelectorAll('[role^="menuitem"]')].find((x) => /^Now/.test(x.textContent.trim()))
+    if (!row) throw Error('Missing the choice to be read now')
+    row.click()
+  }
   for (let i = 0; i < 8; i++) {
     const b = [...document.querySelectorAll('button')].find(b => /^(Continue|Start with an empty chat|Skip)/.test(b.textContent.trim()))
     if (!b) break
@@ -57,9 +65,9 @@ async function setup() {
   return 'PASS default'
 }
 async function steer() {
-  by('[data-timing=wait]').click()
+  await now()
   await sl(350)
-  if (!by('[data-timing=steer]')||!by('.send-task[aria-label^="Steer"]')) throw Error('Missing steering button')
+  if (!by('[data-timing=steer]')||!by('.send-task[data-steers]')) throw Error('Missing steering button')
   return 'PASS switch'
 }
 async function pending() {
@@ -77,7 +85,7 @@ async function unconfirmed() {
   return 'PASS unconfirmed'
 }
 async function fresh() {
-  by('[data-timing=wait]').click()
+  await now()
   await sl(320)
   if (!by('[data-timing=steer]')) throw Error('Missing option')
   await run('b')

@@ -39,11 +39,11 @@ export function pageOf(have: Record<Part, number>, room = ROOM): Slot[] {
 type Wanted = { kind: 'chat'; chatId: string; why: string } | { kind: 'inbox' }
 
 /**
- * What is said to need the person. Everything in the list, except a reply nobody has read from a chat that is still
- * at work: that chat is shown as at work, and it will write more before it is done. So no chat is said twice.
+ * Replies nobody has read, from chats at rest. A chat that is still at work is shown as at work, and will write more
+ * before it is done. So no chat is said twice.
  */
-export function needing<W extends Wanted>(wants: W[], atWork: ReadonlySet<string>): W[] {
-  return wants.filter((w) => !(w.kind === 'chat' && w.why === 'reply' && atWork.has(w.chatId)))
+export function readyToRead<W extends Wanted>(wants: W[], atWork: ReadonlySet<string>): Extract<W, { kind: 'chat' }>[] {
+  return wants.filter((w): w is Extract<W, { kind: 'chat' }> => w.kind === 'chat' && w.why === 'reply' && !atWork.has(w.chatId))
 }
 
 /** The first-time page: nothing has happened yet, so the ways to start take the place of all four parts. */

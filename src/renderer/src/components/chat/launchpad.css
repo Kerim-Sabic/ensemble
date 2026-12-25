@@ -10,9 +10,36 @@
 /* The page hangs from the top, a little below it, rather than floating in the middle: what comes in under the box
    (9.0, components/home) then never moves the box or anything above it. */
 .launchpad.calm::before { flex: 0 0 clamp(14px, 6vh, 60px); }
+.launchpad.calm:has(> .hello)::before { flex-basis: clamp(12px, 3.2vh, 34px); }
 .launchpad.calm::after { flex: 1 0 28px; }
 
 .launchpad.calm .welcome { padding: 0 28px 24px; }
+
+/* Once there is history: a small mark, the sentence that matters most right now, and the one step it leads to, all on
+   one line over the box. Its height is the same whatever it says, so nothing under it ever moves. */
+.launchpad.calm .welcome.hello { width: min(100%, 820px); margin: 0 auto; padding: 0 28px 16px; align-items: stretch; }
+.hello-row { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 2px; }
+.launchpad.calm .hello .overture-mark { flex: none; width: 28px; height: 28px; margin: 0; animation: none; }
+.launchpad.calm .welcome.hello h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; font-weight: 600; line-height: 26px; letter-spacing: -0.022em; text-align: left; }
+.hello p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 20px; margin: 1px 0 0; font-size: 13px; line-height: 20px; color: var(--ink-3); }
+.hello-act { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 13px; border-radius: 10px; font-size: 13px; font-weight: 550; color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line-2); transition: background 0.15s, box-shadow 0.15s; }
+.dark .hello-act { background: #14171d; }
+.hello-act:hover { background: var(--hover); }
+.hello-act:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.hello-act svg { color: var(--ink-3); }
+
+/* A wide window: the sentence, the box and what could be done stay together on the left, what goes on by itself has a
+   column of its own (Home.tsx decides, at the same width). */
+@media (min-width: 1600px) {
+  .launchpad.calm:has(.home-side) { display: grid; grid-template-columns: minmax(0, 820px) minmax(0, 452px); grid-template-rows: auto auto auto auto 1fr; justify-content: center; align-content: start; column-gap: 12px; padding: clamp(20px, 4.4vh, 48px) 0 28px; }
+  .launchpad.calm:has(.home-side)::before, .launchpad.calm:has(.home-side)::after { content: none; }
+  .launchpad.calm:has(.home-side) > * { grid-column: 1; min-width: 0; }
+  .launchpad.calm:has(.home-side) .shortcuts { display: contents; }
+  .launchpad.calm:has(.home-side) .workspace-row { grid-column: 1; margin: 10px 22px 0; }
+  .launchpad.calm:has(.home-side) .home-main { grid-column: 1; margin: 20px 22px 0; }
+  /* Its first card starts level with the box. */
+  .launchpad.calm:has(.home-side) .home-side { grid-column: 2; grid-row: 1 / span 5; margin: 31px 22px 0 0; padding-left: 12px; }
+}
 .overture-mark {
   width: 56px;
   height: 56px;
@@ -42,7 +69,6 @@
   background: #121419;
   box-shadow: 0 0 0 1px var(--line-2), 0 22px 60px -26px rgba(0, 0, 0, 0.8);
 }
-.launchpad.calm .composer-hints { display: none; }
 
 /* Under the box: where the work happens, and the ways to start, in one quiet row. */
 .launchpad.calm .shortcuts { padding: 10px 22px 0; }
@@ -60,7 +86,6 @@
   transition: color 0.15s, background 0.15s;
 }
 .lp-quiet:hover, .lp-quiet[aria-expanded='true'], .lp-quiet[data-state='open'] { color: var(--ink); background: var(--hover); }
-.lp-quiet:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
 .lp-quiet b { font-weight: 550; color: var(--ink-2); }
 .lp-quiet svg { flex: none; }
 .lp-quiet[aria-expanded='true'] .lp-chev { transform: rotate(180deg); }
@@ -77,7 +102,6 @@
 .continue-row svg:last-child { opacity: 0 }
 .continue-row:is(:hover,:focus-visible) { background: var(--hover); color: var(--ink-2) }
 .continue-row:is(:hover,:focus-visible) svg:last-child { opacity: 1 }
-.continue-work button:focus-visible { outline: 2px solid var(--link); outline-offset: 1px }
 @media (max-height: 680px) {
   .continue-work { margin-top: 8px }
   .continue-row { height: 32px }
@@ -105,17 +129,16 @@
   transition: background 0.15s;
 }
 .lp-starters > button:hover { background: var(--hover); }
-.lp-starters > button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--action) 45%, transparent); }
 .lp-starters svg { margin-top: 2px; flex: none; color: var(--ink-3); }
 .lp-starters > button:hover svg { color: var(--action); }
 .lp-starters .t { display: block; font-size: 13px; font-weight: 520; color: var(--ink); }
 .lp-starters .d { display: block; margin-top: 1px; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
-.lp-more { margin-top: 10px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.lp-more { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
 
 @media (max-height: 760px) {
   .overture-mark { width: 54px; height: 54px; margin-bottom: 14px; }
   .launchpad.calm .welcome { padding-bottom: 18px; }
-  .launchpad.calm:has(.lp-starters) .overture-mark { display: none; }
+  .launchpad.calm:has(.lp-starters) .welcome:not(.hello) .overture-mark { display: none; }
 }
 
 /* What waits for the person comes before the recent chats, and is never folded away. */

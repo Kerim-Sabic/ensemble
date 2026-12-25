@@ -32,18 +32,17 @@ export function Orb({
       data-off={off ? 'true' : undefined}
       style={{ width: size, height: size, fontSize: size, ...accentVars(account?.accent), ...style }}
     >
-      {phase === 'waiting' && <Badge className="bg-warn" pulse />}
+      {phase === 'waiting' && <Badge className="bg-warn" />}
       {phase === 'error' && <Badge className="bg-bad" />}
     </span>
   )
 }
 
-function Badge({ className, pulse }: { className: string; pulse?: boolean }) {
+function Badge({ className }: { className: string }) {
   return (
     <span
       className={cn(
         'absolute -right-[12%] -bottom-[12%] z-10 size-[38%] min-h-[7px] min-w-[7px] rounded-full shadow-[0_0_0_1.5px_var(--surface)]',
-        pulse && 'animate-pulse-soft',
         className,
       )}
     />
