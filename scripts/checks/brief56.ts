@@ -160,6 +160,7 @@ export default async function (c: Ctx): Promise<void> {
     memory: '',
     hasTools: true,
     hands: { browser: true, computer: true },
+    findCode: true,
     lightTalk: true,
     menus,
     context: 'turn',

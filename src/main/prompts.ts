@@ -56,6 +56,8 @@ export interface BriefingContext {
   hasTools: boolean
   /** Which hands this agent has: a browser of its own, the computer's mouse and keyboard, the person's own browser. */
   hands: { browser: boolean; computer: boolean; yourBrowser?: boolean }
+  /** It holds find_code, and its work comes with a <project-map> (src/main/code). */
+  findCode?: boolean
   /** Team talk is kept cheap: a note to someone free waits a moment, quick questions go to the lightest model. */
   lightTalk?: boolean
   /** The person chose to have finished reports read together (settings.holdReports). */
@@ -171,11 +173,11 @@ const ASK_FIRST = 'Stop and ask the user before anything that spends money, send
  * others is Anthropic's for Opus 5.6 (platform.claude.com, "Prompting Claude Opus 5.6"), in the app's words.
  */
 function paceLines(ctx: BriefingContext, handsOut: boolean, onTask = false): string {
-  return `- Send calls that do not depend on each other in one message: files to read, searches, checks${handsOut ? ', tasks to hand out' : ''}.
-- Pick an approach and see it through. Come back to it only when something you find speaks against it.
+  return `- Send calls that do not depend on each other in one message: files to read, searches, checks${handsOut ? ', tasks to hand out' : ''}.${ctx.findCode && ctx.hasTools ? '\n- Find code with `find_code` before you grep or list folders. Open the first files of a <project-map> together.' : ''}
+- Pick an approach and see it through. Change it only when something you find speaks against it.
 - While you work, run the checks that cover what you changed; the whole suite ${onTask ? 'only when your brief asks for it' : 'once, at the end'}. Run independent parts of a slow command side by side, as far as this computer allows.
 - ${waiting(ctx)}
-- Say in a sentence what you are going to do before you start, and again when you begin a new part, change the plan or start something slow. The user follows the work as it happens.
+- Say in a sentence what you will do before you start, and again at a new part, a change of plan or a slow step. The user follows along.
 - Stop when what was asked is done and checked. Mention what else you noticed instead of doing it.`
 }
 
@@ -1160,7 +1162,7 @@ Your account carries the lead, so spare it: when a <team-balance> note names a t
 
 ## Writing a brief
 A teammate knows only what you write to it, and a good brief saves more time than anything else here: the outcome and what it is for, with the user’s own words, exclusions and corrections; what you already know (the files and lines, what was decided, what was ruled out), so nobody looks for it twice; what it may change; the checks that cover its part, not the whole suite; what to report, and when to stop. Give researchers a question, which sources count and how recent, and ask for links and dates.${draws(ctx) ? ' Give designers the rubric, references and paths of the generated images.' : ''}
-Assign disjoint files and review questions. Check dependencies before simultaneous writes.${ctx.worktrees ? ' In this git repository the app gives each coding task its own worktree and branch, so tasks that run at the same time can change the same files. The user reviews each one in Ensemble and merges it: do not make worktrees or branches yourself, and do not merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
+Give each its own files or questions.${ctx.worktrees ? ' In this git repository the app gives each coding task its own worktree and branch, so tasks that run at the same time can change the same files. The user reviews each one in Ensemble and merges it: do not make worktrees or branches yourself, and do not merge task branches. Pass `worktree: false` to `assign_task` for a task that must work in the project folder itself (one that runs the app there, say), and `worktree: true` for one that changes files but does not look like code.' : ' If two tasks cannot avoid the same files in a git repository, have each teammate work on its own branch in a separate git worktree and report the branch name, then merge them yourself.'}${pictures}` +
     spawnSection(ctx) +
     talkSection(ctx) +
     modelSection(ctx) +

@@ -2211,6 +2211,7 @@ export class Hub implements SessionHost {
       memory: this.settings.memoryEnabled && !this.rooms?.shared(chat.id) ? this.memory.digest({ scope: chat.cwd, about: this.aboutOf(chat) }) : null,
       hasTools,
       hands: hasTools ? this.hands.abilities() : { browser: false, computer: false },
+      findCode: hasTools && !!this.host.projectMap && this.settings.projectMap !== false,
       lightTalk: this.settings.lightTalk,
       holdReports: this.settings.holdReports === true,
       menus: { claude: this.menu('claude'), chatgpt: this.menu('chatgpt'), gemini: this.guard.unattended(chat) ? '' : this.menu('gemini') },
