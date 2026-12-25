@@ -203,6 +203,18 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       check('codexlive90: letting the agent go ends its program', !s.alive && !s.killed)
     }
 
+    // ---- Started ahead of the message
+    {
+      const a = agent()
+      const n = Program.all.length
+      a.rt.prepare()
+      await until('the program', () => Program.all.length === n + 1)
+      const p = await a.go('typed meanwhile')
+      same('codexlive90: a program started ahead is the one the message goes to, and nothing was asked of the model before', [Program.all.length, p.turns, a.of('session').length], [n + 1, 1, 1])
+      p.over(); await a.ends(1)
+      a.rt.dispose()
+    }
+
     // ---- What a step does, while it does it
     {
       const a = agent()
@@ -290,7 +302,7 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       p.item('completed', { type: 'userMessage', id: 'u2', clientId: p.made('turn/steer').at(-1).clientUserMessageId, content: [] })
       p.over()
       await until('another look', () => p.turns === 7)
-      check('codexlive90: words that stand there unread are pointed at, not said twice', /Read it above/.test(p.made('turn/start').at(-1).input[0].text) && textsOf(p).filter((t) => t.includes('BACK')).length === 1)
+      check('codexlive90: words that stand there unread are pointed at, not said twice', /last message above/.test(p.made('turn/start').at(-1).input[0].text) && textsOf(p).filter((t) => t.includes('BACK')).length === 1)
       p.over(); await a.ends(4)
       check('codexlive90: nothing is taken between replies', a.rt.steer(a.human('late')) === false)
 
@@ -324,7 +336,6 @@ export default async function codexlive90({ check, same, until, pause, work }: C
       await a.go('more')
       void a.rt.interrupt()
       await a.ends(2)
-      await pause(10)
       check('codexlive90: a program that does not stop is ended', p.killed && a.of('turn-end')[1].status === 'interrupted')
       L.stopMs = kept.stopMs
       const q = await a.go('next')

@@ -174,9 +174,30 @@ export class CodexLiveRuntime implements AgentRuntime {
     all.set(id, wait)
   }
 
-  private async ready(): Promise<void> {
+  /** Ends a program that does not do as it is told. Nothing is asked of it again, not even in the moment it takes to go. */
+  private drop(wire: CodexWire): void {
+    if (this.wire === wire) {
+      this.wire = null
+      this.leave(wire)
+    }
+    wire.kill()
+  }
+
+  private starting: { shape: string; done: Promise<void> } | null = null
+
+  /** The program is up, with the conversation open. One start at a time: a message that comes during one waits for it. */
+  private ready(): Promise<void> {
     const shape = this.wanted()
-    if (this.wire && !this.wire.dead && this.openId && this.shape === shape) return
+    if (this.starting?.shape === shape) return this.starting.done
+    if (this.wire && !this.wire.dead && this.openId && this.shape === shape) return Promise.resolve()
+    const start = { shape, done: this.start(shape) }
+    this.starting = start
+    const over = (): void => { if (this.starting === start) this.starting = null }
+    start.done.then(over, over)
+    return start.done
+  }
+
+  private async start(shape: string): Promise<void> {
     await this.letGo()
     if (this.disposed) throw new Error('Closed.')
     const { o } = this
@@ -296,7 +317,7 @@ export class CodexLiveRuntime implements AgentRuntime {
       work.settle = null
       if (e instanceof WireError) throw e // Refused outright: no turn was made.
       // No answer: it may be running all the same, so it is ended rather than asked again elsewhere.
-      wire.kill()
+      this.drop(wire)
       return { error: (e as Error).message }
     }
     this.briefed = true
@@ -413,7 +434,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const missed = all.filter((s) => !s.written && s.state !== 'unclear')
     const unread = all.some((s) => s.written && !s.read)
     if (!missed.length && !unread) return null
-    const look: TurnInput = { text: '(My last message came in just as you were finishing. Read it above and take it into account.)', origin: { kind: 'human' } }
+    const look: TurnInput = { text: '(The last message above came in just as you were finishing. Read it and take it into account.)', origin: { kind: 'human' } }
     return missed.length ? joined(unread ? look : missed.shift()!.input, missed) : look
   }
 
@@ -687,7 +708,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     if (!wire || !work.turnId) return
     work.stopTimer ??= setTimeout(() => {
       // It does not stop when asked: the program goes, and everything it started with it.
-      wire.kill()
+      this.drop(wire)
       work.settle?.({ stopped: true })
     }, CodexLiveRuntime.stopMs)
     // A refusal means it ended by itself just before; silence is what the timer is for.
