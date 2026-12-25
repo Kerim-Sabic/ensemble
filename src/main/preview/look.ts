@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { BrowserWindow, nativeImage, session, type NativeImage, type Session, type WebContents } from 'electron'
 import { LOOK_SIZES, cleanFindings, type Finding } from '@shared/look'
-import { SITE_SCHEME, serveSite, siteFolder, siteParts, siteUrl, type Site } from './site'
+import { firstBytes, serveSite, type Site, SITE_SCHEME, siteFolder, siteParts, siteUrl } from './site'
 
 /** `found`: absent when the look could not be sure of anything. */
 export interface Look { jpg: Buffer | null; found?: Finding[] }
@@ -64,7 +64,7 @@ async function makeRoom(kind: Kind): Promise<Session> {
     ses.protocol.handle(SITE_SCHEME, async (req) => {
       const site = sites.get(new URL(req.url).hostname)
       if (!site) return new Response(null, { status: 404 })
-      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: () => req.text() })
+      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most) })
       if (res.status === 404) watch?.miss(req.url)
       res.headers.append('Content-Security-Policy', SANDBOX)
       return res

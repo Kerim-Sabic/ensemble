@@ -7,10 +7,11 @@
 // origin, no frames, no forms that go anywhere. The window shows it in a frame sandboxed with
 // scripts only, so it has an opaque origin and cannot reach the app, navigate the window or open
 // popups. The window's own policy lets a frame load this protocol and nothing else, and WebRTC (which no content policy
-// covers) is cut off both in the page and for the window.
+// covers) is kept in by the header Connection-Allowlist, which holds for every frame the app makes as well.
 import { ipcMain, protocol, type WebContents } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { APP_LIMITS, isWholePage } from '@shared/iui'
+import { htmlTag, pageStart } from '@shared/page-start'
 
 export const IUI_SCHEME = 'ensemble-app'
 
@@ -172,12 +173,13 @@ export function appPage(html: string, theme: unknown, dark: boolean): string {
   const whole = isWholePage(body)
   const head = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><style id="ensemble-theme">:root{${cleanTokens(theme)}}</style><style>${SCROLL_CSS}${whole ? '' : `\n${BASE_CSS}`}</style><script>${PRELUDE}</script>`
   const attrs = `data-theme="${dark ? 'dark' : 'light'}"`
-  const mark = (m: string): string => (/data-theme/.test(m) ? m : m.replace(/>$/, ` ${attrs}>`))
-  // A whole document gets our head put inside its own, before anything it loads.
-  if (/<head[\s>]/i.test(body)) return body.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${head}`).replace(/<html(\s[^>]*)?>/i, mark)
-  if (/<html[\s>]/i.test(body)) return body.replace(/<html(\s[^>]*)?>/i, (m) => `${mark(m)}<head>${head}</head>`)
-  if (/<body[\s>]/i.test(body)) return `<!doctype html><html ${attrs}><head>${head}</head>${body.replace(/<!doctype[^>]*>/i, '')}</html>`
-  return `<!doctype html><html ${attrs}><head>${head}</head><body>${body}</body></html>`
+  if (!whole) return `<!doctype html><html ${attrs}><head>${head}</head><body>${body}</body></html>`
+  // A whole document keeps its own tags: our head opens before anything of it, and a browser adds what its own <html>
+  // says to ours. Without a doctype it stays without one, unless it is a body alone. (Where ours goes: page-start.ts.)
+  const { at, doctype } = pageStart(body)
+  const alone = !doctype && !/<(?:html|head)[\s>]/i.test(body.slice(0, 4000))
+  const said = /\sdata-theme\s*=/i.test(htmlTag(body, at))
+  return `${body.slice(0, at)}${alone ? '<!doctype html>' : ''}<html${said ? '' : ` ${attrs}`}><head>${head}${body.slice(at)}`
 }
 
 /** Keep a mini app's page and return the address it can be loaded from. */
@@ -193,6 +195,8 @@ export function holdApp(req: unknown): string {
 }
 
 const HEADERS = {
+  // No connection to anywhere, no call between browsers, no name looked up. The browser itself holds the page to it.
+  'Connection-Allowlist': '();webrtc=block',
   'Content-Type': 'text/html; charset=utf-8',
   'Content-Security-Policy': APP_CSP,
   'X-Content-Type-Options': 'nosniff',
@@ -221,9 +225,11 @@ export function registerIui(): void {
  * What the window itself adds. A mini app moving its own frame elsewhere (a link, a location
  * change) is refused by the window's content policy, whose frame-src allows this protocol only
  * (checked: ERR_BLOCKED_BY_CSP, no request is made); form posts, popups and moving the window are
- * refused by the sandbox. WebRTC is the one way out no content policy covers: the page loses it
- * in the prelude, and here the window may not use UDP that bypasses a proxy, which is what a
- * peer connection to an outside server needs. Ensemble itself uses no WebRTC.
+ * refused by the sandbox. WebRTC is the one way out no content policy covers. The prelude takes it
+ * from the page, which a page can undo with a frame of its own, and the setting below stops UDP
+ * only: a server is still reached over TCP. What closes it is the header Connection-Allowlist on
+ * everything served (HEADERS here, REACH in preview/site.ts); this is a second bar for pages that
+ * come without it, such as a program of the project. Ensemble itself uses no WebRTC.
  */
 export function guardFrames(contents: WebContents): void {
   try {

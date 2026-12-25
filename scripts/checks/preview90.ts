@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import type { Ctx } from './ctx'
-import { serveSite, siteCsp, siteFolder, siteParts, siteUrl, withPrelude, type Site } from '../../src/main/preview/site'
+import { firstBytes, serveSite, siteCsp, siteFolder, siteParts, siteUrl, withPrelude, type Site } from '../../src/main/preview/site'
 import { filesWritten, localAddress, localUrl, needsBuilding, order, shownKind, ShownStore, titleOf, worthShowing } from '../../src/main/preview/shown'
 import { managerOf, whyFailed } from '../../src/main/preview/dev'
 import { cleanMarks, lookupOf, marksNote, searchPlaces } from '../../src/main/preview/marks'
@@ -47,7 +47,7 @@ export default async (c: Ctx): Promise<void> => {
   const get = (p: string, more: Partial<Parameters<typeof serveSite>[1]> = {}): Promise<Response> => serveSite(site, { url: `ensemble-site://abc${p}`, method: 'GET', ...more })
   const page = await get('/index.html')
   const text = await page.text()
-  check('preview90: a page is served as a page, with its own first script and not kept', page.status === 200 && /^text\/html/.test(page.headers.get('content-type')!) && text.indexOf('<script>') > text.indexOf('<head>') && text.indexOf('<script>') < text.indexOf('<link') && page.headers.get('cache-control') === 'no-store')
+  check('preview90: a page is served as a page, with its own first script and not kept', page.status === 200 && /^text\/html/.test(page.headers.get('content-type')!) && text.indexOf('<script>') === '<!doctype html>'.length && text.indexOf('<script>') < text.indexOf('<link') && page.headers.get('cache-control') === 'no-store')
   same('preview90: css, a folder, a page without its ending and an odd name are found', await Promise.all(['/css/a.css', '/docs/', '/about', '/a%20b/%C3%BC.html'].map(async (p) => { const r = await get(p); return `${r.status} ${r.headers.get('content-type')?.split(';')[0]}` })), ['200 text/css', '200 text/html', '200 text/html', '200 text/html'])
   const part = await get('/clip.mp4', { range: 'bytes=2-5' })
   same('preview90: a video is served in pieces', [part.status, part.headers.get('content-range'), await part.text(), (await get('/clip.mp4', { range: 'bytes=-3' })).headers.get('content-range'), (await get('/clip.mp4', { range: 'bytes=99-' })).status], [206, 'bytes 2-5/10', '2345', 'bytes 7-9/10', 416])
@@ -76,7 +76,17 @@ export default async (c: Ctx): Promise<void> => {
   const told: string[] = []
   for (const h of ['Fonts.example.com', 'fonts.example.com', '<script>', 'a b', 'x'.repeat(300), 'cdn.example.org:8443', ...Array.from({ length: 30 }, (_, i) => `h${i}.example.net`)]) await get('/.ensemble/asked', { method: 'POST', body: async () => h, onAsked: (x) => told.push(x) })
   check('preview90: hosts it wanted are kept, cleaned and few', site.asked.size === 12 && told.length === 12 && told[0] === 'fonts.example.com' && told[1] === 'cdn.example.org:8443')
-  same('preview90: the first script stands after the doctype, whatever the page has', ['<!doctype html><p>', '<html lang="en"><p>', '<p>x', '<!-- a --><!DOCTYPE html><HEAD profile="x"><title>'].map((h) => withPrelude(h).replace(/<script>[^]*?<\/script>/, '|')), ['<!doctype html>|<p>', '<html lang="en">|<p>', '|<p>x', '<!-- a --><!DOCTYPE html><HEAD profile="x">|<title>'])
+  const placed = (h: string): string => withPrelude(h).replace(/<script>[^]*?<\/script>/, '|')
+  same('preview90: the first script stands right after the doctype, whatever the page has', ['<!doctype html><p>', '<html lang="en"><p>', '<p>x', '<!-- a --><!DOCTYPE html><HEAD profile="x"><title>', '\ufeff<!doctype html><p>'].map(placed), ['<!doctype html>|<p>', '|<html lang="en"><p>', '|<p>x', '<!-- a --><!DOCTYPE html>|<HEAD profile="x"><title>', '\ufeff<!doctype html>|<p>'])
+  same('preview90: nor can a comment swallow it, however it ends', ['<!-- <head> --><!doctype html><p>', '<!doctype html><!-- <head> --><p>', '<!--><!doctype html><p>', '<!-- a --!><!doctype html><p>', '<!-- never closed <!doctype html><head>', `<!--${' '.repeat(70_000)}<head>--><!doctype html><p>`.slice(0, 40)].map(placed), ['<!-- <head> --><!doctype html>|<p>', '<!doctype html>|<!-- <head> --><p>', '<!--><!doctype html>|<p>', '<!-- a --!><!doctype html>|<p>', '|<!-- never closed <!doctype html><head>', `|<!--${' '.repeat(36)}`])
+  const quick = (f: () => unknown): number => { const t = performance.now(); f(); return performance.now() - t }
+  const nasty = ['<!--a-->'.repeat(40) + '<p>x', '<!--'.repeat(50_000), '<head '.repeat(34_000), '<script src="a.'.repeat(14_000), '<script'.repeat(29_000), `{{ ${' '.repeat(200_000)}`, '<title '.repeat(29_000), `<title${' '.repeat(200_000)}`, '{% '.repeat(60_000)]
+  const slowest = Math.max(...nasty.flatMap((h) => [() => withPrelude(h), () => needsBuilding(h), () => titleOf('x.html', h)].map(quick)))
+  check('preview90: 200 KB made to be slow are read as fast as any page', slowest < 250, `${slowest.toFixed(0)} ms`)
+  same('preview90: every answer names whom a page may talk to: itself, and the web once allowed, never a call past it', [page.headers.get('connection-allowlist'), (await get('/css/a.css')).headers.get('connection-allowlist'), (await serveSite({ ...site, online: true }, { url: 'ensemble-site://abc/index.html', method: 'GET' })).headers.get('connection-allowlist')], ['(response-origin);webrtc=block', '(response-origin);webrtc=block', '(response-origin "https://*:*" "wss://*:*");webrtc=block;redirects=allow'])
+  let handed = 0
+  const flood = new Request('http://x/', { method: 'POST', duplex: 'half', body: new ReadableStream({ pull(c) { handed++; c.enqueue(new Uint8Array(1024 * 1024).fill(97)) } }) } as RequestInit)
+  check('preview90: of what a page posts only the first bytes are read', (await firstBytes(flood, 200)) === 'a'.repeat(200) && handed <= 3 && (await firstBytes(new Request('http://x/'), 200)) === '', `${handed} MB`)
 
   // ----- which folder a page is served from -----
   put('web/pages/deep/shop.html', '<link href="../../css/x.css"><img src="/img/logo.png">')

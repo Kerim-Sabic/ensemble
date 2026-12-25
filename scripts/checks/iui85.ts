@@ -506,6 +506,11 @@ const checks: Checks = async (c) => {
   c.same('and to five kinds of message, none of which sends', [...new Set([...frame.matchAll(/d\.kind === '(\w+)'/g)].map((m) => m[1]))].sort(), ['error', 'note', 'propose', 'resize', 'size'])
   const page = appPage('<p>hi</p><script>1</script>', { '--ink': '#111', '--x': 'url(http://x)', 'bad key': 'red' }, false)
   c.check('the bridge and the loss of WebRTC come before anything the agent wrote', page.indexOf('RTCPeerConnection') > 0 && page.indexOf('RTCPeerConnection') < page.indexOf('<p>hi</p>') && page.includes('--ink:#111') && !page.includes('url(http'))
+  const whole = (h: string): string => appPage(h, {}, true).replace(/<html[^>]*><head>[^]*?(?=<!--|<html|<p|<body|$)/, '|')
+  c.same('nor does a comment before a page’s own head get between', ['<!-- <head> --><!doctype html><html lang="de"><p>', '<!doctype html><!-- <head> --><html><p>', '<html data-theme="light"><p>'].map(whole), ['<!-- <head> --><!doctype html>|<html lang="de"><p>', '<!doctype html>|<!-- <head> --><html><p>', '|<html data-theme="light"><p>'])
+  c.check('an app may talk to nobody, by any way: a frame inside it neither', /'Connection-Allowlist': '\(\);webrtc=block'/.test(main))
+  const slow = ['<!doctype html>' + '<head '.repeat(34_000), '<!--a-->'.repeat(40) + '<html>', '<html '.repeat(34_000)].map((h) => { const t = performance.now(); appPage(h, {}, false); return performance.now() - t })
+  c.check('and 200 KB made to be slow are read as fast as any app', Math.max(...slow) < 150, `${Math.max(...slow).toFixed(0)} ms`)
   c.check('a page gets an address nobody can guess', /^ensemble-app:\/\/[0-9a-f]{24}\/$/.test(holdApp({ html: '<p>x</p>' })) && holdApp({ html: '<p>x</p>' }) !== holdApp({ html: '<p>x</p>' }))
 }
 
