@@ -6,6 +6,9 @@ import type { SocialHost } from './social'
 import type { ParallelPreview } from '@shared/parallel'
 import { LIVE_GAP_MS, type StepLive } from '@shared/live'
 import { LoopWatch, type TaskLimits } from '@shared/runaway'
+import { heldStep, holdWords, outlasts } from '@shared/command-times'
+import { SHELL_TOOLS } from '@shared/trace'
+import { StepClock, type CommandTimes } from './command-times'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { describeTool, HIDDEN_TEAM_TOOLS, isHandsTool, mediaKind, mediaPathsIn, MEDIA_EXT, toolLine } from '@shared/tools'
@@ -151,6 +154,8 @@ export type TurnEnd = Extract<RuntimeEvent, { type: 'turn-end' }>
 
 export interface SessionHost {
   dataDir: string
+  /** How long commands take in each project (src/main/command-times.ts); null when the person has that off. */
+  commandTimes?(): CommandTimes | null
   deferForRestore?(cwd: string, resume: () => void): boolean
   emit(ev: HubEvent): void
   buildRuntime(session: AgentSession, run?: RunSpec): AgentRuntime
@@ -299,6 +304,11 @@ export class AgentSession implements RuntimeHost {
   private preparing: Pending | null = null
   /** Files this conversation was already given as likely places. */
   private toldPlaces = new Set<string>()
+  /** The line about command times this conversation was last given. */
+  private toldTimes = ''
+  /** Commands already warned about in this turn: sent again, they run. */
+  private heldOnce = new Set<string>()
+  private clock = new StepClock(() => this.commandTimes)
   private priorProject?: { root: string; hint: string }
   /** This turn's tool calls, watched for a loop (src/shared/runaway.ts). */
   private loops = new LoopWatch()
@@ -850,7 +860,27 @@ export class AgentSession implements RuntimeHost {
     else void this.runtime.interrupt().catch(() => {})
   }
 
+  private get commandTimes(): CommandTimes | null {
+    return this.chat.shared || this.chat.imported || this.account.provider === 'operator' ? null : this.host.commandTimes?.() ?? null
+  }
+
+  private timesNote(): string {
+    const line = this.commandTimes?.line(this.chat.cwd, this.account.provider) || ''
+    if (!line || line === this.toldTimes) return ''
+    this.toldTimes = line
+    return `<project-times>\n${line}\n</project-times>`
+  }
+
+  /** The step's command is about to run: its clock starts, and the row shows what it usually takes. */
+  private timeStep(id: string, name: string, input: unknown): void {
+    const command = SHELL_TOOLS.has(name) && name !== 'BashOutput' ? (input as { command?: unknown } | undefined)?.command : undefined
+    if (typeof command !== 'string') return
+    const usual = this.clock.runs(id, this.chat.cwd, command, Date.now())
+    if (usual) this.patch(id, { usual })
+  }
+
   private begin(next: Pending): void {
+    this.heldOnce.clear()
     for (const id of next.itemIds) {
       const item = this.byId.get(id)
       if (item?.kind === 'user' && !item.withdrawn) {
@@ -963,11 +993,13 @@ export class AgentSession implements RuntimeHost {
       const now = this.host.turnContext?.(this)
       const fresh = hint && (this.priorProject?.root !== this.chat.cwd || this.priorProject.hint !== hint || typeof handover === 'string')
       if (next.project) this.priorProject = hint ? { root: this.chat.cwd, hint } : undefined
-      if (typeof handover === 'string') this.toldPlaces.clear()
+      if (typeof handover === 'string') { this.toldPlaces.clear(); this.toldTimes = '' }
       // Mostly the same places as before in this conversation: they are not told twice.
       const places = found && found.files.filter((f) => !this.toldPlaces.has(f)).length * 3 > found.files.length ? found : null
       for (const f of places?.files || []) this.toldPlaces.add(f)
-      const context = [fresh ? hint : '', places?.text, now].filter(Boolean).join('\n\n')
+      // With a request or a task that gets the project's places (hub placesFor), the usual times of its commands too.
+      const times = next.places ? this.timesNote() : ''
+      const context = [fresh ? hint : '', places?.text, times, now].filter(Boolean).join('\n\n')
       // A message waiting from before the chat went offline keeps its words; its media stays local.
       const offline = !!this.chat.videoOffline || !!next.offline
       let video = next.kind === 'user' && next.nativeVideoFor === this.account.id && !offline
@@ -1221,6 +1253,14 @@ export class AgentSession implements RuntimeHost {
         ? Promise.resolve({ decision: 'deny', note: 'This work was stopped.' })
         : this.askPermission(ask),
       askQuestion: (questions, signal) => lifetime.aborted ? Promise.resolve(null) : this.askQuestion(questions, signal),
+      slowCommand: (command, timeoutMs) => {
+        if (lifetime !== this.turnSignal || lifetime.aborted || !this.current) return
+        const found = this.commandTimes?.usual(this.chat.cwd, command)
+        // Only a time measured here, only past what this call waits, and only once.
+        if (!found || !outlasts(found.usual, timeoutMs) || this.heldOnce.has(found.key)) return
+        this.heldOnce.add(found.key)
+        return holdWords(found.usual, timeoutMs)
+      },
     }
   }
 
@@ -1593,7 +1633,11 @@ export class AgentSession implements RuntimeHost {
     // Activity with no turn under way is from a program that already ended (or was stopped): it is not
     // shown, so a stopped agent never reads as working again and nothing it says lands on a later turn.
     // A study still hears what its helpers do after the reply that started them (src/main/live-study.ts).
-    if (ev.type === 'background') this.trackJobs(ev)
+    if (ev.type === 'background') {
+      this.trackJobs(ev)
+      if (ev.over) this.clock.jobEnded(ev.over.by, ev.over.how, Date.now())
+      if (ev.gone) this.clock.drop(true)
+    }
     if (ev.type === 'exit') this.jobs = []
     if (ev.type === 'woke') return this.woke(ev.job)
     if (!this.current && LIVE_EVENTS.has(ev.type)) {
@@ -1700,6 +1744,7 @@ export class AgentSession implements RuntimeHost {
         const video = videoToolKind(ev.name)
         this.add({ id: ev.id, kind: 'tool', ts: began, name: ev.name, input: video ? videoToolInput(video, ev.input) : listenInput(ev.name, trimInput(ev.input)), status: 'running', parentId: ev.parentId })
         if (!ev.parentId) this.setState({ phase: 'tool', activity: toolLine(ev.name, ev.input), steps: (this.state.steps || 0) + 1 })
+        this.timeStep(ev.id, ev.name, ev.input)
         return
       }
 
@@ -1713,6 +1758,7 @@ export class AgentSession implements RuntimeHost {
         const t0 = this.started.get(ev.id)
         const wrote = t0 && it.status === 'running' && it.wroteMs === undefined ? { wroteMs: Date.now() - t0 } : {}
         this.patch(ev.id, { input: video ? videoToolInput(video, ev.input) : listenInput(it.name, trimInput(ev.input)), ...wrote })
+        if (it.status === 'running') this.timeStep(ev.id, it.name, ev.input)
         if (!it.parentId && it.status === 'running') {
           const activity = toolLine(it.name, ev.input)
           const tool = this.liveTools.get(ev.id)
@@ -1740,9 +1786,11 @@ export class AgentSession implements RuntimeHost {
         const video = it?.kind === 'tool' ? videoToolKind(it.name) : null
         this.patch(ev.id, { status: ev.isError ? 'error' : 'done', output: video ? videoToolOutput(video, ev.output, ev.isError) : ev.output, durationMs: t0 ? Date.now() - t0 : undefined })
         if (!ev.isError && it?.kind === 'tool') this.showMade(it.name, it.input, ev.output)
+        if (it?.kind === 'tool') this.clock.ended(ev.id, ev.output, ev.isError, !!(it.input as { run_in_background?: unknown } | undefined)?.run_in_background, Date.now())
         if (it?.kind === 'tool' && !it.parentId) this.toolDone(ev.id)
         // The same failing call or edit again and again, or a task past its limits: the app stops the turn.
-        if (it?.kind === 'tool' && this.current && !this.haltWhy) {
+        // A command held back with a warning did not run: asking again is no circle.
+        if (it?.kind === 'tool' && this.current && !this.haltWhy && !heldStep(ev.output)) {
           const spare = it.parentId ? 0 : this.host.circles?.(this, this.current, this.byId.get(ev.id) || it) || 0
           const loop = this.loops.record(it.name, it.input, ev.isError, spare)
           const over = loop ? null : this.host.overLimit?.(this, this.current, !!it.parentId) || null
@@ -1800,7 +1848,10 @@ export class AgentSession implements RuntimeHost {
         if (stopped) this.afterStop = true
         this.preparing = null
         if (ev.status !== 'done' && this.current?.project) this.priorProject = undefined
-        if (ev.status !== 'done' && this.current?.places) this.toldPlaces.clear()
+        if (ev.status !== 'done' && this.current?.places) { this.toldPlaces.clear(); this.toldTimes = '' }
+        // What the person stopped ran at least this long.
+        if (stopped) this.clock.stopped(Date.now())
+        else this.clock.drop()
         this.flushDeltas()
         const pending = this.current
         for (const it of this.items) {
@@ -2074,6 +2125,14 @@ export class AgentSession implements RuntimeHost {
       const done = (r: { decision: PermissionDecision; note?: string }, status: string): void => {
         if (!this.openAsks.delete(requestId)) return
         this.settleAsk(itemId, { status })
+        // Waiting for the OK was not running.
+        const command = (ask.input as { command?: unknown } | undefined)?.command
+        if (typeof command === 'string') {
+          for (const id of this.clock.answered(command, r.decision !== 'deny', Date.now())) {
+            const step = this.byId.get(id)
+            if (step?.kind === 'tool' && step.usual) this.patch(id, { usual: { ...step.usual, from: Date.now() } })
+          }
+        }
         resolve(r)
       }
       this.host.registerAsk(requestId, {
