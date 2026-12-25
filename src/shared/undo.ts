@@ -44,6 +44,8 @@ export interface UndoRequest {
   names: string[]
   /** `undone`: the files were taken back (some or all); they can be brought back. */
   state: 'done' | 'undone'
+  /** Why there is no way back for it, when there is none. */
+  why?: string
   /** How many files the last undo put back. */
   undone?: number
 }

@@ -183,7 +183,7 @@ export const EndRow = memo(function EndRow({ item, chatId, accountId, interim, f
   const status = cut ? 'interrupted' : item.status
   const took = (from ? Math.max(item.durationMs, item.ts - from) : item.durationMs) + (cut ? cut - item.ts : 0)
   // One undo for the whole request, under its closing row; the per-reply one stays for requests from before.
-  const request = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && r.files > 0))
+  const request = useStore((s) => s.undos[chatId]?.find((r) => r.turnId === item.id && (r.files > 0 || !!r.why)))
   const covered = useStore((s) => !!s.undos[chatId]?.some((r) => r.turnIds.includes(item.id)))
   const canUndo = !covered && !!item.checkpoint && !item.undone
   // Plain talk needs no line of its own; what it took is there when pointed at.

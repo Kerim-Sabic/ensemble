@@ -225,7 +225,7 @@ export default async function (c: Ctx): Promise<void> {
       const big = temp('big')
       for (let i = 0; i < 5001; i++) fs.writeFileSync(path.join(big, `f${i}`), '')
       const r = await request(engine, 'big', big, () => { put(big, 'f0', 'x'); return [edit('Ana', 'f0')] })
-      check('no way back: a large folder without git says so plainly', /too large/.test(engine.preview('big', r).error || ''), engine.preview('big', r).error)
+      check('no way back: a large folder without git says so plainly', /too large/.test(engine.preview('big', r).error || '') && /too large/.test(engine.list('big')[0]?.why || ''), engine.preview('big', r).error)
       const quiet = await request(engine, 'big2', big, () => [])
       same('no way back: and says nothing where the team changed nothing', [engine.list('big2').length, engine.preview('big2', quiet).ok], [0, false])
     }

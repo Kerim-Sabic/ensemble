@@ -38,7 +38,8 @@ export async function bringBack(chatId: string, reqId: string): Promise<void> {
 export function UndoUnder({ request, className }: { request: UndoRequest; className: string }) {
   const setModal = useStore((s) => s.setModal)
   const working = useStore((s) => workingIn(s, request.chatId) > 0)
-  if (!request.files) return null
+  // Said plainly where this folder cannot be kept, rather than leaving a button missing without a word.
+  if (!request.files) return request.why ? <span className="fin-note" title={request.why}>No undo for this folder</span> : null
   const open = (): void => setModal({ kind: 'undo', chatId: request.chatId, reqId: request.id })
   if (request.state === 'undone') {
     return (

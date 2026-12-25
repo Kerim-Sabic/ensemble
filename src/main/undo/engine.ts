@@ -52,7 +52,7 @@ function stands(rec: Rec, f: RecFile, side: 'a' | 'b'): boolean {
 
 const summary = (r: Rec): UndoRequest => ({
   id: r.id, chatId: r.chatId, title: r.title, startedAt: r.startedAt, endedAt: r.endedAt, turnId: r.turnId, turnIds: r.turnIds,
-  files: r.files.length, names: r.files.slice(0, 200).map((f) => f.path), state: r.undone?.paths.length ? 'undone' : 'done', ...(r.undone?.paths.length ? { undone: r.undone.paths.length } : {}),
+  ...(r.why ? { why: r.why } : {}), files: r.files.length, names: r.files.slice(0, 200).map((f) => f.path), state: r.undone?.paths.length ? 'undone' : 'done', ...(r.undone?.paths.length ? { undone: r.undone.paths.length } : {}),
 })
 
 export class Engine {
