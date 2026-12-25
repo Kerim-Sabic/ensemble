@@ -48,6 +48,8 @@ export interface Open extends OpenPreview {
 }
 
 const CLOSE_AFTER = 1_000
+/** How many of a chat's things get a picture. */
+const DRAWN = 6
 const COMMAND = /^(Bash|Shell|PowerShell|BashOutput|Command)$/i
 
 export class Results {
@@ -68,6 +70,12 @@ export class Results {
   /** Chats in which a command ran in the turn under way, since when: commands make files without saying which. */
   private ran = new Map<string, number>()
   private over = false
+  /** Draws a small picture of a page or a picture file (look.ts). Null in checks. */
+  draw: ((kind: 'page' | 'picture', file: string, bound: string) => Promise<Buffer | null>) | null = null
+  private drawing = new Map<string, NodeJS.Timeout>()
+  private tried = new Set<string>()
+  /** One picture at a time, over all chats. */
+  private pictures: Promise<void> = Promise.resolve()
 
   constructor(private host: ResultsHost) {
     this.store = new ShownStore((id) => path.join(host.dataDir, 'chats', id, 'result'))
@@ -91,7 +99,7 @@ export class Results {
       // The work copy it was in is merged: the same page stands in the project now.
       const now = this.host.settled?.(chatId, s.full)
       if (now && holder(folders, now) && (await isFile(now)))
-        this.store.put(chatId, { kind: s.kind, title: s.title, full: now, path: within(folders[0], now) ? path.relative(folders[0], now) : undefined, by: s.by, note: s.note, from: s.from, at: s.at })
+        this.store.put(chatId, { kind: s.kind, title: s.title, full: now, path: within(folders[0], now) ? path.relative(folders[0], now) : undefined, by: s.by, note: s.note, from: s.from, at: s.at, was: s })
     }))
     if (gone.size) this.store.drop(chatId, gone)
     const run = this.dev.get(chatId)
@@ -120,6 +128,7 @@ export class Results {
 
   /** Tells the window, at most a few times a second. */
   tell(chatId: string): void {
+    this.picture(chatId)
     if (this.over || this.telling.has(chatId)) return
     const t = setTimeout(() => {
       this.telling.delete(chatId)
@@ -128,14 +137,77 @@ export class Results {
     this.telling.set(chatId, t)
   }
 
+  /**
+   * Draws a small picture of what was made, once it has been still for a moment: the newest few things of a chat, one
+   * after another. Without the side that can draw (checks) there are none, and nothing else changes.
+   */
+  private picture(chatId: string, wait = 1_200): void {
+    if (this.over || !this.draw) return
+    clearTimeout(this.drawing.get(chatId))
+    const t = setTimeout(() => {
+      this.drawing.delete(chatId)
+      this.pictures = this.pictures.then(() => this.drawAll(chatId)).catch(() => undefined)
+    }, wait)
+    t.unref?.()
+    this.drawing.set(chatId, t)
+  }
+
+  private async drawAll(chatId: string): Promise<void> {
+    let news = false
+    let again = false
+    for (const s of order(this.store.list(chatId)).slice(0, DRAWN)) {
+      const folders = this.host.folders(chatId)
+      const now = s.versions?.at(-1)
+      if (this.over || !this.draw || !folders) return
+      if (!s.full || (s.kind !== 'page' && s.kind !== 'picture') || (now?.drawn || 0) >= s.at) continue
+      const begun = Date.now()
+      const base = holder(folders, s.full)
+      if (s.kind === 'page' && !base) continue
+      const jpg = await this.draw(s.kind, s.full, base || path.dirname(s.full)).catch(() => undefined)
+      if (this.over || !this.host.folders(chatId)) return
+      if (jpg === undefined) {
+        // Not ready in time, on a busy computer or a slow page: a second look later, and that is it.
+        const key = `${s.id}|${s.version}`
+        if (!this.tried.has(key)) {
+          this.tried.add(key)
+          again = true
+          continue
+        }
+      }
+      let file = ''
+      if (jpg) {
+        const dir = this.shotDir(chatId)
+        file = path.join(dir, `look-${s.id}-${s.version}-${begun.toString(36)}.jpg`)
+        await fs.promises.mkdir(dir, { recursive: true })
+        await fs.promises.writeFile(file, jpg)
+      }
+      // A page that shows nothing is written down as looked at, so it is not drawn again until it changes.
+      if (this.store.drawn(chatId, s.id, s.version, file, begun) && file) news = true
+    }
+    if (again) this.picture(chatId, 6_000)
+    if (!news) return
+    await this.sweep(chatId)
+    this.tell(chatId)
+  }
+
+  /** Pictures no version has any more. */
+  private async sweep(chatId: string): Promise<void> {
+    const dir = this.shotDir(chatId)
+    const kept = new Set(this.store.list(chatId).flatMap((s) => s.versions?.map((v) => path.basename(v.look || '')) || []))
+    for (const f of await fs.promises.readdir(dir).catch(() => [] as string[]))
+      if (/^look-[0-9a-f]+-\d+-[a-z0-9]+\.jpg$/.test(f) && !kept.has(f)) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined)
+  }
+
   /** Every event of the hub passes here: a look at its kind, and nothing more unless a step ended or a command printed an address. */
   observe(ev: HubEvent): void {
     if (this.over) return
     if (ev.type === 'item') {
       const it = ev.item
+      // What the person says, and the end of a run, close the versions under way: the next change starts a new one.
+      if (it.kind === 'user' && !it.queued) return this.store.settle(ev.chatId)
       if (it.kind === 'image') return this.queue(ev.chatId, [it.path], ev.accountId, it.ts, true)
       if (it.kind === 'screen' && it.status === 'done' && it.surface === 'browser' && it.action === 'open' && it.url) return void this.opened(ev.chatId, it.url, ev.accountId)
-      if (it.kind === 'turn') return void this.madeByCommands(ev.chatId, ev.accountId)
+      if (it.kind === 'turn') return void this.madeByCommands(ev.chatId, ev.accountId).then(() => this.ended(ev.chatId, ev.accountId))
       if (it.kind !== 'tool') return
       if (COMMAND.test(it.name) && !this.ran.has(ev.chatId)) this.ran.set(ev.chatId, it.ts)
       if (it.status !== 'done') return
@@ -155,6 +227,13 @@ export class Results {
     for (const f of folders) files.push(...(await freshFiles(f, since)))
     const known = new Set(this.store.list(chatId).map((s) => s.full))
     if (!this.over) this.queue(chatId, files.filter((f) => !known.has(f)).slice(0, 30), accountId, Date.now())
+  }
+
+  /** The run is over. What it wrote last may still be on its way to the list, so that goes first. */
+  private ended(chatId: string, accountId: string): void {
+    const by = this.host.name(accountId)
+    const t = setTimeout(() => this.store.settle(chatId, by), 600)
+    t.unref?.()
   }
 
   private heard(chatId: string, text: string, accountId: string): void {
@@ -217,12 +296,14 @@ export class Results {
       const full = path.resolve(folders[0], name)
       const base = holder(folders, full)
       if (!base && !row) continue
+      // Told of again, but written before the thing was put on show: not news.
+      const since = await fs.promises.stat(full).then((s) => s.mtimeMs, () => 0)
       if (base && !worthShowing(path.relative(base, full))) {
         // Part of a page on show: that page is newer now.
         if (/\.(css|m?js|json|svg|png|jpe?g|webp|avif|gif|woff2?)$/i.test(full)) {
           for (const s of this.store.list(chatId)) {
-            if (s.kind !== 'page' || !s.full || s.at >= at || !within(path.dirname(s.full), full)) continue
-            this.store.bump(chatId, s.id, at)
+            if (s.kind !== 'page' || !s.full || s.at >= at || s.at >= since || !within(path.dirname(s.full), full)) continue
+            this.store.bump(chatId, s.id, at, by)
             news = true
           }
         }
@@ -239,8 +320,8 @@ export class Results {
         // A picture that stands in a page on show is seen there: the page is newer, and the list stays short.
         const page = (await Promise.all(list.filter((s) => s.kind === 'page' && s.full && within(path.dirname(s.full), full)).map(async (s) => ((await start(s.full!)).includes(path.basename(full)) ? s : null)))).find(Boolean)
         if (page) {
-          this.store.bump(chatId, page.id, at)
-          news = true
+          if (since > page.at) this.store.bump(chatId, page.id, at, by)
+          news ||= since > page.at
           continue
         }
       }
@@ -401,7 +482,7 @@ export class Results {
 
   /** The chat is being deleted. */
   async forget(chatId: string): Promise<void> {
-    for (const m of [this.timers, this.telling]) {
+    for (const m of [this.timers, this.telling, this.drawing]) {
       clearTimeout(m.get(chatId))
       m.delete(chatId)
     }
@@ -414,7 +495,7 @@ export class Results {
 
   async dispose(): Promise<void> {
     this.over = true
-    for (const m of [this.timers, this.telling, this.closing]) for (const t of m.values()) clearTimeout(t)
+    for (const m of [this.timers, this.telling, this.closing, this.drawing]) for (const t of m.values()) clearTimeout(t)
     for (const id of [...this.open.keys()]) this.end(id)
     this.store.flush()
     await this.dev.dispose()

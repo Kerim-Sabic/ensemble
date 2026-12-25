@@ -39,6 +39,7 @@ export function ResultView({ chatId }: { chatId: string }) {
   const teamBusy = useStore((s) => { const f = focusOf(s); return !!f && isBusy(s.agents[`${chatId}:${f}`]) })
   const pins = usePins((s) => s.pins[chatId] || NONE)
   const spot = usePins((s) => s.spot)
+  const want = usePins((s) => s.want)
   const current = result ? pick(result.shown, wanted) : null
   const before = usePins((s) => (current ? (s.shots[current.id] || []).filter((x) => x.version < current.version).pop() : undefined))
   const say = useCallback((text: string) => setLine({ text, id: Date.now() }), [])
@@ -115,6 +116,16 @@ export function ResultView({ chatId }: { chatId: string }) {
     setCompare(false)
     setReveal({ n: m.n, selector: m.at?.selector || '', ...(m.area && m.at ? { area: { x: m.area.x - m.at.box.x, y: m.area.y - m.at.box.y, w: m.area.w, h: m.area.h } } : {}) })
   }, [spot, chatId, result, say])
+
+  // Asked for from the card under an answer.
+  useEffect(() => {
+    if (!want || want.chatId !== chatId || !result) return
+    usePins.setState({ want: null })
+    if (!result.shown.some((x) => x.id === want.shownId)) return
+    setWanted(want.shownId)
+    setChip(null)
+    setCompare(false)
+  }, [want, chatId, result])
 
   // Hold B to see the version before.
   const can = useRef(false)
@@ -301,7 +312,8 @@ function Title({ current, shown, narrow, onPick }: { current: Shown; shown: Show
           <DropdownMenu.Content align="start" sideOffset={6} collisionPadding={10} className="no-drag z-[70] max-h-[70vh] w-[320px] max-w-[calc(100vw-20px)] animate-pop overflow-y-auto rounded-[12px] bg-raised p-1 shadow-pop outline-none">
             {shown.map((s) => {
               const I = KIND_ICON[s.kind]
-              const pic = s.kind === 'picture' && s.full ? `${api.fileUrl(s.full)}?v=${s.at}` : (() => { const p = (shots[s.id] || []).filter((x) => x.path).pop()?.path; return p ? api.fileUrl(p) : '' })()
+              const look = s.versions?.findLast((v) => v.look)?.look || (shots[s.id] || []).filter((x) => x.path).pop()?.path
+              const pic = look ? api.fileUrl(look) : s.kind === 'picture' && s.full ? `${api.fileUrl(s.full)}?v=${s.at}` : ''
               return (
                 <DropdownMenu.Item key={s.id} onSelect={() => onPick(s.id)} className={cn('flex items-center gap-2.5 rounded-[9px] p-1.5 outline-none data-[highlighted]:bg-hover', s.id === current.id && 'bg-hover')}>
                   <span className="grid h-9 w-[52px] shrink-0 place-items-center overflow-hidden rounded-[6px] bg-surface-2 text-ink-3 shadow-[inset_0_0_0_1px_var(--line)]">

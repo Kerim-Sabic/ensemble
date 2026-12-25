@@ -16,6 +16,7 @@ import { Hub } from './hub'
 import { watchPresence } from './presence'
 import { projectSignals } from './project-signals'
 import { PREVIEW_CALLS, previewHandlers, SITE_PRIVILEGES, startPreviews } from './preview'
+import { drawLook } from './preview/look'
 import { saveFilmProject } from './film-project'
 import { savePreviewCopy } from './deliverable-preview'
 import { FilmJobs } from './film-jobs'
@@ -1262,6 +1263,7 @@ if (!(TESTING || app.requestSingleInstanceLock())) {
     })
     applyTheme(hub.settings.theme)
     previews = startPreviews(() => hub.results, { window: () => win, openExternal: (url) => void shell.openExternal(url) })
+    hub.results.draw = drawLook
     registerIpc()
     quick.register((e) => !!win && !win.isDestroyed() && e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame)
     createWindow()

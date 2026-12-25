@@ -236,8 +236,6 @@ export interface SendOptions {
   work?: { requestId: string }
   /** "Think longer" on a quick reply (SendRequest.thorough). */
   thorough?: boolean
-  /** Spots in a page of this chat that the message is about (SendRequest.marks). */
-  marks?: SendRequest['marks']
 }
 
 const key = (chatId: string, accountId: string): string => `${chatId}:${accountId}`

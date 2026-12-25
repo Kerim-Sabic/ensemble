@@ -1,0 +1,43 @@
+/* What an answer made: a picture of it, its name, and which version it was. */
+.made { display: grid; gap: 8px; margin: 10px 0 8px; }
+.made[data-n='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.made[data-n='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.made-card {
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; text-align: left;
+  border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(20, 20, 30, 0.04);
+  transition: box-shadow 0.18s, background 0.18s;
+}
+.made-card:hover { box-shadow: 0 0 0 1px var(--line-2), 0 6px 18px -8px rgba(20, 20, 30, 0.22); }
+.made-card:focus-visible, .made-more:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.made-look {
+  display: grid; place-items: center; flex: none; aspect-ratio: 16 / 10; overflow: hidden; color: var(--ink-4);
+  background: var(--surface-2); box-shadow: inset 0 -1px 0 var(--line);
+}
+.made-look img { width: 100%; height: 100%; object-fit: cover; object-position: top center; animation: made-in 0.3s ease both; }
+@keyframes made-in { from { opacity: 0; } to { opacity: 1; } }
+.made-text { display: flex; flex-direction: column; min-width: 0; padding: 9px 12px 10px; }
+.made-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink); }
+.made-note { display: -webkit-box; margin-top: 2px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); }
+.made-line { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink-3); }
+.made-go { position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; padding: 5px; border-radius: 7px; color: var(--ink-2); background: var(--raised); box-shadow: 0 0 0 1px var(--line), 0 1px 3px rgba(0, 0, 0, 0.1); opacity: 0; transition: opacity 0.15s; }
+.made-card:hover .made-go, .made-card:focus-visible .made-go { opacity: 1; }
+
+/* One thing: its picture on the left and room for the words the agent said about it. */
+.made-one { flex-direction: row; align-items: stretch; min-height: 125px; }
+.made-one .made-look { width: 200px; aspect-ratio: auto; box-shadow: inset -1px 0 0 var(--line); }
+.made-one .made-look img { position: absolute; inset: 0 auto 0 0; width: 200px; height: 100%; }
+.made-one .made-text { flex: 1; justify-content: center; padding: 14px 48px 14px 18px; }
+.made-one .made-title { font-size: 14.5px; }
+.made-one .made-line { margin-top: 5px; }
+.made-one .made-go { top: 50%; right: 12px; margin-top: -12px; background: transparent; box-shadow: none; opacity: 0.55; }
+.made-more { justify-self: start; padding: 2px 6px; border-radius: 6px; font-size: 12px; color: var(--ink-3); }
+.made-more:hover { color: var(--ink); background: var(--hover); }
+
+@container panel (max-width: 540px) {
+  .made-one { min-height: 98px; }
+  .made-one .made-look, .made-one .made-look img { width: 152px; }
+  .made-one .made-text { padding: 10px 36px 10px 14px; }
+  .made-one .made-title { font-size: 13.5px; }
+  .made[data-n='3'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .made-look img { animation: none; } }

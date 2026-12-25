@@ -2,10 +2,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import type { Shown, ShownKind } from '@shared/preview'
+import type { Shown, ShownKind, ShownVersion } from '@shared/preview'
 import { mediaKind } from '@shared/tools'
 
 const MAX = 60
+/** Versions kept of one thing, with their pictures. */
+const PAST = 12
 const slash = (p: string): string => p.replace(/\\/g, '/')
 const clip = (s: unknown, n: number): string => {
   // eslint-disable-next-line no-control-regex
@@ -95,6 +97,8 @@ export interface Target {
   note?: string
   from: 'shown' | 'found'
   at?: number
+  /** The same thing where it stood before (its work copy was merged): its versions come along. */
+  was?: Shown
 }
 
 const keyOf = (t: { full?: string; url?: string }): string => {
@@ -114,6 +118,8 @@ export class ShownStore {
   private due = new Map<string, NodeJS.Timeout>()
   /** Deleted chats: something still being looked at when its chat went must not bring its folder back. */
   private gone = new Set<string>()
+  /** Things an agent is changing right now, by chat: what it writes until it stops or shows it is one version. */
+  private going = new Map<string, Map<string, string>>()
 
   constructor(private dir: (chatId: string) => string) {}
 
@@ -149,18 +155,29 @@ export class ShownStore {
     const old = list.find((s) => s.id === id)
     const said = t.from === 'shown'
     const at = t.at ?? Date.now()
+    // One stretch of work by one agent is one version, however many files it writes. Put on show then, by whomever, it is that same version.
+    const same = !!old && (this.isGoing(chatId, id, said ? undefined : t.by) || (said ? old.from === 'found' : at <= old.at))
+    const note = said ? clip(t.note, 200) : same ? old?.note : ''
+    const by = (old && same && (said || at <= old.at) && old.by) || t.by || old?.by
+    const version = !old ? 1 : same ? old.version : old.version + 1
+    if (said) this.going.get(chatId)?.delete(id)
+    else if (!old || at > old.at) this.start(chatId, id, by)
+    const past = t.was && (t.was.version > (old?.version || 0) ? t.was : old)
     const next: Shown = {
       id, chatId, kind: t.kind,
       // What an agent called it stays when the app only sees the file change again.
       title: (said || !old || old.from === 'found' ? clip(t.title, 80) : old.title) || 'Untitled',
       ...(t.path ? { path: slash(t.path) } : {}), ...(t.full ? { full: path.resolve(t.full) } : {}), ...(t.url ? { url: t.url } : {}),
-      ...(t.by || old?.by ? { by: t.by || old?.by } : {}),
+      ...(by ? { by } : {}),
       at: Math.max(at, old?.at || 0),
-      ...(said ? (clip(t.note, 200) ? { note: clip(t.note, 200) } : {}) : old?.note ? { note: old.note } : {}),
+      ...(note ? { note } : {}),
       from: said || old?.from === 'shown' ? 'shown' : 'found',
-      // Seen again at the same moment (the row and the change list tell of one write) is not another version.
-      version: !old ? 1 : said && old.from === 'found' ? Math.max(1, old.version) : at > old.at || said ? old.version + 1 : old.version,
+      version,
     }
+    if (past) {
+      next.version = past.version
+      next.versions = past.versions
+    } else next.versions = withVersion(old, { v: version, at: next.at, ...(by ? { by } : {}), ...(note ? { note } : {}) })
     if (old) list.splice(list.indexOf(old), 1, next)
     else list.push(next)
     if (list.length > MAX) {
@@ -172,11 +189,47 @@ export class ShownStore {
   }
 
   /** A part of a page changed (its css, a picture): the page itself is newer now. */
-  bump(chatId: string, id: string, at = Date.now()): void {
+  bump(chatId: string, id: string, at = Date.now(), by?: string): void {
     const s = this.list(chatId).find((x) => x.id === id)
     if (!s || at <= s.at) return
+    if (!this.isGoing(chatId, id, by)) {
+      s.version++
+      // What was said of the version before does not hold for this one.
+      delete s.note
+    }
+    if (by) s.by = by
     s.at = at
+    s.versions = withVersion(s, { v: s.version, at, ...(s.by ? { by: s.by } : {}) })
+    this.start(chatId, id, s.by)
     this.save(chatId)
+  }
+
+  private isGoing(chatId: string, id: string, by?: string): boolean {
+    const who = this.going.get(chatId)?.get(id)
+    return who !== undefined && (!by || !who || who === by)
+  }
+
+  private start(chatId: string, id: string, by = ''): void {
+    let m = this.going.get(chatId)
+    if (!m) this.going.set(chatId, (m = new Map()))
+    m.set(id, by)
+  }
+
+  /** An agent's stretch of work is over, or (without a name) the person said something: what changes next is a new version. */
+  settle(chatId: string, by?: string): void {
+    const m = this.going.get(chatId)
+    if (!m) return
+    for (const [id, who] of m) if (by === undefined || who === by) m.delete(id)
+  }
+
+  /** The picture of one version, once it is made. */
+  drawn(chatId: string, id: string, v: number, look: string, at: number): boolean {
+    const was = this.list(chatId).find((x) => x.id === id)?.versions?.find((x) => x.v === v)
+    if (!was) return false
+    if (look) was.look = look
+    was.drawn = at
+    this.save(chatId)
+    return true
   }
 
   drop(chatId: string, ids: Set<string>): void {
@@ -218,5 +271,13 @@ export class ShownStore {
     clearTimeout(this.due.get(chatId))
     this.due.delete(chatId)
     this.lists.delete(chatId)
+    this.going.delete(chatId)
   }
+}
+
+/** The versions with this one among them: in place of the same number, or as the newest. */
+function withVersion(old: Shown | undefined, next: ShownVersion): ShownVersion[] {
+  const had = old?.versions?.length ? old.versions : old ? [{ v: old.version, at: old.at, ...(old.by ? { by: old.by } : {}), ...(old.note ? { note: old.note } : {}) }] : []
+  const was = had.find((x) => x.v === next.v)
+  return [...had.filter((x) => x.v !== next.v), { ...was, ...next }].sort((a, b) => a.v - b.v).slice(-PAST)
 }
