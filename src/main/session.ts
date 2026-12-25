@@ -99,6 +99,8 @@ export interface Pending {
   joins?: Joins
   /** The program began this turn by itself (RuntimeEvent 'woke'): there is nothing to send. */
   own?: boolean
+  /** Stopped or taken back after it was given: whatever the turn has not read when it ends waits for the next one. */
+  held?: boolean
   /** It was given to the turn under way under this name and is not yet known to be read. It stays in the line until it is. */
   joined?: string
 }
@@ -1338,6 +1340,7 @@ export class AgentSession implements RuntimeHost {
    */
   async cut(mine: (p: Pending) => boolean): Promise<void> {
     for (const p of this.queue.filter(mine)) {
+      if (this.given(p)) continue
       this.queue.splice(this.queue.indexOf(p), 1)
       if (p.kind === 'team') {
         this.host.keepUnread(this, p)
@@ -1357,10 +1360,20 @@ export class AgentSession implements RuntimeHost {
     }
   }
 
+  /** The turn under way has these words already: only its end tells whether it read them. */
+  private given(p: Pending): boolean {
+    if (!this.current || !p.joined) return false
+    return (p.held = true)
+  }
+
   async stop(): Promise<void> {
     const queue = this.queue
     this.queue = []
     for (const p of queue) {
+      if (this.given(p)) {
+        this.queue.push(p)
+        continue
+      }
       if (p.kind === 'team') {
         this.host.keepUnread(this, p)
         continue
@@ -1721,6 +1734,9 @@ export class AgentSession implements RuntimeHost {
         // A turn ends well only once what it was given is read. Anything else stays in the line, for the next turn.
         if (ev.status === 'done') for (const ref of new Set(this.queue.map((p) => p.joined))) if (ref && !ev.missed?.includes(ref)) this.readIn(ref)
         for (const p of this.queue) p.joined = undefined
+        const held = this.queue.filter((p) => p.held)
+        if (held.length) this.queue = this.queue.filter((p) => !p.held)
+        for (const p of held) this.host.keepUnread(this, p)
         const stopped = !!this.stopping && this.stopping === this.current
         this.stoppingDone?.()
         this.stopping = null

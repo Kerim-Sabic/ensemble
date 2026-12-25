@@ -85,7 +85,10 @@ class Fake implements AgentRuntime {
     this.open = false
     this.say({ type: 'turn-end', status: 'error', resultText: '', durationMs: 1, reason, error })
   }
+  /** On Stop the program says that it had taken in what it was given. */
+  readsOnStop = false
   async interrupt(): Promise<void> {
+    if (this.readsOnStop) this.take()
     this.given = []
     this.open = false
     this.say({ type: 'turn-end', status: 'interrupted', resultText: '', durationMs: 1 })
@@ -313,6 +316,19 @@ async function joining(c: Ctx): Promise<void> {
   d.run(d.lead).finish()
   same('nowait: and it is read once', [d.times(d.lead, 'SAFETY-1'), d.run(d.lead).turns], [1, 1])
   opts.atStep = true
+
+  // Stop, and the program says as it ends that the words had gone in: they are not given a second time.
+  const g = await bench(c, 'stopped-late')
+  ask(g, 'Collect the Northwind prices and put them in order.')
+  g.give(g.lead, g.mates[0], 'Collect the prices')
+  g.run(g.lead).begin()
+  g.run(g.mates[0]).finish('Outcome: done. LATE-1 collected.')
+  g.run(g.lead).readsOnStop = true
+  await g.hub.stop(g.chat.id, g.lead.id)
+  same('nowait: Stop as the words went in: they count as read', [g.times(g.lead, 'LATE-1'), g.row(g.lead, 'LATE-1')?.queued, g.hub['waiting'].get(g.s(g.lead).key)?.length || 0, g.s(g.lead).busy], [1, false, 0, false])
+  ask(g, 'Go on with putting the prices in order now.')
+  same('nowait: and do not come again with the next message', g.times(g.lead, 'LATE-1'), 1)
+  g.run(g.lead).finish()
 
   // The app closes, by itself or not, with something unread.
   const e = await bench(c, 'crash')
