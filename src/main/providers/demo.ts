@@ -1658,10 +1658,10 @@ export class DemoRuntime implements AgentRuntime {
       const show = { title: 'Pricing page', path: files[0].file, note: 'A first look: the three plans. The picture and yearly prices come next' }
       const seen = await this.call('show_result', show)
       // The app opened the page itself and says what is wrong with it. That is really so, and really fixed.
-      const fix = /too wide because of/.test(seen) ? fitDemoSite(this.o.cwd) : null
-      if (fix) {
+      if (/too wide because of/.test(seen)) {
         await this.think('On a phone the plans run past the edge: the grid always wants three columns. They should stand below each other there.', 500)
-        await this.tool('Edit', { file_path: fix.file, old_string: fix.old, new_string: fix.new }, 'Applied 1 edit', 400)
+        const fix = fitDemoSite(this.o.cwd)
+        if (fix) await this.tool('Edit', { file_path: fix.file, old_string: fix.old, new_string: fix.new }, 'Applied 1 edit', 400)
         await this.call('show_result', { ...show, note: 'The three plans, on a phone too. The picture and yearly prices come next' })
       }
     }

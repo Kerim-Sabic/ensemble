@@ -245,6 +245,21 @@ export class ShownStore {
     return true
   }
 
+  /**
+   * What it is made of changed, and it is no new version: a file was changed by hand, or the code of a running program.
+   * What was found is not about it any more. `again`: its picture is made anew too. True when that took anything away.
+   */
+  stale(chatId: string, id: string, again: boolean): boolean {
+    const v = this.list(chatId).find((x) => x.id === id)?.versions?.at(-1)
+    if (!v || (!v.looked && !(again && v.drawn))) return false
+    const said = !!v.found
+    delete v.found
+    delete v.looked
+    if (again) v.drawn = 0
+    this.save(chatId)
+    return said
+  }
+
   drop(chatId: string, ids: Set<string>): void {
     const list = this.list(chatId)
     const left = list.filter((s) => !ids.has(s.id))

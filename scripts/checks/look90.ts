@@ -151,6 +151,30 @@ const look90: Checks = async (c) => {
     seen.app = [error]
     const prog = await r.show('c1', 'Ada', { title: 'Shop', url })
     check('look90: a running program is looked at too, and has a picture', /script error in pricing\.js:12/.test(prog) && !!(await r.state('c1')).shown.find((x) => x.url)?.versions?.at(-1)?.look, prog)
+    // Its code is changed: nobody calls it broken until it was opened again, and that waits for the agent to be done.
+    const app = async (): Promise<ShownVersion | undefined> => (await r.state('c1')).shown.find((x) => x.url)?.versions?.at(-1)
+    const count = (): number => opened.filter((f) => f === 'app').length
+    const step = (id: string, name: string): void => r.observe({ type: 'item', chatId: 'c1', accountId: 'a', item: { id, kind: 'tool', name, status: 'done', ts: Date.now(), input: { file_path: path.join(work, 'src/shop.ts') } } } as unknown as HubEvent)
+    step('s1', 'Edit')
+    same('look90: a program whose code changed is not called broken any more', (await app())?.found, undefined)
+    step('s2', 'Edit')
+    await c.pause(1_500)
+    same('look90: and is not opened at every step', count(), 1)
+    seen.app = []
+    r.observe({ type: 'item', chatId: 'c1', accountId: 'a', item: { id: 't1', kind: 'turn', ts: Date.now() } } as unknown as HubEvent)
+    for (let i = 0; i < 60 && !(await app())?.found; i++) await c.pause(50)
+    same('look90: but once when its agent is done', [(await app())?.found, count(), (await app())?.v], [[], 2, 1])
+
+    // A page somebody changes by hand while it is open beside the chat.
+    const a = (await r.state('c1')).shown.find((x) => x.path === 'a.html')!
+    const open = await r.openPreview('c1', a.id)
+    const before = opened.length
+    seen['a.html'] = [missing]
+    await c.pause(300)
+    put('a.html', '<p>changed by hand</p>')
+    for (let i = 0; i < 80 && !(await of('a.html'))?.found?.length; i++) await c.pause(50)
+    same('look90: a page changed by hand while it is open is opened again, and is still that version', [(await of('a.html'))?.found, (await of('a.html'))?.v, opened.length], [[missing], 4, before + 1])
+    if ('id' in open) r.closePreview(open.id)
     server.close()
     await r.dispose()
 

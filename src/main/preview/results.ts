@@ -70,6 +70,8 @@ export class Results {
   private timers = new Map<string, NodeJS.Timeout>()
   private telling = new Map<string, NodeJS.Timeout>()
   private asking = new Map<string, number>()
+  /** Chats whose agents changed files since their running programs were last looked at. */
+  private touched = new Set<string>()
   /** Programs on the list that are known to be up, by chat and address: hearing of one again is not news. */
   private up = new Set<string>()
   private first = new Map<string, Promise<void>>()
@@ -239,6 +241,7 @@ export class Results {
   /** What an agent hears about what it just put on show: a sentence, or nothing when it was not ready in time. */
   private async lookNow(chatId: string, s: Shown): Promise<string> {
     if (!this.draw || (s.kind !== 'page' && s.kind !== 'app')) return ''
+    if (s.kind === 'app') this.touched.delete(chatId)
     let t: NodeJS.Timeout | undefined
     const done = this.inLine(() => this.look(chatId, s.id), true).then((news) => {
       if (news === 'late') this.picture(chatId, 6_000)
@@ -286,7 +289,10 @@ export class Results {
       if (COMMAND.test(it.name) && !this.ran.has(ev.chatId)) this.ran.set(ev.chatId, it.ts)
       if (it.status !== 'done') return
       const files = filesWritten(it.name, it.input)
-      if (files.length) this.queue(ev.chatId, files, ev.accountId, Date.now())
+      if (files.length) {
+        this.touch(ev.chatId)
+        this.queue(ev.chatId, files, ev.accountId, Date.now())
+      }
       else if (it.output && COMMAND.test(it.name)) this.heard(ev.chatId, it.output.slice(-8_000), ev.accountId)
     } else if (ev.type === 'step-live' && ev.live?.kind === 'output') this.heard(ev.chatId, ev.live.text.slice(-4_000), ev.accountId)
   }
@@ -303,8 +309,21 @@ export class Results {
     if (!this.over) this.queue(chatId, files.slice(0, 60), accountId, Date.now())
   }
 
+  /** An agent changed files: a running program is not what it was. It is opened again once the agent is done, not at every step. */
+  private touch(chatId: string): void {
+    if (!this.draw || this.touched.has(chatId)) return
+    this.touched.add(chatId)
+    let news = false
+    for (const s of this.store.list(chatId)) if (s.kind === 'app') news = this.store.stale(chatId, s.id, false) || news
+    if (news) this.tell(chatId)
+  }
+
   /** The run is over. What it wrote last may still be on its way to the list, so that goes first. */
   private ended(chatId: string, accountId: string): void {
+    if (this.touched.delete(chatId)) {
+      for (const s of this.store.list(chatId)) if (s.kind === 'app') this.store.stale(chatId, s.id, true)
+      this.picture(chatId)
+    }
     const by = this.host.name(accountId)
     const t = setTimeout(() => this.store.settle(chatId, by), 600)
     t.unref?.()
@@ -515,7 +534,12 @@ export class Results {
     if (!from) return { error: 'The page is not there any more. It may have been moved or deleted.' }
     const site: Site = { id, ...from, online: false, asked: new Set() }
     const o: Open = { id, chatId, shownId, src: siteUrl(site), kind: 'page', asked: [], online: false, site }
-    o.stop = watchSite(site.root, (files) => this.frames?.changed(id, files))
+    o.stop = watchSite(site.root, (files) => {
+      this.frames?.changed(id, files)
+      // Whoever changed them: what is said about the page has to be about what stands there now.
+      if (this.store.stale(chatId, shownId, true)) this.tell(chatId)
+      else this.picture(chatId)
+    })
     this.open.get(id)?.stop?.()
     this.open.set(id, o)
     return pub(o)

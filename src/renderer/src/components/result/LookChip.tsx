@@ -37,7 +37,7 @@ export function LookChip({ chatId, shown, short, onPhone }: { chatId: string; sh
         <Popover.Content align="end" sideOffset={6} collisionPadding={10} data-rv-look-list className="no-drag z-[70] w-[340px] max-w-[calc(100vw-20px)] animate-pop rounded-[12px] bg-raised p-3.5 text-[13px] text-ink shadow-pop outline-none">
           <p className="font-semibold">{bad ? 'Not right yet' : line}</p>
           <p className="mt-0.5 text-[12px] leading-[1.45] text-ink-3">
-            Ensemble opened it at desktop and phone size{now.looked ? `, ${ago(now.looked, Date.now())}` : ''}.
+            Opened at desktop and phone size{now.looked ? `, ${ago(now.looked, Date.now())}` : ''}.
           </p>
           {bad && (
             <>
