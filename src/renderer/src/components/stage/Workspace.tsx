@@ -21,11 +21,11 @@ import './stage.css'
 // The room under the title bar: the chat, and beside it the stage, where the work can be watched and its result seen.
 // On a window too small for both they take turns.
 
-function StageView({ view, chatId }: { view: View; chatId: string }): ReactNode {
+function StageView({ view, chatId, beside }: { view: View; chatId: string; beside: boolean }): ReactNode {
   switch (view) {
     case 'live':
     case 'team':
-      return <LiveHub />
+      return <LiveHub beside={beside} />
     case 'flow':
       return <TeamFlow />
     case 'result':
@@ -121,7 +121,7 @@ export function Workspace() {
           <div key={stage === 'team' ? 'live' : stage} className="ws-view h-full animate-fade-in">
             {/* Live says who waits in its own heading; the other views would not say it at all. */}
             {stage !== 'live' && stage !== 'team' && <NeedLine chatId={chatId} />}
-            <StageView view={stage} chatId={chatId} />
+            <StageView view={stage} chatId={chatId} beside={both} />
           </div>
         </section>
       )}
