@@ -8,8 +8,10 @@ import { goWant, openInbox, openReviews, type Want } from '@/lib/goto'
 import { needCount } from '@/lib/travel'
 import { planFrom } from '@/lib/derive'
 import { useLazyStore } from '@/lib/lazy'
+import { labelOf, type Scene } from '@/lib/scene'
+import { useStreamed } from '@/lib/streams'
 import { NeedsYouRow, wantKey } from '../NeedsYou'
-import { OrbStack } from '../Orb'
+import { Orb, OrbStack } from '../Orb'
 import { Kbd, Tip } from '../ui'
 import { Overture } from '../chat/Overture'
 import { seedComposer } from '../chat/Composer'
@@ -18,7 +20,7 @@ import { draftLine, drafts, holdsMoved, isNewSlot, newSlot } from '../chat/draft
 import { PermissionCard, QuestionCard } from '../chat/Cards'
 import { GithubStarter } from '../github/FromGithub'
 import { JoinStarter } from '../rooms/Rooms'
-import { Tile } from '../live/AgentWindow'
+import { LabelIcon, Tile, useScene } from '../live/AgentWindow'
 import { TimeLeft } from '../live/TimeLeft'
 import { PaceLeft } from '../pace/PaceLeft'
 import '../live/live.css'
@@ -28,7 +30,7 @@ import { FIRST, FIRST_EMPTY, MODE_STARTERS, RESEARCH_FILED, STARTERS } from './s
 import { firstTime, pageOf, ROOM, type Part } from './order'
 import { forgetStep, useHomeFacts } from './facts'
 import { useAtWork, useNeeds, useReady } from './needs'
-import { heldUp, sayNow } from './say'
+import { firstSentence, heldUp, sayNow } from './say'
 import './home.css'
 
 // The start page (9.0): the page of a new chat. Above the message box, the one sentence that matters most right now,
@@ -118,8 +120,8 @@ function readCollapsed(): boolean {
 
 // ───────────── what needs the person ─────────────
 
-/** The question itself with its buttons, under the row of the chat that asks: answered here, nobody has to go and look. */
-function AnswerHere({ want }: { want: Want }) {
+/** A row, and under it the question itself with its buttons: answered here, nobody has to go and look. */
+function NeedHere({ want }: { want: Want }) {
   const chatId = want.kind === 'chat' && want.why === 'ok' ? want.chatId : ''
   const only = want.kind === 'chat' ? want.accountId : undefined
   const loaded = useStore((s) => !chatId || !!s.loaded[chatId])
@@ -134,9 +136,14 @@ function AnswerHere({ want }: { want: Want }) {
   const [accountId, itemId] = pending.split('\u0001')
   const item = useStore((s) => (pending ? s.items[agentKey(chatId, accountId)]?.find((i) => i.id === itemId) : undefined))
   // Its place is kept while the chat is read, so that nothing under it moves.
-  if (chatId && !loaded) return <div className="home-answer home-answer-wait" aria-hidden />
-  if (!item || (item.kind !== 'permission' && item.kind !== 'question')) return null
-  return <div className="home-answer">{item.kind === 'permission' ? <PermissionCard item={item} /> : <QuestionCard item={item} accountId={accountId} />}</div>
+  const waits = !!chatId && !loaded
+  const card = item?.kind === 'permission' ? <PermissionCard item={item} /> : item?.kind === 'question' ? <QuestionCard item={item} accountId={accountId} /> : null
+  return (
+    <>
+      <NeedsYouRow want={want} dense named={(waits || !!card) && !(want.kind === 'chat' && want.more)} />
+      {waits ? <div className="home-answer home-answer-wait" aria-hidden /> : card && <div className="home-answer">{card}</div>}
+    </>
+  )
 }
 
 /** What needs the person, answerable here. The sentence above the box has said how many; one that is said there in full is not said again. */
@@ -149,8 +156,7 @@ function NeedsPart({ wants, show }: { wants: Want[]; show: number }) {
       <ul className="home-card home-needs" aria-label="Needs you">
         {wants.slice(0, show).map((w, i) => (
           <li key={wantKey(w)}>
-            <NeedsYouRow want={w} dense />
-            {i === 0 && <AnswerHere want={w} />}
+            {i === 0 ? <NeedHere want={w} /> : <NeedsYouRow want={w} dense />}
           </li>
         ))}
       </ul>
@@ -172,6 +178,41 @@ function planLine(items: Item[]): string {
   if (plan.length < 2) return ''
   const now = plan.find((s) => s.status === 'in_progress')
   return `${plan.filter((s) => s.status === 'completed').length}|${plan.length}|${now ? now.active || now.text : ''}`
+}
+
+type Words = Extract<Scene, { kind: 'words' | 'note' }>
+
+/** What was said, in its first sentence. Once that is whole nothing here listens to the words that follow. */
+function FirstWords({ scene }: { scene: Words }) {
+  const on = scene.kind === 'words' ? scene.streaming : scene.writing
+  const whole = useRef('')
+  const text = useStreamed(scene.id, scene.text, scene.kind === 'words' && on && whole.current !== scene.id)
+  const says = useMemo(() => firstSentence(text, on), [text, on])
+  if (says) whole.current = scene.id
+  return <span className="home-words">{says || (on ? <span className="shimmer-text">Writing</span> : 'It is in the chat.')}</span>
+}
+
+/** The live window of a chat at work. Words are said in one sentence: a table or a list has no room in it. */
+function WorkWindow({ chatId, account, lead, task, cwd, onPick }: { chatId: string; account: Account; lead: boolean; task?: string; cwd: string; onPick(id: string): void }) {
+  const { scene } = useScene(chatId, account.id, null, true)
+  if (!scene || !(scene.kind === 'note' || (scene.kind === 'words' && scene.of === 'answer'))) return <Tile chatId={chatId} account={account} lead={lead} task={task} at={null} cwd={cwd} onPick={onPick} />
+  const label = labelOf(scene, cwd, lead)
+  const what = scene.kind === 'note' && label.title === task ? 'The brief' : label.title || label.word
+  return (
+    <button type="button" className="lv-tile" style={accentVars(account.accent)} onClick={() => onPick(account.id)} aria-label={`${[account.name, task, what].filter(Boolean).join(': ')}. Show large`}>
+      <span className="lv-tile-head">
+        <Orb account={account} size={16} live />
+        <span className="shrink-0 font-medium text-ink">{account.name}</span>
+        {lead && <span className="shrink-0 text-[11px] text-ink-3">Lead</span>}
+        <span className="min-w-0 flex-1 truncate text-ink-2">{task}</span>
+      </span>
+      <span className="lv-tile-bar">
+        <LabelIcon icon={label.icon} className="size-3 shrink-0" />
+        <span className="lv-what">{what}</span>
+      </span>
+      <span className="lv-tile-body"><FirstWords key={scene.id} scene={scene} /></span>
+    </button>
+  )
 }
 
 /** One chat at work: its name, who is on it, a live window on what one of them does this second, and how far the plan is. */
@@ -202,7 +243,7 @@ const WorkCard = memo(function WorkCard({ chat, live }: { chat: Chat; live: Acco
           </span>
         )}
       </button>
-      <Tile chatId={chat.id} account={shown} lead={shown.id === lead?.id} task={task} at={null} cwd={chat.cwd} onPick={pick} />
+      <WorkWindow chatId={chat.id} account={shown} lead={shown.id === lead?.id} task={task} cwd={chat.cwd} onPick={pick} />
       <div className="home-work-foot">
         {total ? (
           <span className="home-progress" title={now || undefined}>
