@@ -18,14 +18,15 @@ Faster, calmer, and you can watch it work. Point at a result to change it, and t
 
 ### Take back what a request changed
 - **Undo changes** under the answer shows the files, who changed each, and takes back the ones you tick. Files that may hold your own changes start unticked. **Bring changes back** reverses it.
-- Not covered: work you merge from a task's own copy, files your `.gitignore` leaves out, and files over 5 MB. Very large folders, and the first request in a very large project, may have no undo.
+- Not covered: work you add from a task's own copy, files your `.gitignore` leaves out, and files over 5 MB. Very large folders, and the first request in a very large project, may have no undo.
 
 ### A calmer app
 - Finished work closes with one card: what was made, how long it took, what passed or failed and what nobody has verified. The button beside an open point only writes your next request. You press Send.
 - The message box shows **+**, the way of working and **Send**. The folder and permission stand under it.
 - The start page says what matters most now, with one button. One number counts what needs you, everywhere.
 - **While you were away** is a short note: **Needs you**, **Went wrong**, **Got done**.
-- Changes that wait for your review are called out, and **Merge all** takes them in one go.
+- When finished work is not in your project yet, the card says so. The review is in plain words, and **Add all** takes everything in one go.
+- When an agent wants your OK, you read its reason and the exact command, on your phone too.
 - **What's new** is a tour now, with buttons that open the real thing.
 
 ### Ask without stopping anyone

@@ -140,7 +140,7 @@ Under **Settings → Team → Advanced**, **Save tasks in case of a crash** save
 
 **Ask before work runs side by side** lets the lead propose a group of independent coding tasks in a clean Git project where each task gets its own copy. Each proposed job shows its owner, files and requested check. Expand the suggested worker count for the timing assumptions. You can approve a smaller group or keep the job together. Each worker uses its own sign-in's allowance and a separate folder. The first group gets protected handoffs even when protection for ordinary assignments is off. Further work needs another decision.
 
-Finished changes that wait for you are called out in the sidebar, in Mission control and under the answer. Open a finished task's review to read the exact changes and the evidence for the check you asked for. With several waiting, the arrows go from one to the next, and **Merge all** takes them in order and stops at the first that does not fit. Git verifies the proposed file changes. Run the project tests to check behavior. **Ask for changes** keeps the same owner and folder. **Set aside** keeps the branch and files on disk. Merge only when you're satisfied with the result.
+Finished changes that wait for you are called out in the sidebar, in Mission control and under the answer. Open a finished task's review to read the exact changes and the evidence for the check you asked for. With several waiting, the arrows go from one to the next, and **Add all 3** takes them in order and stops at the first that does not fit. Git verifies the proposed file changes. Run the project tests to check behavior. **Ask for changes** keeps the same owner and folder. **Set aside** keeps the branch and files on disk. Add a change to your project only when you're satisfied with it.
 
 If the app closed during a merge, reopen its review. **Record existing merge** closes the record when Git confirms both original commits and the resulting file tree. This leaves your project untouched. If Git cannot confirm the result, compare the listed commits with the project's history, then choose **Check Git again**. Ensemble leaves the branch available and never repeats an uncertain merge.
 
@@ -155,7 +155,7 @@ Coding tasks work in their own copies of your project. Finished ones stay on dis
 
 Open **Settings → On this computer → Advanced**. Ensemble lists the copies it can remove and says why it keeps the others. A copy with uncommitted changes stays. The branch always stays.
 
-What your project's history doesn't have, such as an `.env` file or a video, is set aside on the same drive for 30 days. **Bring back** makes the copy again with those files. After 30 days they are deleted. **Discard** and **Merge** in a task's review set files aside in the same way.
+What your project's history doesn't have, such as an `.env` file or a video, is set aside on the same drive for 30 days. **Bring back** makes the copy again with those files. After 30 days they are deleted. **Discard** and **Add to your project** in a task's review set files aside in the same way.
 
 You can also let old copies go by themselves after 7, 14 or 30 days without use. This is off until you choose it. Bringing back a large copy can take a while: about 15 seconds for 3,000 files in our test on a busy computer. We have not tested a power cut, a network drive or an unplugged USB drive.
 
@@ -280,7 +280,7 @@ When a request changed files, **Undo changes** sits under the lead's answer. It 
 - **Take it back, or take that back.** **Undo** puts the ticked files back. **Bring changes back** under the answer reverses it. Later, **Time machine** has it too (press **Ctrl+K** and type its name). Wait until nobody is working in that folder.
 - **The team is told**, so agents read the files again before they edit them.
 - **The switch.** **Settings → Team → Advanced → Keep a way back**, on by default. Copies stay on your computer for 14 days, at most 1 GB. They go when you delete the folder's last chat, or when you switch this off. Nothing is written into your project's Git.
-- **Not covered:** work you merge from a task's own copy, files your `.gitignore` leaves out (such as `.env` and `node_modules`), files over 5 MB and Git projects inside your project. There is no undo for a home folder, a whole drive, or a folder without Git that holds more than 5,000 files or 200 MB. In a very large project the first request may have none either. The card can then say **No undo for this folder**.
+- **Not covered:** work you add from a task's own copy, files your `.gitignore` leaves out (such as `.env` and `node_modules`), files over 5 MB and Git projects inside your project. There is no undo for a home folder, a whole drive, or a folder without Git that holds more than 5,000 files or 200 MB. In a very large project the first request may have none either. The card can then say **No undo for this folder**.
 
 ## Check the sources
 
