@@ -304,6 +304,30 @@ export default async function (c: Ctx): Promise<void> {
       same('two chats: only what this chat’s own agents edited alone is ticked', ticked(engine.preview('one', reqId).files), ['a.txt'])
     }
 
+    // ───────────── the folder itself removed, the rules changed, the app closed halfway ─────────────
+    {
+      const root = repo('wipe', { 'a.txt': 'a\n', 'deep/b.txt': 'b\n' })
+      const before = all(root)
+      const engine = engineIn('wipe')
+      const reqId = await request(engine, 'w', root, () => { const t = Date.now() - 100; fs.rmSync(root, { recursive: true, force: true }); return [ran('Ana', t, 'rm -rf a.txt b.txt')] })
+      const preview = engine.preview('w', reqId)
+      same('a removed folder: everything in it can be put back', [preview.ok, preview.files.map((f) => f.state), engine.apply('w', reqId, ['a.txt', 'deep/b.txt'], 'undo').done.length, all(root)], [true, ['ready', 'ready'], 2, before])
+
+      const rules = repo('rules', { '.gitignore': '\n', 'a.txt': 'a\n' })
+      put(rules, 'notes.txt', 'notes\n')
+      const r = await request(engine, 'g', rules, () => { put(rules, '.gitignore', 'notes.txt\n'); put(rules, 'notes.txt', 'notes, changed\n'); return [edit('Ana', '.gitignore', 'notes.txt')] })
+      same('rules changed: a file the request made git ignore is still seen as changed, not as deleted', [by(engine.preview('g', r).files)['notes.txt'], engine.apply('g', r, ['.gitignore', 'notes.txt'], 'undo').done.length, fs.readFileSync(path.join(rules, 'notes.txt'), 'utf8')], ['changed/ready/ticked/Ana', 2, 'notes\n'])
+
+      const cut = repo('cut', { 'a.txt': 'a\n' })
+      const data = temp('data-cut')
+      await later()
+      await new Engine({ dir: path.join(data, 'undo'), data }).open({ chatId: 'c', reqId: 'lost', root: cut, title: 'Cut off', at: Date.now(), carry: false })
+      put(cut, 'a.txt', 'changed, then the app closed\n')
+      const next = new Engine({ dir: path.join(data, 'undo'), data })
+      await request(next, 'c', cut, () => [])
+      same('closed halfway: the next request lists what the cut-off one changed, with nobody named and nothing ticked', [next.list('c').map((x) => x.title), by(next.preview('c', 'lost').files)['a.txt'], next.apply('c', 'lost', ['a.txt'], 'undo').done], [['Cut off'], 'changed/ready/unticked/-', ['a.txt']])
+    }
+
     // ───────────── stopped at every step ─────────────
     {
       const start = { 'a.txt': 'a\n', 'gone.txt': 'gone\n', 'thing': 'file\n', 'box/in.txt': 'in\n' }

@@ -42,7 +42,7 @@ export function now(root: string, rel: string, keep?: Store): Now {
   let dir = root
   for (let i = 0; i < parts.length; i++) {
     let names: string[]
-    try { names = fs.readdirSync(dir) } catch { return { kind: 'busy' } }
+    try { names = fs.readdirSync(dir) } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'absent' } : { kind: 'busy' } }
     const part = parts[i]
     const full = path.join(dir, part)
     if (!names.includes(part)) {
@@ -113,6 +113,8 @@ export function apply(store: Store, journal: Journal): Applied {
   const done: string[] = []
   const left: Applied['left'] = []
   const depth = (s: Step): number => s.path.split('/').length
+  // A request can have removed the chat's folder itself.
+  if (journal.steps.some((s) => s.to !== null)) try { fs.mkdirSync(root, { recursive: true }) } catch { /* each step says so */ }
   // Deleting goes first, deepest first, so a folder that has to become a file again is empty by then.
   const order = journal.steps.map((s, i) => ({ s, i })).sort((a, b) =>
     Number(a.s.to !== null) - Number(b.s.to !== null) || (a.s.to === null ? depth(b.s) - depth(a.s) : depth(a.s) - depth(b.s)))

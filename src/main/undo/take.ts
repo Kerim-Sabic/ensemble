@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { git } from '../code/disk'
+import { git, Inside } from '../code/disk'
 import { Store, sha } from './store'
 
 /** A larger file is named and not kept. */
@@ -135,6 +135,8 @@ export interface TakeOptions {
   budget?: number
   data: string
   home?: string
+  /** Looked at even where the rules now leave them out: a request can change the rules. */
+  also?: string[]
 }
 
 export async function take(store: Store, folder: string, opts: TakeOptions): Promise<Picture> {
@@ -188,6 +190,12 @@ export async function take(store: Store, folder: string, opts: TakeOptions): Pro
     if (!repo && names.length > PLAIN_FILES) throw new NoWayBack('This folder is not a git project and is too large to keep copies of.')
     if (names.length > GIT_FILES) throw new NoWayBack('This project has too many files to keep copies of.')
     if (late()) giveUp()
+  }
+
+  if (opts.also?.length) {
+    const listed = new Set(names)
+    const inside = new Inside(root)
+    for (const rel of opts.also) if (!listed.has(rel) && inside.look(rel) && fs.readdirSync(path.dirname(path.join(root, rel))).includes(path.posix.basename(rel))) names.push(rel)
   }
 
   // Then what each is like, and which of them have to be read again.

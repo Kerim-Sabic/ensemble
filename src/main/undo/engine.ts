@@ -1,5 +1,6 @@
 // The way back, one job at a time: open a request (picture before), close it (picture after, what changed), show it,
 // put files back, bring them back again, and forget. Runs in its own thread (worker.ts); the checks run it in place.
+import fs from 'node:fs'
 import { undoneNote, type UndoDiff, type UndoFile, type UndoPreview, type UndoRequest, type UndoResult, type UndoState } from '@shared/undo'
 import { apply, type Applied, type Journal, JOURNAL, now, type Step } from './apply'
 import { changes, type RecFile, type Work } from './record'
@@ -29,7 +30,7 @@ interface Rec {
 }
 
 /** A request under way, or the last one closed: how the folder was before it. */
-interface Open { reqId: string; root: string; title: string; startedAt: number; picture?: Picture; why?: string; between: string[] }
+interface Open { reqId: string; root: string; title: string; startedAt: number; picture?: Picture; why?: string; between: string[]; closed?: boolean }
 
 export interface Opening { chatId: string; reqId: string; root: string; title: string; at: number; carry: boolean }
 export interface Closing { chatId: string; work: Work[]; others: string[]; shared: boolean; turnId?: string; turnIds: string[] }
@@ -75,8 +76,14 @@ export class Engine {
     return this.recs(chatId).filter((r) => r.files.length || r.why).map(summary).sort((a, b) => b.startedAt - a.startedAt)
   }
 
-  private picture(root: string, since?: number): Promise<Picture> {
-    return take(this.store, root, { since, data: this.opts.data, home: this.opts.home, budget: this.opts.budget })
+  private picture(root: string, since?: number, also?: string[]): Promise<Picture> {
+    return take(this.store, root, { since, also, data: this.opts.data, home: this.opts.home, budget: this.opts.budget })
+  }
+
+  /** How the folder is after a request. One that removed the folder itself left nothing in it. */
+  private async afterwards(open: Open): Promise<Picture> {
+    if (!fs.existsSync(open.root)) return { root: open.root, git: false, at: Date.now(), files: {}, skipped: {}, gone: [] }
+    return this.picture(open.root, undefined, Object.keys(open.picture!.files))
   }
 
   async open(o: Opening): Promise<void> {
@@ -88,6 +95,10 @@ export class Engine {
       const moved = (rec?.files || []).filter((f) => !stands(rec!, f, 'a')).map((f) => f.path)
       if (moved.length) this.store.write(openName(o.chatId), { ...prior, between: [...new Set([...prior.between, ...moved])] })
       return
+    }
+    // The app closed before the last one was over: what it changed is listed, with nobody named for it.
+    if (prior?.picture && !prior.closed && !this.recs(o.chatId).some((r) => r.id === prior.reqId)) {
+      await this.close({ chatId: o.chatId, work: [], others: [], shared: false, turnIds: [] })
     }
     const open: Open = { reqId: o.reqId, root: o.root, title: o.title, startedAt: o.at, between: [] }
     try {
@@ -110,7 +121,7 @@ export class Engine {
     const rec: Rec = { id: open.reqId, chatId: c.chatId, root: open.root, title: open.title, startedAt: open.startedAt, endedAt: Date.now(), turnId: c.turnId, turnIds: c.turnIds, files: [] }
     if (open.picture) {
       try {
-        const after = await this.picture(open.root)
+        const after = await this.afterwards(open)
         rec.files = changes(this.store, open.root, open.picture, after, open.startedAt, { work: c.work, others: c.others, shared: c.shared, between: open.between })
       } catch (e) {
         if (!(e instanceof NoWayBack)) throw e
@@ -123,6 +134,7 @@ export class Engine {
     if (rec.files.length || rec.why) recs.push(rec)
     this.save(c.chatId, recs)
     this.store.hook('closed')
+    this.store.write(openName(c.chatId), { ...open, closed: true })
     if (Date.now() - this.swept > 3600e3) this.sweep()
     return this.list(c.chatId)
   }
