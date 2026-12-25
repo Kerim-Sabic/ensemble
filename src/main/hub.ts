@@ -107,7 +107,8 @@ import { AgentSession, type OpenAsk, type Pending, type RunSpec, type SessionHos
 import { cannotRestore, foldersOverlap } from './restore'
 import { previewFile } from './deliverable-preview'
 import { ClaudeRuntime, askClaudeOnce } from './providers/claude'
-import { CodexRuntime, askCodexOnce } from './providers/codex'
+import { askCodexOnce } from './providers/codex'
+import { CodexLiveRuntime } from './providers/codex-live'
 import { DemoRuntime, demoChanges, demoDiff, demoWatchAnswer, demoWatchPage, demoWorktreeWork } from './providers/demo'
 import { OperatorRuntime } from './providers/operator'
 import { OperatorService } from './operator/service'
@@ -2237,7 +2238,7 @@ export class Hub implements SessionHost {
     if (this.host.demo) return new DemoRuntime(options, isLead)
     if (account.provider === 'gemini') return new GeminiRuntime({ ...options, executable: findGemini(this.dataDir) })
     if (account.provider === 'claude') return new ClaudeRuntime({ ...options, executable: findClaude(this.settings.claudePath) })
-    return new CodexRuntime({ ...options, executable: findCodex() })
+    return new CodexLiveRuntime({ ...options, executable: findCodex() })
   }
 
   onSessionId(session: AgentSession, id: string): void {

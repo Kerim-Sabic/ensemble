@@ -1,0 +1,574 @@
+// ChatGPT agents over one lasting program, against one program per reply: the real bundled Codex and both of
+// Ensemble's runtimes talk to a scripted model on 127.0.0.1. No account, no model, nothing leaves the computer.
+//
+//   pnpm codexlive:loopback            everything
+//   pnpm codexlive:loopback steer stop only the parts named
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { zstdDecompressSync } from 'node:zlib'
+import { CodexRuntime } from '../src/main/providers/codex'
+import { CodexLiveRuntime } from '../src/main/providers/codex-live'
+import { CodexWire } from '../src/main/providers/codex-wire'
+import type { AgentRuntime, RuntimeEvent, RuntimeOptions } from '../src/main/providers/types'
+import { ToolServer } from '../src/main/toolserver'
+
+const MODEL = 'gpt-6.3-astra'
+const binary = path.resolve('node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe')
+assert.ok(fs.existsSync(binary), 'Run this check on Windows x64 with the bundled Codex installed')
+// Not in the temp folder: Codex will not put its helpers there, and says so.
+const root = path.resolve('out', 'test', `codexlive-${process.pid}`)
+const work = path.join(root, 'work')
+const extra = path.join(root, 'extra')
+for (const d of [work, extra]) fs.mkdirSync(d, { recursive: true })
+
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+async function until(what: string, test: () => boolean, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms
+  while (!test()) {
+    if (Date.now() > end) throw new Error(`Timed out: ${what}`)
+    await pause(5)
+  }
+}
+
+// ---- The scripted model. The last message holding [[name]] picks the script; each tool result since then is one step on.
+
+interface Req { at: number; body: any; text: string }
+const requests: Req[] = []
+let made = 0
+const id = (p: string): string => `${p}${++made}`
+const say = (text: string) => ({ type: 'message', id: id('m'), role: 'assistant', content: [{ type: 'output_text', text }], status: 'completed' })
+const js = (input: string) => ({ type: 'custom_tool_call', namespace: 'functions', name: 'exec', call_id: id('c'), input, id: id('t'), status: 'completed' })
+const shell = (cmd: string, wait = 20_000) => js(`const r = await tools.exec_command(${JSON.stringify({ cmd, yield_time_ms: wait })}); text(r.output)`)
+const ticks = (file: string, n: number, ms: number): string => `1..${n} | % { Write-Output "tick $_"; Add-Content ${file}.txt $_; Start-Sleep -Milliseconds ${ms} }`
+const patch = '*** Begin Patch\n*** Add File: made.txt\n+one\n+two\n*** End Patch'
+
+type Send = (type: string, payload: object) => void
+type Step = object | ((send: Send) => Promise<object>)
+async function slowly(send: Send, words: string[], ms: number): Promise<object> {
+  const item = say(words.join(''))
+  send('response.output_item.added', { output_index: 0, item: { ...item, content: [], status: 'in_progress' } })
+  for (const delta of words) {
+    send('response.output_text.delta', { item_id: item.id, output_index: 0, content_index: 0, delta })
+    await pause(ms)
+  }
+  return item
+}
+const scripts: Record<string, () => Step[]> = {
+  plain: () => [say('Done.')],
+  command: () => [shell(ticks('command', 8, 250)), say('The command is done.')],
+  long: () => [shell(ticks('long', 60, 200)), say('Never said.')],
+  left: () => [shell(ticks('left', 60, 200), 300), say('Left it running.')],
+  stream: () => [(send) => slowly(send, Array.from({ length: 80 }, (_, i) => `word${i} `), 50)],
+  short: () => [(send) => slowly(send, ['a ', 'b ', 'c'], 8)],
+  many: () => [
+    shell('Write-Output "hello there"'),
+    shell('Write-Output "bad"; exit 3'),
+    js(`text(await tools.apply_patch(${JSON.stringify(patch)}))`),
+    js('const r = await tools.mcp__team__note({ text: "for the team" }); for (const b of r.content) if (b.type === "text") text(b.text)'),
+    async (send) => {
+      const item = { type: 'reasoning', id: id('rs'), summary: [{ type: 'summary_text', text: '**First**\n\nthought' }, { type: 'summary_text', text: '**Second**\n\nthought' }], encrypted_content: null }
+      send('response.output_item.added', { output_index: 0, item: { ...item, summary: [] } })
+      item.summary.forEach((part, summary_index) => {
+        send('response.reasoning_summary_part.added', { item_id: item.id, output_index: 0, summary_index, part: { type: 'summary_text', text: '' } })
+        for (const delta of part.text.split(/(?=\n)/)) send('response.reasoning_summary_text.delta', { item_id: item.id, output_index: 0, summary_index, delta })
+      })
+      send('response.output_item.done', { output_index: 0, item })
+      const search = { type: 'web_search_call', id: id('ws'), status: 'completed', action: { type: 'search', query: 'ensemble', queries: ['ensemble', 'ensemble app'] } }
+      const page = { type: 'web_search_call', id: id('ws'), status: 'completed', action: { type: 'open_page', url: 'https://example.com/page' } }
+      for (const x of [search, page]) {
+        send('response.output_item.added', { output_index: 1, item: { ...x, status: 'in_progress' } })
+        send('response.output_item.done', { output_index: 1, item: x })
+      }
+      return slowly(send, ['All ', 'of ', 'it.'], 5)
+    },
+  ],
+}
+
+const model = http.createServer(async (req, res) => {
+  const at = performance.now()
+  if (req.method !== 'POST' || !req.url?.startsWith('/v1/responses')) return void res.writeHead(404).end()
+  const parts: Buffer[] = []
+  for await (const b of req) parts.push(b)
+  const raw = Buffer.concat(parts)
+  const body = JSON.parse((req.headers['content-encoding'] === 'zstd' ? zstdDecompressSync(raw) : raw).toString())
+  const rows = body.input as any[]
+  const textOf = (x: any): string => (x.role === 'user' ? (x.content || []).map((c: any) => c.text || '').join('\n') : '')
+  const from = rows.findLastIndex((x) => /\[\[\w+\]\]/.test(textOf(x)))
+  const text = from < 0 ? '' : textOf(rows[from])
+  requests.push({ at, body, text })
+  const steps = scripts[/\[\[(\w+)\]\]/.exec(text)?.[1] || 'plain']()
+  const done = rows.slice(from + 1).filter((x) => /_output$/.test(x.type)).length
+  const send: Send = (type, payload) => void (res.destroyed || res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`))
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+  send('response.created', { response: { id: 'r', status: 'in_progress' } })
+  const step = steps[Math.min(done, steps.length - 1)]
+  const item = typeof step === 'function' ? await step(send) : step
+  send('response.output_item.done', { output_index: 2, item })
+  send('response.completed', { response: { id: id('r'), status: 'completed', output: [item], usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 40 }, output_tokens: 10, output_tokens_details: { reasoning_tokens: 4 }, total_tokens: 110 } } })
+  res.end()
+})
+model.listen(0, '127.0.0.1')
+await once(model, 'listening')
+const base = `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`
+fs.writeFileSync(path.join(root, 'config.toml'), `model_provider = "loopback"
+[model_providers.loopback]
+name = "local fixture"
+base_url = "${base}"
+wire_api = "responses"
+requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
+[sandbox_workspace_write]
+writable_roots = [${JSON.stringify(path.join(root, 'mine'))}]
+[windows]
+sandbox = "unelevated"
+[analytics]
+enabled = false
+[features]
+plugins = false
+apps = false
+remote_plugin = false
+skill_mcp_dependency_install = false
+api_key_model_discovery = false
+`)
+// Both runtimes take this program's own environment: no home, account or network of the person's is in it.
+Object.assign(process.env, { HOME: root, USERPROFILE: root, HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', ALL_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1' })
+delete process.env.OPENAI_API_KEY
+delete process.env.CODEX_API_KEY
+
+const tools = new ToolServer()
+await tools.start()
+const toolsUrl = tools.register('team', [{ name: 'note', description: 'Leaves a note', schema: {}, run: async () => 'noted' }])!
+
+// ---- One agent on either runtime
+
+type Kind = 'old' | 'new'
+class Agent {
+  events: (RuntimeEvent & { at: number })[] = []
+  rt: AgentRuntime
+  constructor(kind: Kind, o: Partial<RuntimeOptions> = {}) {
+    const options = {
+      account: { id: 'local', name: 'Fixture', provider: 'chatgpt' }, configDir: root, cwd: work, permission: 'full', model: MODEL, briefing: '', tools: [], toolsUrl, executable: binary, ...o,
+      host: { emit: (ev: RuntimeEvent) => void this.events.push({ ...ev, at: performance.now() }), askPermission: async () => ({ decision: 'deny' as const }), askQuestion: async () => null },
+    } as unknown as RuntimeOptions
+    this.rt = kind === 'old' ? new CodexRuntime(options) : new CodexLiveRuntime(options)
+  }
+  send(text: string, images?: string[]): number {
+    const at = performance.now()
+    this.rt.send({ text, images, origin: { kind: 'human' } })
+    return at
+  }
+  of<T extends RuntimeEvent['type']>(type: T): (Extract<RuntimeEvent, { type: T }> & { at: number })[] {
+    return this.events.filter((e) => e.type === type) as never
+  }
+  async end(n = this.of('turn-end').length + 1, ms?: number): Promise<Extract<RuntimeEvent, { type: 'turn-end' }>> {
+    await until(`turn ${n} of an agent to end`, () => this.of('turn-end').length >= n, ms)
+    return this.of('turn-end')[n - 1]
+  }
+  async turn(text: string, images?: string[]): Promise<Extract<RuntimeEvent, { type: 'turn-end' }>> {
+    const n = this.of('turn-end').length + 1
+    this.send(text, images)
+    return this.end(n)
+  }
+  get session(): string {
+    return this.of('session').at(-1)!.sessionId
+  }
+}
+const users = (r: Req): string[] => r.body.input.filter((x: any) => x.role === 'user').flatMap((x: any) => x.content.map((c: any) => c.text)).filter((t: string) => t && !/^<(?:environment_context|image|\/image)/.test(t))
+const lines = (file: string): number => {
+  try {
+    return fs.readFileSync(path.join(work, `${file}.txt`), 'utf8').trim().split('\n').length
+  } catch {
+    return 0
+  }
+}
+const median = (n: number[]): number => [...n].sort((a, b) => a - b)[n.length >> 1]
+let passed = 0
+const pass = (text: string): void => {
+  passed++
+  console.log(`PASS · ${text}`)
+}
+/** The request that carried these words first. */
+const carrying = (words: string): Req | undefined => requests.find((r) => users(r).some((u) => u.includes(words)))
+const copies = (words: string): number => Math.max(0, ...requests.map((r) => users(r).filter((u) => u.includes(words)).length))
+
+// ---- The parts
+
+const parts: Record<string, () => Promise<void>> = {
+  async parity() {
+    // The same conversation opened both ways puts the same thing before the model, at every access level.
+    const plain = (b: any): string => {
+      const { prompt_cache_key: _k, client_metadata: _m, ...rest } = b
+      return JSON.stringify({ ...rest, input: rest.input.map(({ id: _i, ...x }: any) => x) }).replace(/parity-(?:old|new)/g, 'parity')
+    }
+    const png = path.join(root, 'dot.png')
+    fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
+    await Promise.all((['ask', 'edits', 'auto', 'full'] as const).map(async (permission) => {
+      const sent: string[] = []
+      for (const kind of ['old', 'new'] as const) {
+        const a = new Agent(kind, { permission, effort: 'high', extraDirs: [extra], briefing: 'You are a fixture.' })
+        const words = `parity-${kind} ${permission} [[plain]]`
+        await a.turn(words, [png])
+        a.rt.dispose()
+        sent.push(plain(carrying(words)!.body))
+      }
+      if (sent[0] !== sent[1]) {
+        fs.writeFileSync(path.resolve('out/test/parity-old.json'), JSON.stringify(JSON.parse(sent[0]), null, 1))
+        fs.writeFileSync(path.resolve('out/test/parity-new.json'), JSON.stringify(JSON.parse(sent[1]), null, 1))
+      }
+      assert.ok(sent[0] === sent[1], `at "${permission}" the model is sent something else (out/test/parity-*.json)`)
+      assert.ok(sent[0].includes('input_image') && sent[0].includes('You are a fixture.'))
+    }))
+    pass('The model is sent exactly the same at all 4 access levels: instructions, tools, sandbox, added folder, effort, picture, briefing.')
+  },
+
+  async rows() {
+    // The same work leaves the same rows.
+    const seen = await Promise.all((['old', 'new'] as const).map(async (kind) => {
+      const cwd = path.join(root, `rows-${kind}`)
+      fs.mkdirSync(cwd, { recursive: true })
+      const a = new Agent(kind, { cwd })
+      const end = await a.turn('rows [[many]]')
+      a.rt.dispose()
+      const rows = new Map<string, unknown[]>()
+      for (const e of a.events) {
+        if (e.type === 'tool-start') rows.set(e.id, [e.name, e.input])
+        else if (e.type === 'tool-input') rows.get(e.id)![1] = e.input
+        else if (e.type === 'tool-end') rows.get(e.id)!.splice(2, 2, e.output, e.isError)
+        else if (e.type === 'text-end' || e.type === 'thinking-end') rows.set(e.id, [e.type, e.text])
+      }
+      if (kind === 'new') {
+        assert.ok(a.of('text-delta').length >= 3 && a.of('thinking-delta').length >= 3, 'text and thinking come word by word')
+        assert.ok(a.of('context').length > 0, 'how full the memory is')
+      }
+      const all = [[...rows.values()], end.status, end.resultText, end.usage, end.tokens, end.usageRunning, a.of('notice').map((n) => n.text)]
+      return JSON.parse(JSON.stringify(all).replaceAll(`rows-${kind}`, 'rows'))
+    }))
+    assert.deepEqual(seen[1], seen[0])
+    const names = seen[1][0].map((r: any) => r[0])
+    for (const n of ['Shell', 'FileChange', 'mcp__team__note', 'WebSearch']) assert.ok(names.includes(n), n)
+    pass(`The same work leaves the same ${names.length} rows (${[...new Set(names)].join(', ')}), with the same usage numbers.`)
+  },
+
+  async steer() {
+    const a = new Agent('new')
+    a.send('steer [[command]]')
+    await until('the command to print', () => a.of('tool-live').length > 0)
+    const before = requests.length
+    const at = performance.now()
+    assert.equal(a.rt.steer!({ text: 'LOOK LEFT', origin: { kind: 'human' } }), true)
+    const end = await a.end()
+    assert.equal(end.status, 'done')
+    assert.equal(a.of('turn-end').length, 1)
+    assert.equal(copies('LOOK LEFT'), 1)
+    const read = requests.slice(before).find((r) => users(r).some((u) => u.includes('LOOK LEFT')))!
+    const wait = Math.round(read.at - at)
+    a.rt.dispose()
+    // The model of the script says its last words as soon as it has read; a real one waits for its command.
+    const b = new Agent('old')
+    b.send('steer-old [[command]]')
+    await until('the older one to start its command', () => b.of('tool-start').length > 0)
+    await pause(700)
+    const from = performance.now()
+    b.rt.steer!({ text: 'LOOK RIGHT', origin: { kind: 'human' } })
+    await b.end()
+    b.rt.dispose()
+    const cut = b.of('tool-end')[0]
+    assert.match(cut.output, /Stopped here/)
+    pass(`Words during a command: read ${wait} ms later in the same turn, once, the command was not stopped (before: the command was cut short, read ${Math.round(carrying('LOOK RIGHT')!.at - from)} ms later).`)
+  },
+
+  async finishes() {
+    // The command steered into goes on to its end while the turn does.
+    scripts.both = () => [shell(ticks('both', 8, 250)), shell('Start-Sleep -Milliseconds 2600; Write-Output "after"'), say('Both.')]
+    const a = new Agent('new')
+    a.send('both [[both]]')
+    await until('the command to print', () => a.of('tool-live').length > 0)
+    a.rt.steer!({ text: 'MEANWHILE', origin: { kind: 'human' } })
+    const end = await a.end()
+    a.rt.dispose()
+    assert.equal(end.status, 'done')
+    assert.equal(lines('both'), 8, 'the command ran to its end')
+    const row = a.of('tool-start')[0]
+    const out = a.of('tool-end').find((e) => e.id === row.id)!
+    assert.match(out.output, /tick 1[\s\S]*tick 8/)
+    assert.equal(out.isError, false)
+    assert.equal(copies('MEANWHILE'), 1)
+    pass('A command steered into ran all of its 8 steps and its row holds the whole output.')
+  },
+
+  async late() {
+    // Words sent around the very moment a turn ends: never lost, never twice, always read, one reply for the app.
+    const tally = { same: 0, next: 0, refused: 0 }
+    const one = async (lane: number): Promise<void> => {
+      const a = new Agent('new')
+      await a.turn('warm [[plain]]')
+      for (let i = 0; i < 14; i++) {
+        const words = `LATE-${lane}-${i}-END`
+        const n = a.of('turn-end').length + 1
+        const texts = a.of('text-end').length
+        a.send(`late ${lane} ${i} [[short]]`)
+        await until('the last words', () => a.of('text-end').length > texts || a.of('text-delta').length > 0 && a.of('turn-end').length >= n, 10_000)
+        // Spread over the few milliseconds between the model's last word and the end of the turn.
+        const wait = performance.now() + ((i * 7 + lane) % 16) * 0.8
+        while (performance.now() < wait) await new Promise((r) => setImmediate(r))
+        const took = a.rt.steer!({ text: words, origin: { kind: 'human' } })
+        await a.end(n)
+        if (!took) {
+          tally.refused++
+          await a.turn(`${words} [[plain]]`) // What the session does with words that were not taken.
+        }
+        assert.equal(copies(words), 1, `${words} stands ${copies(words)} times`)
+        // Read: a request that holds them was answered, and nothing the agent did not see is left behind.
+        const holding = requests.filter((r) => users(r).some((u) => u.includes(words)))
+        assert.ok(holding.length >= 1, `${words} was read`)
+        if (took) tally[users(holding[0]).at(-1) === words && a.of('session').length > n ? 'next' : 'same']++
+        assert.equal(a.of('turn-end').length, n + (took ? 0 : 1))
+      }
+      a.rt.dispose()
+    }
+    await Promise.all([0, 1, 2, 3].map(one))
+    pass(`Words at the very end of a turn, 56 times: every one read exactly once (${tally.same} in the turn, ${tally.next} in one started for them, ${tally.refused} handed back for the next message).`)
+  },
+
+  async live() {
+    const a = new Agent('new')
+    await a.turn('live [[command]]')
+    const row = a.of('tool-start')[0]
+    const end = a.of('tool-end').find((e) => e.id === row.id)!
+    const shown = a.of('tool-live').filter((e) => e.id === row.id)
+    a.rt.dispose()
+    assert.ok(shown.length >= 5 && shown[0].live.kind === 'output')
+    assert.ok(shown[0].at < end.at - 800, 'the first output is seen well before the end')
+    pass(`Output of a running command: first seen ${Math.round(end.at - shown[0].at)} ms before the command ended, ${shown.length} updates (before: only at the end).`)
+  },
+
+  async stop() {
+    const a = new Agent('new')
+    a.send('stop [[long]]')
+    await until('the command to run', () => lines('long') >= 2)
+    let t = performance.now()
+    await a.rt.interrupt()
+    let end = await a.end()
+    const command = Math.round(performance.now() - t)
+    assert.equal(end.status, 'interrupted')
+    await pause(250)
+    const at = lines('long')
+    await pause(900)
+    assert.equal(lines('long'), at, 'the command stopped too')
+    // The same program goes on with the next message, and a stream can be stopped as well.
+    const one = [...CodexWire.running][0]
+    a.send('stop-stream [[stream]]')
+    await until('words', () => a.of('text-delta').length > 3)
+    t = performance.now()
+    await a.rt.interrupt()
+    end = await a.end(2)
+    const stream = Math.round(performance.now() - t)
+    assert.equal(end.status, 'interrupted')
+    assert.ok(a.of('text-end').length >= 1, 'the unfinished text is closed')
+    assert.equal((await a.turn('after stop [[plain]]')).status, 'done')
+    assert.ok(CodexWire.running.has(one), 'still the same program')
+    a.rt.dispose()
+    // Stop before the program is even up.
+    const b = new Agent('new')
+    b.send('never sent [[plain]]')
+    void b.rt.interrupt()
+    assert.equal((await b.end()).status, 'interrupted')
+    await pause(700)
+    b.rt.dispose()
+    assert.equal(carrying('never sent'), undefined)
+    pass(`Stop: ${command} ms during a command (which ends too), ${stream} ms while writing, and at once while starting. The program stays for the next message.`)
+  },
+
+  async left() {
+    const a = new Agent('new')
+    await a.turn('left [[left]]')
+    await pause(250)
+    const at = lines('left')
+    await pause(900)
+    assert.equal(lines('left'), at)
+    a.rt.dispose()
+    pass('A command the agent left running ends with its reply, as before.')
+  },
+
+  async resume() {
+    const o = new Agent('old')
+    await o.turn('FIRST words [[plain]]')
+    const session = o.session
+    o.rt.dispose()
+    const n = new Agent('new', { resumeId: session })
+    await n.turn('SECOND words [[plain]]')
+    assert.equal(n.session, session)
+    // Straight on, as the app does it: the old program is let go and the next one asks for the conversation at once.
+    n.rt.dispose()
+    const p = new Agent('old', { resumeId: session })
+    await CodexLiveGone(session)
+    await p.turn('THIRD words [[plain]]')
+    p.rt.dispose()
+    const q = new Agent('new', { resumeId: session })
+    await q.turn('FOURTH words [[plain]]')
+    q.rt.dispose()
+    const r = new Agent('new', { resumeId: session })
+    await r.turn('FIFTH words [[plain]]')
+    r.rt.dispose()
+    const last = users(carrying('FIFTH words')!).map((u) => u.split(' ')[0])
+    assert.deepEqual(last, ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH'])
+    pass('One conversation went old, live, old, live, live: the model had all five messages, in order.')
+  },
+
+  async killed() {
+    const a = new Agent('new')
+    await a.turn('before [[plain]]')
+    a.send('killed [[long]]')
+    const had = lines('long')
+    await until('the command to run', () => lines('long') > had)
+    const n = requests.length
+    ;(a.rt as unknown as { wire: CodexWire }).wire.kill()
+    const end = await a.end()
+    assert.equal(end.status, 'error')
+    assert.equal(end.reason, 'other')
+    assert.match(end.error!, /stopped unexpectedly|exited with code/)
+    await pause(300)
+    const at = lines('long')
+    await pause(600)
+    assert.equal(lines('long'), at, 'its command ended with it')
+    assert.equal(requests.length, n, 'nothing was asked again')
+    assert.equal((await a.turn('after death [[plain]]')).status, 'done')
+    assert.ok(users(carrying('after death')!).some((u) => u.startsWith('before')), 'the conversation goes on')
+    a.rt.dispose()
+    pass('The program killed mid-turn: the reply ends as an error, nothing is sent again, and the next message carries the conversation on.')
+  },
+
+  async fallback() {
+    // A program that starts and never answers, then one that is not there: the reply comes all the same.
+    const real = CodexWire.launch
+    const hello = CodexLiveRuntime.helloMs
+    try {
+      for (const [name, launch] of [
+        ['silent', () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { windowsHide: true })],
+        ['missing', () => spawn(path.join(root, 'nothing.exe'), [], { windowsHide: true })],
+        ['wrong', () => spawn(process.execPath, ['-e', 'console.log("not json"); process.exit(2)'], { windowsHide: true })],
+      ] as const) {
+        ;(CodexLiveRuntime as unknown as { resting: Map<string, number> }).resting.clear()
+        CodexWire.launch = launch as never
+        const a = new Agent('new', { briefing: 'You are a fixture.', speed: 'priority' })
+        CodexLiveRuntime.helloMs = 700
+        const end = await a.turn(`fallback-${name} [[plain]]`)
+        assert.equal(end.status, 'done', name)
+        assert.equal(copies(`fallback-${name}`), 1)
+        assert.equal(carrying(`fallback-${name}`)!.body.service_tier, 'priority', 'the speed holds on the older way')
+        // Once the rest is over the same agent is back on the live way, in the same conversation.
+        CodexWire.launch = real
+        CodexLiveRuntime.helloMs = hello
+        ;(CodexLiveRuntime as unknown as { resting: Map<string, number> }).resting.clear()
+        await a.turn(`again-${name} [[plain]]`)
+        assert.ok(CodexWire.running.size >= 1)
+        assert.equal(users(carrying(`again-${name}`)!).length, 2)
+        assert.equal(users(carrying(`again-${name}`)!).filter((u) => u.includes('team-briefing')).length, 1, 'briefed once')
+        a.rt.dispose()
+      }
+    } finally {
+      CodexWire.launch = real
+      CodexLiveRuntime.helloMs = hello
+    }
+    pass('A program that is silent, missing or broken: the reply comes the older way, once, and the next one is live again in the same conversation.')
+  },
+
+  async speed() {
+    const a = new Agent('new', { speed: 'priority', effort: 'high' })
+    await a.turn('quick [[plain]]')
+    a.rt.dispose()
+    const b = new Agent('new', { resumeId: a.session, model: null, defaultModel: 'gpt-6.1-sol', effort: null })
+    await b.turn('calm [[plain]]')
+    b.rt.dispose()
+    const c = new Agent('old', { resumeId: a.session })
+    await CodexLiveGone(a.session)
+    await c.turn('calm-old [[plain]]')
+    c.rt.dispose()
+    const [q, k, o] = ['quick', 'calm ', 'calm-old'].map((w) => carrying(w)!.body)
+    assert.equal(q.service_tier, 'priority')
+    assert.equal(k.service_tier, undefined)
+    assert.equal(o.service_tier, undefined)
+    assert.equal(k.model, 'gpt-6.1-sol')
+    assert.notEqual(k.reasoning?.effort, 'high')
+    pass('Speed goes out as the service tier; without one the same conversation is back at standard, and a model or effort of an earlier reply does not stick.')
+  },
+}
+
+/** The app waits for a program it let go before the older runtime takes the conversation; here the two are used side by side. */
+async function CodexLiveGone(session: string): Promise<void> {
+  await (CodexLiveRuntime as unknown as { leaving: Map<string, Promise<void>> }).leaving.get(session)
+}
+
+/** Alternating, on an otherwise quiet script: from send() to the model's server having the request. */
+async function timing(): Promise<void> {
+  const took: Record<Kind, number[][]> = { old: [[], []], new: [[], []] }
+  for (let i = 0; i < 7; i++) {
+    for (const kind of i % 2 ? (['new', 'old'] as const) : (['old', 'new'] as const)) {
+      const a = new Agent(kind)
+      for (const m of [0, 1]) {
+        const words = `time-${kind}-${i}-${m} [[plain]]`
+        const at = a.send(words)
+        await a.end(m + 1)
+        took[kind][m].push(Math.round(carrying(words)!.at - at))
+      }
+      a.rt.dispose()
+    }
+  }
+  const row = (n: number[]): string => `${String(median(n)).padStart(5)} ms   (${Math.min(...n)} to ${Math.max(...n)})`
+  console.log('\nFrom Send to the model having the message, 7 runs each, alternating, median:')
+  console.log(`  first message    before ${row(took.old[0])}   now ${row(took.new[0])}`)
+  console.log(`  second message   before ${row(took.old[1])}   now ${row(took.new[1])}\n`)
+  assert.ok(median(took.new[1]) < median(took.old[1]) / 2, 'the second message is far quicker')
+  pass('The second message reaches the model in less than half the time.')
+}
+
+/** Nothing here may hang: a part that takes this long has failed. */
+async function within(name: string, part: Promise<void>, ms = 100_000): Promise<void> {
+  let timer: NodeJS.Timeout
+  await Promise.race([part, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`${name} did not finish within ${ms / 1000} s`)), ms) })]).finally(() => clearTimeout(timer))
+}
+
+const wanted = process.argv.slice(2).filter((a) => !a.startsWith('-'))
+const failures: string[] = []
+try {
+  if (!wanted.length || wanted.includes('timing')) await within('timing', timing())
+  // Parts that share a file, or change how programs start, go one after another; the rest side by side.
+  const alone = ['rows', 'stop', 'killed', 'fallback']
+  const run = async (name: string): Promise<void> => {
+    try {
+      await within(name, parts[name]())
+    } catch (e) {
+      failures.push(name)
+      console.error(`FAIL · ${name}: ${(e as Error).message.slice(0, 1500)}`)
+    }
+  }
+  const names = Object.keys(parts).filter((n) => !wanted.length || wanted.includes(n))
+  const side = names.filter((n) => !alone.includes(n))
+  for (let i = 0; i < side.length; i += 3) await Promise.all(side.slice(i, i + 3).map(run))
+  for (const n of names.filter((x) => alone.includes(x))) await run(n)
+
+  // Nothing of it is left: neither what the app knows of, nor what Windows still lists under this script.
+  await pause(400)
+  assert.equal(CodexWire.running.size, 0, `${CodexWire.running.size} programs still run`)
+  const list = execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid}" | Where-Object Name -eq 'codex.exe' | ForEach-Object ProcessId`], { encoding: 'utf8' })
+  assert.equal(list.trim(), '', `codex.exe left: ${list.trim()}`)
+  pass('No codex.exe is left behind.')
+} catch (e) {
+  failures.push('end')
+  console.error(`FAIL · ${(e as Error).message}`)
+} finally {
+  model.closeAllConnections()
+  model.close()
+  tools.stop()
+  await pause(200)
+  if (path.dirname(root) === path.resolve('out', 'test') && /^codexlive-\d+$/.test(path.basename(root))) {
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }).catch(() => undefined)
+  }
+}
+console.log(failures.length ? `\nFAILED: ${failures.join(', ')}` : `\n${passed} passed. Bundled Codex, local fixtures only.`)
+process.exit(failures.length ? 1 : 0)

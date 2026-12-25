@@ -148,7 +148,7 @@ export function openedPage(item: unknown): { opened?: string; reading?: true; qu
   return queries.length > 1 ? { queries } : {}
 }
 
-function prettyCommand(cmd: string): string {
+export function prettyCommand(cmd: string): string {
   const m = /powershell(?:\.exe)?"?\s+(?:-NoProfile\s+)?-Command\s+(.*)$/is.exec(cmd)
   let inner = m ? m[1].trim() : cmd
   if (inner.length > 1 && ((inner.startsWith('"') && inner.endsWith('"')) || (inner.startsWith("'") && inner.endsWith("'")))) {
@@ -160,6 +160,21 @@ function prettyCommand(cmd: string): string {
 /** The SDK's event stream one step at a time, so a wait on it can be raced and given up (a scripted stream may be a plain list). */
 function stepsOf<T>(events: AsyncIterable<T> | Iterable<T>): AsyncIterator<T> | Iterator<T> {
   return Symbol.asyncIterator in events ? (events as AsyncIterable<T>)[Symbol.asyncIterator]() : (events as Iterable<T>)[Symbol.iterator]()
+}
+
+/** Images the built-in generator saved for a conversation since a moment. */
+export function generatedImages(configDir: string | null, threadId: string | null, since: number): string[] {
+  if (!threadId) return []
+  const dir = path.join(codexHome(configDir), 'generated_images', threadId)
+  try {
+    return fs
+      .readdirSync(dir)
+      .filter((f) => IMAGE_EXT.test(f))
+      .map((f) => path.join(dir, f))
+      .filter((f) => fs.statSync(f).mtimeMs >= since - 1000)
+  } catch {
+    return []
+  }
 }
 
 export class CodexRuntime implements AgentRuntime {
@@ -217,7 +232,7 @@ export class CodexRuntime implements AgentRuntime {
     const servers = { ...codexSocialBlocks(o), ...codexServers(o) }
     // Codex gives its models a sleep tool, and they use it to wait for a teammate's report. Reports
     // are only handed over between turns, so that waiting holds back the very thing it waits for.
-    const config = codexConfig(servers, nativeVideo) as unknown as CodexOptions['config']
+    const config = { ...codexConfig(servers, nativeVideo), ...(o.speed ? { service_tier: o.speed } : {}) } as unknown as CodexOptions['config']
     const codex = new Codex({
       env: codexEnv(o.configDir),
       ...(o.executable ? { codexPathOverride: o.executable } : {}),
@@ -585,17 +600,7 @@ export class CodexRuntime implements AgentRuntime {
 
   /** Images the built-in generator saved during this turn. */
   private newImages(since: number): string[] {
-    if (!this.threadId) return []
-    const dir = path.join(codexHome(this.o.configDir), 'generated_images', this.threadId)
-    try {
-      return fs
-        .readdirSync(dir)
-        .filter((f) => IMAGE_EXT.test(f))
-        .map((f) => path.join(dir, f))
-        .filter((f) => fs.statSync(f).mtimeMs >= since - 1000)
-    } catch {
-      return []
-    }
+    return generatedImages(this.o.configDir, this.threadId, since)
   }
 
   revokeMedia(why: string): void {
