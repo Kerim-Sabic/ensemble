@@ -322,7 +322,7 @@ export class AgentSession implements RuntimeHost {
   private restoring = false
   private openAsks = new Map<string, { itemId: string; activity: string }>()
   private underAsk?: Pick<AgentState, 'phase' | 'activity'>
-  private liveTools = new Map<string, { activity: string; heartbeat?: number }>()
+  private liveTools = new Map<string, { activity: string; heartbeat?: number; plan?: boolean }>()
   private signalTimer?: NodeJS.Timeout
   /** Media already put on show, by path and when it was written, so a file is shown once per version. */
   private shown = new Set<string>()
@@ -721,7 +721,7 @@ export class AgentSession implements RuntimeHost {
     const cur = this.current
     if (!cur || this.haltWhy || !this.canSteer || !this.takesNotes || this.jsonOnly || this.direct) return
     const atStep = this.runtime!.steersAtStep === true
-    if (!atStep && (this.liveTools.size || this.state.phase === 'responding')) return
+    if (!atStep && (this.stepRunning || this.state.phase === 'responding')) return
     const all = this.queue.filter((p) => p.kind === 'team' && p.joins && !p.joined && mayJoin(p.joins, cur))
     // Each addition restarts a program that cannot take words while it runs: what is there goes in as one.
     for (const group of atStep ? all.map((p) => [p]) : all.length ? [all] : []) {
@@ -1086,7 +1086,8 @@ export class AgentSession implements RuntimeHost {
 
   /** A step is under way: words put in now may cut it short. */
   get stepRunning(): boolean {
-    return this.liveTools.size > 0
+    // A plan's row stays open until the reply ends (ChatGPT): no work is cut short by words that come meanwhile.
+    return [...this.liveTools.values()].some((t) => !t.plan)
   }
 
   /**
@@ -1094,7 +1095,7 @@ export class AgentSession implements RuntimeHost {
    * the person's. False while a running step would be cut short by them, or where it cannot be done.
    */
   nudge(text: string): boolean {
-    if (!this.canSteer || !this.takesNotes || this.haltWhy || (this.liveTools.size && !this.runtime!.steersAtStep)) return false
+    if (!this.canSteer || !this.takesNotes || this.haltWhy || (this.stepRunning && !this.runtime!.steersAtStep)) return false
     return this.runtime!.steer!({ text, origin: { kind: 'peer', name: 'Ensemble' } })
   }
 
@@ -1622,7 +1623,7 @@ export class AgentSession implements RuntimeHost {
       case 'tool-start': {
         this.signal('tool')
         if (!ev.parentId || HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name))
-          this.liveTools.set(ev.id, { activity: toolLine(ev.name, ev.input) })
+          this.liveTools.set(ev.id, { activity: toolLine(ev.name, ev.input), plan: ev.name === 'Todo' || undefined })
         // These show up as their own cards (a handoff, a step on a screen), not as a tool row.
         if (HIDDEN_TEAM_TOOLS.has(ev.name) || isHandsTool(ev.name)) {
           this.hidden.add(ev.id)

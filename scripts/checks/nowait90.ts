@@ -798,6 +798,18 @@ async function timeLimit(c: Ctx): Promise<void> {
   e.run(e.lead).begin()
   e.run(e.lead).end()
   same('time: and go in then', e.notes(e.lead).length, 2)
+  // A plan's row stays open for the whole reply: it is no step that words could cut short.
+  const n = e.notes(e.lead).length
+  e.run(e.lead).say({ type: 'tool-start', id: 'plan', name: 'Todo', input: { todos: [] } })
+  const w = e.give(e.lead, e.mates[0], 'Paint the bridge')
+  e.run(e.lead).begin()
+  e.run(e.mates[0]).finish('Outcome: done. PAINT-1.')
+  e.pass(5.5)
+  same('nowait: with a plan open, words still wait for the step that runs', e.run(e.lead).given.length, 0)
+  e.run(e.lead).end()
+  e.run(e.lead).begin()
+  e.run(e.lead).end()
+  same('nowait: and are read right after it, not only when the reply ends', [e.times(e.lead, 'PAINT-1'), e.notes(e.lead).length, w.status], [1, n + 1, 'done'])
   opts.atStep = true
   await restarted(c, e)
   send(e, 'And quickly: what colour is it?', undefined, e.mates[1])
