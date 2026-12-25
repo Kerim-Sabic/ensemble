@@ -73,6 +73,8 @@ export function Quick() {
   const box = useRef<HTMLTextAreaElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  // Which of the attachments are pictures of the screen.
+  const screens = useRef(new Set<string>())
 
   const chatId = useStore((s) => s.chatId)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
@@ -213,7 +215,7 @@ export function Quick() {
     setSending(true)
     setNote('')
     stick.current = true
-    const attachments = files.filter((a) => !a.name.startsWith('screen-') || screenAllowed(chat, words))
+    const attachments = files.filter((a) => !screens.current.has(a.path) || screenAllowed(chat, words))
     const fresh = !useStore.getState().chatId
     const question = words || (useClip ? clipWords : attachments[0]?.name || '')
     useStore.setState({ toasts: [] })
@@ -235,8 +237,9 @@ export function Quick() {
 
   const look = async (): Promise<void> => {
     const got = await api.quickScreen(text)
-    if (got) setFiles((f) => [...f, { ...got, name: `screen-${got.name}` }])
-    else setNote('The screen could not be pictured.')
+    if (!got) return setNote('The screen could not be pictured.')
+    screens.current.add(got.path)
+    setFiles((f) => [...f, got])
   }
 
   const toEnsemble = (): void => {
@@ -319,8 +322,8 @@ export function Quick() {
           {files.map((a) => (
             <li key={a.path} className="flex h-12 items-center gap-2 rounded-[9px] bg-surface-2 pr-1 pl-1 shadow-[inset_0_0_0_1px_var(--line)]">
               {a.kind === 'image' ? <img src={api.fileUrl(a.path)} alt="" className="h-10 max-w-[84px] rounded-[6px] object-cover" /> : <FileText className="ml-1.5 size-4 text-ink-3" />}
-              <span className="max-w-[150px] truncate text-[12px] text-ink-2">{a.name.startsWith('screen-') ? 'Your screen' : a.name}</span>
-              <IconButton label={`Remove ${a.name.startsWith('screen-') ? 'the picture of your screen' : a.name}`} className="!size-6" onClick={() => setFiles((f) => f.filter((x) => x !== a))}>
+              <span className="max-w-[150px] truncate text-[12px] text-ink-2">{screens.current.has(a.path) ? 'Your screen' : a.name}</span>
+              <IconButton label={`Remove ${screens.current.has(a.path) ? 'the picture of your screen' : a.name}`} className="!size-6" onClick={() => setFiles((f) => f.filter((x) => x !== a))}>
                 <X className="size-3.5" />
               </IconButton>
             </li>
@@ -345,7 +348,7 @@ export function Quick() {
             <span className="max-w-[260px]">Use what you copied: “{clipWords}”</span>
           </button>
         )}
-        {mayLook && !files.some((a) => a.name.startsWith('screen-')) && (
+        {mayLook && !files.some((a) => screens.current.has(a.path)) && (
           <button type="button" className="q-chip" onClick={() => void look()}>
             <MonitorUp />
             <span>Show it my screen</span>
