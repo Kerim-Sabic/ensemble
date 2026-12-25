@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { hideSecrets } from '../vercel70'
 import { codexEnv } from './codex'
 
 // One running `codex app-server`: a line of JSON each way over its own standard input and output. This file only
@@ -31,6 +32,8 @@ export interface LiveItem {
   action?: unknown
   savedPath?: string
 }
+export type SandboxPolicy = { type: 'dangerFullAccess' } | { type: 'readOnly'; networkAccess: boolean }
+  | { type: 'workspaceWrite'; writableRoots: string[]; networkAccess: boolean; excludeTmpdirEnvVar: boolean; excludeSlashTmp: boolean }
 export type UserInput = { type: 'text'; text: string; text_elements: [] } | { type: 'localImage'; path: string }
 
 /** What the program answered when it refused a request. */
@@ -82,7 +85,8 @@ export class CodexWire {
       }
       this.child.once('error', (e) => over(`The ChatGPT program could not start: ${e.message}`))
       this.child.once('exit', (code, signal) => {
-        const said = this.errors.trim().split('\n').pop()?.slice(0, 400)
+        // Its last words go into the chat, and may quote a setting or an address with a key in it.
+        const said = hideSecrets(this.errors.trim().split('\n').pop() || '', [], 400)
         over(`The ChatGPT program stopped unexpectedly (${signal ? `signal ${signal}` : `exited with code ${code ?? 1}`})${said ? `: ${said}` : ''}`)
       })
     })
@@ -116,7 +120,7 @@ export class CodexWire {
     } catch {
       return // A log line, not a message.
     }
-    if (!m || typeof m !== 'object') return
+    if (!m || typeof m !== 'object' || (m.method !== undefined && typeof m.method !== 'string')) return
     if (m.method && m.id !== undefined) {
       const id = m.id
       // Always answered: a request left hanging would hold the agent for good.
@@ -124,7 +128,12 @@ export class CodexWire {
         .then(() => this.on.ask(m.method!, m.params || {}))
         .then((result) => this.write({ id, result }), (e: Error) => this.write({ id, error: { code: -32601, message: e.message } }))
     } else if (m.method) {
-      if (!this.closing) this.on.note(m.method, m.params || {})
+      if (this.closing) return
+      try {
+        this.on.note(m.method, m.params || {})
+      } catch {
+        /* Not the shape this app knows: a message it cannot read is no reason to fall over. */
+      }
     } else if (typeof m.id === 'number') {
       const w = this.waiting.get(m.id)
       this.waiting.delete(m.id)

@@ -11,7 +11,7 @@ import {
   allowNativeVideo, codexConfig, codexHome, CodexRuntime, codexServers, codexSocialBlocks, codexUsage, fingerprints, generatedImages, openedPage, prettyCommand, threadOptions,
 } from './codex'
 import { mediaRecord, shortenedReceipt } from './codex-media'
-import { CodexWire, WireError, type FileChangeRow, type LiveItem, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
+import { CodexWire, WireError, type FileChangeRow, type LiveItem, type SandboxPolicy, type TokenCount, type TurnFailure, type UserInput } from './codex-wire'
 import type { AgentRuntime, RuntimeEvent, RuntimeHost, RuntimeOptions, TurnInput } from './types'
 
 // ChatGPT agents over a lasting program (`codex app-server`): it starts once and stays between replies, words join
@@ -44,6 +44,8 @@ interface Work {
   settle: ((end: TurnOver) => void) | null
   /** Ends the wait for anything before the turn: the program starting. */
   stop: AbortController
+  /** Takes down what the turn under way still asks the person. */
+  asking: AbortController
   open: Map<string, { name: string; input: unknown }>
   texts: Map<string, { kind: 'text' | 'thinking'; text: string }>
   printed: Map<string, string>
@@ -69,15 +71,24 @@ interface TurnOver { error?: string; info?: unknown; stopped?: boolean }
 /** Reasons a turn failed that mean the allowance is used up, as the program names them. */
 const LIMITS = new Set(['usageLimitExceeded', 'rateLimitExceeded', 'apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded'])
 
-/** The account's settings, without the list of folders the program keeps in the same file and adds to by itself. */
 const settingsOf = (home: string): string => {
   let text = ''
   try {
-    text = fs.readFileSync(path.join(home, 'config.toml'), 'utf8').replace(/^\[projects\.[^\n]*(?:\n(?!\s*\[)[^\n]*)*/gm, '')
+    text = fs.readFileSync(path.join(home, 'config.toml'), 'utf8')
   } catch {
     /* no settings of its own */
   }
   return createHash('sha1').update(text.trim()).digest('hex')
+}
+/** The folder and those above it up to its project's own: the program reads instructions and settings in all of them. */
+const foldersOf = (cwd: string): string[] => {
+  const all = [path.resolve(cwd)]
+  while (!fs.existsSync(path.join(all[all.length - 1], '.git'))) {
+    const up = path.dirname(all[all.length - 1])
+    if (up === all[all.length - 1]) return all.slice(0, 1) // In no project: only its own count.
+    all.push(up)
+  }
+  return all
 }
 const kindOf = (c: FileChangeRow): string => (typeof c.kind === 'string' ? c.kind : c.kind?.type || 'update')
 const stampOf = (file: string): string => {
@@ -115,6 +126,8 @@ export class CodexLiveRuntime implements AgentRuntime {
   /** The conversation has been spoken in, so a briefing given now replaces an earlier one. */
   private spoken: boolean
   private wire: CodexWire | null = null
+  /** What a turn of the running program may do, from the chat's access level. */
+  private access: SandboxPolicy = { type: 'readOnly', networkAccess: false }
   /** What the running program was started from. Anything else now, and the next reply starts a new one. */
   private shape = ''
   private work: Work | null = null
@@ -159,7 +172,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   private wanted(): string {
     const home = codexHome(this.o.configDir)
     const files = ['auth.json', 'AGENTS.md', 'AGENTS.override.md'].map((f) => path.join(home, f))
-    files.push(...['AGENTS.md', 'AGENTS.override.md', path.join('.codex', 'config.toml')].map((f) => path.join(this.o.cwd, f)))
+    for (const dir of foldersOf(this.o.cwd)) files.push(...['AGENTS.md', 'AGENTS.override.md', path.join('.codex', 'config.toml')].map((f) => path.join(dir, f)))
     return [this.level, settingsOf(home), ...files.map(stampOf)].join('|')
   }
 
@@ -198,24 +211,43 @@ export class CodexLiveRuntime implements AgentRuntime {
     const shape = this.wanted()
     if (this.starting?.shape === shape) return this.starting.done
     if (this.wire && !this.wire.dead && this.openId && this.shape === shape) return Promise.resolve()
-    const start = { shape, done: this.start(shape) }
+    const start = { shape, done: Promise.resolve() }
     this.starting = start
+    start.done = this.start(start)
     const over = (): void => { if (this.starting === start) this.starting = null }
     start.done.then(over, over)
     return start.done
   }
 
-  private async start(shape: string): Promise<void> {
+  private async start(me: NonNullable<CodexLiveRuntime['starting']>): Promise<void> {
     await this.letGo()
     if (this.disposed) throw new Error('Closed.')
-    const { o } = this
-    const wire = new CodexWire(o.executable!, o.configDir, {
+    // Something changed while the last program was on its way out: a start with newer settings counts, and none does once
+    // this reply went the older way.
+    if (this.starting !== me) {
+      if (!this.starting) throw new Error('Closed.')
+      return this.starting.done
+    }
+    const wire = new CodexWire(this.o.executable!, this.o.configDir, {
       note: (method, params) => { if (this.wire === wire) this.note(method, params) },
-      ask: (method, params) => this.answer(method, params),
+      ask: (method, params) => this.answer(method, params, this.wire === wire),
       gone: (why) => { if (this.wire === wire) this.work?.settle?.({ error: why }) },
     })
     this.wire = wire
-    this.shape = shape
+    this.shape = me.shape
+    try {
+      await this.open(wire)
+    } catch (e) {
+      if (this.wire === wire) throw e
+      // Overtaken by a newer start, or no longer wanted: nothing else knows this program, so it ends here.
+      void wire.close()
+      if (this.starting && this.starting !== me) return this.starting.done
+      throw e
+    }
+  }
+
+  private async open(wire: CodexWire): Promise<void> {
+    const { o } = this
     try {
       await wire.call('initialize', {
         clientInfo: { name: 'ensemble', title: 'Ensemble', version: '9.0.0' },
@@ -229,12 +261,25 @@ export class CodexLiveRuntime implements AgentRuntime {
     wire.notify('initialized')
     // The same limits as the older runtime, from the same place.
     const t = threadOptions(o, this.level)
-    const own = !this.threadId && !t.additionalDirectories?.length ? undefined : (await wire.call<{ config?: OwnConfig }>('config/read', { includeLayers: false, cwd: o.cwd }, CodexLiveRuntime.openMs)).config
-    const writable = t.additionalDirectories?.length ? [...new Set([...t.additionalDirectories.map((d) => path.resolve(d)), ...(own?.sandbox_workspace_write?.writable_roots || [])])] : undefined
+    const writes = t.sandboxMode === 'workspace-write'
+    const [read, held] = await Promise.all([
+      !this.threadId && !t.additionalDirectories?.length && !writes ? undefined : wire.call<{ config?: OwnConfig }>('config/read', { includeLayers: false, cwd: o.cwd }, CodexLiveRuntime.openMs),
+      writes && process.platform === 'win32' ? wire.call<{ status?: string }>('windowsSandbox/readiness', undefined, CodexLiveRuntime.openMs) : undefined,
+    ])
+    const own = read?.config
+    const set = own?.sandbox_workspace_write
+    const writable = [...new Set([...(t.additionalDirectories || []).map((d) => path.resolve(d)), ...(set?.writable_roots || [])])]
+    // A conversation opened with write access makes the program take its folder for trusted, and write that down in the
+    // person's own settings: the folder's own .codex could then start programs, outside any sandbox. So it is opened to
+    // read only, and each turn says what it may do (turn). Whom to trust stays the person's choice, in those settings.
+    // Without a sandbox set up in Windows the program lets an agent that may edit only read; a turn has to say that itself.
+    this.access = t.sandboxMode === 'danger-full-access' ? { type: 'dangerFullAccess' }
+      : !writes || (held && !/^(?:ready|updateRequired)$/.test(held.status || '')) ? { type: 'readOnly', networkAccess: false }
+      : { type: 'workspaceWrite', writableRoots: writable, networkAccess: t.networkAccessEnabled === true, excludeTmpdirEnvVar: !!set?.exclude_tmpdir_env_var, excludeSlashTmp: !!set?.exclude_slash_tmp }
     const config = {
       ...codexConfig({ ...codexSocialBlocks(o), ...codexServers(o) }),
       web_search: t.webSearchMode,
-      sandbox_workspace_write: { network_access: t.networkAccessEnabled === true, ...(writable ? { writable_roots: writable } : {}) },
+      sandbox_workspace_write: { network_access: t.networkAccessEnabled === true, ...(t.additionalDirectories?.length ? { writable_roots: writable } : {}) },
     } as Record<string, unknown>
     // A conversation remembers the model, effort and speed it last ran with. An agent runs what it is set to now, so
     // each is always said when one is carried on.
@@ -242,7 +287,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     const effort = t.modelReasoningEffort || (this.threadId ? own?.model_reasoning_effort : undefined)
     if (effort) config.model_reasoning_effort = effort
     const params = {
-      cwd: o.cwd, approvalPolicy: t.approvalPolicy, sandbox: t.sandboxMode, config,
+      cwd: o.cwd, approvalPolicy: t.approvalPolicy, sandbox: 'read-only', config,
       ...(model ? { model } : {}),
       serviceTier: o.speed || own?.service_tier || (this.threadId ? null : undefined),
     }
@@ -272,7 +317,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.interrupted = false
     this.rows.clear()
     const work: Work = {
-      startedAt: Date.now(), steers: [], turnId: null, settle: null, stop: new AbortController(), open: new Map(), texts: new Map(), printed: new Map(),
+      startedAt: Date.now(), steers: [], turnId: null, settle: null, stop: new AbortController(), asking: new AbortController(), open: new Map(), texts: new Map(), printed: new Map(),
       ranCommands: false, shown: new Set(), todo: null, last: '', complete: false, said: [], carried: [], missed: [], steps: 0, stopTimer: undefined,
     }
     this.work = work
@@ -320,7 +365,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     sending()
     let turnId: string
     try {
-      turnId = (await wire.call<{ turn: { id: string } }>('turn/start', { threadId: this.openId, input: this.inputs(text, input.images) }, CodexLiveRuntime.openMs)).turn.id
+      turnId = (await wire.call<{ turn: { id: string } }>('turn/start', { threadId: this.openId, input: this.inputs(text, input.images), sandboxPolicy: this.access }, CodexLiveRuntime.openMs)).turn.id
     } catch (e) {
       work.settle = null
       if (e instanceof WireError) throw e // Refused outright: no turn was made.
@@ -334,6 +379,8 @@ export class CodexLiveRuntime implements AgentRuntime {
     const end = await over
     work.settle = null
     work.turnId = null
+    work.asking.abort()
+    work.asking = new AbortController()
     if (work.ranCommands || this.interrupted) this.endCommands(wire)
     return end
   }
@@ -385,6 +432,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   private finish(work: Work, over: TurnOver): void {
     clearTimeout(work.stopTimer)
     if (this.work !== work || this.disposed) return
+    work.asking.abort()
     this.closeRows(work)
     for (const p of generatedImages(this.o.configDir, this.threadId, work.startedAt)) if (!work.shown.has(p)) this.emit({ type: 'image', path: p })
     const stopped = this.interrupted
@@ -681,16 +729,20 @@ export class CodexLiveRuntime implements AgentRuntime {
 
   /**
    * Agents run without asking, so the program should have no question. If it has one, the person answers it; where
-   * nobody can, or for a question this app does not know, the answer is no, never silence.
+   * nobody can, or for a question this app does not know, the answer is no, never silence. The same for a question
+   * from another conversation, or from a turn that is not the one under way: a yes there would allow something unseen.
    */
-  private async answer(method: string, p: Record<string, unknown>): Promise<unknown> {
+  private async answer(method: string, p: Record<string, unknown>, current: boolean): Promise<unknown> {
     const work = this.work
-    const nobody = !work || this.interrupted || this.disposed || !!this.o.jsonOnly || !!this.o.guard
+    const turn = work?.turnId
+    const thread = p.threadId ?? p.conversationId
+    const elsewhere = !turn || (thread != null && thread !== this.openId) || (p.turnId != null && p.turnId !== turn)
+    const nobody = !current || elsewhere || this.interrupted || this.disposed || !!this.o.jsonOnly || !!this.o.guard
     const ask = async (toolName: string, title: string, input: unknown, detail?: unknown): Promise<'allow' | 'always' | 'deny'> => {
       if (nobody) return 'deny'
-      const { decision } = await this.o.host.askPermission({ toolName, title, detail: typeof detail === 'string' && detail ? detail : undefined, input, canRemember: false, signal: work!.stop.signal })
-      // An answer that comes after Stop, or for a reply that has ended, allows nothing.
-      return this.work === work && !this.interrupted && !this.disposed ? decision : 'deny'
+      const { decision } = await this.o.host.askPermission({ toolName, title, detail: typeof detail === 'string' && detail ? detail : undefined, input, canRemember: false, signal: work!.asking.signal })
+      // An answer that comes after Stop, or for a turn that has ended, allows nothing.
+      return this.work === work && work!.turnId === turn && !this.interrupted && !this.disposed ? decision : 'deny'
     }
     switch (method) {
       case 'item/commandExecution/requestApproval':
@@ -721,7 +773,7 @@ export class CodexLiveRuntime implements AgentRuntime {
         const rows = (p.questions as { id: string; header?: string; question: string; isSecret?: boolean; options?: { label: string; description?: string }[] | null }[]) || []
         // Nothing secret is ever typed into a chat.
         const specs: QuestionSpec[] = rows.filter((q) => !q.isSecret).map((q) => ({ question: q.question, header: q.header, options: q.options || [] }))
-        const said = nobody || !specs.length ? null : await this.o.host.askQuestion(specs, work!.stop.signal)
+        const said = nobody || !specs.length ? null : await this.o.host.askQuestion(specs, work!.asking.signal)
         return { answers: Object.fromEntries(rows.map((q) => [q.id, { answers: said?.[q.question] ? [said[q.question]] : [] }])) }
       }
       default:
@@ -740,6 +792,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     if (!work || this.interrupted) return
     this.interrupted = true
     work.stop.abort()
+    work.asking.abort()
     if (work.turnId) await this.stopTurn(work)
   }
 
@@ -777,6 +830,7 @@ export class CodexLiveRuntime implements AgentRuntime {
     this.disposed = true
     clearTimeout(this.work?.stopTimer)
     this.work?.stop.abort()
+    this.work?.asking.abort()
     this.work?.settle?.({ stopped: true })
     this.work = null
     const wire = this.wire
@@ -787,6 +841,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   // ---- The older way ----
 
   private async runOld(input: TurnInput, work: Work): Promise<void> {
+    this.starting = null
     await this.letGo()
     if (this.disposed) return
     if (this.interrupted) return this.finish(work, { stopped: true })
@@ -819,7 +874,7 @@ export class CodexLiveRuntime implements AgentRuntime {
   }
 }
 
-interface OwnConfig { model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[] } | null }
+interface OwnConfig { model?: string | null; model_reasoning_effort?: string | null; service_tier?: string | null; sandbox_workspace_write?: { writable_roots?: string[]; exclude_tmpdir_env_var?: boolean; exclude_slash_tmp?: boolean } | null }
 
 /** One message out of several, in the order they were said. */
 function joined([first, ...rest]: TurnInput[]): TurnInput {

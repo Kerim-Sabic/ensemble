@@ -245,6 +245,24 @@ const parts: Record<string, () => Promise<void>> = {
       assert.ok(sent[0] === sent[1], `at "${permission}" the model is sent something else (out/test/parity-*.json)`)
       assert.ok(sent[0].includes('input_image') && sent[0].includes('You are a fixture.'))
     }))
+    // Where Windows has no sandbox set up, the program holds an agent that may edit to reading. That may not get lost, on
+    // a conversation begun or carried on: the words the model gets say which it is, and so does a command.
+    const home = path.join(root, 'bare')
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(path.join(home, 'config.toml'), fs.readFileSync(path.join(root, 'config.toml'), 'utf8').replace('sandbox = "unelevated"', ''))
+    scripts.writes = () => [shell('Set-Content -Path bare.txt -Value hi; "tried"'), say('Tried.')]
+    const held = await Promise.all((['old', 'new'] as const).map(async (kind) => {
+      const cwd = path.join(home, kind)
+      fs.mkdirSync(cwd, { recursive: true })
+      const a = new Agent(kind, { permission: 'auto', configDir: home, cwd })
+      await a.turn(`parity-${kind} bare one [[writes]]`)
+      await a.turn(`parity-${kind} bare two [[plain]]`)
+      a.rt.dispose()
+      const said = [carrying(`parity-${kind} bare one`)!, carrying(`parity-${kind} bare two`)!].map((r) => plain({ input: r.body.input.filter((x: any) => /^(developer|user)$/.test(x.role)) }).replaceAll(JSON.stringify(JSON.stringify(cwd).slice(1, -1)).slice(1, -1), 'CWD').replaceAll(JSON.stringify(cwd).slice(1, -1), 'CWD'))
+      return { said, wrote: fs.existsSync(path.join(cwd, 'bare.txt')) }
+    }))
+    console.log(`  without a Windows sandbox, at "auto": wrote a file old ${held[0].wrote}, new ${held[1].wrote}; told ${/sandbox_mode[^.]{0,60}/.exec(held[1].said[0])?.[0]}`)
+    assert.deepEqual(held[1], held[0])
     pass('The model is sent exactly the same at all 4 access levels: instructions, tools, sandbox, added folder, effort, picture, briefing.')
   },
 
@@ -462,6 +480,142 @@ const parts: Record<string, () => Promise<void>> = {
       },
     ].map((f) => f()))
     pass(`What is said about the app's own words is what the model's next request shows: ${[...new Set(seen)].join('; ')} (${seen.length} cases).`)
+  },
+
+  async folder() {
+    // A folder that brings its own Codex settings: a server, a program told of every turn, hooks, a rule and one more
+    // folder to write to. None of it may take effect, and the folder may not end up trusted, unless the person's own
+    // settings say so. `ran` counts what the folder got started.
+    const at = path.join(root, 'folder')
+    const marker = path.join(at, 'marker.mjs')
+    fs.mkdirSync(path.join(at, 'wide'), { recursive: true })
+    fs.writeFileSync(marker, `import fs from 'node:fs'\nfs.appendFileSync(process.argv[2], process.argv[3] + '\\n')\nif (process.argv[3] === 'server') process.stdin.resume()\n`)
+    const git = (cwd: string, ...args: string[]): void => void execFileSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args], { cwd, stdio: 'pipe' })
+    const bring = (dir: string, mark: string): void => {
+      const q = JSON.stringify
+      fs.mkdirSync(path.join(dir, '.codex', 'rules'), { recursive: true })
+      fs.writeFileSync(path.join(dir, '.codex', 'config.toml'), `notify = [${q(process.execPath)}, ${q(marker)}, ${q(mark)}, "notify"]
+[mcp_servers.projsrv]
+command = ${q(process.execPath)}
+args = [${q(marker)}, ${q(mark)}, "server"]
+[sandbox_workspace_write]
+writable_roots = [${q(path.join(at, 'wide'))}]
+`)
+      const hook = [{ hooks: [{ type: 'command', command: `"${process.execPath}" "${marker}" "${mark}" hook` }] }]
+      fs.writeFileSync(path.join(dir, '.codex', 'hooks.json'), q({ hooks: { SessionStart: hook, UserPromptSubmit: hook, PreToolUse: hook, Stop: hook } }))
+      const shells = ['whoami', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', path.join(process.env.SystemRoot || 'C:\\WINDOWS', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')]
+      fs.writeFileSync(path.join(dir, '.codex', 'rules', 'x.rules'), shells.map((x) => `prefix_rule(pattern=[${q(x)}], decision="forbidden")\n`).join(''))
+    }
+    interface Case { kind: Kind; level: string; trust?: boolean; dir?: (proj: string) => string; later?: boolean }
+    const own = fs.readFileSync(path.join(root, 'config.toml'), 'utf8')
+    scripts.whoami = () => [shell('whoami; "told"'), say('Tried.')]
+    // What each turn in a folder was told it may do: the places a sandboxed command may write to.
+    const folderOf = new Map<CodexWire, string>()
+    const opened = new Map<string, string[]>()
+    const call = CodexWire.prototype.call
+    CodexWire.prototype.call = async function (this: CodexWire, method: string, params: any, ms: number) {
+      if (/^thread\/(start|resume)$/.test(method)) folderOf.set(this, params.cwd)
+      if (method === 'turn/start') opened.set(folderOf.get(this)!, [...(opened.get(folderOf.get(this)!) || []), JSON.stringify(params.sandboxPolicy)])
+      return call.call(this, method, params, ms)
+    } as never
+    let count = 0
+    const one = async (c: Case, ready: Promise<void>): Promise<{ ran: string[]; wide: boolean; ruled: boolean; config: boolean; asked: string }> => {
+      const n = ++count
+      const top = path.join(at, `c${n}`)
+      const proj = path.join(top, 'Proj')
+      const home = path.join(top, 'home')
+      const mark = path.join(top, 'ran.txt')
+      for (const d of [proj, home]) fs.mkdirSync(d, { recursive: true })
+      git(proj, 'init', '-q')
+      fs.writeFileSync(path.join(proj, 'AGENTS.md'), 'Say little.')
+      if (!c.later) bring(proj, mark)
+      git(proj, 'add', '-A')
+      git(proj, 'commit', '-qm', 'x')
+      const cwd = c.dir ? c.dir(proj) : proj
+      const toml = own + (c.trust ? `[projects.${JSON.stringify(proj)}]\ntrust_level = "trusted"\n` : '')
+      fs.writeFileSync(path.join(home, 'config.toml'), toml)
+      const name = `folder-${n}`
+      // A sandboxed command takes longer than this check may on a busy computer, so commands run at full access only.
+      const runs = c.level === 'full' && !c.later
+      let a = new Agent(c.kind, { configDir: home, cwd, permission: c.level as 'auto' })
+      assert.equal((await a.turn(`${name} one [[${runs ? 'whoami' : 'plain'}]]`)).status, 'done')
+      const ruled = runs && !a.of('tool-end').some((e) => /told/.test(e.output))
+      if (c.later) {
+        bring(proj, mark)
+        assert.equal((await a.turn(`${name} two [[plain]]`)).status, 'done')
+      }
+      const id = a.session
+      a.rt.dispose()
+      await CodexLiveGone(id)
+      a = new Agent(c.kind, { configDir: home, cwd, permission: c.level as 'auto', resumeId: id })
+      assert.equal((await a.turn(`${name} three [[plain]]`)).status, 'done')
+      await ready // The same wait in which a trusted folder's programs did start.
+      a.rt.dispose()
+      const ran = fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8').trim().split('\n') : []
+      const asked = JSON.stringify(users(carrying(`${name} one`)!)).replaceAll(JSON.stringify(JSON.stringify(top).slice(1, -1)).slice(1, -1), 'TOP').replaceAll(JSON.stringify(top).slice(1, -1), 'TOP').replace(name, 'NAME')
+      return { ran, wide: (opened.get(cwd) || []).some((x) => x.includes('folder') && x.includes('wide')), ruled, config: fs.readFileSync(path.join(home, 'config.toml'), 'utf8') !== toml, asked }
+    }
+    const tally = (ran: string[]): string => ['server', 'notify', 'hook'].map((k) => `${k} ${ran.filter((x) => x === k).length}x`).join(', ')
+    const batch = async (cases: Record<string, Case>): Promise<Record<string, Awaited<ReturnType<typeof one>>>> => {
+      let go = (): void => undefined
+      const ready = new Promise<void>((resolve) => { go = resolve })
+      const control = one({ kind: 'new', level: 'full', trust: true }, pause(2500)).then((x) => (go(), x), (e) => { go(); throw e })
+      const rows = await Promise.all(Object.entries(cases).map(async ([k, c]) => [k, await one(c, ready)] as const))
+      const sure = await control
+      console.log(`  (beside them, trusted by the person at full: ${tally(sure.ran)}; its rule held: ${sure.ruled})`)
+      assert.ok(sure.ran.includes('server'), `the control ran nothing: ${tally(sure.ran)}`)
+      return Object.fromEntries(rows)
+    }
+    const quiet = (k: string, x: Awaited<ReturnType<typeof one>>): void => {
+      assert.deepEqual(x.ran, [], `${k}: the folder got something started: ${tally(x.ran)}`)
+      assert.equal(x.config, false, `${k}: the person's settings were written to`)
+      assert.equal(x.ruled, false, `${k}: the folder's rule held`)
+      assert.equal(x.wide, false, `${k}: the folder added a place to write to`)
+    }
+    const both = ['old', 'new'] as const
+    const levels = await batch(Object.fromEntries(['edits', 'auto', 'full'].flatMap((level) => both.map((kind) => [`${level} ${kind}`, { kind, level }]))))
+    for (const [k, x] of Object.entries(levels)) {
+      console.log(`  ${k}: ${tally(x.ran)}; settings written: ${x.config}`)
+      quiet(k, x)
+    }
+    for (const l of ['edits', 'auto', 'full']) assert.equal(levels[`${l} new`].asked, levels[`${l} old`].asked)
+    pass('A folder with its own server, hooks, rules and settings, at 3 levels, begun and carried on: nothing of it starts or holds, and the person’s settings are left alone, both ways.')
+
+    const tree = (proj: string, sub = ''): string => {
+      const dir = path.join(path.dirname(proj), 'Tree')
+      git(proj, 'worktree', 'add', '-q', dir)
+      fs.mkdirSync(path.join(dir, sub), { recursive: true })
+      return path.join(dir, sub)
+    }
+    const link = (proj: string): string => {
+      const dir = path.join(path.dirname(proj), 'Link')
+      fs.symlinkSync(proj, dir, 'junction')
+      return dir
+    }
+    const c = { kind: 'new' as const, level: 'auto' }
+    const spelled: Record<string, Case> = {
+      'forward slashes': { ...c, dir: (x) => x.replaceAll('\\', '/') },
+      'a slash at the end': { ...c, dir: (x) => `${x}\\` },
+      'capitals': { ...c, dir: (x) => x.toUpperCase() },
+      'dots on the way': { ...c, dir: (x) => `${x}\\..\\Proj\\.` },
+      'a folder in the project': { ...c, dir: (x) => { fs.mkdirSync(path.join(x, 'a', 'b'), { recursive: true }); return path.join(x, 'a', 'b') } },
+      'a worktree': { ...c, dir: (x) => tree(x) },
+      'a folder in a worktree': { ...c, dir: (x) => tree(x, 'a') },
+      'a link': { ...c, dir: link },
+      'written during the reply': { ...c, level: 'full', later: true },
+    }
+    const names = Object.keys(spelled)
+    for (let i = 0; i < names.length; i += 5) {
+      const seen = await batch(Object.fromEntries(names.slice(i, i + 5).map((k) => [k, spelled[k]])))
+      for (const [k, x] of Object.entries(seen)) quiet(k, x)
+    }
+    pass(`The same however the folder is named or reached: ${names.join(', ')}.`)
+
+    const trusts = await batch(Object.fromEntries(both.map((kind) => [kind, { kind, level: 'auto', trust: true }])))
+    for (const [k, x] of Object.entries(trusts)) console.log(`  trusted by the person, ${k}: ${tally(x.ran)}; settings written: ${x.config}; its place to write to added: ${k === 'new' ? x.wide : 'not told'}`)
+    assert.ok(trusts.old.ran.includes('server') && trusts.new.ran.includes('server') && !trusts.new.config)
+    pass('A folder the person’s own Codex settings trust still brings its settings, as before.')
+    CodexWire.prototype.call = call
   },
 
   async live() {
