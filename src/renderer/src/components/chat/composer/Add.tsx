@@ -1,4 +1,4 @@
-import { AtSign, Crown, Mic, Paperclip, Plus, Repeat, Slash, Target, WandSparkles } from 'lucide-react'
+import { AtSign, Crown, Mic, Paperclip, Plus, Repeat, SquareSlash, Target, WandSparkles } from 'lucide-react'
 import type { Account, AccountStatus } from '@shared/types'
 import { IconButton, Kbd, Menu, MenuItem, MenuLabel, MenuSeparator } from '../../ui'
 import { Orb } from '../../Orb'
@@ -67,7 +67,7 @@ export function AddMenu({ onFiles, onType, onImprove, canImprove, onSpeak, kind,
     >
       <MenuItem icon={<Paperclip className={cls} strokeWidth={1.75} />} onSelect={onFiles}>Attach files</MenuItem>
       <MenuItem icon={<AtSign className={cls} strokeWidth={1.75} />} onSelect={() => onType('@')}>{line('Name a file or a person', '@')}</MenuItem>
-      <MenuItem icon={<Slash className={cls} strokeWidth={1.75} />} onSelect={() => onType('/')}>{line('All commands', '/')}</MenuItem>
+      <MenuItem icon={<SquareSlash className={cls} strokeWidth={1.75} />} onSelect={() => onType('/')}>{line('All commands', '/')}</MenuItem>
       <MenuSeparator />
       {onSpeak && <MenuItem icon={<Mic className={cls} strokeWidth={1.75} />} onSelect={onSpeak}>{line('Speak instead of typing', 'Alt+V')}</MenuItem>}
       <MenuItem icon={<WandSparkles className={cls} strokeWidth={1.75} />} disabled={!canImprove} onSelect={onImprove}>{line('Improve this message', 'Ctrl+Shift+E')}</MenuItem>

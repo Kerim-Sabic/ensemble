@@ -450,6 +450,17 @@ html[data-modal='true'] * {
   --surface-2: #1c2029;
   --surface-3: #262b37;
 }
+/* One quiet ring for every control that has the keys, in the whole window. It shows for the keyboard only. Not in the
+   layers above, so a stray `outline-none` cannot take it away. Rows of a menu or a list are tinted instead, and a few
+   controls that lie on a picture or a dark scene bring a ring of their own. A row as wide as its list, which would be
+   cut off at the list's edge, wears it inside. */
+:where(a[href], button, summary, select, [role='button'], [role='tab'], [role='switch'], [role='slider'], [role='separator'], [role='checkbox'], [role='radio'], [tabindex='0'], input:is([type='checkbox'], [type='radio'], [type='range'])):where(:not([role^='menuitem'], [role='option'], [role='menu'], [class*='focus-visible:shadow'], [class*='focus-visible:ring'])):focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--action) 64%, transparent);
+  outline-offset: 1px;
+}
+:where(.w-full, [role='tab'], [role='separator'], [data-ring='in']):where(:not([class*='focus-visible:shadow'], [class*='focus-visible:ring'], input, textarea)):focus-visible {
+  outline-offset: -2px;
+}
 [data-sidebar] [data-chat-row]:has([data-open-chat]:focus-visible) {
   box-shadow: inset 0 0 0 2px var(--action);
 }

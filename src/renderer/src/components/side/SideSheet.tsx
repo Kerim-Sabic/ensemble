@@ -83,19 +83,25 @@ function Sheet({ chatId }: { chatId: string }) {
   const inner = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const readied = useRef(0)
+  /** Where the sheet itself scrolled to: anywhere else is the person's doing. */
+  const moving = useRef(0)
   const open = turns.find(openTurn)
 
   useEffect(() => void loadSide(chatId), [chatId])
   useEffect(() => box.current?.focus({ preventScroll: true }), [chatId, wants])
 
-  // The newest answer stays in sight as it is written, unless the person has scrolled up to read.
+  // The newest question comes to the top and its answer is written below it, so an answer longer than the sheet is
+  // read from its beginning. It stays put once the person has scrolled.
   useLayoutEffect(() => {
     const el = scroller.current
     const body = inner.current
     if (!el || !body) return
     follow.current = true
     const seen = new ResizeObserver(() => {
-      if (follow.current) el.scrollTop = el.scrollHeight
+      const newest = body.lastElementChild as HTMLElement | null
+      if (!follow.current || !newest) return
+      moving.current = Math.min(newest.offsetTop - body.offsetTop, el.scrollHeight - el.clientHeight)
+      el.scrollTop = moving.current
     })
     seen.observe(body)
     seen.observe(el)
@@ -137,7 +143,7 @@ function Sheet({ chatId }: { chatId: string }) {
 
       <div ref={scroller} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line outline-none" onScroll={(e) => {
         const el = e.currentTarget
-        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+        follow.current = Math.abs(el.scrollTop - moving.current) < 24
       }}>
         {!loaded ? null : turns.length ? (
           <div ref={inner} className="px-4">{turns.map((t, i) => <Turn key={t.id} chatId={chatId} turn={t} leadId={lead} first={!i} />)}</div>

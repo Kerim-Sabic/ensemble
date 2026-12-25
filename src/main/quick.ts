@@ -78,10 +78,15 @@ export class QuickBar {
     this.asked = performance.now()
     if (this.idle) clearTimeout(this.idle)
     this.idle = null
+    // Already there, or on its way: it only takes the keys again, and what is being asked in it stays.
+    if (this.open && this.window && !this.window.isDestroyed()) {
+      if (this.ready && !this.deps.hidden) this.front(this.window)
+      return
+    }
     // Where the person is looking, taken before the bar is there.
-    if (!this.open) this.display = this.deps.electron.screen.getDisplayNearestPoint(this.deps.electron.screen.getCursorScreenPoint())
+    this.display = this.deps.electron.screen.getDisplayNearestPoint(this.deps.electron.screen.getCursorScreenPoint())
     const w = this.window && !this.window.isDestroyed() ? this.window : this.create()
-    const away = !this.hiddenAt ? -1 : this.open ? 0 : Date.now() - this.hiddenAt
+    const away = !this.hiddenAt ? -1 : Date.now() - this.hiddenAt
     this.open = true
     w.setBounds(placement(this.workArea(), this.content))
     // Windows sizes a window moved to a screen with another scaling by the old one: said again, it is right.
@@ -98,11 +103,13 @@ export class QuickBar {
     if (!w || w.isDestroyed() || !this.pending) return
     w.webContents.send('quick-show', this.pending)
     this.pending = null
-    if (!this.deps.hidden) {
-      w.show()
-      w.focus()
-      w.webContents.focus()
-    }
+    if (!this.deps.hidden) this.front(w)
+  }
+
+  private front(w: BrowserWindow): void {
+    w.show()
+    w.focus()
+    w.webContents.focus()
   }
 
   hide(): void {

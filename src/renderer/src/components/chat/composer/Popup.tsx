@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { FileText, Folder, Globe, Image, LayoutTemplate, Slash } from 'lucide-react'
+import { FileText, Folder, Globe, Image, LayoutTemplate, SquareSlash } from 'lucide-react'
 import { IMAGE_EXT } from '@shared/tools'
 import { cn } from '@/lib/util'
 import { Orb } from '../../Orb'
@@ -102,7 +102,7 @@ export function ComposerPopup({ popup, index, onPick, onHover, who, box }: { pop
               </button>
             ))
           : popup.items.map((c, i) => {
-              const Icon = (c.app && COMMAND_ICON[c.name]) || Slash
+              const Icon = (c.app && COMMAND_ICON[c.name]) || SquareSlash
               const was = popup.items[i - 1]
               const head = popup.q ? '' : c.recent ? (i ? '' : 'Used lately') : !was || was.recent || was.app !== c.app ? (c.app ? (was ? 'All commands' : '') : `What ${who || 'this teammate'} knows besides`) : ''
               return (

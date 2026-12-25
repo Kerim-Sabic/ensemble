@@ -106,7 +106,7 @@ export function commandRows(q: string, known: Command[] = [], o: { pinned?: bool
     const first = recent.flatMap((name) => all.filter((c) => c.name === name && !c.disabled).map((c) => ({ ...c, recent: true })))
     return [...first, ...all.filter((c) => !first.some((f) => f.name === c.name))]
   }
-  return all
+  const found = all
     .map((c, i) => {
       const name = c.name.toLowerCase()
       const also = PLAIN[c.name]?.also || ''
@@ -115,8 +115,8 @@ export function commandRows(q: string, known: Command[] = [], o: { pinned?: bool
     })
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s || a.i - b.i)
-    .slice(0, o.most ?? 12)
-    .map((x) => x.c)
+  // With a good find on top, the far ones only stand in the way.
+  return found.filter((x) => x.s >= found[0].s * 0.62).slice(0, o.most ?? 12).map((x) => x.c)
 }
 
 // ───────────── people, files and results ─────────────
