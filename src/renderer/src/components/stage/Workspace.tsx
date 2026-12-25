@@ -94,8 +94,7 @@ export function Workspace() {
   const full = useStage((s) => s.full)
   const set = useStage((s) => s.set)
 
-  // "On the side" is a sheet over the work now, not a place of its own.
-  const now: View = view !== 'side' && (isGlobalView(view) || chatId) ? view : 'chat'
+  const now: View = isGlobalView(view) || chatId ? view : 'chat'
   const stage = chatId && onStage(now) ? now : null
   const room = chatWidth(area, picked)
   const width = stage && !full ? room : null

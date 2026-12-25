@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { ChevronRight, Redo2, Undo2 } from 'lucide-react'
-import type { UndoDiff, UndoDoubt, UndoFile, UndoPreview, UndoRequest } from '@shared/undo'
+import { unended, type UndoDiff, type UndoDoubt, type UndoFile, type UndoPreview, type UndoRequest } from '@shared/undo'
 import { useStore, workingIn } from '@/store'
 import { api, cn, errorText } from '@/lib/util'
 import { splitPath } from '@/lib/derive'
@@ -137,7 +137,7 @@ function Body({ chatId, reqId }: { chatId: string; reqId: string }) {
   ].filter((g) => g.files.length)
   return (
     <Modal open onClose={() => !busy && close(null)} title="Undo changes" width={720}
-      description={title ? `The files you tick go back to how they were before “${title}”.` : 'The files you tick go back to how they were before the request.'}>
+      description={title ? `The files you tick go back to how they were before “${unended(title)}”. The conversation stays.` : 'The files you tick go back to how they were before the request. The conversation stays.'}>
       <div className="flex min-h-0 flex-col" data-undo-dialog>
         {!preview ? (
           <p className="px-6 py-10 text-center text-[13px] text-ink-3">Looking at the files…</p>

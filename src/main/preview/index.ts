@@ -3,12 +3,12 @@
 import { protocol } from 'electron'
 import type { Results } from './results'
 import { SITE_PRIVILEGES, SITE_SCHEME, serveSite } from './site'
-import { PREVIEW_SANDBOX, PreviewFrames, type FrameHost } from './frame'
+import { PreviewFrames, type FrameHost } from './frame'
 
-export { PREVIEW_SANDBOX, SITE_PRIVILEGES, SITE_SCHEME }
+export { SITE_PRIVILEGES, SITE_SCHEME }
 
 /** The calls only the window's own page may make: never a frame inside it. */
-export const PREVIEW_CALLS = new Set(['result', 'previewOpen', 'previewClose', 'previewOnline', 'previewPoint', 'previewWhere', 'previewScroll', 'previewTry', 'previewShot', 'devStart', 'devStop'])
+export const PREVIEW_CALLS = new Set(['result', 'previewOpen', 'previewBack', 'previewClose', 'previewOnline', 'previewPoint', 'previewWhere', 'previewScroll', 'previewTry', 'previewShot', 'devStart', 'devStop'])
 
 let frames: PreviewFrames | null = null
 
@@ -32,13 +32,14 @@ export function previewHandlers(results: () => Results): Record<string, (...args
   }
   return {
     result: (chatId: string) => results().state(String(chatId)),
-    previewOpen: (chatId: string, shownId: string) => results().openPreview(String(chatId), String(shownId)),
+    previewOpen: (chatId: string, shownId: string, v?: number) => results().openPreview(String(chatId), String(shownId), typeof v === 'number' ? v : undefined),
+    previewBack: (chatId: string, shownId: string, v: number, go: boolean) => results().bringBack(String(chatId), String(shownId), Number(v), go === true),
     previewClose: (id: string) => results().closePreview(String(id)),
     previewOnline: (id: string, on: boolean) => results().online(String(id), on === true),
-    previewPoint: (id: string, at: { x: number; y: number; up?: number }) => frame().point(String(id), at),
+    previewPoint: (id: string, at: { x: number; y: number; up?: number; selector?: string }) => frame().point(String(id), at),
     previewWhere: (id: string, selectors: string[]) => frame().where(String(id), selectors),
     previewScroll: (id: string, by: { x: number; y: number }) => frame().scroll(String(id), by),
-    previewTry: (id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null) => frame().attempt(String(id), String(selector), change),
+    previewTry: (id: string, selector: string, change: { styles?: Record<string, string>; words?: string; picture?: string } | null) => frame().attempt(String(id), String(selector), change),
     previewShot: (id: string, box?: { x: number; y: number; w: number; h: number }) => frame().shot(String(id), box),
     devStart: (chatId: string, script: string) => results().devStart(String(chatId), String(script)),
     devStop: (chatId: string) => results().dev.stop(String(chatId)),

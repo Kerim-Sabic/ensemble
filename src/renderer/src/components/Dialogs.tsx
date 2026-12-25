@@ -374,7 +374,7 @@ function WorkCopyRows() {
       <SRow
         label="Clean up finished work copies"
         keywords={COPIES_WORDS}
-        hint="Removes a finished task’s unused copy. Unsaved changes are never removed."
+        hint="Removes the copy a finished task worked in, once nobody has used it for this long. Unsaved changes are never removed. Work saved in your project stays there. Everything else in the copy is kept for 30 days, then deleted."
       >
         <Segmented<string>
           value={String(cleanDays(chosen))}
@@ -774,20 +774,20 @@ export function SettingsDialog() {
 
         <Page title="Permissions" lede="How much the team may do without checking with you.">
         <Section title="Permissions">
-          <SRow label="New chats start with" keywords={`default permission approval approve confirm safety sandbox access level privacy security ${PERMISSIONS.map((p) => `${p.label} ${p.hint}`).join(' ')}`} hint="Each chat can change this in its title bar.">
+          <SRow label="New chats start with" keywords={`default permission approval approve confirm safety sandbox access level privacy security ${PERMISSIONS.map((p) => `${p.label} ${p.hint}`).join(' ')}`} hint="Each chat can change this under its message box.">
             <Picker<PermissionLevel> value={settings.defaultPermission} width={300} options={PERMISSIONS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} onChange={(defaultPermission) => set({ defaultPermission })} />
           </SRow>
           <SRow
             label="At full access, ask me before spending money"
             keywords="pay payments purchase buy order card checkout approve approval confirm"
-            hint="Off, the Operator pays by itself after a second model has checked."
+            hint="Off by default: the Operator then pays by itself, after a second model has checked."
           >
             <Toggle checked={!!settings.fullAccessAsk?.spend} onChange={(spend) => set({ fullAccessAsk: { ...settings.fullAccessAsk, spend } })} label="At full access, ask me before spending money" />
           </SRow>
           <SRow
             label="At full access, ask me before sending messages in my name"
             keywords="email mail post posts sms approve approval confirm"
-            hint="Off, emails and posts that fit the errand go out without asking."
+            hint="Off by default: emails and posts that fit the errand then go out without asking."
           >
             <Toggle checked={!!settings.fullAccessAsk?.send} onChange={(send) => set({ fullAccessAsk: { ...settings.fullAccessAsk, send } })} label="At full access, ask me before sending messages in my name" />
           </SRow>
@@ -1016,6 +1016,8 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
       { keys: ['Ctrl', '4'], what: 'Team: who is talking to whom' },
       { keys: ['Ctrl', '5'], what: 'Sources: what the answer stands on' },
       { keys: ['Ctrl', 'I'], what: 'Show or hide the activity panel' },
+      { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
+      { keys: ['?'], what: 'The same, when you are not writing' },
       { keys: ['Esc'], what: 'Stop the reply (twice when several work)' },
     ],
   },
@@ -1024,7 +1026,6 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; what: string; desktopC
     keys: [
       { keys: ['Enter'], what: 'Send' },
       { keys: ['Shift', 'Enter'], what: 'New line' },
-      { keys: ['Alt', 'Enter'], what: 'Ask on the side while the team works' },
       { keys: ['Alt', 'Shift', 'Enter'], what: 'Send after this reply' },
       { keys: ['Tab'], what: 'Take the suggested message' },
       { keys: ['@'], what: 'Message one teammate' },
@@ -1356,7 +1357,7 @@ export function Palette() {
               <History /> Time machine
             </Command.Item>
             <Command.Item className={itemClass} value="ask on the side question while it works what is left why" onSelect={go(() => openSide(chatId))}>
-              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['/side']} />
+              <MessageCircleQuestion /> <span className="flex-1">Ask on the side</span> <Hint keys={['Alt', 'Enter']} />
             </Command.Item>
             <Command.Item className={itemClass} value="goal keep working until done set a goal" onSelect={go(() => seedComposer('/goal '))}>
               <Target /> <span className="flex-1">Set a goal for this chat</span> <Hint keys={['Alt', 'G']} />

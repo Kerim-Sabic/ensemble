@@ -4,64 +4,58 @@ What changed in each version of Ensemble. Earlier versions are described on the 
 
 ## 9.0.0 (2026-12-25)
 
-Faster, and you can watch it work.
-The work now opens beside the chat, you can point at a result and say what to change, and you can ask from any program.
+Faster, calmer, and you can watch it work. Point at a result to change it, and take back what a request changed.
 
-### The work, beside the chat
-- On a wide window your chat stays on the left. The work opens next to it: **Live** while the team works, the **Result** when there is one, **Sources** when research ends. **Chat**, **Live**, **Result** and **Team** are at the top.
-- **Live** shows what each agent is doing right now: a file as it is written, a command and what it prints, the pages it opens. Drag the timeline back to see any earlier moment.
+### Watch it work
+- On a wide window your chat stays on the left. **Live** opens beside it when work starts and shows each agent: the file being written, the command and what it prints. Drag the timeline back to any earlier moment.
+- When the work ends, the **Result** or the **Sources** take its place. While the team works, the view does not jump around.
+- Links the team opened are numbered, and a link nobody opened says **not opened**. **Sources** lists what an answer used.
 
 ### Change a result by pointing at it
-- A page or a running program opens beside the chat, at phone, tablet or desktop size. A card with a picture of it sits under the answer.
-- Point at anything and say what should change. Mark several spots and send them in one message. Try another size, colour or wording on the page first.
-- Hold **B** to compare with how it was before.
-- TODO-LOOK: Before it answers, Ensemble opens every page the team makes at desktop and phone width and tells the team what is broken.
+- A page or a running program opens beside the chat. Click a spot, say what should change, and send several marks at once.
+- Every version stays within reach: compare an older one, or choose **Bring this version back**. Select words in an answer to ask about them or have them changed.
+- Before you look, Ensemble opens each page and program the team made, at desktop and phone width, and tells the agent what is broken. When it is not certain, it says nothing.
 
-### A start page that knows your folder
-- It shows what needs you, what is at work, good next steps for the folder you picked, and what was finished lately. The next steps come from facts on your computer, such as a failing check or changes nobody saved to Git.
-- New here? Three ready requests show what a team is for. None of them changes your files.
+### Take back what a request changed
+- **Undo changes** under the answer shows the files, who changed each, and takes back the ones you tick. It covers agents and commands, and **Bring changes back** reverses it.
+- Not covered: work you merge from a task's own copy, files your `.gitignore` leaves out, and files over 5 MB. Very large folders, and the first request in a very large project, may have no undo.
 
-### Answers you can check
-- A link the team opened gets a number. Point at it for the page, and for the words on it when Ensemble kept them. A link nobody opened says **not opened**.
-- **Sources** lists what the answer used. **Copy as references** takes the list with you, and **Have it checked** asks the team to open what it missed.
+### A calmer app
+- Finished work closes with one card: what was made, how long it took, what passed or failed and what nobody has verified. The button beside an open point only writes your next request. You press Send.
+- The message box shows **+**, the way of working and **Send**. The folder and permission stand under it.
+- The start page says what matters most now, with one button. One number counts what needs you, everywhere.
+- **While you were away** is a short note: **Needs you**, **Went wrong**, **Got done**.
+- Changes that wait for your review are called out, and **Merge all** takes them in one go.
+- **What's new** is a tour now, with buttons that open the real thing.
 
 ### Ask without stopping anyone
-- Press **Alt+Enter** while the team works, or type `/side`, and ask a question about the chat. The team never sees it.
-- Press **Alt+Shift+Space** over any program for a small bar. Ask, attach what you copied or a picture of your screen, and carry on where you were.
+- Press **Alt+Enter** while the team works, or type `/side`, to ask about the chat. **Take into the chat** brings the answer along.
+- Press **Alt+Shift+Space** over any program for a small bar.
 
 ### Less waiting
-- Agents start with the files your request is most likely about, so they spend less time looking around.
-- A finished report reaches the agent that asked at once. Before, it could lie unread for minutes.
-- ChatGPT agents keep one program open and take your words while they work. In our local test a second message reached it in 0.05 seconds instead of 0.57. If your plan includes a faster mode, you can choose it under **Speed**.
-- The window used 0.2 processor cores instead of 0.7 with a team at work in our local test, and Ensemble wrote 20 MB to disk instead of 334 MB in three minutes.
-
-### Time you can plan around
-- Before you send, Ensemble says how long work like this usually takes you. While it runs, it says about how much is left. This starts once it has seen a few similar jobs.
-- Under **Ready in** you can say when you need it. The team does what matters most first. Nothing is cut off when the time is over.
-- An agent that repeats the same failing step is told to step back. If it goes on, someone else hears of it.
-
-### A calmer chat
-- Finished work folds into one line with what came of it. A strip above the message box shows who does what while it runs.
-- Changes that wait for your review are called out, and **Merge all** takes them in one go.
-- **Mission control** now holds **Now**, **Inbox**, **Watches** and **Usage**.
+- In our local test with 300 chats on a busy computer, the message box is ready 0.9 seconds after starting instead of 1.6 in 8.7.
+- Agents start with the likely files and are told which commands take long, and **Live** shows what is usual, such as "usually 40 s". A finished report reaches the agent that asked at once.
+- ChatGPT agents keep one program open and take your words while they work: 0.05 seconds instead of 0.57 in our local test. A faster mode in your plan shows under **Speed**.
+- With a team at work, the window used 0.2 processor cores instead of 0.7 in our local test.
+- Ensemble says how long work like yours usually takes, and how much is left, after a few similar jobs. Set **Ready in** to say when you need it.
 
 ### Changed
-- The work opens beside the chat by itself. Turn off **Settings → General → Open the work beside the chat** to open it yourself.
-- **Ctrl+1** to **Ctrl+4** are now Chat, Live, Result and Team. The same key again closes it.
-- **Alt+Shift+Space** opens the small ask bar. It used to bring up the window.
-- While the team works, **Alt+Enter** asks on the side. To send after the reply, press **Alt+Shift+Enter**.
-- In Auto, a second agent checks the result only when the work is risky or hard, and agents hand work to others less often. **Max** works as before.
-- Ensemble makes a map of your project's files on your computer. Turn off **Settings → Team → Know my projects** to stop it.
-- An agent going in circles is noticed. Turn off **Notice when an agent goes in circles** in the same place.
-- The lead reads each report as it comes in. **Read finished reports together** brings back reading them in one go, which saves some allowance.
-- The recap box, the run line and the strip of agents at the top are gone. The strip above the message box takes their place.
+- The work opens beside the chat by itself. Turn off **Settings → General → Open the work beside the chat** to stop that.
+- **Ctrl+1** to **Ctrl+5** are now Chat, Live, Result, Team and Sources.
+- **Alt+Shift+Space** opens the small bar. It used to bring up the window.
+- While the team works, **Alt+Enter** asks on the side, and so does **?** when you are not typing. To send after the reply, press **Alt+Shift+Enter**.
+- Three things are on by default: **Keep a way back** (copies of your files stay on this computer for 14 days), **Know my projects** (a map of your files, made here) and **Notice when an agent goes in circles**.
+- In Auto, a second agent checks only risky or hard work, and agents hand work on less often. **Max** works as before.
+- The lead reads each report as it comes. **Read finished reports together** saves some allowance.
+- **Settings** keeps rarer rows under **Advanced**, with plainer names. A search finds them all.
+- The model name moved under **+** (**Model**), as did goals, loops, **Send to** and **Improve this message**. Your accounts are under **Accounts** in the sidebar, and **Team** has a **Map** and a **List**.
+- **Mission control** now holds **Now**, **Inbox**, **Watches** and **Usage**.
+- The recap box, the run line and the strip of agents at the top are gone. One line above the message box takes their place.
 
 ### Fixed
-- On a busy computer, a test run that passed could be shown as out of date.
-- The count of changed lines no longer includes the lines that only stand around a change.
-- After you stopped a reply, words it had already taken in could be given to the agent a second time.
+- After you stopped a reply, words it had already taken in could reach the agent a second time.
 - A project folder can no longer start its own programs through a ChatGPT agent or have itself recorded as trusted.
-- Two libraries the Operator uses were updated with security fixes.
+- Two libraries the Operator uses have security fixes.
 
 ## 8.7.0 (2026-12-22)
 

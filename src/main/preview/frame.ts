@@ -3,22 +3,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { BrowserWindow, WebContents, WebFrameMain } from 'electron'
-import { cleanBox, cleanPoint, type Box, type PointedAt } from '@shared/preview'
+import { PICTURE, cleanBox, cleanPoint, type Box, type PointedAt } from '@shared/preview'
 import { alike, type FrameSide, type Results } from './results'
 import { SITE_SCHEME } from './site'
-import { KEEP_SCROLL, LINKS, POINT, RESTYLE, SCROLL, TELL, TRY, WHERE } from './point'
+import { KEEP_SCROLL, LINKS, POINT, PRESS, RESTYLE, SCROLL, TELL, TRY, WHERE } from './point'
 
 export interface FrameHost {
   window(): BrowserWindow | null
-  openExternal(url: string): void
 }
 
 /** A page that does not answer (it is stuck in a loop of its own) is not waited for. */
 const ANSWER = 400
-/** One click opens one page in the person's browser. */
-const APART = 1_000
-/** What the window's frame may do. Leaving for another page needs a click, which Chromium itself holds the page to. */
-export const PREVIEW_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation'
 
 /** net::ERR_BLOCKED_BY_CSP */
 const BLOCKED = -30
@@ -39,10 +34,18 @@ async function prune(dir: string): Promise<void> {
   for (const f of all.slice(0, Math.max(0, all.length - 300))) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined)
 }
 
+/** A picture file as an address that holds it, or null when it is none or too large to try. */
+async function asData(file: string): Promise<string | null> {
+  const kind = PICTURE.exec(file)?.[1].toLowerCase()
+  const st = kind && path.isAbsolute(file) ? await fs.promises.stat(file).catch(() => null) : null
+  if (!kind || !st?.isFile() || st.size > 15 * 1024 * 1024) return null
+  const bytes = await fs.promises.readFile(file).catch(() => null)
+  return bytes && `data:image/${kind === 'svg' ? 'svg+xml' : kind === 'jpg' ? 'jpeg' : kind};base64,${bytes.toString('base64')}`
+}
+
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-100_000, Math.min(100_000, v)) : 0)
 
 export class PreviewFrames implements FrameSide {
-  private left = 0
   private guarded = new WeakSet<WebContents>()
   private keep = new Map<string, { x: number; y: number }>()
   /** Which open page a frame last held, and how often a page that sent itself away was put back. */
@@ -104,8 +107,9 @@ export class PreviewFrames implements FrameSide {
 
   // ----- what the window asks -----
 
-  async point(id: string, at: { x: number; y: number; up?: number }): Promise<PointedAt | null> {
-    return cleanPoint(await this.run(this.frame(id), `(${POINT})(${num(at?.x)},${num(at?.y)},${Math.min(40, Math.max(0, num(at?.up)))})`))
+  async point(id: string, at: { x: number; y: number; up?: number; selector?: string }): Promise<PointedAt | null> {
+    const one = typeof at?.selector === 'string' && at.selector.length <= 300 ? at.selector : ''
+    return cleanPoint(await this.run(this.frame(id), `(${POINT})(${num(at?.x)},${num(at?.y)},${Math.min(40, Math.max(0, num(at?.up)))},${JSON.stringify(one)})`))
   }
 
   /** Where these elements are now. Null when the page did not answer. */
@@ -120,7 +124,7 @@ export class PreviewFrames implements FrameSide {
     await this.run(this.frame(id), `(${SCROLL})(${num(by?.x)},${num(by?.y)})`)
   }
 
-  async attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null): Promise<void> {
+  async attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string; picture?: string } | null): Promise<void> {
     if (!selector || selector.length > 300) return
     const styles: Record<string, string> = {}
     for (const [k, v] of Object.entries(change?.styles || {}).slice(0, 12)) {
@@ -128,7 +132,9 @@ export class PreviewFrames implements FrameSide {
       if (/^-{0,2}[a-z][a-z-]{1,40}$/.test(k) && typeof v === 'string' && v.length <= 120 && !/url\s*\(|image-set|[;{}<>\\]/i.test(v)) styles[k] = v
     }
     const words = typeof change?.words === 'string' ? change.words.slice(0, 2_000) : null
-    await this.run(this.frame(id), `(${TRY})(${JSON.stringify(selector)},${change ? JSON.stringify({ styles, words }) : 'null'})`)
+    // A picture of the person's own goes into the page as what it is, never as a way to its folder.
+    const picture = change?.picture ? await asData(change.picture) : null
+    await this.run(this.frame(id), `(${TRY})(${JSON.stringify(selector)},${change ? JSON.stringify({ styles, words, picture }) : 'null'})`, picture ? 2_000 : ANSWER)
   }
 
   async shot(id: string, box?: Box): Promise<string | null> {
@@ -191,18 +197,22 @@ export class PreviewFrames implements FrameSide {
   // ----- what the page may not do -----
 
   /**
-   * A frame asks to take the whole window somewhere: it never does. From an open page this is how a link to elsewhere
-   * arrives, right after a click (the sandbox lets nothing through without one), and it opens in the person's browser.
+   * A frame asks to take the whole window somewhere: it never does, and nothing opens for it either. Its sandbox stops
+   * this already. A link to elsewhere goes through the window, which shows the address first (result/LinkCard.tsx).
    * False when the window itself asks.
    */
-  leaves(from: WebFrameMain | null | undefined, url: string): boolean {
-    if (!from || !from.parent) return false
-    const to = elsewhere(url)
-    if (to && this.holds(from.url) && !this.holds(to) && Date.now() - this.left > APART) {
-      this.left = Date.now()
-      this.host.openExternal(to)
+  leaves(from: WebFrameMain | null | undefined): boolean {
+    return !!from?.parent
+  }
+
+  /** The open page a frame deeper inside belongs to. */
+  private inside(frame: WebFrameMain): boolean {
+    let f: WebFrameMain | null = frame
+    for (let i = 0; i < 8 && f?.parent; i++) {
+      if (f.parent === this.contents()?.mainFrame) return !!this.holds(f.url)
+      f = f.parent
     }
-    return true
+    return false
   }
 
   /** Goes over one window: what its frames may load, and what they may start. */
@@ -228,11 +238,16 @@ export class PreviewFrames implements FrameSide {
       if (n <= 2) void this.run(contents.mainFrame, `(()=>{for(const f of document.querySelectorAll('iframe'))if(f.getAttribute('src')===${JSON.stringify(open.src)}){f.src=${JSON.stringify(open.src)};return}})()`)
     })
     contents.on('frame-created', (_e, { frame }) => {
-      if (!frame || frame.parent !== contents.mainFrame) return
+      if (!frame?.parent) return
+      if (frame.parent !== contents.mainFrame) {
+        frame.on('dom-ready', () => { if (this.inside(frame)) void this.run(frame, `(${PRESS})()`) })
+        return
+      }
       frame.on('dom-ready', () => {
         const id = this.holds(frame.url)
         if (!id) return
         this.last.set(`${frame.processId}.${frame.routingId}`, id)
+        void this.run(frame, `(${PRESS})()`)
         void this.run(frame, `(${LINKS})()`)
         void this.run(frame, `(${TELL})()`)
         const at = this.keep.get(id)

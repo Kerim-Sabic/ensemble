@@ -4,6 +4,7 @@ import { FileText, MessageSquare, Search as SearchIcon } from 'lucide-react'
 import type { CortexHit } from '@shared/cortex-types'
 import type { SearchHit } from '@shared/types'
 import { api, cn } from '@/lib/util'
+import { useKeysBack } from '@/lib/keys-back'
 import { useStore } from '@/store'
 import { Kbd, Segmented } from '../ui'
 import { useCortex } from './cortexStore'
@@ -111,6 +112,7 @@ export function CortexSearch() {
     else if (e.key === 'Enter') (e.preventDefault(), go(rows[sel]))
   }
 
+  const back = useKeysBack(openState)
   return (
     <Dialog.Root open={openState} onOpenChange={setSearch}>
       <Dialog.Portal>
@@ -118,6 +120,7 @@ export function CortexSearch() {
         <Dialog.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={back}
           className="no-drag fixed top-[11vh] left-1/2 z-[60] w-[660px] max-w-[92vw] -translate-x-1/2 animate-pop overflow-hidden rounded-[18px] bg-raised shadow-pop outline-none"
         >
           <Dialog.Title className="sr-only">Search Cortex</Dialog.Title>

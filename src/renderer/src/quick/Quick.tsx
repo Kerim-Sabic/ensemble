@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { ArrowUp, Check, Clipboard, Copy, Folder, FileText, MonitorUp, Square, X } from 'lucide-react'
 import type { Attachment, Item } from '@shared/types'
-import { addRecent, clipInline, clipName, progressLine, quickWay, readRecent, RESUME_MS, screenAllowed, walk, withClip, type Recent } from '@shared/quick'
+import { addRecent, clipInline, clipName, giveBack, holds, progressLine, quickWay, readRecent, readUnsent, RESUME_MS, screenAllowed, startsAnew, UNSENT_KEY, walk, withClip, writeUnsent, type Box, type Recent } from '@shared/quick'
 import { Markdown } from '@/components/Markdown'
 import { VoiceButton } from '@/components/chat/composer/VoiceButton'
 import { attachmentsFrom } from '@/components/chat/composer/files'
@@ -59,13 +59,20 @@ function freshStart(): void {
   useStore.setState({ chatId: null, draftTo: null, draftLead: null, draftFolder: null, draftCwd: lastProject(), toasts: [] })
 }
 
+const gone = (kept: boolean): string => (kept ? 'That chat was deleted. What you wrote is still here, for a new chat.' : 'That chat was deleted.')
+
 const spoken = (i: Item): i is Extract<Item, { kind: 'user' | 'assistant' }> => (i.kind === 'user' && !i.withdrawn) || (i.kind === 'assistant' && !!i.text.trim())
 
 export function Quick() {
-  const [text, setText] = useState('')
-  const [files, setFiles] = useState<Attachment[]>([])
+  // What was written and not sent when this page's window was last let go, until its chat is open again.
+  const [before] = useState(() => readUnsent(localStorage.getItem(UNSENT_KEY)))
+  const back = useRef(before)
+  const [text, setText] = useState(before?.text || '')
+  const [files, setFiles] = useState<Attachment[]>(before?.files || [])
   // A longer copied text the person asked to send along. Shorter ones go straight into the box.
-  const [clip, setClip] = useState('')
+  const [clip, setClip] = useState(before?.clip || '')
+  // The bar was away long enough to start anew and is still in its old chat, for the words in the box.
+  const [kept, setKept] = useState(false)
   const [menu, setMenu] = useState<'folder' | 'who' | null>(null)
   const [recent, setRecent] = useState(-1)
   const [compact, setCompact] = useState(false)
@@ -78,7 +85,9 @@ export function Quick() {
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   // Which of the attachments are pictures of the screen.
-  const screens = useRef(new Set<string>())
+  const screens = useRef(new Set<string>(before?.screens))
+  // Whether anything in the box is not sent yet, for what happens later than the drawing: a timer, an answer to a call.
+  const held = useRef(false)
 
   const chatId = useStore((s) => s.chatId)
   const chat = useStore((s) => s.chats.find((c) => c.id === s.chatId))
@@ -86,6 +95,8 @@ export function Quick() {
   const ready = useStore((s) => s.ready)
   const home = useStore((s) => s.env.home)
   const cwd = useStore((s) => s.chats.find((c) => c.id === s.chatId)?.cwd || s.draftCwd || '')
+  const draftCwd = useStore((s) => s.draftCwd)
+  const draftLead = useStore((s) => s.draftLead)
   const lead = useStore((s) => focusOf(s))
   const who = useStore((s) => (lead ? s.members[lead] : undefined))
   const leadName = who?.name
@@ -133,12 +144,36 @@ export function Quick() {
     return () => mq.removeEventListener('change', follow)
   }, [])
 
+  // What is not sent is kept outside the page, with its chat. While a message is on its way the last state stays:
+  // should the page end just then, its words are there again rather than gone.
+  useLayoutEffect(() => {
+    held.current = sending || holds({ text, files, clip })
+    if (sending || back.current) return
+    const keep = writeUnsent({ text, files, clip, chatId, cwd: chatId ? null : draftCwd || null, lead: chatId ? null : draftLead, screens: [...screens.current] })
+    try {
+      if (keep) localStorage.setItem(UNSENT_KEY, keep)
+      else localStorage.removeItem(UNSENT_KEY)
+    } catch {
+      /* no room in the storage: the words are still in the box */
+    }
+  }, [text, files, clip, sending, chatId, draftCwd, draftLead, ready])
+
   // Events, and being opened and put away.
   useEffect(() => {
     let rest: ReturnType<typeof setTimeout> | undefined
     const atWork = (): boolean => {
       const s = useStore.getState()
       return Object.values(s.agents).some((a) => a.chatId === s.chatId && a.phase !== 'idle' && a.phase !== 'error')
+    }
+    // Words that were not sent go back to the chat they were written for, before the bar is shown.
+    const restore = async (): Promise<void> => {
+      const was = back.current
+      if (!was) return
+      const s = useStore.getState()
+      if (was.chatId && s.chats.some((c) => c.id === was.chatId)) await s.openChat(was.chatId)
+      else if (was.chatId) setNote(gone(true))
+      else useStore.setState({ ...(was.cwd ? { draftCwd: was.cwd } : {}), draftLead: s.accounts.some((a) => a.id === was.lead && a.enabled) ? was.lead : null })
+      back.current = null
     }
     const off = [
       api.onEvent((ev) => useStore.getState().receive(ev)),
@@ -147,28 +182,30 @@ export function Quick() {
         clearTimeout(rest)
         setMax(show.max)
         const before = useStore.getState().chatId
-        if (show.away < 0 || !before || (show.away > RESUME_MS && !atWork())) freshStart()
+        if (startsAnew({ away: show.away, chatId: before, atWork: atWork(), unsent: held.current })) freshStart()
+        setKept(!!before && held.current && show.away > RESUME_MS && !atWork())
         box.current?.focus()
         requestAnimationFrame(() => void api.quickShown(show.seq))
-        void load().then(() => {
+        void load().then(restore).then(() => {
           const s = useStore.getState()
-          if (before && !s.chats.some((c) => c.id === before)) setNote('That chat was deleted.')
-          if (!s.chatId) freshStart()
-        }, (e) => setNote(errorText(e)))
+          if (before && !s.chats.some((c) => c.id === before)) setNote(gone(held.current))
+          // An empty box starts anew; words for a new chat keep the folder and the teammate picked for them.
+          if (!s.chatId && (before || !held.current)) freshStart()
+        }).catch((e) => setNote(errorText(e)))
       }),
       // Put away, it gets ready for the next time: the first frame then is the right one.
       api.onQuickHidden(() => {
         setMenu(null)
         setCompact(false)
         setNote('')
-        setClip('')
+        setKept(false)
         setRecent(-1)
         clearTimeout(rest)
-        rest = setTimeout(() => !atWork() && freshStart(), RESUME_MS)
+        rest = setTimeout(() => !atWork() && !held.current && freshStart(), RESUME_MS)
       }),
       api.onQuickBlur(() => setCompact(true)),
     ]
-    void load().then(freshStart, () => undefined).then(() => api.quickReady())
+    void load().then(() => { freshStart(); return restore() }).catch(() => undefined).then(() => api.quickReady())
     const focus = (): void => {
       setCompact(false)
       box.current?.focus()
@@ -192,7 +229,7 @@ export function Quick() {
   const shown = useRef<string | null>(null)
   useEffect(() => {
     if (!chatId && shown.current && !chats.some((c) => c.id === shown.current)) {
-      setNote('That chat was deleted.')
+      setNote(gone(held.current))
       freshStart()
     }
     shown.current = chatId
@@ -232,11 +269,20 @@ export function Quick() {
 
   const send = async (): Promise<void> => {
     const words = text.trim()
-    if (sending || (!words && !files.length && !clip)) return
-    setSending(true)
-    setNote('')
-    stick.current = true
+    const sent: Box = { text, files, clip }
+    if (sending || back.current || !holds(sent)) return
     const attachments = files.filter((a) => !screens.current.has(a.path) || screenAllowed(chat, words))
+    const leftOut = attachments.length < files.length ? 'The picture of your screen was left out: this stays offline.' : ''
+    if (!words && !clip && !attachments.length) return setNote(leftOut)
+    // The box is free at once: only what goes is taken out of it, and a letter typed from here on stays.
+    setSending(true)
+    setText('')
+    setFiles([])
+    setClip('')
+    setRecent(-1)
+    setKept(false)
+    setNote(leftOut)
+    stick.current = true
     const way = quickWay(words, attachments.length)
     const question = words || (clip ? 'What I copied' : attachments[0]?.name || '')
     useStore.setState({ toasts: [] })
@@ -249,11 +295,18 @@ export function Quick() {
       },
     })
     setSending(false)
-    if (!ok) return
-    setText('')
-    setFiles([])
-    setClip('')
-    setRecent(-1)
+    if (ok) return
+    // Each is added to what stands there then: a refusal can come before the box was even drawn empty.
+    setText((text) => giveBack({ text, files: [], clip: '' }, sent).text)
+    setFiles((files) => giveBack({ text: '', files, clip: '' }, sent).files)
+    setClip((clip) => giveBack({ text: '', files: [], clip }, sent).clip)
+  }
+
+  /** By the person's own press the words leave the chat they were written for. */
+  const askAnew = (): void => {
+    freshStart()
+    setKept(false)
+    box.current?.focus()
   }
 
   /** Only on a press: until then the bar neither shows nor knows what was copied. */
@@ -304,7 +357,7 @@ export function Quick() {
     } else if (e.key === 'Enter' && !e.shiftKey && e.target === box.current && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void send()
-    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target === box.current && !text) {
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target === box.current && !text && !held.current) {
       e.preventDefault()
       earlier(e.key === 'ArrowDown' ? 1 : -1)
     }
@@ -339,6 +392,8 @@ export function Quick() {
   const folders = [...new Set(chats.map((c) => c.cwd).filter((p) => p && p !== home))].slice(0, 5)
   const problem = note || toasts.filter((t) => t.level !== 'info').at(-1)?.text || failed
   const started = !!chatId
+  // While a message is on its way its words are out of the box, and nothing new is offered for that moment.
+  const empty = !text && !sending
 
   const composer = (
     <div className={cn('q-drag shrink-0 px-3', started ? 'border-t border-line pt-2.5 pb-3' : 'pt-3 pb-3')}>
@@ -354,10 +409,10 @@ export function Quick() {
           }}
           onPaste={paste}
           aria-label={started ? 'Ask a follow-up' : 'Ask Ensemble'}
-          placeholder={started ? 'Ask a follow-up' : 'Ask Ensemble anything'}
+          placeholder={started ? 'Ask a follow-up' : sending ? '' : 'Ask Ensemble anything'}
           className={cn('q-box min-w-0 flex-1 bg-transparent px-1 py-1 leading-[1.5] outline-none placeholder:text-ink-3', started ? 'text-[14px]' : 'text-[17px]')}
         />
-        {!started && !text && recents().length > 0 && (
+        {!started && empty && !files.length && !clip && recents().length > 0 && (
           <span className="mb-1 flex shrink-0 items-center gap-1.5 pr-1 text-[12px] text-ink-4">
             <Kbd>↓</Kbd> earlier
           </span>
@@ -403,7 +458,7 @@ export function Quick() {
               <X />
             </button>
           </span>
-        ) : !text && (
+        ) : empty && (
           <button type="button" className="q-chip" onClick={() => void pasteCopied()}>
             <Clipboard />
             <span>Paste what you copied</span>
@@ -471,7 +526,7 @@ export function Quick() {
                 <Orb account={who} size={18} phase={working ? phase : undefined} live={working} />
                 <p className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-2">
                   {progress || (working ? activity || 'Thinking' : leadName)}
-                  {progress && !working && <Check className="size-3.5 text-ok" />}
+                  {progress.startsWith('Done') && <Check className="size-3.5 text-ok" />}
                 </p>
                 {working && (
                   <>
@@ -487,6 +542,7 @@ export function Quick() {
                     {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} {copied ? 'Copied' : 'Copy'}
                   </Button>
                 )}
+                {kept && !working && <Button size="sm" variant="soft" onClick={askAnew}>Ask in a new chat</Button>}
                 <Button size="sm" variant="ghost" onClick={toEnsemble}>
                   Go on in Ensemble <span className="text-[11px] text-ink-3">Ctrl+Enter</span>
                 </Button>

@@ -12,8 +12,6 @@ import { addChat, complete, type Act, type Facts, type Undoable } from './tries'
 /** Chats looked through, the newest first. What is older than that is no place to try something new. */
 const LOOK = 6
 
-type WithUndo = { undoList?(chatId: string): Promise<Undoable[]> }
-
 /** Looks up once, while the first scene plays, what there is to try things on. */
 export function useFacts(): Facts {
   const [facts, setFacts] = useState<Facts>(() => {
@@ -26,10 +24,9 @@ export function useFacts(): Facts {
       let f = facts
       const { chats, chatId } = useStore.getState()
       for (const c of [...chats].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LOOK)) {
-        const undoList = (api as unknown as WithUndo).undoList
         const [result, undos] = await Promise.all([
           api.result(c.id).catch(() => undefined),
-          undoList ? undoList(c.id).catch(() => []) : [],
+          api.undoList(c.id).catch((): Undoable[] => []),
           useStore.getState().ensureLoaded(c.id).catch(() => undefined),
         ])
         if (!on) return

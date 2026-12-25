@@ -4,7 +4,8 @@
 import { create } from 'zustand'
 import { openTurn, type SideEvent, type SideTurn } from '@shared/side'
 import { api, errorText } from '@/lib/util'
-import { isGlobalView, uiBus, useStore, type View } from '@/store'
+import { isGlobalView, useStore, type View } from '@/store'
+import { giveKeys, keysAt } from '@/lib/keys-back'
 
 interface SideState {
   threads: Record<string, SideTurn[]>
@@ -74,14 +75,21 @@ export const sideFits = (s: { chatId: string | null; view: View }): boolean => !
 export function openSide(chatId: string, draft?: string): void {
   if (draft) setSideDraft(chatId, draft)
   if (!sideFits(useStore.getState())) useStore.getState().setView('chat')
+  if (!useSide.getState().open) before = keysAt()
   useSide.setState((s) => ({ open: chatId, wants: s.wants + 1, ...(s.threads[chatId] ? { seen: { ...s.seen, [chatId]: lastDone(s.threads[chatId]) } } : {}) }))
 }
 
-/** Puts the sheet away. The cursor goes back to the message box; what was asked stays with the chat. */
-export function closeSide(back = true): void {
+/** Where the keys were when the sheet opened. */
+let before: HTMLElement | null = null
+
+/** Puts the sheet away; what was asked stays with the chat. The keys go back to where they were, or to the message box. */
+export function closeSide(back: boolean | 'box' = true): void {
   if (!useSide.getState().open) return
   useSide.setState({ open: null })
-  if (back) uiBus.dispatchEvent(new Event('focus-composer'))
+  const to = back === 'box' ? null : before
+  before = null
+  // Once the boxes the sheet stood in for are there again.
+  if (back) setTimeout(() => !useSide.getState().open && giveKeys(to))
 }
 
 /** An answer (or null: none) that goes with the next message of this chat. */

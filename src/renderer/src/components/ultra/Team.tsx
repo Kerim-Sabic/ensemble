@@ -91,7 +91,7 @@ export function OverflowChip({
   const faces = busyFirst(hidden, phases).slice(0, 3)
   return (
     <DropdownMenu.Root>
-      <Tip label={`${hidden.length} more in this chat${asks ? `, ${asks} ${asks === 1 ? 'needs' : 'need'} your OK` : busy ? `, ${busy} working` : ''}`}>
+      <Tip label={`${hidden.length} more in this chat${asks ? `, ${asks} ${asks === 1 ? 'needs' : 'need'} you` : busy ? `, ${busy} working` : ''}`}>
         <DropdownMenu.Trigger asChild>
           <button
             aria-label={`${hidden.length} more agents`}

@@ -87,7 +87,7 @@ export function useFacts(chatId: string, team: Account[], leadId: string | undef
       const own = isBusy(st) ? undefined : st?.waitsFor
       let now = ''
       if (status === 'off') now = 'Sign in to bring it back'
-      else if (status === 'needs') now = st?.activity || 'Wants your OK to go on'
+      else if (status === 'needs') now = st?.activity || 'Needs you'
       else if (status === 'working') now = isBusy(st) ? st?.activity || 'Thinking' : own?.length ? `Waiting for ${jobWords(own)}` : task?.holding || out.has(a.id) ? `Waiting for ${helpers() || 'its helpers'}` : 'Getting started'
       else if (status === 'problem') now = friendlyError(st?.error).text || 'Stopped before it finished'
       else if (status === 'queued') now = waits() ? `Waiting for ${waits()}` : task?.parkedUntil ? `Starts at ${clock(task.parkedUntil)}` : 'Next in line'
