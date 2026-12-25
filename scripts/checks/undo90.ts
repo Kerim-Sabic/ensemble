@@ -6,6 +6,7 @@ import { Engine } from '../../src/main/undo/engine'
 import type { Work } from '../../src/main/undo/record'
 import { lineCounts } from '../../src/main/undo/record'
 import { refused } from '../../src/main/undo/take'
+import { fitDemoSite, writeDemoSite } from '../../src/main/providers/demo-site'
 import { unended, type UndoFile } from '../../src/shared/undo'
 import type { Account, Chat, Item } from '../../src/shared/types'
 import type { Ctx } from './ctx'
@@ -111,6 +112,14 @@ export default async function (c: Ctx): Promise<void> {
       })
       const after = all(root)
       const list = engine.list('k')
+      same('undo: a request named in the dialog’s sentence leaves its own full stop out', ['Add a hero image for it.', 'What is in this folder?', 'Make it like Notion, e.g. ...', 'A long request that was cut…'].map(unended), ['Add a hero image for it', 'What is in this folder', 'Make it like Notion, e.g', 'A long request that was cut…'])
+      const shop = temp('shop')
+      const first = writeDemoSite(shop, 1)
+      fitDemoSite(shop)
+      const early = new Date(Date.now() - 60_000)
+      for (const f of first) fs.utimesSync(f.file, early, early)
+      const later2 = writeDemoSite(shop, 2)
+      same('undo: the demo’s second version writes only what it has rows for: the picture, the page and its styles', later2.filter((f) => fs.statSync(f.file).mtimeMs > early.getTime() + 1000).map((f) => path.basename(f.file)).sort(), ['hero.svg', 'pricing.css', 'pricing.html'])
       same('undo: one entry for the request, with every file it changed', [list.length, list[0]?.files, list[0]?.state], [1, 13, 'done'])
       const preview = engine.preview('k', reqId)
       const got = by(preview.files)
