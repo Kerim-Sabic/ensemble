@@ -1,45 +1,14 @@
-import { useEffect, useState } from 'react'
-import { ArrowUpRight, Gift, X } from 'lucide-react'
-import { newSince, releases, type Release } from '@shared/changelog'
+import { lazy, Suspense, useState } from 'react'
+import { Gift, X } from 'lucide-react'
 import { useStore } from '@/store'
-import { Button, Modal } from './ui'
-import { Markdown } from './Markdown'
-import { openReleases, useUpdate } from './updateControls'
+import { useUpdate } from './updateControls'
 
-/** What changed, from the changelog that came with this version: no network, and right also when offline. */
+const Tour = lazy(() => import('./whatsnew/Tour'))
+
+/** What is new, as a tour to watch and try, with every change in words behind it. Fetched only when it is opened. */
 export function WhatsNewDialog() {
   const open = useStore((s) => s.modal?.kind === 'whats-new')
-  const { version, upgradedFrom } = useStore((s) => s.env)
-  const setModal = useStore((s) => s.setModal)
-  const [list, setList] = useState<Release[]>()
-  useEffect(() => {
-    if (!open || list) return
-    void import('../../../../CHANGELOG.md?raw').then((m) => setList(releases(m.default)), () => setList([]))
-  }, [open, list])
-  const shown = list && newSince(list, version, upgradedFrom)
-  const day = (d: string): string => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
-  return (
-    <Modal open={open} onClose={() => setModal(null)} title="What’s new" description={upgradedFrom && shown && shown.length > 1 ? `Since Ensemble ${upgradedFrom}` : undefined} width={620}>
-      <div className="max-h-[62vh] overflow-y-auto px-6 pt-1 pb-4">
-        {shown?.map((r) => (
-          <section key={r.version} className="mt-3 first:mt-1">
-            <h3 className="flex items-baseline gap-2 text-[14px] font-semibold">
-              Ensemble {r.version}
-              {r.date && <span className="text-[12px] font-normal text-ink-3">{day(r.date)}</span>}
-            </h3>
-            <Markdown text={r.body} compact className="selectable mt-1.5 text-[13px] text-ink-2" />
-          </section>
-        ))}
-        {shown?.length === 0 && <p className="py-6 text-center text-[13px] text-ink-3">The notes for this version are on the release page.</p>}
-      </div>
-      <div className="flex items-center justify-between gap-2 border-t border-line px-6 py-3.5">
-        <button onClick={openReleases} className="flex items-center gap-0.5 rounded px-1 text-[12px] text-ink-3 hover:text-ink focus-visible:shadow-[0_0_0_2px_var(--a2)] focus-visible:outline-none">
-          All versions and downloads <ArrowUpRight className="size-3" />
-        </button>
-        <Button variant="primary" onClick={() => setModal(null)}>Done</Button>
-      </div>
-    </Modal>
-  )
+  return open ? <Suspense fallback={null}><Tour /></Suspense> : null
 }
 
 const SEEN = 'ensemble.whatsnew.seen'

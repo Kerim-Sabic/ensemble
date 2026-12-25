@@ -27,3 +27,23 @@ export function newSince(all: Release[], now: string, before?: string, most = 5)
   const since = before ? upToNow.filter((r) => versionOrder(r.version, before) > 0) : []
   return (since.length ? since : upToNow.slice(0, 1)).slice(0, most)
 }
+
+/** The version the tour (components/whatsnew) is about. */
+export const TOUR = '9.0.0'
+/** Whether this version has what the tour shows. */
+export const hasTour = (now: string): boolean => versionOrder(now, TOUR) >= 0
+/**
+ * What "What's new" opens with. The tour, when its version is among those since the person's last one; for a small
+ * update after it, the notes. Not known what they had before: the tour only on its own version.
+ */
+export function opensWith(now: string, before?: string): 'tour' | 'notes' {
+  if (!hasTour(now)) return 'notes'
+  return versionOrder(before ?? now, TOUR) < 0 || (!before && versionOrder(now, TOUR) === 0) ? 'tour' : 'notes'
+}
+
+/** The notes as the window lists them: what is new since then, and always the version the tour belongs to. */
+export function notesFor(all: Release[], now: string, before?: string): Release[] {
+  const list = newSince(all, now, before)
+  const toured = all.find((r) => r.version === TOUR)
+  return toured && hasTour(now) && !list.includes(toured) ? [...list, toured].sort((a, b) => versionOrder(b.version, a.version)) : list
+}
