@@ -1,16 +1,16 @@
 // The short scripts that run inside the page beside the chat. Each is written out as text and handed to the frame from
 // the main process, so the page gets nothing it could call. What they return is the page's word: cleanPoint() cuts it.
 
-/** The element a person means at a spot: the button and not the span inside it, the card when its padding was hit. `up` goes to what it sits in, that many times. */
-export const POINT = String.raw`function(px,py,up){
+/** The element a person means at a spot: the button and not the span inside it, the card when its padding was hit. `up` goes to what it sits in, that many times. `q`: the element with this selector instead, just as it is. */
+export const POINT = String.raw`function(px,py,up,q){
 const D=document,W=window,cs=e=>W.getComputedStyle(e);
-let e=D.elementFromPoint(px,py);if(!e)return null;
-const svg=e.closest('svg');if(svg&&svg!==e)e=svg;
-const act=e.closest('button,a[href],input,select,textarea,summary,label,option,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox],[contenteditable=true]');
+let e=null;try{e=q?D.querySelector(q):D.elementFromPoint(px,py)}catch(x){}if(!e)return null;
+const svg=!q&&e.closest('svg');if(svg&&svg!==e)e=svg;
+const act=!q&&e.closest('button,a[href],input,select,textarea,summary,label,option,[role=button],[role=link],[role=tab],[role=menuitem],[role=switch],[role=checkbox],[contenteditable=true]');
 const seen=s=>{const b=s.backgroundColor;return (b&&b!=='transparent'&&!/,\s*0\)$/.test(b))||s.backgroundImage!=='none'||parseFloat(s.borderTopWidth)>0||s.boxShadow!=='none'};
 const big=n=>n&&n.querySelector('h1,h2,h3,h4,p,ul,table,img,video');
 if(act&&act!==e&&!(act.tagName==='A'&&big(act)&&e!==act&&/^(H[1-6]|P|IMG|VIDEO|LI)$/.test(e.tagName)))e=act;
-else{let n=0;while(e.parentElement&&n++<6&&/^(SPAN|B|STRONG|EM|I|U|S|SMALL|CODE|SUP|SUB|MARK|FONT|BR|WBR|TSPAN|TIME|ABBR)$/.test(e.tagName)){
+else if(!q){let n=0;while(e.parentElement&&n++<6&&/^(SPAN|B|STRONG|EM|I|U|S|SMALL|CODE|SUP|SUB|MARK|FONT|BR|WBR|TSPAN|TIME|ABBR)$/.test(e.tagName)){
 const p=e.parentElement;if(p===D.body||p===D.documentElement)break;const s=cs(e);if(seen(s))break;
 if(!/^(SPAN|B|STRONG|EM|I|U|S|SMALL|CODE|SUP|SUB|MARK|A|P|H[1-6]|LI|TD|TH|DT|DD|BLOCKQUOTE|FIGCAPTION|CAPTION|LEGEND|LABEL)$/.test(p.tagName)&&s.display!=='inline')break;
 let words=0;for(const c of p.childNodes)if(c.nodeType===3&&c.data.trim())words=1;
@@ -37,6 +37,8 @@ const N={a:'link',button:'button',img:'picture',picture:'picture',svg:'icon',vid
 const s=cs(e),r=e.getBoundingClientRect();
 let name=/^h[1-6]$/.test(t)?'heading':t==='input'?(/^(button|submit|reset)$/.test(ty)?'button':/^(checkbox|radio)$/.test(ty)?'tick box':ty==='range'?'slider':'text box'):role==='button'?'button':role==='link'?'link':N[t]||'';
 if(t==='a'&&seen(s)&&!big(e))name='button';
+if(t==='svg'&&r.width>72&&r.height>72)name='picture';
+if((!name||/^(section|figure)$/.test(name))&&r.width<innerWidth*.98&&/url\(/.test(s.backgroundImage)&&!T(e,3)&&!e.querySelector('img,video,button,input'))name='picture';
 if(!name)name=e.childElementCount===0||/^(span|strong|em|b|i|small|code)$/.test(t)?(T(e,3)?(seen(s)?'badge':'text'):'box'):/card|tile|plan|panel/i.test(e.className&&e.className.baseVal===undefined?e.className:'')||(seen(s)&&r.width<innerWidth*.7)?'card':'section';
 const text=A(e,'alt')||(/^(input|textarea)$/.test(t)?A(e,'placeholder')||(name==='button'?A(e,'value'):''):'')||T(e,400)||A(e,'aria-label')||A(e,'title');
 const trail=[];let n=e.parentElement,k=0;while(n&&n!==D.documentElement&&k++<40&&trail.length<4){const g=n.tagName.toLowerCase();let w='';
@@ -44,8 +46,12 @@ const own=A(n,'aria-label');if(own)w=own.slice(0,40);else if(/^(section|article|
 if(!w&&/^(main|nav|header|footer|aside|form|dialog)$/.test(g))w=g==='main'?'main':N[g]||g;
 if(w&&w!==trail[0])trail.unshift(w);n=n.parentElement}
 const st={};for(const p of['color','background-color','font-size','font-weight','padding','border-radius','gap']){let v=s.getPropertyValue(p);if(v==='rgba(0, 0, 0, 0)')v='transparent';if(v&&v!=='normal'&&!(p==='gap'&&!/flex|grid/.test(s.display)))st[p]=v}
+if(name==='picture'){const v=s.getPropertyValue('object-view-box');if(v&&v!=='none')st['object-view-box']=v}
+// A few grey levels of the picture itself: the same file with something else in it is known by that.
+let print='';if(t==='img'&&e.complete&&e.naturalWidth)try{const K=Symbol.for('ensemble.print');let m=W[K];if(!m){m=new WeakMap();Object.defineProperty(W,K,{value:m,configurable:true})}const had=m.get(e);
+if(had&&had.src===e.currentSrc)print=had.v;else{const c=new OffscreenCanvas(24,24).getContext('2d',{willReadFrequently:true});c.drawImage(e,0,0,24,24);let h=2166136261;for(const b of c.getImageData(0,0,24,24).data)h=Math.imul(h^b,16777619);print=(h>>>0).toString(16);m.set(e,{src:e.currentSrc,v:print})}}catch(x){}
 const o=e.cloneNode(false);let html=(o.outerHTML||'').slice(0,600);const z=html.lastIndexOf('</');if(z>0)html=html.slice(0,z);
-return{box:{x:r.x,y:r.y,w:r.width,h:r.height},tag:t,name,text,selector:sel,trail:trail.join(' › '),styles:st,html}}`
+return{box:{x:r.x,y:r.y,w:r.width,h:r.height},tag:t,name,text,selector:sel,trail:trail.join(' › '),styles:st,html,print}}`
 
 /** Where these elements are now, in the page's own view. Null for one that is gone or not drawn. */
 export const WHERE = String.raw`function(q){return q.map(s=>{try{const r=document.querySelector(s).getBoundingClientRect();return r.width||r.height?{x:r.x,y:r.y,w:r.width,h:r.height}:null}catch(x){return null}})}`
@@ -69,9 +75,11 @@ if(n)n.scrollBy({left:x,top:y,behavior:'instant'})}`
 /** Styles and words tried on the page only. Each call starts from how the element was; null leaves it that way. */
 export const TRY = String.raw`function(q,c){const K=Symbol.for('ensemble.tried');let m=window[K];if(!m){m=new Map();Object.defineProperty(window,K,{value:m,configurable:true})}
 let e;try{e=document.querySelector(q)}catch(x){return false}
-const back=k=>{const o=m.get(k);if(!o)return;if(o.style===null){k.getAttribute('style');k.removeAttribute('style')}else k.setAttribute('style',o.style);if(o.node&&o.node.data!==undefined)o.node.data=o.text;else if(o.text!==undefined&&o.attr)k.setAttribute(o.attr,o.text);m.delete(k)};
+const back=k=>{const o=m.get(k);if(!o)return;if(o.style===null){k.getAttribute('style');k.removeAttribute('style')}else k.setAttribute('style',o.style);if(o.node&&o.node.data!==undefined)o.node.data=o.text;else if(o.text!==undefined&&o.attr)k.setAttribute(o.attr,o.text);if(o.src!==undefined){o.src===null?k.removeAttribute('src'):k.setAttribute('src',o.src);if(o.srcset)k.setAttribute('srcset',o.srcset)}m.delete(k)};
 if(!e){for(const k of[...m.keys()])if(!k.isConnected)m.delete(k);return false}
 back(e);if(!c)return true;const o={style:e.getAttribute('style')};m.set(e,o);
+if(c.picture&&e.tagName==='IMG'){o.src=e.getAttribute('src');o.srcset=e.getAttribute('srcset');e.removeAttribute('srcset');
+e.addEventListener('error',()=>{if(m.get(e)===o){o.src===null?e.removeAttribute('src'):e.setAttribute('src',o.src);o.src=undefined}},{once:true});e.src=c.picture}
 for(const[p,v]of Object.entries(c.styles||{}))e.style.setProperty(p,v,'important');
 if(c.words!==null&&c.words!==undefined){if(/^(INPUT|TEXTAREA)$/.test(e.tagName)){o.attr=/^(button|submit|reset)$/.test(e.type)?'value':'placeholder';o.text=e.getAttribute(o.attr)||'';e.setAttribute(o.attr,c.words)}
 else{const w=document.createTreeWalker(e,4);let b=null,n;while(n=w.nextNode()){if(/^(SCRIPT|STYLE)$/.test(n.parentElement.tagName))continue;if(!b||n.data.trim().length>b.data.trim().length)b=n}

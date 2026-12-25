@@ -2,7 +2,7 @@
 // Everything the result view asks of it goes through here, so the view itself never knows whether the page is the
 // real thing or the stand-in used for pictures of the demo (fake.ts).
 import { create } from 'zustand'
-import type { Box, DevRun, OpenPreview, PageMarks, PointedAt, ResultState } from '@shared/preview'
+import type { BackResult, Box, DevRun, OpenPreview, PageMarks, PointedAt, ResultState } from '@shared/preview'
 import { cleanBox } from '@shared/preview'
 import { api } from '@/lib/util'
 import { useStore } from '@/store'
@@ -12,15 +12,18 @@ import type { Pin } from './logic'
 export interface Engine {
   /** The chat's result as it is and as it changes. */
   watch(chatId: string, cb: (r: ResultState) => void): () => void
-  open(chatId: string, shownId: string): Promise<OpenPreview | { error: string }>
+  /** `v`: an older version of it. */
+  open(chatId: string, shownId: string, v?: number): Promise<OpenPreview | { error: string }>
+  /** Puts an older version's files back. Without `go` it only says what that would write. */
+  back(chatId: string, shownId: string, v: number, go: boolean): Promise<BackResult>
   close(id: string): void
   online(id: string, on: boolean): Promise<OpenPreview>
-  /** The element at a spot, or `up` parents above it. */
-  point(id: string, at: { x: number; y: number; up?: number }): Promise<PointedAt | null>
+  /** The element at a spot, or `up` parents above it. With `selector`: that one, wherever it is. */
+  point(id: string, at: { x: number; y: number; up?: number; selector?: string }): Promise<PointedAt | null>
   /** Where these elements are now. Null when the engine cannot say. */
   where(id: string, selectors: string[]): Promise<(Box | null)[] | null>
   scroll(id: string, by: { x: number; y: number }): Promise<void>
-  attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string } | null): Promise<void>
+  attempt(id: string, selector: string, change: { styles?: Record<string, string>; words?: string; picture?: string } | null): Promise<void>
   shot(id: string, box?: Box): Promise<string | null>
   devStart(chatId: string, script: string): Promise<DevRun>
   devStop(chatId: string): Promise<void>
@@ -39,7 +42,8 @@ const real: Engine = {
     else void api.result(chatId).then((r) => useStore.setState((s) => (s.results[chatId] ? {} : { results: { ...s.results, [chatId]: r } })), () => cb({ chatId, shown: [], scripts: [] }))
     return useStore.subscribe((s, was) => { const r = s.results[chatId]; if (r && r !== was.results[chatId]) cb(r) })
   },
-  open: (chatId, shownId) => api.previewOpen(chatId, shownId),
+  open: (chatId, shownId, v) => api.previewOpen(chatId, shownId, v),
+  back: (chatId, shownId, v, go) => api.previewBack(chatId, shownId, v, go).catch(() => ({ ok: false, why: 'failed' as const, files: [] })),
   close: (id) => void api.previewClose(id).catch(() => undefined),
   online: (id, on) => api.previewOnline(id, on),
   point: (id, at) => api.previewPoint(id, at).catch(() => null),
@@ -94,9 +98,8 @@ export function onPage(frame: () => HTMLIFrameElement | null, cb: (n: PageNote) 
 // Kept outside the view so that leaving it and coming back loses nothing. Never written to disk: a pin is a thought
 // in progress until it is sent, and then the message has it.
 
-/** A version as it was shown: a picture of the page on disk, or the picture itself kept in memory. */
-/** A picture of one version as it was shown, and how far the page was scrolled then. */
-export interface Was { version: number; path?: string; bitmap?: ImageBitmap; scroll?: { x: number; y: number } }
+/** A picture of one version of a program as it was shown. Pages and pictures have their kept files instead. */
+export interface Was { version: number; path: string }
 
 interface PinState {
   pins: Record<string, Pin[]>
@@ -104,10 +107,10 @@ interface PinState {
   spot: { chatId: string; marks: PageMarks; n: number; at: number } | null
   /** The thing on show the person asked for from elsewhere (the card under an answer). */
   want: { chatId: string; shownId: string; point?: boolean } | null
-  /** A picture of each version of a page as it was shown, newest last: for "Before and now". Per thing on show. */
+  /** A picture of each version of a program as it was shown, newest last, for holding it against now. Per thing on show. */
   shots: Record<string, Was[]>
   setPins(chatId: string, change: (pins: Pin[]) => Pin[]): void
-  addShot(shownId: string, version: number, what: { path?: string; bitmap?: ImageBitmap; scroll?: { x: number; y: number } }): void
+  addShot(shownId: string, version: number, path: string): void
   clearSpot(): void
 }
 
@@ -122,8 +125,8 @@ export const usePins = create<PinState>((set) => ({
       const next = change(was)
       return next === was ? s : { pins: { ...s.pins, [chatId]: next } }
     }),
-  addShot: (shownId, version, what) =>
-    set((s) => ({ shots: { ...s.shots, [shownId]: [...(s.shots[shownId] || []).filter((x) => x.version !== version), { version, ...what }].sort((x, y) => x.version - y.version).slice(-6) } })),
+  addShot: (shownId, version, path) =>
+    set((s) => ({ shots: { ...s.shots, [shownId]: [...(s.shots[shownId] || []).filter((x) => x.version !== version), { version, path }].sort((x, y) => x.version - y.version).slice(-6) } })),
   clearSpot: () => set({ spot: null }),
 }))
 

@@ -4,7 +4,7 @@ import { MousePointer2 } from 'lucide-react'
 import type { PageMarks } from '@shared/preview'
 import { api, cn } from '@/lib/util'
 import { showSpot } from './engine'
-import { changes, kindOf, lineOf, triedLine, wordsOf } from './logic'
+import { changes, doneLine, kindOf, lineOf, wordsOf } from './logic'
 
 export function MarksRow({ marks, chatId }: { marks: PageMarks; chatId?: string }) {
   if (!marks.marks.length) return null
@@ -17,7 +17,7 @@ export function MarksRow({ marks, chatId }: { marks: PageMarks; chatId?: string 
       </div>
       <ul className="px-1 pb-1">
         {marks.marks.map((m) => {
-          const detail = m.text.trim() ? triedLine(m.tried || [], m.words) : ''
+          const detail = m.text.trim() ? doneLine(m) : ''
           return (
             <li key={m.n}>
               <button
@@ -34,8 +34,7 @@ export function MarksRow({ marks, chatId }: { marks: PageMarks; chatId?: string 
                   <span className="line-clamp-2 text-[13.5px] leading-[1.4] text-ink [overflow-wrap:anywhere]">{lineOf(m)}</span>
                   <span className="mt-0.5 block truncate text-[11.5px] text-ink-3">
                     {kindOf(m)}
-                    {wordsOf(m.at) && ` “${wordsOf(m.at, 26)}”`}
-                    {detail && ` · ${detail}`}
+                    {detail ? ` · ${detail}` : wordsOf(m.at) && ` “${wordsOf(m.at, 26)}”`}
                   </span>
                 </span>
               </button>

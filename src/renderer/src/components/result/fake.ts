@@ -23,7 +23,7 @@ for(const p of['color','background-color','font-size','font-weight','padding','b
 const tr=[];let n=e.parentElement;while(n&&n!==D.body&&tr.length<3){const h=n.matches('section,article,header,footer,nav,main')&&(n.getAttribute('aria-label')||(n.querySelector('h1,h2,h3')||{}).innerText||N[n.tagName.toLowerCase()]);if(h)tr.unshift(String(h).slice(0,40));n=n.parentElement}
 return{box:{x:r.x,y:r.y,w:r.width,h:r.height},tag:t,name:/^h[1-6]$/.test(t)?'heading':t==='a'&&s.backgroundColor!=='rgba(0, 0, 0, 0)'?'button':N[t]||(e.children.length?(/card|plan/.test(e.className)?'card':'section'):'text'),text:(e.innerText||e.alt||e.placeholder||'').replace(/\s+/g,' ').trim().slice(0,400),selector:sel(e),trail:tr.join(' › '),styles:st,html:e.cloneNode(false).outerHTML.slice(0,300)}};
 const tried=new Map();
-const ops={point:(x,y,up)=>{let e=D.elementFromPoint(x,y);if(!e)return null;const a=e.closest('button,a[href],label');if(a)e=a;for(let u=up|0;u>0&&e.parentElement&&e.parentElement!==D.documentElement;u--)e=e.parentElement;return tell(e)},
+const ops={point:(x,y,up,q)=>{if(q){const f=D.querySelector(q);return f?tell(f):null}let e=D.elementFromPoint(x,y);if(!e)return null;const a=e.closest('button,a[href],label');if(a)e=a;for(let u=up|0;u>0&&e.parentElement&&e.parentElement!==D.documentElement;u--)e=e.parentElement;return tell(e)},
 where:qs=>qs.map(q=>{let e;try{e=D.querySelector(q)}catch(x){return null}if(!e)return null;const r=e.getBoundingClientRect();return r.width||r.height?{x:r.x,y:r.y,w:r.width,h:r.height}:null}),
 scroll:(x,y)=>{const r=D.scrollingElement;if(r.scrollHeight>r.clientHeight+1||r.scrollWidth>r.clientWidth+1){W.scrollBy({left:x,top:y,behavior:'instant'});return}let n=D.elementFromPoint(innerWidth/2,innerHeight/2);while(n&&!(n.scrollHeight>n.clientHeight+1&&/auto|scroll/.test(getComputedStyle(n).overflowY)))n=n.parentElement;if(n)n.scrollBy({left:x,top:y,behavior:'instant'})},
 try:(q,c)=>{const e=D.querySelector(q);if(!e)return;const o=tried.get(e);if(o){if(o.style===null)e.removeAttribute('style');else e.setAttribute('style',o.style);if(o.node)o.node.data=o.text;tried.delete(e)}if(!c)return;const k={style:e.getAttribute('style')};tried.set(e,k);
@@ -73,7 +73,9 @@ export function fakeEngine(setup: FakeSetup): Engine {
       void Promise.resolve().then(() => cb(state(chatId)))
       return () => { listeners.delete(cb) }
     },
-    open: async (chatId, shownId) => {
+    back: async () => ({ ok: false, why: 'gone', files: [] }),
+    open: async (chatId, shownId, v) => {
+      if (v !== undefined) return { error: 'Only a picture of this version was kept.' }
       const s = setup.shown.find((x) => x.id === shownId)
       if (!s?.html) return { error: 'This is no longer on show.' }
       if (s.hangs) return new Promise(() => undefined)
@@ -93,7 +95,7 @@ export function fakeEngine(setup: FakeSetup): Engine {
       o.asked = on ? [] : o.asked
       return pub(o)
     },
-    point: async (id, at) => cleanPoint(await ask<PointedAt>(id, 'point', [at.x, at.y, at.up || 0])),
+    point: async (id, at) => cleanPoint(await ask<PointedAt>(id, 'point', [at.x, at.y, at.up || 0, at.selector || ''])),
     where: async (id, selectors) => {
       const got = await ask<(Box | null)[]>(id, 'where', [selectors])
       return got ? selectors.map((_, i) => (got[i] ? cleanBox(got[i]) : null)) : null

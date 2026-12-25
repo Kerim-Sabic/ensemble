@@ -12,8 +12,8 @@ import { BrowserWindow, nativeImage, session, type NativeImage, type Session, ty
 import { LOOK_SIZES, cleanFindings, type Finding } from '@shared/look'
 import { firstBytes, serveSite, type Site, SITE_SCHEME, siteFolder, siteParts, siteUrl } from './site'
 
-/** `found`: absent when the look could not be sure of anything. */
-export interface Look { jpg: Buffer | null; found?: Finding[] }
+/** `found`: absent when the look could not be sure of anything. `used`: the files the page was made of, at either size. */
+export interface Look { jpg: Buffer | null; found?: Finding[]; used?: string[] }
 
 const { desktop: DESK, phone: PHONE } = LOOK_SIZES
 const WIDE = 640
@@ -33,7 +33,7 @@ const NOWHERE = 'http://127.0.0.1:9'
 const SANDBOX = 'sandbox allow-scripts allow-same-origin allow-forms allow-popups'
 
 type Kind = 'page' | 'app'
-const sites = new Map<string, Site>()
+const sites = new Map<string, Site & { used: Set<string> }>()
 const rooms = new Map<Kind, Promise<Session>>()
 /** The one program the second room may read: "localhost:5173". */
 let host = ''
@@ -64,7 +64,7 @@ async function makeRoom(kind: Kind): Promise<Session> {
     ses.protocol.handle(SITE_SCHEME, async (req) => {
       const site = sites.get(new URL(req.url).hostname)
       if (!site) return new Response(null, { status: 404 })
-      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onOut: () => { if (watch) watch.web = true } })
+      const res = await serveSite(site, { url: req.url, method: req.method, range: req.headers.get('range'), body: (most) => firstBytes(req, most), onOut: () => { if (watch) watch.web = true }, onServed: (f) => site.used.add(f) })
       if (res.status === 404) watch?.miss(req.url)
       res.headers.append('Content-Security-Policy', SANDBOX)
       return res
@@ -391,11 +391,11 @@ async function page(file: string, bound: string): Promise<Look | null> {
   const from = await siteFolder(file, bound)
   if (!from) return null
   // Its policy lets the web through as far as the filter of this window, which stops all of it and sees what it was.
-  const site: Site = { id: randomBytes(12).toString('hex'), ...from, online: true, asked: new Set() }
+  const site = { id: randomBytes(12).toString('hex'), ...from, online: true, asked: new Set<string>(), used: new Set<string>() }
   sites.set(site.id, site)
   const top = path.resolve(bound)
   try {
-    return await open('page', siteUrl(site), async (url) => {
+    const seen = await open('page', siteUrl(site), async (url) => {
       const parts = siteParts(new URL(url).pathname)
       if (!parts?.length) return true
       // Anywhere it could have meant, up to the folder of the chat: it is there, and only not served.
@@ -404,6 +404,7 @@ async function page(file: string, bound: string): Promise<Look | null> {
         if (d === site.root || path.relative(top, d).startsWith('..') || d === path.dirname(d)) return false
       }
     }, site)
+    return { ...seen, used: [...site.used] }
   } finally {
     sites.delete(site.id)
   }
@@ -428,11 +429,13 @@ async function running(url: string): Promise<Look | null> {
 }
 
 async function picture(file: string): Promise<Look | null> {
+  // Drawings and newer kinds of picture get no small one from the system. The file itself is kept all the same.
+  if (/\.(svg|avif)$/i.test(file)) return { jpg: null, used: [file] }
   const size = (await fs.promises.stat(file).catch(() => null))?.size || 0
   if (!size || size > 60 * 1024 * 1024 || !/\.(png|jpe?g|webp|bmp|gif)$/i.test(file)) return null
   // The system makes it, away from this process, where it can.
   const img = (await nativeImage.createThumbnailFromPath(file, { width: WIDE, height: WIDE }).catch(() => null)) || (size < 12 * 1024 * 1024 ? nativeImage.createFromPath(file) : null)
-  return img && !img.isEmpty() ? { jpg: small(img) } : null
+  return img && !img.isEmpty() ? { jpg: small(img), used: [file] } : null
 }
 
 /**

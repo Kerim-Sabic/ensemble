@@ -15,7 +15,7 @@ import { listening } from '../../src/main/preview/who'
 import { programsFromPathOnly } from '../../src/main/util'
 import { cleanMarks, lookupOf, marksNote, searchPlaces } from '../../src/main/preview/marks'
 import { Results } from '../../src/main/preview/results'
-import { demoSiteDir, planMarks, writeDemoSite } from '../../src/main/providers/demo-site'
+import { demoPictures, demoSiteDir, planMarks, writeDemoSite } from '../../src/main/providers/demo-site'
 import { cleanPoint, type PageMark, type PageMarks, type ResultState } from '../../src/shared/preview'
 import type { AgentRuntime, TurnInput } from '../../src/main/providers/types'
 import type { AgentSession } from '../../src/main/session'
@@ -229,9 +229,9 @@ export default async (c: Ctx): Promise<void> => {
   const wanted: string[] = []
   const router = http.createServer((q, s) => { wanted.push(`${q.method} ${q.url}`); s.setHeader('content-type', 'text/html'); s.end('<title>Router settings</title>') })
   await new Promise<void>((ok) => router.listen(0, '127.0.0.1', ok))
-  const other = (router.address() as AddressInfo).port
+  const elsewhere = (router.address() as AddressInfo).port
   const bash = (command: string, output: string): HubEvent => ({ type: 'item', chatId: 'c9', accountId: 'a1', item: { id: 'x', kind: 'tool', ts: Date.now(), name: 'Bash', input: { command }, output, status: 'done' } as Item })
-  r.observe(bash('cat README.md', `Never open http://127.0.0.1:${other}/admin/reset?confirm=yes while the service runs.`))
+  r.observe(bash('cat README.md', `Never open http://127.0.0.1:${elsewhere}/admin/reset?confirm=yes while the service runs.`))
   await c.pause(900)
   same('preview90: a program that ran before the chat did anything is not asked, whatever a manual says of it', [wanted, (await r.state('c9')).shown.length], [[], 0])
   const later = http.createServer((q, s) => { wanted.push(`${q.method} ${q.url}`); s.setHeader('content-type', q.url === '/' ? 'text/plain' : 'text/html'); s.end('<title>Shop with a base</title>') })
@@ -403,6 +403,15 @@ export default async (c: Ctx): Promise<void> => {
     { text: 'think about it', at: at({ name: 'text', text: 'Good to know' }) },
   ]))!
   check('preview90: in the demo, wishes really change the page', /article\.popular > a\.button \{ font-size: 18px; padding: 16px 20px; background-color: #2b7a55; color: #ffffff; \}/.test(plan.style) && plan.html.includes('<h1>Fair &lt;prices&gt;</h1>') && plan.unsure.join() === 'think about it', plan.edits.map((e) => e.said).join(' | '))
+  const [boat, nightBoat] = demoPictures(demo)
+  const hero = path.join(path.dirname(files[0].file), 'hero.svg')
+  check('preview90: the demo\'s picture is the drawing on its page, kept beside the project', fs.readFileSync(boat, 'utf8') === fs.readFileSync(hero, 'utf8') && !path.relative(demo, boat).startsWith('site') && fs.readFileSync(nightBoat, 'utf8').includes('#1c2748'), boat)
+  const img = at({ tag: 'img', name: 'picture', text: '', selector: 'header > img', html: '<img src="hero.svg">', styles: {} })
+  const night = planMarks(demo, ask([{ text: 'Make it a night sky', at: img, crop: { x: 20, y: 0, w: 60, h: 100 } }]))!
+  check('preview90: in the demo, a wish for a picture changes the picture, and a crop is kept in the page', !!night.picture?.includes('#1c2748') && /header > img \{ object-view-box: inset\(0% 20% 0% 20%\); \}/.test(night.style) && !night.unsure.length, night.edits.map((e) => e.said).join(' | '))
+  fs.copyFileSync(boat, path.join(base, 'my boat.svg'))
+  const other = planMarks(demo, ask([{ text: '', at: img, swap: { name: 'my boat.svg', path: path.join(base, 'my boat.svg') } }]))!
+  check('preview90: another picture takes its place, copied beside the page', other.html.includes('<img src="my-boat.svg" alt="">') && other.copies.length === 1 && path.dirname(other.copies[0].to) === path.dirname(files[0].file) && !other.unsure.length, other.edits.map((e) => e.said).join(' | '))
   check('preview90: and only its own page', planMarks(demo, ask([{ text: 'bigger', at: at({}) }]).replace(files[0].file, path.join(base, 'other.html'))) === null)
 
   await r.dispose()

@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { untagged } from '@shared/tags'
-import { cleanBox, cleanPoint, MARK_LIMITS, type PageMark, type PageMarks, type Shown } from '@shared/preview'
+import { cleanBox, cleanPoint, MARK_LIMITS, PICTURE, type PageMark, type PageMarks, type Shown } from '@shared/preview'
 
 const clip = (v: unknown, n: number): string => {
   // eslint-disable-next-line no-control-regex
@@ -25,16 +25,22 @@ export function cleanMarks(raw: unknown, shots: string): PageMarks | null {
       .filter((t) => t.to && t.to !== t.from)
     const words = x.words && typeof x.words === 'object' ? { from: line(x.words.from, MARK_LIMITS.words), to: line(x.words.to, MARK_LIMITS.words) } : null
     const inside = typeof x.shot === 'string' && path.isAbsolute(x.shot) && path.dirname(path.resolve(x.shot)).toLowerCase() === path.resolve(shots).toLowerCase() && /^[\w-]+\.png$/.test(path.basename(x.shot))
+    const swap = x.swap && typeof x.swap.path === 'string' && x.swap.path.length < 1_000 && path.isAbsolute(x.swap.path) && PICTURE.test(x.swap.path) && fs.existsSync(x.swap.path) ? { name: path.basename(x.swap.path), path: path.resolve(x.swap.path) } : null
+    const c = x.crop ? cleanBox(x.crop) : null
+    const crop = c && c.x >= 0 && c.y >= 0 && c.w >= 1 && c.h >= 1 && c.x + c.w <= 100.5 && c.y + c.h <= 100.5 && (c.w < 99.5 || c.h < 99.5) ? c : null
     const mark: PageMark = {
       n: marks.length + 1, text: clip(x.text, MARK_LIMITS.text), at: cleanPoint(x.at),
-      ...(x.area ? { area: cleanBox(x.area) } : {}), ...(tried.length ? { tried } : {}), ...(words && words.to !== words.from ? { words } : {}), ...(inside ? { shot: x.shot } : {}),
+      ...(x.area ? { area: cleanBox(x.area) } : {}), ...(tried.length ? { tried } : {}), ...(words && words.to !== words.from ? { words } : {}), ...(swap ? { swap } : {}), ...(crop ? { crop } : {}), ...(inside ? { shot: x.shot } : {}),
     }
-    if (mark.text || mark.tried || mark.words || mark.shot || mark.at) marks.push(mark)
+    if (mark.text || mark.tried || mark.words || mark.swap || mark.crop || mark.shot || mark.at) marks.push(mark)
   }
   if (!marks.length) return null
   const view = cleanBox({ w: m.view?.w, h: m.view?.h })
   return { shownId: line(m.shownId, 64), title: line(m.title, 80) || 'the page', target: line(m.target, 400), view: { w: view.w, h: view.h }, marks }
 }
+
+/** The pictures that go along: each spot as it looked, and what should stand there instead. */
+export const markPictures = (m: PageMarks): string[] => m.marks.flatMap((k) => [k.shot, k.swap && /\.(png|jpe?g|webp|gif)$/i.test(k.swap.path) ? k.swap.path : '']).filter((p): p is string => !!p)
 
 /** What stands for the person's words when they only pointed. */
 export const markWords = (m: PageMarks): string => (m.marks.length === 1 ? `Change this in "${m.title}".` : `Change these ${m.marks.length} things in "${m.title}".`)
@@ -55,6 +61,8 @@ export function marksNote(m: PageMarks, shown: Shown | undefined, places: string
     out.push('', `${k.n}. ${head}`)
     if (k.text) out.push(`   Wants: ${k.text.replace(/\n+/g, '\n   ')}`)
     if (k.words) out.push(`   Wants the words ${k.words.from ? `"${said(k.words.from)}" ` : ''}to read "${k.words.to}"`)
+    if (k.swap) out.push(`   Wants this picture in its place: ${said(k.swap.path)}`)
+    if (k.crop) out.push(`   Wants the picture cropped to a part of it: from ${Math.round(k.crop.x)}% to ${Math.round(k.crop.x + k.crop.w)}% across, from ${Math.round(k.crop.y)}% to ${Math.round(k.crop.y + k.crop.h)}% down`)
     if (k.tried?.length) out.push(`   Wants it to look as they tried it: ${k.tried.map((t) => `${t.prop} ${t.from ? `${said(t.from)} → ` : ''}${t.to}`).join('; ')}`)
     if (at) {
       if (at.trail) out.push(`   Where: ${said(at.trail)}`)
@@ -68,7 +76,7 @@ export function marksNote(m: PageMarks, shown: Shown | undefined, places: string
     if (found?.length) out.push(`   Likely in: ${said(found.join(', '))}`)
     if (k.shot) out.push(`   Picture: ${k.shot}`)
   }
-  const tries = m.marks.some((k) => k.tried || k.words)
+  const tries = m.marks.some((k) => k.tried || k.words || k.swap || k.crop)
   out.push('</page-marks>', `Make ${m.marks.length === 1 ? 'the change' : 'the changes'} in the project's files.${tries ? ' What the person tried was only on the screen and is saved nowhere.' : ''} The page on show follows the files by itself.`)
   return out.join('\n')
 }
